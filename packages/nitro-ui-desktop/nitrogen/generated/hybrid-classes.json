@@ -65,6 +65,14 @@
         "language": "swift"
       }
     },
+    "NativeDesktopViewAttachment": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopViewAttachment"
+        },
+        "language": "swift"
+      }
+    },
     "NativeDesktopWindow": {
       "apple": {
         "implementation": {

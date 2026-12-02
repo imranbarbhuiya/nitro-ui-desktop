@@ -223,3 +223,54 @@ export type PowerEventType =
   | 'screensDidWake'
   | 'sessionDidResignActive'
   | 'sessionDidBecomeActive'
+
+// MARK: - View Pointer, Keyboard, Focus, and Drag-and-Drop Attachments
+
+export type CursorStyle =
+  | 'default'
+  | 'pointer'
+  | 'text'
+  | 'crosshair'
+  | 'grab'
+  | 'grabbing'
+  | 'notAllowed'
+  | 'resizeLeftRight'
+  | 'resizeUpDown'
+  | 'copy'
+
+export type PointerButton = 'left' | 'right' | 'middle'
+
+export type DesktopPointerEvent = {
+  x: number
+  y: number
+  windowX: number
+  windowY: number
+  button: PointerButton
+  clickCount: number
+  shift: boolean
+  control: boolean
+  alt: boolean
+  meta: boolean
+}
+
+export type DesktopKeyEvent = {
+  key: string
+  code: number
+  isRepeat: boolean
+  shift: boolean
+  control: boolean
+  alt: boolean
+  meta: boolean
+}
+
+export type DragDropPayload = {
+  text?: string
+  files: string[]
+}
+
+export type DropEvent = {
+  x: number
+  y: number
+  text?: string
+  files: string[]
+}

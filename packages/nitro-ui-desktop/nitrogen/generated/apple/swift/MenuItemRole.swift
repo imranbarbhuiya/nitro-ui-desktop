@@ -12,16 +12,16 @@
  */
 @_expose(Cxx)
 public enum MenuItemRole: Int32, CaseIterable, Sendable, CustomStringConvertible {
-  case `none` = 0
-  case `quit` = 1
-  case `about` = 2
-  case `hide` = 3
-  case `hideothers` = 4
-  case `unhide` = 5
-  case `undo` = 6
-  case `redo` = 7
-  case `cut` = 8
-  case `copy` = 9
+  case `copy` = 0
+  case `none` = 1
+  case `quit` = 2
+  case `about` = 3
+  case `hide` = 4
+  case `hideothers` = 5
+  case `unhide` = 6
+  case `undo` = 7
+  case `redo` = 8
+  case `cut` = 9
   case `paste` = 10
   case `delete` = 11
   case `selectall` = 12
@@ -43,6 +43,8 @@ public extension MenuItemRole {
    */
   init?(fromString string: String) {
     switch string {
+      case "copy":
+        self = .copy
       case "none":
         self = .none
       case "quit":
@@ -61,8 +63,6 @@ public extension MenuItemRole {
         self = .redo
       case "cut":
         self = .cut
-      case "copy":
-        self = .copy
       case "paste":
         self = .paste
       case "delete":
@@ -89,6 +89,8 @@ public extension MenuItemRole {
    */
   var stringValue: String {
     switch self {
+      case .copy:
+        return "copy"
       case .none:
         return "none"
       case .quit:
@@ -107,8 +109,6 @@ public extension MenuItemRole {
         return "redo"
       case .cut:
         return "cut"
-      case .copy:
-        return "copy"
       case .paste:
         return "paste"
       case .delete:

@@ -16,6 +16,7 @@
 #include <NitroDesktop/private/HybridNativeDesktopShellSpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopShortcutsSpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopTraySpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopViewAttachmentSpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopWindowSpecSwift.hpp>
 
 namespace margelo::nitro::desktop {
@@ -31,6 +32,7 @@ namespace margelo::nitro::desktop {
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopShell", HybridNativeDesktopShellSpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopShortcuts", HybridNativeDesktopShortcutsSpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopTray", HybridNativeDesktopTraySpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopViewAttachment", HybridNativeDesktopViewAttachmentSpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopWindow", HybridNativeDesktopWindowSpecSwift::Class::get());
   }
 } // namespace margelo::nitro::desktop

@@ -22,12 +22,23 @@ export { DesktopNotifications } from './notifications'
 export { DesktopShell } from './shell'
 export { DesktopApp } from './app'
 export { DesktopShortcuts } from './shortcuts'
+export {
+  DesktopViewAttachment,
+  attachDesktopInteraction,
+  useDesktopInteraction,
+  type DesktopInteractionOptions,
+} from './interaction'
 export type {
   ActivationPolicy,
   BounceType,
+  CursorStyle,
+  DesktopKeyEvent,
+  DesktopPointerEvent,
   DesktopSubscription,
   DesktopWindowOptions,
   DisplayInfo,
+  DragDropPayload,
+  DropEvent,
   FileFilter,
   FlatMenuItem,
   LastWindowClosePolicy,
@@ -43,6 +54,7 @@ export type {
   NotificationPermission,
   OpenDialogOptions,
   OpenDialogResult,
+  PointerButton,
   PowerEventType,
   SaveDialogOptions,
   SaveDialogResult,

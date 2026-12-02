@@ -17,16 +17,16 @@ namespace margelo::nitro {
   ::NitroDesktop::MenuItemRole JSIConverter<::NitroDesktop::MenuItemRole>::fromJSI(jsi::Runtime& runtime, const jsi::Value& value) {
     const auto string = value.asString(runtime).utf8(runtime);
     switch (hashString(string)) {
-      case hashString("none"): return ::NitroDesktop::MenuItemRole::fromRawValue(0);
-      case hashString("quit"): return ::NitroDesktop::MenuItemRole::fromRawValue(1);
-      case hashString("about"): return ::NitroDesktop::MenuItemRole::fromRawValue(2);
-      case hashString("hide"): return ::NitroDesktop::MenuItemRole::fromRawValue(3);
-      case hashString("hideOthers"): return ::NitroDesktop::MenuItemRole::fromRawValue(4);
-      case hashString("unhide"): return ::NitroDesktop::MenuItemRole::fromRawValue(5);
-      case hashString("undo"): return ::NitroDesktop::MenuItemRole::fromRawValue(6);
-      case hashString("redo"): return ::NitroDesktop::MenuItemRole::fromRawValue(7);
-      case hashString("cut"): return ::NitroDesktop::MenuItemRole::fromRawValue(8);
-      case hashString("copy"): return ::NitroDesktop::MenuItemRole::fromRawValue(9);
+      case hashString("copy"): return ::NitroDesktop::MenuItemRole::fromRawValue(0);
+      case hashString("none"): return ::NitroDesktop::MenuItemRole::fromRawValue(1);
+      case hashString("quit"): return ::NitroDesktop::MenuItemRole::fromRawValue(2);
+      case hashString("about"): return ::NitroDesktop::MenuItemRole::fromRawValue(3);
+      case hashString("hide"): return ::NitroDesktop::MenuItemRole::fromRawValue(4);
+      case hashString("hideOthers"): return ::NitroDesktop::MenuItemRole::fromRawValue(5);
+      case hashString("unhide"): return ::NitroDesktop::MenuItemRole::fromRawValue(6);
+      case hashString("undo"): return ::NitroDesktop::MenuItemRole::fromRawValue(7);
+      case hashString("redo"): return ::NitroDesktop::MenuItemRole::fromRawValue(8);
+      case hashString("cut"): return ::NitroDesktop::MenuItemRole::fromRawValue(9);
       case hashString("paste"): return ::NitroDesktop::MenuItemRole::fromRawValue(10);
       case hashString("delete"): return ::NitroDesktop::MenuItemRole::fromRawValue(11);
       case hashString("selectAll"): return ::NitroDesktop::MenuItemRole::fromRawValue(12);
@@ -42,16 +42,16 @@ namespace margelo::nitro {
 
   jsi::Value JSIConverter<::NitroDesktop::MenuItemRole>::toJSI(jsi::Runtime& runtime, const ::NitroDesktop::MenuItemRole& value) {
     switch (value.getRawValue()) {
-      case 0: return createJSIString<"none">(runtime);
-      case 1: return createJSIString<"quit">(runtime);
-      case 2: return createJSIString<"about">(runtime);
-      case 3: return createJSIString<"hide">(runtime);
-      case 4: return createJSIString<"hideOthers">(runtime);
-      case 5: return createJSIString<"unhide">(runtime);
-      case 6: return createJSIString<"undo">(runtime);
-      case 7: return createJSIString<"redo">(runtime);
-      case 8: return createJSIString<"cut">(runtime);
-      case 9: return createJSIString<"copy">(runtime);
+      case 0: return createJSIString<"copy">(runtime);
+      case 1: return createJSIString<"none">(runtime);
+      case 2: return createJSIString<"quit">(runtime);
+      case 3: return createJSIString<"about">(runtime);
+      case 4: return createJSIString<"hide">(runtime);
+      case 5: return createJSIString<"hideOthers">(runtime);
+      case 6: return createJSIString<"unhide">(runtime);
+      case 7: return createJSIString<"undo">(runtime);
+      case 8: return createJSIString<"redo">(runtime);
+      case 9: return createJSIString<"cut">(runtime);
       case 10: return createJSIString<"paste">(runtime);
       case 11: return createJSIString<"delete">(runtime);
       case 12: return createJSIString<"selectAll">(runtime);
@@ -69,6 +69,7 @@ namespace margelo::nitro {
     if (!value.isString()) return false;
     const auto string = value.getString(runtime).utf8(runtime);
     switch (hashString(string)) {
+      case hashString("copy"): return true;
       case hashString("none"): return true;
       case hashString("quit"): return true;
       case hashString("about"): return true;
@@ -78,7 +79,6 @@ namespace margelo::nitro {
       case hashString("undo"): return true;
       case hashString("redo"): return true;
       case hashString("cut"): return true;
-      case hashString("copy"): return true;
       case hashString("paste"): return true;
       case hashString("delete"): return true;
       case hashString("selectAll"): return true;

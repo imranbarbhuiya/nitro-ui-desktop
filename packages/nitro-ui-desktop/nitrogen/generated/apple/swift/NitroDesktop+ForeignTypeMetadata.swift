@@ -19,9 +19,65 @@ public func __nitro_NitroDesktop_metadata_Callback_bool(_ request: UInt) -> (Uns
   return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_bool.self as Any.Type, to: UnsafeRawPointer.self), 0)
 }
 
+/// Exported copy of `$sSo7margeloO5nitroO0088Callback__cxxLRef__cxxConstNitroDesktopDesktopKeyEventCBool_ezHByaCGbaEihBxwbICelakEoadhVMa`, the type metadata accessor of `margelo.nitro.Callback<((__cxxLRef<__cxxConst<NitroDesktop.DesktopKeyEvent>>) -> CBool)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_bool___NitroDesktop__DesktopKeyEvent")
+public func __nitro_NitroDesktop_metadata_Callback_bool___NitroDesktop__DesktopKeyEvent(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_bool___NitroDesktop__DesktopKeyEvent.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0031CallbackVoid_dCJJcaCjargEexqtbgVMa`, the type metadata accessor of `margelo.nitro.Callback<(() -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void")
+public func __nitro_NitroDesktop_metadata_Callback_void(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0087Callback__cxxLRef__cxxConstNitroDesktopDesktopKeyEventVoid_IwCHxaEFbaDigIwvbHBelakCoadgVMa`, the type metadata accessor of `margelo.nitro.Callback<((__cxxLRef<__cxxConst<NitroDesktop.DesktopKeyEvent>>) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__DesktopKeyEvent")
+public func __nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__DesktopKeyEvent(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void___NitroDesktop__DesktopKeyEvent.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0091Callback__cxxLRef__cxxConstNitroDesktopDesktopPointerEventVoid_xFCFzaCIbaBjgEyubyGelakEpadgVMa`, the type metadata accessor of `margelo.nitro.Callback<((__cxxLRef<__cxxConst<NitroDesktop.DesktopPointerEvent>>) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__DesktopPointerEvent")
+public func __nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__DesktopPointerEvent(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void___NitroDesktop__DesktopPointerEvent.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0081Callback__cxxLRef__cxxConstNitroDesktopDropEventVoid_HjCAvaCBbaBhgEuvbBFdlakEmadgVMa`, the type metadata accessor of `margelo.nitro.Callback<((__cxxLRef<__cxxConst<NitroDesktop.DropEvent>>) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__DropEvent")
+public func __nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__DropEvent(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void___NitroDesktop__DropEvent.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
 /// Exported copy of `$sSo7margeloO5nitroO0063CallbackNitroDesktopTrayClickButtonVoid_zqGBpaBCaaFegCpDaBHdJdgVMa`, the type metadata accessor of `margelo.nitro.Callback<((NitroDesktop.TrayClickButton) -> Void)>`.
 @_silgen_name("nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__TrayClickButton")
 public func __nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__TrayClickButton(_ request: UInt) -> (UnsafeRawPointer, UInt) {
   // Imported C++ records' metadata is always complete (MetadataState::Complete).
   return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void___NitroDesktop__TrayClickButton.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0037CallbackCBoolVoid_HdFCfaHmaBagEgxsHbgVMa`, the type metadata accessor of `margelo.nitro.Callback<((CBool) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void_bool")
+public func __nitro_NitroDesktop_metadata_Callback_void_bool(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_bool.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0058CallbackCBoolCDoubleCDoubleVoid_HHFFlhahaJxaDdgAhiGcDGbudgVMa`, the type metadata accessor of `margelo.nitro.Callback<((CBool, CDouble, CDouble) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void_bool_double_double")
+public func __nitro_NitroDesktop_metadata_Callback_void_bool_double_double(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_bool_double_double.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0051CallbackCDoubleCDoubleVoid_kxADjhaaHtaBcgAgAbzCbHcgVMa`, the type metadata accessor of `margelo.nitro.Callback<((CDouble, CDouble) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void_double_double")
+public func __nitro_NitroDesktop_metadata_Callback_void_double_double(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_double_double.self as Any.Type, to: UnsafeRawPointer.self), 0)
 }
