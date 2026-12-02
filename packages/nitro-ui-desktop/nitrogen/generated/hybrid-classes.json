@@ -1,6 +1,70 @@
 {
   "version": 2,
   "classes": {
+    "NativeDesktopApp": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopApp"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopClipboard": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopClipboard"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopDialog": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopDialog"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopMenu": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopMenu"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopNotifications": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopNotifications"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopShell": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopShell"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopShortcuts": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopShortcuts"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopTray": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopTray"
+        },
+        "language": "swift"
+      }
+    },
     "NativeDesktopWindow": {
       "apple": {
         "implementation": {

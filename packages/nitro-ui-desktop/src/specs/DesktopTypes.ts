@@ -58,3 +58,168 @@ export type DesktopWindowOptions = {
   frameAutosaveName?: string
   show?: boolean
 }
+
+// MARK: - Menus
+
+export type MenuItemRole =
+  | 'none'
+  | 'about'
+  | 'hide'
+  | 'hideOthers'
+  | 'unhide'
+  | 'quit'
+  | 'undo'
+  | 'redo'
+  | 'cut'
+  | 'copy'
+  | 'paste'
+  | 'delete'
+  | 'selectAll'
+  | 'close'
+  | 'minimize'
+  | 'zoom'
+  | 'toggleFullscreen'
+  | 'front'
+
+export type MenuItemType = 'normal' | 'separator' | 'submenu'
+
+export type FlatMenuItem = {
+  id: string
+  parentId?: string
+  type: MenuItemType
+  label?: string
+  role?: MenuItemRole
+  shortcut?: string
+  enabled?: boolean
+  checked?: boolean
+}
+
+// MARK: - Tray
+
+export type TrayClickButton = 'left' | 'right'
+
+export type TrayOptions = {
+  title?: string
+  tooltip?: string
+  iconPath?: string
+  symbolName?: string
+  isTemplate?: boolean
+}
+
+// MARK: - Dialogs
+
+export type FileFilter = {
+  name: string
+  extensions: string[]
+}
+
+export type OpenDialogOptions = {
+  title?: string
+  message?: string
+  defaultPath?: string
+  canChooseFiles?: boolean
+  canChooseDirectories?: boolean
+  allowsMultipleSelection?: boolean
+  filters?: FileFilter[]
+}
+
+export type OpenDialogResult = {
+  canceled: boolean
+  paths: string[]
+}
+
+export type SaveDialogOptions = {
+  title?: string
+  message?: string
+  defaultPath?: string
+  defaultFileName?: string
+  filters?: FileFilter[]
+}
+
+export type SaveDialogResult = {
+  canceled: boolean
+  path?: string
+}
+
+export type MessageBoxStyle = 'info' | 'warning' | 'critical'
+
+export type MessageBoxOptions = {
+  title: string
+  message?: string
+  style?: MessageBoxStyle
+  buttons?: string[]
+}
+
+export type MessageBoxResult = {
+  buttonIndex: number
+}
+
+// MARK: - Notifications
+
+export type NotificationPermission =
+  | 'notDetermined'
+  | 'denied'
+  | 'authorized'
+  | 'provisional'
+  | 'unavailable'
+
+export type NotificationAction = {
+  id: string
+  title: string
+  destructive?: boolean
+}
+
+export type NotificationOptions = {
+  id?: string
+  title: string
+  subtitle?: string
+  body?: string
+  actions?: NotificationAction[]
+}
+
+export type NotificationClickEvent = {
+  id: string
+  actionId: string
+}
+
+// MARK: - App & System
+
+/** macOS-only activation policy; unsupported on other platforms. */
+export type ActivationPolicy = 'regular' | 'accessory' | 'prohibited'
+
+/** macOS-only dock attention bounce type; unsupported on other platforms. */
+export type BounceType = 'informational' | 'critical'
+
+export type LaunchAtLoginStatus =
+  | 'enabled'
+  | 'disabled'
+  | 'requiresApproval'
+  | 'notFound'
+  | 'unsupported'
+
+export type SystemPathName =
+  | 'home'
+  | 'desktop'
+  | 'documents'
+  | 'downloads'
+  | 'temp'
+  | 'appData'
+  | 'cache'
+  | 'logs'
+
+export type DisplayInfo = {
+  id: string
+  name: string
+  frame: WindowFrame
+  visibleFrame: WindowFrame
+  scaleFactor: number
+  isPrimary: boolean
+}
+
+export type PowerEventType =
+  | 'willSleep'
+  | 'didWake'
+  | 'screensDidSleep'
+  | 'screensDidWake'
+  | 'sessionDidResignActive'
+  | 'sessionDidBecomeActive'

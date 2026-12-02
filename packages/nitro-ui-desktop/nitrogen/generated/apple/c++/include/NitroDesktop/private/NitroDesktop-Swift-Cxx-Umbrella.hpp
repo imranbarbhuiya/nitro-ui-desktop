@@ -13,6 +13,7 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdollar-in-identifier-extension"
 #pragma redefine_extname $sSo7margeloO5nitroO0032CallbackCBool_iEEEdaAkashHevrubhVMa _nitro_NitroDesktop_metadata_Callback_bool
+#pragma redefine_extname $sSo7margeloO5nitroO0063CallbackNitroDesktopTrayClickButtonVoid_zqGBpaBCaaFegCpDaBHdJdgVMa _nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__TrayClickButton
 #pragma clang diagnostic pop
 // Private C++ implementation includes. Never import this umbrella from Swift.
 // Include Swift defined types. They define swift::Optional and swift::Array,
@@ -34,19 +35,54 @@
 #endif
 
 
-#include <NitroDesktop/private/HybridNativeDesktopWindowSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopAppSpec_cxx-Swift.hpp>
 #include <NitroModules/NitroModules-Swift-Cxx-Umbrella.hpp>
 #include <NitroModules/JSIConverter+SwiftString.hpp>
-#include <NitroDesktop/private/WindowVibrancy-Swift.hpp>
-#include <NitroDesktop/private/TitleBarStyle-Swift.hpp>
-#include <NitroDesktop/private/WindowFrame-Swift.hpp>
+#include <NitroDesktop/private/ActivationPolicy-Swift.hpp>
+#include <NitroDesktop/private/LaunchAtLoginStatus-Swift.hpp>
 #include <NitroModules/Callback.hpp>
 #include <NitroDesktop/private/DesktopSubscription-Swift.hpp>
-#include <NitroDesktop/private/LastWindowClosePolicy-Swift.hpp>
-#include <NitroUIRenderer/private/HybridViewSpec_cxx-Swift.hpp>
+#include <NitroModules/JSIConverter+SwiftArray.hpp>
+#include <NitroDesktop/private/WindowFrame-Swift.hpp>
+#include <NitroDesktop/private/DisplayInfo-Swift.hpp>
+#include <NitroDesktop/private/BounceType-Swift.hpp>
 #include <NitroModules/JSIConverter+SwiftOptional.hpp>
+#include <NitroDesktop/private/SystemPathName-Swift.hpp>
+#include <NitroDesktop/private/SwiftContainer_swift__Array___NitroDesktop__DisplayInfo_-Swift.hpp>
+#include <NitroDesktop/private/PowerEventType-Swift.hpp>
+#include <NitroModules/Result.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopClipboardSpec_cxx-Swift.hpp>
+#include <NitroUIRenderer/private/HybridImageSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopDialogSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/OpenDialogResult-Swift.hpp>
+#include <NitroModules/Promise.hpp>
+#include <NitroDesktop/private/SaveDialogResult-Swift.hpp>
+#include <NitroDesktop/private/MessageBoxResult-Swift.hpp>
+#include <NitroDesktop/private/FileFilter-Swift.hpp>
+#include <NitroDesktop/private/OpenDialogOptions-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopWindowSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/SaveDialogOptions-Swift.hpp>
+#include <NitroDesktop/private/MessageBoxStyle-Swift.hpp>
+#include <NitroDesktop/private/MessageBoxOptions-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopMenuSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/MenuItemType-Swift.hpp>
+#include <NitroDesktop/private/MenuItemRole-Swift.hpp>
+#include <NitroDesktop/private/FlatMenuItem-Swift.hpp>
+#include <NitroUIRenderer/private/HybridViewSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopNotificationsSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/NotificationPermission-Swift.hpp>
+#include <NitroDesktop/private/NotificationAction-Swift.hpp>
+#include <NitroDesktop/private/NotificationOptions-Swift.hpp>
+#include <NitroDesktop/private/NotificationClickEvent-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopShellSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopShortcutsSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopTraySpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/TrayClickButton-Swift.hpp>
+#include <NitroDesktop/private/TrayOptions-Swift.hpp>
+#include <NitroDesktop/private/WindowVibrancy-Swift.hpp>
+#include <NitroDesktop/private/TitleBarStyle-Swift.hpp>
+#include <NitroDesktop/private/LastWindowClosePolicy-Swift.hpp>
 #include <NitroDesktop/private/WindowPosition-Swift.hpp>
 #include <NitroDesktop/private/WindowSize-Swift.hpp>
 #include <NitroUIRenderer/private/HybridViewControllerSpec_cxx-Swift.hpp>
 #include <NitroDesktop/private/DesktopWindowOptions-Swift.hpp>
-#include <NitroModules/Result.hpp>

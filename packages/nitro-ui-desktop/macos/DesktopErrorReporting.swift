@@ -51,3 +51,22 @@ final class DesktopLifecycleCoordinator {
     }
   }
 }
+
+/// Public in-process testing helpers for driving shortcuts and tray items without host input.
+public enum DesktopDiagnostics {
+  @MainActor
+  public static func dispatchShortcut(id: String) -> Bool {
+    return HybridDesktopShortcuts.dispatchShortcutForTesting(id: id)
+  }
+
+  @MainActor
+  public static func simulateTrayLeftClick(title: String) -> Bool {
+    return HybridDesktopTray.simulateLeftClickForTesting(title: title)
+  }
+
+  @MainActor
+  public static var activeTrayCount: Int {
+    return HybridDesktopTray.activeTrayCountForTesting
+  }
+}
+

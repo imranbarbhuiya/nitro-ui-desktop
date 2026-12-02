@@ -18,3 +18,10 @@ public func __nitro_NitroDesktop_metadata_Callback_bool(_ request: UInt) -> (Uns
   // Imported C++ records' metadata is always complete (MetadataState::Complete).
   return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_bool.self as Any.Type, to: UnsafeRawPointer.self), 0)
 }
+
+/// Exported copy of `$sSo7margeloO5nitroO0063CallbackNitroDesktopTrayClickButtonVoid_zqGBpaBCaaFegCpDaBHdJdgVMa`, the type metadata accessor of `margelo.nitro.Callback<((NitroDesktop.TrayClickButton) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__TrayClickButton")
+public func __nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__TrayClickButton(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void___NitroDesktop__TrayClickButton.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}

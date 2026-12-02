@@ -8,6 +8,14 @@
 #include <NitroDesktop/NitroDesktopAutolinking.hpp>
 #include <NitroModules/HybridClassRegistry.hpp>
 
+#include <NitroDesktop/private/HybridNativeDesktopAppSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopClipboardSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopDialogSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopMenuSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopNotificationsSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopShellSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopShortcutsSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopTraySpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopWindowSpecSwift.hpp>
 
 namespace margelo::nitro::desktop {
@@ -15,6 +23,14 @@ namespace margelo::nitro::desktop {
     using namespace margelo::nitro;
     using namespace margelo::nitro::desktop;
 
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopApp", HybridNativeDesktopAppSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopClipboard", HybridNativeDesktopClipboardSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopDialog", HybridNativeDesktopDialogSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopMenu", HybridNativeDesktopMenuSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopNotifications", HybridNativeDesktopNotificationsSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopShell", HybridNativeDesktopShellSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopShortcuts", HybridNativeDesktopShortcutsSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopTray", HybridNativeDesktopTraySpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopWindow", HybridNativeDesktopWindowSpecSwift::Class::get());
   }
 } // namespace margelo::nitro::desktop
