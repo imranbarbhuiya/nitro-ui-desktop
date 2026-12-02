@@ -19,6 +19,11 @@ final class MacStackContainerController: NSViewController {
     self.view = container
   }
 
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    syncTopView()
+  }
+
   override func viewDidLayout() {
     super.viewDidLayout()
     if let top = viewControllers.last, top.view.superview === view {

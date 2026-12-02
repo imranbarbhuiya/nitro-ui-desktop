@@ -60,6 +60,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
   private var searchDelegates: [String: ToolbarSearchDelegateProxy] = [:]
   private var segmentedControls: [String: NSSegmentedControl] = [:]
   private var searchItems: [String: NSSearchToolbarItem] = [:]
+  private var buttonItems: [String: NSToolbarItem] = [:]
   private var toggleButtons: [String: NSButton] = [:]
   private var menuItemsById: [String: NSMenuToolbarItem] = [:]
   private var stateGeneration: UInt64 = 0
@@ -170,6 +171,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     searchDelegates.removeAll()
     segmentedControls.removeAll()
     searchItems.removeAll()
+    buttonItems.removeAll()
     toggleButtons.removeAll()
     menuItemsById.removeAll()
   }
@@ -271,14 +273,20 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
     for config in items {
       switch config.kind {
-      case .toggle, .button:
+      case .button:
+        if let item = buttonItems[config.id] {
+          item.label = config.label ?? config.id
+          item.title = config.label ?? ""
+          item.image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
+          item.isEnabled = !(config.disabled ?? false)
+          item.toolTip = config.tooltip
+        }
+      case .toggle:
         if let btn = toggleButtons[config.id] {
           btn.title = config.label ?? ""
           btn.image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
           btn.isEnabled = !(config.disabled ?? false)
-          if config.kind == .toggle {
-            btn.state = (config.active == true) ? .on : .off
-          }
+          btn.state = (config.active == true) ? .on : .off
           btn.toolTip = config.tooltip
         }
       case .segmented:
@@ -354,7 +362,33 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       item.action = #selector(ControlActionProxy.handleAction(_:))
       return item
 
-    case .button, .toggle:
+    case .button:
+      let item = NSToolbarItem(itemIdentifier: identifier)
+      item.label = config.label ?? config.id
+      item.paletteLabel = config.label ?? config.id
+      item.title = config.label ?? ""
+      item.toolTip = config.tooltip
+      item.isNavigational = config.navigational ?? false
+      item.isBordered = config.bordered ?? true
+      item.image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
+      item.isEnabled = !(config.disabled ?? false)
+      let itemId = config.id
+      let proxy = ControlActionProxy()
+      proxy.onAction = { [weak self] _ in
+        guard let self, let listener = self.onItemPressListener else { return }
+        do {
+          try listener.callSync(itemId)
+        } catch {
+          DesktopErrorHandler.report(error)
+        }
+      }
+      actionProxies[itemId] = proxy
+      item.target = proxy
+      item.action = #selector(ControlActionProxy.handleAction(_:))
+      buttonItems[itemId] = item
+      return item
+
+    case .toggle:
       let item = NSToolbarItem(itemIdentifier: identifier)
       item.label = config.label ?? config.id
       item.paletteLabel = config.label ?? config.id
@@ -362,12 +396,8 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       item.isNavigational = config.navigational ?? false
       let btn = NSButton(title: config.label ?? "", target: nil, action: nil)
       btn.bezelStyle = .toolbar
-      if config.kind == .toggle {
-        btn.setButtonType(.pushOnPushOff)
-        btn.state = (config.active == true) ? .on : .off
-      } else {
-        btn.setButtonType(.momentaryPushIn)
-      }
+      btn.setButtonType(.pushOnPushOff)
+      btn.state = (config.active == true) ? .on : .off
       let img = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
       btn.image = img
       if img != nil && (config.label ?? "").isEmpty {
@@ -378,7 +408,6 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       btn.isEnabled = !(config.disabled ?? false)
       btn.toolTip = config.tooltip
       let itemId = config.id
-      let isToggle = config.kind == .toggle
       let proxy = ControlActionProxy()
       proxy.onAction = { [weak self] _ in
         guard let self else { return }
@@ -390,7 +419,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
             DesktopErrorHandler.report(error)
           }
         }
-        if isToggle, self.stateGeneration == expectedGen,
+        if self.stateGeneration == expectedGen,
            let currentCfg = self.items.first(where: { $0.id == itemId }) {
           DesktopControlHelpers.applyWithoutAnimation {
             btn.state = (currentCfg.active == true) ? .on : .off
@@ -402,7 +431,6 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       btn.action = #selector(ControlActionProxy.handleAction(_:))
       toggleButtons[itemId] = btn
       item.view = btn
-      item.isBordered = config.bordered ?? true
       return item
 
     case .segmented:

@@ -183,7 +183,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
   let view: NSView
   private let hostView = SplitHostView()
   let layoutNode = LayoutNode()
-  var parentReference: (any HybridViewSpec)?
+  weak var parentReference: (any HybridViewSpec)?
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
 
   let splitController = NitroSplitViewController()
@@ -355,6 +355,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
   }
 
   func attachTo(parent: any HybridViewControllerSpec) throws {
+    installObserversIfNeeded()
     let parentController = parent.viewController
     if splitController.parent !== parentController {
       splitController.removeFromParent()
@@ -373,7 +374,29 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     updateInspector()
   }
 
+  private func installObserversIfNeeded() {
+    if sidebarCollapsedObserver == nil {
+      sidebarCollapsedObserver = sidebarItem.observe(\.isCollapsed, options: [.old, .new]) { [weak self] _, _ in
+        guard let self, !self.isUpdatingCollapseProgrammatically else { return }
+        self.reportDisplayModeSoon()
+      }
+    }
+    if inspectorCollapsedObserver == nil {
+      inspectorCollapsedObserver = inspectorItem.observe(\.isCollapsed, options: [.old, .new]) { [weak self] item, change in
+        guard let self, !self.isUpdatingInspectorProgrammatically else { return }
+        if change.oldValue == false, item.isCollapsed == true, self.inspectorVisible {
+          self.didCloseInspectorFromUser()
+        }
+      }
+    }
+  }
+
   func removeFromParent() throws {
+    sidebarCollapsedObserver?.invalidate()
+    sidebarCollapsedObserver = nil
+    inspectorCollapsedObserver?.invalidate()
+    inspectorCollapsedObserver = nil
+
     if ownsWindowToolbar, let window = attachedWindow,
        window.toolbar?.identifier == SplitToolbarDelegate.toolbarIdentifier {
       window.toolbar = nil
@@ -382,6 +405,9 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     attachedWindow = nil
 
     dismissInspectorSheetIfNeeded()
+    primary.detachAll()
+    secondary.detachAll()
+    inspector.detachAll()
     splitController.view.removeFromSuperview()
     splitController.removeFromParent()
   }

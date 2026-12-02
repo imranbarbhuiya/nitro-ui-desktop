@@ -12,6 +12,8 @@ import { GesturesKeysScreen } from './screens/GesturesKeysScreen'
 import { GlassScreen } from './screens/GlassScreen'
 import { ImageFontsScreen } from './screens/ImageFontsScreen'
 import { ListBenchScreen, ListScreen } from './screens/ListScreen'
+import { NativeControlsScreen } from './screens/NativeControlsScreen'
+import { NavigationSplitScreen } from './screens/NavigationSplitScreen'
 import { ScrollScreen } from './screens/ScrollScreen'
 import { TextInputScreen } from './screens/TextInputScreen'
 import { TransformsTextScreen } from './screens/TransformsTextScreen'
@@ -32,6 +34,8 @@ type ScreenId =
   | 'd-pointer'
   | 'list'
   | 'glass'
+  | 'controls'
+  | 'split'
 
 const tabs: readonly { id: ScreenId; label: string; key: string }[] = [
   { id: 'counter', label: 'Tab:Counter', key: '1' },
@@ -46,7 +50,9 @@ const tabs: readonly { id: ScreenId; label: string; key: string }[] = [
   { id: 'd-system', label: 'Tab:System', key: '0' },
   { id: 'd-pointer', label: 'Tab:Pointer', key: '-' },
   { id: 'list', label: 'Tab:List', key: '=' },
-  { id: 'glass', label: 'Tab:Glass', key: '[' },
+  { id: 'glass', label: 'Tab:Glass', key: 'g' },
+  { id: 'controls', label: 'Tab:Controls', key: 'u' },
+  { id: 'split', label: 'Tab:Split', key: 'y' },
 ]
 
 function TabButton({
@@ -224,6 +230,8 @@ export function App() {
             {activeTab === 'd-pointer' ? <DesktopPointerDndScreen /> : null}
             {activeTab === 'list' ? <ListScreen /> : null}
             {activeTab === 'glass' ? <GlassScreen /> : null}
+            {activeTab === 'controls' ? <NativeControlsScreen /> : null}
+            {activeTab === 'split' ? <NavigationSplitScreen /> : null}
           </>
         )}
       </View>

@@ -152,7 +152,7 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
 
   let view: DesktopControlHostView<NSScrollView>
   let layoutNode: LayoutNode
-  var parentReference: (any HybridViewSpec)?
+  weak var parentReference: (any HybridViewSpec)?
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
 
   private let scrollView: NSScrollView
@@ -254,7 +254,6 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
     outline.outlineTableColumn = column
     outline.headerView = nil
     outline.style = .sourceList
-    outline.selectionHighlightStyle = .sourceList
     outline.floatsGroupRows = false
     outline.allowsMultipleSelection = false
     outline.allowsEmptySelection = false
@@ -309,9 +308,15 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
     onContextMenuActionListener = nil
     activeContextMenuTarget = nil
     outlineView.contextMenuProvider = nil
+    outlineView.unregisterDraggedTypes()
     outlineView.dataSource = nil
     outlineView.delegate = nil
     delegateProxy.owner = nil
+    rootNodes.removeAll()
+    nodesById.removeAll()
+    outlineView.reloadData()
+    outlineView.removeFromSuperview()
+    scrollView.documentView = nil
   }
 
   // MARK: - Tree & Rendering

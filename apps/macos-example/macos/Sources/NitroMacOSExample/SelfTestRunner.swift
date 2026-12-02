@@ -5,9 +5,47 @@ import Darwin
 import Foundation
 import Metal
 import NitroDesktop
+import NitroUINavigation
 import NitroUIRenderer
 import NitroUIRuntime
 import QuartzCore
+
+struct DisplaySleepState {
+  let mainDisplayAsleep: Bool
+  let mainDisplayInactive: Bool
+  let screenLocked: Bool
+
+  var isDisplayAsleepOrLocked: Bool {
+    mainDisplayAsleep || mainDisplayInactive || screenLocked
+  }
+
+  var description: String {
+    var parts: [String] = []
+    if mainDisplayAsleep { parts.append("CGDisplayIsAsleep=true") }
+    if mainDisplayInactive { parts.append("CGDisplayIsActive=false") }
+    if screenLocked { parts.append("CGSSessionScreenIsLocked=1") }
+    return parts.isEmpty ? "awake" : parts.joined(separator: ",")
+  }
+
+  static func current() -> DisplaySleepState {
+    let mainID = CGMainDisplayID()
+    let asleep = CGDisplayIsAsleep(mainID) != 0
+    let active = CGDisplayIsActive(mainID) != 0
+    var locked = false
+    if let dict = CGSessionCopyCurrentDictionary() as? [String: Any] {
+      if let flag = dict["CGSSessionScreenIsLocked"] as? Bool {
+        locked = flag
+      } else if let num = dict["CGSSessionScreenIsLocked"] as? NSNumber {
+        locked = num.intValue != 0
+      }
+    }
+    return DisplaySleepState(
+      mainDisplayAsleep: asleep,
+      mainDisplayInactive: !active,
+      screenLocked: locked
+    )
+  }
+}
 
 private struct JSCheckOutcome: Codable {
   let name: String
@@ -19,15 +57,19 @@ private struct SelfTestSummary: Codable {
   let passed: Bool
   let checksPassed: Int
   let checksFailed: Int
+  let checksSkipped: Int
+  let displayState: String
   let screenshots: [String]
+  let skipped: [String]
   let failures: [String]
   let details: [String: String]
 }
 
 @MainActor
 final class SelfTestRunner {
-  private unowned let delegate: ExampleAppDelegate
+  unowned let delegate: ExampleAppDelegate
   private var failures: [String] = []
+  private var skipped: [String] = []
   private var details: [String: String] = [:]
   private var screenshots: [String] = []
   private var eventCounter: Int = 1
@@ -47,7 +89,7 @@ final class SelfTestRunner {
     }
   }
 
-  private func sleepMs(_ ms: UInt64) async {
+  func sleepMs(_ ms: UInt64) async {
     await withCheckedContinuation { continuation in
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(ms))) {
         continuation.resume()
@@ -55,11 +97,17 @@ final class SelfTestRunner {
     }
   }
 
-  private func record(_ name: String, passed: Bool, detail: String) {
+  func record(_ name: String, passed: Bool, detail: String) {
     details[name] = detail
     if !passed {
       failures.append("\(name): \(detail)")
     }
+  }
+
+  func recordSkipped(_ name: String, detail: String) {
+    let message = "skipped: display asleep (\(detail))"
+    details[name] = message
+    skipped.append("\(name): \(message)")
   }
 
   private func runAll() async {
@@ -164,6 +212,8 @@ final class SelfTestRunner {
     await runDesktopPartBChecks(window: window, contentView: contentView)
     await runDesktopPointerDndAndGalleryChecks(window: window, contentView: contentView)
     await runDesktop20WindowLeakCheck()
+    await runNativeControlsChecks(window: window, contentView: contentView)
+    await runNavigationSplitChecks(window: window, contentView: contentView)
   }
 
   // MARK: - Part A.3: Shadow Resize Benchmark (100 shadowed views)
@@ -614,13 +664,20 @@ final class SelfTestRunner {
       contentView.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
       let afterScroll = NitroListDiagnostics.inspect(in: contentView).first
-      record(
-        "list.wheelScrollAndRecycle",
-        passed: (afterScroll?.scrollOffset.y ?? 0) > 100
-          && (afterScroll?.liveCellCount ?? 999) < 40
-          && (afterScroll?.blankVisibleRowCount ?? 1) == 0,
-        detail: "offsetY=\(afterScroll?.scrollOffset.y ?? -1) live=\(afterScroll?.liveCellCount ?? -1) active=\(afterScroll?.activeCellCount ?? -1) pooled=\(afterScroll?.pooledCellCount ?? -1) blank=\(afterScroll?.blankVisibleRowCount ?? -1)"
-      )
+      let wheelMoved = (afterScroll?.scrollOffset.y ?? 0) > 100
+      let wheelDetail = "offsetY=\(afterScroll?.scrollOffset.y ?? -1) live=\(afterScroll?.liveCellCount ?? -1) active=\(afterScroll?.activeCellCount ?? -1) pooled=\(afterScroll?.pooledCellCount ?? -1) blank=\(afterScroll?.blankVisibleRowCount ?? -1)"
+      let sleepState = DisplaySleepState.current()
+      if !wheelMoved && sleepState.isDisplayAsleepOrLocked {
+        recordSkipped("list.wheelScrollAndRecycle", detail: "\(sleepState.description); \(wheelDetail)")
+      } else {
+        record(
+          "list.wheelScrollAndRecycle",
+          passed: wheelMoved
+            && (afterScroll?.liveCellCount ?? 999) < 40
+            && (afterScroll?.blankVisibleRowCount ?? 1) == 0,
+          detail: wheelDetail
+        )
+      }
     }
 
     // Anchor item alignment + clear on user scroll.
@@ -690,11 +747,18 @@ final class SelfTestRunner {
       }
       await sleepMs(40)
       let outerAfterY = outerScroll.contentView.bounds.origin.y
-      record(
-        "list.horizontalAndNestedScroll",
-        passed: horizOffsetX > 40 && outerAfterY > outerBeforeY,
-        detail: "horizOffsetX=\(horizOffsetX) outerY \(outerBeforeY)->\(outerAfterY)"
-      )
+      let horizWheelPassed = horizOffsetX > 40 && outerAfterY > outerBeforeY
+      let horizDetail = "horizOffsetX=\(horizOffsetX) outerY \(outerBeforeY)->\(outerAfterY)"
+      let sleepState = DisplaySleepState.current()
+      if !horizWheelPassed && sleepState.isDisplayAsleepOrLocked {
+        recordSkipped("list.horizontalAndNestedScroll", detail: "\(sleepState.description); \(horizDetail)")
+      } else {
+        record(
+          "list.horizontalAndNestedScroll",
+          passed: horizWheelPassed,
+          detail: horizDetail
+        )
+      }
     }
 
     // Live window resize re-layout with no blank visible rows.
@@ -1015,11 +1079,18 @@ final class SelfTestRunner {
     await sleepMs(80)
     let outerY2 = outer.contentView.bounds.origin.y
 
-    record(
-      "partB.scrollView.nestedAndWheel",
-      passed: innerX1 > innerX0 && outerY1 > outerY0 && outerY2 > outerY1,
-      detail: "innerX: \(innerX0)->\(innerX1) (doc=\(inner.documentView?.frame.size ?? .zero), vis=\(inner.contentView.bounds.size)), outerY: \(outerY0)->\(outerY1)->\(outerY2)"
-    )
+    let scrollPassed = innerX1 > innerX0 && outerY1 > outerY0 && outerY2 > outerY1
+    let scrollDetail = "innerX: \(innerX0)->\(innerX1) (doc=\(inner.documentView?.frame.size ?? .zero), vis=\(inner.contentView.bounds.size)), outerY: \(outerY0)->\(outerY1)->\(outerY2)"
+    let sleepState = DisplaySleepState.current()
+    if !scrollPassed && sleepState.isDisplayAsleepOrLocked {
+      recordSkipped("partB.scrollView.nestedAndWheel", detail: "\(sleepState.description); \(scrollDetail)")
+    } else {
+      record(
+        "partB.scrollView.nestedAndWheel",
+        passed: scrollPassed,
+        detail: scrollDetail
+      )
+    }
   }
 
   // MARK: - Section 5: TextInput, IME, Edit Menu, Tab Order, Undo
@@ -1323,7 +1394,7 @@ final class SelfTestRunner {
 
   // MARK: - Part B: Accessibility, Desktop APIs, Pointer/DnD & 20-Window Leak Check
 
-  private func evalJS(_ expression: String) -> String? {
+  func evalJS(_ expression: String) -> String? {
     guard let runtime = delegate.activeRuntime else { return nil }
     let url = FileManager.default.temporaryDirectory
       .appendingPathComponent("nitro-eval-\(UUID().uuidString).js")
@@ -1979,12 +2050,17 @@ final class SelfTestRunner {
   private func finish() {
     let total = details.count
     let failedCount = failures.count
-    let passedCount = total - failedCount
+    let skippedCount = skipped.count
+    let passedCount = total - failedCount - skippedCount
+    let displayState = DisplaySleepState.current().description
     let summary = SelfTestSummary(
-      passed: failures.isEmpty,
+      passed: failures.isEmpty && skipped.isEmpty,
       checksPassed: passedCount,
       checksFailed: failedCount,
+      checksSkipped: skippedCount,
+      displayState: displayState,
       screenshots: screenshots,
+      skipped: skipped,
       failures: failures,
       details: details
     )
@@ -2005,12 +2081,19 @@ final class SelfTestRunner {
       exit(1)
     }
     fflush(stdout)
-    exit(summary.passed ? 0 : 1)
+    // Exit codes: 0 = all passed, 1 = failures, 2 = zero failures with skipped checks (e.g. display asleep).
+    if !failures.isEmpty {
+      exit(1)
+    }
+    if !skipped.isEmpty {
+      exit(2)
+    }
+    exit(0)
   }
 
   // MARK: - Event Helpers
 
-  private func clickTab(_ label: String, in window: NSWindow, contentView: NSView) async -> Bool {
+  func clickTab(_ label: String, in window: NSWindow, contentView: NSView) async -> Bool {
     guard let tabView = findViewContainingText(in: contentView, exact: label) else {
       record("nav.\(label)", passed: false, detail: "Could not locate tab '\(label)'")
       return false
@@ -2043,7 +2126,7 @@ final class SelfTestRunner {
     )
   }
 
-  private func sendClick(in window: NSWindow, view: NSView) {
+  func sendClick(in window: NSWindow, view: NSView) {
     let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
     let windowPoint = view.convert(center, to: nil)
     sendClickAtWindowPoint(in: window, point: windowPoint)
@@ -2128,7 +2211,7 @@ final class SelfTestRunner {
     window.sendEvent(nsEvent)
   }
 
-  private func sendKeyDown(
+  func sendKeyDown(
     in window: NSWindow,
     characters: String,
     keyCode: UInt16,
@@ -2190,7 +2273,7 @@ final class SelfTestRunner {
 
   // MARK: - View Tree Queries & Screenshots
 
-  private func allSubviews(in root: NSView) -> [NSView] {
+  func allSubviews(in root: NSView) -> [NSView] {
     var result: [NSView] = [root]
     for subview in root.subviews {
       result.append(contentsOf: allSubviews(in: subview))
@@ -2207,7 +2290,7 @@ final class SelfTestRunner {
     return result
   }
 
-  private func findText(in root: NSView, prefix: String) -> String? {
+  func findText(in root: NSView, prefix: String) -> String? {
     for view in allSubviews(in: root) {
       if view.accessibilityRole() == .staticText,
          let value = view.accessibilityValue() as? String,
@@ -2251,7 +2334,7 @@ final class SelfTestRunner {
     return nil
   }
 
-  private func captureScreenshot(of view: NSView, to path: String) {
+  func captureScreenshot(of view: NSView, to path: String) {
     do {
       let bounds = view.bounds
       guard let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else {
