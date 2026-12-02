@@ -8,6 +8,7 @@ let package = Package(
   dependencies: [
     .package(path: "../../../packages/nitro-ui-runtime"),
     .package(path: "../../../packages/nitro-ui-layout-starlight"),
+    .package(path: "../../../packages/nitro-ui-desktop"),
   ],
   targets: [
     .executableTarget(
@@ -20,11 +21,20 @@ let package = Package(
         .interoperabilityMode(.Cxx),
       ]
     ),
+    .target(
+      name: "NitroAppModules",
+      dependencies: [
+        .product(name: "NitroDesktop", package: "nitro-ui-desktop"),
+      ],
+      publicHeadersPath: "include"
+    ),
     .executableTarget(
       name: "NitroMacOSExample",
       dependencies: [
         .product(name: "NitroUIRuntime", package: "nitro-ui-runtime"),
         .product(name: "NitroLayoutProvider", package: "nitro-ui-layout-starlight"),
+        .product(name: "NitroDesktop", package: "nitro-ui-desktop"),
+        .target(name: "NitroAppModules"),
       ],
       swiftSettings: [
         .interoperabilityMode(.Cxx),

@@ -1,0 +1,28 @@
+{
+  "name": "nitro-ui-desktop",
+  "version": "0.0.1",
+  "private": true,
+  "dependencies": {
+    "nitro-core": "catalog:",
+    "nitro-ui-core": "workspace:*",
+    "nitro-ui-renderer": "workspace:*",
+    "react": "19.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "nitrogen": "catalog:"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "specs": "bun run --bun nitrogen"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "imports": {
+    "#nitro/*": "./nitrogen/generated/shared/javascript/*.cjs"
+  },
+  "license": "MIT"
+}

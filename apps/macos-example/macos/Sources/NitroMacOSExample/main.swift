@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import NitroAppModules
 import NitroUIRuntime
 
 @MainActor
@@ -8,6 +9,10 @@ final class ExampleAppDelegate: NitroUIAppDelegate {
 
   override var windowTitle: String { "NitroUI macOS Example" }
   override var defaultContentSize: CGSize { CGSize(width: 720, height: 540) }
+
+  override func registerAppModules() {
+    nitroUIRegisterAppModules()
+  }
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
     super.applicationDidFinishLaunching(notification)

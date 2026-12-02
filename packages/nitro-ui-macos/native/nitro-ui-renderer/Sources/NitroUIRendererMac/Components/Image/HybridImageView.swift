@@ -89,6 +89,30 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
     updateContentGravity()
   }
 
+  public override func isAccessibilityElement() -> Bool {
+    return !isHidden
+  }
+
+  public override func accessibilityRole() -> NSAccessibility.Role? {
+    if let explicit = nitroAccessibilityRole {
+      return explicit
+    }
+    if super.accessibilityRole() == .button {
+      return .button
+    }
+    return .image
+  }
+
+  public override func accessibilityLabel() -> String? {
+    if let explicit = nitroAccessibilityLabel {
+      return explicit
+    }
+    if let description = image?.accessibilityDescription, !description.isEmpty {
+      return description
+    }
+    return super.accessibilityLabel()
+  }
+
   func setDropShadows(_ shadows: [DropShadowOptions]) throws {
     if let shadowChain, shadowChain.options == shadows { return }
     if shadowChain == nil && shadows.isEmpty { return }

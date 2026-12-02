@@ -33,6 +33,22 @@ final class NitroTextEditorView: NSTextView {
     return true
   }
 
+  override func accessibilityRole() -> NSAccessibility.Role? {
+    return isMultiline ? .textArea : .textField
+  }
+
+  override func accessibilityLabel() -> String? {
+    if let explicit = super.accessibilityLabel(), !explicit.isEmpty {
+      return explicit
+    }
+    return accessibilityPlaceholderValue() as? String
+  }
+
+  override func isAccessibilityEnabled() -> Bool {
+    let hostEnabled = (enclosingScrollView?.superview as? NitroTextInputHostView)?.isUserInteractionEnabled ?? true
+    return isEditable && hostEnabled
+  }
+
   override func doCommand(by selector: Selector) {
     if selector == #selector(NSResponder.insertTab(_:)) {
       if focusSiblingTextInput(forward: true) {

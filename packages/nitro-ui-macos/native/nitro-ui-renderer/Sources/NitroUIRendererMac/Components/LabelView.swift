@@ -80,16 +80,20 @@ final class LabelView: FlippedView {
     }
   }
 
+  override func isAccessibilityElement() -> Bool {
+    return !isHidden
+  }
+
   override func accessibilityRole() -> NSAccessibility.Role? {
-    return .staticText
+    return nitroAccessibilityRole ?? .staticText
   }
 
   override func accessibilityValue() -> Any? {
-    return text
+    return text ?? ""
   }
 
   override func accessibilityLabel() -> String? {
-    return text
+    return nitroAccessibilityLabel ?? text
   }
 
   override func setFrameSize(_ newSize: NSSize) {

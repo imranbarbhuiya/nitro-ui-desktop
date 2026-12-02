@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "classes": {
+    "NativeDesktopWindow": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopWindow"
+        },
+        "language": "swift"
+      }
+    }
+  }
+}

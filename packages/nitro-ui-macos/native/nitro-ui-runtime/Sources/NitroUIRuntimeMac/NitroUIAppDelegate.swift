@@ -9,11 +9,16 @@ public import NitroUIRenderer
 
 /// Runs the app's JavaScript in a native AppKit host and manages its main window.
 @MainActor
-open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, @MainActor RuntimeReloadableAppDelegate {
+open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, @MainActor RuntimeReloadableAppDelegate, @MainActor NitroDesktopHostDelegate {
   private var runtime: JSRuntime?
   public var activeRuntime: JSRuntime? { runtime }
   public private(set) var window: NSWindow?
   private var activeScene: MacWindowScene?
+  public var shouldTerminateAfterLastWindowClosedHandler: (() -> Bool)?
+  public var shouldTerminateHandler: (() -> Bool)?
+  public var dockMenuProvider: (() -> NSMenu?)?
+  public var openURLsHandler: (([URL]) -> Void)?
+  public var beforeReloadHandler: (() -> Void)?
 
   open var windowTitle: String {
     Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
@@ -25,15 +30,37 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     CGSize(width: 640, height: 480)
   }
 
+  /// Override in an app subclass to register app-level Nitro modules before JS evaluates.
+  open func registerAppModules() {}
+
   open func applicationDidFinishLaunching(_ notification: Notification) {
     setupMainMenu()
     runtime = JSRuntime()
+    registerAppModules()
     runJavaScript()
     mountRoot()
   }
 
   open func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    if let handler = shouldTerminateAfterLastWindowClosedHandler {
+      return handler()
+    }
     return false
+  }
+
+  open func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if let handler = shouldTerminateHandler {
+      return handler() ? .terminateNow : .terminateCancel
+    }
+    return .terminateNow
+  }
+
+  open func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+    return dockMenuProvider?()
+  }
+
+  open func application(_ application: NSApplication, open urls: [URL]) {
+    openURLsHandler?(urls)
   }
 
   open func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -58,6 +85,7 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     // JavaScript calls this, so the old runtime is replaced after the call returns.
     DispatchQueue.main.async {
       autoreleasepool {
+        self.beforeReloadHandler?()
         RegisterRootCallback.clear()
         if let existingWindow = self.window {
           NitroWindowTeardown.teardown(existingWindow)
@@ -68,6 +96,7 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         self.runtime = nil
       }
       self.runtime = JSRuntime()
+      self.registerAppModules()
       self.runJavaScript()
       self.mountRoot()
     }

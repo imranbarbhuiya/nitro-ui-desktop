@@ -21,6 +21,7 @@ private final class TapActionTarget: NSObject {
 final class NitroTapGestureRecognizer: NSGestureRecognizer {
   var numberOfTapsRequired: Int = 1
   var numberOfTouchesRequired: Int = 1
+  var accessibilityPressHandler: (() -> Bool)?
 
   private var downWindowPoint: NSPoint?
   private var trackingClick = false
@@ -124,9 +125,19 @@ final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGe
     gestureRecognizer.delegate = recognitionDelegate
     gestureRecognizer.target = target
     gestureRecognizer.action = #selector(TapActionTarget.handleTap(_:))
+    gestureRecognizer.accessibilityPressHandler = { [weak self] in
+      guard let self, self.gestureRecognizer.isEnabled, self.owner != nil else { return false }
+      if let shouldBegin = self.gestureRecognizer.delegate?.gestureRecognizerShouldBegin?(self.gestureRecognizer),
+         !shouldBegin {
+        return false
+      }
+      self.handleTap()
+      return true
+    }
   }
 
   func dispose() {
+    gestureRecognizer.accessibilityPressHandler = nil
     gestureRecognizerShouldBegin = nil
     onTap = nil
     actionTarget = nil

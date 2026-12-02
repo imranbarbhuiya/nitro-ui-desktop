@@ -1,0 +1,53 @@
+internal import AppKit
+internal import Foundation
+internal import NitroModules
+internal import NitroUIRenderer
+
+/// Reports errors thrown from JS callbacks invoked asynchronously from desktop UI events.
+enum DesktopErrorHandler {
+  static func report(_ error: any Error) {
+    UIErrorHandler.report(error)
+  }
+}
+
+/// Coordinates runtime-reload teardown across all desktop subsystems (windows, trays,
+/// shortcuts, app listeners) via `NitroDesktopHostDelegate.beforeReloadHandler`.
+final class DesktopLifecycleCoordinator {
+  nonisolated(unsafe) static let shared = DesktopLifecycleCoordinator()
+
+  private var cleanupHandlers: [UUID: () -> Void] = [:]
+  private var installed = false
+
+  private init() {}
+
+  func ensureInstalled() {
+    guard !installed, let host = NSApp?.delegate as? any NitroDesktopHostDelegate else {
+      return
+    }
+    installed = true
+    let previous = host.beforeReloadHandler
+    host.beforeReloadHandler = { [weak self] in
+      self?.runAllCleanups()
+      previous?()
+    }
+  }
+
+  func registerCleanup(_ handler: @escaping () -> Void) -> UUID {
+    ensureInstalled()
+    let id = UUID()
+    cleanupHandlers[id] = handler
+    return id
+  }
+
+  func unregisterCleanup(_ id: UUID) {
+    cleanupHandlers.removeValue(forKey: id)
+  }
+
+  private func runAllCleanups() {
+    let handlers = Array(cleanupHandlers.values)
+    cleanupHandlers.removeAll()
+    for handler in handlers {
+      handler()
+    }
+  }
+}

@@ -4,6 +4,8 @@ internal import QuartzCore
 open class FlippedView: NSView, InteractionControllableView, TransformableView {
   public var isUserInteractionEnabled: Bool = true
   public var nitroTransform = NitroTransformState()
+  public var nitroAccessibilityLabel: String?
+  public var nitroAccessibilityRole: NSAccessibility.Role?
   var onFrameSizeChanged: ((CGSize) -> Void)?
 
   var nitroBackgroundColor: NSColor? {
@@ -138,5 +140,77 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     let created = makeBackingLayer()
     layer = created
     return created
+  }
+
+  // MARK: - Accessibility
+
+  private var activeTapRecognizer: NitroTapGestureRecognizer? {
+    for recognizer in gestureRecognizers {
+      if let tap = recognizer as? NitroTapGestureRecognizer,
+         tap.isEnabled,
+         tap.numberOfTouchesRequired <= 1 {
+        return tap
+      }
+    }
+    return nil
+  }
+
+  private static func collectAccessibleText(in view: NSView, into parts: inout [String]) {
+    if view.isHidden || view.alphaValue <= 0.01 {
+      return
+    }
+    if let label = view as? LabelView {
+      if let text = label.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+        parts.append(text)
+      }
+      return
+    }
+    for subview in view.subviews {
+      collectAccessibleText(in: subview, into: &parts)
+    }
+  }
+
+  open override func isAccessibilityElement() -> Bool {
+    if isHidden {
+      return false
+    }
+    if nitroAccessibilityRole != nil || nitroAccessibilityLabel != nil {
+      return true
+    }
+    if activeTapRecognizer != nil && isUserInteractionEnabled {
+      return true
+    }
+    return super.isAccessibilityElement()
+  }
+
+  open override func accessibilityRole() -> NSAccessibility.Role? {
+    if let nitroAccessibilityRole {
+      return nitroAccessibilityRole
+    }
+    if activeTapRecognizer != nil && isUserInteractionEnabled {
+      return .button
+    }
+    return super.accessibilityRole()
+  }
+
+  open override func accessibilityLabel() -> String? {
+    if let nitroAccessibilityLabel {
+      return nitroAccessibilityLabel
+    }
+    if activeTapRecognizer != nil {
+      var parts: [String] = []
+      Self.collectAccessibleText(in: self, into: &parts)
+      if !parts.isEmpty {
+        return parts.joined(separator: " ")
+      }
+    }
+    return super.accessibilityLabel()
+  }
+
+  open override func accessibilityPerformPress() -> Bool {
+    guard !isHidden, isUserInteractionEnabled, let tap = activeTapRecognizer else {
+      return super.accessibilityPerformPress()
+    }
+    return tap.accessibilityPressHandler?() ?? false
   }
 }
