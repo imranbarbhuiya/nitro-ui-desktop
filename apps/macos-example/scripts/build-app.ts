@@ -1,9 +1,10 @@
-import { chmod, copyFile, mkdir, rm } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, readdir, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { spawn } from 'bun'
-import { bundleMacOS } from './bundle'
+import { bundleMacOS, type BuildConfiguration } from './bundle'
 
 const appRoot = resolve(import.meta.dir, '..')
+const repoRoot = resolve(appRoot, '../..')
 const macosDir = resolve(appRoot, 'macos')
 const buildDir = resolve(appRoot, 'build')
 const appBundlePath = resolve(buildDir, 'NitroUIExample.app')
@@ -21,20 +22,91 @@ async function runOrThrow(command: string[], cwd: string, env: Record<string, st
   }
 }
 
-export async function buildMacOSApp(): Promise<string> {
-  const bundleFile = await bundleMacOS()
+async function compileAssetCatalogIfNonEmpty(assetCatalogPath: string, resourcesDir: string): Promise<void> {
+  const entries = await readdir(assetCatalogPath)
+  const hasAssets = entries.some((entry) => entry.endsWith('.imageset') || entry.endsWith('.dataset'))
+  if (!hasAssets) {
+    return
+  }
+  await runOrThrow(
+    [
+      'xcrun',
+      'actool',
+      '--compile',
+      resourcesDir,
+      '--platform',
+      'macosx',
+      '--minimum-deployment-target',
+      '13.0',
+      assetCatalogPath,
+    ],
+    appRoot,
+    process.env
+  )
+}
+
+async function compileStaticFramework(frameworkSource: string): Promise<string> {
+  const objectFile = resolve(buildDir, 'NitroUIFramework.o')
+  const hermesGeneratedInclude = resolve(repoRoot, 'packages/nitro-hermes/Generated/include')
+  const hermesInclude = resolve(repoRoot, 'packages/nitro-hermes/hermes/include')
+  const runtimeCxxInclude = resolve(repoRoot, 'packages/nitro-ui-runtime/Sources/NitroUIRuntimeCxx/include')
+  await runOrThrow(
+    [
+      'xcrun',
+      'clang',
+      '-c',
+      '-O3',
+      '-w',
+      '-mmacosx-version-min=13.0',
+      '-fno-modules',
+      '-DSTATIC_HERMES',
+      '-DNDEBUG',
+      '-fno-strict-aliasing',
+      '-fno-strict-overflow',
+      '-I',
+      hermesGeneratedInclude,
+      '-I',
+      hermesInclude,
+      '-I',
+      runtimeCxxInclude,
+      '-o',
+      objectFile,
+      frameworkSource,
+    ],
+    appRoot,
+    process.env
+  )
+  return objectFile
+}
+
+export async function buildMacOSApp(configuration: BuildConfiguration = 'debug'): Promise<string> {
+  const bundleOutput = await bundleMacOS(configuration)
   const env: Record<string, string | undefined> = {
     ...process.env,
     NITRO_UI_PLATFORM: 'macos',
   }
 
-  await runOrThrow(
-    ['swift', 'build', '-j', '4', '--package-path', macosDir, '--product', 'NitroMacOSExample'],
-    appRoot,
-    env
-  )
+  const swiftArgs = [
+    'swift',
+    'build',
+    '-c',
+    configuration,
+    '-j',
+    '4',
+    '--package-path',
+    macosDir,
+    '--product',
+    'NitroMacOSExample',
+  ]
 
-  const binarySource = resolve(macosDir, '.build/debug/NitroMacOSExample')
+  if (bundleOutput.frameworkSource !== undefined) {
+    const objectFile = await compileStaticFramework(bundleOutput.frameworkSource)
+    swiftArgs.push('-Xlinker', objectFile)
+  }
+
+  await runOrThrow(swiftArgs, appRoot, env)
+
+  const binarySource = resolve(macosDir, `.build/${configuration}/NitroMacOSExample`)
   const contentsDir = resolve(appBundlePath, 'Contents')
   const macOSBinDir = resolve(contentsDir, 'MacOS')
   const resourcesDir = resolve(contentsDir, 'Resources')
@@ -47,13 +119,15 @@ export async function buildMacOSApp(): Promise<string> {
   await copyFile(binarySource, binaryDestination)
   await chmod(binaryDestination, 0o755)
   await copyFile(resolve(macosDir, 'Info.plist'), resolve(contentsDir, 'Info.plist'))
-  await copyFile(bundleFile, resolve(resourcesDir, 'main.js'))
+  await copyFile(bundleOutput.bundleFile, resolve(resourcesDir, bundleOutput.bundleResourceName))
+  await compileAssetCatalogIfNonEmpty(bundleOutput.assetCatalogPath, resourcesDir)
 
   await runOrThrow(['codesign', '--force', '--sign', '-', appBundlePath], appRoot, process.env)
   return appBundlePath
 }
 
 if (import.meta.main) {
-  const appPath = await buildMacOSApp()
-  console.log(`Built ${appPath}`)
+  const configuration: BuildConfiguration = process.argv.includes('--release') ? 'release' : 'debug'
+  const appPath = await buildMacOSApp(configuration)
+  console.log(`Built ${appPath} (${configuration})`)
 }

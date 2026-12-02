@@ -5,9 +5,13 @@
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
     "bundle": "bun run scripts/bundle.ts",
+    "bundle:release": "bun run scripts/bundle.ts --release",
     "build": "bun run scripts/build-app.ts",
+    "build:release": "bun run scripts/build-app.ts --release",
     "start": "bun run scripts/run.ts",
+    "start:release": "bun run scripts/run.ts --release",
     "self-test": "bun run scripts/run.ts --self-test",
+    "self-test:release": "bun run scripts/run.ts --self-test --release",
     "step0": "bun run scripts/step0.ts"
   },
   "dependencies": {

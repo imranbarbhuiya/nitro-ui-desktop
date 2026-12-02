@@ -1,9 +1,11 @@
 import { resolve } from 'node:path'
 import { spawn } from 'bun'
 import { buildMacOSApp } from './build-app'
+import type { BuildConfiguration } from './bundle'
 
 const selfTest = process.argv.includes('--self-test')
-const appPath = await buildMacOSApp()
+const configuration: BuildConfiguration = process.argv.includes('--release') ? 'release' : 'debug'
+const appPath = await buildMacOSApp(configuration)
 const executable = resolve(appPath, 'Contents/MacOS/NitroMacOSExample')
 
 const env: Record<string, string | undefined> = selfTest
