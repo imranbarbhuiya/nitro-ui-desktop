@@ -13,7 +13,7 @@ public protocol HybridGestureRecognizer: AnyObject {
 extension HybridGestureRecognizer {
   var numberOfTouches: Double {
     switch gestureRecognizer.state {
-    case .began, .changed, .ended:
+    case .began, .changed:
       return 1
     default:
       return 0

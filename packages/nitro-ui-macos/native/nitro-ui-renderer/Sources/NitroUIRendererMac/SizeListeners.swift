@@ -20,4 +20,8 @@ final class SizeListeners {
       listener(size)
     }
   }
+
+  func removeAll() {
+    listeners.removeAll()
+  }
 }

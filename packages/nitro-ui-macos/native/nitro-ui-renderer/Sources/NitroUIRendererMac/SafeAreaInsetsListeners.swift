@@ -19,4 +19,8 @@ final class SafeAreaInsetsListeners {
       listener(insets)
     }
   }
+
+  func removeAll() {
+    listeners.removeAll()
+  }
 }

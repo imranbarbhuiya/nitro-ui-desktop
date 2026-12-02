@@ -2,8 +2,90 @@ public import AppKit
 internal import Foundation
 public import NitroModules
 
+private final class NitroModalPresentationAnimator: NSObject, NSViewControllerPresentationAnimator {
+  var presentAnimated: Bool
+  var dismissAnimated: Bool = true
+  var onPresentFinished: (() -> Void)?
+  var onDismissFinished: (() -> Void)?
+
+  init(presentAnimated: Bool, onPresentFinished: (() -> Void)?) {
+    self.presentAnimated = presentAnimated
+    self.onPresentFinished = onPresentFinished
+    super.init()
+  }
+
+  func cancelForTeardown() {
+    presentAnimated = false
+    dismissAnimated = false
+    onPresentFinished = nil
+    onDismissFinished = nil
+  }
+
+  func animatePresentation(
+    of viewController: NSViewController,
+    from fromViewController: NSViewController
+  ) {
+    let container = fromViewController.view
+    let presentedView = viewController.view
+    presentedView.frame = container.bounds
+    presentedView.autoresizingMask = [.width, .height]
+    container.addSubview(presentedView)
+
+    let completion = onPresentFinished
+    onPresentFinished = nil
+
+    if presentAnimated {
+      presentedView.alphaValue = 0
+      NSAnimationContext.runAnimationGroup({ context in
+        context.duration = 0.25
+        context.allowsImplicitAnimation = true
+        presentedView.animator().alphaValue = 1
+      }, completionHandler: {
+        DispatchQueue.main.async {
+          completion?()
+        }
+      })
+    } else {
+      presentedView.alphaValue = 1
+      DispatchQueue.main.async {
+        completion?()
+      }
+    }
+  }
+
+  func animateDismissal(
+    of viewController: NSViewController,
+    from fromViewController: NSViewController
+  ) {
+    let presentedView = viewController.view
+    let completion = onDismissFinished
+    onDismissFinished = nil
+
+    if dismissAnimated {
+      NSAnimationContext.runAnimationGroup({ context in
+        context.duration = 0.25
+        context.allowsImplicitAnimation = true
+        presentedView.animator().alphaValue = 0
+      }, completionHandler: {
+        DispatchQueue.main.async {
+          presentedView.removeFromSuperview()
+          presentedView.alphaValue = 1
+          completion?()
+        }
+      })
+    } else {
+      presentedView.removeFromSuperview()
+      presentedView.alphaValue = 1
+      DispatchQueue.main.async {
+        completion?()
+      }
+    }
+  }
+}
+
 public final class HybridViewController: HybridViewControllerSpec {
   private let controller = CustomViewController()
+  private var presentationAnimators: [ObjectIdentifier: NitroModalPresentationAnimator] = [:]
 
   public var viewController: NSViewController {
     return controller
@@ -60,24 +142,69 @@ public final class HybridViewController: HybridViewControllerSpec {
     animated: Bool,
     completion: any Callback<(), Void>
   ) throws {
-    viewController.presentAsSheet(other.viewController)
-    do {
-      try completion.callSync()
-    } catch {
-      UIErrorHandler.report(error)
+    let target = other.viewController
+    guard target.presentingViewController == nil else {
+      throw RuntimeError("Cannot present a ViewController that is already presented.")
     }
+    let key = ObjectIdentifier(target)
+    let animator = NitroModalPresentationAnimator(presentAnimated: animated) {
+      Self.invokeCompletion(completion)
+    }
+    presentationAnimators[key] = animator
+    if let customTarget = target as? CustomViewController {
+      customTarget.presentationAnimator = animator
+      customTarget.cancelPresentationAnimator = { [weak animator, weak self] in
+        animator?.cancelForTeardown()
+        self?.presentationAnimators.removeValue(forKey: key)
+      }
+      customTarget.onPresentationAnimatorDismissed = { [weak self] in
+        self?.presentationAnimators.removeValue(forKey: key)
+      }
+    }
+    viewController.present(target, animator: animator)
   }
 
   public func dismiss(animated: Bool, completion: any Callback<(), Void>) throws {
-    if let presenting = viewController.presentingViewController {
-      presenting.dismiss(viewController)
-    } else if let presented = viewController.presentedViewControllers?.last {
-      viewController.dismiss(presented)
+    if let presented = viewController.presentedViewControllers?.last {
+      let key = ObjectIdentifier(presented)
+      if let animator = presentationAnimators[key] {
+        animator.dismissAnimated = animated
+        animator.onDismissFinished = { [weak self] in
+          self?.presentationAnimators.removeValue(forKey: key)
+          Self.invokeCompletion(completion)
+        }
+        viewController.dismiss(presented)
+      } else {
+        viewController.dismiss(presented)
+        DispatchQueue.main.async {
+          Self.invokeCompletion(completion)
+        }
+      }
+      return
     }
-    do {
-      try completion.callSync()
-    } catch {
-      UIErrorHandler.report(error)
+
+    if let presenting = viewController.presentingViewController {
+      if let animator = controller.presentationAnimator as? NitroModalPresentationAnimator {
+        animator.dismissAnimated = animated
+        animator.onDismissFinished = { [weak controller] in
+          controller?.onPresentationAnimatorDismissed?()
+          controller?.onPresentationAnimatorDismissed = nil
+          controller?.presentationAnimator = nil
+          Self.invokeCompletion(completion)
+        }
+        presenting.dismiss(viewController)
+      } else {
+        presenting.dismiss(viewController)
+        DispatchQueue.main.async {
+          Self.invokeCompletion(completion)
+        }
+      }
+      return
+    }
+
+    // Nothing is presented: match iOS/Android by completing cleanly without throwing.
+    DispatchQueue.main.async {
+      Self.invokeCompletion(completion)
     }
   }
 
@@ -87,5 +214,13 @@ public final class HybridViewController: HybridViewControllerSpec {
     onPress: any Callback<(), Void>
   ) throws -> ListenerSubscription {
     throw RuntimeError("ViewController.addOnKeyPressedListener is not implemented on macOS yet.")
+  }
+
+  private static func invokeCompletion(_ completion: any Callback<(), Void>) {
+    do {
+      try completion.callSync()
+    } catch {
+      UIErrorHandler.report(error)
+    }
   }
 }

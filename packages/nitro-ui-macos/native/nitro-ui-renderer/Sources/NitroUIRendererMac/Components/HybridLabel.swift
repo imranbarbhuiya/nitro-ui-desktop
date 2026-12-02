@@ -109,7 +109,10 @@ final class HybridLabel: HybridLabelSpec {
     let textColor = NSColor(rgba: rgba)
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = view.resolvedParagraphAlignment
-    paragraph.lineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
+    let containerBreakMode: NSLineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
+    // Multi-line TextKit requires word wrapping on the paragraph style so lines wrap up to
+    // `maximumNumberOfLines` and only the final visible line truncates via `textContainer.lineBreakMode`.
+    paragraph.lineBreakMode = lines == 1 ? containerBreakMode : .byWordWrapping
     if let lineHeight {
       paragraph.minimumLineHeight = CGFloat(lineHeight)
       paragraph.maximumLineHeight = CGFloat(lineHeight)
@@ -122,7 +125,7 @@ final class HybridLabel: HybridLabelSpec {
     ]
     let content = text ?? ""
     view.numberOfLines = lines
-    view.lineBreakMode = paragraph.lineBreakMode
+    view.lineBreakMode = containerBreakMode
     view.attributedText = NSAttributedString(string: content, attributes: attributes)
     NLMarkDirty(layoutNode.ref)
     needsTextUpdate = false

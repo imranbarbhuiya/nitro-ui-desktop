@@ -12,6 +12,10 @@ public final class MacWindowScene {
     self.title = title
     self.defaultContentSize = defaultContentSize
   }
+
+  public func clearManagedWindows() {
+    managedWindows.removeAll()
+  }
 }
 
 public protocol WindowScene {

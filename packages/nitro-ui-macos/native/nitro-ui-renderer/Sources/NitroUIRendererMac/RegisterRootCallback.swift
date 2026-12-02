@@ -6,6 +6,10 @@ public struct RegisterRootCallback {
 
   public static var isRegistered: Bool { onSceneCreated != nil }
 
+  public static func clear() {
+    onSceneCreated = nil
+  }
+
   internal static func registerRoot(
     onSceneCreated: any Callback<any HybridWindowSceneSpec, any HybridWindowSpec>
   ) throws {

@@ -1,39 +1,129 @@
 internal import AppKit
 internal import NitroModules
 
-private final class ClickActionTarget: NSObject {
+private final class TapActionTarget: NSObject {
   let onTrigger: () -> Void
 
   init(onTrigger: @escaping () -> Void) {
     self.onTrigger = onTrigger
   }
 
-  @objc func handleClick(_ recognizer: NSClickGestureRecognizer) {
+  @objc func handleTap(_ recognizer: NitroTapGestureRecognizer) {
     onTrigger()
   }
 }
 
+/// Custom AppKit tap recognizer matching UIKit's `UITapGestureRecognizer` semantics:
+/// - Transform-aware hit testing via `NitroViewGeometry`
+/// - Honors `numberOfTapsRequired` and `numberOfTouchesRequired` (> 1 never fires for a 1-pointer mouse click)
+/// - Deepest enabled recognizer claims the click; ancestors do not fire simultaneously
+/// - Fails when the pointer drags outside bounds or beyond movement tolerance before mouse-up
+final class NitroTapGestureRecognizer: NSGestureRecognizer {
+  var numberOfTapsRequired: Int = 1
+  var numberOfTouchesRequired: Int = 1
+
+  private var downWindowPoint: NSPoint?
+  private var trackingClick = false
+  private static weak var claimedMouseDownEvent: NSEvent?
+
+  private static let maxDragDistance: CGFloat = 12
+
+  override func mouseDown(with event: NSEvent) {
+    guard isEnabled, let view = self.view else {
+      state = .failed
+      return
+    }
+    guard numberOfTouchesRequired <= 1 else {
+      state = .failed
+      return
+    }
+    guard let localPoint = NitroViewGeometry.convertWindowPoint(event.locationInWindow, to: view),
+          view.bounds.contains(localPoint) else {
+      state = .failed
+      return
+    }
+    if Self.claimedMouseDownEvent === event {
+      state = .failed
+      return
+    }
+    if let shouldBegin = delegate?.gestureRecognizerShouldBegin?(self), !shouldBegin {
+      state = .failed
+      return
+    }
+    Self.claimedMouseDownEvent = event
+    downWindowPoint = event.locationInWindow
+    trackingClick = true
+    state = .possible
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    guard trackingClick, let view = self.view, let start = downWindowPoint else {
+      return
+    }
+    let dx = event.locationInWindow.x - start.x
+    let dy = event.locationInWindow.y - start.y
+    if hypot(dx, dy) > Self.maxDragDistance {
+      trackingClick = false
+      state = .failed
+      return
+    }
+    guard let localPoint = NitroViewGeometry.convertWindowPoint(event.locationInWindow, to: view),
+          view.bounds.contains(localPoint) else {
+      trackingClick = false
+      state = .failed
+      return
+    }
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    guard trackingClick, isEnabled, let view = self.view else {
+      return
+    }
+    trackingClick = false
+    if let start = downWindowPoint {
+      let dx = event.locationInWindow.x - start.x
+      let dy = event.locationInWindow.y - start.y
+      if hypot(dx, dy) > Self.maxDragDistance {
+        state = .failed
+        return
+      }
+    }
+    guard let localPoint = NitroViewGeometry.convertWindowPoint(event.locationInWindow, to: view),
+          view.bounds.contains(localPoint) else {
+      state = .failed
+      return
+    }
+    if event.clickCount >= max(1, numberOfTapsRequired) {
+      state = .ended
+    }
+  }
+
+  override func reset() {
+    super.reset()
+    downWindowPoint = nil
+    trackingClick = false
+  }
+}
+
 final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGestureRecognizer {
-  let gestureRecognizer = NSClickGestureRecognizer()
+  let gestureRecognizer = NitroTapGestureRecognizer()
   private lazy var recognitionDelegate = GestureRecognizerDelegate(self) { recognizer, view in
     try recognizer.gestureRecognizerShouldBegin?.callSync((recognizer, view)) ?? true
   }
-  private var actionTarget: ClickActionTarget?
+  private var actionTarget: TapActionTarget?
   weak var owner: (any HybridViewSpec)?
   var gestureRecognizerShouldBegin: (any Callback<(any HybridTapGestureRecognizerSpec, any HybridViewSpec), Bool>)?
   var onTap: (any Callback<(any HybridTapGestureRecognizerSpec, any HybridViewSpec), Void>)?
-  var numberOfTouchesRequired: Double = 1
 
   override init() throws {
     try super.init()
-    let target = ClickActionTarget { [weak self] in
-      self?.handleClick()
+    let target = TapActionTarget { [weak self] in
+      self?.handleTap()
     }
     actionTarget = target
-    gestureRecognizer.buttonMask = 0x1
     gestureRecognizer.delegate = recognitionDelegate
     gestureRecognizer.target = target
-    gestureRecognizer.action = #selector(ClickActionTarget.handleClick(_:))
+    gestureRecognizer.action = #selector(TapActionTarget.handleTap(_:))
   }
 
   func dispose() {
@@ -44,11 +134,16 @@ final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGe
   }
 
   var numberOfTapsRequired: Double {
-    get { Double(gestureRecognizer.numberOfClicksRequired) }
-    set { gestureRecognizer.numberOfClicksRequired = max(1, Int(newValue)) }
+    get { Double(gestureRecognizer.numberOfTapsRequired) }
+    set { gestureRecognizer.numberOfTapsRequired = max(1, Int(newValue)) }
   }
 
-  private func handleClick() {
+  var numberOfTouchesRequired: Double {
+    get { Double(gestureRecognizer.numberOfTouchesRequired) }
+    set { gestureRecognizer.numberOfTouchesRequired = max(1, Int(newValue)) }
+  }
+
+  private func handleTap() {
     guard let owner else { return }
     do {
       try onTap?.callSync((self, owner))

@@ -5,7 +5,8 @@ public import NitroUIRenderer
 /// Runs the app's JavaScript in a native AppKit host and manages its main window.
 @MainActor
 open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, @MainActor RuntimeReloadableAppDelegate {
-  private lazy var runtime = JSRuntime()
+  private var runtime: JSRuntime?
+  public var activeRuntime: JSRuntime? { runtime }
   public private(set) var window: NSWindow?
   private var activeScene: MacWindowScene?
 
@@ -21,6 +22,7 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
   open func applicationDidFinishLaunching(_ notification: Notification) {
     setupMainMenu()
+    runtime = JSRuntime()
     runJavaScript()
     mountRoot()
   }
@@ -39,7 +41,9 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   open func reopenMainWindow() {
     if let window {
       window.makeKeyAndOrderFront(nil)
-      NSApp.activate(ignoringOtherApps: true)
+      if NSApp.activationPolicy() == .regular {
+        NSApp.activate(ignoringOtherApps: true)
+      }
     } else {
       mountRoot()
     }
@@ -48,9 +52,16 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   public func reloadRuntime() {
     // JavaScript calls this, so the old runtime is replaced after the call returns.
     DispatchQueue.main.async {
-      self.window?.close()
-      self.window = nil
-      self.activeScene = nil
+      autoreleasepool {
+        RegisterRootCallback.clear()
+        if let existingWindow = self.window {
+          NitroWindowTeardown.teardown(existingWindow)
+        }
+        self.window = nil
+        self.activeScene?.clearManagedWindows()
+        self.activeScene = nil
+        self.runtime = nil
+      }
       self.runtime = JSRuntime()
       self.runJavaScript()
       self.mountRoot()
@@ -72,6 +83,12 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   }
 
   open func mountRoot() {
+    if let existingWindow = window {
+      NitroWindowTeardown.teardown(existingWindow)
+      window = nil
+    }
+    activeScene?.clearManagedWindows()
+
     let scene = MacWindowScene(title: windowTitle, defaultContentSize: defaultContentSize)
     activeScene = scene
     do {
@@ -85,6 +102,9 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   }
 
   private func runJavaScript() {
+    guard let runtime else {
+      fatalError("JSRuntime was not initialized before running JavaScript.")
+    }
     let url = resolveBundleURL()
     do {
       _ = try runtime.runJavaScript(fromFileURL: url, sourceURL: url)
@@ -111,6 +131,19 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     appMenu.addItem(quitItem)
     appMenuItem.submenu = appMenu
     mainMenu.addItem(appMenuItem)
+
+    let editMenuItem = NSMenuItem()
+    let editMenu = NSMenu(title: "Edit")
+    editMenu.addItem(NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"))
+    editMenu.addItem(NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z"))
+    editMenu.addItem(.separator())
+    editMenu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+    editMenu.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+    editMenu.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+    editMenu.addItem(NSMenuItem(title: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: ""))
+    editMenu.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+    editMenuItem.submenu = editMenu
+    mainMenu.addItem(editMenuItem)
 
     let windowMenuItem = NSMenuItem()
     let windowMenu = NSMenu(title: "Window")
