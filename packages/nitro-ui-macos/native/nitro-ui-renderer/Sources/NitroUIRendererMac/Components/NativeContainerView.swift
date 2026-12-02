@@ -14,6 +14,42 @@ final class NativeContainerView: FlippedView, ShadowContentHost {
     didSet { updateCornerRadius() }
   }
 
+  func setRequestedCornerRadius(_ radius: CGFloat) {
+    let shortestSide = min(bounds.width, bounds.height)
+    let maximumRadius = shortestSide / 2
+    let effectiveRadius = shortestSide > 0 ? min(radius, maximumRadius) : radius
+    let content = styledContent.ensureLayer()
+
+    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+      let fromValue = session.currentPresentedValue(
+        for: content,
+        keyPath: "cornerRadius",
+        fallback: { content.cornerRadius }
+      )
+      NitroAnimationContext.performApplyingModel {
+        self.requestedCornerRadius = radius
+        content.cornerRadius = effectiveRadius
+        self.updateBackgroundGradientCorners()
+      }
+      session.recordLayerChange(
+        layer: content,
+        keyPath: "cornerRadius",
+        fromValue: fromValue,
+        readToValue: { [weak content] in content?.cornerRadius ?? effectiveRadius },
+        syncModel: { [weak self, weak content] value in
+          guard let self, let content, let number = value as? NSNumber else { return }
+          let frozen = CGFloat(number.doubleValue)
+          self.requestedCornerRadius = frozen
+          content.cornerRadius = frozen
+          self.updateBackgroundGradientCorners()
+        }
+      )
+      return
+    }
+
+    requestedCornerRadius = radius
+  }
+
   private var backgroundGradientLayer: CAGradientLayer?
 
   override var nitroBackgroundColor: NSColor? {

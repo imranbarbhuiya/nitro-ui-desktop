@@ -28,6 +28,13 @@ private func backingLayer(of view: NSView) -> CALayer {
   return created
 }
 
+private func extractCGColor(_ value: Any?) -> CGColor? {
+  guard let value else { return nil }
+  let cfObject = value as AnyObject
+  guard CFGetTypeID(cfObject) == CGColor.typeID else { return nil }
+  return (cfObject as! CGColor)
+}
+
 public extension View {
   private var styledContent: NSView {
     if let host = view as? any ShadowContentHost {
@@ -81,16 +88,31 @@ public extension View {
       }
     }
 
-    if let session = NitroAnimationContext.activeSession {
-      let layer = backingLayer(of: styledContent)
-      let fromColor = (layer.presentation() ?? layer).backgroundColor
-      let toColor = nsColor?.cgColor ?? NSColor.clear.cgColor
+    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+      let content = styledContent
+      let layer = backingLayer(of: content)
+      let fromColor = session.currentPresentedValue(
+        for: layer,
+        keyPath: "backgroundColor",
+        fallback: { layer.backgroundColor ?? NSColor.clear.cgColor }
+      )
+      NitroAnimationContext.performApplyingModel {
+        apply()
+      }
+      let fallbackToColor = nsColor?.cgColor ?? NSColor.clear.cgColor
       session.recordLayerChange(
         layer: layer,
         keyPath: "backgroundColor",
         fromValue: fromColor ?? NSColor.clear.cgColor,
-        toValue: toColor,
-        applyFinal: apply
+        readToValue: { [weak layer] in layer?.backgroundColor ?? fallbackToColor },
+        syncModel: { [weak view = self.view, weak layer] value in
+          guard let cgColor = extractCGColor(value) else { return }
+          let frozenColor = NSColor(cgColor: cgColor)
+          if let flipped = view as? FlippedView {
+            flipped.nitroBackgroundColor = frozenColor
+          }
+          layer?.backgroundColor = cgColor
+        }
       )
       return
     }
@@ -101,17 +123,28 @@ public extension View {
     get { Double(view.alphaValue) }
     set {
       let clamped = CGFloat(newValue)
-      if let session = NitroAnimationContext.activeSession {
+      if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
         let layer = backingLayer(of: view)
-        let fromValue = (layer.presentation() ?? layer).opacity
+        let fromValue = session.currentPresentedValue(
+          for: layer,
+          keyPath: "opacity",
+          fallback: { layer.opacity }
+        )
+        NitroAnimationContext.performApplyingModel {
+          self.view.alphaValue = clamped
+        }
         session.recordLayerChange(
           layer: layer,
           keyPath: "opacity",
           fromValue: fromValue,
-          toValue: Float(clamped)
-        ) {
-          self.view.alphaValue = clamped
-        }
+          readToValue: { [weak layer] in layer?.opacity ?? Float(clamped) },
+          syncModel: { [weak view = self.view, weak layer] value in
+            guard let number = value as? NSNumber else { return }
+            let frozen = CGFloat(number.doubleValue)
+            view?.alphaValue = frozen
+            layer?.opacity = Float(frozen)
+          }
+        )
         return
       }
       NitroAnimationContext.performWithoutImplicitAnimations {
@@ -135,14 +168,25 @@ public extension View {
         }
         (self.view as? NativeContainerView)?.needsLayout = true
       }
-      if let session = NitroAnimationContext.activeSession {
-        let fromWidth = (layer.presentation() ?? layer).borderWidth
+      if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+        let fromWidth = session.currentPresentedValue(
+          for: layer,
+          keyPath: "borderWidth",
+          fallback: { layer.borderWidth }
+        )
+        NitroAnimationContext.performApplyingModel {
+          apply()
+        }
         session.recordLayerChange(
           layer: layer,
           keyPath: "borderWidth",
           fromValue: fromWidth,
-          toValue: width,
-          applyFinal: apply
+          readToValue: { [weak layer] in layer?.borderWidth ?? width },
+          syncModel: { [weak view = self.view, weak layer] value in
+            guard let number = value as? NSNumber else { return }
+            layer?.borderWidth = CGFloat(number.doubleValue)
+            (view as? NativeContainerView)?.needsLayout = true
+          }
         )
         return
       }
@@ -188,16 +232,30 @@ public extension View {
       }
     }
 
-    if let session = NitroAnimationContext.activeSession {
+    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
       let layer = backingLayer(of: content)
-      let fromColor = (layer.presentation() ?? layer).borderColor
-      let toColor = nsColor?.cgColor ?? NSColor.clear.cgColor
+      let fromColor = session.currentPresentedValue(
+        for: layer,
+        keyPath: "borderColor",
+        fallback: { layer.borderColor ?? NSColor.clear.cgColor }
+      )
+      NitroAnimationContext.performApplyingModel {
+        apply()
+      }
+      let fallbackToColor = nsColor?.cgColor ?? NSColor.clear.cgColor
       session.recordLayerChange(
         layer: layer,
         keyPath: "borderColor",
         fromValue: fromColor ?? NSColor.clear.cgColor,
-        toValue: toColor,
-        applyFinal: apply
+        readToValue: { [weak layer] in layer?.borderColor ?? fallbackToColor },
+        syncModel: { [weak content, weak layer] value in
+          guard let cgColor = extractCGColor(value) else { return }
+          let frozenColor = NSColor(cgColor: cgColor)
+          if let flipped = content as? FlippedView {
+            flipped.nitroBorderColor = frozenColor
+          }
+          layer?.borderColor = cgColor
+        }
       )
       return
     }
@@ -215,14 +273,25 @@ public extension View {
         }
         (self.view as? NativeContainerView)?.updateBackgroundGradientCorners()
       }
-      if let session = NitroAnimationContext.activeSession {
-        let fromRadius = (layer.presentation() ?? layer).cornerRadius
+      if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+        let fromRadius = session.currentPresentedValue(
+          for: layer,
+          keyPath: "cornerRadius",
+          fallback: { layer.cornerRadius }
+        )
+        NitroAnimationContext.performApplyingModel {
+          apply()
+        }
         session.recordLayerChange(
           layer: layer,
           keyPath: "cornerRadius",
           fromValue: fromRadius,
-          toValue: radius,
-          applyFinal: apply
+          readToValue: { [weak layer] in layer?.cornerRadius ?? radius },
+          syncModel: { [weak view = self.view, weak layer] value in
+            guard let number = value as? NSNumber else { return }
+            layer?.cornerRadius = CGFloat(number.doubleValue)
+            (view as? NativeContainerView)?.updateBackgroundGradientCorners()
+          }
         )
         return
       }
@@ -275,7 +344,10 @@ public extension View {
     }
     if let transformable = view as? any TransformableView {
       let next = Point3D(x: x, y: y, z: z)
-      if transformable.nitroTransform.translation == next {
+      let layer = backingLayer(of: view)
+      if !NitroAnimationContext.isAnimating,
+         !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
+         transformable.nitroTransform.translation == next {
         return
       }
       transformable.nitroTransform.translation = next
@@ -287,7 +359,9 @@ public extension View {
     transform.m41 = CGFloat(x)
     transform.m42 = CGFloat(y)
     transform.m43 = CGFloat(z)
-    if CATransform3DEqualToTransform(layer.transform, transform) {
+    if !NitroAnimationContext.isAnimating,
+       !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
+       CATransform3DEqualToTransform(layer.transform, transform) {
       return
     }
     NitroAnimationContext.performWithoutImplicitAnimations {
@@ -321,7 +395,10 @@ public extension View {
       z: z == 0 ? zeroScaleReplacement : z
     )
     if let transformable = view as? any TransformableView {
-      if transformable.nitroTransform.scale == next {
+      let layer = backingLayer(of: view)
+      if !NitroAnimationContext.isAnimating,
+         !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
+         transformable.nitroTransform.scale == next {
         return
       }
       transformable.nitroTransform.scale = next
@@ -350,7 +427,10 @@ public extension View {
     let radians = degrees.truncatingRemainder(dividingBy: 360) * .pi / 180
     let normalized = atan2(sin(radians), cos(radians))
     if let transformable = view as? any TransformableView {
-      if abs(transformable.nitroTransform.rotationRadians - normalized) < 1e-9 {
+      let layer = backingLayer(of: view)
+      if !NitroAnimationContext.isAnimating,
+         !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
+         abs(transformable.nitroTransform.rotationRadians - normalized) < 1e-9 {
         return
       }
       transformable.nitroTransform.rotationRadians = normalized
@@ -377,45 +457,108 @@ public extension View {
     return NitroViewGeometry.frameInWindow(of: view)
   }
 
-  func setFrame(frame: Frame) throws {
-    let rect = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
-    let apply: () -> Void = {
-      NitroAnimationContext.performWithoutImplicitAnimations {
-        self.view.frame = rect
-        (self.view as? any TransformableView)?.applyNitroTransform()
-      }
-    }
-    if let session = NitroAnimationContext.activeSession {
+  internal func applyAnimatedFrame(_ rect: NSRect) {
+    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
       let layer = backingLayer(of: view)
-      let currentLayer = layer.presentation() ?? layer
-      let fromPosition = currentLayer.position
-      let toPosition = rect.origin
-      let fromBounds = currentLayer.bounds
-      let toBounds = CGRect(origin: .zero, size: rect.size)
-      if fromPosition != toPosition {
+      let fromPositionValue = session.currentPresentedValue(
+        for: layer,
+        keyPath: "position",
+        fallback: { NSValue(point: layer.position) }
+      )
+      let fromBoundsValue = session.currentPresentedValue(
+        for: layer,
+        keyPath: "bounds",
+        fallback: { NSValue(rect: layer.bounds) }
+      )
+      let transformable = view as? any TransformableView
+      let oldModelTransform = layer.transform
+      let fromTransformValue = transformable.map { _ in
+        session.currentPresentedValue(
+          for: layer,
+          keyPath: "transform",
+          fallback: { NSValue(caTransform3D: layer.transform) }
+        )
+      }
+
+      NitroAnimationContext.performApplyingModel {
+        self.view.frame = rect
+        transformable?.applyNitroTransform()
+      }
+
+      let targetPosition = layer.position
+      let targetBounds = layer.bounds
+      let fromPosition = (fromPositionValue as? NSValue)?.pointValue ?? targetPosition
+      let fromBounds = (fromBoundsValue as? NSValue)?.rectValue ?? targetBounds
+
+      if fromPosition != targetPosition || NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "position") {
         session.recordLayerChange(
           layer: layer,
           keyPath: "position",
           fromValue: NSValue(point: fromPosition),
-          toValue: NSValue(point: toPosition),
-          applyFinal: apply
+          readToValue: { [weak layer] in NSValue(point: layer?.position ?? targetPosition) },
+          syncModel: { [weak view = self.view, weak layer] value in
+            guard let view, let layer, let pt = (value as? NSValue)?.pointValue else { return }
+            let anchor = layer.anchorPoint
+            let size = view.frame.size
+            let origin = NSPoint(
+              x: pt.x - size.width * anchor.x,
+              y: pt.y - size.height * anchor.y
+            )
+            view.setFrameOrigin(origin)
+          }
         )
       }
-      if fromBounds != toBounds {
+
+      if fromBounds != targetBounds || NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "bounds") {
         session.recordLayerChange(
           layer: layer,
           keyPath: "bounds",
           fromValue: NSValue(rect: fromBounds),
-          toValue: NSValue(rect: toBounds),
-          applyFinal: apply
+          readToValue: { [weak layer] in NSValue(rect: layer?.bounds ?? targetBounds) },
+          syncModel: { [weak view = self.view] value in
+            guard let view, let rectValue = (value as? NSValue)?.rectValue else { return }
+            view.setFrameSize(rectValue.size)
+          }
         )
       }
-      if fromPosition == toPosition && fromBounds == toBounds {
-        apply()
+
+      if let transformable, let fromTransformAny = fromTransformValue {
+        let targetTransform = layer.transform
+        // Only animate transform from setFrame if resizing actually changed the model transform
+        // (i.e. center-pivot changed); never steal another animator's transform animation when
+        // only position changed.
+        if !CATransform3DEqualToTransform(oldModelTransform, targetTransform) {
+          let fromTransform = (fromTransformAny as? NSValue)?.caTransform3DValue ?? targetTransform
+          session.recordLayerChange(
+            layer: layer,
+            keyPath: "transform",
+            fromValue: NSValue(caTransform3D: fromTransform),
+            readToValue: { [weak layer] in NSValue(caTransform3D: layer?.transform ?? targetTransform) },
+            syncModel: { [weak transformable, weak layer] value in
+              guard let transformable, let layer, let nsValue = value as? NSValue else { return }
+              let matrix = nsValue.caTransform3DValue
+              transformable.nitroTransform = NitroTransformState.from(
+                caTransform3D: matrix,
+                size: transformable.bounds.size,
+                previous: transformable.nitroTransform
+              )
+              layer.transform = matrix
+            }
+          )
+        }
       }
       return
     }
-    apply()
+
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      self.view.frame = rect
+      (self.view as? any TransformableView)?.applyNitroTransform()
+    }
+  }
+
+  func setFrame(frame: Frame) throws {
+    let rect = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+    applyAnimatedFrame(rect)
   }
 
   func afterUpdate() {}

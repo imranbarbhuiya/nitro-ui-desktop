@@ -76,19 +76,35 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
     if !wantsLayer { wantsLayer = true }
     guard let layer = self.layer else { return }
     let target = nitroTransform.makeCATransform3D(for: bounds.size)
-    if CATransform3DEqualToTransform(layer.transform, target) {
-      return
-    }
-    if let session = NitroAnimationContext.activeSession {
-      let fromValue = (layer.presentation() ?? layer).transform
+    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+      let fromValue = session.currentPresentedValue(
+        for: layer,
+        keyPath: "transform",
+        fallback: { NSValue(caTransform3D: layer.transform) }
+      )
+      NitroAnimationContext.performApplyingModel {
+        layer.transform = target
+      }
       session.recordLayerChange(
         layer: layer,
         keyPath: "transform",
-        fromValue: NSValue(caTransform3D: fromValue),
-        toValue: NSValue(caTransform3D: target)
-      ) {
-        layer.transform = target
-      }
+        fromValue: fromValue,
+        readToValue: { [weak layer] in NSValue(caTransform3D: layer?.transform ?? target) },
+        syncModel: { [weak self, weak layer] value in
+          guard let self, let layer, let nsValue = value as? NSValue else { return }
+          let matrix = nsValue.caTransform3DValue
+          self.nitroTransform = NitroTransformState.from(
+            caTransform3D: matrix,
+            size: self.bounds.size,
+            previous: self.nitroTransform
+          )
+          layer.transform = matrix
+        }
+      )
+      return
+    }
+    if !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
+       CATransform3DEqualToTransform(layer.transform, target) {
       return
     }
     NitroAnimationContext.performWithoutImplicitAnimations {

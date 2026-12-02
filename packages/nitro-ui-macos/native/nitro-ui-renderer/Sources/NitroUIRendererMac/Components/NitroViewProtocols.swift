@@ -51,6 +51,52 @@ public struct NitroTransformState: Equatable {
     )
     return transform
   }
+
+  /// Reconstructs independent translation, scale, and rotation components from a
+  /// center-pivoted `CATransform3D` (for example, when freezing an interrupted animation).
+  public static func from(
+    caTransform3D matrix: CATransform3D,
+    size: CGSize,
+    previous: NitroTransformState
+  ) -> NitroTransformState {
+    let cx = Double(size.width) / 2
+    let cy = Double(size.height) / 2
+    let m11 = Double(matrix.m11)
+    let m12 = Double(matrix.m12)
+    let m21 = Double(matrix.m21)
+    let m22 = Double(matrix.m22)
+
+    let tx = (m11 * cx + m21 * cy + Double(matrix.m41)) - cx
+    let ty = (m12 * cx + m22 * cy + Double(matrix.m42)) - cy
+    let tz = Double(matrix.m43)
+
+    var sx = hypot(m11, m12)
+    var sy = hypot(m21, m22)
+    let determinant = m11 * m22 - m12 * m21
+    if determinant < 0 {
+      if previous.scale.y < 0 && previous.scale.x >= 0 {
+        sy = -sy
+      } else {
+        sx = -sx
+      }
+    }
+
+    let rotationRadians: Double
+    if abs(sx) > 1e-9 {
+      rotationRadians = atan2(m12 / sx, m11 / sx)
+    } else if abs(sy) > 1e-9 {
+      rotationRadians = atan2(-m21 / sy, m22 / sy)
+    } else {
+      rotationRadians = previous.rotationRadians
+    }
+
+    let sz = abs(Double(matrix.m33)) > 1e-9 ? Double(matrix.m33) : previous.scale.z
+    var state = NitroTransformState()
+    state.translation = Point3D(x: tx, y: ty, z: tz)
+    state.scale = Point3D(x: sx, y: sy, z: sz)
+    state.rotationRadians = rotationRadians
+    return state
+  }
 }
 
 /// Adopted by AppKit views whose backing `CALayer` carries a center-pivoted `NitroTransformState`.

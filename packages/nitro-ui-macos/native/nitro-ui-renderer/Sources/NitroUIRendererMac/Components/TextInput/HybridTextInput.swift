@@ -155,10 +155,7 @@ final class HybridTextInput: HybridTextInputSpec {
 
   func setFrame(frame: Frame) throws {
     view.contentInsets = layoutNode.contentInsets
-    NitroAnimationContext.performWithoutImplicitAnimations {
-      self.view.frame = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
-      self.view.applyNitroTransform()
-    }
+    applyAnimatedFrame(NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height))
   }
 
   func addOnTextChangedListener(

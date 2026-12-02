@@ -11,7 +11,7 @@ final class HybridContainerView: HybridContainerViewSpec {
 
   var cornerRadius: Double {
     get { Double(view.requestedCornerRadius) }
-    set { view.requestedCornerRadius = CGFloat(newValue) }
+    set { view.setRequestedCornerRadius(CGFloat(newValue)) }
   }
 
   override init() throws {

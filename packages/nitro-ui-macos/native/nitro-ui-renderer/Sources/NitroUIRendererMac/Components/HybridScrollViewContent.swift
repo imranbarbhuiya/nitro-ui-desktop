@@ -16,10 +16,7 @@ final class HybridScrollViewContent: HybridScrollViewContentSpec, ScrollViewCont
       throw RuntimeError("<ScrollViewContent> must be the direct and only child of <ScrollView>!")
     }
     let rect = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
-    NitroAnimationContext.performWithoutImplicitAnimations {
-      self.view.frame = rect
-      self.view.applyNitroTransform()
-    }
+    applyAnimatedFrame(rect)
     scrollView.updateAdjustedContentInsets()
   }
 }

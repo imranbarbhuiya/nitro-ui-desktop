@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import NitroUIRenderer
 import NitroUIRuntime
 import QuartzCore
 
@@ -26,9 +27,13 @@ final class SelfTestRunner {
   private var details: [String: String] = [:]
   private var screenshots: [String] = []
   private var eventCounter: Int = 1
+  private var observedUIErrors: [String] = []
 
   init(delegate: ExampleAppDelegate) {
     self.delegate = delegate
+    UIErrorHandler.observer = { [weak self] error in
+      self?.observedUIErrors.append(String(describing: error))
+    }
   }
 
   func start() {
@@ -67,8 +72,8 @@ final class SelfTestRunner {
       exit(1)
     }
 
-    // Wait briefly for async programmatic checks (ImageLoader + modal transitions) to finish.
-    for _ in 0 ..< 40 {
+    // Wait for async programmatic checks (ImageLoader, modal transitions, mid-animation sampling) to finish.
+    for _ in 0 ..< 200 {
       if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
         break
       }
@@ -95,6 +100,21 @@ final class SelfTestRunner {
     } else {
       record("jsChecks.present", passed: false, detail: "Timed out waiting for NITRO_CHECKS")
     }
+
+    // Verify UIErrorHandler received the thrown animation callback error (matching iOS)
+    // and no stale active animations were left behind after pause/resume/completion.
+    let sawAnimError = observedUIErrors.contains { $0.contains("NITRO_ANIM_TEST_ERROR") }
+    record(
+      "partA2.callbackErrorReportedToUIErrorHandler",
+      passed: sawAnimError,
+      detail: "observed=\(observedUIErrors)"
+    )
+    let remainingActiveAnims = NitroAnimationDiagnostics.activeAnimationCount
+    record(
+      "partA2.noStaleActiveEntriesAfterPauseResume",
+      passed: remainingActiveAnims == 0,
+      detail: "activeAnimationCount=\(remainingActiveAnims)"
+    )
 
     // 2. Counter screen: real NSEvent click, resize, close/reopen, implicit layer animation check (#8).
     await runCounterChecks(window: window, contentView: contentView)

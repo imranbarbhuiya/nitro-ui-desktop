@@ -14,52 +14,214 @@ extension AnimationCurve {
   }
 }
 
+private struct AnimationTargetKey: Hashable {
+  let layerID: ObjectIdentifier
+  let keyPath: String
+}
+
+fileprivate final class ActiveLayerAnimation {
+  weak var animator: HybridAnimator?
+  weak var layer: CALayer?
+  let layerID: ObjectIdentifier
+  let keyPath: String
+  let animationKey: String
+  let fromValue: Any?
+  let toValue: Any?
+  let syncModel: (Any?) -> Void
+  var pausedPresentationValue: Any?
+
+  init(
+    animator: HybridAnimator,
+    layer: CALayer,
+    keyPath: String,
+    animationKey: String,
+    fromValue: Any?,
+    toValue: Any?,
+    syncModel: @escaping (Any?) -> Void
+  ) {
+    self.animator = animator
+    self.layer = layer
+    self.layerID = ObjectIdentifier(layer)
+    self.keyPath = keyPath
+    self.animationKey = animationKey
+    self.fromValue = fromValue
+    self.toValue = toValue
+    self.syncModel = syncModel
+  }
+
+  var targetKey: AnimationTargetKey {
+    AnimationTargetKey(layerID: layerID, keyPath: keyPath)
+  }
+}
+
+/// Tracks the currently owning animation per `(CALayer, keyPath)` on the main thread so
+/// interrupting animations start from the exact on-screen value and supersede cleanly.
+enum NitroAnimationRegistry {
+  nonisolated(unsafe) private static var activeByTarget: [AnimationTargetKey: ActiveLayerAnimation] = [:]
+
+  static var activeCount: Int {
+    pruneDeallocated()
+    return activeByTarget.count
+  }
+
+  fileprivate static func activeEntry(for layer: CALayer, keyPath: String) -> ActiveLayerAnimation? {
+    let key = AnimationTargetKey(layerID: ObjectIdentifier(layer), keyPath: keyPath)
+    guard let entry = activeByTarget[key] else { return nil }
+    if entry.layer == nil || entry.animator == nil {
+      activeByTarget.removeValue(forKey: key)
+      return nil
+    }
+    return entry
+  }
+
+  static func hasActiveAnimation(on layer: CALayer, keyPath: String) -> Bool {
+    return activeEntry(for: layer, keyPath: keyPath) != nil
+  }
+
+  fileprivate static func register(_ entry: ActiveLayerAnimation) {
+    let key = entry.targetKey
+    if let existing = activeByTarget[key], existing !== entry {
+      if let layer = existing.layer {
+        layer.removeAnimation(forKey: existing.animationKey)
+      }
+      existing.animator?.detachSupersededEntry(existing)
+    }
+    activeByTarget[key] = entry
+  }
+
+  fileprivate static func unregister(_ entry: ActiveLayerAnimation) {
+    let key = entry.targetKey
+    if let current = activeByTarget[key], current === entry {
+      activeByTarget.removeValue(forKey: key)
+    }
+  }
+
+  static func currentPresentedValue(
+    for layer: CALayer,
+    keyPath: String,
+    fallback: () -> Any?
+  ) -> Any? {
+    if let existing = activeEntry(for: layer, keyPath: keyPath) {
+      if let presentation = layer.presentation() {
+        return presentation.value(forKeyPath: keyPath)
+      }
+      if let paused = existing.pausedPresentationValue {
+        return paused
+      }
+      return existing.fromValue ?? fallback()
+    }
+    if let keys = layer.animationKeys(), !keys.isEmpty, let presentation = layer.presentation() {
+      return presentation.value(forKeyPath: keyPath)
+    }
+    return fallback()
+  }
+
+  private static func pruneDeallocated() {
+    activeByTarget = activeByTarget.filter { _, entry in
+      entry.layer != nil && entry.animator != nil
+    }
+  }
+}
+
 private struct RecordedLayerAnimation {
   weak var layer: CALayer?
   let keyPath: String
   let fromValue: Any?
-  let toValue: Any?
-  let applyFinal: () -> Void
+  let readToValue: () -> Any?
+  let syncModel: (Any?) -> Void
+}
+
+private final class NitroAnimationDelegate: NSObject, CAAnimationDelegate {
+  private weak var animator: HybridAnimator?
+  private let token: UInt64
+  private weak var entry: ActiveLayerAnimation?
+
+  init(animator: HybridAnimator, token: UInt64, entry: ActiveLayerAnimation) {
+    self.animator = animator
+    self.token = token
+    self.entry = entry
+    super.init()
+  }
+
+  func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
+    guard let entry else { return }
+    animator?.handleAnimationDidStop(token: token, entry: entry)
+  }
 }
 
 enum NitroAnimatorTiming {
   case curve(duration: Double, curve: AnimationCurve)
   case spring(duration: Double, dampingRatio: Double)
+
+  var requestedDuration: Double {
+    switch self {
+    case .curve(let duration, _): return duration
+    case .spring(let duration, _): return duration
+    }
+  }
 }
 
 final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
+  nonisolated(unsafe) private static var nextAnimatorID: UInt64 = 1
+
+  private let animatorID: UInt64
   private let timing: NitroAnimatorTiming
   private var animationsBlock: (any Callback<(), Void>)?
   private var recorded: [RecordedLayerAnimation] = []
-  private var activeEntries: [(layer: CALayer, keyPath: String, animationKey: String)] = []
+  private var activeEntries: [ActiveLayerAnimation] = []
   private var pendingStartWorkItem: DispatchWorkItem?
   private var isStarted = false
   private var isPaused = false
   private var isStopped = false
+  private var runToken: UInt64 = 0
+  private var elapsedBeforeCurrentRun: CFTimeInterval = 0
+  private var currentRunStartTime: CFTimeInterval = 0
 
   init(timing: NitroAnimatorTiming, animations: any Callback<(), Void>) throws {
+    self.animatorID = Self.nextAnimatorID
+    Self.nextAnimatorID &+= 1
     self.timing = timing
     self.animationsBlock = animations
     try super.init()
+  }
+
+  deinit {
+    pendingStartWorkItem?.cancel()
+    for entry in activeEntries {
+      NitroAnimationRegistry.unregister(entry)
+    }
+  }
+
+  func currentPresentedValue(
+    for layer: CALayer,
+    keyPath: String,
+    fallback: () -> Any?
+  ) -> Any? {
+    // If this same (layer, keyPath) was already recorded earlier in this block,
+    // keep the original starting presentation value.
+    if let existing = recorded.first(where: { $0.layer === layer && $0.keyPath == keyPath }) {
+      return existing.fromValue
+    }
+    return NitroAnimationRegistry.currentPresentedValue(for: layer, keyPath: keyPath, fallback: fallback)
   }
 
   func recordLayerChange(
     layer: CALayer,
     keyPath: String,
     fromValue: Any?,
-    toValue: Any?,
-    applyFinal: @escaping () -> Void
+    readToValue: @escaping () -> Any?,
+    syncModel: @escaping (Any?) -> Void
   ) {
     // Coalesce multiple updates to the same (layer, keyPath) inside one animations block,
-    // keeping the original fromValue and latest toValue/applyFinal.
+    // keeping the original fromValue and latest readToValue/syncModel.
     if let existingIndex = recorded.firstIndex(where: { $0.layer === layer && $0.keyPath == keyPath }) {
       let originalFrom = recorded[existingIndex].fromValue
       recorded[existingIndex] = RecordedLayerAnimation(
         layer: layer,
         keyPath: keyPath,
         fromValue: originalFrom,
-        toValue: toValue,
-        applyFinal: applyFinal
+        readToValue: readToValue,
+        syncModel: syncModel
       )
       return
     }
@@ -68,8 +230,8 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
         layer: layer,
         keyPath: keyPath,
         fromValue: fromValue,
-        toValue: toValue,
-        applyFinal: applyFinal
+        readToValue: readToValue,
+        syncModel: syncModel
       )
     )
   }
@@ -78,8 +240,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     guard !isStopped else { return }
 
     if isPaused {
-      resumePausedLayers()
-      isPaused = false
+      resumePausedAnimations()
       return
     }
 
@@ -105,14 +266,34 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
   func pauseAnimation() throws {
     guard isStarted, !isPaused, !isStopped else { return }
     isPaused = true
-    var seenLayers = Set<ObjectIdentifier>()
+    let now = CACurrentMediaTime()
+    elapsedBeforeCurrentRun += max(0, now - currentRunStartTime)
+    runToken &+= 1
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    var surviving: [ActiveLayerAnimation] = []
     for entry in activeEntries {
-      let id = ObjectIdentifier(entry.layer)
-      guard seenLayers.insert(id).inserted else { continue }
-      let pausedTime = entry.layer.convertTime(CACurrentMediaTime(), from: nil)
-      entry.layer.speed = 0
-      entry.layer.timeOffset = pausedTime
+      guard let layer = entry.layer else {
+        NitroAnimationRegistry.unregister(entry)
+        continue
+      }
+      let frozenValue = layer.presentation()?.value(forKeyPath: entry.keyPath) ?? entry.fromValue
+      entry.pausedPresentationValue = frozenValue
+      // Hold ONLY this keyPath at its exact paused presentation value without touching `layer.speed`,
+      // so other animators on the same layer continue running undisturbed.
+      let hold = CABasicAnimation(keyPath: entry.keyPath)
+      hold.fromValue = frozenValue
+      hold.toValue = frozenValue
+      hold.duration = 0.001
+      hold.fillMode = .both
+      hold.isRemovedOnCompletion = false
+      hold.delegate = nil
+      layer.add(hold, forKey: entry.animationKey)
+      surviving.append(entry)
     }
+    activeEntries = surviving
+    CATransaction.commit()
   }
 
   func stopAnimation(withoutFinishing: Bool?) throws {
@@ -120,45 +301,92 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     pendingStartWorkItem = nil
     guard !isStopped else { return }
     isStopped = true
+    isPaused = false
+    runToken &+= 1
     let stopInPlace = withoutFinishing ?? false
 
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    var resumedLayers = Set<ObjectIdentifier>()
-    for entry in activeEntries {
-      let layer = entry.layer
-      if stopInPlace, let presentation = layer.presentation() {
-        let currentValue = presentation.value(forKeyPath: entry.keyPath)
-        layer.setValue(currentValue, forKeyPath: entry.keyPath)
-      }
-      layer.removeAnimation(forKey: entry.animationKey)
-      let id = ObjectIdentifier(layer)
-      if isPaused && resumedLayers.insert(id).inserted {
-        layer.speed = 1
-        layer.timeOffset = 0
-        layer.beginTime = 0
-      }
-    }
-    CATransaction.commit()
-
-    isPaused = false
+    let entries = activeEntries
     activeEntries.removeAll()
     recorded.removeAll()
     animationsBlock = nil
+
+    // Snapshot presentation values BEFORE removing any animations so related keyPaths
+    // (e.g. position, bounds, transform) sample the same frame.
+    let sampledValues: [(entry: ActiveLayerAnimation, value: Any?)] = entries.map { entry in
+      guard stopInPlace, let layer = entry.layer else {
+        return (entry, nil)
+      }
+      let value = layer.presentation()?.value(forKeyPath: entry.keyPath)
+        ?? entry.pausedPresentationValue
+        ?? entry.fromValue
+      return (entry, value)
+    }
+
+    // Apply position/bounds before transform so transform decomposition uses the frozen bounds size.
+    let ordered = sampledValues.sorted { lhs, rhs in
+      Self.syncPriority(for: lhs.entry.keyPath) < Self.syncPriority(for: rhs.entry.keyPath)
+    }
+
+    NitroAnimationContext.performApplyingModel {
+      for pair in ordered {
+        if stopInPlace, let value = pair.value {
+          pair.entry.syncModel(value)
+        }
+        if let layer = pair.entry.layer {
+          layer.removeAnimation(forKey: pair.entry.animationKey)
+        }
+        NitroAnimationRegistry.unregister(pair.entry)
+      }
+    }
   }
 
-  private func resumePausedLayers() {
-    var seenLayers = Set<ObjectIdentifier>()
-    for entry in activeEntries {
-      let id = ObjectIdentifier(entry.layer)
-      guard seenLayers.insert(id).inserted else { continue }
-      let pausedTime = entry.layer.timeOffset
-      entry.layer.speed = 1
-      entry.layer.timeOffset = 0
-      entry.layer.beginTime = 0
-      let timeSincePause = entry.layer.convertTime(CACurrentMediaTime(), from: nil) - pausedTime
-      entry.layer.beginTime = timeSincePause
+  private static func syncPriority(for keyPath: String) -> Int {
+    switch keyPath {
+    case "position": return 0
+    case "bounds": return 1
+    case "transform": return 2
+    default: return 3
     }
+  }
+
+  private func resumePausedAnimations() {
+    isPaused = false
+    runToken &+= 1
+    let token = runToken
+    let now = CACurrentMediaTime()
+    currentRunStartTime = now
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    var stillActive: [ActiveLayerAnimation] = []
+    for entry in activeEntries {
+      guard let layer = entry.layer else {
+        NitroAnimationRegistry.unregister(entry)
+        continue
+      }
+      entry.pausedPresentationValue = nil
+      let resumed = makeAnimation(
+        keyPath: entry.keyPath,
+        fromValue: entry.fromValue,
+        toValue: entry.toValue
+      )
+      if elapsedBeforeCurrentRun >= resumed.duration {
+        layer.removeAnimation(forKey: entry.animationKey)
+        NitroAnimationRegistry.unregister(entry)
+        continue
+      }
+      let layerNow = layer.convertTime(now, from: nil)
+      resumed.speed = 1
+      resumed.timeOffset = 0
+      resumed.beginTime = layerNow - elapsedBeforeCurrentRun
+      resumed.fillMode = .backwards
+      resumed.isRemovedOnCompletion = true
+      resumed.delegate = NitroAnimationDelegate(animator: self, token: token, entry: entry)
+      layer.add(resumed, forKey: entry.animationKey)
+      stillActive.append(entry)
+    }
+    activeEntries = stillActive
+    CATransaction.commit()
   }
 
   private func executeAndStart() {
@@ -170,58 +398,104 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     let previousSession = NitroAnimationContext.activeSession
     NitroAnimationContext.activeSession = self
     do {
+      defer {
+        NitroAnimationContext.activeSession = previousSession
+      }
       try animationsBlock.callSync()
     } catch {
       UIErrorHandler.report(error)
     }
-    NitroAnimationContext.activeSession = previousSession
 
     guard !recorded.isEmpty else { return }
 
-    let entries = recorded
+    let items = recorded
     recorded.removeAll()
+
+    let duration = timing.requestedDuration
+    runToken &+= 1
+    let token = runToken
+    elapsedBeforeCurrentRun = 0
+    currentRunStartTime = CACurrentMediaTime()
 
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    CATransaction.setCompletionBlock { [weak self] in
-      guard let self, !self.isPaused else { return }
-      self.activeEntries.removeAll()
-    }
-    for item in entries {
+    for item in items {
       guard let layer = item.layer else { continue }
-      item.applyFinal()
-      let animationKey = "nitro.anim.\(item.keyPath)"
-      let animation = makeAnimation(for: item)
+      let toValue = item.readToValue()
+      let animationKey = "nitro.anim.\(animatorID).\(item.keyPath)"
+
+      if duration <= 0 {
+        if let existing = NitroAnimationRegistry.activeEntry(for: layer, keyPath: item.keyPath) {
+          layer.removeAnimation(forKey: existing.animationKey)
+          NitroAnimationRegistry.unregister(existing)
+          existing.animator?.detachSupersededEntry(existing)
+        }
+        continue
+      }
+
+      let entry = ActiveLayerAnimation(
+        animator: self,
+        layer: layer,
+        keyPath: item.keyPath,
+        animationKey: animationKey,
+        fromValue: item.fromValue,
+        toValue: toValue,
+        syncModel: item.syncModel
+      )
+      NitroAnimationRegistry.register(entry)
+      let animation = makeAnimation(keyPath: item.keyPath, fromValue: item.fromValue, toValue: toValue)
+      animation.isRemovedOnCompletion = true
+      animation.delegate = NitroAnimationDelegate(animator: self, token: token, entry: entry)
       layer.add(animation, forKey: animationKey)
-      activeEntries.append((layer: layer, keyPath: item.keyPath, animationKey: animationKey))
+      activeEntries.append(entry)
     }
     CATransaction.commit()
   }
 
-  private func makeAnimation(for item: RecordedLayerAnimation) -> CAAnimation {
+  fileprivate func detachSupersededEntry(_ superseded: ActiveLayerAnimation) {
+    activeEntries.removeAll { $0 === superseded || $0.layer == nil }
+  }
+
+  fileprivate func handleAnimationDidStop(token: UInt64, entry: ActiveLayerAnimation) {
+    guard token == runToken, !isPaused else { return }
+    NitroAnimationRegistry.unregister(entry)
+    activeEntries.removeAll { $0 === entry || $0.layer == nil }
+  }
+
+  private func makeAnimation(
+    keyPath: String,
+    fromValue: Any?,
+    toValue: Any?
+  ) -> CAAnimation {
     switch timing {
     case .curve(let duration, let curve):
-      let animation = CABasicAnimation(keyPath: item.keyPath)
-      animation.fromValue = item.fromValue
-      animation.toValue = item.toValue
+      let animation = CABasicAnimation(keyPath: keyPath)
+      animation.fromValue = fromValue
+      animation.toValue = toValue
       animation.duration = max(0, duration)
       animation.timingFunction = CAMediaTimingFunction(name: curve.toCAMediaTimingFunctionName())
-      animation.isRemovedOnCompletion = true
       return animation
 
     case .spring(let duration, let dampingRatio):
-      let animation = CASpringAnimation(keyPath: item.keyPath)
-      animation.fromValue = item.fromValue
-      animation.toValue = item.toValue
-      let clampedDuration = max(0.05, duration)
-      let zeta = max(0.01, dampingRatio)
-      let omega = (2 * .pi) / clampedDuration
+      let animation = CASpringAnimation(keyPath: keyPath)
+      animation.fromValue = fromValue
+      animation.toValue = toValue
+      // Match UIViewPropertyAnimator(duration:dampingRatio:):
+      // UIKit clamps dampingRatio to (0, 1] and chooses natural frequency so the spring
+      // settles to within ~0.1% at `duration`, with animation.duration equal to `duration`.
+      let safeDuration = max(0.001, duration)
+      let zeta = min(1.0, max(0.01, dampingRatio))
+      let omega: Double
+      if zeta < 1.0 {
+        omega = 6.907755 / (zeta * safeDuration)
+      } else {
+        omega = 9.233 / safeDuration
+      }
       animation.mass = 1.0
       animation.stiffness = CGFloat(omega * omega)
-      animation.damping = CGFloat(2 * zeta * omega)
+      animation.damping = CGFloat(2.0 * zeta * omega)
       animation.initialVelocity = 0
-      animation.duration = max(clampedDuration, animation.settlingDuration)
-      animation.isRemovedOnCompletion = true
+      animation.duration = safeDuration
       return animation
     }
   }

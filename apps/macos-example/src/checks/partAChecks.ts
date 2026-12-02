@@ -333,35 +333,301 @@ export async function runProgrammaticChecks(
     })
   }
 
-  // Part B: Animator curve + spring start/pause/stop
+  // Part B: Animator curve + spring start/pause/stop + Part A.2 defect checks
   {
-    const animView = Application.createView()
-    animView.setFrame({ x: 0, y: 0, width: 40, height: 40 })
-    rootView.appendChild(animView)
+    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-    const curveAnim = animView.animate(0.2, AnimationCurve.EaseInOut, () => {
-      animView.setTranslation(80, 0, 0)
-      animView.opacity = 0.5
-    })
-    curveAnim.startAnimation()
-    curveAnim.pauseAnimation()
-    curveAnim.startAnimation()
-    curveAnim.stopAnimation(false)
+    // 1. Retarget mid-animation starts from presentation value (not model value)
+    {
+      const box = Application.createView()
+      box.setFrame({ x: 20, y: 20, width: 40, height: 40 })
+      rootView.appendChild(box)
 
-    const springAnim = animView.animateSpring(0.25, 0.7, () => {
-      animView.setTranslation(0, 0, 0)
-      animView.opacity = 1
-    })
-    springAnim.startAnimation()
-    springAnim.stopAnimation(true)
+      const a1 = box.animate(0.6, AnimationCurve.Linear, () => {
+        box.setTranslation(200, 0, 0)
+      })
+      a1.startAnimation()
+      await sleep(180)
+      const midX = box.getFrameInWindow().x
 
-    const afterStopTx = animView.translation.x
-    rootView.removeChild(animView)
-    outcomes.push({
-      name: 'partB.animatorLifecycle',
-      passed: Number.isFinite(afterStopTx),
-      detail: `afterStopTx=${afterStopTx.toFixed(2)}`,
-    })
+      const a2 = box.animate(0.6, AnimationCurve.Linear, () => {
+        box.setTranslation(0, 0, 0)
+      })
+      a2.startAnimation()
+      await sleep(45)
+      const afterReverseX = box.getFrameInWindow().x
+      a2.stopAnimation(false)
+
+      // Retarget to SAME target value (200) with shorter duration must not early-return
+      box.setTranslation(0, 0, 0)
+      await sleep(30)
+      const a3 = box.animate(0.9, AnimationCurve.Linear, () => {
+        box.setTranslation(200, 0, 0)
+      })
+      a3.startAnimation()
+      await sleep(120)
+      const sameTargetMidX = box.getFrameInWindow().x
+      const a4 = box.animate(0.12, AnimationCurve.Linear, () => {
+        box.setTranslation(200, 0, 0)
+      })
+      a4.startAnimation()
+      await sleep(180)
+      const sameTargetFinalX = box.getFrameInWindow().x
+      a3.stopAnimation(false)
+      a4.stopAnimation(false)
+      rootView.removeChild(box)
+
+      const reverseFromPres = midX > 45 && midX < 195 && afterReverseX <= midX + 8 && afterReverseX < 180
+      const sameTargetRetargeted = sameTargetMidX < 150 && approxEqual(sameTargetFinalX, 220, 4)
+      outcomes.push({
+        name: 'partA2.retargetFromPresentation',
+        passed: reverseFromPres && sameTargetRetargeted,
+        detail: `midX=${midX.toFixed(1)}, afterReverseX=${afterReverseX.toFixed(1)}, sameMidX=${sameTargetMidX.toFixed(1)}, sameFinalX=${sameTargetFinalX.toFixed(1)}`,
+      })
+    }
+
+    // 2. stopAnimation(withoutFinishing: true) syncs model state for transform, opacity, frame, colors, borderWidth, cornerRadius
+    {
+      const box = Application.createView()
+      box.setFrame({ x: 10, y: 10, width: 60, height: 60 })
+      box.setBackgroundColor(0xff0000ff)
+      box.setBorderColor(0xff0000ff)
+      box.borderWidth = 2
+      box.cornerRadius = 2
+      box.opacity = 1
+      rootView.appendChild(box)
+
+      const anim = box.animate(0.6, AnimationCurve.Linear, () => {
+        box.setTranslation(200, 0, 0)
+        box.opacity = 0.1
+        box.setFrame({ x: 150, y: 10, width: 100, height: 60 })
+        box.setBackgroundColor(0x0000ffff)
+        box.setBorderColor(0x00ff00ff)
+        box.borderWidth = 12
+        box.cornerRadius = 24
+      })
+      anim.startAnimation()
+      await sleep(180)
+      anim.stopAnimation(true)
+
+      const stoppedTx = box.translation.x
+      const stoppedFrameX = box.getFrame().x
+      const stoppedWindowX = box.getFrameInWindow().x
+      const stoppedOpacity = box.opacity
+      const stoppedBg = box.backgroundColor
+      const stoppedBorderColor = box.borderColor
+      const stoppedBorderWidth = box.borderWidth ?? -1
+      const stoppedCornerRadius = box.cornerRadius
+
+      // Trigger another transform update; must NOT jump back to old target (200)
+      box.setScale(1.01, 1, 1)
+      const afterScaleWindowX = box.getFrameInWindow().x
+      const noJumpAfterSet = Math.abs(afterScaleWindowX - stoppedWindowX) < 10
+
+      rootView.removeChild(box)
+
+      const txOk = stoppedTx > 15 && stoppedTx < 185
+      const frameOk = stoppedFrameX > 20 && stoppedFrameX < 140
+      const opOk = stoppedOpacity > 0.15 && stoppedOpacity < 0.95
+      const bgOk = stoppedBg !== undefined && stoppedBg !== 0xff0000ff && stoppedBg !== 0x0000ffff
+      const bcOk = stoppedBorderColor !== undefined && stoppedBorderColor !== 0xff0000ff && stoppedBorderColor !== 0x00ff00ff
+      const bwOk = stoppedBorderWidth > 2.5 && stoppedBorderWidth < 11.5
+      const crOk = stoppedCornerRadius > 3 && stoppedCornerRadius < 23
+
+      outcomes.push({
+        name: 'partA2.stopWithoutFinishingSyncsModel',
+        passed: txOk && frameOk && opOk && bgOk && bcOk && bwOk && crOk && noJumpAfterSet,
+        detail: `tx=${stoppedTx.toFixed(1)}, fx=${stoppedFrameX.toFixed(1)}, op=${stoppedOpacity.toFixed(2)}, bg=${stoppedBg?.toString(16)}, bc=${stoppedBorderColor?.toString(16)}, bw=${stoppedBorderWidth.toFixed(1)}, cr=${stoppedCornerRadius.toFixed(1)}, jumpDelta=${Math.abs(afterScaleWindowX - stoppedWindowX).toFixed(1)}`,
+      })
+    }
+
+    // 3. Two animators on the same layer: pausing one must not freeze the other
+    {
+      const box = Application.createView()
+      box.setFrame({ x: 10, y: 10, width: 50, height: 50 })
+      rootView.appendChild(box)
+
+      const a1 = box.animate(0.7, AnimationCurve.Linear, () => {
+        box.setTranslation(210, 0, 0)
+      })
+      const a2 = box.animate(0.35, AnimationCurve.Linear, () => {
+        box.setFrame({ x: 10, y: 210, width: 50, height: 50 })
+      })
+      a1.startAnimation()
+      a2.startAnimation()
+      await sleep(80)
+
+      a1.pauseAnimation()
+      const atPause = box.getFrameInWindow()
+      await sleep(160)
+      const whilePaused = box.getFrameInWindow()
+
+      a1.startAnimation()
+      await sleep(140)
+      const afterResume = box.getFrameInWindow()
+
+      a1.stopAnimation(false)
+      a2.stopAnimation(false)
+      rootView.removeChild(box)
+
+      const a1StayedPaused = Math.abs(whilePaused.x - atPause.x) < 10
+      const a2KeptMoving = whilePaused.y - atPause.y > 40
+      const a1ResumedForward = afterResume.x - atPause.x > 20
+      outcomes.push({
+        name: 'partA2.twoAnimatorsIndependentPause',
+        passed: a1StayedPaused && a2KeptMoving && a1ResumedForward,
+        detail: `atPause=(${atPause.x.toFixed(1)},${atPause.y.toFixed(1)}), whilePaused=(${whilePaused.x.toFixed(1)},${whilePaused.y.toFixed(1)}), afterResumeX=${afterResume.x.toFixed(1)}`,
+      })
+    }
+
+    // 4. Spring duration & damping ratio match UIKit (finishes near requested duration, oscillates when underdamped)
+    {
+      const box = Application.createView()
+      box.setFrame({ x: 10, y: 10, width: 40, height: 40 })
+      rootView.appendChild(box)
+
+      const springUnder = box.animateSpring(0.3, 0.35, () => {
+        box.setTranslation(200, 0, 0)
+      })
+      springUnder.startAnimation()
+      let maxX = 10
+      for (let i = 0; i < 16; i++) {
+        await sleep(25)
+        const curX = box.getFrameInWindow().x
+        if (curX > maxX) maxX = curX
+      }
+      // At t ~ 350ms..475ms (past duration=300ms), spring must have settled near 210 with no remaining oscillation
+      const postSamples: number[] = []
+      for (let i = 0; i < 4; i++) {
+        await sleep(40)
+        postSamples.push(box.getFrameInWindow().x)
+      }
+      const maxPostDelta = Math.max(...postSamples.map((v) => Math.abs(v - 210)))
+      springUnder.stopAnimation(false)
+
+      // Critically damped spring (dampingRatio=1.0) should not overshoot below target 10
+      const springCrit = box.animateSpring(0.3, 1.0, () => {
+        box.setTranslation(0, 0, 0)
+      })
+      springCrit.startAnimation()
+      let minX = 210
+      for (let i = 0; i < 15; i++) {
+        await sleep(25)
+        const curX = box.getFrameInWindow().x
+        if (curX < minX) minX = curX
+      }
+      const critSettledX = box.getFrameInWindow().x
+      springCrit.stopAnimation(false)
+      rootView.removeChild(box)
+
+      const overshot = maxX > 218
+      const settledInTime = maxPostDelta < 2.5
+      const critNoUndershoot = minX >= 7 && approxEqual(critSettledX, 10, 3)
+      outcomes.push({
+        name: 'partA2.springMatchesUIKit',
+        passed: overshot && settledInTime && critNoUndershoot,
+        detail: `underMaxX=${maxX.toFixed(1)}, maxPostDelta=${maxPostDelta.toFixed(2)}, critMinX=${minX.toFixed(1)}, critSettledX=${critSettledX.toFixed(1)}`,
+      })
+    }
+
+    // 4b. Pause -> resume -> natural completion must not leak active entries
+    {
+      const box = Application.createView()
+      box.setFrame({ x: 10, y: 10, width: 40, height: 40 })
+      rootView.appendChild(box)
+      const anim = box.animate(0.2, AnimationCurve.Linear, () => {
+        box.setTranslation(100, 0, 0)
+      })
+      anim.startAnimation()
+      await sleep(60)
+      anim.pauseAnimation()
+      await sleep(60)
+      anim.startAnimation()
+      await sleep(220)
+      const finishedX = box.getFrameInWindow().x
+      rootView.removeChild(box)
+      outcomes.push({
+        name: 'partA2.pauseResumeCompletes',
+        passed: approxEqual(finishedX, 110, 3),
+        detail: `finishedX=${finishedX.toFixed(1)}`,
+      })
+    }
+
+    // 5. Layout-moved children (ContainerView + Label) animate inside animate()
+    {
+      const parent = Application.createView()
+      parent.setFrame({ x: 0, y: 0, width: 320, height: 80 })
+      const childBox = Application.createView()
+      const childLabel = new Label()
+      childLabel.text = 'MoveMe'
+      childLabel.fontSize = 14
+      childLabel.afterUpdate()
+      parent.appendChild(childBox)
+      parent.appendChild(childLabel)
+      rootView.appendChild(parent)
+
+      const nl = nitroLayout
+      const pNode = getViewLayoutNode(parent)
+      const bNode = getViewLayoutNode(childBox)
+      const lNode = getViewLayoutNode(childLabel)
+      nl.NLSetFlexDirection(pNode, nl.NLRow)
+      nl.NLSetWidth(pNode, 320, nl.NLPoint)
+      nl.NLSetHeight(pNode, 80, nl.NLPoint)
+      nl.NLSetWidth(bNode, 40, nl.NLPoint)
+      nl.NLSetHeight(bNode, 40, nl.NLPoint)
+      nl.NLAppendChild(pNode, bNode)
+      nl.NLAppendChild(pNode, lNode)
+      nl.NLSolve(pNode, 320, 80)
+      nl.NLApplyLayout(pNode)
+
+      const startBoxX = childBox.getFrameInWindow().x
+      const startLabelX = childLabel.getFrameInWindow().x
+
+      const layoutAnim = parent.animate(0.5, AnimationCurve.Linear, () => {
+        nl.NLSetPadding(pNode, nl.NLLeft, 160, nl.NLPoint)
+        nl.NLSolve(pNode, 320, 80)
+        nl.NLApplyLayout(pNode)
+      })
+      layoutAnim.startAnimation()
+      await sleep(160)
+      const midBoxX = childBox.getFrameInWindow().x
+      const midLabelX = childLabel.getFrameInWindow().x
+      layoutAnim.stopAnimation(false)
+
+      nl.NLRemoveChild(pNode, bNode)
+      nl.NLRemoveChild(pNode, lNode)
+      rootView.removeChild(parent)
+
+      const boxMovedMid = midBoxX > startBoxX + 15 && midBoxX < startBoxX + 145
+      const labelMovedMid = midLabelX > startLabelX + 15 && midLabelX < startLabelX + 145
+      outcomes.push({
+        name: 'partA2.layoutChildrenAnimate',
+        passed: boxMovedMid && labelMovedMid,
+        detail: `boxX=${startBoxX.toFixed(1)}->${midBoxX.toFixed(1)}, labelX=${startLabelX.toFixed(1)}->${midLabelX.toFixed(1)}`,
+      })
+    }
+
+    // 6. Error thrown by animations callback does not synchronously throw from startAnimation (matches iOS UIErrorHandler)
+    {
+      const box = Application.createView()
+      box.setFrame({ x: 0, y: 0, width: 20, height: 20 })
+      rootView.appendChild(box)
+      let threwSync = false
+      try {
+        const errAnim = box.animate(0.2, AnimationCurve.Linear, () => {
+          throw new Error('NITRO_ANIM_TEST_ERROR')
+        })
+        errAnim.startAnimation()
+      } catch {
+        threwSync = true
+      }
+      rootView.removeChild(box)
+      outcomes.push({
+        name: 'partA2.callbackErrorDoesNotThrowSync',
+        passed: !threwSync,
+        detail: `threwSync=${String(threwSync)}`,
+      })
+    }
   }
 
   return outcomes
