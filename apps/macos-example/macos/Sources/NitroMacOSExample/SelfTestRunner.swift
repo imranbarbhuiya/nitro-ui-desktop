@@ -156,6 +156,7 @@ final class SelfTestRunner {
     // 9. Part B: Native macOS Accessibility checks + nitro-ui-desktop APIs + 4 Desktop gallery screens + 20-window leak check.
     await runAccessibilityChecks(window: window, contentView: contentView)
     await runListChecks(window: window, contentView: contentView)
+    await runGlassChecks(window: window, contentView: contentView)
     await runDesktopPartBChecks(window: window, contentView: contentView)
     await runDesktopPointerDndAndGalleryChecks(window: window, contentView: contentView)
     await runDesktop20WindowLeakCheck()
@@ -612,6 +613,133 @@ final class SelfTestRunner {
     )
 
     captureScreenshot(of: contentView, to: "/tmp/nitro-macos-list.png")
+  }
+
+  private func runGlassChecks(window: NSWindow, contentView: NSView) async {
+    guard let glassTab = findViewContainingText(in: contentView, exact: "Tab:Glass") else {
+      record("glass.tabLookup", passed: false, detail: "Could not locate Tab:Glass")
+      return
+    }
+    sendClick(in: window, view: glassTab)
+    await sleepMs(160)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+
+    let isSupportedJS = evalJS("String(globalThis.__nitroGlassBridge.isSupported())") == "true"
+    let expectedSupported: Bool
+    if #available(macOS 26.0, *) {
+      expectedSupported = true
+    } else {
+      expectedSupported = false
+    }
+
+    var nativeGlassCount = 0
+    var nativeContainerCount = 0
+    var containerSpacing: CGFloat = -1
+    var firstStyleIsRegular = false
+    var firstCornerRadius: CGFloat = -1
+    var firstHasTint = false
+    var firstInteractive27: Bool?
+
+    if #available(macOS 26.0, *) {
+      let views = allSubviews(in: contentView)
+      let containers = views.compactMap { $0 as? NSGlassEffectContainerView }
+      let glasses = views.compactMap { $0 as? NSGlassEffectView }
+      nativeContainerCount = containers.count
+      nativeGlassCount = glasses.count
+      if let container = containers.first {
+        containerSpacing = container.spacing
+      }
+      if let first = glasses.first {
+        firstStyleIsRegular = first.style == .regular
+        firstCornerRadius = first.cornerRadius
+        firstHasTint = first.tintColor != nil
+        if #available(macOS 27.0, *) {
+          firstInteractive27 = first.effectIsInteractive
+        }
+      }
+    }
+
+    let interactiveCheck: Bool
+    if #available(macOS 27.0, *) {
+      interactiveCheck = firstInteractive27 == true
+    } else {
+      interactiveCheck = true
+    }
+
+    record(
+      "glass.nativeViewsAndProps",
+      passed: isSupportedJS == expectedSupported
+        && (!expectedSupported || (nativeContainerCount == 1 && nativeGlassCount == 2 && abs(containerSpacing - 28) < 0.5 && firstStyleIsRegular && abs(firstCornerRadius - 22) < 0.5 && firstHasTint && interactiveCheck)),
+      detail: "supported=\(isSupportedJS) containers=\(nativeContainerCount) glasses=\(nativeGlassCount) spacing=\(containerSpacing) regular=\(firstStyleIsRegular) radius=\(firstCornerRadius) tint=\(firstHasTint) interactive27=\(String(describing: firstInteractive27))"
+    )
+
+    // Verify child inside NSGlassEffectView lays out with non-zero frame and receives real click events.
+    if let childButton = findViewContainingText(in: contentView, exact: "Glass Child Button") {
+      let childFrame = childButton.frame
+      sendClick(in: window, view: childButton)
+      await sleepMs(100)
+      let taps = Int(evalJS("String(globalThis.__nitroGlassBridge.getChildTaps())") ?? "0") ?? 0
+      record(
+        "glass.childLayoutAndEvents",
+        passed: childFrame.width > 40 && childFrame.height > 15 && taps == 1,
+        detail: "frame=\(childFrame) taps=\(taps)"
+      )
+    } else {
+      record("glass.childLayoutAndEvents", passed: false, detail: "Could not locate Glass Child Button")
+    }
+
+    // Mutate style -> clear, colorScheme -> dark, cornerRadius -> 14, spacing -> 40, interactive -> false.
+    _ = evalJS("globalThis.__nitroGlassBridge.setEffect('clear'); globalThis.__nitroGlassBridge.setColorScheme('dark'); globalThis.__nitroGlassBridge.setCornerRadius(14); globalThis.__nitroGlassBridge.setSpacing(40); globalThis.__nitroGlassBridge.setInteractive(false); 'ok'")
+    await sleepMs(100)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+
+    var mutatedOk = true
+    var mutatedDetail = "unsupported-os"
+    if #available(macOS 26.0, *) {
+      let views = allSubviews(in: contentView)
+      let container = views.compactMap { $0 as? NSGlassEffectContainerView }.first
+      let firstGlass = views.compactMap { $0 as? NSGlassEffectView }.first
+      let styleClear = firstGlass?.style == .clear
+      let radius14 = abs((firstGlass?.cornerRadius ?? -1) - 14) < 0.5
+      let spacing40 = abs((container?.spacing ?? -1) - 40) < 0.5
+      let isDark = firstGlass?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+      var interOff = true
+      if #available(macOS 27.0, *) {
+        interOff = firstGlass?.effectIsInteractive == false
+      }
+      mutatedOk = styleClear && radius14 && spacing40 && isDark && interOff
+      mutatedDetail = "clear=\(styleClear) radius14=\(radius14) spacing40=\(spacing40) dark=\(isDark) interOff=\(interOff)"
+    }
+    record("glass.mutations", passed: mutatedOk, detail: mutatedDetail)
+
+    // effect = 'none' should remove the NSGlassEffectView while keeping child visible and clickable.
+    _ = evalJS("globalThis.__nitroGlassBridge.setEffect('none'); 'ok'")
+    await sleepMs(100)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    var glassCountWhenNone = 0
+    if #available(macOS 26.0, *) {
+      glassCountWhenNone = allSubviews(in: contentView).compactMap { $0 as? NSGlassEffectView }.count
+    }
+    if let childButton = findViewContainingText(in: contentView, exact: "Glass Child Button") {
+      sendClick(in: window, view: childButton)
+      await sleepMs(80)
+    }
+    let tapsAfterNone = Int(evalJS("String(globalThis.__nitroGlassBridge.getChildTaps())") ?? "0") ?? 0
+    record(
+      "glass.effectNonePreservesChild",
+      passed: (!expectedSupported || glassCountWhenNone == 1) && tapsAfterNone == 2,
+      detail: "remainingGlasses=\(glassCountWhenNone) taps=\(tapsAfterNone)"
+    )
+
+    // Restore regular glass for screenshot capture.
+    _ = evalJS("globalThis.__nitroGlassBridge.setEffect('regular'); globalThis.__nitroGlassBridge.setColorScheme('system'); globalThis.__nitroGlassBridge.setCornerRadius(22); globalThis.__nitroGlassBridge.setInteractive(true); 'ok'")
+    await sleepMs(100)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    captureScreenshot(of: contentView, to: "/tmp/nitro-macos-glass.png")
   }
 
   // MARK: - Section 2: Counter, Resize, Close/Reopen, Implicit Animations

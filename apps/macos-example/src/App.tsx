@@ -9,6 +9,7 @@ import { DesktopPointerDndScreen } from './screens/DesktopPointerDndScreen'
 import { DesktopSystemScreen } from './screens/DesktopSystemScreen'
 import { DesktopWindowsScreen } from './screens/DesktopWindowsScreen'
 import { GesturesKeysScreen } from './screens/GesturesKeysScreen'
+import { GlassScreen } from './screens/GlassScreen'
 import { ImageFontsScreen } from './screens/ImageFontsScreen'
 import { ListBenchScreen, ListScreen } from './screens/ListScreen'
 import { ScrollScreen } from './screens/ScrollScreen'
@@ -30,6 +31,7 @@ type ScreenId =
   | 'd-system'
   | 'd-pointer'
   | 'list'
+  | 'glass'
 
 const tabs: readonly { id: ScreenId; label: string; key: string }[] = [
   { id: 'counter', label: 'Tab:Counter', key: '1' },
@@ -44,6 +46,7 @@ const tabs: readonly { id: ScreenId; label: string; key: string }[] = [
   { id: 'd-system', label: 'Tab:System', key: '0' },
   { id: 'd-pointer', label: 'Tab:Pointer', key: '-' },
   { id: 'list', label: 'Tab:List', key: '=' },
+  { id: 'glass', label: 'Tab:Glass', key: '[' },
 ]
 
 function TabButton({
@@ -220,6 +223,7 @@ export function App() {
             {activeTab === 'd-system' ? <DesktopSystemScreen /> : null}
             {activeTab === 'd-pointer' ? <DesktopPointerDndScreen /> : null}
             {activeTab === 'list' ? <ListScreen /> : null}
+            {activeTab === 'glass' ? <GlassScreen /> : null}
           </>
         )}
       </View>

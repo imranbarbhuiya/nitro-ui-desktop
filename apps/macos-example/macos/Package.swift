@@ -9,6 +9,7 @@ let package = Package(
     .package(path: "../../../packages/nitro-ui-runtime"),
     .package(path: "../../../packages/nitro-ui-layout-starlight"),
     .package(path: "../../../packages/nitro-ui-desktop"),
+    .package(path: "../../../packages/nitro-ui-glass"),
   ],
   targets: [
     .executableTarget(
@@ -25,6 +26,7 @@ let package = Package(
       name: "NitroAppModules",
       dependencies: [
         .product(name: "NitroDesktop", package: "nitro-ui-desktop"),
+        .product(name: "NitroGlass", package: "nitro-ui-glass"),
       ],
       publicHeadersPath: "include"
     ),
@@ -34,6 +36,7 @@ let package = Package(
         .product(name: "NitroUIRuntime", package: "nitro-ui-runtime"),
         .product(name: "NitroLayoutProvider", package: "nitro-ui-layout-starlight"),
         .product(name: "NitroDesktop", package: "nitro-ui-desktop"),
+        .product(name: "NitroGlass", package: "nitro-ui-glass"),
         .target(name: "NitroAppModules"),
       ],
       swiftSettings: [
