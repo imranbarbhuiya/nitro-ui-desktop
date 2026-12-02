@@ -1,0 +1,28 @@
+{
+  "name": "nitro-ui-macos-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
+    "bundle": "bun run scripts/bundle.ts",
+    "bundle:release": "bun run scripts/bundle.ts --release",
+    "build": "bun run scripts/build-app.ts",
+    "build:release": "bun run scripts/build-app.ts --release",
+    "start": "bun run scripts/run.ts",
+    "start:release": "bun run scripts/run.ts --release",
+    "demo": "bun run scripts/run.ts --demo --release"
+  },
+  "dependencies": {
+    "nitro-ui-core": "workspace:*",
+    "nitro-ui-desktop": "workspace:*",
+    "nitro-ui-glass": "workspace:*",
+    "nitro-ui-renderer": "workspace:*",
+    "nitro-ui-runtime": "workspace:*",
+    "react": "^19.3.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.2",
+    "@types/react": "^19.3.0",
+    "nitro-ui-bundler": "workspace:*"
+  }
+}
