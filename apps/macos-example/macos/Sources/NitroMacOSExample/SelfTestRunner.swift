@@ -1,240 +1,669 @@
 import AppKit
+import CoreGraphics
 import Foundation
 import NitroUIRuntime
+import QuartzCore
 
-private struct RectSnapshot: Codable {
-  let x: Double
-  let y: Double
-  let width: Double
-  let height: Double
-
-  init(_ rect: NSRect) {
-    x = Double(rect.origin.x)
-    y = Double(rect.origin.y)
-    width = Double(rect.size.width)
-    height = Double(rect.size.height)
-  }
+private struct JSCheckOutcome: Codable {
+  let name: String
+  let passed: Bool
+  let detail: String
 }
 
-private struct SelfTestResult: Codable {
+private struct SelfTestSummary: Codable {
   let passed: Bool
-  let counterBefore: String
-  let counterAfterClick: String
-  let counterAfterReopen: String
-  let windowSizeBefore: RectSnapshot
-  let windowSizeAfterResize: RectSnapshot
-  let cardFrameBefore: RectSnapshot
-  let cardFrameAfterResize: RectSnapshot
-  let buttonFrameBefore: RectSnapshot
-  let buttonFrameAfterResize: RectSnapshot
-  let closedSuccessfully: Bool
-  let reopenedSuccessfully: Bool
-  let screenshotPath: String
+  let checksPassed: Int
+  let checksFailed: Int
+  let screenshots: [String]
   let failures: [String]
+  let details: [String: String]
 }
 
 @MainActor
 final class SelfTestRunner {
   private unowned let delegate: ExampleAppDelegate
+  private var failures: [String] = []
+  private var details: [String: String] = [:]
+  private var screenshots: [String] = []
+  private var eventCounter: Int = 1
 
   init(delegate: ExampleAppDelegate) {
     self.delegate = delegate
   }
 
   func start() {
-    var failures: [String] = []
+    Task { @MainActor in
+      await self.runAll()
+    }
+  }
+
+  private func sleepMs(_ ms: UInt64) async {
+    await withCheckedContinuation { continuation in
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(ms))) {
+        continuation.resume()
+      }
+    }
+  }
+
+  private func record(_ name: String, passed: Bool, detail: String) {
+    details[name] = detail
+    if !passed {
+      failures.append("\(name): \(detail)")
+    }
+  }
+
+  private func runAll() async {
+    await runGalleryChecks()
+
+    // 9. Runtime reload & weak-ref leak verification (#7) — run after window/contentView locals are out of scope.
+    await runReloadLifecycleCheck()
+
+    finish()
+  }
+
+  private func runGalleryChecks() async {
     guard let window = delegate.window, let contentView = window.contentView else {
       fputs("SELF_TEST_ERROR: Missing main window or contentView\n", stderr)
       exit(1)
     }
 
+    // Wait briefly for async programmatic checks (ImageLoader + modal transitions) to finish.
+    for _ in 0 ..< 40 {
+      if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
+        break
+      }
+      await sleepMs(50)
+    }
+
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
 
-    let counterBefore = findCounterText(in: contentView) ?? "<missing>"
-    if counterBefore != "Count: 0" {
-      failures.append("Expected initial counter 'Count: 0', got '\(counterBefore)'")
-    }
-
-    guard let buttonView = findClickableView(in: contentView) else {
-      fputs("SELF_TEST_ERROR: Could not locate clickable button view\n", stderr)
-      exit(1)
-    }
-    guard let cardView = findCardView(in: contentView) else {
-      fputs("SELF_TEST_ERROR: Could not locate card container view\n", stderr)
-      exit(1)
-    }
-
-    let windowSizeBefore = RectSnapshot(contentView.bounds)
-    let cardFrameBefore = RectSnapshot(cardView.frame)
-    let buttonFrameBefore = RectSnapshot(buttonView.frame)
-
-    let buttonCenter = NSPoint(x: buttonView.bounds.midX, y: buttonView.bounds.midY)
-    let windowPoint = buttonView.convert(buttonCenter, to: nil)
-    let timestamp = ProcessInfo.processInfo.systemUptime
-    if let mouseDown = NSEvent.mouseEvent(
-      with: .leftMouseDown,
-      location: windowPoint,
-      modifierFlags: [],
-      timestamp: timestamp,
-      windowNumber: window.windowNumber,
-      context: nil,
-      eventNumber: 1,
-      clickCount: 1,
-      pressure: 1.0
-    ), let mouseUp = NSEvent.mouseEvent(
-      with: .leftMouseUp,
-      location: windowPoint,
-      modifierFlags: [],
-      timestamp: timestamp + 0.02,
-      windowNumber: window.windowNumber,
-      context: nil,
-      eventNumber: 2,
-      clickCount: 1,
-      pressure: 0.0
-    ) {
-      window.sendEvent(mouseDown)
-      window.sendEvent(mouseUp)
+    // 1. Parse and verify JS programmatic checks (Part A #1, #2, #3, #4, #6, #9, #10 + Part B Image/Fonts/Animator).
+    if let checksText = findText(in: contentView, prefix: "NITRO_CHECKS:") {
+      let jsonString = String(checksText.dropFirst("NITRO_CHECKS:".count))
+      do {
+        guard let data = jsonString.data(using: .utf8) else {
+          throw NSError(domain: "SelfTest", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid UTF-8"])
+        }
+        let decoded = try JSONDecoder().decode([JSCheckOutcome].self, from: data)
+        for item in decoded {
+          record(item.name, passed: item.passed, detail: item.detail)
+        }
+      } catch {
+        record("jsChecks.decode", passed: false, detail: "Failed to decode NITRO_CHECKS: \(error)")
+      }
     } else {
-      failures.append("Failed to construct NSEvent mouse events")
+      record("jsChecks.present", passed: false, detail: "Timed out waiting for NITRO_CHECKS")
     }
 
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-      self.continueAfterClick(
-        window: window,
-        contentView: contentView,
-        cardView: cardView,
-        buttonView: buttonView,
-        counterBefore: counterBefore,
-        windowSizeBefore: windowSizeBefore,
-        cardFrameBefore: cardFrameBefore,
-        buttonFrameBefore: buttonFrameBefore,
-        failures: failures
-      )
-    }
+    // 2. Counter screen: real NSEvent click, resize, close/reopen, implicit layer animation check (#8).
+    await runCounterChecks(window: window, contentView: contentView)
+
+    // 3. Transforms & Text screen + Dark Appearance (#1 hit testing, #4 Text gestures, #9 Label dark mode).
+    await runTransformsAndTextChecks(window: window, contentView: contentView)
+
+    // 4. ScrollView screen (vertical, nested horizontal, wheel forwarding).
+    await runScrollViewChecks(window: window, contentView: contentView)
+
+    // 5. TextInput screen (single/multiline, filter, IME marked text + controlled setText, Edit menu, Tab order, Undo).
+    await runTextInputChecks(window: window, contentView: contentView)
+
+    // 6. Images & Fonts screen.
+    await runImagesAndFontsChecks(window: window, contentView: contentView)
+
+    // 7. Visuals & Animations screen (BoxShadows, MaskedView, Animator curve/spring/interruption).
+    await runVisualsAndAnimationsChecks(window: window, contentView: contentView)
+
+    // 8. Gestures & Keys screen (Tap edge cases, Pan, LongPress, ViewController.addOnKeyPressedListener).
+    await runGesturesAndKeysChecks(window: window, contentView: contentView)
   }
 
-  private func continueAfterClick(
-    window: NSWindow,
-    contentView: NSView,
-    cardView: NSView,
-    buttonView: NSView,
-    counterBefore: String,
-    windowSizeBefore: RectSnapshot,
-    cardFrameBefore: RectSnapshot,
-    buttonFrameBefore: RectSnapshot,
-    failures initialFailures: [String]
-  ) {
-    var failures = initialFailures
+  // MARK: - Section 2: Counter, Resize, Close/Reopen, Implicit Animations
+
+  private func runCounterChecks(window: NSWindow, contentView: NSView) async {
+    let counterBefore = findText(in: contentView, prefix: "Count: ") ?? "<missing>"
+    record("counter.initial", passed: counterBefore == "Count: 0", detail: counterBefore)
+
+    if let incrementView = findViewContainingText(in: contentView, exact: "Increment Counter") {
+      sendClick(in: window, view: incrementView)
+      await sleepMs(100)
+    } else {
+      record("counter.buttonLookup", passed: false, detail: "Could not locate Increment Counter button")
+    }
+
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
+    let counterAfterClick = findText(in: contentView, prefix: "Count: ") ?? "<missing>"
+    record("counter.afterClick", passed: counterAfterClick == "Count: 1", detail: counterAfterClick)
 
-    let counterAfterClick = findCounterText(in: contentView) ?? "<missing>"
-    if counterAfterClick != "Count: 1" {
-      failures.append("Expected counter 'Count: 1' after click, got '\(counterAfterClick)'")
+    // Part A #8: Confirm direct property changes did not leave implicit Core Animation actions on layers.
+    let animKeys = allSubviews(in: contentView).compactMap { view -> String? in
+      guard let keys = view.layer?.animationKeys(), !keys.isEmpty else { return nil }
+      return "\(type(of: view)):\(keys.joined(separator: ","))"
     }
-
-    let screenshotPath = ProcessInfo.processInfo.environment["NITRO_MACOS_SCREENSHOT_PATH"]
-      ?? "/tmp/nitro-macos-example.png"
-    do {
-      try capturePNG(of: contentView, to: screenshotPath)
-    } catch {
-      failures.append("Failed to capture PNG: \(error)")
-    }
-
-    window.setContentSize(NSSize(width: 900, height: 600))
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-      self.finishSelfTest(
-        window: window,
-        contentView: contentView,
-        cardView: cardView,
-        buttonView: buttonView,
-        counterBefore: counterBefore,
-        counterAfterClick: counterAfterClick,
-        windowSizeBefore: windowSizeBefore,
-        cardFrameBefore: cardFrameBefore,
-        buttonFrameBefore: buttonFrameBefore,
-        screenshotPath: screenshotPath,
-        failures: failures
-      )
-    }
-  }
-
-  private func finishSelfTest(
-    window: NSWindow,
-    contentView: NSView,
-    cardView: NSView,
-    buttonView: NSView,
-    counterBefore: String,
-    counterAfterClick: String,
-    windowSizeBefore: RectSnapshot,
-    cardFrameBefore: RectSnapshot,
-    buttonFrameBefore: RectSnapshot,
-    screenshotPath: String,
-    failures initialFailures: [String]
-  ) {
-    var failures = initialFailures
-    contentView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
-
-    let windowSizeAfterResize = RectSnapshot(contentView.bounds)
-    let cardFrameAfterResize = RectSnapshot(cardView.frame)
-    let buttonFrameAfterResize = RectSnapshot(buttonView.frame)
-
-    if cardFrameAfterResize.width <= cardFrameBefore.width {
-      failures.append(
-        "Expected card width to grow on resize (\(cardFrameBefore.width) -> \(cardFrameAfterResize.width))"
-      )
-    }
-    if cardFrameAfterResize.height <= cardFrameBefore.height {
-      failures.append(
-        "Expected card height to grow on resize (\(cardFrameBefore.height) -> \(cardFrameAfterResize.height))"
-      )
-    }
-    if buttonFrameAfterResize.x <= buttonFrameBefore.x {
-      failures.append(
-        "Expected centered button x to shift right on wider window (\(buttonFrameBefore.x) -> \(buttonFrameAfterResize.x))"
-      )
-    }
-
-    window.close()
-    let closedSuccessfully = !window.isVisible
-    if !closedSuccessfully {
-      failures.append("Window remained visible after close()")
-    }
-    _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
-    let reopenedSuccessfully = window.isVisible
-    if !reopenedSuccessfully {
-      failures.append("Window did not become visible after reopen")
-    }
-    let counterAfterReopen = findCounterText(in: contentView) ?? "<missing>"
-    if counterAfterReopen != "Count: 1" {
-      failures.append("Expected counter 'Count: 1' after reopen, got '\(counterAfterReopen)'")
-    }
-
-    let result = SelfTestResult(
-      passed: failures.isEmpty,
-      counterBefore: counterBefore,
-      counterAfterClick: counterAfterClick,
-      counterAfterReopen: counterAfterReopen,
-      windowSizeBefore: windowSizeBefore,
-      windowSizeAfterResize: windowSizeAfterResize,
-      cardFrameBefore: cardFrameBefore,
-      cardFrameAfterResize: cardFrameAfterResize,
-      buttonFrameBefore: buttonFrameBefore,
-      buttonFrameAfterResize: buttonFrameAfterResize,
-      closedSuccessfully: closedSuccessfully,
-      reopenedSuccessfully: reopenedSuccessfully,
-      screenshotPath: screenshotPath,
-      failures: failures
+    record(
+      "partA.8.noImplicitLayerAnimations",
+      passed: animKeys.isEmpty,
+      detail: animKeys.isEmpty ? "0 active implicit animations" : "unexpected: \(animKeys.joined(separator: "; "))"
     )
 
+    let primaryShot = ProcessInfo.processInfo.environment["NITRO_MACOS_SCREENSHOT_PATH"]
+      ?? "/tmp/nitro-macos-counter.png"
+    captureScreenshot(of: contentView, to: primaryShot)
+
+    let buttonBeforeX = findViewContainingText(in: contentView, exact: "Increment Counter")
+      .map { $0.convert(.zero, to: contentView).x } ?? 0
+    window.setContentSize(NSSize(width: 900, height: 600))
+    await sleepMs(120)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    let buttonAfterX = findViewContainingText(in: contentView, exact: "Increment Counter")
+      .map { $0.convert(.zero, to: contentView).x } ?? 0
+    record(
+      "counter.resizeRelayout",
+      passed: buttonAfterX > buttonBeforeX,
+      detail: "buttonWindowX \(buttonBeforeX) -> \(buttonAfterX)"
+    )
+    window.setContentSize(NSSize(width: 760, height: 560))
+    await sleepMs(100)
+
+    window.close()
+    let closed = !window.isVisible
+    _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+    let reopened = window.isVisible
+    let counterAfterReopen = findText(in: contentView, prefix: "Count: ") ?? "<missing>"
+    record(
+      "counter.closeReopen",
+      passed: closed && reopened && counterAfterReopen == "Count: 1",
+      detail: "closed=\(closed), reopened=\(reopened), counter=\(counterAfterReopen)"
+    )
+  }
+
+  // MARK: - Section 3: Transforms, Hit Testing, Text Gestures, Dark Mode
+
+  private func runTransformsAndTextChecks(window: NSWindow, contentView: NSView) async {
+    guard await clickTab("Tab:Transforms", in: window, contentView: contentView) else { return }
+
+    // Shifted Tap button has translateX: 140.
+    if let shiftedView = findViewContainingText(in: contentView, prefix: "Shifted Tap:") {
+      // Click old untransformed center -> must NOT fire.
+      let untransformedCenter = NSPoint(x: shiftedView.bounds.midX, y: shiftedView.bounds.midY)
+      let oldWindowPoint = shiftedView.convert(untransformedCenter, to: nil)
+      sendClickAtWindowPoint(in: window, point: oldWindowPoint)
+      await sleepMs(80)
+      let afterOldClick = findText(in: contentView, prefix: "Shifted Tap:") ?? "<missing>"
+
+      // Click transformed visual center (+140 in X) -> MUST fire.
+      let newWindowPoint = NSPoint(x: oldWindowPoint.x + 140, y: oldWindowPoint.y)
+      sendClickAtWindowPoint(in: window, point: newWindowPoint)
+      await sleepMs(100)
+      let afterNewClick = findText(in: contentView, prefix: "Shifted Tap:") ?? "<missing>"
+
+      record(
+        "partA.1.transformedHitTest",
+        passed: afterOldClick == "Shifted Tap: 0" && afterNewClick == "Shifted Tap: 1",
+        detail: "afterOld=\(afterOldClick), afterTransformed=\(afterNewClick)"
+      )
+    } else {
+      record("partA.1.transformedHitTest", passed: false, detail: "Could not locate Shifted Tap button")
+    }
+
+    // Text with gesture recognizer vs plain Text passthrough (#4).
+    if let interactiveText = findTextView(in: contentView, prefix: "Interactive Text Taps:") {
+      sendClick(in: window, view: interactiveText)
+      await sleepMs(80)
+      let afterTextClick = findText(in: contentView, prefix: "Interactive Text Taps:") ?? "<missing>"
+      record("partA.4.textWithGestureRecognizer", passed: afterTextClick == "Interactive Text Taps: 1", detail: afterTextClick)
+    } else {
+      record("partA.4.textWithGestureRecognizer", passed: false, detail: "Could not locate Interactive Text label")
+    }
+
+    if let passthroughText = findTextView(in: contentView, prefix: "Plain Text Passthrough:") {
+      sendClick(in: window, view: passthroughText)
+      await sleepMs(80)
+      let afterPass = findText(in: contentView, prefix: "Plain Text Passthrough:") ?? "<missing>"
+      record("partA.4.plainTextPassthrough", passed: afterPass == "Plain Text Passthrough: 1", detail: afterPass)
+    } else {
+      record("partA.4.plainTextPassthrough", passed: false, detail: "Could not locate Plain Text Passthrough label")
+    }
+
+    // Verify Dark & Light Appearance toggling regardless of host initial appearance.
+    if let toggleButton = findViewContainingText(in: contentView, exact: "Toggle Dark Mode") {
+      let initiallyDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+      let initialPath = initiallyDark ? "/tmp/nitro-macos-transforms-dark.png" : "/tmp/nitro-macos-transforms-light.png"
+      let toggledPath = initiallyDark ? "/tmp/nitro-macos-transforms-light.png" : "/tmp/nitro-macos-transforms-dark.png"
+      captureLayerScreenshot(of: contentView, to: initialPath)
+
+      sendClick(in: window, view: toggleButton)
+      await sleepMs(120)
+      contentView.layoutSubtreeIfNeeded()
+      window.displayIfNeeded()
+      let toggledDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+      let expectedLabel = toggledDark ? "(dark)" : "(light)"
+      let heading = findText(in: contentView, prefix: "Transforms & Hit Testing") ?? "<missing>"
+      record(
+        "partA.9.darkAppearance",
+        passed: toggledDark != initiallyDark && heading.contains(expectedLabel),
+        detail: "initiallyDark=\(initiallyDark), toggledDark=\(toggledDark), heading=\(heading)"
+      )
+      captureLayerScreenshot(of: contentView, to: toggledPath)
+
+      // Leave app in light appearance for consistent light-mode gallery screenshots.
+      if toggledDark {
+        sendClick(in: window, view: toggleButton)
+        await sleepMs(100)
+      }
+    }
+  }
+
+  // MARK: - Section 4: ScrollView
+
+  private func runScrollViewChecks(window: NSWindow, contentView: NSView) async {
+    guard await clickTab("Tab:Scroll", in: window, contentView: contentView) else { return }
+
+    let scrollViews = allSubviews(in: contentView).compactMap { $0 as? NSScrollView }
+    guard scrollViews.count >= 2 else {
+      record("partB.scrollView.found", passed: false, detail: "Expected >=2 NSScrollViews, found \(scrollViews.count)")
+      return
+    }
+    let outer = scrollViews[0]
+    let inner = scrollViews[1]
+
+    let outerY0 = outer.contentView.bounds.origin.y
+    let innerX0 = inner.contentView.bounds.origin.x
+
+    // 1. Horizontal wheel scroll on nested inner ScrollView (while still visible at top!).
+    let innerCenter = inner.convert(NSPoint(x: inner.bounds.midX, y: inner.bounds.midY), to: nil)
+    sendScrollWheel(in: window, at: innerCenter, deltaX: -90, deltaY: 0)
+    await sleepMs(80)
+    let innerX1 = inner.contentView.bounds.origin.x
+
+    // Capture scroll screenshot while both the scrolled horizontal strip and vertical rows are visible.
+    captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-scroll.png")
+
+    // 2. Vertical wheel scroll delivered at the inner horizontal-only ScrollView must forward to outer vertical ScrollView.
+    sendScrollWheel(in: window, at: innerCenter, deltaX: 0, deltaY: -60)
+    await sleepMs(80)
+    let outerY1 = outer.contentView.bounds.origin.y
+
+    // 3. Vertical wheel scroll directly on outer ScrollView scrolls further.
+    let outerCenter = outer.convert(NSPoint(x: outer.bounds.midX, y: outer.bounds.maxY - 40), to: nil)
+    sendScrollWheel(in: window, at: outerCenter, deltaX: 0, deltaY: -80)
+    await sleepMs(80)
+    let outerY2 = outer.contentView.bounds.origin.y
+
+    record(
+      "partB.scrollView.nestedAndWheel",
+      passed: innerX1 > innerX0 && outerY1 > outerY0 && outerY2 > outerY1,
+      detail: "innerX: \(innerX0)->\(innerX1) (doc=\(inner.documentView?.frame.size ?? .zero), vis=\(inner.contentView.bounds.size)), outerY: \(outerY0)->\(outerY1)->\(outerY2)"
+    )
+  }
+
+  // MARK: - Section 5: TextInput, IME, Edit Menu, Tab Order, Undo
+
+  private func runTextInputChecks(window: NSWindow, contentView: NSView) async {
+    guard await clickTab("Tab:Inputs", in: window, contentView: contentView) else { return }
+
+    let editors = allSubviews(in: contentView).compactMap { $0 as? NSTextView }
+    guard editors.count >= 3 else {
+      record("partB.textInput.found", passed: false, detail: "Expected 3 NSTextViews, found \(editors.count)")
+      return
+    }
+    let editor1 = editors[0]
+    let editor2 = editors[1]
+    let multiEditor = editors[2]
+
+    // Focus editor1 and send real keyDown events (including blocked '9' and single-line Return).
+    _ = window.makeFirstResponder(editor1)
+    await sleepMs(40)
+    sendKeyDown(in: window, characters: "h", keyCode: 4)
+    sendKeyDown(in: window, characters: "i", keyCode: 34)
+    sendKeyDown(in: window, characters: "9", keyCode: 25) // blocked by onBeforeTextChange
+    sendKeyDown(in: window, characters: "!", keyCode: 18)
+    sendKeyDown(in: window, characters: "\r", keyCode: 36) // single-line submit must NOT insert newline
+    await sleepMs(80)
+    record(
+      "partB.textInput.typingAndFilter",
+      passed: editor1.string == "hi!",
+      detail: "editor1='\(editor1.string)'"
+    )
+
+    // IME marked text + controlled setText deferral.
+    editor1.setMarkedText(
+      "に",
+      selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0)
+    )
+    await sleepMs(60)
+    let hasMarkedBeforeControlled = editor1.hasMarkedText()
+    let markedLabel = findText(in: contentView, prefix: "Input 1") ?? ""
+
+    // Trigger controlled setText('CONTROLLED') while IME composition is active -> must be deferred!
+    if let controlledBtn = findViewContainingText(in: contentView, exact: "Apply Controlled") {
+      sendClick(in: window, view: controlledBtn)
+      await sleepMs(80)
+    }
+    let stillMarkedAfterControlled = editor1.hasMarkedText()
+    let textDuringMarked = editor1.string
+
+    // Commit IME composition -> deferred controlled text now applies.
+    editor1.insertText("日", replacementRange: NSRange(location: NSNotFound, length: 0))
+    await sleepMs(80)
+    let textAfterCommit = editor1.string
+    record(
+      "partB.textInput.imeMarkedText",
+      passed: hasMarkedBeforeControlled
+        && markedLabel.contains("marked:3-4")
+        && stillMarkedAfterControlled
+        && textDuringMarked.contains("に")
+        && !editor1.hasMarkedText()
+        && textAfterCommit == "CONTROLLED",
+      detail: "markedBefore=\(hasMarkedBeforeControlled), label=\(markedLabel), during='\(textDuringMarked)', afterCommit='\(textAfterCommit)'"
+    )
+
+    // Standard Edit menu: Cmd+A, Cmd+C, Cmd+X, Cmd+V, Cmd+Z (Undo).
+    _ = window.makeFirstResponder(editor1)
+    let pasteboard = NSPasteboard.general
+    let savedPasteboard = pasteboard.string(forType: .string)
+    sendMenuShortcut(characters: "a", modifiers: .command)
+    sendMenuShortcut(characters: "c", modifiers: .command)
+    let prevGroupsByEvent = editor1.undoManager?.groupsByEvent ?? true
+    editor1.undoManager?.groupsByEvent = false
+
+    editor1.undoManager?.beginUndoGrouping()
+    sendMenuShortcut(characters: "x", modifiers: .command)
+    editor1.undoManager?.endUndoGrouping()
+    await sleepMs(40)
+    let afterCut = editor1.string
+
+    editor1.breakUndoCoalescing()
+    editor1.undoManager?.beginUndoGrouping()
+    sendMenuShortcut(characters: "v", modifiers: .command)
+    editor1.undoManager?.endUndoGrouping()
+    await sleepMs(40)
+    let afterPaste = editor1.string
+
+    sendMenuShortcut(characters: "z", modifiers: .command)
+    await sleepMs(40)
+    let afterUndo = editor1.string
+    editor1.undoManager?.groupsByEvent = prevGroupsByEvent
+    sendMenuShortcut(characters: "v", modifiers: .command)
+    await sleepMs(40)
+    // Restore user's pasteboard if it had text.
+    if let savedPasteboard {
+      pasteboard.clearContents()
+      pasteboard.setString(savedPasteboard, forType: .string)
+    }
+    record(
+      "partB.textInput.editMenuAndUndo",
+      passed: afterCut == "" && afterPaste == "CONTROLLED" && afterUndo == "",
+      detail: "afterCut='\(afterCut)', afterPaste='\(afterPaste)', afterUndo='\(afterUndo)'"
+    )
+
+    // Tab focus order: editor1 -> Tab -> editor2 -> Tab -> multiEditor.
+    _ = window.makeFirstResponder(editor1)
+    sendKeyDown(in: window, characters: "\t", keyCode: 48)
+    await sleepMs(40)
+    let focused2 = window.firstResponder === editor2
+    sendKeyDown(in: window, characters: "o", keyCode: 31)
+    sendKeyDown(in: window, characters: "k", keyCode: 40)
+    sendKeyDown(in: window, characters: "\t", keyCode: 48)
+    await sleepMs(40)
+    let focusedMulti = window.firstResponder === multiEditor
+    sendKeyDown(in: window, characters: "L", keyCode: 37)
+    sendKeyDown(in: window, characters: "1", keyCode: 18)
+    sendKeyDown(in: window, characters: "\r", keyCode: 36)
+    sendKeyDown(in: window, characters: "L", keyCode: 37)
+    sendKeyDown(in: window, characters: "2", keyCode: 19)
+    await sleepMs(80)
+    record(
+      "partB.textInput.tabOrderAndMultiline",
+      passed: focused2 && editor2.string == "ok" && focusedMulti && multiEditor.string == "L1\nL2",
+      detail: "focused2=\(focused2)('\(editor2.string)'), focusedMulti=\(focusedMulti)('\(multiEditor.string.replacingOccurrences(of: "\n", with: "\\n"))')"
+    )
+
+    captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-inputs.png")
+  }
+
+  // MARK: - Section 6: Images & Fonts
+
+  private func runImagesAndFontsChecks(window: NSWindow, contentView: NSView) async {
+    guard await clickTab("Tab:Images", in: window, contentView: contentView) else { return }
+    await sleepMs(250)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+
+    let imageViews = allSubviews(in: contentView).filter {
+      String(describing: type(of: $0)) == "NitroImageView"
+    }
+    let populatedCount = imageViews.filter { view in
+      let allLayers = collectLayers(view.layer)
+      return allLayers.contains { $0.contents != nil }
+    }.count
+    record(
+      "partB.imagesAndFonts.rendered",
+      passed: imageViews.count >= 6 && populatedCount == imageViews.count,
+      detail: "imageViews=\(imageViews.count), populated=\(populatedCount)"
+    )
+
+    captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-images.png")
+  }
+
+  // MARK: - Section 7: Visuals & Animations
+
+  private func runVisualsAndAnimationsChecks(window: NSWindow, contentView: NSView) async {
+    guard await clickTab("Tab:Visuals", in: window, contentView: contentView) else { return }
+    await sleepMs(100)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+
+    // Capture shadows + MaskedView PNG via layer render so CALayer masks & shadows are exact.
+    captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-visuals.png")
+
+    let animBox = findViewContainingText(in: contentView, exact: "Box")
+    if let startCurve = findViewContainingText(in: contentView, exact: "Animate Curve"),
+       let interruptBtn = findViewContainingText(in: contentView, exact: "Interrupt"),
+       let startSpring = findViewContainingText(in: contentView, exact: "Animate Spring"),
+       let animBox {
+      sendClick(in: window, view: startCurve)
+      await sleepMs(50)
+      let curveHasAnim = !(animBox.layer?.animationKeys() ?? []).isEmpty
+
+      sendClick(in: window, view: interruptBtn)
+      await sleepMs(40)
+      let afterInterruptEmpty = (animBox.layer?.animationKeys() ?? []).isEmpty
+
+      sendClick(in: window, view: startSpring)
+      await sleepMs(50)
+      let springHasAnim = !(animBox.layer?.animationKeys() ?? []).isEmpty
+
+      sendClick(in: window, view: interruptBtn)
+      await sleepMs(40)
+      record(
+        "partB.animator.curveSpringInterrupt",
+        passed: curveHasAnim && afterInterruptEmpty && springHasAnim,
+        detail: "curveHasAnim=\(curveHasAnim), afterInterruptEmpty=\(afterInterruptEmpty), springHasAnim=\(springHasAnim)"
+      )
+    } else {
+      record("partB.animator.curveSpringInterrupt", passed: false, detail: "Could not locate Animator controls")
+    }
+  }
+
+  // MARK: - Section 8: Gestures & ViewController Key Listeners
+
+  private func runGesturesAndKeysChecks(window: NSWindow, contentView: NSView) async {
+    guard await clickTab("Tab:Gestures", in: window, contentView: contentView) else { return }
+    _ = window.makeFirstResponder(nil)
+
+    // 1. numberOfTouchesRequired = 2 must NOT fire on 1-pointer click.
+    if let twoTouch = findViewContainingText(in: contentView, prefix: "2-Touch Tap:") {
+      sendClick(in: window, view: twoTouch)
+      await sleepMs(60)
+    }
+    let twoTouchResult = findText(in: contentView, prefix: "2-Touch Tap:") ?? "<missing>"
+
+    // 2. Nested child + parent tap: ONLY child fires, touchesAfterEnd == 0.
+    if let nestedChild = findViewContainingText(in: contentView, prefix: "Nested Child:") {
+      sendClick(in: window, view: nestedChild)
+      await sleepMs(60)
+    }
+    let nestedChildRes = findText(in: contentView, prefix: "Nested Child:") ?? "<missing>"
+    let nestedParentRes = findText(in: contentView, prefix: "Nested Parent:") ?? "<missing>"
+    let tapHeader = findText(in: contentView, prefix: "Tap Edge Cases") ?? "<missing>"
+
+    // 3. Disabled child tap over enabled parent: ONLY parent fires.
+    if let disabledChild = findViewContainingText(in: contentView, prefix: "Disabled Child:") {
+      sendClick(in: window, view: disabledChild)
+      await sleepMs(60)
+    }
+    let disabledChildRes = findText(in: contentView, prefix: "Disabled Child:") ?? "<missing>"
+    let enabledParentRes = findText(in: contentView, prefix: "Enabled Parent:") ?? "<missing>"
+
+    // 4. Dragging out before mouse-up must NOT fire tap.
+    if let dragOut = findViewContainingText(in: contentView, prefix: "DragOut Tap:") {
+      let start = dragOut.convert(NSPoint(x: dragOut.bounds.midX, y: dragOut.bounds.midY), to: nil)
+      let outside = NSPoint(x: start.x + 120, y: start.y)
+      sendMouseSequence(in: window, down: start, drags: [outside], up: outside)
+      await sleepMs(60)
+    }
+    let dragOutRes = findText(in: contentView, prefix: "DragOut Tap:") ?? "<missing>"
+
+    record(
+      "partA.5.tapGestureSemantics",
+      passed: twoTouchResult == "2-Touch Tap: 0"
+        && nestedChildRes == "Nested Child: 1"
+        && nestedParentRes == "Nested Parent: 0"
+        && tapHeader.contains("touchesAfterEnd=0")
+        && disabledChildRes == "Disabled Child: 0"
+        && enabledParentRes == "Enabled Parent: 1"
+        && dragOutRes == "DragOut Tap: 0",
+      detail: "2t=\(twoTouchResult), child=\(nestedChildRes), parent=\(nestedParentRes), header=\(tapHeader), disChild=\(disabledChildRes), enParent=\(enabledParentRes), dragOut=\(dragOutRes)"
+    )
+
+    // 5. PanGestureRecognizer drag.
+    if let dragMe = findViewContainingText(in: contentView, exact: "Drag Me") {
+      let start = dragMe.convert(NSPoint(x: dragMe.bounds.midX, y: dragMe.bounds.midY), to: nil)
+      let d1 = NSPoint(x: start.x + 15, y: start.y - 8)
+      let d2 = NSPoint(x: start.x + 30, y: start.y - 16)
+      let d3 = NSPoint(x: start.x + 45, y: start.y - 24)
+      sendMouseSequence(in: window, down: start, drags: [d1, d2, d3], up: d3)
+      await sleepMs(80)
+    }
+    let panText = findText(in: contentView, prefix: "Pan:") ?? "<missing>"
+    record(
+      "partB.panGesture",
+      passed: panText.contains("ended") && panText.contains("dx=45") && panText.contains("dy=24") && panText.contains("t=0"),
+      detail: panText
+    )
+
+    // 6. LongPressGestureRecognizer.
+    if let lpView = findViewContainingText(in: contentView, prefix: "LongPress:") {
+      let center = lpView.convert(NSPoint(x: lpView.bounds.midX, y: lpView.bounds.midY), to: nil)
+      let ts = ProcessInfo.processInfo.systemUptime
+      if let down = makeMouseEvent(.leftMouseDown, at: center, timestamp: ts, window: window) {
+        window.sendEvent(down)
+      }
+      await sleepMs(140)
+      if let up = makeMouseEvent(.leftMouseUp, at: center, timestamp: ts + 0.14, window: window) {
+        window.sendEvent(up)
+      }
+      await sleepMs(80)
+    }
+    let lpText = findText(in: contentView, prefix: "LongPress:") ?? "<missing>"
+    record("partB.longPressGesture", passed: lpText == "LongPress: 1 (ended)", detail: lpText)
+
+    // 7. ViewController.addOnKeyPressedListener (Cmd+K and plain 'j').
+    sendKeyDown(in: window, characters: "k", keyCode: 40, modifiers: .command)
+    sendKeyDown(in: window, characters: "j", keyCode: 38, modifiers: [])
+    await sleepMs(80)
+    let cmdKText = findText(in: contentView, prefix: "Key Cmd+K:") ?? "<missing>"
+    let plainJText = findText(in: contentView, prefix: "Key J:") ?? "<missing>"
+    record(
+      "partB.viewControllerKeyListeners",
+      passed: cmdKText == "Key Cmd+K: 1" && plainJText == "Key J: 1",
+      detail: "\(cmdKText), \(plainJText)"
+    )
+
+    captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-gestures.png")
+  }
+
+  // MARK: - Section 9: Reload Lifecycle & Weak-Ref Release
+
+  private final class WeakBox<T: AnyObject> {
+    weak var value: T?
+    init(_ value: T?) { self.value = value }
+  }
+
+  private func triggerReloadAndCaptureWeakRefs() async -> (
+    runtime: WeakBox<JSRuntime>,
+    window: WeakBox<NSWindow>,
+    vc: WeakBox<NSViewController>,
+    contentView: WeakBox<NSView>
+  )? {
+    guard let oldWindow = delegate.window, let oldContent = oldWindow.contentView else {
+      record("partA.7.reloadWeakRefs", passed: false, detail: "Missing window before reload")
+      return nil
+    }
+    guard await clickTab("Tab:Counter", in: oldWindow, contentView: oldContent) else { return nil }
+
+    let boxes = (
+      runtime: WeakBox(delegate.activeRuntime),
+      window: WeakBox(delegate.window),
+      vc: WeakBox(oldWindow.contentViewController),
+      contentView: WeakBox(oldWindow.contentView)
+    )
+
+    guard let reloadButton = findViewContainingText(in: oldContent, exact: "Reload Runtime") else {
+      record("partA.7.reloadButton", passed: false, detail: "Could not locate Reload Runtime button")
+      return nil
+    }
+    sendClick(in: oldWindow, view: reloadButton)
+    return boxes
+  }
+
+  private func runReloadLifecycleCheck() async {
+    guard let boxes = await triggerReloadAndCaptureWeakRefs() else { return }
+
+    // Drain main runloop & autorelease pools so AppKit releases torn-down window/views.
+    for _ in 0 ..< 10 {
+      await sleepMs(60)
+      autoreleasepool {}
+    }
+
+    let runtimeReleased = boxes.runtime.value == nil
+    let windowReleased = boxes.window.value == nil
+    let vcReleased = boxes.vc.value == nil
+    let contentViewReleased = boxes.contentView.value == nil
+    let newWindowMounted = delegate.window != nil && delegate.window !== boxes.window.value
+    let newCounter = delegate.window?.contentView.flatMap { findText(in: $0, prefix: "Count: ") } ?? "<missing>"
+
+    record(
+      "partA.7.reloadWeakRefs",
+      passed: runtimeReleased && windowReleased && vcReleased && contentViewReleased && newWindowMounted && newCounter == "Count: 0",
+      detail: "runtimeNil=\(runtimeReleased), windowNil=\(windowReleased), vcNil=\(vcReleased), contentViewNil=\(contentViewReleased), newMounted=\(newWindowMounted), newCounter=\(newCounter)"
+    )
+  }
+
+  // MARK: - Output & Exit
+
+  private func finish() {
+    let total = details.count
+    let failedCount = failures.count
+    let passedCount = total - failedCount
+    let summary = SelfTestSummary(
+      passed: failures.isEmpty,
+      checksPassed: passedCount,
+      checksFailed: failedCount,
+      screenshots: screenshots,
+      failures: failures,
+      details: details
+    )
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     do {
-      let data = try encoder.encode(result)
+      let data = try encoder.encode(summary)
       guard let json = String(data: data, encoding: .utf8) else {
-        fputs("SELF_TEST_ERROR: Failed to decode self-test JSON as UTF-8\n", stderr)
+        fputs("SELF_TEST_ERROR: Failed to decode summary JSON as UTF-8\n", stderr)
         exit(1)
       }
       print("SELF_TEST_RESULT:\n\(json)")
@@ -246,8 +675,190 @@ final class SelfTestRunner {
       exit(1)
     }
     fflush(stdout)
-    exit(result.passed ? 0 : 1)
+    exit(summary.passed ? 0 : 1)
   }
+
+  // MARK: - Event Helpers
+
+  private func clickTab(_ label: String, in window: NSWindow, contentView: NSView) async -> Bool {
+    guard let tabView = findViewContainingText(in: contentView, exact: label) else {
+      record("nav.\(label)", passed: false, detail: "Could not locate tab '\(label)'")
+      return false
+    }
+    sendClick(in: window, view: tabView)
+    await sleepMs(120)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    return true
+  }
+
+  private func makeMouseEvent(
+    _ type: NSEvent.EventType,
+    at point: NSPoint,
+    timestamp: TimeInterval,
+    window: NSWindow,
+    clickCount: Int = 1
+  ) -> NSEvent? {
+    eventCounter += 1
+    return NSEvent.mouseEvent(
+      with: type,
+      location: point,
+      modifierFlags: [],
+      timestamp: timestamp,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: eventCounter,
+      clickCount: clickCount,
+      pressure: type == .leftMouseUp ? 0.0 : 1.0
+    )
+  }
+
+  private func sendClick(in window: NSWindow, view: NSView) {
+    let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
+    let windowPoint = view.convert(center, to: nil)
+    sendClickAtWindowPoint(in: window, point: windowPoint)
+  }
+
+  private func sendClickAtWindowPoint(in window: NSWindow, point: NSPoint) {
+    let ts = ProcessInfo.processInfo.systemUptime
+    guard let down = makeMouseEvent(.leftMouseDown, at: point, timestamp: ts, window: window),
+          let up = makeMouseEvent(.leftMouseUp, at: point, timestamp: ts + 0.02, window: window) else {
+      failures.append("Failed to create mouse events at \(point)")
+      return
+    }
+    window.sendEvent(down)
+    window.sendEvent(up)
+  }
+
+  private func sendMouseSequence(
+    in window: NSWindow,
+    down: NSPoint,
+    drags: [NSPoint],
+    up: NSPoint
+  ) {
+    let base = ProcessInfo.processInfo.systemUptime
+    if let downEvent = makeMouseEvent(.leftMouseDown, at: down, timestamp: base, window: window) {
+      window.sendEvent(downEvent)
+    }
+    for (index, pt) in drags.enumerated() {
+      if let dragEvent = makeMouseEvent(
+        .leftMouseDragged,
+        at: pt,
+        timestamp: base + 0.015 * Double(index + 1),
+        window: window
+      ) {
+        window.sendEvent(dragEvent)
+      }
+    }
+    if let upEvent = makeMouseEvent(
+      .leftMouseUp,
+      at: up,
+      timestamp: base + 0.015 * Double(drags.count + 1),
+      window: window
+    ) {
+      window.sendEvent(upEvent)
+    }
+  }
+
+  private func sendScrollWheel(
+    in window: NSWindow,
+    at windowPoint: NSPoint,
+    deltaX: Int32,
+    deltaY: Int32
+  ) {
+    guard let cgEvent = CGEvent(
+      scrollWheelEvent2Source: nil,
+      units: .pixel,
+      wheelCount: 2,
+      wheel1: deltaY,
+      wheel2: deltaX,
+      wheel3: 0
+    ) else {
+      failures.append("Failed to create CGEvent scrollWheel")
+      return
+    }
+    // Position CGEvent at the windowPoint in screen coords (CGEvent uses top-left display origin).
+    let screenPoint = window.convertPoint(toScreen: windowPoint)
+    if let primaryHeight = NSScreen.screens.first?.frame.height {
+      cgEvent.location = CGPoint(x: screenPoint.x, y: primaryHeight - screenPoint.y)
+    }
+    guard let nsEvent = NSEvent(cgEvent: cgEvent) else {
+      failures.append("Failed to convert scrollWheel CGEvent to NSEvent")
+      return
+    }
+    // Deliver directly to the hit view at `windowPoint` through AppKit's responder chain.
+    if let contentView = window.contentView {
+      let contentPoint = contentView.convert(windowPoint, from: nil)
+      let superPoint = contentView.superview.map { contentView.convert(contentPoint, to: $0) } ?? contentPoint
+      if let hit = contentView.hitTest(superPoint) {
+        hit.scrollWheel(with: nsEvent)
+        return
+      }
+    }
+    window.sendEvent(nsEvent)
+  }
+
+  private func sendKeyDown(
+    in window: NSWindow,
+    characters: String,
+    keyCode: UInt16,
+    modifiers: NSEvent.ModifierFlags = []
+  ) {
+    let ts = ProcessInfo.processInfo.systemUptime
+    guard let event = NSEvent.keyEvent(
+      with: .keyDown,
+      location: .zero,
+      modifierFlags: modifiers,
+      timestamp: ts,
+      windowNumber: window.windowNumber,
+      context: nil,
+      characters: characters,
+      charactersIgnoringModifiers: characters,
+      isARepeat: false,
+      keyCode: keyCode
+    ) else {
+      failures.append("Failed to create keyDown event for '\(characters)'")
+      return
+    }
+    window.sendEvent(event)
+  }
+
+  private func findMenuItem(in menu: NSMenu, keyEquivalent: String) -> NSMenuItem? {
+    for item in menu.items {
+      if item.keyEquivalent == keyEquivalent && item.action != nil {
+        return item
+      }
+      if let submenu = item.submenu, let found = findMenuItem(in: submenu, keyEquivalent: keyEquivalent) {
+        return found
+      }
+    }
+    return nil
+  }
+
+  private func sendMenuShortcut(characters: String, modifiers: NSEvent.ModifierFlags) {
+    guard let window = delegate.window else { return }
+    guard let mainMenu = NSApp.mainMenu,
+          let menuItem = findMenuItem(in: mainMenu, keyEquivalent: characters),
+          let action = menuItem.action else {
+      failures.append("Missing Edit menu item for keyEquivalent '\(characters)'")
+      return
+    }
+    // Walk the responder chain from window.firstResponder using the real Edit menu item's action
+    // so non-activating (.accessory) self-tests exercise the Edit menu without stealing focus.
+    var responder: NSResponder? = window.firstResponder
+    while let current = responder {
+      if current.responds(to: action) {
+        if !NSApp.sendAction(action, to: current, from: menuItem) {
+          failures.append("Menu action \(action) failed on responder \(type(of: current))")
+        }
+        return
+      }
+      responder = current.nextResponder
+    }
+    failures.append("No responder in chain handles menu action \(action) for '\(characters)'")
+  }
+
+  // MARK: - View Tree Queries & Screenshots
 
   private func allSubviews(in root: NSView) -> [NSView] {
     var result: [NSView] = [root]
@@ -257,43 +868,126 @@ final class SelfTestRunner {
     return result
   }
 
-  private func findCounterText(in root: NSView) -> String? {
+  private func collectLayers(_ layer: CALayer?) -> [CALayer] {
+    guard let layer else { return [] }
+    var result: [CALayer] = [layer]
+    for sub in layer.sublayers ?? [] {
+      result.append(contentsOf: collectLayers(sub))
+    }
+    return result
+  }
+
+  private func findText(in root: NSView, prefix: String) -> String? {
     for view in allSubviews(in: root) {
       if view.accessibilityRole() == .staticText,
          let value = view.accessibilityValue() as? String,
-         value.hasPrefix("Count: ") {
+         value.hasPrefix(prefix) {
         return value
       }
     }
     return nil
   }
 
-  private func findClickableView(in root: NSView) -> NSView? {
+  private func findTextView(in root: NSView, prefix: String) -> NSView? {
     for view in allSubviews(in: root) {
-      if view.gestureRecognizers.contains(where: { $0 is NSClickGestureRecognizer }) {
+      if view.accessibilityRole() == .staticText,
+         let value = view.accessibilityValue() as? String,
+         value.hasPrefix(prefix) {
         return view
       }
     }
     return nil
   }
 
-  private func findCardView(in root: NSView) -> NSView? {
-    return root.subviews.first?.subviews.first
+  private func findViewContainingText(in root: NSView, exact: String) -> NSView? {
+    for view in allSubviews(in: root) {
+      if view.accessibilityRole() == .staticText,
+         let value = view.accessibilityValue() as? String,
+         value == exact {
+        return view.superview
+      }
+    }
+    return nil
   }
 
-  private func capturePNG(of view: NSView, to path: String) throws {
-    let bounds = view.bounds
-    guard let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else {
-      throw NSError(domain: "NitroMacOSExample", code: 1, userInfo: [
-        NSLocalizedDescriptionKey: "Failed to allocate NSBitmapImageRep for bounds \(bounds)",
-      ])
+  private func findViewContainingText(in root: NSView, prefix: String) -> NSView? {
+    for view in allSubviews(in: root) {
+      if view.accessibilityRole() == .staticText,
+         let value = view.accessibilityValue() as? String,
+         value.hasPrefix(prefix) {
+        return view.superview
+      }
     }
-    view.cacheDisplay(in: bounds, to: rep)
-    guard let pngData = rep.representation(using: .png, properties: [:]) else {
-      throw NSError(domain: "NitroMacOSExample", code: 2, userInfo: [
-        NSLocalizedDescriptionKey: "Failed to encode PNG data",
-      ])
+    return nil
+  }
+
+  private func captureScreenshot(of view: NSView, to path: String) {
+    do {
+      let bounds = view.bounds
+      guard let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else {
+        throw NSError(domain: "SelfTest", code: 1, userInfo: [
+          NSLocalizedDescriptionKey: "Failed to allocate NSBitmapImageRep for \(bounds)",
+        ])
+      }
+      view.cacheDisplay(in: bounds, to: rep)
+      guard let pngData = rep.representation(using: .png, properties: [:]) else {
+        throw NSError(domain: "SelfTest", code: 2, userInfo: [
+          NSLocalizedDescriptionKey: "Failed to encode PNG data",
+        ])
+      }
+      try pngData.write(to: URL(fileURLWithPath: path))
+      screenshots.append(path)
+    } catch {
+      failures.append("Screenshot failed (\(path)): \(error)")
     }
-    try pngData.write(to: URL(fileURLWithPath: path))
+  }
+
+  private func captureLayerScreenshot(of view: NSView, to path: String) {
+    do {
+      view.layoutSubtreeIfNeeded()
+      view.displayIfNeeded()
+      let scale = view.window?.backingScaleFactor ?? 2
+      let width = max(1, Int(ceil(view.bounds.width * scale)))
+      let height = max(1, Int(ceil(view.bounds.height * scale)))
+      guard let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil,
+        pixelsWide: width,
+        pixelsHigh: height,
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: .deviceRGB,
+        bytesPerRow: width * 4,
+        bitsPerPixel: 32
+      ) else {
+        throw NSError(domain: "SelfTest", code: 3, userInfo: [
+          NSLocalizedDescriptionKey: "Failed to allocate bitmap rep",
+        ])
+      }
+      rep.size = view.bounds.size
+      guard let graphicsContext = NSGraphicsContext(bitmapImageRep: rep) else {
+        throw NSError(domain: "SelfTest", code: 4, userInfo: [
+          NSLocalizedDescriptionKey: "Failed to create NSGraphicsContext",
+        ])
+      }
+      let cgContext = graphicsContext.cgContext
+      cgContext.saveGState()
+      cgContext.translateBy(x: 0, y: view.bounds.height)
+      cgContext.scaleBy(x: 1, y: -1)
+      if let layer = view.layer {
+        layer.render(in: cgContext)
+      }
+      cgContext.restoreGState()
+      guard let pngData = rep.representation(using: .png, properties: [:]) else {
+        throw NSError(domain: "SelfTest", code: 5, userInfo: [
+          NSLocalizedDescriptionKey: "Failed to encode layer PNG",
+        ])
+      }
+      try pngData.write(to: URL(fileURLWithPath: path))
+      screenshots.append(path)
+    } catch {
+      failures.append("Layer screenshot failed (\(path)): \(error)")
+    }
   }
 }
