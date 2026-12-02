@@ -1,0 +1,187 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  DesktopApp,
+  DesktopClipboard,
+  DesktopDialog,
+  DesktopNotifications,
+  DesktopShell,
+  type NotificationPermission,
+} from 'nitro-ui-desktop'
+import { TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+
+export function DesktopSystemScreen() {
+  const [log, setLog] = useState('Ready')
+  const [notifStatus, setNotifStatus] = useState<NotificationPermission>('notDetermined')
+  const [badge, setBadge] = useState('')
+  const [clipboardText, setClipboardText] = useState('(isolated pasteboard)')
+  const isolatedClipboard = useMemo(() => new DesktopClipboard('nitro-example-gallery-pb'), [])
+
+  const locale = useMemo(() => DesktopApp.getLocale(), [])
+  const reducedMotion = useMemo(() => DesktopApp.isReducedMotionEnabled(), [])
+  const accentHex = useMemo(() => `#${DesktopApp.getAccentColor().toString(16).padStart(8, '0')}`, [])
+  const screensCount = useMemo(() => DesktopApp.getScreens().length, [])
+  const loginStatus = useMemo(() => DesktopApp.getLaunchAtLoginStatus(), [])
+  const tempDir = useMemo(() => DesktopApp.getPath('temp'), [])
+
+  useEffect(() => {
+    void DesktopNotifications.getPermissionStatus().then((status) => {
+      setNotifStatus(status)
+    })
+  }, [])
+
+  const openDialogTap = useMemo(() => {
+    const g = new TapGestureRecognizer()
+    g.onTap = () => {
+      void DesktopDialog.showOpenDialog({
+        title: 'Choose Files',
+        allowsMultipleSelection: true,
+        filters: [{ name: 'Text & Images', extensions: ['txt', 'md', 'png', 'jpg'] }],
+      }).then((res) => {
+        setLog(res.canceled ? 'Open dialog canceled' : `Selected: ${res.paths.join(', ')}`)
+      })
+    }
+    return [g]
+  }, [])
+
+  const saveDialogTap = useMemo(() => {
+    const g = new TapGestureRecognizer()
+    g.onTap = () => {
+      void DesktopDialog.showSaveDialog({
+        title: 'Save Document',
+        defaultFileName: 'nitro-note.txt',
+        filters: [{ name: 'Text', extensions: ['txt'] }],
+      }).then((res) => {
+        setLog(res.canceled ? 'Save dialog canceled' : `Save path: ${res.path ?? ''}`)
+      })
+    }
+    return [g]
+  }, [])
+
+  const messageBoxTap = useMemo(() => {
+    const g = new TapGestureRecognizer()
+    g.onTap = () => {
+      void DesktopDialog.showMessageBox({
+        title: 'NitroUI Desktop Dialog',
+        message: 'Native async message box with custom buttons.',
+        style: 'info',
+        buttons: ['OK', 'Cancel'],
+      }).then((res) => {
+        setLog(`Message box button index: ${res.buttonIndex}`)
+      })
+    }
+    return [g]
+  }, [])
+
+  const clipboardRoundTripTap = useMemo(() => {
+    const g = new TapGestureRecognizer()
+    g.onTap = () => {
+      isolatedClipboard.setHtml('<b>Hello Nitro</b>', 'Hello Nitro')
+      const text = isolatedClipboard.getText() ?? ''
+      const html = isolatedClipboard.getHtml() ?? ''
+      setClipboardText(`text="${text}" html="${html}" changes=${isolatedClipboard.changeCount}`)
+      setLog('Wrote and read HTML+Text on private clipboard')
+    }
+    return [g]
+  }, [isolatedClipboard])
+
+  const revealTempTap = useMemo(() => {
+    const g = new TapGestureRecognizer()
+    g.onTap = () => {
+      DesktopShell.revealInFileManager(tempDir)
+      setLog(`Revealed ${tempDir}`)
+    }
+    return [g]
+  }, [tempDir])
+
+  const toggleBadgeTap = useMemo(() => {
+    const g = new TapGestureRecognizer()
+    g.onTap = () => {
+      const next = badge === '' ? '3' : ''
+      DesktopApp.setDockBadge(next)
+      setBadge(next)
+      setLog(next === '' ? 'Cleared Dock badge' : `Set Dock badge to '${next}'`)
+    }
+    return [g]
+  }, [badge])
+
+  return (
+    <View layout={{ flex: 1, padding: 18, gap: 12 }}>
+      <View
+        style={{ background: '#ffffff', cornerRadius: 12, borderColor: '#d7deea' }}
+        layout={{ padding: 14, gap: 10, borderWidth: 1 }}
+      >
+        <Text fontSize={16} fontWeight="bold" color="#0f172a">
+          Dialogs, Clipboard, Shell & System Info
+        </Text>
+        <Text fontSize={12} color="#475569">
+          {`Locale: ${locale} | Accent: ${accentHex} | Reduced Motion: ${String(reducedMotion)} | Screens: ${screensCount}`}
+        </Text>
+        <Text fontSize={12} color="#475569">
+          {`Notifications: ${notifStatus} | Launch at Login: ${loginStatus} | Temp: ${tempDir}`}
+        </Text>
+        <Text fontSize={12} color="#1e40af">
+          {`Clipboard: ${clipboardText}`}
+        </Text>
+        <Text fontSize={12} color="#0f766e">
+          {`Status: ${log}`}
+        </Text>
+        <View layout={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <View
+            style={{ background: '#2563eb', cornerRadius: 8 }}
+            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
+            gestureRecognizers={openDialogTap}
+          >
+            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
+              Open Dialog
+            </Text>
+          </View>
+          <View
+            style={{ background: '#4f46e5', cornerRadius: 8 }}
+            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
+            gestureRecognizers={saveDialogTap}
+          >
+            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
+              Save Dialog
+            </Text>
+          </View>
+          <View
+            style={{ background: '#0891b2', cornerRadius: 8 }}
+            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
+            gestureRecognizers={messageBoxTap}
+          >
+            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
+              Message Box
+            </Text>
+          </View>
+          <View
+            style={{ background: '#059669', cornerRadius: 8 }}
+            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
+            gestureRecognizers={clipboardRoundTripTap}
+          >
+            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
+              Clipboard Test
+            </Text>
+          </View>
+          <View
+            style={{ background: '#7c3aed', cornerRadius: 8 }}
+            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
+            gestureRecognizers={toggleBadgeTap}
+          >
+            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
+              {badge === '' ? 'Set Dock Badge' : 'Clear Dock Badge'}
+            </Text>
+          </View>
+          <View
+            style={{ background: '#475569', cornerRadius: 8 }}
+            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
+            gestureRecognizers={revealTempTap}
+          >
+            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
+              Reveal Temp
+            </Text>
+          </View>
+        </View>
+      </View>
+    </View>
+  )
+}

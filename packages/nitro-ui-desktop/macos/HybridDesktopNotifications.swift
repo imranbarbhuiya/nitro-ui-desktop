@@ -1,9 +1,9 @@
 internal import AppKit
 internal import Foundation
 internal import NitroModules
-internal import UserNotifications
+@preconcurrency internal import UserNotifications
 
-private final class DesktopNotificationCenterDelegate: NSObject, UNUserNotificationCenterDelegate {
+private final class DesktopNotificationCenterDelegate: NSObject {
   nonisolated(unsafe) static let shared = DesktopNotificationCenterDelegate()
 
   private var listeners: [UUID: any Callback<NotificationClickEvent, Void>] = [:]
@@ -37,11 +37,13 @@ private final class DesktopNotificationCenterDelegate: NSObject, UNUserNotificat
       self?.listeners.removeValue(forKey: token)
     })
   }
+}
 
+extension DesktopNotificationCenterDelegate: UNUserNotificationCenterDelegate {
   func userNotificationCenter(
     _ center: UNUserNotificationCenter,
     didReceive response: UNNotificationResponse,
-    withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    withCompletionHandler completionHandler: @escaping () -> Void
   ) {
     let event = NotificationClickEvent(
       id: response.notification.request.identifier,
@@ -62,7 +64,7 @@ private final class DesktopNotificationCenterDelegate: NSObject, UNUserNotificat
   func userNotificationCenter(
     _ center: UNUserNotificationCenter,
     willPresent notification: UNNotification,
-    withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
     completionHandler([.banner, .list])
   }

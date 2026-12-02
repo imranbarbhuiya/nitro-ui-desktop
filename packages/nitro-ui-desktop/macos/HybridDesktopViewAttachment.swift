@@ -78,7 +78,7 @@ private final class DesktopMiddleClickRecognizer: NSGestureRecognizer {
   }
 }
 
-private final class DesktopInteractionView: NSView, NSDraggingSource {
+final class DesktopInteractionView: NSView, NSDraggingSource {
   weak var owner: HybridDesktopViewAttachment?
   private var trackingAreaRef: NSTrackingArea?
   private var focusRingLayer: CAShapeLayer?
@@ -296,19 +296,20 @@ private final class DesktopInteractionView: NSView, NSDraggingSource {
     } else {
       ring = CAShapeLayer()
       ring.fillColor = nil
-      ring.lineWidth = 2.5
+      ring.lineWidth = 3.0
       ring.zPosition = 100
       hostLayer.addSublayer(ring)
       focusRingLayer = ring
     }
-    ring.strokeColor = NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor
+    ring.strokeColor = NSColor.controlAccentColor.withAlphaComponent(0.9).cgColor
     updateFocusRingPath()
   }
 
   private func updateFocusRingPath() {
     guard let ring = focusRingLayer, let hostView = superview else { return }
-    let radius = (hostView.layer?.cornerRadius ?? 0) + 1.5
-    let rect = hostView.bounds.insetBy(dx: -1.5, dy: -1.5)
+    let inset: CGFloat = 1.5
+    let radius = max(0, (hostView.layer?.cornerRadius ?? 0) - inset)
+    let rect = hostView.bounds.insetBy(dx: inset, dy: inset)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     ring.frame = hostView.bounds
@@ -362,7 +363,7 @@ final class HybridDesktopViewAttachment: HybridNativeDesktopViewAttachmentSpec {
   private var onDragStart: (any Callback<(), Void>)?
   private var onDragEnd: (any Callback<Bool, Void>)?
 
-  fileprivate var dragSourcePayload: DragDropPayload?
+  var dragSourcePayload: DragDropPayload?
 
   var cursor: CursorStyle = .default {
     didSet {

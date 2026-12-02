@@ -315,7 +315,14 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     guard width.isFinite, height.isFinite, width > 0, height > 0 else {
       throw RuntimeError("Window size must have positive finite dimensions.")
     }
-    window.setContentSize(NSSize(width: width, height: height))
+    let currentTopLeft = Self.topLeftOrigin(fromAppKitFrame: window.frame)
+    let origin = Self.appKitOrigin(
+      fromTopLeftX: Double(currentTopLeft.x),
+      y: Double(currentTopLeft.y),
+      windowHeight: CGFloat(height)
+    )
+    let rect = NSRect(origin: origin, size: NSSize(width: width, height: height))
+    window.setFrame(rect, display: true)
   }
 
   func setPosition(x: Double, y: Double) throws {
@@ -395,7 +402,9 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     dragRecognizers[token] = (targetView, recognizer)
     return DesktopSubscription(remove: .native { [weak self] in
       guard let self, let entry = self.dragRecognizers.removeValue(forKey: token) else { return }
-      entry.view.removeGestureRecognizer(entry.recognizer)
+      MainActor.assumeIsolated {
+        entry.view.removeGestureRecognizer(entry.recognizer)
+      }
     })
   }
 
@@ -526,8 +535,8 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
   fileprivate func emitResize() {
     guard let window = nsWindow else { return }
     let size = WindowSize(
-      width: Double(window.contentLayoutRect.width),
-      height: Double(window.contentLayoutRect.height)
+      width: Double(window.frame.width),
+      height: Double(window.frame.height)
     )
     for listener in resizeListeners.values {
       do { try listener.callSync(size) } catch { DesktopErrorHandler.report(error) }

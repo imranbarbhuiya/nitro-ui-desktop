@@ -4,14 +4,30 @@ import landscape from './assets/landscape.png'
 import { getHostController, getHostWindow } from './checks/hostContext'
 import { runProgrammaticChecks, type CheckOutcome } from './checks/partAChecks'
 import { CounterScreen } from './screens/CounterScreen'
+import { DesktopMenusTrayScreen } from './screens/DesktopMenusTrayScreen'
+import { DesktopPointerDndScreen } from './screens/DesktopPointerDndScreen'
+import { DesktopSystemScreen } from './screens/DesktopSystemScreen'
+import { DesktopWindowsScreen } from './screens/DesktopWindowsScreen'
 import { GesturesKeysScreen } from './screens/GesturesKeysScreen'
 import { ImageFontsScreen } from './screens/ImageFontsScreen'
 import { ScrollScreen } from './screens/ScrollScreen'
 import { TextInputScreen } from './screens/TextInputScreen'
 import { TransformsTextScreen } from './screens/TransformsTextScreen'
 import { VisualsAnimScreen } from './screens/VisualsAnimScreen'
+import { installDesktopTestBridge } from './checks/desktopChecks'
 
-type ScreenId = 'counter' | 'transforms' | 'scroll' | 'inputs' | 'images' | 'visuals' | 'gestures'
+type ScreenId =
+  | 'counter'
+  | 'transforms'
+  | 'scroll'
+  | 'inputs'
+  | 'images'
+  | 'visuals'
+  | 'gestures'
+  | 'd-windows'
+  | 'd-menus'
+  | 'd-system'
+  | 'd-pointer'
 
 const tabs: readonly { id: ScreenId; label: string; key: string }[] = [
   { id: 'counter', label: 'Tab:Counter', key: '1' },
@@ -21,6 +37,10 @@ const tabs: readonly { id: ScreenId; label: string; key: string }[] = [
   { id: 'images', label: 'Tab:Images', key: '5' },
   { id: 'visuals', label: 'Tab:Visuals', key: '6' },
   { id: 'gestures', label: 'Tab:Gestures', key: '7' },
+  { id: 'd-windows', label: 'Tab:Windows', key: '8' },
+  { id: 'd-menus', label: 'Tab:Menus', key: '9' },
+  { id: 'd-system', label: 'Tab:System', key: '0' },
+  { id: 'd-pointer', label: 'Tab:Pointer', key: '-' },
 ]
 
 function TabButton({
@@ -93,11 +113,13 @@ export function App() {
   const [shadowBenchCount, setShadowBenchCount] = useState<number>(0)
 
   useEffect(() => {
+    installDesktopTestBridge(landscape)
     globalThis.__nitroMountShadowBench = (count: number) => {
       setShadowBenchCount(count)
     }
     return () => {
       globalThis.__nitroMountShadowBench = undefined
+      globalThis.__nitroDesktopBridge = undefined
     }
   }, [])
 
@@ -152,6 +174,7 @@ export function App() {
         style={{ background: '#ffffff', borderColor: '#d7deea' }}
         layout={{
           flexDirection: 'row',
+          flexWrap: 'wrap',
           paddingVertical: 10,
           paddingHorizontal: 14,
           gap: 8,
@@ -182,6 +205,10 @@ export function App() {
             {activeTab === 'images' ? <ImageFontsScreen /> : null}
             {activeTab === 'visuals' ? <VisualsAnimScreen /> : null}
             {activeTab === 'gestures' ? <GesturesKeysScreen /> : null}
+            {activeTab === 'd-windows' ? <DesktopWindowsScreen /> : null}
+            {activeTab === 'd-menus' ? <DesktopMenusTrayScreen /> : null}
+            {activeTab === 'd-system' ? <DesktopSystemScreen /> : null}
+            {activeTab === 'd-pointer' ? <DesktopPointerDndScreen /> : null}
           </>
         )}
       </View>

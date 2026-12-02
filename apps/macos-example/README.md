@@ -1,6 +1,6 @@
 # NitroUI macOS Example
 
-Experimental native macOS (AppKit) host for NitroUI. The React gallery app in `src/App.tsx` uses the unmodified `nitro-ui-renderer` and `nitro-ui-core` TypeScript APIs across seven screens (Counter, Transforms & Text, ScrollView, TextInput, Images & Fonts, Box Shadows / MaskedView / Animator, and Gestures & Key Listeners).
+Experimental native macOS (AppKit) host for NitroUI. The React gallery app in `src/App.tsx` uses the unmodified `nitro-ui-renderer` and `nitro-ui-core` TypeScript APIs plus the private desktop workspace package `packages/nitro-ui-desktop` across eleven screens (Counter, Transforms & Text, ScrollView, TextInput, Images & Fonts, Box Shadows / MaskedView / Animator, Gestures & Key Listeners, Desktop Windows, Menus / Tray / Global Shortcuts, Dialogs / Clipboard / Shell / System Info, and Pointer / Keyboard / Focus Ring / Drag-and-Drop).
 
 ## Commands
 
@@ -32,6 +32,7 @@ Run from this directory (`apps/macos-example`) or with `bun run --cwd apps/macos
 
 Optional environment variables for `self-test`:
 - `NITRO_MACOS_SELF_TEST_OUTPUT`: optional JSON file path for the structured self-test report.
+- `NITRO_MACOS_SHADOW_BENCH=1`: runs the 100-view live window resize box-shadow benchmark instead of the full gallery suite.
 
 ## Implemented on macOS
 
@@ -51,7 +52,8 @@ Optional environment variables for `self-test`:
   - `TapGestureRecognizer`, `PanGestureRecognizer`, `LongPressGestureRecognizer` (matching iOS touch counts, nested priority, drag-out failure, disabled passthrough)
   - `Screen` (`NSScreen`; `brightness` returns `NaN` because AppKit has no public display brightness API)
   - `Appearance` (`NSApp.effectiveAppearance` + KVO)
-- `nitro-ui-runtime` (`Sources/NitroUIRuntimeMac`): `NitroUIAppDelegate` (`NSApplicationDelegate` with full Edit menu Undo/Redo/Cut/Copy/Paste/Delete/Select All, Window menu, close/reopen lifecycle, and clean runtime reload teardown).
+- `nitro-ui-runtime` (`Sources/NitroUIRuntimeMac`): `NitroUIAppDelegate` (`NSApplicationDelegate` with full Edit menu Undo/Redo/Cut/Copy/Paste/Delete/Select All, Window menu, `registerAppModules()` hook for local app Nitro modules, `NitroDesktopHostDelegate` hooks, close/reopen lifecycle, and clean runtime reload teardown).
+- `nitro-ui-desktop` (`packages/nitro-ui-desktop`, private workspace package): platform-neutral TypeScript desktop APIs backed by AppKit/Carbon/UserNotifications Nitro HybridObjects — multi-window React roots (`createDesktopWindow`, `DesktopWindowManager`), app/context/Dock menus (`DesktopMenu`), menu-bar tray (`DesktopTray`), async open/save/message-box sheets & dialogs (`DesktopDialog`), clipboard (`DesktopClipboard`), local notifications (`DesktopNotifications`), shell actions (`DesktopShell`), app/system/display/power integration (`DesktopApp`), Carbon global shortcuts without Accessibility permission (`DesktopShortcuts`), and view attachments for hover/move/right+middle click/cursor/tooltip/focus ring/keys/drag-and-drop (`useDesktopInteraction`, `DesktopViewAttachment`). Native macOS Accessibility roles/labels/press actions are exposed on `Text`, `Image`, `TextInput`, and tappable `View`s in `NitroUIRendererMac`.
 
 ## Stubbed on macOS
 

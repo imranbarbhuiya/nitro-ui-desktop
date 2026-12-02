@@ -1,4 +1,4 @@
-internal import AppKit
+public import AppKit
 internal import Foundation
 internal import NitroModules
 internal import NitroUIRenderer
@@ -67,6 +67,36 @@ public enum DesktopDiagnostics {
   @MainActor
   public static var activeTrayCount: Int {
     return HybridDesktopTray.activeTrayCountForTesting
+  }
+
+  @MainActor
+  public static func findInteractionView(in view: NSView) -> NSView? {
+    if let interaction = view as? DesktopInteractionView {
+      return interaction
+    }
+    for sub in view.subviews {
+      if let found = findInteractionView(in: sub) {
+        return found
+      }
+    }
+    return nil
+  }
+
+  @MainActor
+  public static var activeContextMenu: NSMenu? {
+    return DesktopMenuBuilder.activeContextMenuForTesting
+  }
+
+  @MainActor
+  public static func inspectDragSource(in view: NSView) -> (itemCount: Int, hasText: Bool, hasFile: Bool) {
+    guard let interaction = findInteractionView(in: view) as? DesktopInteractionView,
+          let payload = interaction.owner?.dragSourcePayload else {
+      return (0, false, false)
+    }
+    let items = interaction.buildDraggingItems(for: payload)
+    let hasText = payload.text != nil && !(payload.text?.isEmpty ?? true)
+    let hasFile = !payload.files.isEmpty
+    return (items.count, hasText, hasFile)
   }
 }
 

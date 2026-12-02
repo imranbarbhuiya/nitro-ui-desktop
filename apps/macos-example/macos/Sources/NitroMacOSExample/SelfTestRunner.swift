@@ -1,7 +1,9 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import Metal
+import NitroDesktop
 import NitroUIRenderer
 import NitroUIRuntime
 import QuartzCore
@@ -29,6 +31,7 @@ final class SelfTestRunner {
   private var screenshots: [String] = []
   private var eventCounter: Int = 1
   private var observedUIErrors: [String] = []
+  private var contextMenuObserved: Bool = false
 
   init(delegate: ExampleAppDelegate) {
     self.delegate = delegate
@@ -143,6 +146,12 @@ final class SelfTestRunner {
 
     // 8. Gestures & Keys screen (Tap edge cases, Pan, LongPress, ViewController.addOnKeyPressedListener).
     await runGesturesAndKeysChecks(window: window, contentView: contentView)
+
+    // 9. Part B: Native macOS Accessibility checks + nitro-ui-desktop APIs + 4 Desktop gallery screens + 20-window leak check.
+    await runAccessibilityChecks(window: window, contentView: contentView)
+    await runDesktopPartBChecks(window: window, contentView: contentView)
+    await runDesktopPointerDndAndGalleryChecks(window: window, contentView: contentView)
+    await runDesktop20WindowLeakCheck()
   }
 
   // MARK: - Part A.3: Shadow Resize Benchmark (100 shadowed views)
@@ -730,6 +739,602 @@ final class SelfTestRunner {
     captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-gestures.png")
   }
 
+  // MARK: - Part B: Accessibility, Desktop APIs, Pointer/DnD & 20-Window Leak Check
+
+  private func evalJS(_ expression: String) -> String? {
+    guard let runtime = delegate.activeRuntime else { return nil }
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("nitro-eval-\(UUID().uuidString).js")
+    do {
+      try expression.write(to: url, atomically: true, encoding: .utf8)
+      defer { try? FileManager.default.removeItem(at: url) }
+      return try runtime.runJavaScript(fromFileURL: url, sourceURL: url)
+    } catch {
+      failures.append("evalJS failed: \(error) for \(expression)")
+      return nil
+    }
+  }
+
+  private func decodeJSONDict(_ json: String?) -> [String: Any] {
+    guard let json, let data = json.data(using: .utf8),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      return [:]
+    }
+    return obj
+  }
+
+  private func currentProcessRSSBytes() -> UInt64 {
+    var info = mach_task_basic_info()
+    var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size) / 4
+    let result = withUnsafeMutablePointer(to: &info) { ptr in
+      ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+        task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), intPtr, &count)
+      }
+    }
+    return result == KERN_SUCCESS ? info.resident_size : 0
+  }
+
+  private func runAccessibilityChecks(window: NSWindow, contentView: NSView) async {
+    // 1. Counter tab: staticText LabelView + tappable FlippedView as .button with accessibilityPerformPress().
+    var textOk = false
+    var buttonOk = false
+    var pressIncremented = false
+    if await clickTab("Tab:Counter", in: window, contentView: contentView) {
+      if let countLabel = findTextView(in: contentView, prefix: "Count: ") {
+        textOk = countLabel.isAccessibilityElement()
+          && countLabel.accessibilityRole() == .staticText
+          && (countLabel.accessibilityLabel()?.hasPrefix("Count: ") ?? false)
+      }
+      if let incBtn = findViewContainingText(in: contentView, exact: "Increment Counter") {
+        let beforeText = findText(in: contentView, prefix: "Count: ") ?? ""
+        let roleIsButton = incBtn.isAccessibilityElement() && incBtn.accessibilityRole() == .button
+        let labelIsTitle = incBtn.accessibilityLabel() == "Increment Counter"
+        let performed = incBtn.accessibilityPerformPress()
+        await sleepMs(80)
+        let afterText = findText(in: contentView, prefix: "Count: ") ?? ""
+        buttonOk = roleIsButton && labelIsTitle
+        pressIncremented = performed && beforeText != afterText
+      }
+    }
+
+    // 2. Inputs tab: single-line .textField + multiline .textArea + placeholder label.
+    var singleFieldOk = false
+    var multiAreaOk = false
+    if await clickTab("Tab:Inputs", in: window, contentView: contentView) {
+      let editors = allSubviews(in: contentView).compactMap { $0 as? NSTextView }
+      if editors.count >= 3 {
+        singleFieldOk = editors[0].accessibilityRole() == .textField
+          && !(editors[0].accessibilityLabel()?.isEmpty ?? true)
+        multiAreaOk = editors[2].accessibilityRole() == .textArea
+      }
+    }
+
+    // 3. Images tab: NitroImageView exposes .image role and SF Symbol accessibility label.
+    var imageRoleOk = false
+    var symbolLabelOk = false
+    if await clickTab("Tab:Images", in: window, contentView: contentView) {
+      await sleepMs(150)
+      let imgViews = allSubviews(in: contentView).filter {
+        String(describing: type(of: $0)) == "NitroImageView"
+      }
+      imageRoleOk = !imgViews.isEmpty && imgViews.allSatisfy {
+        $0.isAccessibilityElement() && $0.accessibilityRole() == .image
+      }
+      symbolLabelOk = imgViews.contains { view in
+        let label = view.accessibilityLabel() ?? ""
+        return !label.isEmpty
+      }
+    }
+
+    record(
+      "partB.accessibility.rolesLabelsAndPress",
+      passed: textOk && buttonOk && pressIncremented && singleFieldOk && multiAreaOk && imageRoleOk && symbolLabelOk,
+      detail: "text=\(textOk), button=\(buttonOk), press=\(pressIncremented), singleField=\(singleFieldOk), multiArea=\(multiAreaOk), imageRole=\(imageRoleOk), symbolLabel=\(symbolLabelOk)"
+    )
+  }
+
+  private func runDesktopPartBChecks(window: NSWindow, contentView: NSView) async {
+    // 1. Core JS desktop checks (window lifecycle/props/autosave/close intercept, private clipboard, notifications, app info/paths/badge/lock, shortcut validation).
+    _ = evalJS("globalThis.__nitroDesktopBridge.runCoreChecks()")
+    var coreJson = ""
+    for _ in 0 ..< 160 {
+      if let res = evalJS("globalThis.__nitroDesktopBridge.getCoreChecksJson()"), !res.isEmpty {
+        coreJson = res
+        break
+      }
+      await sleepMs(50)
+    }
+    if !coreJson.isEmpty, let data = coreJson.data(using: .utf8),
+       let decoded = try? JSONDecoder().decode([JSCheckOutcome].self, from: data) {
+      for item in decoded {
+        record(item.name, passed: item.passed, detail: item.detail)
+      }
+    } else {
+      record("desktop.coreChecks.present", passed: false, detail: "Timed out waiting for desktop core checks")
+    }
+
+    // 2. Menus (App menu bar + Edit menu merge + dynamic update + action callback + Dock menu + Context menu).
+    _ = evalJS("globalThis.__nitroDesktopBridge.installTestMenus()")
+    await sleepMs(40)
+    let mainMenu = NSApp.mainMenu
+    let hasEditMerged = mainMenu?.items.contains { $0.title == "Edit" || $0.submenu?.title == "Edit" } ?? false
+    let testTopItem = mainMenu?.items.first { $0.title == "TestActions" || $0.submenu?.title == "TestActions" }
+    let testSubmenu = testTopItem?.submenu
+    let hasSeparator = testSubmenu?.items.contains { $0.isSeparatorItem } ?? false
+    let hasDisabled = testSubmenu?.items.first { $0.title == "Always Disabled" }?.isEnabled == false
+
+    // Trigger Ping Action via real NSMenu.performActionForItem(at: 0).
+    testSubmenu?.performActionForItem(at: 0)
+
+    // Dynamic updateMenuItem on Toggleable Item.
+    _ = evalJS("globalThis.__nitroDesktopBridge.updateTestMenuItem()")
+    let updatedItem = testSubmenu?.items.first { $0.title == "Updated Toggle Item" }
+    let dynamicUpdateOk = updatedItem != nil
+      && updatedItem?.state == .on
+      && updatedItem?.isEnabled == false
+
+    // Dock menu via NSApplicationDelegate.applicationDockMenu(_:).
+    let dockMenu = delegate.applicationDockMenu(NSApp)
+    let hasDockItem = dockMenu?.items.first?.title == "Dock Ping"
+    dockMenu?.performActionForItem(at: 0)
+
+    // Context menu via real NSMenu.popUp with non-blocking .common runloop timer dismissal.
+    contextMenuObserved = false
+    let dismissTimer = Timer(timeInterval: 0.08, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        if let ctxMenu = DesktopDiagnostics.activeContextMenu {
+          self?.contextMenuObserved = ctxMenu.items.count >= 3 && ctxMenu.items[1].isSeparatorItem
+          ctxMenu.performActionForItem(at: 0)
+          ctxMenu.cancelTrackingWithoutAnimation()
+        }
+      }
+    }
+    RunLoop.main.add(dismissTimer, forMode: .common)
+    _ = evalJS("globalThis.__nitroDesktopBridge.showTestContextMenu()")
+    dismissTimer.invalidate()
+    await sleepMs(40)
+    let observedCtx = contextMenuObserved
+
+    let menuCounts = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.getMenuCounts()"))
+    let pingHits = (menuCounts["menuPingHits"] as? Int) ?? 0
+    let dockHits = (menuCounts["dockMenuHits"] as? Int) ?? 0
+    let ctxHits = (menuCounts["contextMenuHits"] as? Int) ?? 0
+
+    _ = evalJS("globalThis.__nitroDesktopBridge.cleanupTestMenus()")
+    let dockCleared = delegate.applicationDockMenu(NSApp) == nil
+    record(
+      "desktop.menus.appEditMergeDynamicDockContext",
+      passed: hasEditMerged && hasSeparator && hasDisabled && dynamicUpdateOk && pingHits == 1
+        && hasDockItem && dockHits == 1 && observedCtx && ctxHits == 1 && dockCleared,
+      detail: "editMerged=\(hasEditMerged), sep=\(hasSeparator), disabled=\(hasDisabled), dynamicUpdate=\(dynamicUpdateOk), pingHits=\(pingHits), dock=\(hasDockItem)/\(dockHits), ctxObserved=\(observedCtx)/\(ctxHits), dockCleared=\(dockCleared)"
+    )
+
+    // 3. Tray (create, simulate click, remove -> 0 leftover status items).
+    _ = evalJS("globalThis.__nitroDesktopBridge.createTestTray()")
+    await sleepMs(40)
+    let trayCountWhileActive = DesktopDiagnostics.activeTrayCount
+    let simulatedClick = DesktopDiagnostics.simulateTrayLeftClick(title: "NitroSelfTest")
+    await sleepMs(40)
+    let trayStateBeforeRemove = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.getTrayState()"))
+    let trayClicks = (trayStateBeforeRemove["clicks"] as? Int) ?? 0
+    let trayStateAfterRemove = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.removeTestTray()"))
+    let trayRemovedFlag = (trayStateAfterRemove["isRemoved"] as? Bool) ?? false
+    let trayCountAfterRemove = DesktopDiagnostics.activeTrayCount
+    record(
+      "desktop.tray.createClickRemove",
+      passed: trayCountWhileActive == 1 && simulatedClick && trayClicks == 1 && trayRemovedFlag && trayCountAfterRemove == 0,
+      detail: "active=\(trayCountWhileActive), clickSim=\(simulatedClick), clicks=\(trayClicks), removed=\(trayRemovedFlag), remaining=\(trayCountAfterRemove)"
+    )
+
+    // 4. Dialogs (sheet-attached NSOpenPanel, NSSavePanel, NSAlert dismissed programmatically).
+    _ = evalJS("globalThis.__nitroDesktopBridge.openDialogHostWindow()")
+    await sleepMs(60)
+    let hostDialogWin = NSApp.windows.first { $0.title == "Dialog Sheet Host" }
+
+    var openSheetOk = false
+    var saveSheetOk = false
+    var alertSheetOk = false
+    if let hostDialogWin {
+      // Open sheet
+      _ = evalJS("globalThis.__nitroDesktopBridge.startSheetOpenDialog()")
+      for _ in 0 ..< 40 {
+        if let sheet = hostDialogWin.attachedSheet as? NSOpenPanel {
+          if sheet.allowsMultipleSelection {
+            sheet.cancel(nil)
+            break
+          }
+        }
+        await sleepMs(30)
+      }
+      for _ in 0 ..< 40 {
+        if let res = evalJS("globalThis.__nitroDesktopBridge.getDialogResult('open')"), !res.isEmpty {
+          let dict = decodeJSONDict(res)
+          openSheetOk = (dict["canceled"] as? Bool) == true
+          break
+        }
+        await sleepMs(30)
+      }
+
+      // Save sheet
+      _ = evalJS("globalThis.__nitroDesktopBridge.startSheetSaveDialog()")
+      for _ in 0 ..< 40 {
+        if let sheet = hostDialogWin.attachedSheet as? NSSavePanel {
+          if sheet.nameFieldStringValue == "report.txt" {
+            sheet.cancel(nil)
+            break
+          }
+        }
+        await sleepMs(30)
+      }
+      for _ in 0 ..< 40 {
+        if let res = evalJS("globalThis.__nitroDesktopBridge.getDialogResult('save')"), !res.isEmpty {
+          let dict = decodeJSONDict(res)
+          saveSheetOk = (dict["canceled"] as? Bool) == true
+          break
+        }
+        await sleepMs(30)
+      }
+
+      // Message box alert sheet
+      _ = evalJS("globalThis.__nitroDesktopBridge.startSheetMessageBox()")
+      for _ in 0 ..< 40 {
+        if let sheet = hostDialogWin.attachedSheet, let sheetContent = sheet.contentView {
+          if let confirmBtn = allSubviews(in: sheetContent)
+            .compactMap({ $0 as? NSButton })
+            .first(where: { $0.title == "Confirm" }) {
+            confirmBtn.performClick(nil)
+            break
+          }
+        }
+        await sleepMs(30)
+      }
+      for _ in 0 ..< 40 {
+        if let res = evalJS("globalThis.__nitroDesktopBridge.getDialogResult('message')"), !res.isEmpty {
+          let dict = decodeJSONDict(res)
+          alertSheetOk = (dict["buttonIndex"] as? Int) == 0
+          break
+        }
+        await sleepMs(30)
+      }
+    }
+    _ = evalJS("globalThis.__nitroDesktopBridge.closeDialogHostWindow()")
+    await sleepMs(40)
+    record(
+      "desktop.dialogs.openSaveMessageBoxSheets",
+      passed: openSheetOk && saveSheetOk && alertSheetOk,
+      detail: "openSheet=\(openSheetOk), saveSheet=\(saveSheetOk), alertSheet=\(alertSheetOk)"
+    )
+
+    // 5. Global shortcuts (Carbon RegisterEventHotKey registration + dispatch + unregister).
+    let regDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.registerTestShortcut()"))
+    let shortcutId = (regDict["id"] as? String) ?? ""
+    let wasRegistered = (regDict["registered"] as? Bool) ?? false
+    let dispatched = !shortcutId.isEmpty && DesktopDiagnostics.dispatchShortcut(id: shortcutId)
+    let hitsDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.getShortcutHits()"))
+    let shortcutHits = (hitsDict["hits"] as? Int) ?? 0
+    let unregDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.unregisterTestShortcut()"))
+    let stillRegistered = (unregDict["registered"] as? Bool) ?? true
+    record(
+      "desktop.shortcuts.registerDispatchUnregister",
+      passed: wasRegistered && dispatched && shortcutHits == 1 && !stillRegistered,
+      detail: "id=\(shortcutId), registered=\(wasRegistered), dispatched=\(dispatched), hits=\(shortcutHits), afterUnreg=\(stillRegistered)"
+    )
+
+    // 6. App delegate events (lastWindowClosePolicy, quit interception, open-files, deep-link URL, power sleep).
+    _ = evalJS("globalThis.__nitroDesktopBridge.setupAppEventListeners()")
+    let quitOnLastClosed = delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp)
+    let quitIntercepted = delegate.applicationShouldTerminate(NSApp) == .terminateCancel
+    let fakeFileURL = URL(fileURLWithPath: "/tmp/nitro-open-file.txt")
+    if let fakeDeepLink = URL(string: "nitrodemo://open/item/42") {
+      delegate.application(NSApp, open: [fakeFileURL, fakeDeepLink])
+    }
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+    await sleepMs(40)
+    let appEvents = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.getAppEvents()"))
+    let openFiles = (appEvents["openFiles"] as? [String]) ?? []
+    let openUrls = (appEvents["openUrls"] as? [String]) ?? []
+    let powerEvents = (appEvents["powerEvents"] as? [String]) ?? []
+    _ = evalJS("globalThis.__nitroDesktopBridge.resetAppEventListeners()")
+    let keepRunningAfterReset = !delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp)
+    let terminateNowAfterReset = delegate.applicationShouldTerminate(NSApp) == .terminateNow
+    record(
+      "desktop.app.delegateEventsAndPolicies",
+      passed: quitOnLastClosed && quitIntercepted
+        && openFiles.contains("/tmp/nitro-open-file.txt")
+        && openUrls.contains("nitrodemo://open/item/42")
+        && powerEvents.contains("willSleep")
+        && keepRunningAfterReset && terminateNowAfterReset,
+      detail: "lastWinQuit=\(quitOnLastClosed)->\(keepRunningAfterReset), quitCancel=\(quitIntercepted)->\(terminateNowAfterReset), files=\(openFiles), urls=\(openUrls), power=\(powerEvents)"
+    )
+
+    // 7. Shell (moveToTrash on /tmp file, immediately delete trashed file so Trash stays clean, + validation).
+    let trashTarget = "/tmp/nitro-desktop-trash-test-\(UUID().uuidString).txt"
+    let createdTmp = FileManager.default.createFile(
+      atPath: trashTarget,
+      contents: Data("trash-test".utf8)
+    )
+    _ = evalJS("globalThis.__nitroDesktopBridge.startShellTrashAndRecent('\(trashTarget)')")
+    var shellJson = ""
+    for _ in 0 ..< 60 {
+      if let res = evalJS("globalThis.__nitroDesktopBridge.getShellTrashResult()"), !res.isEmpty {
+        shellJson = res
+        break
+      }
+      await sleepMs(30)
+    }
+    let shellDict = decodeJSONDict(shellJson)
+    let trashedPath = (shellDict["trashedPath"] as? String) ?? ""
+    let trashError = (shellDict["trashError"] as? String) ?? ""
+    let originalGone = !FileManager.default.fileExists(atPath: trashTarget)
+    let trashedExisted = !trashedPath.isEmpty && FileManager.default.fileExists(atPath: trashedPath)
+    var cleanedTrash = false
+    if trashedExisted {
+      do {
+        try FileManager.default.removeItem(atPath: trashedPath)
+        cleanedTrash = !FileManager.default.fileExists(atPath: trashedPath)
+      } catch {
+        cleanedTrash = false
+      }
+    }
+    let invalidUrlThrew = (shellDict["invalidUrlThrew"] as? Bool) ?? false
+    let missingPathThrew = (shellDict["missingPathThrew"] as? Bool) ?? false
+    let missingRevealThrew = (shellDict["missingRevealThrew"] as? Bool) ?? false
+    record(
+      "desktop.shell.moveToTrashAndValidation",
+      passed: createdTmp && originalGone && trashedExisted && cleanedTrash
+        && invalidUrlThrew && missingPathThrew && missingRevealThrew,
+      detail: "created=\(createdTmp), origGone=\(originalGone), trashed=\(trashedExisted), cleanedTrash=\(cleanedTrash), validations=\(invalidUrlThrew)/\(missingPathThrew)/\(missingRevealThrew), err='\(trashError)'"
+    )
+  }
+
+  private func runDesktopPointerDndAndGalleryChecks(window: NSWindow, contentView: NSView) async {
+    // Capture gallery screenshots of Windows, Menus, System tabs.
+    if await clickTab("Tab:Windows", in: window, contentView: contentView) {
+      captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-desktop-windows.png")
+    }
+    if await clickTab("Tab:Menus", in: window, contentView: contentView) {
+      captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-desktop-menus.png")
+    }
+    if await clickTab("Tab:System", in: window, contentView: contentView) {
+      captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-desktop-system.png")
+    }
+
+    // Switch to Tab:Pointer and exercise hover, move, right/middle click, cursor, tooltip, focus ring, keys, DnD in & out.
+    guard await clickTab("Tab:Pointer", in: window, contentView: contentView) else { return }
+
+    var hoverOk = false
+    var rightClickOk = false
+    var middleClickOk = false
+    var tooltipOk = false
+    if let hoverCard = findViewContainingText(in: contentView, exact: "Hover + Right/Middle Click"),
+       let interactionView = DesktopDiagnostics.findInteractionView(in: hoverCard) {
+      tooltipOk = !(hoverCard.toolTip?.isEmpty ?? true)
+      hoverCard.window?.invalidateCursorRects(for: interactionView)
+      interactionView.resetCursorRects()
+
+      let center = hoverCard.convert(NSPoint(x: hoverCard.bounds.midX, y: hoverCard.bounds.midY), to: nil)
+      let movedPt = NSPoint(x: center.x + 12, y: center.y - 6)
+      let ts = ProcessInfo.processInfo.systemUptime
+      if let enterEv = makeMouseEvent(.mouseMoved, at: center, timestamp: ts, window: window) {
+        interactionView.mouseEntered(with: enterEv)
+      }
+      if let moveEv = makeMouseEvent(.mouseMoved, at: movedPt, timestamp: ts + 0.01, window: window) {
+        interactionView.mouseMoved(with: moveEv)
+      }
+      await sleepMs(40)
+      let hoveredText = findText(in: contentView, prefix: "Hover:") ?? ""
+      if let exitEv = makeMouseEvent(.mouseMoved, at: NSPoint(x: -10, y: -10), timestamp: ts + 0.02, window: window) {
+        interactionView.mouseExited(with: exitEv)
+      }
+      await sleepMs(40)
+      let exitedText = findText(in: contentView, prefix: "Hover:") ?? ""
+      hoverOk = hoveredText.contains("Hover: true") && exitedText.contains("Hover: false")
+
+      // Right click & middle click
+      if let rightDown = makeMouseEvent(.rightMouseDown, at: center, timestamp: ts + 0.03, window: window) {
+        window.sendEvent(rightDown)
+      }
+      if let middleDown = makeOtherMouseEvent(at: center, timestamp: ts + 0.04, window: window, buttonNumber: 2) {
+        window.sendEvent(middleDown)
+      }
+      await sleepMs(60)
+      let clicksText = findText(in: contentView, prefix: "RightClicks:") ?? ""
+      rightClickOk = clicksText.contains("RightClicks: 1")
+      middleClickOk = clicksText.contains("MiddleClicks: 1")
+    }
+
+    // Focusable view + focus ring + keyDown/keyUp.
+    var focusOk = false
+    var focusRingOk = false
+    var keyEventsOk = false
+    if let focusCard = findViewContainingText(in: contentView, exact: "Focusable View + Focus Ring"),
+       let focusOverlay = DesktopDiagnostics.findInteractionView(in: focusCard) {
+      let became = window.makeFirstResponder(focusOverlay)
+      await sleepMs(40)
+      let hasRingLayer = (focusCard.layer?.sublayers ?? []).contains { $0 is CAShapeLayer }
+      sendKeyDown(in: window, characters: "a", keyCode: 0)
+      sendKeyUp(in: window, characters: "a", keyCode: 0)
+      await sleepMs(50)
+      let focusText = findText(in: contentView, prefix: "Focused:") ?? ""
+      focusOk = became && focusText.contains("Focused: true")
+      focusRingOk = hasRingLayer
+      keyEventsOk = focusText.contains("LastKey: up:a(0)")
+
+      // Capture Tab:Pointer screenshot while focus ring is visible!
+      captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-desktop-pointer.png")
+
+      _ = window.makeFirstResponder(nil)
+      await sleepMs(40)
+    } else {
+      captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-desktop-pointer.png")
+    }
+
+    // Drag-and-Drop IN (files + text via private NSPasteboard + MockDraggingInfo).
+    var dropInOk = false
+    if let dropCard = findViewContainingText(in: contentView, exact: "Drop Target (Files & Text)"),
+       let dropOverlay = DesktopDiagnostics.findInteractionView(in: dropCard) {
+      let pb = NSPasteboard(name: NSPasteboard.Name("nitro-selftest-dnd-\(UUID().uuidString)"))
+      pb.clearContents()
+      pb.writeObjects([
+        URL(fileURLWithPath: "/tmp/nitro-drop-sample.txt") as NSURL,
+        "DroppedHello" as NSString,
+      ])
+      let loc = dropCard.convert(NSPoint(x: dropCard.bounds.midX, y: dropCard.bounds.midY), to: nil)
+      let mockInfo = MockDraggingInfo(pasteboard: pb, window: window, location: loc)
+      let enteredOp = dropOverlay.draggingEntered(mockInfo)
+      let performed = dropOverlay.performDragOperation(mockInfo)
+      await sleepMs(60)
+      let dropText = findText(in: contentView, prefix: "Dropped:") ?? ""
+      dropInOk = enteredOp == .copy && performed
+        && dropText.contains("DroppedHello")
+        && dropText.contains("/tmp/nitro-drop-sample.txt")
+    }
+
+    // Drag-and-Drop OUT (real NSDraggingItem construction for both text and file payloads).
+    var dragOutOk = false
+    if let dragCard = findViewContainingText(in: contentView, exact: "Drag Source (Drag Out)") {
+      let info = DesktopDiagnostics.inspectDragSource(in: dragCard)
+      dragOutOk = info.itemCount == 2 && info.hasText && info.hasFile
+    }
+
+    record(
+      "desktop.pointerKeyboardFocusDnd",
+      passed: hoverOk && rightClickOk && middleClickOk && tooltipOk
+        && focusOk && focusRingOk && keyEventsOk && dropInOk && dragOutOk,
+      detail: "hover=\(hoverOk), right=\(rightClickOk), middle=\(middleClickOk), tooltip=\(tooltipOk), focus=\(focusOk), ring=\(focusRingOk), keys=\(keyEventsOk), dropIn=\(dropInOk), dragOut=\(dragOutOk)"
+    )
+  }
+
+  private func runDesktop20WindowLeakCheck() async {
+    delegate.activeRuntime?.handleMemoryPressure()
+    await sleepMs(60)
+    let rssBefore = currentProcessRSSBytes()
+
+    // Wave 1: 20 React-rendered windows open -> close -> GC (separates one-time heap warm-up).
+    _ = evalJS("globalThis.__nitroDesktopBridge.open20Windows()")
+    await sleepMs(140)
+    let wave1OpenDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
+    let wave1PeakOpen = (wave1OpenDict["openCount"] as? Int) ?? -1
+    let wave1Mounts = (wave1OpenDict["mountCount"] as? Int) ?? -1
+
+    _ = evalJS("globalThis.__nitroDesktopBridge.close20Windows()")
+    for _ in 0 ..< 10 {
+      delegate.activeRuntime?.handleMemoryPressure()
+      await sleepMs(40)
+      autoreleasepool {}
+    }
+    let wave1CloseDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
+    let wave1AfterOpen = (wave1CloseDict["openCount"] as? Int) ?? -1
+    let wave1LiveWeak = (wave1CloseDict["liveNativeCount"] as? Int) ?? -1
+    let wave1Unmounts = (wave1CloseDict["unmountCount"] as? Int) ?? -1
+    let rssAfterWave1 = currentProcessRSSBytes()
+
+    // Wave 2: another 20 windows open -> close -> GC to verify memory stays stable (no linear leak).
+    _ = evalJS("globalThis.__nitroDesktopBridge.open20Windows()")
+    await sleepMs(140)
+    let wave2OpenDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
+    let wave2PeakOpen = (wave2OpenDict["openCount"] as? Int) ?? -1
+    let wave2Mounts = (wave2OpenDict["mountCount"] as? Int) ?? -1
+
+    _ = evalJS("globalThis.__nitroDesktopBridge.close20Windows()")
+    for _ in 0 ..< 10 {
+      delegate.activeRuntime?.handleMemoryPressure()
+      await sleepMs(40)
+      autoreleasepool {}
+    }
+    let wave2CloseDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
+    let wave2AfterOpen = (wave2CloseDict["openCount"] as? Int) ?? -1
+    let wave2LiveWeak = (wave2CloseDict["liveNativeCount"] as? Int) ?? -1
+    let wave2Unmounts = (wave2CloseDict["unmountCount"] as? Int) ?? -1
+    let rssAfterWave2 = currentProcessRSSBytes()
+
+    let beforeMB = Double(rssBefore) / (1024.0 * 1024.0)
+    let wave1MB = Double(rssAfterWave1) / (1024.0 * 1024.0)
+    let wave2MB = Double(rssAfterWave2) / (1024.0 * 1024.0)
+    let wave2DeltaMB = wave2MB - wave1MB
+
+    record(
+      "desktop.window.20WindowLeakCheck",
+      passed: wave1PeakOpen == 20 && wave1Mounts == 20 && wave1AfterOpen == 0 && wave1Unmounts == 20 && wave1LiveWeak == 0
+        && wave2PeakOpen == 20 && wave2Mounts == 20 && wave2AfterOpen == 0 && wave2Unmounts == 20 && wave2LiveWeak == 0
+        && wave2DeltaMB < 16.0,
+      detail: String(
+        format: "wave1=(open=%d,m=%d,u=%d,weak=%d) wave2=(open=%d,m=%d,u=%d,weak=%d) rssMB=%.1f->%.1f->%.1f(wave2Delta=%+.1f)",
+        wave1PeakOpen,
+        wave1Mounts,
+        wave1Unmounts,
+        wave1LiveWeak,
+        wave2PeakOpen,
+        wave2Mounts,
+        wave2Unmounts,
+        wave2LiveWeak,
+        beforeMB,
+        wave1MB,
+        wave2MB,
+        wave2DeltaMB
+      )
+    )
+  }
+
+  private func makeOtherMouseEvent(
+    at point: NSPoint,
+    timestamp: TimeInterval,
+    window: NSWindow,
+    buttonNumber: Int
+  ) -> NSEvent? {
+    guard let cg = CGEvent(
+      mouseEventSource: nil,
+      mouseType: .otherMouseDown,
+      mouseCursorPosition: .zero,
+      mouseButton: CGMouseButton(rawValue: UInt32(buttonNumber)) ?? .center
+    ) else {
+      return nil
+    }
+    cg.setIntegerValueField(.mouseEventButtonNumber, value: Int64(buttonNumber))
+    // Use NSEvent with exact windowNumber and locationInWindow via mouseEvent when possible,
+    // falling back to CGEvent-backed NSEvent.
+    eventCounter += 1
+    if let base = NSEvent.mouseEvent(
+      with: .otherMouseDown,
+      location: point,
+      modifierFlags: [],
+      timestamp: timestamp,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: eventCounter,
+      clickCount: 1,
+      pressure: 1.0
+    ), let baseCG = base.cgEvent?.copy() {
+      baseCG.setIntegerValueField(.mouseEventButtonNumber, value: Int64(buttonNumber))
+      return NSEvent(cgEvent: baseCG) ?? base
+    }
+    return NSEvent(cgEvent: cg)
+  }
+
+  private func sendKeyUp(
+    in window: NSWindow,
+    characters: String,
+    keyCode: UInt16,
+    modifiers: NSEvent.ModifierFlags = []
+  ) {
+    let ts = ProcessInfo.processInfo.systemUptime
+    guard let event = NSEvent.keyEvent(
+      with: .keyUp,
+      location: .zero,
+      modifierFlags: modifiers,
+      timestamp: ts,
+      windowNumber: window.windowNumber,
+      context: nil,
+      characters: characters,
+      charactersIgnoringModifiers: characters,
+      isARepeat: false,
+      keyCode: keyCode
+    ) else {
+      return
+    }
+    window.sendEvent(event)
+  }
+
   // MARK: - Section 9: Reload Lifecycle & Weak-Ref Release
 
   private final class WeakBox<T: AnyObject> {
@@ -1247,4 +1852,39 @@ final class SelfTestRunner {
       failures.append("Layer screenshot failed (\(path)): \(error)")
     }
   }
+}
+
+@MainActor
+private final class MockDraggingInfo: NSObject, NSDraggingInfo {
+  let draggingDestinationWindow: NSWindow?
+  let draggingSourceOperationMask: NSDragOperation = .copy
+  let draggingLocation: NSPoint
+  let draggedImageLocation: NSPoint = .zero
+  let draggedImage: NSImage? = nil
+  let draggingPasteboard: NSPasteboard
+  let draggingSource: Any? = nil
+  let draggingSequenceNumber: Int = 1
+  var draggingFormation: NSDraggingFormation = .default
+  var animatesToDestination: Bool = false
+  var numberOfValidItemsForDrop: Int = 1
+  let springLoadingHighlight: NSSpringLoadingHighlight = .none
+
+  init(pasteboard: NSPasteboard, window: NSWindow, location: NSPoint) {
+    self.draggingPasteboard = pasteboard
+    self.draggingDestinationWindow = window
+    self.draggingLocation = location
+    super.init()
+  }
+
+  func slideDraggedImage(to screenPoint: NSPoint) {}
+
+  func enumerateDraggingItems(
+    options enumOpts: NSDraggingItemEnumerationOptions,
+    for view: NSView?,
+    classes classArray: [AnyClass],
+    searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+    using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+  ) {}
+
+  func resetSpringLoading() {}
 }

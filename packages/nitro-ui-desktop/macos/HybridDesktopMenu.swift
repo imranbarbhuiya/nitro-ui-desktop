@@ -30,6 +30,7 @@ enum DesktopMenuBuilder {
   nonisolated(unsafe) private static var dockMenuTarget: DesktopMenuTarget?
   nonisolated(unsafe) private static var dockMenu: NSMenu?
   nonisolated(unsafe) private static var activeContextTarget: DesktopMenuTarget?
+  nonisolated(unsafe) static var activeContextMenuForTesting: NSMenu?
 
   static func buildMenu(
     title: String,
@@ -199,7 +200,11 @@ enum DesktopMenuBuilder {
     let built = buildMenu(title: "ContextMenu", items: items, onClick: onClick, trackForUpdates: false)
     configureAutoEnable(menu: built.menu)
     activeContextTarget = built.target
-    defer { activeContextTarget = nil }
+    activeContextMenuForTesting = built.menu
+    defer {
+      activeContextMenuForTesting = nil
+      activeContextTarget = nil
+    }
 
     if let view {
       let point = NSPoint(x: x, y: y)
