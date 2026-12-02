@@ -11,6 +11,7 @@ let package = Package(
     .package(path: "../../../packages/nitro-ui-layout-starlight"),
     .package(path: "../../../packages/nitro-ui-desktop"),
     .package(path: "../../../packages/nitro-ui-glass"),
+    .package(path: "../../../packages/nitro-ui-navigation"),
   ],
   targets: [
     .target(
@@ -29,6 +30,7 @@ let package = Package(
         .product(name: "NitroLayoutProvider", package: "nitro-ui-layout-starlight"),
         .product(name: "NitroDesktop", package: "nitro-ui-desktop"),
         .product(name: "NitroGlass", package: "nitro-ui-glass"),
+        .product(name: "NitroUINavigation", package: "nitro-ui-navigation"),
         .target(name: "NitroAppModules"),
       ],
       swiftSettings: [

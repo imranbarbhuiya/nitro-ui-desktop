@@ -2,10 +2,9 @@ import AppKit
 import Foundation
 import NitroAppModules
 import NitroDesktop
+import NitroUINavigation
 import NitroUIRenderer
 import NitroUIRuntime
-
-private let demoSidebarWidth: CGFloat = 224
 
 @MainActor
 private weak var activeDemoDelegate: DemoAppDelegate?
@@ -46,7 +45,7 @@ private func cShowAboutPanel() {
 
 private func cProvideWindowSize(_ width: UnsafeMutablePointer<Double>?, _ height: UnsafeMutablePointer<Double>?) {
   let size: CGSize = MainActor.assumeIsolated {
-    activeDemoDelegate?.window?.contentView?.bounds.size ?? CGSize(width: 1120, height: 740)
+    activeDemoDelegate?.window?.contentView?.bounds.size ?? CGSize(width: 1200, height: 800)
   }
   width?.pointee = Double(size.width)
   height?.pointee = Double(size.height)
@@ -55,11 +54,9 @@ private func cProvideWindowSize(_ width: UnsafeMutablePointer<Double>?, _ height
 @MainActor
 final class DemoAppDelegate: NitroUIAppDelegate {
   private var autopilot: DemoAutopilot?
-  private var sidebarMaterialView: NSVisualEffectView?
-  private var titlebarDragView: WindowTitlebarDragView?
 
-  override var windowTitle: String { "NitroUI Desktop Lab" }
-  override var defaultContentSize: CGSize { CGSize(width: 1120, height: 740) }
+  override var windowTitle: String { "Desktop Lab" }
+  override var defaultContentSize: CGSize { CGSize(width: 1200, height: 800) }
 
   override func registerAppModules() {
     activeDemoDelegate = self
@@ -80,7 +77,7 @@ final class DemoAppDelegate: NitroUIAppDelegate {
     if isAutopilot {
       let runner = DemoAutopilot(delegate: self)
       autopilot = runner
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
         runner.start()
       }
     } else {
@@ -102,45 +99,24 @@ final class DemoAppDelegate: NitroUIAppDelegate {
       ]
     )
     NSApp.orderFrontStandardAboutPanel(options: [
-      .applicationName: "NitroUI Desktop Lab",
+      .applicationName: "Desktop Lab",
       .applicationVersion: "0.3.0",
       .credits: credits,
     ])
   }
 
   private func configureWindowChrome() {
-    guard let window, let contentView = window.contentView else { return }
+    guard let window else { return }
 
-    // Unified hidden-inset title bar with traffic lights cleanly inset inside the sidebar header.
+    // Standard macOS full-height sidebar + unified toolbar chrome with native traffic lights.
     window.styleMask.insert(.fullSizeContentView)
-    window.titlebarAppearsTransparent = true
-    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = false
+    window.titleVisibility = .visible
     window.toolbarStyle = .unified
     window.isMovableByWindowBackground = false
     window.minSize = NSSize(width: 900, height: 600)
-    window.isOpaque = false
-    window.backgroundColor = .clear
-
-    // Native macOS sidebar material behind the left navigation rail.
-    sidebarMaterialView?.removeFromSuperview()
-    let material = NSVisualEffectView(
-      frame: NSRect(x: 0, y: 0, width: demoSidebarWidth, height: contentView.bounds.height)
-    )
-    material.material = .sidebar
-    material.blendingMode = .behindWindow
-    material.state = .followsWindowActiveState
-    material.autoresizingMask = [.height]
-    contentView.addSubview(material, positioned: .below, relativeTo: nil)
-    sidebarMaterialView = material
-
-    // Subtle top drag strip across the unified titlebar region without blocking sidebar buttons.
-    titlebarDragView?.removeFromSuperview()
-    let dragStrip = WindowTitlebarDragView(
-      frame: NSRect(x: 0, y: 0, width: contentView.bounds.width, height: 34)
-    )
-    dragStrip.autoresizingMask = [.width]
-    contentView.addSubview(dragStrip, positioned: .below, relativeTo: nil)
-    titlebarDragView = dragStrip
+    window.isOpaque = true
+    window.backgroundColor = .windowBackgroundColor
   }
 
   private func installAboutMenuItem() {
@@ -149,21 +125,13 @@ final class DemoAppDelegate: NitroUIAppDelegate {
       return
     }
     let aboutItem = NSMenuItem(
-      title: "About NitroUI Desktop Lab",
+      title: "About Desktop Lab",
       action: #selector(showAboutDialog(_:)),
       keyEquivalent: ""
     )
     aboutItem.target = self
     appMenu.insertItem(aboutItem, at: 0)
     appMenu.insertItem(.separator(), at: 1)
-  }
-}
-
-private final class WindowTitlebarDragView: NSView {
-  override var isFlipped: Bool { true }
-
-  override func mouseDown(with event: NSEvent) {
-    window?.performDrag(with: event)
   }
 }
 

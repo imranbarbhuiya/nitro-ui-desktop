@@ -1,21 +1,39 @@
 import { useEffect, useState } from 'react'
 import { Platform } from 'nitro-ui-core'
-import { DesktopApp } from 'nitro-ui-desktop'
+import {
+  Button,
+  DesktopApp,
+  ProgressIndicator,
+  SegmentedControl,
+  Stepper,
+  type SegmentedSegment,
+} from 'nitro-ui-desktop'
 import { isLiquidGlassSupported } from 'nitro-ui-glass'
+import { useSplitView } from 'nitro-ui-navigation'
 import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
-import { Card, DemoButton, MetricTile, SectionHeading } from '../components/DemoPrimitives'
+import { Card, MetricTile, SectionHeading } from '../components/DemoPrimitives'
 import { getNativeWindowSize, showNativeAboutPanel } from '../host'
 import type { DemoTheme } from '../theme'
+
+const stepSegments: SegmentedSegment[] = [
+  { id: '1', label: '+1' },
+  { id: '5', label: '+5' },
+  { id: '10', label: '+10' },
+]
 
 export function HomeScreen({
   theme,
   reducedMotion,
+  onNavigate,
 }: {
   theme: DemoTheme
   reducedMotion: boolean
+  onNavigate: (screen: 'controls' | 'glass' | 'list' | 'input' | 'desktop') => void
 }) {
+  const splitView = useSplitView()
   const [count, setCount] = useState(0)
-  const [step, setStep] = useState(1)
+  const [stepIndex, setStepIndex] = useState(0)
+  const step = stepIndex === 0 ? 1 : stepIndex === 1 ? 5 : 10
   const [windowSize, setWindowSize] = useState(() => getNativeWindowSize())
   const [displaysCount, setDisplaysCount] = useState(() => DesktopApp.getScreens().length)
 
@@ -41,12 +59,13 @@ export function HomeScreen({
   const widthRounded = Math.round(windowSize.width)
   const heightRounded = Math.round(windowSize.height)
   const aspect = heightRounded > 0 ? (widthRounded / heightRounded).toFixed(2) : '0.00'
-  let layoutClass = 'Compact (900+)'
-  if (widthRounded >= 1220) {
-    layoutClass = 'Wide (1220+)'
-  } else if (widthRounded >= 1040) {
-    layoutClass = 'Standard (1040+)'
+  let layoutClass = 'Compact'
+  if (widthRounded >= 1180) {
+    layoutClass = 'Wide'
+  } else if (widthRounded >= 1020) {
+    layoutClass = 'Standard'
   }
+  const widthProgress = Math.min(100, Math.max(0, Math.round(((widthRounded - 900) / 500) * 100)))
 
   return (
     <ScrollView
@@ -55,35 +74,46 @@ export function HomeScreen({
       contentInsetAdjustmentBehavior="never"
       layout={{ flex: 1 }}
     >
-      <ScrollViewContent layout={{ padding: 24, gap: 18 }}>
+      <ScrollViewContent layout={{ padding: 22, gap: 16 }}>
         <SectionHeading
-          title="NitroUI Desktop Lab"
-          subtitle="Native AppKit renderer, Liquid Glass materials, 100k-row recycling lists, and macOS desktop integration."
+          title="Overview"
+          subtitle="Native macOS split view, source list, toolbar, controls, and Liquid Glass."
           theme={theme}
           rightSlot={
-            <DemoButton
-              label="About"
-              theme={theme}
-              compact={true}
-              onPress={() => {
-                showNativeAboutPanel()
-              }}
-              tooltip="Show standard macOS About panel"
-            />
+            <View layout={{ flexDirection: 'row', gap: 8 }}>
+              <Button
+                title={splitView.isInspectorVisible ? 'Hide Inspector' : 'Inspector'}
+                symbolName="sidebar.trailing"
+                onPress={() => {
+                  if (splitView.isInspectorVisible) {
+                    splitView.hideInspector()
+                  } else {
+                    splitView.showInspector()
+                  }
+                }}
+              />
+              <Button
+                title="About"
+                tooltip="Show standard macOS About panel"
+                onPress={() => {
+                  showNativeAboutPanel()
+                }}
+              />
+            </View>
           }
         />
 
         <View layout={{ flexDirection: 'row', gap: 12 }}>
           <MetricTile
             label="Platform"
-            value={Platform.OS === 'macos' ? 'macOS AppKit' : Platform.OS}
-            detail="Static Hermes + Starlight"
+            value={Platform.OS === 'macos' ? 'macOS' : Platform.OS}
+            detail="AppKit target"
             theme={theme}
           />
           <MetricTile
             label="Liquid Glass"
-            value={isLiquidGlassSupported ? 'Supported' : 'Fallback'}
-            detail={isLiquidGlassSupported ? 'NSGlassEffectView active' : 'Plain view fallback'}
+            value={isLiquidGlassSupported ? 'Available' : 'Fallback'}
+            detail={isLiquidGlassSupported ? 'System glass active' : 'Standard surface'}
             theme={theme}
             accentColor={isLiquidGlassSupported ? theme.success : theme.warning}
           />
@@ -96,20 +126,20 @@ export function HomeScreen({
           <MetricTile
             label="Displays"
             value={String(displaysCount)}
-            detail={`Window ${widthRounded} × ${heightRounded}`}
+            detail={`${widthRounded} × ${heightRounded}`}
             theme={theme}
           />
         </View>
 
-        <View layout={{ flexDirection: 'row', gap: 16 }}>
+        <View layout={{ flexDirection: 'row', gap: 14 }}>
           <Card theme={theme} flex={1} gap={14}>
             <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
               <View layout={{ gap: 2, flex: 1 }}>
                 <Text fontSize={15} fontWeight="semibold" color={theme.textPrimary}>
-                  Interactive Counter
+                  Counter
                 </Text>
                 <Text fontSize={12} color={theme.textSecondary}>
-                  Native pointer hover, press, focus ring, and keyboard activation.
+                  Native push buttons, stepper, and segmented step selector.
                 </Text>
               </View>
               <View
@@ -125,57 +155,58 @@ export function HomeScreen({
               </View>
             </View>
 
-            <View layout={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-              <DemoButton
-                label="Increment"
-                variant="primary"
-                theme={theme}
+            <View layout={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Button
+                title="Increment"
+                variant="default"
                 onPress={() => {
                   setCount((value) => value + step)
                 }}
               />
-              <DemoButton
-                label="Decrement"
-                theme={theme}
+              <Button
+                title="Decrement"
                 onPress={() => {
                   setCount((value) => value - step)
                 }}
               />
-              <DemoButton
-                label="Reset"
-                theme={theme}
+              <Button
+                title="Reset"
                 onPress={() => {
                   setCount(0)
                 }}
               />
+              <Stepper
+                value={count}
+                min={-1000}
+                max={1000}
+                step={step}
+                onValueChange={(next) => {
+                  setCount(Math.round(next))
+                }}
+              />
             </View>
 
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <Text fontSize={12} color={theme.textSecondary}>
-                Step size:
+                Step size
               </Text>
-              {[1, 5, 10].map((candidate) => (
-                <DemoButton
-                  key={candidate}
-                  label={`+${candidate}`}
-                  compact={true}
-                  active={step === candidate}
-                  theme={theme}
-                  onPress={() => {
-                    setStep(candidate)
-                  }}
-                />
-              ))}
+              <SegmentedControl
+                segments={stepSegments}
+                selectedIndex={stepIndex}
+                onSelect={(index) => {
+                  setStepIndex(index)
+                }}
+              />
             </View>
           </Card>
 
           <Card theme={theme} flex={1} gap={12}>
             <View layout={{ gap: 2 }}>
               <Text fontSize={15} fontWeight="semibold" color={theme.textPrimary}>
-                Live Window Resize
+                Window Geometry
               </Text>
               <Text fontSize={12} color={theme.textSecondary}>
-                Drag any window edge from 900 × 600 upward to verify synchronous Starlight reflow.
+                Live measurements updated as the window or split divider resizes.
               </Text>
             </View>
 
@@ -196,7 +227,7 @@ export function HomeScreen({
                 layout={{ flex: 1, padding: 10, gap: 2 }}
               >
                 <Text fontSize={11} color={theme.textSecondary}>
-                  Breakpoint
+                  Layout
                 </Text>
                 <Text fontSize={15} fontWeight="semibold" color={theme.accent}>
                   {layoutClass}
@@ -210,55 +241,100 @@ export function HomeScreen({
                   {`Aspect ratio ${aspect}:1`}
                 </Text>
                 <Text fontSize={11} color={theme.textTertiary}>
-                  Min 900 × 600
+                  {`Sidebar: ${splitView.displayMode === 'detailOnly' ? 'Hidden' : 'Visible'}`}
                 </Text>
               </View>
-              <View
-                style={{ background: theme.subtleBg, cornerRadius: 6 }}
-                layout={{ height: 10, overflow: 'hidden' }}
-              >
-                <View
-                  style={{ background: theme.accent, cornerRadius: 6 }}
-                  layout={{
-                    height: 10,
-                    width: `${Math.min(100, Math.max(18, Math.round(((widthRounded - 700) / 800) * 100)))}%`,
-                  }}
-                />
-              </View>
+              <ProgressIndicator variant="bar" value={widthProgress} min={0} max={100} />
             </View>
           </Card>
         </View>
 
-        <Card theme={theme} gap={8}>
-          <Text fontSize={14} fontWeight="semibold" color={theme.textPrimary}>
-            Keyboard Shortcuts
-          </Text>
-          <View layout={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-            {[
-              { key: '⌘1', label: 'Home' },
-              { key: '⌘2', label: 'Liquid Glass' },
-              { key: '⌘3', label: '100k List' },
-              { key: '⌘4', label: 'Input & IME' },
-              { key: '⌘5', label: 'Desktop APIs' },
-            ].map((item) => (
-              <View
-                key={item.key}
-                style={{ background: theme.subtleBg, cornerRadius: 8, borderColor: theme.cardBorder }}
-                layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6, paddingHorizontal: 10, borderWidth: 1 }}
-              >
-                <Text fontSize={11} fontWeight="bold" color={theme.accent}>
-                  {item.key}
-                </Text>
+        <View layout={{ flexDirection: 'row', gap: 14 }}>
+          <Card theme={theme} flex={1} gap={12}>
+            <View layout={{ gap: 2 }}>
+              <Text fontSize={14} fontWeight="semibold" color={theme.textPrimary}>
+                Explore Sections
+              </Text>
+              <Text fontSize={12} color={theme.textSecondary}>
+                Use the sidebar, the View menu, or these shortcuts to open each area.
+              </Text>
+            </View>
+            <View layout={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+              <Button
+                title="Inbox"
+                symbolName="tray"
+                onPress={() => {
+                  onNavigate('list')
+                }}
+              />
+              <Button
+                title="Controls"
+                symbolName="slider.horizontal.3"
+                onPress={() => {
+                  onNavigate('controls')
+                }}
+              />
+              <Button
+                title="Liquid Glass"
+                symbolName="sparkles"
+                onPress={() => {
+                  onNavigate('glass')
+                }}
+              />
+              <Button
+                title="Composer"
+                symbolName="square.and.pencil"
+                onPress={() => {
+                  onNavigate('input')
+                }}
+              />
+              <Button
+                title="Desktop APIs"
+                symbolName="macwindow.on.rectangle"
+                onPress={() => {
+                  onNavigate('desktop')
+                }}
+              />
+            </View>
+          </Card>
+
+          <Card theme={theme} flex={1} gap={10}>
+            <View layout={{ gap: 2 }}>
+              <Text fontSize={14} fontWeight="semibold" color={theme.textPrimary}>
+                Workspace Shortcuts
+              </Text>
+              <Text fontSize={12} color={theme.textSecondary}>
+                Registered in the native View menu bar with standard macOS key equivalents.
+              </Text>
+            </View>
+            <View layout={{ gap: 6 }}>
+              <View layout={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                 <Text fontSize={12} color={theme.textSecondary}>
-                  {item.label}
+                  Switch sections
+                </Text>
+                <Text fontSize={12} fontWeight="semibold" color={theme.textPrimary}>
+                  ⌘1 – ⌘6
                 </Text>
               </View>
-            ))}
-          </View>
-          <Text fontSize={11} color={theme.textTertiary}>
-            Unofficial experiment built on NitroUI
-          </Text>
-        </Card>
+              <View layout={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <Text fontSize={12} color={theme.textSecondary}>
+                  Toggle Sidebar
+                </Text>
+                <Text fontSize={12} fontWeight="semibold" color={theme.textPrimary}>
+                  ⌥⌘S
+                </Text>
+              </View>
+              <View layout={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <Text fontSize={12} color={theme.textSecondary}>
+                  Toggle Inspector
+                </Text>
+                <Text fontSize={12} fontWeight="semibold" color={theme.textPrimary}>
+                  ⌥⌘I
+                </Text>
+              </View>
+            </View>
+          </Card>
+        </View>
       </ScrollViewContent>
     </ScrollView>
   )

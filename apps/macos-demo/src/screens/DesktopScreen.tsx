@@ -1,17 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Button,
   createDesktopWindow,
   DesktopApp,
   DesktopDialog,
   DesktopMenu,
   DesktopTray,
+  PopUpButton,
+  Switch,
   useDesktopInteraction,
   type DesktopInteractionOptions,
   type DesktopWindow,
+  type SelectOption,
 } from 'nitro-ui-desktop'
 import { ScrollView, ScrollViewContent, Text, View, type ViewRef } from 'nitro-ui-renderer'
-import { Card, DemoButton, SectionHeading } from '../components/DemoPrimitives'
+import { Card, SectionHeading } from '../components/DemoPrimitives'
 import type { DemoTheme } from '../theme'
+
+const badgeOptions: SelectOption[] = [
+  { id: 'none', label: 'No Badge' },
+  { id: '3', label: 'Badge 3' },
+  { id: '12', label: 'Badge 12' },
+]
 
 function CompanionWindowView({
   theme,
@@ -28,30 +38,25 @@ function CompanionWindowView({
       style={{ background: theme.canvasBg }}
       layout={{ flex: 1, padding: 20, gap: 14, justifyContent: 'center' }}
     >
-      <Text fontSize={18} fontWeight="bold" color={theme.textPrimary}>
-        Companion Inspector Window
+      <Text fontSize={17} fontWeight="bold" color={theme.textPrimary}>
+        Companion Window
       </Text>
       <Text fontSize={12} color={theme.textSecondary}>
-        Independent native NSWindow with its own React root, sharing state updates with the primary window.
+        Independent window with its own React tree sharing state with the main window.
       </Text>
       <Text fontSize={13} fontWeight="semibold" color={theme.accent}>
-        {`Pings sent from companion: ${localClicks}`}
+        {`Pings sent: ${localClicks}`}
       </Text>
-      <View layout={{ flexDirection: 'row', gap: 10 }}>
-        <DemoButton
-          label="Ping Main Window"
-          variant="primary"
-          theme={theme}
+      <View layout={{ flexDirection: 'row', gap: 8 }}>
+        <Button
+          title="Ping Main Window"
+          variant="default"
           onPress={() => {
             setLocalClicks((value) => value + 1)
             onPingMain()
           }}
         />
-        <DemoButton
-          label="Close"
-          theme={theme}
-          onPress={onCloseSelf}
-        />
+        <Button title="Close" onPress={onCloseSelf} />
       </View>
     </View>
   )
@@ -60,9 +65,11 @@ function CompanionWindowView({
 export function DesktopScreen({
   theme,
   onSelectScreen,
+  onRestoreAppMenu,
 }: {
   theme: DemoTheme
-  onSelectScreen: (id: 'home' | 'glass' | 'list' | 'input' | 'desktop') => void
+  onSelectScreen: (id: 'home' | 'controls' | 'glass' | 'list' | 'input' | 'desktop') => void
+  onRestoreAppMenu?: () => void
 }) {
   const companionRef = useRef<DesktopWindow | null>(null)
   const trayRef = useRef<DesktopTray | null>(null)
@@ -72,12 +79,12 @@ export function DesktopScreen({
   const [companionOpen, setCompanionOpen] = useState(false)
   const [companionPings, setCompanionPings] = useState(0)
   const [trayActive, setTrayActive] = useState(false)
-  const [menuLog, setMenuLog] = useState('Default macOS menu bar active')
-  const [contextLog, setContextLog] = useState('Right-click the card below to open a native NSMenu')
-  const [badgeLabel, setBadgeLabel] = useState('')
-  const [dialogLog, setDialogLog] = useState('No dialog invoked yet')
+  const [menuLog, setMenuLog] = useState('View menu shortcuts active in the menu bar.')
+  const [contextLog, setContextLog] = useState('Right-click below to open a native menu.')
+  const [badgeId, setBadgeId] = useState('none')
+  const [dialogLog, setDialogLog] = useState('Choose a sheet or panel to open.')
   const [dragHover, setDragHover] = useState(false)
-  const [droppedLog, setDroppedLog] = useState('Drop any file or text snippet from Finder here')
+  const [droppedLog, setDroppedLog] = useState('Drop any file or text snippet from Finder here.')
 
   useEffect(() => {
     return () => {
@@ -100,11 +107,11 @@ export function DesktopScreen({
     }
     const win = createDesktopWindow(
       {
-        title: 'NitroUI Desktop Lab Inspector',
+        title: 'Desktop Lab Companion',
         width: 420,
-        height: 240,
+        height: 230,
         minWidth: 340,
-        minHeight: 200,
+        minHeight: 190,
         resizable: true,
         titleBarStyle: 'default',
       },
@@ -138,81 +145,59 @@ export function DesktopScreen({
     }
   }, [])
 
-  const toggleTray = useCallback(() => {
-    if (trayRef.current !== null) {
-      trayRef.current.remove()
-      trayRef.current = null
-      setTrayActive(false)
-      return
-    }
-    const tray = new DesktopTray({
-      title: 'Lab',
-      symbolName: 'sparkles',
-      tooltip: 'NitroUI Desktop Lab Status Item',
-    })
-    tray.setMenu(
-      [
+  const setTrayEnabled = useCallback(
+    (enabled: boolean) => {
+      if (!enabled) {
+        if (trayRef.current !== null) {
+          trayRef.current.remove()
+          trayRef.current = null
+        }
+        setTrayActive(false)
+        return
+      }
+      if (trayRef.current !== null) {
+        return
+      }
+      const tray = new DesktopTray({
+        title: 'Lab',
+        symbolName: 'sparkles',
+        tooltip: 'Desktop Lab Status Item',
+      })
+      tray.setMenu([
         {
           id: 'tray-home',
-          label: 'Jump to Home',
+          label: 'Overview',
           onClick: () => {
             onSelectScreen('home')
           },
         },
         {
-          id: 'tray-glass',
-          label: 'Jump to Liquid Glass',
+          id: 'tray-inbox',
+          label: 'Inbox',
           onClick: () => {
-            onSelectScreen('glass')
+            onSelectScreen('list')
           },
         },
         { id: 'tray-sep', type: 'separator' },
         {
           id: 'tray-remove',
-          label: 'Remove Tray Item',
+          label: 'Remove Status Item',
           onClick: () => {
             tray.remove()
             trayRef.current = null
             setTrayActive(false)
           },
         },
-      ],
-    )
-    trayRef.current = tray
-    setTrayActive(true)
-  }, [onSelectScreen])
+      ])
+      trayRef.current = tray
+      setTrayActive(true)
+    },
+    [onSelectScreen],
+  )
 
-  const applyCustomMenuBar = useCallback(() => {
-    DesktopMenu.setApplicationMenu(
-      [
-        {
-          id: 'lab-menu',
-          label: 'Lab',
-          submenu: [
-            {
-              id: 'lab-ping',
-              label: 'Trigger Lab Action',
-              shortcut: 'CmdOrCtrl+Shift+L',
-              onClick: () => {
-                setMenuLog('Menu bar action triggered: Lab → Trigger Lab Action')
-              },
-            },
-            { id: 'lab-sep', type: 'separator' },
-            {
-              id: 'lab-badge',
-              label: 'Clear Dock Badge',
-              onClick: () => {
-                DesktopApp.setDockBadge('')
-                setBadgeLabel('')
-                setMenuLog('Cleared Dock badge from menu bar')
-              },
-            },
-          ],
-        },
-      ],
-      { mergeDefaultEditMenu: true },
-    )
-    setMenuLog('Installed custom "Lab" menu while preserving standard Edit & Window menus')
+  const updateBadge = useCallback((id: string) => {
+    setBadgeId(id)
+    DesktopApp.setDockBadge(id === 'none' ? '' : id)
   }, [])
 
   const showContextMenu = useCallback(
@@ -237,11 +222,10 @@ export function DesktopScreen({
           { id: 'ctx-sep', type: 'separator' },
           {
             id: 'ctx-badge',
-            label: 'Set Dock Badge to "1"',
+            label: 'Set Dock Badge to "3"',
             onClick: () => {
-              DesktopApp.setDockBadge('1')
-              setBadgeLabel('1')
-              setContextLog('Selected: Set Dock Badge to "1"')
+              updateBadge('3')
+              setContextLog('Selected: Set Dock Badge to "3"')
             },
           },
         ],
@@ -252,13 +236,13 @@ export function DesktopScreen({
         },
       )
     },
-    [openCompanionWindow],
+    [openCompanionWindow, updateBadge],
   )
 
   const contextInteraction = useMemo<DesktopInteractionOptions>(
     () => ({
       cursor: 'pointer',
-      tooltip: 'Right-click to open native NSMenu',
+      tooltip: 'Right-click to open a native menu',
       onSecondaryClick: (event) => {
         showContextMenu(event.x, event.y)
       },
@@ -281,18 +265,13 @@ export function DesktopScreen({
         } else if (event.text !== undefined) {
           setDroppedLog(`Dropped text: "${event.text}"`)
         } else {
-          setDroppedLog('Drop received (empty payload)')
+          setDroppedLog('Drop received.')
         }
       },
     }),
     [],
   )
   useDesktopInteraction(dropZoneRef, dropInteraction)
-
-  const updateBadge = useCallback((next: string) => {
-    DesktopApp.setDockBadge(next)
-    setBadgeLabel(next)
-  }, [])
 
   return (
     <ScrollView
@@ -301,10 +280,10 @@ export function DesktopScreen({
       contentInsetAdjustmentBehavior="never"
       layout={{ flex: 1 }}
     >
-      <ScrollViewContent layout={{ padding: 24, gap: 16 }}>
+      <ScrollViewContent layout={{ padding: 22, gap: 14 }}>
         <SectionHeading
-          title="macOS Desktop Integration"
-          subtitle="Multi-window React roots, application & context menus, status bar tray, drag-and-drop, native dialogs, and Dock badge."
+          title="Desktop Integration"
+          subtitle="Multiple windows, menus, status bar item, drag and drop, dialogs, and Dock badge."
           theme={theme}
         />
 
@@ -317,44 +296,42 @@ export function DesktopScreen({
               {`Status: ${companionOpen ? 'Open' : 'Closed'} · Pings received: ${companionPings}`}
             </Text>
             <View layout={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-              <DemoButton
-                label="Open Companion Window"
-                variant="primary"
-                compact={true}
-                theme={theme}
+              <Button
+                title="Open Companion Window"
+                variant="default"
                 onPress={openCompanionWindow}
               />
               {companionOpen ? (
-                <DemoButton
-                  label="Close Companion"
-                  compact={true}
-                  theme={theme}
-                  onPress={closeCompanionWindow}
-                />
+                <Button title="Close Companion" onPress={closeCompanionWindow} />
               ) : null}
             </View>
           </Card>
 
           <Card theme={theme} flex={1} gap={10}>
             <Text fontSize={14} fontWeight="semibold" color={theme.textPrimary}>
-              Menu Bar & Tray
+              Menu Bar & Status Item
             </Text>
             <Text fontSize={12} color={theme.textSecondary}>
               {menuLog}
             </Text>
-            <View layout={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-              <DemoButton
-                label="Update App Menu"
-                compact={true}
-                theme={theme}
-                onPress={applyCustomMenuBar}
-              />
-              <DemoButton
-                label={trayActive ? 'Remove Tray Item' : 'Add Tray Item'}
-                active={trayActive}
-                compact={true}
-                theme={theme}
-                onPress={toggleTray}
+            <View layout={{ flexDirection: 'row', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Switch
+                  value={trayActive}
+                  onValueChange={(next) => {
+                    setTrayEnabled(next)
+                  }}
+                />
+                <Text fontSize={12} color={theme.textPrimary}>
+                  {trayActive ? 'Status Item Active' : 'Show Status Item'}
+                </Text>
+              </View>
+              <Button
+                title="Refresh Menu Bar"
+                onPress={() => {
+                  onRestoreAppMenu?.()
+                  setMenuLog('Menu bar refreshed with View shortcuts and Edit actions.')
+                }}
               />
             </View>
           </Card>
@@ -363,16 +340,16 @@ export function DesktopScreen({
         <View layout={{ flexDirection: 'row', gap: 14 }}>
           <Card theme={theme} flex={1} gap={10}>
             <Text fontSize={14} fontWeight="semibold" color={theme.textPrimary}>
-              Native Context Menu
+              Context Menu
             </Text>
             <View
               ref={contextZoneRef}
               style={{
                 background: theme.subtleBg,
-                cornerRadius: 10,
+                cornerRadius: 8,
                 borderColor: theme.cardBorder,
               }}
-              layout={{ padding: 14, gap: 6, borderWidth: 1 }}
+              layout={{ padding: 12, gap: 4, borderWidth: 1 }}
             >
               <Text fontSize={13} fontWeight="semibold" color={theme.textPrimary}>
                 Right-Click for Native Context Menu
@@ -382,10 +359,8 @@ export function DesktopScreen({
               </Text>
             </View>
             <View layout={{ flexDirection: 'row', gap: 8 }}>
-              <DemoButton
-                label="Popup Menu"
-                compact={true}
-                theme={theme}
+              <Button
+                title="Open Menu"
                 onPress={() => {
                   showContextMenu(18, 18)
                 }}
@@ -401,10 +376,10 @@ export function DesktopScreen({
               ref={dropZoneRef}
               style={{
                 background: dragHover ? theme.successSoft : theme.subtleBg,
-                cornerRadius: 10,
+                cornerRadius: 8,
                 borderColor: dragHover ? theme.success : theme.cardBorder,
               }}
-              layout={{ flex: 1, minHeight: 74, padding: 14, gap: 6, borderWidth: 1, justifyContent: 'center' }}
+              layout={{ flex: 1, minHeight: 74, padding: 12, gap: 4, borderWidth: 1, justifyContent: 'center' }}
             >
               <Text fontSize={13} fontWeight="semibold" color={dragHover ? theme.success : theme.textPrimary}>
                 {dragHover ? 'Release to Drop' : 'Drop Files or Text Here'}
@@ -425,10 +400,8 @@ export function DesktopScreen({
               {dialogLog}
             </Text>
             <View layout={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-              <DemoButton
-                label="Open File…"
-                compact={true}
-                theme={theme}
+              <Button
+                title="Open File…"
                 onPress={() => {
                   void DesktopDialog.showOpenDialog({
                     title: 'Choose a file',
@@ -436,42 +409,38 @@ export function DesktopScreen({
                     allowsMultipleSelection: true,
                   }).then((result) => {
                     if (result.canceled) {
-                      setDialogLog('Open dialog canceled')
+                      setDialogLog('Open panel canceled.')
                     } else {
                       setDialogLog(`Selected: ${result.paths.join(', ')}`)
                     }
                   })
                 }}
               />
-              <DemoButton
-                label="Save File…"
-                compact={true}
-                theme={theme}
+              <Button
+                title="Save File…"
                 onPress={() => {
                   void DesktopDialog.showSaveDialog({
-                    title: 'Export lab notes',
-                    defaultFileName: 'lab-notes.txt',
+                    title: 'Save notes',
+                    defaultFileName: 'notes.txt',
                   }).then((result) => {
                     if (result.canceled) {
-                      setDialogLog('Save dialog canceled')
+                      setDialogLog('Save panel canceled.')
                     } else {
                       setDialogLog(`Save target: ${result.path ?? ''}`)
                     }
                   })
                 }}
               />
-              <DemoButton
-                label="Message Box"
-                compact={true}
-                theme={theme}
+              <Button
+                title="Alert Sheet"
                 onPress={() => {
                   void DesktopDialog.showMessageBox({
-                    title: 'NitroUI Desktop Lab',
-                    message: 'Native NSAlert sheet running on AppKit.',
+                    title: 'Desktop Lab',
+                    message: 'Native alert dialog presented as a sheet.',
                     style: 'info',
                     buttons: ['OK', 'Cancel'],
                   }).then((result) => {
-                    setDialogLog(`Alert dismissed (button index ${result.buttonIndex})`)
+                    setDialogLog(`Alert dismissed (button ${result.buttonIndex}).`)
                   })
                 }}
               />
@@ -483,33 +452,21 @@ export function DesktopScreen({
               Dock Badge
             </Text>
             <Text fontSize={12} color={theme.textSecondary}>
-              {badgeLabel === '' ? 'Current badge: None' : `Current badge: "${badgeLabel}"`}
+              {badgeId === 'none' ? 'Current badge: None' : `Current badge: "${badgeId}"`}
             </Text>
-            <View layout={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-              <DemoButton
-                label="Badge 3"
-                compact={true}
-                active={badgeLabel === '3'}
-                theme={theme}
-                onPress={() => {
-                  updateBadge('3')
+            <View layout={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+              <PopUpButton
+                options={badgeOptions}
+                selectedId={badgeId}
+                onSelect={(id) => {
+                  updateBadge(id)
                 }}
               />
-              <DemoButton
-                label="Badge 12"
-                compact={true}
-                active={badgeLabel === '12'}
-                theme={theme}
+              <Button
+                title="Clear Badge"
+                disabled={badgeId === 'none'}
                 onPress={() => {
-                  updateBadge('12')
-                }}
-              />
-              <DemoButton
-                label="Clear Badge"
-                compact={true}
-                theme={theme}
-                onPress={() => {
-                  updateBadge('')
+                  updateBadge('none')
                 }}
               />
             </View>

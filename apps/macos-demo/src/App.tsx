@@ -1,52 +1,392 @@
-import { useEffect, useState } from 'react'
-import { DesktopApp } from 'nitro-ui-desktop'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  DesktopApp,
+  DesktopMenu,
+  SourceList,
+  WindowToolbar,
+  type SourceListItem,
+  type ToolbarItemConfig,
+} from 'nitro-ui-desktop'
+import {
+  createSplitNavigator,
+  NavigationContainer,
+  useSplitView,
+  type SplitNavigationProp,
+} from 'nitro-ui-navigation'
 import {
   Appearance,
   Text,
   useColorScheme,
   useRootContext,
+  useSafeAreaInsets,
   View,
   type ColorSchemeOverride,
 } from 'nitro-ui-renderer'
-import { DemoButton, SidebarNavItem } from './components/DemoPrimitives'
+import { ControlsScreen } from './screens/ControlsScreen'
 import { DesktopScreen } from './screens/DesktopScreen'
 import { HomeScreen } from './screens/HomeScreen'
 import { InputScreen } from './screens/InputScreen'
 import { LiquidGlassScreen } from './screens/LiquidGlassScreen'
 import { ListScreen } from './screens/ListScreen'
-import { getDemoTheme } from './theme'
+import { getDemoTheme, type DemoTheme } from './theme'
 
-type ScreenId = 'home' | 'glass' | 'list' | 'input' | 'desktop'
+type ScreenId = 'home' | 'list' | 'controls' | 'glass' | 'input' | 'desktop'
 
-interface NavItem {
-  id: ScreenId
-  title: string
-  symbol: string
-  key: string
-  shortcut: string
+type LabSplitParams = {
+  Sidebar: undefined
+  Detail: { screen: ScreenId }
 }
 
-const navItems: readonly NavItem[] = [
-  { id: 'home', title: 'Home', symbol: 'house.fill', key: '1', shortcut: '⌘1' },
-  { id: 'glass', title: 'Liquid Glass', symbol: 'sparkles', key: '2', shortcut: '⌘2' },
-  { id: 'list', title: 'List', symbol: 'list.bullet.rectangle', key: '3', shortcut: '⌘3' },
-  { id: 'input', title: 'Input', symbol: 'text.cursor', key: '4', shortcut: '⌘4' },
-  { id: 'desktop', title: 'Desktop', symbol: 'macwindow.on.rectangle', key: '5', shortcut: '⌘5' },
+const Split = createSplitNavigator<LabSplitParams>()
+
+const screenTitles: Record<ScreenId, string> = {
+  home: 'Overview',
+  list: 'Inbox',
+  controls: 'Controls',
+  glass: 'Liquid Glass',
+  input: 'Composer',
+  desktop: 'Desktop',
+}
+
+const screenOrder: readonly { id: ScreenId; key: string }[] = [
+  { id: 'home', key: '1' },
+  { id: 'list', key: '2' },
+  { id: 'controls', key: '3' },
+  { id: 'glass', key: '4' },
+  { id: 'input', key: '5' },
+  { id: 'desktop', key: '6' },
 ]
+
+function SidebarView({
+  navigation,
+  activeScreen,
+  inboxBadge,
+  onSelectScreen,
+  onBindSplitActions,
+}: {
+  navigation: SplitNavigationProp<LabSplitParams, 'Sidebar'>
+  activeScreen: ScreenId
+  inboxBadge: string
+  onSelectScreen: (screen: ScreenId) => void
+  onBindSplitActions: (actions: {
+    navigateTo: (screen: ScreenId) => void
+    toggleSidebar: () => void
+    toggleInspector: () => void
+  }) => void
+}) {
+  const splitView = useSplitView()
+  const safeAreaInsets = useSafeAreaInsets()
+
+  const navigateTo = useCallback(
+    (screen: ScreenId) => {
+      onSelectScreen(screen)
+      navigation.showDetail('Detail', { screen: screen })
+    },
+    [navigation, onSelectScreen],
+  )
+
+  useEffect(() => {
+    onBindSplitActions({
+      navigateTo: navigateTo,
+      toggleSidebar: () => {
+        if (splitView.displayMode === 'detailOnly') {
+          splitView.showSidebar()
+        } else {
+          splitView.hideSidebar()
+        }
+      },
+      toggleInspector: () => {
+        if (splitView.isInspectorVisible) {
+          splitView.hideInspector()
+        } else {
+          splitView.showInspector()
+        }
+      },
+    })
+  }, [navigateTo, onBindSplitActions, splitView])
+
+  const sidebarItems = useMemo<SourceListItem[]>(
+    () => [
+      { id: 'sec-workspace', label: 'Workspace', isSection: true },
+      { id: 'home', parentId: 'sec-workspace', label: 'Overview', symbolName: 'house' },
+      { id: 'list', parentId: 'sec-workspace', label: 'Inbox', symbolName: 'tray', badge: inboxBadge },
+      { id: 'controls', parentId: 'sec-workspace', label: 'Controls', symbolName: 'slider.horizontal.3' },
+      { id: 'glass', parentId: 'sec-workspace', label: 'Liquid Glass', symbolName: 'sparkles' },
+      { id: 'sec-tools', label: 'Tools', isSection: true },
+      { id: 'input', parentId: 'sec-tools', label: 'Composer', symbolName: 'square.and.pencil' },
+      { id: 'desktop', parentId: 'sec-tools', label: 'Desktop', symbolName: 'macwindow.on.rectangle' },
+    ],
+    [inboxBadge],
+  )
+
+  const topInset = Math.max(safeAreaInsets.top, 52)
+
+  return (
+    <View layout={{ flex: 1, paddingTop: topInset, paddingBottom: 10 }}>
+      <SourceList
+        items={sidebarItems}
+        selectedId={activeScreen}
+        accessibilityLabel="Navigation Sidebar"
+        onSelect={(id) => {
+          if (
+            id === 'home' ||
+            id === 'list' ||
+            id === 'controls' ||
+            id === 'glass' ||
+            id === 'input' ||
+            id === 'desktop'
+          ) {
+            navigateTo(id)
+          }
+        }}
+        layout={{ flex: 1 }}
+      />
+    </View>
+  )
+}
+
+function InspectorPanel({
+  screen,
+  theme,
+  appearanceMode,
+  searchQuery,
+  matchCount,
+}: {
+  screen: ScreenId
+  theme: DemoTheme
+  appearanceMode: ColorSchemeOverride
+  searchQuery: string
+  matchCount: number
+}) {
+  const safeAreaInsets = useSafeAreaInsets()
+  const topInset = Math.max(safeAreaInsets.top, 52)
+  return (
+    <View
+      style={{ background: theme.canvasBg }}
+      layout={{ flex: 1, paddingTop: topInset + 8, paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
+    >
+      <Text fontSize={14} fontWeight="bold" color={theme.textPrimary}>
+        Inspector
+      </Text>
+      <View
+        style={{ background: theme.cardBg, cornerRadius: 10, borderColor: theme.cardBorder }}
+        layout={{ padding: 12, gap: 8, borderWidth: 1 }}
+      >
+        <Text fontSize={11} fontWeight="semibold" color={theme.textTertiary}>
+          Active View
+        </Text>
+        <Text fontSize={13} fontWeight="semibold" color={theme.textPrimary}>
+          {screenTitles[screen]}
+        </Text>
+        <Text fontSize={12} color={theme.textSecondary}>
+          {`Appearance: ${appearanceMode}`}
+        </Text>
+        <Text fontSize={12} color={theme.textSecondary}>
+          {searchQuery.trim() === ''
+            ? `Inbox messages: ${matchCount.toLocaleString()}`
+            : `Filtered matches: ${matchCount.toLocaleString()}`}
+        </Text>
+      </View>
+      <Text fontSize={11} color={theme.textTertiary}>
+        Use the View menu or toolbar controls to switch screens, resize columns, or toggle the sidebar.
+      </Text>
+    </View>
+  )
+}
+
+function DetailHost({
+  screen,
+  theme,
+  reducedMotion,
+  searchQuery,
+  onClearSearch,
+  onMatchCountChange,
+  onSelectScreen,
+  onRestoreAppMenu,
+}: {
+  screen: ScreenId
+  theme: DemoTheme
+  reducedMotion: boolean
+  searchQuery: string
+  onClearSearch: () => void
+  onMatchCountChange: (count: number) => void
+  onSelectScreen: (screen: ScreenId) => void
+  onRestoreAppMenu: () => void
+}) {
+  const safeAreaInsets = useSafeAreaInsets()
+  const topInset = Math.max(safeAreaInsets.top, 52)
+
+  return (
+    <View style={{ background: theme.canvasBg }} layout={{ flex: 1, paddingTop: topInset }}>
+      {screen === 'home' ? (
+        <HomeScreen
+          theme={theme}
+          reducedMotion={reducedMotion}
+          onNavigate={(next) => {
+            onSelectScreen(next)
+          }}
+        />
+      ) : null}
+      {screen === 'list' ? (
+        <ListScreen
+          theme={theme}
+          searchQuery={searchQuery}
+          onClearSearch={onClearSearch}
+          onMatchCountChange={onMatchCountChange}
+        />
+      ) : null}
+      {screen === 'controls' ? <ControlsScreen theme={theme} /> : null}
+      {screen === 'glass' ? (
+        <LiquidGlassScreen theme={theme} reducedMotion={reducedMotion} />
+      ) : null}
+      {screen === 'input' ? <InputScreen theme={theme} /> : null}
+      {screen === 'desktop' ? (
+        <DesktopScreen
+          theme={theme}
+          onSelectScreen={onSelectScreen}
+          onRestoreAppMenu={onRestoreAppMenu}
+        />
+      ) : null}
+    </View>
+  )
+}
 
 export function App() {
   const controller = useRootContext()
   const systemScheme = useColorScheme()
   const [appearanceMode, setAppearanceMode] = useState<ColorSchemeOverride>('auto')
   const [activeScreen, setActiveScreen] = useState<ScreenId>('home')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [inboxMatchCount, setInboxMatchCount] = useState(100_000)
   const [reducedMotion] = useState<boolean>(() => DesktopApp.isReducedMotionEnabled())
 
   const theme = getDemoTheme(systemScheme)
 
+  const splitActionsRef = useRef({
+    navigateTo: (_screen: ScreenId) => {},
+    toggleSidebar: () => {},
+    toggleInspector: () => {},
+  })
+
+  const applyAppearance = useCallback((next: ColorSchemeOverride) => {
+    setAppearanceMode(next)
+    Appearance.setColorScheme(next)
+  }, [])
+
+  const selectScreen = useCallback((screen: ScreenId) => {
+    setActiveScreen(screen)
+    splitActionsRef.current.navigateTo(screen)
+  }, [])
+
+  const installAppMenus = useCallback(() => {
+    DesktopMenu.setApplicationMenu(
+      [
+        {
+          id: 'view-menu',
+          label: 'View',
+          submenu: [
+            {
+              id: 'view-home',
+              label: 'Overview',
+              shortcut: 'Cmd+1',
+              onClick: () => {
+                selectScreen('home')
+              },
+            },
+            {
+              id: 'view-list',
+              label: 'Inbox',
+              shortcut: 'Cmd+2',
+              onClick: () => {
+                selectScreen('list')
+              },
+            },
+            {
+              id: 'view-controls',
+              label: 'Controls',
+              shortcut: 'Cmd+3',
+              onClick: () => {
+                selectScreen('controls')
+              },
+            },
+            {
+              id: 'view-glass',
+              label: 'Liquid Glass',
+              shortcut: 'Cmd+4',
+              onClick: () => {
+                selectScreen('glass')
+              },
+            },
+            {
+              id: 'view-input',
+              label: 'Composer',
+              shortcut: 'Cmd+5',
+              onClick: () => {
+                selectScreen('input')
+              },
+            },
+            {
+              id: 'view-desktop',
+              label: 'Desktop',
+              shortcut: 'Cmd+6',
+              onClick: () => {
+                selectScreen('desktop')
+              },
+            },
+            { id: 'view-sep-1', type: 'separator' },
+            {
+              id: 'view-toggle-sidebar',
+              label: 'Toggle Sidebar',
+              shortcut: 'Cmd+Alt+S',
+              onClick: () => {
+                splitActionsRef.current.toggleSidebar()
+              },
+            },
+            {
+              id: 'view-toggle-inspector',
+              label: 'Toggle Inspector',
+              shortcut: 'Cmd+Alt+I',
+              onClick: () => {
+                splitActionsRef.current.toggleInspector()
+              },
+            },
+            { id: 'view-sep-2', type: 'separator' },
+            {
+              id: 'view-appearance-light',
+              label: 'Light Appearance',
+              onClick: () => {
+                applyAppearance('light')
+              },
+            },
+            {
+              id: 'view-appearance-dark',
+              label: 'Dark Appearance',
+              onClick: () => {
+                applyAppearance('dark')
+              },
+            },
+            {
+              id: 'view-appearance-auto',
+              label: 'Match System Appearance',
+              onClick: () => {
+                applyAppearance('auto')
+              },
+            },
+          ],
+        },
+      ],
+      { mergeDefaultEditMenu: true },
+    )
+  }, [applyAppearance, selectScreen])
+
   useEffect(() => {
-    const subscriptions = navItems.map((item) =>
-      controller.addOnKeyPressedListener(item.key, ['command'], () => {
-        setActiveScreen(item.id)
+    installAppMenus()
+  }, [installAppMenus])
+
+  useEffect(() => {
+    const subscriptions = screenOrder.map((entry) =>
+      controller.addOnKeyPressedListener(entry.key, ['command'], () => {
+        selectScreen(entry.id)
       }),
     )
     return () => {
@@ -54,125 +394,163 @@ export function App() {
         sub.remove()
       }
     }
-  }, [controller])
+  }, [controller, selectScreen])
 
-  const applyAppearance = (next: ColorSchemeOverride) => {
-    setAppearanceMode(next)
-    Appearance.setColorScheme(next)
+  const appearanceSegmentIndex =
+    appearanceMode === 'light' ? 0 : appearanceMode === 'dark' ? 1 : 2
+
+  const toolbarItems = useMemo<ToolbarItemConfig[]>(
+    () => [
+      {
+        id: 'sidebar',
+        kind: 'sidebarToggle',
+        label: 'Sidebar',
+        symbolName: 'sidebar.leading',
+        tooltip: 'Toggle Sidebar',
+      },
+      {
+        id: 'sidebar-sep',
+        kind: 'sidebarTrackingSeparator',
+      },
+      {
+        id: 'flex-1',
+        kind: 'flexibleSpace',
+      },
+      {
+        id: 'appearance',
+        kind: 'segmented',
+        label: 'Appearance',
+        tooltip: 'Appearance',
+        segments: [
+          { id: 'light', symbolName: 'sun.max', tooltip: 'Light' },
+          { id: 'dark', symbolName: 'moon.fill', tooltip: 'Dark' },
+          { id: 'auto', symbolName: 'circle.lefthalf.filled', tooltip: 'System' },
+        ],
+        selectedSegmentIndex: appearanceSegmentIndex,
+      },
+      {
+        id: 'search',
+        kind: 'search',
+        label: 'Search',
+        placeholder: 'Search inbox',
+        searchValue: searchQuery,
+      },
+    ],
+    [appearanceSegmentIndex, searchQuery],
+  )
+
+  let toolbarSubtitle = 'Desktop Lab'
+  if (activeScreen === 'list') {
+    toolbarSubtitle =
+      searchQuery.trim() === ''
+        ? '100,000 messages'
+        : `${inboxMatchCount.toLocaleString()} matches`
   }
 
-  return (
-    <View layout={{ flex: 1, flexDirection: 'row' }}>
-      {/* Translucent native macOS sidebar column over NSVisualEffectView(.sidebar) */}
-      <View
-        style={{ background: theme.sidebarTint }}
-        layout={{
-          width: 224,
-          paddingTop: 46,
-          paddingBottom: 16,
-          paddingHorizontal: 12,
-          justifyContent: 'space-between',
-          flexShrink: 0,
-        }}
-      >
-        <View layout={{ gap: 16 }}>
-          <View layout={{ paddingHorizontal: 10, gap: 2 }}>
-            <Text fontSize={14} fontWeight="bold" color={theme.textPrimary}>
-              Desktop Lab
-            </Text>
-            <Text fontSize={11} color={theme.textTertiary}>
-              AppKit · v0.3.0
-            </Text>
-          </View>
+  const inboxBadge =
+    searchQuery.trim() === '' ? '100k' : String(inboxMatchCount)
 
-          <View layout={{ gap: 4 }}>
-            {navItems.map((item) => (
-              <SidebarNavItem
-                key={item.id}
-                title={item.title}
-                symbol={item.symbol}
-                shortcut={item.shortcut}
-                active={activeScreen === item.id}
-                theme={theme}
-                onSelect={() => {
-                  setActiveScreen(item.id)
+  return (
+    <View layout={{ flex: 1 }}>
+      <WindowToolbar
+        title={screenTitles[activeScreen]}
+        subtitle={toolbarSubtitle}
+        toolbarStyle="unified"
+        displayMode="iconOnly"
+        items={toolbarItems}
+        onSegmentSelect={(itemId, index) => {
+          if (itemId === 'appearance') {
+            if (index === 0) {
+              applyAppearance('light')
+            } else if (index === 1) {
+              applyAppearance('dark')
+            } else {
+              applyAppearance('auto')
+            }
+          }
+        }}
+        onSearchChange={(itemId, text) => {
+          if (itemId === 'search') {
+            setSearchQuery(text)
+            if (text.trim() !== '' && activeScreen !== 'list') {
+              selectScreen('list')
+            }
+          }
+        }}
+        onSearchSubmit={(itemId, text) => {
+          if (itemId === 'search') {
+            setSearchQuery(text)
+            if (activeScreen !== 'list') {
+              selectScreen('list')
+            }
+          }
+        }}
+      />
+
+      <NavigationContainer>
+        <Split.Navigator
+          initialRouteName="Detail"
+          showsSidebarToggle={false}
+          sidebarWidth={224}
+          minimumSidebarWidth={180}
+          maximumSidebarWidth={300}
+          minimumDetailWidth={420}
+          inspectorWidth={260}
+          placeholder={
+            <View style={{ background: theme.canvasBg }} layout={{ flex: 1, padding: 24 }}>
+              <Text fontSize={14} color={theme.textSecondary}>
+                Select an item from the sidebar.
+              </Text>
+            </View>
+          }
+        >
+          <Split.Screen name="Sidebar" options={{ title: 'Desktop Lab' }}>
+            {({ navigation }) => (
+              <SidebarView
+                navigation={navigation}
+                activeScreen={activeScreen}
+                inboxBadge={inboxBadge}
+                onSelectScreen={setActiveScreen}
+                onBindSplitActions={(actions) => {
+                  splitActionsRef.current = actions
                 }}
               />
-            ))}
-          </View>
-        </View>
-
-        <View layout={{ gap: 10, paddingHorizontal: 4 }}>
-          <View style={{ background: theme.sidebarDivider }} layout={{ height: 1 }} />
-          <View layout={{ gap: 6 }}>
-            <Text fontSize={11} fontWeight="medium" color={theme.textTertiary}>
-              Appearance
-            </Text>
-            <View layout={{ flexDirection: 'row', gap: 4 }}>
-              <View layout={{ flex: 1 }}>
-                <DemoButton
-                  label="Light"
-                  compact={true}
-                  active={appearanceMode === 'light'}
+            )}
+          </Split.Screen>
+          <Split.Screen
+            name="Detail"
+            initialParams={{ screen: 'home' }}
+            options={{
+              title: screenTitles[activeScreen],
+              inspectorTitle: 'Inspector',
+              inspector: (
+                <InspectorPanel
+                  screen={activeScreen}
                   theme={theme}
-                  onPress={() => {
-                    applyAppearance('light')
-                  }}
+                  appearanceMode={appearanceMode}
+                  searchQuery={searchQuery}
+                  matchCount={inboxMatchCount}
                 />
-              </View>
-              <View layout={{ flex: 1 }}>
-                <DemoButton
-                  label="Dark"
-                  compact={true}
-                  active={appearanceMode === 'dark'}
-                  theme={theme}
-                  onPress={() => {
-                    applyAppearance('dark')
-                  }}
-                />
-              </View>
-            </View>
-            <DemoButton
-              label="Match System"
-              compact={true}
-              active={appearanceMode === 'auto'}
-              theme={theme}
-              onPress={() => {
-                applyAppearance('auto')
-              }}
-            />
-          </View>
-          <Text fontSize={10} color={theme.textTertiary}>
-            Unofficial experiment built on NitroUI
-          </Text>
-        </View>
-      </View>
-
-      {/* Hairline divider between translucent sidebar and content canvas */}
-      <View style={{ background: theme.sidebarDivider }} layout={{ width: 1 }} />
-
-      {/* Main content canvas */}
-      <View
-        style={{ background: theme.canvasBg }}
-        layout={{ flex: 1, paddingTop: 14, overflow: 'hidden' }}
-      >
-        {activeScreen === 'home' ? (
-          <HomeScreen theme={theme} reducedMotion={reducedMotion} />
-        ) : null}
-        {activeScreen === 'glass' ? (
-          <LiquidGlassScreen theme={theme} reducedMotion={reducedMotion} />
-        ) : null}
-        {activeScreen === 'list' ? <ListScreen theme={theme} /> : null}
-        {activeScreen === 'input' ? <InputScreen theme={theme} /> : null}
-        {activeScreen === 'desktop' ? (
-          <DesktopScreen
-            theme={theme}
-            onSelectScreen={(id) => {
-              setActiveScreen(id)
+              ),
             }}
-          />
-        ) : null}
-      </View>
+          >
+            {() => (
+              <DetailHost
+                screen={activeScreen}
+                theme={theme}
+                reducedMotion={reducedMotion}
+                searchQuery={searchQuery}
+                onClearSearch={() => {
+                  setSearchQuery('')
+                }}
+                onMatchCountChange={setInboxMatchCount}
+                onSelectScreen={selectScreen}
+                onRestoreAppMenu={installAppMenus}
+              />
+            )}
+          </Split.Screen>
+        </Split.Navigator>
+      </NavigationContainer>
     </View>
   )
 }

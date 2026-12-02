@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Button,
+  PopUpButton,
+  SegmentedControl,
+  Slider,
+  Switch,
+  type SegmentedSegment,
+  type SelectOption,
+} from 'nitro-ui-desktop'
+import {
   isLiquidGlassSupported,
   LiquidGlassContainerView,
   LiquidGlassView,
@@ -14,7 +23,7 @@ import {
   View,
   type ViewRef,
 } from 'nitro-ui-renderer'
-import { Card, DemoButton, SectionHeading } from '../components/DemoPrimitives'
+import { Card, SectionHeading } from '../components/DemoPrimitives'
 import type { DemoTheme } from '../theme'
 
 interface TintOption {
@@ -25,10 +34,60 @@ interface TintOption {
 
 const tintOptions: readonly TintOption[] = [
   { id: 'none', label: 'No Tint', value: undefined },
-  { id: 'ocean', label: 'Ocean', value: '#2563eb48' },
-  { id: 'rose', label: 'Rose', value: '#ec489948' },
-  { id: 'emerald', label: 'Emerald', value: '#10b98148' },
-  { id: 'amber', label: 'Amber', value: '#f59e0b48' },
+  { id: 'ocean', label: 'Ocean', value: '#2563eb44' },
+  { id: 'rose', label: 'Rose', value: '#ec489944' },
+  { id: 'emerald', label: 'Emerald', value: '#10b98144' },
+  { id: 'amber', label: 'Amber', value: '#f59e0b44' },
+]
+
+const tintSelectOptions: SelectOption[] = [
+  { id: 'none', label: 'No Tint', symbolName: 'circle.slash' },
+  { id: 'ocean', label: 'Ocean', symbolName: 'drop.fill' },
+  { id: 'rose', label: 'Rose', symbolName: 'sparkles' },
+  { id: 'emerald', label: 'Emerald', symbolName: 'leaf.fill' },
+  { id: 'amber', label: 'Amber', symbolName: 'sun.max.fill' },
+]
+
+const styleSegments: SegmentedSegment[] = [
+  { id: 'regular', label: 'Regular' },
+  { id: 'clear', label: 'Clear' },
+  { id: 'none', label: 'None' },
+]
+
+const schemeSegments: SegmentedSegment[] = [
+  { id: 'system', label: 'System' },
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' },
+]
+
+const shapeSegments: SegmentedSegment[] = [
+  { id: 'capsule', label: 'Capsule' },
+  { id: 'rounded', label: 'Card' },
+  { id: 'circle', label: 'Disc' },
+]
+
+const stripeColors: readonly string[] = [
+  '#0ea5e9',
+  '#6366f1',
+  '#ec4899',
+  '#f97316',
+  '#eab308',
+  '#10b981',
+  '#06b6d4',
+  '#8b5cf6',
+  '#f43f5e',
+  '#14b8a6',
+  '#3b82f6',
+  '#d946ef',
+]
+
+const refractionSpecimens: readonly string[] = [
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZ  0123456789  Sphinx of black quartz, judge my vow.',
+  'optical-index 1.52  ·  dispersion 0.018  ·  caustics  ·  specular highlights  ·  depth',
+  'The quick brown fox jumps over the lazy dog.  12pt / 16pt / 24pt fine detail grid.',
+  '00  04  08  12  16  20  24  28  32  36  40  44  48  52  56  60  64  68  72  76  80',
+  'Refraction becomes clearest across crisp typography, alternating stripes, and bright gradients.',
+  'Aa Bb Cc Dd Ee Ff Gg Hh Ii Jj Kk Ll Mm Nn Oo Pp Qq Rr Ss Tt Uu Vv Ww Xx Yy Zz',
 ]
 
 export function LiquidGlassScreen({
@@ -38,43 +97,71 @@ export function LiquidGlassScreen({
   theme: DemoTheme
   reducedMotion: boolean
 }) {
-  const [effect, setEffect] = useState<LiquidGlassEffect>('regular')
+  const [effectIndex, setEffectIndex] = useState<number>(0)
+  const effect: LiquidGlassEffect =
+    effectIndex === 0 ? 'regular' : effectIndex === 1 ? 'clear' : 'none'
+
   const [tintId, setTintId] = useState<string>('ocean')
-  const [colorScheme, setColorScheme] = useState<LiquidGlassColorScheme>('system')
-  const [spacing, setSpacing] = useState<number>(48)
+  const [schemeIndex, setSchemeIndex] = useState<number>(0)
+  const colorScheme: LiquidGlassColorScheme =
+    schemeIndex === 0 ? 'system' : schemeIndex === 1 ? 'light' : 'dark'
+
+  const [shapeIndex, setShapeIndex] = useState<number>(0)
+  const [spacing, setSpacing] = useState<number>(44)
   const [interactive, setInteractive] = useState<boolean>(true)
+  const [motionPaused, setMotionPaused] = useState<boolean>(reducedMotion)
   const [pulseCount, setPulseCount] = useState<number>(0)
 
-  // Draggable lens coordinates inside the showcase stage.
   const stageRef = useRef<ViewRef | null>(null)
-  const [lensPos, setLensPos] = useState<{ x: number; y: number }>({ x: 96, y: 112 })
-  const dragStartRef = useRef<{ x: number; y: number }>({ x: 96, y: 112 })
-  const lensPosRef = useRef<{ x: number; y: number }>({ x: 96, y: 112 })
+  const [lensPos, setLensPos] = useState<{ x: number; y: number }>({ x: 74, y: 88 })
+  const dragStartRef = useRef<{ x: number; y: number }>({ x: 74, y: 88 })
+  const lensPosRef = useRef<{ x: number; y: number }>({ x: 74, y: 88 })
   lensPosRef.current = lensPos
 
-  // Animated moving background phase (paused automatically when reduced motion is enabled).
   const [phase, setPhase] = useState<number>(0)
   useEffect(() => {
-    if (reducedMotion) {
+    if (motionPaused) {
       return
     }
     let rafId = 0
+    let fallbackTimer: ReturnType<typeof setInterval> | undefined
     let active = true
     const start = performance.now()
+    const startFallback = () => {
+      if (fallbackTimer !== undefined) {
+        return
+      }
+      fallbackTimer = setInterval(() => {
+        if (active) {
+          setPhase((performance.now() - start) / 1000)
+        }
+      }, 33)
+    }
+    const scheduleNext = () => {
+      try {
+        rafId = requestAnimationFrame(tick)
+      } catch {
+        startFallback()
+      }
+    }
     const tick = () => {
       if (!active) {
         return
       }
-      const elapsed = (performance.now() - start) / 1000
-      setPhase(elapsed)
-      rafId = requestAnimationFrame(tick)
+      setPhase((performance.now() - start) / 1000)
+      scheduleNext()
     }
-    rafId = requestAnimationFrame(tick)
+    scheduleNext()
     return () => {
       active = false
-      cancelAnimationFrame(rafId)
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId)
+      }
+      if (fallbackTimer !== undefined) {
+        clearInterval(fallbackTimer)
+      }
     }
-  }, [reducedMotion])
+  }, [motionPaused])
 
   const dragGestures = useMemo(() => {
     const pan = new PanGestureRecognizer()
@@ -84,8 +171,8 @@ export function LiquidGlassScreen({
       if (recognizer.state === GestureRecognizerState.Began) {
         dragStartRef.current = { x: lensPosRef.current.x, y: lensPosRef.current.y }
       }
-      const nextX = Math.max(24, Math.min(460, dragStartRef.current.x + tr.x))
-      const nextY = Math.max(24, Math.min(220, dragStartRef.current.y + tr.y))
+      const nextX = Math.max(20, Math.min(460, dragStartRef.current.x + tr.x))
+      const nextY = Math.max(24, Math.min(200, dragStartRef.current.y + tr.y))
       setLensPos({ x: nextX, y: nextY })
     }
     return [pan]
@@ -99,10 +186,19 @@ export function LiquidGlassScreen({
     return [tap]
   }, [])
 
-  const resetLensTap = useMemo(() => {
+  const morphTap = useMemo(() => {
     const tap = new TapGestureRecognizer()
     tap.onTap = () => {
-      setLensPos({ x: 96, y: 112 })
+      setShapeIndex((idx) => (idx + 1) % 3)
+    }
+    return [tap]
+  }, [])
+
+  const resetTap = useMemo(() => {
+    const tap = new TapGestureRecognizer()
+    tap.onTap = () => {
+      setLensPos({ x: 74, y: 88 })
+      setShapeIndex(0)
     }
     return [tap]
   }, [])
@@ -114,35 +210,67 @@ export function LiquidGlassScreen({
     }
   }
 
-  // Compute orb drift positions for the lively drawn backdrop behind the glass.
-  const orb1X = Math.round(90 + Math.sin(phase * 0.7) * 58)
-  const orb1Y = Math.round(52 + Math.cos(phase * 0.55) * 34)
-  const orb2X = Math.round(360 + Math.cos(phase * 0.6) * 68)
-  const orb2Y = Math.round(135 + Math.sin(phase * 0.8) * 42)
-  const orb3X = Math.round(230 + Math.sin(phase * 0.9 + 1.4) * 76)
-  const orb3Y = Math.round(220 + Math.cos(phase * 0.65) * 28)
-
-  // Adaptive legible foreground inside glass surfaces.
-  let glassTextPrimary = theme.isDark ? '#f8fafc' : '#0f172a'
-  let glassTextSecondary = theme.isDark ? '#e2e8f0' : '#334155'
-  if (colorScheme === 'dark' || effect === 'clear') {
-    glassTextPrimary = '#ffffff'
-    glassTextSecondary = '#e2e8f0'
-  } else if (colorScheme === 'light') {
-    glassTextPrimary = '#0f172a'
-    glassTextSecondary = '#334155'
+  // Shape morphing geometry for the draggable lens and target lens.
+  let lensWidth = 176
+  let lensHeight = 84
+  let lensRadius = 42
+  if (shapeIndex === 1) {
+    lensWidth = 160
+    lensHeight = 116
+    lensRadius = 22
+  } else if (shapeIndex === 2) {
+    lensWidth = 128
+    lensHeight = 128
+    lensRadius = 64
   }
 
+  // Contrast-safe readable foreground over glass in both light and dark appearances.
+  const effectiveGlassDark =
+    colorScheme === 'dark' || (colorScheme === 'system' && theme.isDark)
+  let glassTextPrimary = effectiveGlassDark ? '#ffffff' : '#0f172a'
+  let glassTextSecondary = effectiveGlassDark ? '#e2e8f0' : '#1e293b'
+  let glassTextBacking = effectiveGlassDark ? '#0b102058' : '#ffffff88'
+  if (effect === 'clear') {
+    glassTextPrimary = '#ffffff'
+    glassTextSecondary = '#f1f5f9'
+    glassTextBacking = '#0f172a70'
+  }
+
+  const bandShiftX = Math.round(Math.sin(phase * 0.65) * 38)
+  const gradientWaveX = Math.round(Math.cos(phase * 0.5) * 64)
+
   return (
-    <View layout={{ flex: 1, padding: 24, gap: 16 }}>
+    <View layout={{ flex: 1, padding: 22, gap: 14 }}>
       <SectionHeading
         title="Liquid Glass"
         subtitle={
           isLiquidGlassSupported
-            ? 'Live NSGlassEffectView & NSGlassEffectContainerView with draggable merging shapes and macOS 27 interactive glass.'
-            : 'Liquid Glass is unavailable on this macOS version; rendering graceful plain-view fallback.'
+            ? 'Drag the lens across fine typography and color stripes to inspect live refraction and merging.'
+            : 'Liquid Glass is unavailable on this macOS version; rendering standard fallback views.'
         }
         theme={theme}
+        rightSlot={
+          <View layout={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <Button
+              title={motionPaused ? 'Resume Backdrop' : 'Pause Backdrop'}
+              symbolName={motionPaused ? 'play.fill' : 'pause.fill'}
+              onPress={() => {
+                setMotionPaused((prev) => !prev)
+              }}
+            />
+            <Button
+              title="Reset"
+              variant="glass"
+              onPress={() => {
+                setLensPos({ x: 74, y: 88 })
+                setShapeIndex(0)
+                setEffectIndex(0)
+                setTintId('ocean')
+                setSpacing(44)
+              }}
+            />
+          </View>
+        }
       />
 
       <View
@@ -150,172 +278,206 @@ export function LiquidGlassScreen({
         style={{
           background: {
             type: 'linear-gradient',
-            colors: ['#1d4ed8', '#7c3aed', '#db2777', '#ea580c'],
+            colors: theme.isDark
+              ? ['#0f172a', '#1e1b4b', '#3b0764', '#0f172a']
+              : ['#e0f2fe', '#ede9fe', '#fce7f3', '#ffedd5'],
             start: { x: 0, y: 0 },
             end: { x: 1, y: 1 },
           },
           cornerRadius: 16,
           borderColor: theme.cardBorder,
         }}
-        layout={{ flex: 1, minHeight: 310, overflow: 'hidden', borderWidth: 1 }}
+        layout={{ flex: 1, minHeight: 260, overflow: 'hidden', borderWidth: 1 }}
       >
-        {/* Colourful moving backdrop drawn by us so glass refraction and merging stand out */}
+        {/* High-contrast vertical stripe ribbons that shift gently for refraction clarity */}
         <View
-          style={{
-            background: '#38bdf8cc',
-            cornerRadius: 90,
-          }}
           layout={{
             position: 'absolute',
-            left: orb1X,
-            top: orb1Y,
-            width: 180,
-            height: 180,
-          }}
-        />
-        <View
-          style={{
-            background: '#f472b6cc',
-            cornerRadius: 100,
-          }}
-          layout={{
-            position: 'absolute',
-            left: orb2X,
-            top: orb2Y,
-            width: 200,
-            height: 200,
-          }}
-        />
-        <View
-          style={{
-            background: '#facc15bb',
-            cornerRadius: 72,
-          }}
-          layout={{
-            position: 'absolute',
-            left: orb3X,
-            top: orb3Y,
-            width: 144,
-            height: 144,
-          }}
-        />
-        <View
-          style={{
-            background: '#ffffff1e',
-            cornerRadius: 12,
-          }}
-          layout={{
-            position: 'absolute',
-            left: 22,
-            top: 18,
-            paddingVertical: 5,
-            paddingHorizontal: 10,
+            left: -48 + bandShiftX,
+            top: 0,
+            right: -48 - bandShiftX,
+            bottom: 0,
+            flexDirection: 'row',
+            gap: 10,
+            paddingHorizontal: 14,
           }}
         >
-          <Text fontSize={11} fontWeight="semibold" color="#ffffff">
-            {reducedMotion
-              ? 'Backdrop motion paused (Reduced Motion enabled)'
-              : 'Drag "Drag Lens" near "Target Lens" to watch glass surfaces merge'}
-          </Text>
+          {stripeColors.map((color, idx) => (
+            <View
+              key={idx}
+              style={{
+                background: {
+                  type: 'linear-gradient',
+                  colors: [color, idx % 2 === 0 ? '#ffffff55' : '#0f172a55', color],
+                  start: { x: 0, y: 0 },
+                  end: { x: 0, y: 1 },
+                },
+                opacity: theme.isDark ? 0.52 : 0.42,
+              }}
+              layout={{ flex: 1 }}
+            />
+          ))}
         </View>
 
-        <LiquidGlassContainerView
-          spacing={spacing}
-          layout={{ flex: 1 }}
+        {/* Moving diagonal-feeling gradient ribbon */}
+        <View
+          style={{
+            background: {
+              type: 'linear-gradient',
+              colors: ['#2563ebcc', '#9333eacc', '#ec4899cc', '#f59e0bcc'],
+              start: { x: 0, y: 0.5 },
+              end: { x: 1, y: 0.5 },
+            },
+            opacity: 0.55,
+            cornerRadius: 24,
+          }}
+          layout={{
+            position: 'absolute',
+            left: 30 + gradientWaveX,
+            top: 118,
+            right: 30 - gradientWaveX,
+            height: 76,
+          }}
+        />
+
+        {/* Crisp fine-typography specimen sheet behind the glass so refraction distortion is unmistakable */}
+        <View
+          layout={{
+            position: 'absolute',
+            left: 20,
+            right: 20,
+            top: 18,
+            bottom: 74,
+            justifyContent: 'space-between',
+          }}
         >
-          {/* Draggable primary glass shape */}
+          {refractionSpecimens.map((line, index) => (
+            <View
+              key={index}
+              style={{
+                background: theme.isDark ? '#0b1120aa' : '#ffffffb8',
+                cornerRadius: 6,
+              }}
+              layout={{ paddingVertical: 5, paddingHorizontal: 10 }}
+            >
+              <Text
+                fontSize={index % 2 === 0 ? 12 : 11}
+                fontWeight={index === 0 ? 'bold' : 'medium'}
+                color={theme.isDark ? '#f8fafc' : '#0f172a'}
+                numberOfLines={1}
+              >
+                {line}
+              </Text>
+            </View>
+          ))}
+        </View>
+
+        {/* Live Liquid Glass merging container with morphing shapes & floating glass toolbar cluster */}
+        <LiquidGlassContainerView spacing={spacing} layout={{ flex: 1 }}>
           <LiquidGlassView
             effect={effect}
             interactive={interactive}
             tintColor={activeTint}
             colorScheme={colorScheme}
-            animated={!reducedMotion}
+            animated={!motionPaused}
             style={{
-              cornerRadius: 68,
-              background: isLiquidGlassSupported ? undefined : '#ffffffcc',
+              cornerRadius: lensRadius,
+              background: isLiquidGlassSupported ? undefined : glassTextBacking,
             }}
             layout={{
               position: 'absolute',
               left: lensPos.x,
               top: lensPos.y,
-              width: 136,
-              height: 136,
+              width: lensWidth,
+              height: lensHeight,
               justifyContent: 'center',
               alignItems: 'center',
-              padding: 12,
-              gap: 4,
+              padding: 10,
             }}
             gestureRecognizers={dragGestures}
           >
-            <Text fontSize={14} fontWeight="bold" color={glassTextPrimary}>
-              Drag Lens
-            </Text>
-            <Text fontSize={11} color={glassTextSecondary}>
-              {`${Math.round(lensPos.x)}, ${Math.round(lensPos.y)}`}
-            </Text>
+            <View
+              style={{ background: glassTextBacking, cornerRadius: 10 }}
+              layout={{ paddingVertical: 5, paddingHorizontal: 10, alignItems: 'center', gap: 2 }}
+            >
+              <Text fontSize={13} fontWeight="bold" color={glassTextPrimary}>
+                Drag Lens
+              </Text>
+              <Text fontSize={11} color={glassTextSecondary}>
+                {`${Math.round(lensPos.x)}, ${Math.round(lensPos.y)}`}
+              </Text>
+            </View>
           </LiquidGlassView>
 
-          {/* Stationary target glass shape for proximity merging */}
           <LiquidGlassView
             effect={effect}
             interactive={interactive}
             tintColor={activeTint}
             colorScheme={colorScheme}
-            animated={!reducedMotion}
+            animated={!motionPaused}
             style={{
-              cornerRadius: 68,
-              background: isLiquidGlassSupported ? undefined : '#ffffffcc',
+              cornerRadius: lensRadius,
+              background: isLiquidGlassSupported ? undefined : glassTextBacking,
             }}
             layout={{
               position: 'absolute',
-              left: 312,
-              top: 112,
-              width: 136,
-              height: 136,
+              left: 300,
+              top: 72,
+              width: lensWidth,
+              height: lensHeight,
               justifyContent: 'center',
               alignItems: 'center',
-              padding: 12,
-              gap: 4,
+              padding: 10,
             }}
           >
-            <Text fontSize={14} fontWeight="bold" color={glassTextPrimary}>
-              Target Lens
-            </Text>
-            <Text fontSize={11} color={glassTextSecondary}>
-              {`Merge ${spacing}pt`}
-            </Text>
+            <View
+              style={{ background: glassTextBacking, cornerRadius: 10 }}
+              layout={{ paddingVertical: 5, paddingHorizontal: 10, alignItems: 'center', gap: 2 }}
+            >
+              <Text fontSize={13} fontWeight="bold" color={glassTextPrimary}>
+                Target Lens
+              </Text>
+              <Text fontSize={11} color={glassTextSecondary}>
+                {`Merge ${Math.round(spacing)}pt`}
+              </Text>
+            </View>
           </LiquidGlassView>
 
-          {/* Interactive glass action bar at bottom of stage */}
+          {/* Floating Glass Toolbar Cluster */}
           <View
             layout={{
               position: 'absolute',
-              left: 24,
-              right: 24,
-              bottom: 20,
+              left: 14,
+              right: 14,
+              bottom: 12,
               flexDirection: 'row',
               justifyContent: 'space-between',
               alignItems: 'center',
-              gap: 12,
+              gap: 6,
             }}
           >
-            <View layout={{ flexDirection: 'row', gap: 10 }}>
+            <View layout={{ flexDirection: 'row', gap: 6 }}>
               <LiquidGlassView
                 effect={effect}
                 interactive={interactive}
                 tintColor={activeTint}
                 colorScheme={colorScheme}
-                animated={!reducedMotion}
+                animated={!motionPaused}
                 style={{
-                  cornerRadius: 20,
-                  background: isLiquidGlassSupported ? undefined : '#ffffffcc',
+                  cornerRadius: 16,
+                  background: isLiquidGlassSupported ? undefined : glassTextBacking,
                 }}
-                layout={{ paddingVertical: 10, paddingHorizontal: 18 }}
+                layout={{ paddingVertical: 6, paddingHorizontal: 10 }}
                 gestureRecognizers={pulseTap}
               >
-                <Text fontSize={13} fontWeight="semibold" color={glassTextPrimary}>
-                  Pulse Action
-                </Text>
+                <View
+                  style={{ background: glassTextBacking, cornerRadius: 8 }}
+                  layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
+                >
+                  <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>
+                    Pulse
+                  </Text>
+                </View>
               </LiquidGlassView>
 
               <LiquidGlassView
@@ -323,17 +485,45 @@ export function LiquidGlassScreen({
                 interactive={interactive}
                 tintColor={activeTint}
                 colorScheme={colorScheme}
-                animated={!reducedMotion}
+                animated={!motionPaused}
                 style={{
-                  cornerRadius: 20,
-                  background: isLiquidGlassSupported ? undefined : '#ffffffcc',
+                  cornerRadius: 16,
+                  background: isLiquidGlassSupported ? undefined : glassTextBacking,
                 }}
-                layout={{ paddingVertical: 10, paddingHorizontal: 16 }}
-                gestureRecognizers={resetLensTap}
+                layout={{ paddingVertical: 6, paddingHorizontal: 10 }}
+                gestureRecognizers={morphTap}
               >
-                <Text fontSize={13} fontWeight="semibold" color={glassTextPrimary}>
-                  Reset Lenses
-                </Text>
+                <View
+                  style={{ background: glassTextBacking, cornerRadius: 8 }}
+                  layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
+                >
+                  <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>
+                    Morph Shape
+                  </Text>
+                </View>
+              </LiquidGlassView>
+
+              <LiquidGlassView
+                effect={effect}
+                interactive={interactive}
+                tintColor={activeTint}
+                colorScheme={colorScheme}
+                animated={!motionPaused}
+                style={{
+                  cornerRadius: 16,
+                  background: isLiquidGlassSupported ? undefined : glassTextBacking,
+                }}
+                layout={{ paddingVertical: 6, paddingHorizontal: 10 }}
+                gestureRecognizers={resetTap}
+              >
+                <View
+                  style={{ background: glassTextBacking, cornerRadius: 8 }}
+                  layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
+                >
+                  <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>
+                    Reset Lenses
+                  </Text>
+                </View>
               </LiquidGlassView>
             </View>
 
@@ -342,106 +532,109 @@ export function LiquidGlassScreen({
               interactive={false}
               tintColor={activeTint}
               colorScheme={colorScheme}
-              animated={!reducedMotion}
+              animated={!motionPaused}
               style={{
                 cornerRadius: 16,
-                background: isLiquidGlassSupported ? undefined : '#ffffffcc',
+                background: isLiquidGlassSupported ? undefined : glassTextBacking,
               }}
-              layout={{ paddingVertical: 8, paddingHorizontal: 14 }}
+              layout={{ paddingVertical: 6, paddingHorizontal: 10 }}
             >
-              <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>
-                {`Pulses: ${pulseCount} | Style: ${effect}`}
-              </Text>
+              <View
+                style={{ background: glassTextBacking, cornerRadius: 8 }}
+                layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
+              >
+                <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>
+                  {`Pulses: ${pulseCount}`}
+                </Text>
+              </View>
             </LiquidGlassView>
           </View>
         </LiquidGlassContainerView>
       </View>
 
+      {/* Native AppKit Controls Bar for Liquid Glass parameters */}
       <Card theme={theme} padding={14} gap={10}>
-        <View layout={{ flexDirection: 'row', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View layout={{ flexDirection: 'row', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text fontSize={12} fontWeight="medium" color={theme.textSecondary}>
-              Style:
+              Material
             </Text>
-            {(['regular', 'clear', 'none'] as const).map((item) => (
-              <DemoButton
-                key={item}
-                label={item === 'regular' ? 'Regular' : item === 'clear' ? 'Clear' : 'None'}
-                compact={true}
-                active={effect === item}
-                theme={theme}
-                onPress={() => {
-                  setEffect(item)
-                }}
-              />
-            ))}
+            <SegmentedControl
+              segments={styleSegments}
+              selectedIndex={effectIndex}
+              onSelect={(index) => {
+                setEffectIndex(index)
+              }}
+            />
           </View>
 
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text fontSize={12} fontWeight="medium" color={theme.textSecondary}>
-              Tint:
+              Tint
             </Text>
-            {tintOptions.map((option) => (
-              <DemoButton
-                key={option.id}
-                label={option.label}
-                compact={true}
-                active={tintId === option.id}
-                theme={theme}
-                onPress={() => {
-                  setTintId(option.id)
-                }}
-              />
-            ))}
+            <PopUpButton
+              options={tintSelectOptions}
+              selectedId={tintId}
+              onSelect={(id) => {
+                setTintId(id)
+              }}
+            />
+          </View>
+
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text fontSize={12} fontWeight="medium" color={theme.textSecondary}>
+              Shape
+            </Text>
+            <SegmentedControl
+              segments={shapeSegments}
+              selectedIndex={shapeIndex}
+              onSelect={(index) => {
+                setShapeIndex(index)
+              }}
+            />
           </View>
         </View>
 
-        <View layout={{ flexDirection: 'row', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <View layout={{ flexDirection: 'row', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Text fontSize={12} fontWeight="medium" color={theme.textSecondary}>
-              Glass Scheme:
+              Scheme
             </Text>
-            {(['system', 'light', 'dark'] as const).map((scheme) => (
-              <DemoButton
-                key={scheme}
-                label={scheme === 'system' ? 'System' : scheme === 'light' ? 'Light Glass' : 'Dark Glass'}
-                compact={true}
-                active={colorScheme === scheme}
-                theme={theme}
-                onPress={() => {
-                  setColorScheme(scheme)
-                }}
-              />
-            ))}
+            <SegmentedControl
+              segments={schemeSegments}
+              selectedIndex={schemeIndex}
+              onSelect={(index) => {
+                setSchemeIndex(index)
+              }}
+            />
           </View>
 
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 200 }}>
             <Text fontSize={12} fontWeight="medium" color={theme.textSecondary}>
-              Merge Spacing:
+              {`Merge (${Math.round(spacing)}pt)`}
             </Text>
-            {[0, 24, 48, 72].map((val) => (
-              <DemoButton
-                key={val}
-                label={`${val}pt`}
-                compact={true}
-                active={spacing === val}
-                theme={theme}
-                onPress={() => {
-                  setSpacing(val)
-                }}
-              />
-            ))}
+            <Slider
+              value={spacing}
+              min={0}
+              max={80}
+              onValueChange={(next) => {
+                setSpacing(Math.round(next))
+              }}
+              layout={{ flex: 1 }}
+            />
           </View>
 
-          <DemoButton
-            label={interactive ? 'Interactive: On' : 'Interactive: Off'}
-            compact={true}
-            active={interactive}
-            theme={theme}
-            onPress={() => {
-              setInteractive((prev) => !prev)
-            }}
-          />
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text fontSize={12} fontWeight="medium" color={theme.textSecondary}>
+              Interactive
+            </Text>
+            <Switch
+              value={interactive}
+              onValueChange={(next) => {
+                setInteractive(next)
+              }}
+            />
+          </View>
         </View>
       </Card>
     </View>

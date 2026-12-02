@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
+import { Button } from 'nitro-ui-desktop'
 import {
   Text,
   TextInput,
@@ -6,7 +7,7 @@ import {
   type TextInputChange,
   type TextInputRef,
 } from 'nitro-ui-renderer'
-import { Card, DemoButton, MetricTile, SectionHeading } from '../components/DemoPrimitives'
+import { Card, MetricTile, SectionHeading } from '../components/DemoPrimitives'
 import type { DemoTheme } from '../theme'
 
 export function InputScreen({ theme }: { theme: DemoTheme }) {
@@ -25,7 +26,7 @@ export function InputScreen({ theme }: { theme: DemoTheme }) {
       setMarkedSummary(`Composing [${change.markedTextRange.start}..${change.markedTextRange.end}]`)
       setCompositionCount((count) => count + 1)
     } else {
-      setMarkedSummary('Committed / Idle')
+      setMarkedSummary('Idle')
     }
   }, [])
 
@@ -48,25 +49,21 @@ export function InputScreen({ theme }: { theme: DemoTheme }) {
   const lines = body === '' ? 0 : body.split('\n').length
 
   return (
-    <View layout={{ flex: 1, padding: 24, gap: 16 }}>
+    <View layout={{ flex: 1, padding: 22, gap: 14 }}>
       <SectionHeading
-        title="Input, IME & Undo"
-        subtitle="Native NSTextView single-line and multiline composer with marked-text IME tracking, Tab focus, and Edit menu Undo/Redo."
+        title="Composer"
+        subtitle="Single-line and multiline text fields with IME composition and Edit menu Undo and Redo."
         theme={theme}
         rightSlot={
-          <View layout={{ flexDirection: 'row', gap: 8 }}>
-            <DemoButton
-              label="Clear All"
-              compact={true}
-              theme={theme}
-              onPress={() => {
-                titleRef.current?.setText('')
-                bodyRef.current?.setText('')
-                setTitle('')
-                setBody('')
-              }}
-            />
-          </View>
+          <Button
+            title="Clear All"
+            onPress={() => {
+              titleRef.current?.setText('')
+              bodyRef.current?.setText('')
+              setTitle('')
+              setBody('')
+            }}
+          />
         }
       />
 
@@ -85,11 +82,11 @@ export function InputScreen({ theme }: { theme: DemoTheme }) {
       <Card theme={theme} flex={1} gap={12}>
         <View layout={{ gap: 6 }}>
           <Text fontSize={12} fontWeight="semibold" color={theme.textSecondary}>
-            Document Title (Tab to move into body)
+            Subject
           </Text>
           <TextInput
             ref={titleRef}
-            placeholder="Enter a title for this note..."
+            placeholder="Enter a subject line..."
             onTextChanged={(change) => {
               setTitle(change.text)
             }}
@@ -98,48 +95,45 @@ export function InputScreen({ theme }: { theme: DemoTheme }) {
               cornerRadius: 8,
               borderColor: theme.inputBorder,
             }}
-            layout={{ height: 38, paddingHorizontal: 12, borderWidth: 1 }}
+            layout={{ height: 36, paddingHorizontal: 12, borderWidth: 1 }}
           />
         </View>
 
         <View layout={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <Text fontSize={12} color={theme.textSecondary}>
-            Quick insert:
+            Insert:
           </Text>
-          <DemoButton
-            label="+ Heading"
-            compact={true}
-            theme={theme}
+          <Button
+            title="Heading"
+            size="small"
             onPress={() => {
-              appendSnippet('## Release Checklist')
+              appendSnippet('## Notes for Thursday')
             }}
           />
-          <DemoButton
-            label="+ Checklist"
-            compact={true}
-            theme={theme}
+          <Button
+            title="Checklist"
+            size="small"
             onPress={() => {
-              appendSnippet('- [x] Verify AppKit ListView & Liquid Glass')
+              appendSnippet('- [x] Review agenda and send follow-up')
             }}
           />
-          <DemoButton
-            label="+ Code Snippet"
-            compact={true}
-            theme={theme}
+          <Button
+            title="Quote"
+            size="small"
             onPress={() => {
-              appendSnippet('const fps = Math.round(1000 / frameDeltaMs)')
+              appendSnippet('> Thanks everyone for the quick feedback today.')
             }}
           />
         </View>
 
         <View layout={{ flex: 1, gap: 6 }}>
           <Text fontSize={12} fontWeight="semibold" color={theme.textSecondary}>
-            Multiline Composer (⌘Z Undo · ⇧⌘Z Redo · Supports CJK / Dead-Key IME)
+            Message
           </Text>
           <TextInput
             ref={bodyRef}
             multiline={true}
-            placeholder="Start typing, compose with a Japanese/Chinese/accented IME, or press ⌘Z to test native AppKit Undo..."
+            placeholder="Write a message, compose with a CJK or accented input method, or use Edit → Undo..."
             onTextChanged={handleBodyChange}
             onSelectionChanged={handleBodySelection}
             style={{
@@ -153,10 +147,10 @@ export function InputScreen({ theme }: { theme: DemoTheme }) {
 
         <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <Text fontSize={11} color={theme.textTertiary}>
-            {title !== '' ? `Active note: "${title}"` : 'Untitled draft'}
+            {title !== '' ? `Draft: "${title}"` : 'Untitled draft'}
           </Text>
           <Text fontSize={11} color={theme.textTertiary}>
-            Use Edit menu or ⌘Z / ⇧⌘Z / ⌘X / ⌘C / ⌘V
+            Supports standard Edit menu shortcuts
           </Text>
         </View>
       </Card>
