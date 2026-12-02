@@ -1,8 +1,8 @@
-internal import AppKit
+public import AppKit
 public import NitroLayout
 
 public struct LayoutNode: ~Copyable {
-  typealias MeasureFunction = (Float, NLConstraintMode, Float, NLConstraintMode) -> NLSize
+  public typealias MeasureFunction = (Float, NLConstraintMode, Float, NLConstraintMode) -> NLSize
 
   public let ref: NLNodeRef
   private let measureContext: MeasureContext?
@@ -12,7 +12,7 @@ public struct LayoutNode: ~Copyable {
     measureContext = nil
   }
 
-  init(measure: @escaping MeasureFunction) {
+  public init(measure: @escaping MeasureFunction) {
     ref = NLCreate(1)
     let context = MeasureContext(measure: measure)
     measureContext = context
@@ -26,7 +26,11 @@ public struct LayoutNode: ~Copyable {
     }
   }
 
-  var contentInsets: NSEdgeInsets {
+  public func markDirty() {
+    NLMarkDirty(ref)
+  }
+
+  public var contentInsets: NSEdgeInsets {
     let insets = NLGetInsets(ref)
     return NSEdgeInsets(
       top: CGFloat(insets.top),

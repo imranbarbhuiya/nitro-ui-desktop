@@ -29,4 +29,27 @@ final class NitroWindow: NSWindow {
     }
     super.keyDown(with: event)
   }
+
+  override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
+    if let root = contentViewController,
+       let target = Self.findResponder(in: root, forAction: action) {
+      return target
+    }
+    return super.supplementalTarget(forAction: action, sender: sender)
+  }
+
+  private static func findResponder(
+    in controller: NSViewController,
+    forAction action: Selector
+  ) -> NSViewController? {
+    if controller.responds(to: action) {
+      return controller
+    }
+    for child in controller.children {
+      if let found = findResponder(in: child, forAction: action) {
+        return found
+      }
+    }
+    return nil
+  }
 }

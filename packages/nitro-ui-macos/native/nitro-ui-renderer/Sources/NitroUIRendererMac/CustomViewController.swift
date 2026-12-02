@@ -78,26 +78,54 @@ final class CustomViewController: NSViewController {
 
   func handleKeyEvent(_ event: NSEvent, requireCommandOrControl: Bool) -> Bool {
     // Check topmost presented controller first so modal shortcuts take precedence.
-    if let presented = presentedViewControllers?.last as? CustomViewController {
-      if presented.handleKeyEvent(event, requireCommandOrControl: requireCommandOrControl) {
+    if let presented = presentedViewControllers?.last {
+      if Self.dispatchKeyEvent(event, to: presented, requireCommandOrControl: requireCommandOrControl) {
         return true
       }
     }
-    guard !keyPressedListeners.isEmpty else { return false }
-    let relevantModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
-    let eventModifiers = event.modifierFlags.intersection(relevantModifiers)
-    if requireCommandOrControl && !eventModifiers.contains(.command) && !eventModifiers.contains(.control) {
-      return false
+    if !keyPressedListeners.isEmpty {
+      let relevantModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+      let eventModifiers = event.modifierFlags.intersection(relevantModifiers)
+      if !requireCommandOrControl || eventModifiers.contains(.command) || eventModifiers.contains(.control) {
+        let eventKey = (event.charactersIgnoringModifiers ?? "").lowercased()
+        if !eventKey.isEmpty {
+          let matching = keyPressedListeners.matching(key: eventKey, modifiers: eventModifiers)
+          if !matching.isEmpty {
+            for handler in matching {
+              handler()
+            }
+            return true
+          }
+        }
+      }
     }
-    let eventKey = (event.charactersIgnoringModifiers ?? "").lowercased()
-    guard !eventKey.isEmpty else { return false }
+    for child in children.reversed() {
+      if Self.dispatchKeyEvent(event, to: child, requireCommandOrControl: requireCommandOrControl) {
+        return true
+      }
+    }
+    return false
+  }
 
-    let matching = keyPressedListeners.matching(key: eventKey, modifiers: eventModifiers)
-    guard !matching.isEmpty else { return false }
-    for handler in matching {
-      handler()
+  private static func dispatchKeyEvent(
+    _ event: NSEvent,
+    to controller: NSViewController,
+    requireCommandOrControl: Bool
+  ) -> Bool {
+    if let custom = controller as? CustomViewController {
+      return custom.handleKeyEvent(event, requireCommandOrControl: requireCommandOrControl)
     }
-    return true
+    if let presented = controller.presentedViewControllers?.last {
+      if dispatchKeyEvent(event, to: presented, requireCommandOrControl: requireCommandOrControl) {
+        return true
+      }
+    }
+    for child in controller.children.reversed() {
+      if dispatchKeyEvent(event, to: child, requireCommandOrControl: requireCommandOrControl) {
+        return true
+      }
+    }
+    return false
   }
 
   func invalidateForTeardown() {
@@ -146,8 +174,9 @@ public enum NitroWindowTeardown {
   @MainActor
   public static func teardown(_ window: NSWindow) {
     window.delegate = nil
-    if let controller = window.contentViewController as? CustomViewController {
-      controller.invalidateForTeardown()
+    window.toolbar = nil
+    if let controller = window.contentViewController {
+      invalidateControllerTree(controller)
     }
     if let contentView = window.contentView {
       stripSubtree(contentView)
@@ -160,9 +189,31 @@ public enum NitroWindowTeardown {
   }
 
   @MainActor
+  private static func invalidateControllerTree(_ controller: NSViewController) {
+    if let custom = controller as? CustomViewController {
+      custom.invalidateForTeardown()
+    }
+    if let presented = controller.presentedViewControllers {
+      for child in presented {
+        invalidateControllerTree(child)
+        controller.dismiss(child)
+      }
+    }
+    for child in controller.children {
+      invalidateControllerTree(child)
+    }
+  }
+
+  @MainActor
   private static func stripSubtree(_ view: NSView) {
     // Do not mutate internal subviews or built-in recognizers owned by AppKit system controls/effects.
-    if view is NSVisualEffectView || view is NSTextView {
+    if view is NSVisualEffectView
+      || view is NSTextView
+      || view is NSControl
+      || view is NSProgressIndicator
+      || view is NSTableView
+      || view is NSTabView
+      || view is NSSplitView {
       return
     }
     if #available(macOS 26.0, *) {

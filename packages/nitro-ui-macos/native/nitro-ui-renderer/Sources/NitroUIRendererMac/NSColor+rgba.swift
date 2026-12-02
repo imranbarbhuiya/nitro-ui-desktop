@@ -11,7 +11,7 @@ extension NSColor {
   }
 
   /// The color packed as 0xRRGGBBAA, or nil if it cannot be converted to sRGB.
-  var rgba: UInt32? {
+  public var rgba: UInt32? {
     guard let srgb = usingColorSpace(.sRGB) else { return nil }
     var red: CGFloat = 0
     var green: CGFloat = 0
