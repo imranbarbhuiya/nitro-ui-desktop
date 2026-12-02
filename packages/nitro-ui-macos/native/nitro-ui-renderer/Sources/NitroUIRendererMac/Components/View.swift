@@ -29,6 +29,13 @@ private func backingLayer(of view: NSView) -> CALayer {
 }
 
 public extension View {
+  private var styledContent: NSView {
+    if let host = view as? any ShadowContentHost {
+      return host.styledContent
+    }
+    return view
+  }
+
   var safeAreaInsets: EdgeInsets {
     return EdgeInsets(view.safeAreaInsets)
   }
@@ -51,31 +58,43 @@ public extension View {
   }
 
   func setBackgroundColor(color: Double?) throws {
-    guard let color else {
-      if let flipped = view as? FlippedView {
-        flipped.nitroBackgroundColor = nil
+    let nsColor: NSColor?
+    if let color {
+      guard let rgba = UInt32(exactly: color) else {
+        throw RuntimeError(
+          "Invalid background color \(color): expected an integer between 0 and 0xffffffff in 0xRRGGBBAA format."
+        )
+      }
+      nsColor = NSColor(rgba: rgba)
+    } else {
+      nsColor = nil
+    }
+
+    let apply: () -> Void = {
+      if let flipped = self.view as? FlippedView {
+        flipped.nitroBackgroundColor = nsColor
       } else {
-        let layer = backingLayer(of: view)
+        let layer = backingLayer(of: self.view)
         NitroAnimationContext.performWithoutImplicitAnimations {
-          layer.backgroundColor = nil
+          layer.backgroundColor = nsColor?.cgColor
         }
       }
+    }
+
+    if let session = NitroAnimationContext.activeSession {
+      let layer = backingLayer(of: styledContent)
+      let fromColor = (layer.presentation() ?? layer).backgroundColor
+      let toColor = nsColor?.cgColor ?? NSColor.clear.cgColor
+      session.recordLayerChange(
+        layer: layer,
+        keyPath: "backgroundColor",
+        fromValue: fromColor ?? NSColor.clear.cgColor,
+        toValue: toColor,
+        applyFinal: apply
+      )
       return
     }
-    guard let rgba = UInt32(exactly: color) else {
-      throw RuntimeError(
-        "Invalid background color \(color): expected an integer between 0 and 0xffffffff in 0xRRGGBBAA format."
-      )
-    }
-    let nsColor = NSColor(rgba: rgba)
-    if let flipped = view as? FlippedView {
-      flipped.nitroBackgroundColor = nsColor
-    } else {
-      let layer = backingLayer(of: view)
-      NitroAnimationContext.performWithoutImplicitAnimations {
-        layer.backgroundColor = nsColor.cgColor
-      }
-    }
+    apply()
   }
 
   var opacity: Double {
@@ -106,22 +125,37 @@ public extension View {
   }
 
   var borderWidth: Double? {
-    get { Double(backingLayer(of: view).borderWidth) }
+    get { Double(backingLayer(of: styledContent).borderWidth) }
     set {
-      let layer = backingLayer(of: view)
+      let layer = backingLayer(of: styledContent)
       let width = CGFloat(newValue ?? 0)
-      NitroAnimationContext.performWithoutImplicitAnimations {
-        layer.borderWidth = width
+      let apply: () -> Void = {
+        NitroAnimationContext.performWithoutImplicitAnimations {
+          layer.borderWidth = width
+        }
+        (self.view as? NativeContainerView)?.needsLayout = true
       }
+      if let session = NitroAnimationContext.activeSession {
+        let fromWidth = (layer.presentation() ?? layer).borderWidth
+        session.recordLayerChange(
+          layer: layer,
+          keyPath: "borderWidth",
+          fromValue: fromWidth,
+          toValue: width,
+          applyFinal: apply
+        )
+        return
+      }
+      apply()
     }
   }
 
   var borderColor: Double? {
-    if let flipped = view as? FlippedView {
+    if let flipped = styledContent as? FlippedView {
       guard let rgba = flipped.nitroBorderColor?.rgba else { return nil }
       return Double(rgba)
     }
-    guard let cgColor = view.layer?.borderColor,
+    guard let cgColor = styledContent.layer?.borderColor,
           let color = NSColor(cgColor: cgColor),
           let rgba = color.rgba else {
       return nil
@@ -130,48 +164,75 @@ public extension View {
   }
 
   func setBorderColor(color: Double?) throws {
-    guard let color else {
-      if let flipped = view as? FlippedView {
-        flipped.nitroBorderColor = nil
+    let nsColor: NSColor?
+    if let color {
+      guard let rgba = UInt32(exactly: color) else {
+        throw RuntimeError(
+          "Invalid border color \(color): expected an integer between 0 and 0xffffffff in 0xRRGGBBAA format."
+        )
+      }
+      nsColor = NSColor(rgba: rgba)
+    } else {
+      nsColor = nil
+    }
+
+    let content = styledContent
+    let apply: () -> Void = {
+      if let flipped = content as? FlippedView {
+        flipped.nitroBorderColor = nsColor
       } else {
-        let layer = backingLayer(of: view)
+        let layer = backingLayer(of: content)
         NitroAnimationContext.performWithoutImplicitAnimations {
-          layer.borderColor = nil
+          layer.borderColor = nsColor?.cgColor
         }
       }
+    }
+
+    if let session = NitroAnimationContext.activeSession {
+      let layer = backingLayer(of: content)
+      let fromColor = (layer.presentation() ?? layer).borderColor
+      let toColor = nsColor?.cgColor ?? NSColor.clear.cgColor
+      session.recordLayerChange(
+        layer: layer,
+        keyPath: "borderColor",
+        fromValue: fromColor ?? NSColor.clear.cgColor,
+        toValue: toColor,
+        applyFinal: apply
+      )
       return
     }
-    guard let rgba = UInt32(exactly: color) else {
-      throw RuntimeError(
-        "Invalid border color \(color): expected an integer between 0 and 0xffffffff in 0xRRGGBBAA format."
-      )
-    }
-    let nsColor = NSColor(rgba: rgba)
-    if let flipped = view as? FlippedView {
-      flipped.nitroBorderColor = nsColor
-    } else {
-      let layer = backingLayer(of: view)
-      NitroAnimationContext.performWithoutImplicitAnimations {
-        layer.borderColor = nsColor.cgColor
-      }
-    }
+    apply()
   }
 
   var cornerRadius: Double {
-    get { Double(backingLayer(of: view).cornerRadius) }
+    get { Double(backingLayer(of: styledContent).cornerRadius) }
     set {
-      let layer = backingLayer(of: view)
+      let layer = backingLayer(of: styledContent)
       let radius = CGFloat(newValue)
-      NitroAnimationContext.performWithoutImplicitAnimations {
-        layer.cornerRadius = radius
+      let apply: () -> Void = {
+        NitroAnimationContext.performWithoutImplicitAnimations {
+          layer.cornerRadius = radius
+        }
+        (self.view as? NativeContainerView)?.updateBackgroundGradientCorners()
       }
-      (view as? NativeContainerView)?.updateBackgroundGradientCorners()
+      if let session = NitroAnimationContext.activeSession {
+        let fromRadius = (layer.presentation() ?? layer).cornerRadius
+        session.recordLayerChange(
+          layer: layer,
+          keyPath: "cornerRadius",
+          fromValue: fromRadius,
+          toValue: radius,
+          applyFinal: apply
+        )
+        return
+      }
+      apply()
     }
   }
 
   var maskedCorners: [Corner] {
     get {
-      let mask = backingLayer(of: view).maskedCorners
+      let mask = backingLayer(of: styledContent).maskedCorners
       let corners: [Corner] = [.topleft, .topright, .bottomleft, .bottomright]
       return corners.filter { mask.contains($0.toCACornerMask()) }
     }
@@ -180,7 +241,7 @@ public extension View {
       for corner in newValue {
         mask.formUnion(corner.toCACornerMask())
       }
-      let layer = backingLayer(of: view)
+      let layer = backingLayer(of: styledContent)
       NitroAnimationContext.performWithoutImplicitAnimations {
         layer.maskedCorners = mask
       }
@@ -189,9 +250,9 @@ public extension View {
   }
 
   var cornerCurve: CornerCurve {
-    get { CornerCurve(backingLayer(of: view).cornerCurve) }
+    get { CornerCurve(backingLayer(of: styledContent).cornerCurve) }
     set {
-      let layer = backingLayer(of: view)
+      let layer = backingLayer(of: styledContent)
       let curve = newValue.toCALayerCornerCurve()
       NitroAnimationContext.performWithoutImplicitAnimations {
         layer.cornerCurve = curve
@@ -318,18 +379,51 @@ public extension View {
 
   func setFrame(frame: Frame) throws {
     let rect = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
-    NitroAnimationContext.performWithoutImplicitAnimations {
-      self.view.frame = rect
-      (self.view as? any TransformableView)?.applyNitroTransform()
+    let apply: () -> Void = {
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        self.view.frame = rect
+        (self.view as? any TransformableView)?.applyNitroTransform()
+      }
     }
+    if let session = NitroAnimationContext.activeSession {
+      let layer = backingLayer(of: view)
+      let currentLayer = layer.presentation() ?? layer
+      let fromPosition = currentLayer.position
+      let toPosition = rect.origin
+      let fromBounds = currentLayer.bounds
+      let toBounds = CGRect(origin: .zero, size: rect.size)
+      if fromPosition != toPosition {
+        session.recordLayerChange(
+          layer: layer,
+          keyPath: "position",
+          fromValue: NSValue(point: fromPosition),
+          toValue: NSValue(point: toPosition),
+          applyFinal: apply
+        )
+      }
+      if fromBounds != toBounds {
+        session.recordLayerChange(
+          layer: layer,
+          keyPath: "bounds",
+          fromValue: NSValue(rect: fromBounds),
+          toValue: NSValue(rect: toBounds),
+          applyFinal: apply
+        )
+      }
+      if fromPosition == toPosition && fromBounds == toBounds {
+        apply()
+      }
+      return
+    }
+    apply()
   }
 
   func afterUpdate() {}
 
   var clipsToBounds: Bool {
-    get { backingLayer(of: view).masksToBounds }
+    get { backingLayer(of: styledContent).masksToBounds }
     set {
-      let layer = backingLayer(of: view)
+      let layer = backingLayer(of: styledContent)
       NitroAnimationContext.performWithoutImplicitAnimations {
         layer.masksToBounds = newValue
       }
@@ -386,7 +480,7 @@ public extension View where Self: HybridViewSpec {
 
   func appendChild(child: any HybridViewSpec) throws {
     let childView = try getAllowedChildView(child: child)
-    view.addSubview(childView)
+    styledContent.addSubview(childView)
     child.parentReference = self
   }
 
@@ -396,7 +490,7 @@ public extension View where Self: HybridViewSpec {
     if child === beforeChild {
       return
     }
-    view.addSubview(childView, positioned: .below, relativeTo: beforeChildView)
+    styledContent.addSubview(childView, positioned: .below, relativeTo: beforeChildView)
     child.parentReference = self
   }
 

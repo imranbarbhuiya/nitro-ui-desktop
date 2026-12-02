@@ -3,7 +3,13 @@ internal import Foundation
 internal import NitroModules
 internal import QuartzCore
 
-final class NativeContainerView: FlippedView {
+final class NativeContainerView: FlippedView, ShadowContentHost {
+  private var shadowContent: FlippedView?
+  private var shadows: [NativeBoxShadow] = []
+  private var shadowGeometry: BoxShadowGeometry?
+  private var opaqueFill = false
+  var styledContent: FlippedView { shadowContent ?? self }
+
   var requestedCornerRadius: CGFloat = 0 {
     didSet { updateCornerRadius() }
   }
@@ -11,22 +17,54 @@ final class NativeContainerView: FlippedView {
   private var backgroundGradientLayer: CAGradientLayer?
 
   override var nitroBackgroundColor: NSColor? {
-    didSet {
-      backgroundGradientLayer?.removeFromSuperlayer()
-      backgroundGradientLayer = nil
+    get {
+      if let shadowContent {
+        return shadowContent.nitroBackgroundColor
+      }
+      return super.nitroBackgroundColor
+    }
+    set {
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        self.backgroundGradientLayer?.removeFromSuperlayer()
+        self.backgroundGradientLayer = nil
+      }
+      if let shadowContent {
+        shadowContent.nitroBackgroundColor = newValue
+        needsLayout = true
+      } else {
+        super.nitroBackgroundColor = newValue
+      }
+      opaqueFill = newValue?.cgColor.alpha == 1
+      if !shadows.isEmpty {
+        updateShadowGeometry()
+      }
     }
   }
 
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
+    shadowContent?.frame = bounds
     updateCornerRadius()
     updateGradientFrame()
+    updateShadowGeometryIfNeeded()
   }
 
   override func layout() {
     super.layout()
+    shadowContent?.frame = bounds
     updateCornerRadius()
     updateGradientFrame()
+    updateShadowGeometryIfNeeded()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    updateShadowGeometryIfNeeded()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    updateShadowGeometryIfNeeded()
   }
 
   func setBackgroundGradient(_ gradient: LinearGradientOptions) throws {
@@ -66,12 +104,16 @@ final class NativeContainerView: FlippedView {
 
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    let targetLayer = ensureLayer()
+    let targetLayer = styledContent.ensureLayer()
     let gradientLayer: CAGradientLayer
     if let existing = backgroundGradientLayer {
       gradientLayer = existing
     } else {
-      nitroBackgroundColor = nil
+      if let shadowContent {
+        shadowContent.nitroBackgroundColor = nil
+      } else {
+        super.nitroBackgroundColor = nil
+      }
       gradientLayer = CAGradientLayer()
       gradientLayer.frame = bounds
       gradientLayer.masksToBounds = true
@@ -80,25 +122,103 @@ final class NativeContainerView: FlippedView {
       targetLayer.insertSublayer(gradientLayer, at: 0)
       backgroundGradientLayer = gradientLayer
     }
+    opaqueFill = nativeColors.allSatisfy { $0.alpha == 1 }
     gradientLayer.colors = nativeColors
     gradientLayer.locations = nativeLocations
     gradientLayer.startPoint = CGPoint(x: start.x, y: start.y)
     gradientLayer.endPoint = CGPoint(x: end.x, y: end.y)
+    updateShadowGeometry()
     CATransaction.commit()
   }
 
   func setBoxShadows(_ options: [BoxShadowOptions]) throws {
-    if options.isEmpty {
-      return
+    let unchanged = shadows.elementsEqual(options) { $0.options == $1 }
+    guard !unchanged else { return }
+    let next = try options.map { try NativeBoxShadow(options: $0) }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for shadow in shadows {
+      shadow.layer.removeFromSuperlayer()
     }
-    throw RuntimeError("ContainerView.setBoxShadows is not implemented on macOS yet.")
+    shadows = next
+    shadowGeometry = nil
+    if next.isEmpty {
+      removeShadowContent()
+    } else {
+      let content = installShadowContent()
+      let hostLayer = ensureLayer()
+      let contentLayer = content.ensureLayer()
+      for shadow in next.reversed() {
+        shadow.layer.zPosition = -1
+        let parent = shadow.options.inset ? contentLayer : hostLayer
+        parent.addSublayer(shadow.layer)
+      }
+      updateShadowGeometry()
+    }
+    CATransaction.commit()
+  }
+
+  private func installShadowContent() -> FlippedView {
+    if let shadowContent { return shadowContent }
+    let content = FlippedView(frame: bounds)
+    content.autoresizingMask = [.width, .height]
+    let children = subviews
+    addSubview(content)
+    for child in children {
+      content.addSubview(child)
+    }
+    transferShadowContentStyle(from: self, to: content)
+    content.nitroBackgroundColor = super.nitroBackgroundColor
+    super.nitroBackgroundColor = nil
+    if let gradient = backgroundGradientLayer {
+      content.ensureLayer().insertSublayer(gradient, at: 0)
+    }
+    shadowContent = content
+    return content
+  }
+
+  private func removeShadowContent() {
+    guard let content = shadowContent else { return }
+    for child in content.subviews {
+      addSubview(child)
+    }
+    transferShadowContentStyle(from: content, to: self)
+    super.nitroBackgroundColor = content.nitroBackgroundColor
+    if let gradient = backgroundGradientLayer {
+      ensureLayer().insertSublayer(gradient, at: 0)
+    }
+    content.removeFromSuperview()
+    shadowContent = nil
+  }
+
+  private func updateShadowGeometryIfNeeded() {
+    guard !shadows.isEmpty else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    updateShadowGeometry()
+    CATransaction.commit()
+  }
+
+  private func updateShadowGeometry() {
+    guard !shadows.isEmpty else { return }
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    let next = BoxShadowGeometry(
+      layer: styledContent.ensureLayer(),
+      displayScale: scale,
+      opaqueFill: opaqueFill
+    )
+    guard shadowGeometry != next else { return }
+    shadowGeometry = next
+    for shadow in shadows {
+      shadow.update(next)
+    }
   }
 
   private func updateCornerRadius() {
     let shortestSide = min(bounds.width, bounds.height)
     let maximumRadius = shortestSide / 2
     let effectiveRadius = shortestSide > 0 ? min(requestedCornerRadius, maximumRadius) : requestedCornerRadius
-    let content = ensureLayer()
+    let content = styledContent.ensureLayer()
     guard content.cornerRadius != effectiveRadius else { return }
     NitroAnimationContext.performWithoutImplicitAnimations {
       content.cornerRadius = effectiveRadius
@@ -115,6 +235,7 @@ final class NativeContainerView: FlippedView {
   }
 
   func updateBackgroundGradientCorners() {
+    updateShadowGeometryIfNeeded()
     guard let gradientLayer = backgroundGradientLayer else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -123,7 +244,7 @@ final class NativeContainerView: FlippedView {
   }
 
   private func applyCorners(to gradientLayer: CAGradientLayer) {
-    let content = ensureLayer()
+    let content = styledContent.ensureLayer()
     gradientLayer.cornerRadius = content.cornerRadius
     gradientLayer.maskedCorners = content.maskedCorners
     gradientLayer.cornerCurve = content.cornerCurve
