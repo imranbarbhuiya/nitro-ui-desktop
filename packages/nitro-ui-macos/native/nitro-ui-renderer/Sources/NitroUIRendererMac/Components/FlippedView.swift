@@ -1,19 +1,24 @@
 public import AppKit
 internal import QuartzCore
 
-open class FlippedView: NSView {
-  var isUserInteractionEnabled: Bool = true
+open class FlippedView: NSView, InteractionControllableView, TransformableView {
+  public var isUserInteractionEnabled: Bool = true
+  public var nitroTransform = NitroTransformState()
   var onFrameSizeChanged: ((CGSize) -> Void)?
 
   var nitroBackgroundColor: NSColor? {
     didSet {
-      ensureLayer().backgroundColor = nitroBackgroundColor?.cgColor
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        self.ensureLayer().backgroundColor = self.nitroBackgroundColor?.cgColor
+      }
     }
   }
 
   var nitroBorderColor: NSColor? {
     didSet {
-      ensureLayer().borderColor = nitroBorderColor?.cgColor
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        self.ensureLayer().borderColor = self.nitroBorderColor?.cgColor
+      }
     }
   }
 
@@ -36,21 +41,53 @@ open class FlippedView: NSView {
 
   public override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
+    applyNitroTransform()
     onFrameSizeChanged?(newSize)
   }
 
-  public override func hitTest(_ point: NSPoint) -> NSView? {
-    guard isUserInteractionEnabled, !isHidden else {
-      return nil
+  public override func layout() {
+    super.layout()
+    applyNitroTransform()
+  }
+
+  public func applyNitroTransform() {
+    let layer = ensureLayer()
+    let target = nitroTransform.makeCATransform3D(for: bounds.size)
+    if CATransform3DEqualToTransform(layer.transform, target) {
+      return
     }
-    return super.hitTest(point)
+    if let session = NitroAnimationContext.activeSession {
+      let fromValue = (layer.presentation() ?? layer).transform
+      session.recordLayerChange(
+        layer: layer,
+        keyPath: "transform",
+        fromValue: NSValue(caTransform3D: fromValue),
+        toValue: NSValue(caTransform3D: target)
+      ) {
+        layer.transform = target
+      }
+      return
+    }
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      layer.transform = target
+    }
+  }
+
+  public override func hitTest(_ point: NSPoint) -> NSView? {
+    return NitroViewGeometry.hitTest(
+      self,
+      point: point,
+      isUserInteractionEnabled: isUserInteractionEnabled
+    )
   }
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     effectiveAppearance.performAsCurrentDrawingAppearance {
-      self.layer?.backgroundColor = self.nitroBackgroundColor?.cgColor
-      self.layer?.borderColor = self.nitroBorderColor?.cgColor
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        self.layer?.backgroundColor = self.nitroBackgroundColor?.cgColor
+        self.layer?.borderColor = self.nitroBorderColor?.cgColor
+      }
     }
   }
 

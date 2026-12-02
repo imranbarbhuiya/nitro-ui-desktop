@@ -55,7 +55,10 @@ public extension View {
       if let flipped = view as? FlippedView {
         flipped.nitroBackgroundColor = nil
       } else {
-        backingLayer(of: view).backgroundColor = nil
+        let layer = backingLayer(of: view)
+        NitroAnimationContext.performWithoutImplicitAnimations {
+          layer.backgroundColor = nil
+        }
       }
       return
     }
@@ -68,13 +71,34 @@ public extension View {
     if let flipped = view as? FlippedView {
       flipped.nitroBackgroundColor = nsColor
     } else {
-      backingLayer(of: view).backgroundColor = nsColor.cgColor
+      let layer = backingLayer(of: view)
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        layer.backgroundColor = nsColor.cgColor
+      }
     }
   }
 
   var opacity: Double {
     get { Double(view.alphaValue) }
-    set { view.alphaValue = CGFloat(newValue) }
+    set {
+      let clamped = CGFloat(newValue)
+      if let session = NitroAnimationContext.activeSession {
+        let layer = backingLayer(of: view)
+        let fromValue = (layer.presentation() ?? layer).opacity
+        session.recordLayerChange(
+          layer: layer,
+          keyPath: "opacity",
+          fromValue: fromValue,
+          toValue: Float(clamped)
+        ) {
+          self.view.alphaValue = clamped
+        }
+        return
+      }
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        self.view.alphaValue = clamped
+      }
+    }
   }
 
   func setHidden(hidden: Bool) {
@@ -83,7 +107,13 @@ public extension View {
 
   var borderWidth: Double? {
     get { Double(backingLayer(of: view).borderWidth) }
-    set { backingLayer(of: view).borderWidth = CGFloat(newValue ?? 0) }
+    set {
+      let layer = backingLayer(of: view)
+      let width = CGFloat(newValue ?? 0)
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        layer.borderWidth = width
+      }
+    }
   }
 
   var borderColor: Double? {
@@ -104,7 +134,10 @@ public extension View {
       if let flipped = view as? FlippedView {
         flipped.nitroBorderColor = nil
       } else {
-        backingLayer(of: view).borderColor = nil
+        let layer = backingLayer(of: view)
+        NitroAnimationContext.performWithoutImplicitAnimations {
+          layer.borderColor = nil
+        }
       }
       return
     }
@@ -117,14 +150,21 @@ public extension View {
     if let flipped = view as? FlippedView {
       flipped.nitroBorderColor = nsColor
     } else {
-      backingLayer(of: view).borderColor = nsColor.cgColor
+      let layer = backingLayer(of: view)
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        layer.borderColor = nsColor.cgColor
+      }
     }
   }
 
   var cornerRadius: Double {
     get { Double(backingLayer(of: view).cornerRadius) }
     set {
-      backingLayer(of: view).cornerRadius = CGFloat(newValue)
+      let layer = backingLayer(of: view)
+      let radius = CGFloat(newValue)
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        layer.cornerRadius = radius
+      }
       (view as? NativeContainerView)?.updateBackgroundGradientCorners()
     }
   }
@@ -140,7 +180,10 @@ public extension View {
       for corner in newValue {
         mask.formUnion(corner.toCACornerMask())
       }
-      backingLayer(of: view).maskedCorners = mask
+      let layer = backingLayer(of: view)
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        layer.maskedCorners = mask
+      }
       (view as? NativeContainerView)?.updateBackgroundGradientCorners()
     }
   }
@@ -148,12 +191,19 @@ public extension View {
   var cornerCurve: CornerCurve {
     get { CornerCurve(backingLayer(of: view).cornerCurve) }
     set {
-      backingLayer(of: view).cornerCurve = newValue.toCALayerCornerCurve()
+      let layer = backingLayer(of: view)
+      let curve = newValue.toCALayerCornerCurve()
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        layer.cornerCurve = curve
+      }
       (view as? NativeContainerView)?.updateBackgroundGradientCorners()
     }
   }
 
   var translation: Point3D {
+    if let transformable = view as? any TransformableView {
+      return transformable.nitroTransform.translation
+    }
     let transform = backingLayer(of: view).transform
     return Point3D(x: Double(transform.m41), y: Double(transform.m42), z: Double(transform.m43))
   }
@@ -161,6 +211,15 @@ public extension View {
   func setTranslation(x: Double, y: Double, z: Double) throws {
     guard x.isFinite && y.isFinite && z.isFinite else {
       throw RuntimeError("Invalid translation (\(x), \(y), \(z)): expected finite numbers.")
+    }
+    if let transformable = view as? any TransformableView {
+      let next = Point3D(x: x, y: y, z: z)
+      if transformable.nitroTransform.translation == next {
+        return
+      }
+      transformable.nitroTransform.translation = next
+      transformable.applyNitroTransform()
+      return
     }
     let layer = backingLayer(of: view)
     var transform = layer.transform
@@ -170,18 +229,23 @@ public extension View {
     if CATransform3DEqualToTransform(layer.transform, transform) {
       return
     }
-    layer.transform = transform
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      layer.transform = transform
+    }
   }
 
-  private func transformComponent(_ keyPath: String) -> Double {
+  private func fallbackTransformComponent(_ keyPath: String) -> Double {
     (backingLayer(of: view).value(forKeyPath: keyPath) as? NSNumber)?.doubleValue ?? 0
   }
 
   var scale: Point3D {
+    if let transformable = view as? any TransformableView {
+      return transformable.nitroTransform.scale
+    }
     return Point3D(
-      x: transformComponent("transform.scale.x"),
-      y: transformComponent("transform.scale.y"),
-      z: transformComponent("transform.scale.z")
+      x: fallbackTransformComponent("transform.scale.x"),
+      y: fallbackTransformComponent("transform.scale.y"),
+      z: fallbackTransformComponent("transform.scale.z")
     )
   }
 
@@ -189,14 +253,33 @@ public extension View {
     guard x.isFinite && y.isFinite && z.isFinite else {
       throw RuntimeError("Invalid scale (\(x), \(y), \(z)): expected finite numbers.")
     }
+    let zeroScaleReplacement = 0.00001
+    let next = Point3D(
+      x: x == 0 ? zeroScaleReplacement : x,
+      y: y == 0 ? zeroScaleReplacement : y,
+      z: z == 0 ? zeroScaleReplacement : z
+    )
+    if let transformable = view as? any TransformableView {
+      if transformable.nitroTransform.scale == next {
+        return
+      }
+      transformable.nitroTransform.scale = next
+      transformable.applyNitroTransform()
+      return
+    }
     let layer = backingLayer(of: view)
-    layer.setValue(x, forKeyPath: "transform.scale.x")
-    layer.setValue(y, forKeyPath: "transform.scale.y")
-    layer.setValue(z, forKeyPath: "transform.scale.z")
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      layer.setValue(next.x, forKeyPath: "transform.scale.x")
+      layer.setValue(next.y, forKeyPath: "transform.scale.y")
+      layer.setValue(next.z, forKeyPath: "transform.scale.z")
+    }
   }
 
   var rotation: Double {
-    transformComponent("transform.rotation.z") * 180 / .pi
+    if let transformable = view as? any TransformableView {
+      return transformable.nitroTransform.rotationRadians * 180 / .pi
+    }
+    return fallbackTransformComponent("transform.rotation.z") * 180 / .pi
   }
 
   func setRotation(degrees: Double) throws {
@@ -204,7 +287,19 @@ public extension View {
       throw RuntimeError("Invalid rotation \(degrees): expected a finite number.")
     }
     let radians = degrees.truncatingRemainder(dividingBy: 360) * .pi / 180
-    backingLayer(of: view).setValue(radians, forKeyPath: "transform.rotation.z")
+    let normalized = atan2(sin(radians), cos(radians))
+    if let transformable = view as? any TransformableView {
+      if abs(transformable.nitroTransform.rotationRadians - normalized) < 1e-9 {
+        return
+      }
+      transformable.nitroTransform.rotationRadians = normalized
+      transformable.applyNitroTransform()
+      return
+    }
+    let layer = backingLayer(of: view)
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      layer.setValue(normalized, forKeyPath: "transform.rotation.z")
+    }
   }
 
   func getFrame() -> Frame {
@@ -218,32 +313,48 @@ public extension View {
   }
 
   func getFrameInWindow() -> Frame {
-    if let contentView = view.window?.contentView {
-      let rect = view.convert(view.bounds, to: contentView)
-      return Frame(
-        x: Double(rect.minX),
-        y: Double(rect.minY),
-        width: Double(rect.width),
-        height: Double(rect.height)
-      )
-    }
-    return getFrame()
+    return NitroViewGeometry.frameInWindow(of: view)
   }
 
   func setFrame(frame: Frame) throws {
-    view.frame = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+    let rect = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      self.view.frame = rect
+      (self.view as? any TransformableView)?.applyNitroTransform()
+    }
   }
 
   func afterUpdate() {}
 
   var clipsToBounds: Bool {
     get { backingLayer(of: view).masksToBounds }
-    set { backingLayer(of: view).masksToBounds = newValue }
+    set {
+      let layer = backingLayer(of: view)
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        layer.masksToBounds = newValue
+      }
+    }
   }
 
   var isUserInteractionEnabled: Bool {
-    get { (view as? FlippedView)?.isUserInteractionEnabled ?? true }
-    set { (view as? FlippedView)?.isUserInteractionEnabled = newValue }
+    get {
+      if let controllable = view as? any InteractionControllableView {
+        return controllable.isUserInteractionEnabled
+      }
+      if let control = view as? NSControl {
+        return control.isEnabled
+      }
+      return true
+    }
+    set {
+      if let controllable = view as? any InteractionControllableView {
+        controllable.isUserInteractionEnabled = newValue
+      } else if let control = view as? NSControl {
+        control.isEnabled = newValue
+      } else {
+        assertionFailure("View \(type(of: view)) must conform to InteractionControllableView to support isUserInteractionEnabled.")
+      }
+    }
   }
 }
 

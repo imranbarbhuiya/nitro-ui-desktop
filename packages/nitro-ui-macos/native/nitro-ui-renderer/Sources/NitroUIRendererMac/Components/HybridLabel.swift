@@ -46,7 +46,10 @@ final class HybridLabel: HybridLabelSpec {
 
   func setFrame(frame: Frame) throws {
     view.contentInsets = layoutNode.contentInsets
-    view.frame = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      self.view.frame = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+      self.view.applyNitroTransform()
+    }
   }
 
   private var needsTextUpdate = true

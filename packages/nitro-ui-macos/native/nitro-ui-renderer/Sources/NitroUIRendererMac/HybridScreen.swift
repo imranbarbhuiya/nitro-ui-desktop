@@ -15,9 +15,10 @@ final class HybridScreen: HybridScreenSpec {
     return Double(screen?.backingScaleFactor ?? 1.0)
   }
 
-  // AppKit does not expose a public display brightness API on macOS.
+  // AppKit has no public display brightness API and HybridScreenSpec.brightness is non-throwing
+  // `Double`, so report NaN rather than an invented value.
   var brightness: Double {
-    return 1.0
+    return .nan
   }
 
   init(screen: NSScreen?) {

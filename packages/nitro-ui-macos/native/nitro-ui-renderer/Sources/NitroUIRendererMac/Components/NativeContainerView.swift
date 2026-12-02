@@ -100,7 +100,9 @@ final class NativeContainerView: FlippedView {
     let effectiveRadius = shortestSide > 0 ? min(requestedCornerRadius, maximumRadius) : requestedCornerRadius
     let content = ensureLayer()
     guard content.cornerRadius != effectiveRadius else { return }
-    content.cornerRadius = effectiveRadius
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      content.cornerRadius = effectiveRadius
+    }
     updateBackgroundGradientCorners()
   }
 
