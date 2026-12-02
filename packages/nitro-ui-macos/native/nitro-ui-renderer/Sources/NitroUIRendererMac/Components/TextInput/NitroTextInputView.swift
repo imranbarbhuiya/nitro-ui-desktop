@@ -1,0 +1,402 @@
+internal import AppKit
+internal import Foundation
+internal import NitroLayout
+internal import NitroModules
+
+final class NitroTextEditorView: NSTextView {
+  let isMultiline: Bool
+  var onBeforeTextChange: ((NSRange, String) -> Bool)?
+  var onStateChanged: (() -> Void)?
+
+  init(frame frameRect: NSRect, textContainer: NSTextContainer?, multiline: Bool) {
+    self.isMultiline = multiline
+    super.init(frame: frameRect, textContainer: textContainer)
+    allowsUndo = true
+    isRichText = false
+    importsGraphics = false
+    isAutomaticQuoteSubstitutionEnabled = false
+    isAutomaticDashSubstitutionEnabled = false
+    isAutomaticTextReplacementEnabled = false
+    drawsBackground = false
+    font = .systemFont(ofSize: 17)
+    textColor = .labelColor
+    insertionPointColor = .labelColor
+    textContainerInset = .zero
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+    return true
+  }
+
+  override func doCommand(by selector: Selector) {
+    if selector == #selector(NSResponder.insertTab(_:)) {
+      if focusSiblingTextInput(forward: true) {
+        return
+      }
+    } else if selector == #selector(NSResponder.insertBacktab(_:)) {
+      if focusSiblingTextInput(forward: false) {
+        return
+      }
+    } else if selector == #selector(NSResponder.insertNewline(_:))
+      || selector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
+      || selector == #selector(NSResponder.insertLineBreak(_:)) {
+      if !isMultiline {
+        // Single-line inputs submit/complete without inserting a newline.
+        return
+      }
+    }
+    super.doCommand(by: selector)
+  }
+
+  override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+    super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    onStateChanged?()
+  }
+
+  override func unmarkText() {
+    super.unmarkText()
+    onStateChanged?()
+  }
+
+  override func insertText(_ string: Any, replacementRange: NSRange) {
+    if !isMultiline {
+      let raw: String
+      if let attr = string as? NSAttributedString {
+        raw = attr.string
+      } else if let str = string as? String {
+        raw = str
+      } else {
+        raw = ""
+      }
+      if raw.contains("\n") || raw.contains("\r") {
+        let cleaned = raw.replacingOccurrences(of: "\r\n", with: " ")
+          .replacingOccurrences(of: "\n", with: " ")
+          .replacingOccurrences(of: "\r", with: " ")
+        super.insertText(cleaned, replacementRange: replacementRange)
+        onStateChanged?()
+        return
+      }
+    }
+    super.insertText(string, replacementRange: replacementRange)
+    onStateChanged?()
+  }
+
+  override func paste(_ sender: Any?) {
+    if !isMultiline, let pasteboardText = NSPasteboard.general.string(forType: .string) {
+      let cleaned = pasteboardText
+        .replacingOccurrences(of: "\r\n", with: " ")
+        .replacingOccurrences(of: "\n", with: " ")
+        .replacingOccurrences(of: "\r", with: " ")
+      let range = selectedRange()
+      if shouldChangeText(in: range, replacementString: cleaned) {
+        replaceCharacters(in: range, with: cleaned)
+        didChangeText()
+      }
+      return
+    }
+    super.paste(sender)
+  }
+
+  private func focusSiblingTextInput(forward: Bool) -> Bool {
+    guard let contentView = window?.contentView else { return false }
+    var editors: [NitroTextEditorView] = []
+    Self.collectFocusableEditors(in: contentView, into: &editors)
+    guard editors.count > 1, let currentIndex = editors.firstIndex(where: { $0 === self }) else {
+      return false
+    }
+    let nextIndex = forward
+      ? (currentIndex + 1) % editors.count
+      : (currentIndex - 1 + editors.count) % editors.count
+    let nextEditor = editors[nextIndex]
+    return window?.makeFirstResponder(nextEditor) ?? false
+  }
+
+  private static func collectFocusableEditors(in view: NSView, into result: inout [NitroTextEditorView]) {
+    if view.isHidden || view.alphaValue <= 0.01 {
+      return
+    }
+    if let controllable = view as? any InteractionControllableView, !controllable.isUserInteractionEnabled {
+      return
+    }
+    if let editor = view as? NitroTextEditorView, editor.isEditable {
+      result.append(editor)
+      return
+    }
+    for subview in view.subviews {
+      collectFocusableEditors(in: subview, into: &result)
+    }
+  }
+}
+
+final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
+  let multiline: Bool
+  let scrollView: NSScrollView
+  let editorView: NitroTextEditorView
+  private let placeholderField: NSTextField
+
+  var onBeforeTextChange: ((NSRange, String) -> Bool)? {
+    get { editorView.onBeforeTextChange }
+    set { editorView.onBeforeTextChange = newValue }
+  }
+
+  private var onChange: (() -> Void)?
+
+  var contentInsets: NSEdgeInsets = NSEdgeInsets() {
+    didSet {
+      guard contentInsets.top != oldValue.top
+        || contentInsets.left != oldValue.left
+        || contentInsets.bottom != oldValue.bottom
+        || contentInsets.right != oldValue.right
+      else { return }
+      needsLayout = true
+      layoutChildren()
+    }
+  }
+
+  var placeholder: String? {
+    didSet {
+      placeholderField.stringValue = placeholder ?? ""
+      editorView.setAccessibilityPlaceholderValue(placeholder)
+      updatePlaceholderVisibility()
+    }
+  }
+
+  var inputText: String {
+    get { editorView.string }
+    set {
+      editorView.string = newValue
+      updatePlaceholderVisibility()
+    }
+  }
+
+  var currentSelectedRange: TextRange? {
+    let range = editorView.selectedRange()
+    guard range.location != NSNotFound else { return nil }
+    return TextRange(start: Double(range.location), end: Double(range.location + range.length))
+  }
+
+  var currentMarkedRange: TextRange? {
+    guard editorView.hasMarkedText() else { return nil }
+    let range = editorView.markedRange()
+    guard range.location != NSNotFound, range.length > 0 else { return nil }
+    return TextRange(start: Double(range.location), end: Double(range.location + range.length))
+  }
+
+  var isFocused: Bool {
+    guard let window else { return false }
+    return window.firstResponder === editorView
+  }
+
+  init(multiline: Bool) {
+    self.multiline = multiline
+
+    let textStorage = NSTextStorage()
+    let layoutManager = NSLayoutManager()
+    let textContainer = NSTextContainer(
+      containerSize: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+    )
+    textContainer.lineFragmentPadding = 0
+    textContainer.widthTracksTextView = multiline
+    layoutManager.addTextContainer(textContainer)
+    textStorage.addLayoutManager(layoutManager)
+
+    let editor = NitroTextEditorView(frame: .zero, textContainer: textContainer, multiline: multiline)
+    editor.isHorizontallyResizable = !multiline
+    editor.isVerticallyResizable = multiline
+    editor.minSize = NSSize(width: 0, height: 0)
+    editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+    self.editorView = editor
+
+    let scroll = NSScrollView(frame: .zero)
+    scroll.drawsBackground = false
+    scroll.borderType = .noBorder
+    scroll.hasVerticalScroller = multiline
+    scroll.hasHorizontalScroller = false
+    scroll.autohidesScrollers = true
+    scroll.scrollerStyle = .overlay
+    scroll.documentView = editor
+    self.scrollView = scroll
+
+    let placeholderField = NSTextField(labelWithString: "")
+    placeholderField.font = editor.font
+    placeholderField.textColor = .placeholderTextColor
+    placeholderField.drawsBackground = false
+    placeholderField.isBezeled = false
+    placeholderField.isEditable = false
+    placeholderField.isSelectable = false
+    placeholderField.lineBreakMode = multiline ? .byWordWrapping : .byTruncatingTail
+    placeholderField.maximumNumberOfLines = multiline ? 0 : 1
+    self.placeholderField = placeholderField
+
+    super.init(frame: .zero)
+
+    ensureLayer().masksToBounds = true
+    addSubview(scroll)
+    addSubview(placeholderField)
+
+    editor.delegate = self
+    editor.onStateChanged = { [weak self] in
+      self?.updatePlaceholderVisibility()
+      self?.onChange?()
+    }
+    updatePlaceholderVisibility()
+  }
+
+  func observeChanges(_ listener: @escaping () -> Void) {
+    onChange = listener
+  }
+
+  func updatePlaceholderVisibility() {
+    let hasContent = !editorView.string.isEmpty || editorView.hasMarkedText()
+    placeholderField.isHidden = hasContent || (placeholder?.isEmpty ?? true)
+  }
+
+  func focus() -> Bool {
+    guard isUserInteractionEnabled, let window else { return false }
+    return window.makeFirstResponder(editorView)
+  }
+
+  func blur() -> Bool {
+    guard let window else { return true }
+    if window.firstResponder === editorView {
+      window.makeFirstResponder(nil)
+    }
+    return window.firstResponder !== editorView
+  }
+
+  func setSelection(start: Int, end: Int) {
+    let utf16Count = editorView.string.utf16.count
+    let clampedStart = max(0, min(start, utf16Count))
+    let clampedEnd = max(clampedStart, min(end, utf16Count))
+    editorView.setSelectedRange(NSRange(location: clampedStart, length: clampedEnd - clampedStart))
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    layoutChildren()
+  }
+
+  override func layout() {
+    super.layout()
+    layoutChildren()
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    if isUserInteractionEnabled {
+      _ = focus()
+    }
+    super.mouseDown(with: event)
+  }
+
+  private func layoutChildren() {
+    let contentRect = NSRect(
+      x: contentInsets.left,
+      y: contentInsets.top,
+      width: max(0, bounds.width - contentInsets.left - contentInsets.right),
+      height: max(0, bounds.height - contentInsets.top - contentInsets.bottom)
+    )
+    let lineHeight = ceil(editorView.layoutManager?.defaultLineHeight(for: editorView.font ?? .systemFont(ofSize: 17)) ?? 20)
+    if multiline {
+      scrollView.frame = contentRect
+      let width = max(1, contentRect.width)
+      editorView.textContainer?.containerSize = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+      if editorView.frame.width != width {
+        editorView.frame.size.width = width
+      }
+      if editorView.frame.height < contentRect.height {
+        editorView.frame.size.height = contentRect.height
+      }
+      placeholderField.frame = NSRect(
+        x: contentRect.minX,
+        y: contentRect.minY,
+        width: contentRect.width,
+        height: min(contentRect.height, max(lineHeight, placeholderField.sizeThatFits(contentRect.size).height))
+      )
+    } else {
+      let verticalOffset = max(0, floor((contentRect.height - lineHeight) / 2))
+      let lineRect = NSRect(
+        x: contentRect.minX,
+        y: contentRect.minY + verticalOffset,
+        width: contentRect.width,
+        height: min(contentRect.height, lineHeight)
+      )
+      scrollView.frame = lineRect
+      let targetWidth = max(contentRect.width, editorView.frame.width)
+      editorView.frame = NSRect(x: 0, y: 0, width: targetWidth, height: lineRect.height)
+      placeholderField.frame = lineRect
+    }
+  }
+
+  func sizeThatFits(_ availableSize: CGSize) -> CGSize {
+    let font = editorView.font ?? .systemFont(ofSize: 17)
+    let defaultLineHeight = ceil(editorView.layoutManager?.defaultLineHeight(for: font) ?? 20)
+    let sampleText = editorView.string.isEmpty ? (placeholder ?? "") : editorView.string
+    if sampleText.isEmpty {
+      return CGSize(width: 0, height: defaultLineHeight)
+    }
+    let storage = NSTextStorage(string: sampleText, attributes: [.font: font])
+    let layoutManager = NSLayoutManager()
+    let containerWidth: CGFloat
+    if multiline && availableSize.width.isFinite {
+      containerWidth = max(0, availableSize.width)
+    } else {
+      containerWidth = CGFloat.greatestFiniteMagnitude
+    }
+    let container = NSTextContainer(size: CGSize(width: containerWidth, height: CGFloat.greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    container.maximumNumberOfLines = multiline ? 0 : 1
+    layoutManager.addTextContainer(container)
+    storage.addLayoutManager(layoutManager)
+    layoutManager.ensureLayout(for: container)
+    let used = layoutManager.usedRect(for: container)
+    return CGSize(width: ceil(used.width), height: max(defaultLineHeight, ceil(used.height)))
+  }
+
+  func makeMeasuredLayoutNode() -> LayoutNode {
+    return LayoutNode(measure: { [weak self] width, widthMode, height, heightMode in
+      guard let self else { return NLSize(width: 0, height: 0) }
+      let availableWidth = widthMode == NLMeasureUndefined ? CGFloat.greatestFiniteMagnitude : CGFloat(width)
+      let availableHeight = heightMode == NLMeasureUndefined ? CGFloat.greatestFiniteMagnitude : CGFloat(height)
+      let measured = self.sizeThatFits(CGSize(width: availableWidth, height: availableHeight))
+      var measuredWidth = Float(measured.width)
+      var measuredHeight = Float(measured.height)
+
+      if widthMode == NLMeasureExactly {
+        measuredWidth = width
+      } else if widthMode == NLMeasureAtMost {
+        measuredWidth = min(measuredWidth, width)
+      }
+      if heightMode == NLMeasureExactly {
+        measuredHeight = height
+      } else if heightMode == NLMeasureAtMost {
+        measuredHeight = min(measuredHeight, height)
+      }
+      return NLSize(width: measuredWidth, height: measuredHeight)
+    })
+  }
+
+  // MARK: - NSTextViewDelegate
+
+  func textView(
+    _ textView: NSTextView,
+    shouldChangeTextIn affectedCharRange: NSRange,
+    replacementString: String?
+  ) -> Bool {
+    guard let replacementString else { return true }
+    return onBeforeTextChange?(affectedCharRange, replacementString) ?? true
+  }
+
+  func textDidChange(_ notification: Notification) {
+    updatePlaceholderVisibility()
+    onChange?()
+  }
+
+  func textViewDidChangeSelection(_ notification: Notification) {
+    onChange?()
+  }
+}

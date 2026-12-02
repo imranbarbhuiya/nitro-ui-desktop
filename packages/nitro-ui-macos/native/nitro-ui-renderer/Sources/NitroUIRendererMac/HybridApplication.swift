@@ -9,7 +9,7 @@ final class HybridApplication: HybridApplicationSpec {
   }
 
   static func createTextInput(multiline: Bool) throws -> any HybridTextInputSpec {
-    throw RuntimeError("TextInput is not implemented on macOS yet.")
+    return try HybridTextInput(multiline: multiline)
   }
 
   static func registerRoot(
