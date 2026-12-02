@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreVideo
 import Darwin
 import Foundation
 import Metal
@@ -64,6 +65,11 @@ final class SelfTestRunner {
   private func runAll() async {
     if ProcessInfo.processInfo.environment["NITRO_MACOS_SHADOW_BENCH"] == "1" {
       await runShadowResizeBenchmark()
+      finish()
+      return
+    }
+    if ProcessInfo.processInfo.environment["NITRO_MACOS_LIST_BENCH"] == "1" {
+      await runList100kBenchmark()
       finish()
       return
     }
@@ -149,6 +155,7 @@ final class SelfTestRunner {
 
     // 9. Part B: Native macOS Accessibility checks + nitro-ui-desktop APIs + 4 Desktop gallery screens + 20-window leak check.
     await runAccessibilityChecks(window: window, contentView: contentView)
+    await runListChecks(window: window, contentView: contentView)
     await runDesktopPartBChecks(window: window, contentView: contentView)
     await runDesktopPointerDndAndGalleryChecks(window: window, contentView: contentView)
     await runDesktop20WindowLeakCheck()
@@ -257,6 +264,354 @@ final class SelfTestRunner {
     } catch {
       return nil
     }
+  }
+
+  // MARK: - ListView Checks & 100k DisplayLink Benchmark
+
+  private func currentPhysFootprintMB() -> Double {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) { ptr in
+      ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
+        task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), intPtr, &count)
+      }
+    }
+    guard result == KERN_SUCCESS else { return -1 }
+    return Double(info.phys_footprint) / (1024.0 * 1024.0)
+  }
+
+  private func percentile(_ sorted: [Double], p: Double) -> Double {
+    guard !sorted.isEmpty else { return 0 }
+    let idx = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * p).rounded())))
+    return sorted[idx]
+  }
+
+  private func runList100kBenchmark() async {
+    guard let window = delegate.window, let contentView = window.contentView else {
+      record("listBench.setup", passed: false, detail: "Missing window")
+      return
+    }
+
+    for _ in 0 ..< 200 {
+      if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
+        break
+      }
+      await sleepMs(50)
+    }
+
+    window.setContentSize(NSSize(width: 900, height: 640))
+    await sleepMs(100)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+
+    let memBeforeMB = currentPhysFootprintMB()
+    let mountStart = CACurrentMediaTime()
+    _ = evalJS("globalThis.__nitroMountListBench(100000); 'ok'")
+
+    var mountedMetrics: NitroListMetrics?
+    for _ in 0 ..< 400 {
+      contentView.layoutSubtreeIfNeeded()
+      window.displayIfNeeded()
+      if let metrics = NitroListDiagnostics.inspect(in: contentView).first,
+         metrics.totalItemCount == 100_000,
+         metrics.activeCellCount > 0 {
+        mountedMetrics = metrics
+        break
+      }
+      await sleepMs(5)
+    }
+    let mountMs = (CACurrentMediaTime() - mountStart) * 1000.0
+    let memAfterMountMB = currentPhysFootprintMB()
+
+    guard let initialMetrics = mountedMetrics else {
+      record("listBench.mount100k", passed: false, detail: "Timed out waiting for 100k list mount")
+      return
+    }
+
+    // Drive a fast programmatic scroll across the full 100,000-row range on a CVDisplayLink.
+    var displayLink: CVDisplayLink?
+    CVDisplayLinkCreateWithActiveCGDisplays(&displayLink)
+    var refreshHz = Double(window.screen?.maximumFramesPerSecond ?? NSScreen.main?.maximumFramesPerSecond ?? 60)
+    if let link = displayLink {
+      let period = CVDisplayLinkGetNominalOutputVideoRefreshPeriod(link)
+      if (period.flags & Int32(CVTimeFlags.isIndefinite.rawValue)) == 0 && period.timeValue > 0 {
+        refreshHz = Double(period.timeScale) / Double(period.timeValue)
+      }
+    }
+    let targetFrameMs = 1000.0 / max(1.0, refreshHz)
+
+    final class DisplayLinkScrollState {
+      let totalSteps: Int
+      var currentStep: Int = 0
+      var lastTickTime: Double = 0
+      var workTimesMs: [Double] = []
+      var intervalTimesMs: [Double] = []
+      var maxActiveCells: Int = 0
+      var maxPooledCells: Int = 0
+      var maxLiveCells: Int = 0
+      var blankFrames: Int = 0
+      var pendingMainWork = false
+      var finished = false
+      var onDone: (() -> Void)?
+      weak var window: NSWindow?
+      weak var contentView: NSView?
+
+      init(totalSteps: Int, window: NSWindow, contentView: NSView) {
+        self.totalSteps = totalSteps
+        self.window = window
+        self.contentView = contentView
+      }
+    }
+
+    let totalSteps = 180
+    let state = DisplayLinkScrollState(totalSteps: totalSteps, window: window, contentView: contentView)
+    var retainedUserInfo: UnsafeMutableRawPointer?
+
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      state.onDone = {
+        continuation.resume()
+      }
+      guard let link = displayLink else {
+        continuation.resume()
+        return
+      }
+      let userInfo = Unmanaged.passRetained(state).toOpaque()
+      retainedUserInfo = userInfo
+      CVDisplayLinkSetOutputCallback(link, { _, _, _, _, _, context in
+        guard let context else { return kCVReturnSuccess }
+        let box = Unmanaged<DisplayLinkScrollState>.fromOpaque(context).takeUnretainedValue()
+        DispatchQueue.main.async {
+          guard !box.finished else { return }
+          if box.pendingMainWork { return }
+          box.pendingMainWork = true
+          defer { box.pendingMainWork = false }
+
+          guard let win = box.window, let cv = box.contentView else {
+            box.finished = true
+            box.onDone?()
+            return
+          }
+
+          let now = CACurrentMediaTime()
+          if box.lastTickTime > 0 {
+            box.intervalTimesMs.append((now - box.lastTickTime) * 1000.0)
+          }
+          box.lastTickTime = now
+
+          let step = box.currentStep
+          let progress = Double(step) / Double(max(1, box.totalSteps - 1))
+          let beforeWork = CACurrentMediaTime()
+          let currentMaxY = NitroListDiagnostics.inspect(in: cv).first?.maxScrollOffset.y ?? 0
+          let targetY = CGFloat(progress) * currentMaxY
+          NitroListDiagnostics.scrollList(at: 0, in: cv, to: CGPoint(x: 0, y: targetY))
+          cv.layoutSubtreeIfNeeded()
+          win.displayIfNeeded()
+          let workMs = (CACurrentMediaTime() - beforeWork) * 1000.0
+          box.workTimesMs.append(workMs)
+
+          if let metrics = NitroListDiagnostics.inspect(in: cv).first {
+            box.maxActiveCells = max(box.maxActiveCells, metrics.activeCellCount)
+            box.maxPooledCells = max(box.maxPooledCells, metrics.pooledCellCount)
+            box.maxLiveCells = max(box.maxLiveCells, metrics.liveCellCount)
+            if metrics.blankVisibleRowCount > 0 {
+              box.blankFrames += 1
+            }
+          }
+
+          box.currentStep += 1
+          if box.currentStep >= box.totalSteps {
+            box.finished = true
+            box.onDone?()
+          }
+        }
+        return kCVReturnSuccess
+      }, userInfo)
+      CVDisplayLinkStart(link)
+    }
+
+    if let link = displayLink {
+      CVDisplayLinkStop(link)
+    }
+    if let retainedUserInfo {
+      Unmanaged<DisplayLinkScrollState>.fromOpaque(retainedUserInfo).release()
+    }
+    let memAfterScrollMB = currentPhysFootprintMB()
+    let finalMetrics = NitroListDiagnostics.inspect(in: contentView).first
+
+    let sortedWork = state.workTimesMs.sorted()
+    let sortedIntervals = state.intervalTimesMs.sorted()
+    let droppedByInterval = state.intervalTimesMs.filter { $0 > targetFrameMs * 1.5 }.count
+    let droppedByWork = state.workTimesMs.filter { $0 > targetFrameMs }.count
+
+    let summary = String(
+      format: "rows=%d mountMs=%.2f refreshHz=%.1f targetFrameMs=%.2f steps=%d workMs(p50=%.2f p95=%.2f p99=%.2f max=%.2f) intervalMs(p50=%.2f p95=%.2f p99=%.2f max=%.2f) droppedInterval=%d droppedWork=%d activeMax=%d pooledMax=%d liveMax=%d blankFrames=%d memBeforeMB=%.2f memAfterMountMB=%.2f memAfterScrollMB=%.2f finalOffsetY=%.1f maxOffsetY=%.1f",
+      initialMetrics.totalItemCount,
+      mountMs,
+      refreshHz,
+      targetFrameMs,
+      state.workTimesMs.count,
+      percentile(sortedWork, p: 0.50),
+      percentile(sortedWork, p: 0.95),
+      percentile(sortedWork, p: 0.99),
+      sortedWork.last ?? 0,
+      percentile(sortedIntervals, p: 0.50),
+      percentile(sortedIntervals, p: 0.95),
+      percentile(sortedIntervals, p: 0.99),
+      sortedIntervals.last ?? 0,
+      droppedByInterval,
+      droppedByWork,
+      state.maxActiveCells,
+      state.maxPooledCells,
+      state.maxLiveCells,
+      state.blankFrames,
+      memBeforeMB,
+      memAfterMountMB,
+      memAfterScrollMB,
+      Double(finalMetrics?.scrollOffset.y ?? 0),
+      Double(finalMetrics?.maxScrollOffset.y ?? 0)
+    )
+    print("LIST_100K_BENCH: \(summary)")
+    record(
+      "listBench.100k",
+      passed: initialMetrics.totalItemCount == 100_000 && state.blankFrames == 0 && state.maxLiveCells < 60,
+      detail: summary
+    )
+  }
+
+  private func runListChecks(window: NSWindow, contentView: NSView) async {
+    guard let listTab = findViewContainingText(in: contentView, exact: "Tab:List") else {
+      record("list.tabLookup", passed: false, detail: "Could not locate Tab:List")
+      return
+    }
+    sendClick(in: window, view: listTab)
+    await sleepMs(180)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+
+    let metricsList = NitroListDiagnostics.inspect(in: contentView)
+    let verticalInitial = metricsList.first
+    let horizontalInitial = metricsList.count > 1 ? metricsList[1] : nil
+    record(
+      "list.mountAndRecycling",
+      passed: (verticalInitial?.totalItemCount ?? 0) == 60
+        && (verticalInitial?.liveCellCount ?? 999) > 0
+        && (verticalInitial?.liveCellCount ?? 999) < 35
+        && (verticalInitial?.blankVisibleRowCount ?? 1) == 0
+        && (horizontalInitial?.isHorizontal ?? false)
+        && (horizontalInitial?.totalItemCount ?? 0) == 40,
+      detail: "vCount=\(verticalInitial?.totalItemCount ?? -1) vLive=\(verticalInitial?.liveCellCount ?? -1) vBlank=\(verticalInitial?.blankVisibleRowCount ?? -1) hCount=\(horizontalInitial?.totalItemCount ?? -1) hHoriz=\(horizontalInitial?.isHorizontal ?? false)"
+    )
+
+    // Scroll vertically via real wheel events and confirm recycling keeps liveCellCount bounded.
+    let listScrollViews = allSubviews(in: contentView).compactMap { $0 as? NSScrollView }
+    if let mainListScroll = listScrollViews.first {
+      let center = mainListScroll.convert(NSPoint(x: mainListScroll.bounds.midX, y: mainListScroll.bounds.midY), to: nil)
+      for _ in 0 ..< 8 {
+        sendScrollWheel(in: window, at: center, deltaX: 0, deltaY: -120)
+        await sleepMs(15)
+      }
+      await sleepMs(60)
+      contentView.layoutSubtreeIfNeeded()
+      window.displayIfNeeded()
+      let afterScroll = NitroListDiagnostics.inspect(in: contentView).first
+      record(
+        "list.wheelScrollAndRecycle",
+        passed: (afterScroll?.scrollOffset.y ?? 0) > 100
+          && (afterScroll?.liveCellCount ?? 999) < 40
+          && (afterScroll?.blankVisibleRowCount ?? 1) == 0,
+        detail: "offsetY=\(afterScroll?.scrollOffset.y ?? -1) live=\(afterScroll?.liveCellCount ?? -1) active=\(afterScroll?.activeCellCount ?? -1) pooled=\(afterScroll?.pooledCellCount ?? -1) blank=\(afterScroll?.blankVisibleRowCount ?? -1)"
+      )
+    }
+
+    // Anchor item alignment + clear on user scroll.
+    _ = evalJS("globalThis.__nitroListBridge.setAnchor('card', 'r-30', 0.5); 'ok'")
+    await sleepMs(120)
+    contentView.layoutSubtreeIfNeeded()
+    let anchored = NitroListDiagnostics.inspect(in: contentView).first
+    let anchoredRange = anchored?.visibleRange
+    let anchorCentered = anchoredRange?.contains(30) == true
+    record(
+      "list.anchorAlignment",
+      passed: anchorCentered && (anchored?.scrollOffset.y ?? 0) > 200,
+      detail: "offsetY=\(anchored?.scrollOffset.y ?? -1) visibleRange=\(String(describing: anchoredRange))"
+    )
+    _ = evalJS("globalThis.__nitroListBridge.setAnchor(undefined, undefined); 'ok'")
+
+    // Animated snapshot mutations: insert, update, move, remove.
+    NitroListDiagnostics.scrollList(at: 0, in: contentView, to: .zero)
+    await sleepMs(50)
+    _ = evalJS("globalThis.__nitroListBridge.insertFirst(); 'ok'")
+    await sleepMs(280)
+    let afterInsertCount = Int(evalJS("String(globalThis.__nitroListBridge.getItemCount())") ?? "0") ?? 0
+    let afterInsertKey = evalJS("globalThis.__nitroListBridge.getFirstKey()") ?? ""
+    _ = evalJS("globalThis.__nitroListBridge.updateFirst(); 'ok'")
+    await sleepMs(280)
+    let sawUpdatedText = findText(in: contentView, prefix: "Inserted 1 [Updated]") != nil
+    _ = evalJS("globalThis.__nitroListBridge.moveFirstToThird(); 'ok'")
+    await sleepMs(280)
+    let afterMoveKey = evalJS("globalThis.__nitroListBridge.getFirstKey()") ?? ""
+    _ = evalJS("globalThis.__nitroListBridge.removeFirst(); 'ok'")
+    await sleepMs(280)
+    let afterRemoveCount = Int(evalJS("String(globalThis.__nitroListBridge.getItemCount())") ?? "0") ?? 0
+    record(
+      "list.animatedSnapshotMutations",
+      passed: afterInsertCount == 61 && afterInsertKey == "ins-1" && sawUpdatedText && afterMoveKey != "ins-1" && afterRemoveCount == 60,
+      detail: "insertCount=\(afterInsertCount) insertKey=\(afterInsertKey) sawUpdated=\(sawUpdatedText) afterMoveKey=\(afterMoveKey) removeCount=\(afterRemoveCount)"
+    )
+
+    // Refresh control visual indicator toggle.
+    _ = evalJS("globalThis.__nitroListBridge.setRefreshing(true); 'ok'")
+    await sleepMs(80)
+    let refreshingOn = NitroListDiagnostics.inspect(in: contentView).first?.isRefreshing == true
+    _ = evalJS("globalThis.__nitroListBridge.setRefreshing(false); 'ok'")
+    await sleepMs(80)
+    let refreshingOff = NitroListDiagnostics.inspect(in: contentView).first?.isRefreshing == false
+    record(
+      "list.refreshControlIndicator",
+      passed: refreshingOn && refreshingOff,
+      detail: "on=\(refreshingOn) off=\(refreshingOff)"
+    )
+
+    // Horizontal list scrolling + nested outer scroll forwarding.
+    if listScrollViews.count >= 3 {
+      let outerScroll = listScrollViews[1]
+      let horizListScroll = listScrollViews[2]
+      let hCenter = horizListScroll.convert(NSPoint(x: horizListScroll.bounds.midX, y: horizListScroll.bounds.midY), to: nil)
+      for _ in 0 ..< 4 {
+        sendScrollWheel(in: window, at: hCenter, deltaX: -120, deltaY: 0)
+        await sleepMs(15)
+      }
+      await sleepMs(40)
+      let horizOffsetX = NitroListDiagnostics.inspect(in: contentView).last?.scrollOffset.x ?? 0
+      let outerBeforeY = outerScroll.contentView.bounds.origin.y
+      for _ in 0 ..< 4 {
+        sendScrollWheel(in: window, at: hCenter, deltaX: 0, deltaY: -80)
+        await sleepMs(15)
+      }
+      await sleepMs(40)
+      let outerAfterY = outerScroll.contentView.bounds.origin.y
+      record(
+        "list.horizontalAndNestedScroll",
+        passed: horizOffsetX > 40 && outerAfterY > outerBeforeY,
+        detail: "horizOffsetX=\(horizOffsetX) outerY \(outerBeforeY)->\(outerAfterY)"
+      )
+    }
+
+    // Live window resize re-layout with no blank visible rows.
+    window.setContentSize(NSSize(width: 960, height: 620))
+    await sleepMs(100)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    let afterResize = NitroListDiagnostics.inspect(in: contentView).first
+    window.setContentSize(NSSize(width: 760, height: 560))
+    await sleepMs(80)
+    record(
+      "list.liveResize",
+      passed: (afterResize?.blankVisibleRowCount ?? 1) == 0 && (afterResize?.viewportSize.width ?? 0) > 850,
+      detail: "viewportW=\(afterResize?.viewportSize.width ?? -1) blank=\(afterResize?.blankVisibleRowCount ?? -1)"
+    )
+
+    captureScreenshot(of: contentView, to: "/tmp/nitro-macos-list.png")
   }
 
   // MARK: - Section 2: Counter, Resize, Close/Reopen, Implicit Animations

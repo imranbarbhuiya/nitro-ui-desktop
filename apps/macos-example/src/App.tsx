@@ -10,6 +10,7 @@ import { DesktopSystemScreen } from './screens/DesktopSystemScreen'
 import { DesktopWindowsScreen } from './screens/DesktopWindowsScreen'
 import { GesturesKeysScreen } from './screens/GesturesKeysScreen'
 import { ImageFontsScreen } from './screens/ImageFontsScreen'
+import { ListBenchScreen, ListScreen } from './screens/ListScreen'
 import { ScrollScreen } from './screens/ScrollScreen'
 import { TextInputScreen } from './screens/TextInputScreen'
 import { TransformsTextScreen } from './screens/TransformsTextScreen'
@@ -28,6 +29,7 @@ type ScreenId =
   | 'd-menus'
   | 'd-system'
   | 'd-pointer'
+  | 'list'
 
 const tabs: readonly { id: ScreenId; label: string; key: string }[] = [
   { id: 'counter', label: 'Tab:Counter', key: '1' },
@@ -41,6 +43,7 @@ const tabs: readonly { id: ScreenId; label: string; key: string }[] = [
   { id: 'd-menus', label: 'Tab:Menus', key: '9' },
   { id: 'd-system', label: 'Tab:System', key: '0' },
   { id: 'd-pointer', label: 'Tab:Pointer', key: '-' },
+  { id: 'list', label: 'Tab:List', key: '=' },
 ]
 
 function TabButton({
@@ -111,14 +114,19 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ScreenId>('counter')
   const [checksReport, setChecksReport] = useState<string>('')
   const [shadowBenchCount, setShadowBenchCount] = useState<number>(0)
+  const [listBenchCount, setListBenchCount] = useState<number>(0)
 
   useEffect(() => {
     installDesktopTestBridge(landscape)
     globalThis.__nitroMountShadowBench = (count: number) => {
       setShadowBenchCount(count)
     }
+    globalThis.__nitroMountListBench = (count: number) => {
+      setListBenchCount(count)
+    }
     return () => {
       globalThis.__nitroMountShadowBench = undefined
+      globalThis.__nitroMountListBench = undefined
       globalThis.__nitroDesktopBridge = undefined
     }
   }, [])
@@ -196,6 +204,8 @@ export function App() {
       <View layout={{ flex: 1 }}>
         {shadowBenchCount > 0 ? (
           <ShadowBenchGrid count={shadowBenchCount} />
+        ) : listBenchCount > 0 ? (
+          <ListBenchScreen count={listBenchCount} />
         ) : (
           <>
             {activeTab === 'counter' ? <CounterScreen /> : null}
@@ -209,6 +219,7 @@ export function App() {
             {activeTab === 'd-menus' ? <DesktopMenusTrayScreen /> : null}
             {activeTab === 'd-system' ? <DesktopSystemScreen /> : null}
             {activeTab === 'd-pointer' ? <DesktopPointerDndScreen /> : null}
+            {activeTab === 'list' ? <ListScreen /> : null}
           </>
         )}
       </View>
