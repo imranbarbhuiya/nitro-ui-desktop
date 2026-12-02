@@ -98,10 +98,7 @@ final class HybridLabel: HybridLabelSpec {
 
     let resolvedFont: NSFont
     if let font {
-      guard let named = NSFont(name: font, size: CGFloat(fontSize)) else {
-        throw RuntimeError("Custom font '\(font)' is not available on macOS yet.")
-      }
-      resolvedFont = named
+      resolvedFont = try AssetFonts.load(name: font, size: CGFloat(fontSize))
     } else {
       resolvedFont = NSFont.systemFont(ofSize: CGFloat(fontSize), weight: fontWeight.toNSFontWeight())
     }

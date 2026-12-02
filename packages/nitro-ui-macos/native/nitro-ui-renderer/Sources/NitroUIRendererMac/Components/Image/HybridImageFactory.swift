@@ -1,0 +1,132 @@
+internal import AppKit
+internal import CoreGraphics
+internal import Foundation
+internal import NitroModules
+internal import NitroModulesCxx
+
+final class HybridImageFactory: HybridImageFactorySpec {
+  static func createBlankImage(
+    width: Double,
+    height: Double,
+    enableAlpha: Bool,
+    fill: Color?
+  ) throws -> any HybridImageSpec {
+    let pixelWidth = max(1, Int(ceil(width)))
+    let pixelHeight = max(1, Int(ceil(height)))
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let alphaInfo: CGImageAlphaInfo = enableAlpha ? .premultipliedFirst : .noneSkipFirst
+    let bitmapInfo = alphaInfo.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    guard let ctx = CGContext(
+      data: nil,
+      width: pixelWidth,
+      height: pixelHeight,
+      bitsPerComponent: 8,
+      bytesPerRow: pixelWidth * 4,
+      space: colorSpace,
+      bitmapInfo: bitmapInfo
+    ) else {
+      throw RuntimeError("Failed to create blank image CGContext (\(pixelWidth)x\(pixelHeight)).")
+    }
+    let rect = CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
+    if let fill {
+      ctx.setFillColor(fill.toNSColor().cgColor)
+      ctx.fill(rect)
+    } else if !enableAlpha {
+      ctx.setFillColor(NSColor.black.cgColor)
+      ctx.fill(rect)
+    }
+    guard let cg = ctx.makeImage() else {
+      throw RuntimeError("Failed to materialize blank CGImage.")
+    }
+    return try HybridImage(nsImage: NSImage(cgImage: cg, size: NSSize(width: width, height: height)))
+  }
+
+  static func createBlankImageAsync(
+    width: Double,
+    height: Double,
+    enableAlpha: Bool,
+    fill: Color?
+  ) throws -> any Promise<any HybridImageSpec> {
+    return .async {
+      return try Self.createBlankImage(width: width, height: height, enableAlpha: enableAlpha, fill: fill)
+    }
+  }
+
+  static func loadFromFile(filePath rawFilePath: String) throws -> any HybridImageSpec {
+    let filePath = rawFilePath.normalizedFilePath
+    let data = try Data(contentsOf: URL(fileURLWithPath: filePath))
+    guard let nsImage = NSImage.decoded(from: data) else {
+      throw RuntimeError("Failed to read image from file \"\(filePath)\"!")
+    }
+    return try HybridImage(nsImage: nsImage)
+  }
+
+  static func loadFromFileAsync(filePath: String) throws -> any Promise<any HybridImageSpec> {
+    return .async {
+      return try Self.loadFromFile(filePath: filePath)
+    }
+  }
+
+  static func loadFromResources(name: String) throws -> any HybridImageSpec {
+    guard let nsImage = BundledImage.load(named: name, displayScale: 0) else {
+      throw RuntimeError("Image \"\(name)\" cannot be found in main resource bundle!")
+    }
+    return try HybridImage(nsImage: nsImage)
+  }
+
+  static func loadFromResourcesAsync(name: String) throws -> any Promise<any HybridImageSpec> {
+    return .async {
+      return try Self.loadFromResources(name: name)
+    }
+  }
+
+  static func hasResource(name: String) throws -> Bool {
+    return BundledImage.load(named: name, displayScale: 0) != nil
+  }
+
+  static func loadFromSymbol(symbolName: String) throws -> any HybridImageSpec {
+    guard let nsImage = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) else {
+      throw RuntimeError("No Image with the symbol name \"\(symbolName)\" found!")
+    }
+    return try HybridImage(nsImage: nsImage)
+  }
+
+  static func loadFromRawPixelData(data: RawPixelData, allowGpu _: Bool?) throws -> any HybridImageSpec {
+    let nsImage = try NSImage(fromRawPixelData: data)
+    return try HybridImage(nsImage: nsImage)
+  }
+
+  static func loadFromRawPixelDataAsync(
+    data: RawPixelData,
+    allowGpu: Bool?
+  ) throws -> any Promise<any HybridImageSpec> {
+    let maybeBufferCopy = data.buffer.asOwning()
+    let newData = RawPixelData(
+      buffer: maybeBufferCopy,
+      width: data.width,
+      height: data.height,
+      pixelFormat: data.pixelFormat
+    )
+    return .async {
+      return try Self.loadFromRawPixelData(data: newData, allowGpu: allowGpu)
+    }
+  }
+
+  static func loadFromEncodedImageData(data: ArrayBuffer) throws -> any HybridImageSpec {
+    let copiedData = data.toData(copyIfNeeded: false)
+    guard let nsImage = NSImage.decoded(from: copiedData) else {
+      throw RuntimeError("The given ArrayBuffer could not be converted to an NSImage!")
+    }
+    return try HybridImage(nsImage: nsImage)
+  }
+
+  static func loadFromEncodedImageDataAsync(data: ArrayBuffer) throws -> any Promise<any HybridImageSpec> {
+    let copiedData = data.toData(copyIfNeeded: true)
+    return .async {
+      guard let nsImage = NSImage.decoded(from: copiedData) else {
+        throw RuntimeError("The given ArrayBuffer could not be converted to an NSImage!")
+      }
+      return try HybridImage(nsImage: nsImage)
+    }
+  }
+}
