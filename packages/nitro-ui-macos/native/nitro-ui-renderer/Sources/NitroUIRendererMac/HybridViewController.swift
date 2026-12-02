@@ -213,7 +213,13 @@ public final class HybridViewController: HybridViewControllerSpec {
     modifiers: [ModifierKey],
     onPress: any Callback<(), Void>
   ) throws -> ListenerSubscription {
-    throw RuntimeError("ViewController.addOnKeyPressedListener is not implemented on macOS yet.")
+    return controller.addOnKeyPressedListener(key: key, modifiers: modifiers) {
+      do {
+        try onPress.callSync()
+      } catch {
+        UIErrorHandler.report(error)
+      }
+    }
   }
 
   private static func invokeCompletion(_ completion: any Callback<(), Void>) {

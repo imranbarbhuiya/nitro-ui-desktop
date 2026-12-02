@@ -1,9 +1,41 @@
 public import AppKit
+internal import Foundation
 internal import NitroModules
+
+private final class KeyPressedListeners {
+  struct Entry {
+    let key: String
+    let modifiers: NSEvent.ModifierFlags
+    let onPress: () -> Void
+  }
+
+  private var entries: [UUID: Entry] = [:]
+
+  func add(key: String, modifiers: NSEvent.ModifierFlags, onPress: @escaping () -> Void) -> ListenerSubscription {
+    let id = UUID()
+    entries[id] = Entry(key: key, modifiers: modifiers, onPress: onPress)
+    return ListenerSubscription(remove: .native { [weak self] in
+      self?.entries.removeValue(forKey: id)
+    })
+  }
+
+  func matching(key: String, modifiers: NSEvent.ModifierFlags) -> [() -> Void] {
+    return entries.values
+      .filter { $0.key == key && $0.modifiers == modifiers }
+      .map(\.onPress)
+  }
+
+  var isEmpty: Bool { entries.isEmpty }
+
+  func removeAll() {
+    entries.removeAll()
+  }
+}
 
 final class CustomViewController: NSViewController {
   private let safeAreaInsetsListeners = SafeAreaInsetsListeners()
   private let sizeListeners = SizeListeners()
+  private let keyPressedListeners = KeyPressedListeners()
   private var previousSize: CGSize?
   private var previousSafeAreaInsets: NSEdgeInsets?
   weak var presentationAnimator: (any NSViewControllerPresentationAnimator)?
@@ -32,9 +64,46 @@ final class CustomViewController: NSViewController {
     return safeAreaInsetsListeners.add(listener)
   }
 
+  func addOnKeyPressedListener(
+    key: String,
+    modifiers: [ModifierKey],
+    onPress: @escaping () -> Void
+  ) -> ListenerSubscription {
+    return keyPressedListeners.add(
+      key: key.lowercased(),
+      modifiers: modifiers.toNSEventModifierFlags(),
+      onPress: onPress
+    )
+  }
+
+  func handleKeyEvent(_ event: NSEvent, requireCommandOrControl: Bool) -> Bool {
+    // Check topmost presented controller first so modal shortcuts take precedence.
+    if let presented = presentedViewControllers?.last as? CustomViewController {
+      if presented.handleKeyEvent(event, requireCommandOrControl: requireCommandOrControl) {
+        return true
+      }
+    }
+    guard !keyPressedListeners.isEmpty else { return false }
+    let relevantModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+    let eventModifiers = event.modifierFlags.intersection(relevantModifiers)
+    if requireCommandOrControl && !eventModifiers.contains(.command) && !eventModifiers.contains(.control) {
+      return false
+    }
+    let eventKey = (event.charactersIgnoringModifiers ?? "").lowercased()
+    guard !eventKey.isEmpty else { return false }
+
+    let matching = keyPressedListeners.matching(key: eventKey, modifiers: eventModifiers)
+    guard !matching.isEmpty else { return false }
+    for handler in matching {
+      handler()
+    }
+    return true
+  }
+
   func invalidateForTeardown() {
     sizeListeners.removeAll()
     safeAreaInsetsListeners.removeAll()
+    keyPressedListeners.removeAll()
     cancelPresentationAnimator?()
     cancelPresentationAnimator = nil
     onPresentationAnimatorDismissed = nil

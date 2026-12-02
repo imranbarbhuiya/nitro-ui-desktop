@@ -81,3 +81,22 @@ extension GestureRecognizerState {
     }
   }
 }
+
+extension ModifierKey {
+  func toNSEventModifierFlags() -> NSEvent.ModifierFlags {
+    switch self {
+    case .command: return .command
+    case .alternate: return .option
+    case .control: return .control
+    case .shift: return .shift
+    }
+  }
+}
+
+extension [ModifierKey] {
+  func toNSEventModifierFlags() -> NSEvent.ModifierFlags {
+    return reduce(into: NSEvent.ModifierFlags()) { flags, modifier in
+      flags.formUnion(modifier.toNSEventModifierFlags())
+    }
+  }
+}
