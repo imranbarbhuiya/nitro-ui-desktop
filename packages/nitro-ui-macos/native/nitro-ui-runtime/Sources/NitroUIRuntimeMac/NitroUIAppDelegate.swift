@@ -2,6 +2,11 @@ public import AppKit
 public import Foundation
 public import NitroUIRenderer
 
+@objc private protocol NitroEditUndoActions {
+  func undo(_ sender: Any?)
+  func redo(_ sender: Any?)
+}
+
 /// Runs the app's JavaScript in a native AppKit host and manages its main window.
 @MainActor
 open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, @MainActor RuntimeReloadableAppDelegate {
@@ -134,8 +139,8 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     let editMenuItem = NSMenuItem()
     let editMenu = NSMenu(title: "Edit")
-    editMenu.addItem(NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"))
-    editMenu.addItem(NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z"))
+    editMenu.addItem(NSMenuItem(title: "Undo", action: #selector(NitroEditUndoActions.undo(_:)), keyEquivalent: "z"))
+    editMenu.addItem(NSMenuItem(title: "Redo", action: #selector(NitroEditUndoActions.redo(_:)), keyEquivalent: "Z"))
     editMenu.addItem(.separator())
     editMenu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
     editMenu.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))

@@ -28,10 +28,11 @@ public struct NitroTransformState: Equatable {
     let cx = size.width / 2
     let cy = size.height / 2
     var transform = CATransform3DMakeTranslation(-cx, -cy, 0)
-    if scale.x != 1 || scale.y != 1 || scale.z != 1 {
+    if scale.x != 1 || scale.y != 1 || (translation.z != 0 && scale.z != 1) {
+      let zScale: CGFloat = translation.z != 0 ? CGFloat(scale.z) : 1
       transform = CATransform3DConcat(
         transform,
-        CATransform3DMakeScale(CGFloat(scale.x), CGFloat(scale.y), CGFloat(scale.z))
+        CATransform3DMakeScale(CGFloat(scale.x), CGFloat(scale.y), zScale)
       )
     }
     if rotationRadians != 0 {

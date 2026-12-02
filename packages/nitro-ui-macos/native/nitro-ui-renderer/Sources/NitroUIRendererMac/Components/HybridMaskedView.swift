@@ -68,14 +68,17 @@ final class NitroMaskedView: FlippedView {
     }
 
     NitroAnimationContext.performWithoutImplicitAnimations {
-      layer.isGeometryFlipped = view.isFlipped
       layer.contentsScale = scale
       layer.frame = view.frame
       layer.opacity = Float(view.alphaValue)
       layer.isHidden = view.isHidden
 
       if let label = view as? LabelView {
+        // Leaf label mask: keep layer non-flipped so the upright CGImage renders right-side up.
+        layer.isGeometryFlipped = false
         layer.contents = renderLabelToCGImage(label, scale: scale)
+      } else {
+        layer.isGeometryFlipped = view.isFlipped
       }
 
       for subview in view.subviews {
@@ -107,7 +110,6 @@ final class NitroMaskedView: FlippedView {
       return nil
     }
     context.scaleBy(x: scale, y: scale)
-    // Flip into top-left coordinates to match LabelView.isFlipped == true.
     context.translateBy(x: 0, y: label.bounds.height)
     context.scaleBy(x: 1, y: -1)
     let graphicsContext = NSGraphicsContext(cgContext: context, flipped: true)

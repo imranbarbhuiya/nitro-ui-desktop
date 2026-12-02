@@ -86,17 +86,33 @@ final class NitroTextEditorView: NSTextView {
     onStateChanged?()
   }
 
+  @objc func undo(_ sender: Any?) {
+    undoManager?.undo()
+  }
+
+  @objc func redo(_ sender: Any?) {
+    undoManager?.redo()
+  }
+
+  override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    if menuItem.action == #selector(NitroTextEditorView.undo(_:)) {
+      return undoManager?.canUndo ?? false
+    }
+    if menuItem.action == #selector(NitroTextEditorView.redo(_:)) {
+      return undoManager?.canRedo ?? false
+    }
+    return super.validateMenuItem(menuItem)
+  }
+
   override func paste(_ sender: Any?) {
-    if !isMultiline, let pasteboardText = NSPasteboard.general.string(forType: .string) {
+    if !isMultiline,
+       let pasteboardText = NSPasteboard.general.string(forType: .string),
+       pasteboardText.contains("\n") || pasteboardText.contains("\r") {
       let cleaned = pasteboardText
         .replacingOccurrences(of: "\r\n", with: " ")
         .replacingOccurrences(of: "\n", with: " ")
         .replacingOccurrences(of: "\r", with: " ")
-      let range = selectedRange()
-      if shouldChangeText(in: range, replacementString: cleaned) {
-        replaceCharacters(in: range, with: cleaned)
-        didChangeText()
-      }
+      insertText(cleaned, replacementRange: selectedRange())
       return
     }
     super.paste(sender)
@@ -171,6 +187,7 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
     set {
       editorView.string = newValue
       updatePlaceholderVisibility()
+      layoutChildren()
     }
   }
 
@@ -242,6 +259,7 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
     editor.delegate = self
     editor.onStateChanged = { [weak self] in
       self?.updatePlaceholderVisibility()
+      self?.layoutChildren()
       self?.onChange?()
     }
     updatePlaceholderVisibility()
@@ -326,8 +344,19 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
         height: min(contentRect.height, lineHeight)
       )
       scrollView.frame = lineRect
-      let targetWidth = max(contentRect.width, editorView.frame.width)
-      editorView.frame = NSRect(x: 0, y: 0, width: targetWidth, height: lineRect.height)
+      let font = editorView.font ?? .systemFont(ofSize: 17)
+      let measuredTextWidth = ceil((editorView.string as NSString).size(withAttributes: [.font: font]).width) + 12
+      let targetWidth = max(contentRect.width, measuredTextWidth)
+      editorView.textContainer?.containerSize = CGSize(
+        width: CGFloat.greatestFiniteMagnitude,
+        height: CGFloat.greatestFiniteMagnitude
+      )
+      editorView.minSize = NSSize(width: contentRect.width, height: lineRect.height)
+      editorView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: lineRect.height)
+      let targetFrame = NSRect(x: 0, y: 0, width: targetWidth, height: lineRect.height)
+      if editorView.frame != targetFrame {
+        editorView.frame = targetFrame
+      }
       placeholderField.frame = lineRect
     }
   }
@@ -393,6 +422,7 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
 
   func textDidChange(_ notification: Notification) {
     updatePlaceholderVisibility()
+    layoutChildren()
     onChange?()
   }
 

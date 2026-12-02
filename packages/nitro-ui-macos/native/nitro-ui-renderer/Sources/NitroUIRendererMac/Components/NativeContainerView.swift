@@ -67,6 +67,11 @@ final class NativeContainerView: FlippedView, ShadowContentHost {
     updateShadowGeometryIfNeeded()
   }
 
+  override func viewWillDraw() {
+    super.viewWillDraw()
+    updateShadowGeometryIfNeeded()
+  }
+
   func setBackgroundGradient(_ gradient: LinearGradientOptions) throws {
     let colors = gradient.colors
     guard colors.count >= 2 else {
@@ -203,6 +208,7 @@ final class NativeContainerView: FlippedView, ShadowContentHost {
     guard !shadows.isEmpty else { return }
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     let next = BoxShadowGeometry(
+      bounds: styledContent.bounds,
       layer: styledContent.ensureLayer(),
       displayScale: scale,
       opaqueFill: opaqueFill

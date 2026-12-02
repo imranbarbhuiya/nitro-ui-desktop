@@ -1,4 +1,5 @@
 internal import AppKit
+internal import CoreGraphics
 internal import NitroModules
 internal import QuartzCore
 internal import SwiftUI
@@ -41,8 +42,8 @@ struct BoxShadowGeometry: Equatable {
   let displayScale: CGFloat
   let opaqueFill: Bool
 
-  init(layer: CALayer, displayScale: CGFloat, opaqueFill: Bool) {
-    bounds = layer.bounds
+  init(bounds: CGRect, layer: CALayer, displayScale: CGFloat, opaqueFill: Bool) {
+    self.bounds = bounds
     borderWidth = layer.borderWidth
     cornerRadius = layer.cornerRadius
     maskedCorners = layer.maskedCorners
@@ -63,32 +64,31 @@ private struct RectCornerSet: OptionSet {
 final class NativeBoxShadow {
   let layer = CALayer()
   let options: BoxShadowOptions
+  private let color: CGColor
 
   init(options: BoxShadowOptions) throws {
     guard options.offsetX.isFinite, options.offsetY.isFinite, options.spreadDistance.isFinite,
           options.blurRadius.isFinite, options.blurRadius >= 0 else {
       throw RuntimeError("Box shadows require finite lengths and a nonnegative blur radius.")
     }
-    let color = try resolvedShadowColor(options.color)
+    self.color = try resolvedShadowColor(options.color)
     self.options = options
-    layer.isGeometryFlipped = true
-    layer.shadowColor = color
-    layer.shadowOffset = .zero
-    layer.shadowOpacity = 1
-    layer.shadowRadius = CGFloat(options.blurRadius / 2)
+    // Non-flipped layer so the rasterized Retina CGImage renders upright.
+    layer.isGeometryFlipped = false
+    layer.contentsGravity = .resize
   }
 
   func update(_ content: BoxShadowGeometry) {
     let box = content.bounds
-    layer.contentsScale = content.displayScale
-    layer.frame = box
     let inset = options.inset
     let border = inset ? content.borderWidth : 0
     let edge = box.insetBy(dx: border, dy: border)
     guard !edge.isNull, !edge.isEmpty else {
       layer.isHidden = true
+      layer.contents = nil
       return
     }
+
     let spread = CGFloat(inset ? -options.spreadDistance : options.spreadDistance)
     let expanded = edge.insetBy(dx: -spread, dy: -spread)
     let offset = expanded.offsetBy(dx: CGFloat(options.offsetX), dy: CGFloat(options.offsetY))
@@ -97,36 +97,88 @@ final class NativeBoxShadow {
     let radius = spreadRadius(edgeRadius, spread: spread)
     let curve = content.cornerCurve
     let silhouette = roundedPath(offset, radius: radius, corners: corners, curve: curve)
-    layer.isHidden = !inset && silhouette.isEmpty
-    guard !layer.isHidden else { return }
-    let padding = ceil(4 * layer.shadowRadius) + 1
-    if inset {
-      let exterior = edge.insetBy(dx: -padding, dy: -padding)
-      let caster = CGPath(rect: exterior, transform: nil)
-      layer.shadowPath = caster.subtracting(silhouette)
-    } else {
-      layer.shadowPath = silhouette
-    }
-    let shadowExtent = offset.insetBy(dx: -padding, dy: -padding)
-    if !inset && (content.opaqueFill || !box.intersects(shadowExtent)) {
-      layer.mask = nil
+    let isHidden = !inset && silhouette.isEmpty
+    layer.isHidden = isHidden
+    guard !isHidden else {
+      layer.contents = nil
       return
     }
-    let shape = layer.mask as? CAShapeLayer ?? CAShapeLayer()
-    shape.isGeometryFlipped = true
-    shape.contentsScale = content.displayScale
-    let clip = roundedPath(edge, radius: edgeRadius, corners: corners, curve: curve)
-    if inset {
-      shape.path = clip
-      shape.frame = layer.bounds
-    } else {
-      let extent = shadowExtent
-      let outside = CGPath(rect: extent, transform: nil)
-      shape.bounds = extent
-      shape.position = CGPoint(x: extent.midX, y: extent.midY)
-      shape.path = outside.subtracting(clip)
+
+    let blurRadius = CGFloat(options.blurRadius)
+    let padding = ceil(2 * blurRadius) + 2
+    let canvasRect: CGRect = inset ? edge : offset.insetBy(dx: -padding, dy: -padding)
+    let scale = content.displayScale
+    let pixelWidth = Int(ceil(canvasRect.width * scale))
+    let pixelHeight = Int(ceil(canvasRect.height * scale))
+    guard pixelWidth > 0, pixelHeight > 0 else {
+      layer.isHidden = true
+      layer.contents = nil
+      return
     }
-    layer.mask = shape
+
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    guard let ctx = CGContext(
+      data: nil,
+      width: pixelWidth,
+      height: pixelHeight,
+      bitsPerComponent: 8,
+      bytesPerRow: pixelWidth * 4,
+      space: colorSpace,
+      bitmapInfo: bitmapInfo
+    ) else {
+      return
+    }
+
+    // Flip into top-down view coordinate space anchored at canvasRect.origin.
+    ctx.scaleBy(x: scale, y: scale)
+    ctx.translateBy(x: 0, y: canvasRect.height)
+    ctx.scaleBy(x: 1, y: -1)
+    ctx.translateBy(x: -canvasRect.minX, y: -canvasRect.minY)
+
+    let clipPath = roundedPath(edge, radius: edgeRadius, corners: corners, curve: curve)
+    let shift = max(canvasRect.width, canvasRect.height) + padding * 2 + 1024
+
+    if inset {
+      // Clip strictly inside the box edge, then cast an inward shadow from the inverted silhouette.
+      ctx.addPath(clipPath)
+      ctx.clip()
+
+      let exterior = edge.insetBy(dx: -padding - 4, dy: -padding - 4)
+      ctx.setShadow(
+        offset: CGSize(width: shift * scale, height: 0),
+        blur: blurRadius * scale,
+        color: color
+      )
+      ctx.translateBy(x: -shift, y: 0)
+      ctx.addRect(exterior)
+      if !silhouette.isEmpty {
+        ctx.addPath(silhouette)
+      }
+      ctx.setFillColor(NSColor.black.cgColor)
+      ctx.fillPath(using: .evenOdd)
+    } else {
+      // Knock out the interior so translucent backgrounds do not show outset shadows through them.
+      if !content.opaqueFill {
+        ctx.addRect(canvasRect)
+        ctx.addPath(clipPath)
+        ctx.clip(using: .evenOdd)
+      }
+
+      ctx.setShadow(
+        offset: CGSize(width: shift * scale, height: 0),
+        blur: blurRadius * scale,
+        color: color
+      )
+      ctx.translateBy(x: -shift, y: 0)
+      ctx.addPath(silhouette)
+      ctx.setFillColor(NSColor.black.cgColor)
+      ctx.fillPath()
+    }
+
+    layer.contentsScale = scale
+    layer.frame = canvasRect
+    layer.contents = ctx.makeImage()
   }
 
   private func roundedCorners(_ mask: CACornerMask) -> RectCornerSet {

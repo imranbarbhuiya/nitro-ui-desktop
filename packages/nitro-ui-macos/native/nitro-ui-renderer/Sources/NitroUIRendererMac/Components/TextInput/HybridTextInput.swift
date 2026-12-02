@@ -230,10 +230,14 @@ final class HybridTextInput: HybridTextInputSpec {
       invalidateLayout()
     }
     if view.currentMarkedRange == nil, let pendingText {
-      do {
-        try setText(text: pendingText)
-      } catch {
-        UIErrorHandler.report(error)
+      self.pendingText = nil
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.view.currentMarkedRange == nil else { return }
+        do {
+          try self.setText(text: pendingText)
+        } catch {
+          UIErrorHandler.report(error)
+        }
       }
     }
   }

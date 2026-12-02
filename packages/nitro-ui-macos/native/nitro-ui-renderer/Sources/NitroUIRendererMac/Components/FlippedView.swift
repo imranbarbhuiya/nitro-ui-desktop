@@ -39,6 +39,11 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     return isUserInteractionEnabled
   }
 
+  public override func setFrameOrigin(_ newOrigin: NSPoint) {
+    super.setFrameOrigin(newOrigin)
+    applyNitroTransform()
+  }
+
   public override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
     applyNitroTransform()
@@ -47,6 +52,21 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
 
   public override func layout() {
     super.layout()
+    applyNitroTransform()
+  }
+
+  public override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    applyNitroTransform()
+  }
+
+  public override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    applyNitroTransform()
+  }
+
+  public override func viewWillDraw() {
+    super.viewWillDraw()
     applyNitroTransform()
   }
 

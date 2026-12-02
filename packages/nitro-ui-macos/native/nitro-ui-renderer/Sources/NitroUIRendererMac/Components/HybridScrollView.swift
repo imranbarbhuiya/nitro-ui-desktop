@@ -40,6 +40,11 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
 
   override var isFlipped: Bool { true }
 
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    super.setFrameOrigin(newOrigin)
+    applyNitroTransform()
+  }
+
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
     applyNitroTransform()
@@ -50,6 +55,21 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
     super.layout()
     applyNitroTransform()
     updateAdjustedContentInsets()
+  }
+
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    applyNitroTransform()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    applyNitroTransform()
+  }
+
+  override func viewWillDraw() {
+    super.viewWillDraw()
+    applyNitroTransform()
   }
 
   func applyNitroTransform() {
