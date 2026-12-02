@@ -108,6 +108,19 @@ export function VisualsAnimScreen() {
               Inset Shadow
             </Text>
           </View>
+          <View
+            style={{
+              background: '#ffffff99',
+              cornerRadius: 14,
+              borderColor: '#94a3b8',
+              boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 12, spreadDistance: 2, color: '#0f172a44' }],
+            }}
+            layout={{ width: 132, height: 64, justifyContent: 'center', alignItems: 'center', borderWidth: 1 }}
+          >
+            <Text fontSize={12} fontWeight="semibold" color="#1e293b">
+              Translucent
+            </Text>
+          </View>
         </View>
       </View>
 

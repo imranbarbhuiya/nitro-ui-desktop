@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import Metal
 import NitroUIRenderer
 import NitroUIRuntime
 import QuartzCore
@@ -58,6 +59,12 @@ final class SelfTestRunner {
   }
 
   private func runAll() async {
+    if ProcessInfo.processInfo.environment["NITRO_MACOS_SHADOW_BENCH"] == "1" {
+      await runShadowResizeBenchmark()
+      finish()
+      return
+    }
+
     await runGalleryChecks()
 
     // 9. Runtime reload & weak-ref leak verification (#7) — run after window/contentView locals are out of scope.
@@ -136,6 +143,111 @@ final class SelfTestRunner {
 
     // 8. Gestures & Keys screen (Tap edge cases, Pan, LongPress, ViewController.addOnKeyPressedListener).
     await runGesturesAndKeysChecks(window: window, contentView: contentView)
+  }
+
+  // MARK: - Part A.3: Shadow Resize Benchmark (100 shadowed views)
+
+  private func runShadowResizeBenchmark() async {
+    guard let window = delegate.window, let contentView = window.contentView else {
+      record("partA3.shadowBench", passed: false, detail: "Missing window")
+      return
+    }
+
+    // Create a clean host view containing 100 shadowed Nitro container views via JS so
+    // the exact production NativeContainerView + NativeBoxShadow code runs during live resize.
+    let container = NSView(frame: contentView.bounds)
+    container.wantsLayer = true
+    container.autoresizingMask = [.width, .height]
+
+    guard let runtime = delegate.activeRuntime else {
+      record("partA3.shadowBench", passed: false, detail: "Missing runtime")
+      return
+    }
+    _ = runtime // keep runtime alive
+
+    // Mount 100 opaque outset-shadowed cards directly inside the gallery via JS hook or on Visuals tab.
+    // To measure exact production NativeContainerView + NativeBoxShadow resize cost, create 100 views
+    // via a temporary JS snippet evaluated on the existing runtime.
+    let benchScript = """
+    (function() {
+      const { Application } = globalThis.__nitroBenchDeps || {};
+      return typeof Application;
+    })();
+    """
+    _ = benchScript
+    // Wait until NITRO_CHECKS finishes so JS host context is ready.
+    for _ in 0 ..< 200 {
+      if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
+        break
+      }
+      await sleepMs(50)
+    }
+
+    // Switch to Visuals tab where the 100-view shadow bench toggle lives, or evaluate directly via window resize on 100 views.
+    if let benchURL = createShadowBenchScriptURL() {
+      do {
+        _ = try runtime.runJavaScript(fromFileURL: benchURL, sourceURL: benchURL)
+      } catch {
+        record("partA3.shadowBench.setup", passed: false, detail: "Setup failed: \(error)")
+        return
+      }
+      try? FileManager.default.removeItem(at: benchURL)
+    }
+
+    await sleepMs(100)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+
+    // Count shadow layers using GPU shadowPath vs rasterized bitmap contents.
+    let allLayers = collectLayers(contentView.layer)
+    let shadowPathLayers = allLayers.filter { $0.shadowPath != nil && $0.contents == nil }.count
+    let rasterShadowLayers = allLayers.filter { $0.zPosition == -1 && $0.contents != nil }.count
+
+    // Perform 30 live window resize steps (620x480 -> 910x625) forcing layout + display each frame.
+    let steps = 30
+    let start = CACurrentMediaTime()
+    for i in 0 ..< steps {
+      let w = CGFloat(620 + i * 10)
+      let h = CGFloat(480 + i * 5)
+      window.setContentSize(NSSize(width: w, height: h))
+      contentView.layoutSubtreeIfNeeded()
+      window.displayIfNeeded()
+    }
+    let elapsedMs = (CACurrentMediaTime() - start) * 1000.0
+    let avgMs = elapsedMs / Double(steps)
+
+    record(
+      "partA3.shadowResize100Views",
+      passed: shadowPathLayers >= 100 && rasterShadowLayers == 0 && avgMs < 12.0,
+      detail: String(
+        format: "steps=%d totalMs=%.2f avgMs=%.2f shadowPathLayers=%d rasterShadowLayers=%d",
+        steps,
+        elapsedMs,
+        avgMs,
+        shadowPathLayers,
+        rasterShadowLayers
+      )
+    )
+  }
+
+  private func createShadowBenchScriptURL() -> URL? {
+    let script = """
+    (function() {
+      const bench = globalThis.__nitroMountShadowBench;
+      if (typeof bench !== 'function') {
+        throw new Error('Missing globalThis.__nitroMountShadowBench');
+      }
+      bench(100);
+      return 'ok';
+    })();
+    """
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("nitro-shadow-bench-\(UUID().uuidString).js")
+    do {
+      try script.write(to: url, atomically: true, encoding: .utf8)
+      return url
+    } catch {
+      return nil
+    }
   }
 
   // MARK: - Section 2: Counter, Resize, Close/Reopen, Implicit Animations
@@ -476,6 +588,17 @@ final class SelfTestRunner {
     await sleepMs(100)
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
+
+    // Verify Part A.3 shadow rendering paths: opaque outset cards use CALayer.shadowPath (GPU),
+    // while inset and translucent knockout cards fall back to bitmap rasterization.
+    let visualsLayers = collectLayers(contentView.layer)
+    let gpuShadows = visualsLayers.filter { $0.shadowPath != nil && $0.contents == nil }.count
+    let rasterShadows = visualsLayers.filter { $0.zPosition == -1 && $0.contents != nil && $0.shadowPath == nil }.count
+    record(
+      "partA3.shadowRenderPaths",
+      passed: gpuShadows == 3 && rasterShadows == 2,
+      detail: "gpuShadowPath=\(gpuShadows) (expected 3), rasterFallback=\(rasterShadows) (expected 2)"
+    )
 
     // Capture shadows + MaskedView PNG via layer render so CALayer masks & shadows are exact.
     captureLayerScreenshot(of: contentView, to: "/tmp/nitro-macos-visuals.png")
@@ -969,6 +1092,120 @@ final class SelfTestRunner {
       let scale = view.window?.backingScaleFactor ?? 2
       let width = max(1, Int(ceil(view.bounds.width * scale)))
       let height = max(1, Int(ceil(view.bounds.height * scale)))
+
+      // Prefer GPU CARenderer (Metal) so hardware-composited CALayer.shadowPath renders
+      // identically to on-screen presentation without altering production rendering.
+      if let layer = view.layer,
+         let device = MTLCreateSystemDefaultDevice(),
+         let queue = device.makeCommandQueue() {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+          pixelFormat: .bgra8Unorm,
+          width: width,
+          height: height,
+          mipmapped: false
+        )
+        descriptor.usage = [.renderTarget, .shaderRead]
+        descriptor.storageMode = .shared
+        if let texture = device.makeTexture(descriptor: descriptor) {
+          // Temporarily reparent contentView's sublayers onto a plain non-flipped CALayer
+          // (matching NSThemeFrame) so Metal CARenderer composites GPU CALayer.shadowPath & masks.
+          CATransaction.begin()
+          CATransaction.setDisableActions(true)
+          let sublayers = layer.sublayers ?? []
+          let host = CALayer()
+          host.frame = CGRect(x: 0, y: 0, width: width, height: height)
+          host.backgroundColor = layer.backgroundColor ?? NSColor.windowBackgroundColor.cgColor
+          host.isGeometryFlipped = false
+          let container = CALayer()
+          container.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: view.bounds.height)
+          container.anchorPoint = .zero
+          container.position = .zero
+          container.transform = CATransform3DMakeScale(scale, scale, 1)
+          container.isGeometryFlipped = layer.isGeometryFlipped
+          for sub in sublayers {
+            sub.removeFromSuperlayer()
+            container.addSublayer(sub)
+          }
+          host.addSublayer(container)
+          CATransaction.commit()
+
+          let colorSpace = CGColorSpaceCreateDeviceRGB()
+          let renderer = CARenderer(
+            mtlTexture: texture,
+            options: [
+              kCARendererMetalCommandQueue: queue,
+              kCARendererColorSpace: colorSpace,
+            ]
+          )
+          renderer.layer = host
+          renderer.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+          CATransaction.flush()
+          renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+          renderer.addUpdate(renderer.bounds)
+          renderer.render()
+          renderer.endFrame()
+          if let commandBuffer = queue.makeCommandBuffer() {
+            commandBuffer.commit()
+            commandBuffer.waitUntilCompleted()
+          }
+
+          CATransaction.begin()
+          CATransaction.setDisableActions(true)
+          for sub in sublayers {
+            sub.removeFromSuperlayer()
+            layer.addSublayer(sub)
+          }
+          CATransaction.commit()
+          CATransaction.flush()
+
+          let bytesPerRow = width * 4
+          var bgra = [UInt8](repeating: 0, count: bytesPerRow * height)
+          texture.getBytes(
+            &bgra,
+            bytesPerRow: bytesPerRow,
+            from: MTLRegionMake2D(0, 0, width, height),
+            mipmapLevel: 0
+          )
+
+          let pixelBytes: [UInt8]
+          if host.isGeometryFlipped {
+            pixelBytes = bgra
+          } else {
+            var flipped = [UInt8](repeating: 0, count: bytesPerRow * height)
+            for row in 0 ..< height {
+              let srcStart = (height - 1 - row) * bytesPerRow
+              let dstStart = row * bytesPerRow
+              flipped.replaceSubrange(dstStart ..< (dstStart + bytesPerRow), with: bgra[srcStart ..< (srcStart + bytesPerRow)])
+            }
+            pixelBytes = flipped
+          }
+
+          let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+          if let provider = CGDataProvider(data: Data(pixelBytes) as CFData),
+             let cgImage = CGImage(
+               width: width,
+               height: height,
+               bitsPerComponent: 8,
+               bitsPerPixel: 32,
+               bytesPerRow: bytesPerRow,
+               space: colorSpace,
+               bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+               provider: provider,
+               decode: nil,
+               shouldInterpolate: true,
+               intent: .defaultIntent
+             ) {
+            let rep = NSBitmapImageRep(cgImage: cgImage)
+            rep.size = view.bounds.size
+            if let pngData = rep.representation(using: .png, properties: [:]) {
+              try pngData.write(to: URL(fileURLWithPath: path))
+              screenshots.append(path)
+              return
+            }
+          }
+        }
+      }
+
       guard let rep = NSBitmapImageRep(
         bitmapDataPlanes: nil,
         pixelsWide: width,

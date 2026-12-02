@@ -56,10 +56,50 @@ function TabButton({
   )
 }
 
+declare global {
+  var __nitroMountShadowBench: ((count: number) => void) | undefined
+}
+
+function ShadowBenchGrid({ count }: { count: number }) {
+  const rows = 10
+  const cols = Math.max(1, Math.ceil(count / rows))
+  const rowIndices = Array.from({ length: rows }, (_, r) => r)
+  const colIndices = Array.from({ length: cols }, (_, c) => c)
+  return (
+    <View layout={{ flex: 1, padding: 8, gap: 6 }}>
+      {rowIndices.map((r) => (
+        <View key={r} layout={{ flex: 1, flexDirection: 'row', gap: 6 }}>
+          {colIndices.map((c) => (
+            <View
+              key={c}
+              style={{
+                background: '#ffffff',
+                cornerRadius: 8,
+                boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 14, spreadDistance: 0, color: '#1e3a8a44' }],
+              }}
+              layout={{ flex: 1 }}
+            />
+          ))}
+        </View>
+      ))}
+    </View>
+  )
+}
+
 export function App() {
   const controller = useRootContext()
   const [activeTab, setActiveTab] = useState<ScreenId>('counter')
   const [checksReport, setChecksReport] = useState<string>('')
+  const [shadowBenchCount, setShadowBenchCount] = useState<number>(0)
+
+  useEffect(() => {
+    globalThis.__nitroMountShadowBench = (count: number) => {
+      setShadowBenchCount(count)
+    }
+    return () => {
+      globalThis.__nitroMountShadowBench = undefined
+    }
+  }, [])
 
   useEffect(() => {
     let mounted = true
@@ -131,13 +171,19 @@ export function App() {
       </View>
 
       <View layout={{ flex: 1 }}>
-        {activeTab === 'counter' ? <CounterScreen /> : null}
-        {activeTab === 'transforms' ? <TransformsTextScreen /> : null}
-        {activeTab === 'scroll' ? <ScrollScreen /> : null}
-        {activeTab === 'inputs' ? <TextInputScreen /> : null}
-        {activeTab === 'images' ? <ImageFontsScreen /> : null}
-        {activeTab === 'visuals' ? <VisualsAnimScreen /> : null}
-        {activeTab === 'gestures' ? <GesturesKeysScreen /> : null}
+        {shadowBenchCount > 0 ? (
+          <ShadowBenchGrid count={shadowBenchCount} />
+        ) : (
+          <>
+            {activeTab === 'counter' ? <CounterScreen /> : null}
+            {activeTab === 'transforms' ? <TransformsTextScreen /> : null}
+            {activeTab === 'scroll' ? <ScrollScreen /> : null}
+            {activeTab === 'inputs' ? <TextInputScreen /> : null}
+            {activeTab === 'images' ? <ImageFontsScreen /> : null}
+            {activeTab === 'visuals' ? <VisualsAnimScreen /> : null}
+            {activeTab === 'gestures' ? <GesturesKeysScreen /> : null}
+          </>
+        )}
       </View>
 
       {checksReport !== '' ? (

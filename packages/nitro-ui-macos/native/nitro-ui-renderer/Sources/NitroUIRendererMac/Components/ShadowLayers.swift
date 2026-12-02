@@ -86,6 +86,8 @@ final class NativeBoxShadow {
     guard !edge.isNull, !edge.isEmpty else {
       layer.isHidden = true
       layer.contents = nil
+      layer.shadowPath = nil
+      layer.shadowOpacity = 0
       return
     }
 
@@ -101,12 +103,44 @@ final class NativeBoxShadow {
     layer.isHidden = isHidden
     guard !isHidden else {
       layer.contents = nil
+      layer.shadowPath = nil
+      layer.shadowOpacity = 0
       return
     }
 
     let blurRadius = CGFloat(options.blurRadius)
+    let shadowRadius = blurRadius / 2
     let padding = ceil(2 * blurRadius) + 2
-    let canvasRect: CGRect = inset ? edge : offset.insetBy(dx: -padding, dy: -padding)
+    let shadowExtent = offset.insetBy(dx: -padding, dy: -padding)
+
+    // Use GPU-accelerated CALayer.shadowPath when the shadow does not require interior
+    // knockout or inset clipping (matching iOS NativeBoxShadow). Keep CPU bitmap
+    // rasterization only for inset shadows and outset shadows behind translucent fills
+    // whose penumbra overlaps the interior.
+    if !inset && (content.opaqueFill || !box.intersects(shadowExtent)) {
+      layer.contents = nil
+      layer.mask = nil
+      // Host layer is already flipped (FlippedView); keeping `isGeometryFlipped = false`
+      // inherits top-down coordinates without double-flipping shadowPath.
+      layer.isGeometryFlipped = false
+      layer.contentsScale = content.displayScale
+      layer.frame = box
+      layer.shadowColor = color
+      layer.shadowOffset = .zero
+      layer.shadowOpacity = 1
+      layer.shadowRadius = shadowRadius
+      layer.shadowPath = silhouette
+      return
+    }
+
+    // Fallback to CPU rasterization for inset shadows and translucent knockout shadows.
+    layer.shadowOpacity = 0
+    layer.shadowPath = nil
+    layer.shadowColor = nil
+    layer.isGeometryFlipped = false
+    layer.contentsGravity = .resize
+
+    let canvasRect: CGRect = inset ? edge : shadowExtent
     let scale = content.displayScale
     let pixelWidth = Int(ceil(canvasRect.width * scale))
     let pixelHeight = Int(ceil(canvasRect.height * scale))
