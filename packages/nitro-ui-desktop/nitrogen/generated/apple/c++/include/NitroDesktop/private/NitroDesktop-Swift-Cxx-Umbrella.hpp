@@ -18,10 +18,20 @@
 #pragma redefine_extname $sSo7margeloO5nitroO0087Callback__cxxLRef__cxxConstNitroDesktopDesktopKeyEventVoid_IwCHxaEFbaDigIwvbHBelakCoadgVMa _nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__DesktopKeyEvent
 #pragma redefine_extname $sSo7margeloO5nitroO0091Callback__cxxLRef__cxxConstNitroDesktopDesktopPointerEventVoid_xFCFzaCIbaBjgEyubyGelakEpadgVMa _nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__DesktopPointerEvent
 #pragma redefine_extname $sSo7margeloO5nitroO0081Callback__cxxLRef__cxxConstNitroDesktopDropEventVoid_HjCAvaCBbaBhgEuvbBFdlakEmadgVMa _nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__DropEvent
+#pragma redefine_extname $sSo7margeloO5nitroO00100Callback__cxxLRef__cxxConstNitroDesktopSourceListContextMenuEventVoid_ElIGCaaBDcaFkgCBaubFDflakFradgVMa _nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__SourceListContextMenuEvent
+#pragma redefine_extname $sSo7margeloO5nitroO0095Callback__cxxLRef__cxxConstNitroDesktopSourceListReorderEventVoid_gdIIAaaDAcaHjgGzubBJelakDqadgVMa _nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__SourceListReorderEvent
 #pragma redefine_extname $sSo7margeloO5nitroO0063CallbackNitroDesktopTrayClickButtonVoid_zqGBpaBCaaFegCpDaBHdJdgVMa _nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__TrayClickButton
 #pragma redefine_extname $sSo7margeloO5nitroO0037CallbackCBoolVoid_HdFCfaHmaBagEgxsHbgVMa _nitro_NitroDesktop_metadata_Callback_void_bool
 #pragma redefine_extname $sSo7margeloO5nitroO0058CallbackCBoolCDoubleCDoubleVoid_HHFFlhahaJxaDdgAhiGcDGbudgVMa _nitro_NitroDesktop_metadata_Callback_void_bool_double_double
+#pragma redefine_extname $sSo7margeloO5nitroO0039CallbackCDoubleVoid_kiFBgaBoaFagChHsicgVMa _nitro_NitroDesktop_metadata_Callback_void_double
 #pragma redefine_extname $sSo7margeloO5nitroO0051CallbackCDoubleCDoubleVoid_kxADjhaaHtaBcgAgAbzCbHcgVMa _nitro_NitroDesktop_metadata_Callback_void_double_double
+#pragma redefine_extname $sSo7margeloO5nitroO0082CallbackCDouble__cxxLRef__cxxConstswiftStringVoid_ucHGtEaaIJaaHggGkzdFbIJcuakCladgVMa _nitro_NitroDesktop_metadata_Callback_void_double_swift__String
+#pragma redefine_extname $sSo7margeloO5nitroO0079Callback__cxxLRef__cxxConstswiftArrayCDoubleVoid_jbCCtaEIaaDggIspbBGdlaklDkaadgVMa _nitro_NitroDesktop_metadata_Callback_void_swift__Array_double_
+#pragma redefine_extname $sSo7margeloO5nitroO0071Callback__cxxLRef__cxxConstswiftStringVoid_ixBFqaCEaaBfgEqqbBJclakEjadgVMa _nitro_NitroDesktop_metadata_Callback_void_swift__String
+#pragma redefine_extname $sSo7margeloO5nitroO0080Callback__cxxLRef__cxxConstswiftStringCBoolVoid_HHGHsfaaEIaaDggFmqczbDHdlakIkakgVMa _nitro_NitroDesktop_metadata_Callback_void_swift__String_bool
+#pragma redefine_extname $sSo7margeloO5nitroO0082Callback__cxxLRef__cxxConstswiftStringCDoubleVoid_idHGthaaIJaaHggJmucybHJdlakClamgVMa _nitro_NitroDesktop_metadata_Callback_void_swift__String_double
+#pragma redefine_extname $sSo7margeloO5nitroO00124Callback__cxxLRef__cxxConstswiftStringCDouble__cxxLRef__cxxConstswiftStringVoid_sGIBHahaEaaFBdaJmgBtiHjtbDbHEhlakGakInaIbadgVMa _nitro_NitroDesktop_metadata_Callback_void_swift__String_double_swift__String
+#pragma redefine_extname $sSo7margeloO5nitroO00113Callback__cxxLRef__cxxConstswiftString__cxxLRef__cxxConstswiftStringVoid_srDAEaEaaJFcaDlgFrkeubGaADilakxkJmaJaadgVMa _nitro_NitroDesktop_metadata_Callback_void_swift__String_swift__String
 #pragma clang diagnostic pop
 // Private C++ implementation includes. Never import this umbrella from Swift.
 // Include Swift defined types. They define swift::Optional and swift::Array,
@@ -59,8 +69,28 @@
 #include <NitroDesktop/private/SwiftContainer_swift__Array___NitroDesktop__DisplayInfo_-Swift.hpp>
 #include <NitroDesktop/private/PowerEventType-Swift.hpp>
 #include <NitroModules/Result.hpp>
+#include <NitroUIRenderer/private/HybridViewSpec_cxx-Swift.hpp>
+#include <NitroUIRenderer/private/EdgeInsets-Swift.hpp>
+#include <NitroUIRenderer/private/Corner-Swift.hpp>
+#include <NitroUIRenderer/private/CornerCurve-Swift.hpp>
+#include <NitroUIRenderer/private/Point3D-Swift.hpp>
+#include <NitroUIRenderer/private/Frame-Swift.hpp>
+#include <NitroUIRenderer/private/HybridAnimatorSpec_cxx-Swift.hpp>
+#include <NitroUIRenderer/private/HybridGestureRecognizerSpec_cxx-Swift.hpp>
+#include <NitroUIRenderer/private/AnimationCurve-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopButtonSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/DesktopButtonVariant-Swift.hpp>
+#include <NitroDesktop/private/DesktopButtonRole-Swift.hpp>
+#include <NitroDesktop/private/ControlSize-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopCheckboxSpec_cxx-Swift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopClipboardSpec_cxx-Swift.hpp>
 #include <NitroUIRenderer/private/HybridImageSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopColorWellSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/ColorWellStyle-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopComboBoxSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopDatePickerSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/DatePickerMode-Swift.hpp>
+#include <NitroDesktop/private/DatePickerStyle-Swift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopDialogSpec_cxx-Swift.hpp>
 #include <NitroDesktop/private/OpenDialogResult-Swift.hpp>
 #include <NitroModules/Promise.hpp>
@@ -76,14 +106,36 @@
 #include <NitroDesktop/private/MenuItemType-Swift.hpp>
 #include <NitroDesktop/private/MenuItemRole-Swift.hpp>
 #include <NitroDesktop/private/FlatMenuItem-Swift.hpp>
-#include <NitroUIRenderer/private/HybridViewSpec_cxx-Swift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopNotificationsSpec_cxx-Swift.hpp>
 #include <NitroDesktop/private/NotificationPermission-Swift.hpp>
 #include <NitroDesktop/private/NotificationAction-Swift.hpp>
 #include <NitroDesktop/private/NotificationOptions-Swift.hpp>
 #include <NitroDesktop/private/NotificationClickEvent-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopPopUpButtonSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/SelectOption-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopProgressIndicatorSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/ProgressVariant-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopRadioGroupSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/RadioOption-Swift.hpp>
+#include <NitroDesktop/private/RadioOrientation-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopSearchFieldSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopSegmentedControlSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/SegmentedSegment-Swift.hpp>
+#include <NitroDesktop/private/SegmentedTrackingMode-Swift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopShellSpec_cxx-Swift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopShortcutsSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopSliderSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopSourceListSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/SourceListItem-Swift.hpp>
+#include <NitroDesktop/private/SourceListReorderEvent-Swift.hpp>
+#include <NitroDesktop/private/SourceListContextMenuEvent-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopStepperSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopSwitchSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopToolbarSpec_cxx-Swift.hpp>
+#include <NitroDesktop/private/ToolbarStyle-Swift.hpp>
+#include <NitroDesktop/private/ToolbarDisplayMode-Swift.hpp>
+#include <NitroDesktop/private/ToolbarItemKind-Swift.hpp>
+#include <NitroDesktop/private/ToolbarItemConfig-Swift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopTraySpec_cxx-Swift.hpp>
 #include <NitroDesktop/private/TrayClickButton-Swift.hpp>
 #include <NitroDesktop/private/TrayOptions-Swift.hpp>

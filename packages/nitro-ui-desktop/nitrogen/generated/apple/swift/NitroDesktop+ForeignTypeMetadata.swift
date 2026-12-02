@@ -54,6 +54,20 @@ public func __nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__DropEven
   return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void___NitroDesktop__DropEvent.self as Any.Type, to: UnsafeRawPointer.self), 0)
 }
 
+/// Exported copy of `$sSo7margeloO5nitroO00100Callback__cxxLRef__cxxConstNitroDesktopSourceListContextMenuEventVoid_ElIGCaaBDcaFkgCBaubFDflakFradgVMa`, the type metadata accessor of `margelo.nitro.Callback<((__cxxLRef<__cxxConst<NitroDesktop.SourceListContextMenuEvent>>) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__SourceListContextMenuEvent")
+public func __nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__SourceListContextMenuEvent(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void___NitroDesktop__SourceListContextMenuEvent.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0095Callback__cxxLRef__cxxConstNitroDesktopSourceListReorderEventVoid_gdIIAaaDAcaHjgGzubBJelakDqadgVMa`, the type metadata accessor of `margelo.nitro.Callback<((__cxxLRef<__cxxConst<NitroDesktop.SourceListReorderEvent>>) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__SourceListReorderEvent")
+public func __nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__SourceListReorderEvent(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void___NitroDesktop__SourceListReorderEvent.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
 /// Exported copy of `$sSo7margeloO5nitroO0063CallbackNitroDesktopTrayClickButtonVoid_zqGBpaBCaaFegCpDaBHdJdgVMa`, the type metadata accessor of `margelo.nitro.Callback<((NitroDesktop.TrayClickButton) -> Void)>`.
 @_silgen_name("nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__TrayClickButton")
 public func __nitro_NitroDesktop_metadata_Callback_void___NitroDesktop__TrayClickButton(_ request: UInt) -> (UnsafeRawPointer, UInt) {
@@ -75,9 +89,65 @@ public func __nitro_NitroDesktop_metadata_Callback_void_bool_double_double(_ req
   return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_bool_double_double.self as Any.Type, to: UnsafeRawPointer.self), 0)
 }
 
+/// Exported copy of `$sSo7margeloO5nitroO0039CallbackCDoubleVoid_kiFBgaBoaFagChHsicgVMa`, the type metadata accessor of `margelo.nitro.Callback<((CDouble) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void_double")
+public func __nitro_NitroDesktop_metadata_Callback_void_double(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_double.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
 /// Exported copy of `$sSo7margeloO5nitroO0051CallbackCDoubleCDoubleVoid_kxADjhaaHtaBcgAgAbzCbHcgVMa`, the type metadata accessor of `margelo.nitro.Callback<((CDouble, CDouble) -> Void)>`.
 @_silgen_name("nitro_NitroDesktop_metadata_Callback_void_double_double")
 public func __nitro_NitroDesktop_metadata_Callback_void_double_double(_ request: UInt) -> (UnsafeRawPointer, UInt) {
   // Imported C++ records' metadata is always complete (MetadataState::Complete).
   return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_double_double.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0082CallbackCDouble__cxxLRef__cxxConstswiftStringVoid_ucHGtEaaIJaaHggGkzdFbIJcuakCladgVMa`, the type metadata accessor of `margelo.nitro.Callback<((CDouble, __cxxLRef<__cxxConst<swift.String>>) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void_double_swift__String")
+public func __nitro_NitroDesktop_metadata_Callback_void_double_swift__String(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_double_swift__String.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0079Callback__cxxLRef__cxxConstswiftArrayCDoubleVoid_jbCCtaEIaaDggIspbBGdlaklDkaadgVMa`, the type metadata accessor of `margelo.nitro.Callback<((__cxxLRef<__cxxConst<swift.Array<CDouble>>>) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void_swift__Array_double_")
+public func __nitro_NitroDesktop_metadata_Callback_void_swift__Array_double_(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_swift__Array_double_.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0071Callback__cxxLRef__cxxConstswiftStringVoid_ixBFqaCEaaBfgEqqbBJclakEjadgVMa`, the type metadata accessor of `margelo.nitro.Callback<((__cxxLRef<__cxxConst<swift.String>>) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void_swift__String")
+public func __nitro_NitroDesktop_metadata_Callback_void_swift__String(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_swift__String.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0080Callback__cxxLRef__cxxConstswiftStringCBoolVoid_HHGHsfaaEIaaDggFmqczbDHdlakIkakgVMa`, the type metadata accessor of `margelo.nitro.Callback<((__cxxLRef<__cxxConst<swift.String>>, CBool) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void_swift__String_bool")
+public func __nitro_NitroDesktop_metadata_Callback_void_swift__String_bool(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_swift__String_bool.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO0082Callback__cxxLRef__cxxConstswiftStringCDoubleVoid_idHGthaaIJaaHggJmucybHJdlakClamgVMa`, the type metadata accessor of `margelo.nitro.Callback<((__cxxLRef<__cxxConst<swift.String>>, CDouble) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void_swift__String_double")
+public func __nitro_NitroDesktop_metadata_Callback_void_swift__String_double(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_swift__String_double.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO00124Callback__cxxLRef__cxxConstswiftStringCDouble__cxxLRef__cxxConstswiftStringVoid_sGIBHahaEaaFBdaJmgBtiHjtbDbHEhlakGakInaIbadgVMa`, the type metadata accessor of `margelo.nitro.Callback<((__cxxLRef<__cxxConst<swift.String>>, CDouble, __cxxLRef<__cxxConst<swift.String>>) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void_swift__String_double_swift__String")
+public func __nitro_NitroDesktop_metadata_Callback_void_swift__String_double_swift__String(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_swift__String_double_swift__String.self as Any.Type, to: UnsafeRawPointer.self), 0)
+}
+
+/// Exported copy of `$sSo7margeloO5nitroO00113Callback__cxxLRef__cxxConstswiftString__cxxLRef__cxxConstswiftStringVoid_srDAEaEaaJFcaDlgFrkeubGaADilakxkJmaJaadgVMa`, the type metadata accessor of `margelo.nitro.Callback<((__cxxLRef<__cxxConst<swift.String>>, __cxxLRef<__cxxConst<swift.String>>) -> Void)>`.
+@_silgen_name("nitro_NitroDesktop_metadata_Callback_void_swift__String_swift__String")
+public func __nitro_NitroDesktop_metadata_Callback_void_swift__String_swift__String(_ request: UInt) -> (UnsafeRawPointer, UInt) {
+  // Imported C++ records' metadata is always complete (MetadataState::Complete).
+  return (unsafeBitCast(margelo.nitro.desktop.swift_bridge.Callback_void_swift__String_swift__String.self as Any.Type, to: UnsafeRawPointer.self), 0)
 }

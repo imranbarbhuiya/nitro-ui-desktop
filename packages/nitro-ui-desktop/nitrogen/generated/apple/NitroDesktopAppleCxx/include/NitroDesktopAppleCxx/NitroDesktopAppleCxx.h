@@ -39,10 +39,50 @@ namespace NitroDesktop { class SwiftContainer_swift__Array___NitroDesktop__Displ
 // Forward declaration of `PowerEventType` to properly resolve imports.
 namespace NitroDesktop { class PowerEventType; }
 #include <NitroModules/Result.hpp>
+// Forward declaration of `HybridViewSpec_cxx` to properly resolve imports.
+namespace NitroUIRenderer { class HybridViewSpec_cxx; }
+// Forward declaration of `EdgeInsets` to properly resolve imports.
+namespace NitroUIRenderer { class EdgeInsets; }
+// Forward declaration of `Corner` to properly resolve imports.
+namespace NitroUIRenderer { class Corner; }
+// Forward declaration of `CornerCurve` to properly resolve imports.
+namespace NitroUIRenderer { class CornerCurve; }
+// Forward declaration of `Point3D` to properly resolve imports.
+namespace NitroUIRenderer { class Point3D; }
+// Forward declaration of `Frame` to properly resolve imports.
+namespace NitroUIRenderer { class Frame; }
+// Forward declaration of `HybridAnimatorSpec_cxx` to properly resolve imports.
+namespace NitroUIRenderer { class HybridAnimatorSpec_cxx; }
+// Forward declaration of `HybridGestureRecognizerSpec_cxx` to properly resolve imports.
+namespace NitroUIRenderer { class HybridGestureRecognizerSpec_cxx; }
+// Forward declaration of `AnimationCurve` to properly resolve imports.
+namespace NitroUIRenderer { class AnimationCurve; }
+// Forward declaration of `HybridNativeDesktopButtonSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopButtonSpec_cxx; }
+// Forward declaration of `DesktopButtonVariant` to properly resolve imports.
+namespace NitroDesktop { class DesktopButtonVariant; }
+// Forward declaration of `DesktopButtonRole` to properly resolve imports.
+namespace NitroDesktop { class DesktopButtonRole; }
+// Forward declaration of `ControlSize` to properly resolve imports.
+namespace NitroDesktop { class ControlSize; }
+// Forward declaration of `HybridNativeDesktopCheckboxSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopCheckboxSpec_cxx; }
 // Forward declaration of `HybridNativeDesktopClipboardSpec_cxx` to properly resolve imports.
 namespace NitroDesktop { class HybridNativeDesktopClipboardSpec_cxx; }
 // Forward declaration of `HybridImageSpec_cxx` to properly resolve imports.
 namespace NitroUIRenderer { class HybridImageSpec_cxx; }
+// Forward declaration of `HybridNativeDesktopColorWellSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopColorWellSpec_cxx; }
+// Forward declaration of `ColorWellStyle` to properly resolve imports.
+namespace NitroDesktop { class ColorWellStyle; }
+// Forward declaration of `HybridNativeDesktopComboBoxSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopComboBoxSpec_cxx; }
+// Forward declaration of `HybridNativeDesktopDatePickerSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopDatePickerSpec_cxx; }
+// Forward declaration of `DatePickerMode` to properly resolve imports.
+namespace NitroDesktop { class DatePickerMode; }
+// Forward declaration of `DatePickerStyle` to properly resolve imports.
+namespace NitroDesktop { class DatePickerStyle; }
 // Forward declaration of `HybridNativeDesktopDialogSpec_cxx` to properly resolve imports.
 namespace NitroDesktop { class HybridNativeDesktopDialogSpec_cxx; }
 // Forward declaration of `OpenDialogResult` to properly resolve imports.
@@ -72,8 +112,6 @@ namespace NitroDesktop { class MenuItemType; }
 namespace NitroDesktop { class MenuItemRole; }
 // Forward declaration of `FlatMenuItem` to properly resolve imports.
 namespace NitroDesktop { class FlatMenuItem; }
-// Forward declaration of `HybridViewSpec_cxx` to properly resolve imports.
-namespace NitroUIRenderer { class HybridViewSpec_cxx; }
 // Forward declaration of `HybridNativeDesktopNotificationsSpec_cxx` to properly resolve imports.
 namespace NitroDesktop { class HybridNativeDesktopNotificationsSpec_cxx; }
 // Forward declaration of `NotificationPermission` to properly resolve imports.
@@ -84,10 +122,56 @@ namespace NitroDesktop { class NotificationAction; }
 namespace NitroDesktop { class NotificationOptions; }
 // Forward declaration of `NotificationClickEvent` to properly resolve imports.
 namespace NitroDesktop { class NotificationClickEvent; }
+// Forward declaration of `HybridNativeDesktopPopUpButtonSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopPopUpButtonSpec_cxx; }
+// Forward declaration of `SelectOption` to properly resolve imports.
+namespace NitroDesktop { class SelectOption; }
+// Forward declaration of `HybridNativeDesktopProgressIndicatorSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopProgressIndicatorSpec_cxx; }
+// Forward declaration of `ProgressVariant` to properly resolve imports.
+namespace NitroDesktop { class ProgressVariant; }
+// Forward declaration of `HybridNativeDesktopRadioGroupSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopRadioGroupSpec_cxx; }
+// Forward declaration of `RadioOption` to properly resolve imports.
+namespace NitroDesktop { class RadioOption; }
+// Forward declaration of `RadioOrientation` to properly resolve imports.
+namespace NitroDesktop { class RadioOrientation; }
+// Forward declaration of `HybridNativeDesktopSearchFieldSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopSearchFieldSpec_cxx; }
+// Forward declaration of `HybridNativeDesktopSegmentedControlSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopSegmentedControlSpec_cxx; }
+// Forward declaration of `SegmentedSegment` to properly resolve imports.
+namespace NitroDesktop { class SegmentedSegment; }
+// Forward declaration of `SegmentedTrackingMode` to properly resolve imports.
+namespace NitroDesktop { class SegmentedTrackingMode; }
 // Forward declaration of `HybridNativeDesktopShellSpec_cxx` to properly resolve imports.
 namespace NitroDesktop { class HybridNativeDesktopShellSpec_cxx; }
 // Forward declaration of `HybridNativeDesktopShortcutsSpec_cxx` to properly resolve imports.
 namespace NitroDesktop { class HybridNativeDesktopShortcutsSpec_cxx; }
+// Forward declaration of `HybridNativeDesktopSliderSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopSliderSpec_cxx; }
+// Forward declaration of `HybridNativeDesktopSourceListSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopSourceListSpec_cxx; }
+// Forward declaration of `SourceListItem` to properly resolve imports.
+namespace NitroDesktop { class SourceListItem; }
+// Forward declaration of `SourceListReorderEvent` to properly resolve imports.
+namespace NitroDesktop { class SourceListReorderEvent; }
+// Forward declaration of `SourceListContextMenuEvent` to properly resolve imports.
+namespace NitroDesktop { class SourceListContextMenuEvent; }
+// Forward declaration of `HybridNativeDesktopStepperSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopStepperSpec_cxx; }
+// Forward declaration of `HybridNativeDesktopSwitchSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopSwitchSpec_cxx; }
+// Forward declaration of `HybridNativeDesktopToolbarSpec_cxx` to properly resolve imports.
+namespace NitroDesktop { class HybridNativeDesktopToolbarSpec_cxx; }
+// Forward declaration of `ToolbarStyle` to properly resolve imports.
+namespace NitroDesktop { class ToolbarStyle; }
+// Forward declaration of `ToolbarDisplayMode` to properly resolve imports.
+namespace NitroDesktop { class ToolbarDisplayMode; }
+// Forward declaration of `ToolbarItemKind` to properly resolve imports.
+namespace NitroDesktop { class ToolbarItemKind; }
+// Forward declaration of `ToolbarItemConfig` to properly resolve imports.
+namespace NitroDesktop { class ToolbarItemConfig; }
 // Forward declaration of `HybridNativeDesktopTraySpec_cxx` to properly resolve imports.
 namespace NitroDesktop { class HybridNativeDesktopTraySpec_cxx; }
 // Forward declaration of `TrayClickButton` to properly resolve imports.
@@ -126,24 +210,58 @@ namespace NitroDesktop { class DesktopWindowOptions; }
 // Forward declaration of `HybridNativeDesktopAppSpecSwift` to properly resolve imports.
 namespace margelo::nitro::desktop { class HybridNativeDesktopAppSpecSwift; }
 #include <NitroModules/NitroDefines.hpp>
+// Forward declaration of `HybridViewSpecSwift` to properly resolve imports.
+namespace margelo::nitro::renderer { class HybridViewSpecSwift; }
+// Forward declaration of `HybridAnimatorSpecSwift` to properly resolve imports.
+namespace margelo::nitro::renderer { class HybridAnimatorSpecSwift; }
+// Forward declaration of `HybridGestureRecognizerSpecSwift` to properly resolve imports.
+namespace margelo::nitro::renderer { class HybridGestureRecognizerSpecSwift; }
+// Forward declaration of `HybridNativeDesktopButtonSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopButtonSpecSwift; }
+// Forward declaration of `HybridNativeDesktopCheckboxSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopCheckboxSpecSwift; }
 // Forward declaration of `HybridNativeDesktopClipboardSpecSwift` to properly resolve imports.
 namespace margelo::nitro::desktop { class HybridNativeDesktopClipboardSpecSwift; }
 // Forward declaration of `HybridImageSpecSwift` to properly resolve imports.
 namespace margelo::nitro::renderer { class HybridImageSpecSwift; }
+// Forward declaration of `HybridNativeDesktopColorWellSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopColorWellSpecSwift; }
+// Forward declaration of `HybridNativeDesktopComboBoxSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopComboBoxSpecSwift; }
+// Forward declaration of `HybridNativeDesktopDatePickerSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopDatePickerSpecSwift; }
 // Forward declaration of `HybridNativeDesktopDialogSpecSwift` to properly resolve imports.
 namespace margelo::nitro::desktop { class HybridNativeDesktopDialogSpecSwift; }
 // Forward declaration of `HybridNativeDesktopWindowSpecSwift` to properly resolve imports.
 namespace margelo::nitro::desktop { class HybridNativeDesktopWindowSpecSwift; }
 // Forward declaration of `HybridNativeDesktopMenuSpecSwift` to properly resolve imports.
 namespace margelo::nitro::desktop { class HybridNativeDesktopMenuSpecSwift; }
-// Forward declaration of `HybridViewSpecSwift` to properly resolve imports.
-namespace margelo::nitro::renderer { class HybridViewSpecSwift; }
 // Forward declaration of `HybridNativeDesktopNotificationsSpecSwift` to properly resolve imports.
 namespace margelo::nitro::desktop { class HybridNativeDesktopNotificationsSpecSwift; }
+// Forward declaration of `HybridNativeDesktopPopUpButtonSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopPopUpButtonSpecSwift; }
+// Forward declaration of `HybridNativeDesktopProgressIndicatorSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopProgressIndicatorSpecSwift; }
+// Forward declaration of `HybridNativeDesktopRadioGroupSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopRadioGroupSpecSwift; }
+// Forward declaration of `HybridNativeDesktopSearchFieldSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopSearchFieldSpecSwift; }
+// Forward declaration of `HybridNativeDesktopSegmentedControlSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopSegmentedControlSpecSwift; }
 // Forward declaration of `HybridNativeDesktopShellSpecSwift` to properly resolve imports.
 namespace margelo::nitro::desktop { class HybridNativeDesktopShellSpecSwift; }
 // Forward declaration of `HybridNativeDesktopShortcutsSpecSwift` to properly resolve imports.
 namespace margelo::nitro::desktop { class HybridNativeDesktopShortcutsSpecSwift; }
+// Forward declaration of `HybridNativeDesktopSliderSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopSliderSpecSwift; }
+// Forward declaration of `HybridNativeDesktopSourceListSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopSourceListSpecSwift; }
+// Forward declaration of `HybridNativeDesktopStepperSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopStepperSpecSwift; }
+// Forward declaration of `HybridNativeDesktopSwitchSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopSwitchSpecSwift; }
+// Forward declaration of `HybridNativeDesktopToolbarSpecSwift` to properly resolve imports.
+namespace margelo::nitro::desktop { class HybridNativeDesktopToolbarSpecSwift; }
 // Forward declaration of `HybridNativeDesktopTraySpecSwift` to properly resolve imports.
 namespace margelo::nitro::desktop { class HybridNativeDesktopTraySpecSwift; }
 // Forward declaration of `HybridNativeDesktopViewAttachmentSpecSwift` to properly resolve imports.
@@ -192,6 +310,47 @@ namespace margelo::nitro::desktop::swift_bridge {
   void callAndForget_Callback_void___NitroDesktop__PowerEventType(const Callback_void___NitroDesktop__PowerEventType& callback, const void* NON_NULL param0);
   Callback_void___NitroDesktop__PowerEventType create_Callback_void___NitroDesktop__PowerEventType(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(const void* NON_NULL param0)> closure);
   using Result_double = Result<double, margelo::nitro::desktop::swift_bridge::ResultTag>;
+  using std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_ = std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift>;
+  using std__weak_ptr_margelo__nitro__renderer__HybridViewSpec_ = std::weak_ptr<margelo::nitro::renderer::HybridViewSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__renderer__HybridViewSpec_ weakify_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(const std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_ create_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(const std::shared_ptr<HybridObject>& value);
+  using std__shared_ptr_margelo__nitro__renderer__HybridAnimatorSpec_ = std::shared_ptr<margelo::nitro::renderer::HybridAnimatorSpecSwift>;
+  using std__weak_ptr_margelo__nitro__renderer__HybridAnimatorSpec_ = std::weak_ptr<margelo::nitro::renderer::HybridAnimatorSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__renderer__HybridAnimatorSpec_ weakify_std__shared_ptr_margelo__nitro__renderer__HybridAnimatorSpec_(const std__shared_ptr_margelo__nitro__renderer__HybridAnimatorSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__renderer__HybridAnimatorSpec_ create_std__shared_ptr_margelo__nitro__renderer__HybridAnimatorSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__renderer__HybridAnimatorSpec_(const std::shared_ptr<HybridObject>& value);
+  using std__shared_ptr_margelo__nitro__renderer__HybridGestureRecognizerSpec_ = std::shared_ptr<margelo::nitro::renderer::HybridGestureRecognizerSpecSwift>;
+  using std__weak_ptr_margelo__nitro__renderer__HybridGestureRecognizerSpec_ = std::weak_ptr<margelo::nitro::renderer::HybridGestureRecognizerSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__renderer__HybridGestureRecognizerSpec_ weakify_std__shared_ptr_margelo__nitro__renderer__HybridGestureRecognizerSpec_(const std__shared_ptr_margelo__nitro__renderer__HybridGestureRecognizerSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__renderer__HybridGestureRecognizerSpec_ create_std__shared_ptr_margelo__nitro__renderer__HybridGestureRecognizerSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__renderer__HybridGestureRecognizerSpec_(const std::shared_ptr<HybridObject>& value);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopButtonSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopButtonSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopButtonSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopButtonSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopButtonSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopButtonSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopButtonSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopButtonSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopButtonSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopButtonSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopButton_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopButtonSpec_& value);
+  using Callback_void_bool = Callback<void(bool)>;
+  Result<void, margelo::nitro::desktop::swift_bridge::ResultTag> callSync_Callback_void_bool(const Callback_void_bool& callback, bool param0) noexcept;
+  Callback_void_bool create_Callback_void_bool(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(bool param0)> closure);
+  using Result_void_ = Result<void*, margelo::nitro::desktop::swift_bridge::ResultTag>;
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopCheckboxSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopCheckboxSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopCheckboxSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopCheckboxSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopCheckboxSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopCheckboxSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopCheckboxSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopCheckboxSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopCheckboxSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopCheckboxSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopCheckbox_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopCheckboxSpec_& value);
   using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopClipboardSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopClipboardSpecSwift>;
   using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopClipboardSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopClipboardSpecSwift>;
   inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopClipboardSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopClipboardSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopClipboardSpec_& value) {
@@ -206,7 +365,33 @@ namespace margelo::nitro::desktop::swift_bridge {
   }
   std__shared_ptr_margelo__nitro__renderer__HybridImageSpec_ create_std__shared_ptr_margelo__nitro__renderer__HybridImageSpec_(void* NON_NULL pointer);
   void* NON_NULL get_std__shared_ptr_margelo__nitro__renderer__HybridImageSpec_(const std::shared_ptr<HybridObject>& value);
-  using Result_void_ = Result<void*, margelo::nitro::desktop::swift_bridge::ResultTag>;
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopColorWellSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopColorWellSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopColorWellSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopColorWellSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopColorWellSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopColorWellSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopColorWellSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopColorWellSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopColorWellSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopColorWellSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopColorWell_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopColorWellSpec_& value);
+  using Callback_void_double = Callback<void(double)>;
+  Result<void, margelo::nitro::desktop::swift_bridge::ResultTag> callSync_Callback_void_double(const Callback_void_double& callback, double param0) noexcept;
+  Callback_void_double create_Callback_void_double(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(double param0)> closure);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopComboBoxSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopComboBoxSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopComboBoxSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopComboBoxSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopComboBoxSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopComboBoxSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopComboBoxSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopComboBoxSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopComboBoxSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopComboBoxSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopComboBox_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopComboBoxSpec_& value);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopDatePickerSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopDatePickerSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopDatePickerSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopDatePickerSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopDatePickerSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopDatePickerSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopDatePickerSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopDatePickerSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopDatePickerSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopDatePickerSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopDatePicker_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopDatePickerSpec_& value);
   using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopDialogSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopDialogSpecSwift>;
   using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopDialogSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopDialogSpecSwift>;
   inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopDialogSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopDialogSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopDialogSpec_& value) {
@@ -246,13 +431,6 @@ namespace margelo::nitro::desktop::swift_bridge {
   }
   std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopMenuSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopMenuSpec_(void* NON_NULL pointer);
   void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopMenuSpec_(const std::shared_ptr<HybridObject>& value);
-  using std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_ = std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift>;
-  using std__weak_ptr_margelo__nitro__renderer__HybridViewSpec_ = std::weak_ptr<margelo::nitro::renderer::HybridViewSpecSwift>;
-  inline std__weak_ptr_margelo__nitro__renderer__HybridViewSpec_ weakify_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(const std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_& value) {
-    return value;
-  }
-  std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_ create_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(void* NON_NULL pointer);
-  void* NON_NULL get_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(const std::shared_ptr<HybridObject>& value);
   using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopNotificationsSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopNotificationsSpecSwift>;
   using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopNotificationsSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopNotificationsSpecSwift>;
   inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopNotificationsSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopNotificationsSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopNotificationsSpec_& value) {
@@ -277,6 +455,61 @@ namespace margelo::nitro::desktop::swift_bridge {
   Promise<void> callAsync_Callback_void___NitroDesktop__NotificationClickEvent(const Callback_void___NitroDesktop__NotificationClickEvent& callback, const void* NON_NULL param0);
   void callAndForget_Callback_void___NitroDesktop__NotificationClickEvent(const Callback_void___NitroDesktop__NotificationClickEvent& callback, const void* NON_NULL param0);
   Callback_void___NitroDesktop__NotificationClickEvent create_Callback_void___NitroDesktop__NotificationClickEvent(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(const void* NON_NULL param0)> closure);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopPopUpButtonSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopPopUpButtonSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopPopUpButtonSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopPopUpButtonSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopPopUpButtonSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopPopUpButtonSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopPopUpButtonSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopPopUpButtonSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopPopUpButtonSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopPopUpButtonSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopPopUpButton_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopPopUpButtonSpec_& value);
+  using Callback_void_swift__String_double = Callback<void(const swift::String&, double)>;
+  Result<void, margelo::nitro::desktop::swift_bridge::ResultTag> callSync_Callback_void_swift__String_double(const Callback_void_swift__String_double& callback, const void* NON_NULL param0, double param1) noexcept;
+  Promise<void> callAsync_Callback_void_swift__String_double(const Callback_void_swift__String_double& callback, const void* NON_NULL param0, double param1);
+  void callAndForget_Callback_void_swift__String_double(const Callback_void_swift__String_double& callback, const void* NON_NULL param0, double param1);
+  Callback_void_swift__String_double create_Callback_void_swift__String_double(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(const void* NON_NULL param0, double param1)> closure);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopProgressIndicatorSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopProgressIndicatorSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopProgressIndicatorSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopProgressIndicatorSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopProgressIndicatorSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopProgressIndicatorSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopProgressIndicatorSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopProgressIndicatorSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopProgressIndicatorSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopProgressIndicatorSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopProgressIndicator_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopProgressIndicatorSpec_& value);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopRadioGroupSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopRadioGroupSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopRadioGroupSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopRadioGroupSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopRadioGroupSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopRadioGroupSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopRadioGroupSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopRadioGroupSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopRadioGroupSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopRadioGroupSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopRadioGroup_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopRadioGroupSpec_& value);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSearchFieldSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopSearchFieldSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopSearchFieldSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopSearchFieldSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopSearchFieldSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSearchFieldSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSearchFieldSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSearchFieldSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSearchFieldSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSearchFieldSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopSearchField_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSearchFieldSpec_& value);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSegmentedControlSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopSegmentedControlSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopSegmentedControlSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopSegmentedControlSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopSegmentedControlSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSegmentedControlSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSegmentedControlSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSegmentedControlSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSegmentedControlSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSegmentedControlSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopSegmentedControl_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSegmentedControlSpec_& value);
+  using Callback_void_double_swift__String = Callback<void(double, const swift::String&)>;
+  Result<void, margelo::nitro::desktop::swift_bridge::ResultTag> callSync_Callback_void_double_swift__String(const Callback_void_double_swift__String& callback, double param0, const void* NON_NULL param1) noexcept;
+  Promise<void> callAsync_Callback_void_double_swift__String(const Callback_void_double_swift__String& callback, double param0, const void* NON_NULL param1);
+  void callAndForget_Callback_void_double_swift__String(const Callback_void_double_swift__String& callback, double param0, const void* NON_NULL param1);
+  Callback_void_double_swift__String create_Callback_void_double_swift__String(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(double param0, const void* NON_NULL param1)> closure);
+  using Callback_void_swift__Array_double_ = Callback<void(const swift::Array<double>&)>;
+  Result<void, margelo::nitro::desktop::swift_bridge::ResultTag> callSync_Callback_void_swift__Array_double_(const Callback_void_swift__Array_double_& callback, const void* NON_NULL param0) noexcept;
+  Promise<void> callAsync_Callback_void_swift__Array_double_(const Callback_void_swift__Array_double_& callback, const void* NON_NULL param0);
+  void callAndForget_Callback_void_swift__Array_double_(const Callback_void_swift__Array_double_& callback, const void* NON_NULL param0);
+  Callback_void_swift__Array_double_ create_Callback_void_swift__Array_double_(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(const void* NON_NULL param0)> closure);
   using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopShellSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopShellSpecSwift>;
   using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopShellSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopShellSpecSwift>;
   inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopShellSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopShellSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopShellSpec_& value) {
@@ -291,6 +524,71 @@ namespace margelo::nitro::desktop::swift_bridge {
   }
   std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopShortcutsSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopShortcutsSpec_(void* NON_NULL pointer);
   void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopShortcutsSpec_(const std::shared_ptr<HybridObject>& value);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSliderSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopSliderSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopSliderSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopSliderSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopSliderSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSliderSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSliderSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSliderSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSliderSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSliderSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopSlider_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSliderSpec_& value);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSourceListSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopSourceListSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopSourceListSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopSourceListSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopSourceListSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSourceListSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSourceListSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSourceListSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSourceListSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSourceListSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopSourceList_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSourceListSpec_& value);
+  using Callback_void_swift__String_bool = Callback<void(const swift::String&, bool)>;
+  Result<void, margelo::nitro::desktop::swift_bridge::ResultTag> callSync_Callback_void_swift__String_bool(const Callback_void_swift__String_bool& callback, const void* NON_NULL param0, bool param1) noexcept;
+  Promise<void> callAsync_Callback_void_swift__String_bool(const Callback_void_swift__String_bool& callback, const void* NON_NULL param0, bool param1);
+  void callAndForget_Callback_void_swift__String_bool(const Callback_void_swift__String_bool& callback, const void* NON_NULL param0, bool param1);
+  Callback_void_swift__String_bool create_Callback_void_swift__String_bool(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(const void* NON_NULL param0, bool param1)> closure);
+  using Callback_void___NitroDesktop__SourceListReorderEvent = Callback<void(const ::NitroDesktop::SourceListReorderEvent&)>;
+  Result<void, margelo::nitro::desktop::swift_bridge::ResultTag> callSync_Callback_void___NitroDesktop__SourceListReorderEvent(const Callback_void___NitroDesktop__SourceListReorderEvent& callback, const void* NON_NULL param0) noexcept;
+  Promise<void> callAsync_Callback_void___NitroDesktop__SourceListReorderEvent(const Callback_void___NitroDesktop__SourceListReorderEvent& callback, const void* NON_NULL param0);
+  void callAndForget_Callback_void___NitroDesktop__SourceListReorderEvent(const Callback_void___NitroDesktop__SourceListReorderEvent& callback, const void* NON_NULL param0);
+  Callback_void___NitroDesktop__SourceListReorderEvent create_Callback_void___NitroDesktop__SourceListReorderEvent(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(const void* NON_NULL param0)> closure);
+  using Callback_void___NitroDesktop__SourceListContextMenuEvent = Callback<void(const ::NitroDesktop::SourceListContextMenuEvent&)>;
+  Result<void, margelo::nitro::desktop::swift_bridge::ResultTag> callSync_Callback_void___NitroDesktop__SourceListContextMenuEvent(const Callback_void___NitroDesktop__SourceListContextMenuEvent& callback, const void* NON_NULL param0) noexcept;
+  Promise<void> callAsync_Callback_void___NitroDesktop__SourceListContextMenuEvent(const Callback_void___NitroDesktop__SourceListContextMenuEvent& callback, const void* NON_NULL param0);
+  void callAndForget_Callback_void___NitroDesktop__SourceListContextMenuEvent(const Callback_void___NitroDesktop__SourceListContextMenuEvent& callback, const void* NON_NULL param0);
+  Callback_void___NitroDesktop__SourceListContextMenuEvent create_Callback_void___NitroDesktop__SourceListContextMenuEvent(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(const void* NON_NULL param0)> closure);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopStepperSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopStepperSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopStepperSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopStepperSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopStepperSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopStepperSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopStepperSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopStepperSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopStepperSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopStepperSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopStepper_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopStepperSpec_& value);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSwitchSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopSwitchSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopSwitchSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopSwitchSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopSwitchSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSwitchSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSwitchSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSwitchSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSwitchSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSwitchSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopSwitch_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopSwitchSpec_& value);
+  using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopToolbarSpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopToolbarSpecSwift>;
+  using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopToolbarSpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopToolbarSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopToolbarSpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopToolbarSpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopToolbarSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopToolbarSpec_ create_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopToolbarSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopToolbarSpec_(const std::shared_ptr<HybridObject>& value);
+  std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift> upcast_NativeDesktopToolbar_to_View(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopToolbarSpec_& value);
+  using Callback_void_swift__String_double_swift__String = Callback<void(const swift::String&, double, const swift::String&)>;
+  Result<void, margelo::nitro::desktop::swift_bridge::ResultTag> callSync_Callback_void_swift__String_double_swift__String(const Callback_void_swift__String_double_swift__String& callback, const void* NON_NULL param0, double param1, const void* NON_NULL param2) noexcept;
+  Promise<void> callAsync_Callback_void_swift__String_double_swift__String(const Callback_void_swift__String_double_swift__String& callback, const void* NON_NULL param0, double param1, const void* NON_NULL param2);
+  void callAndForget_Callback_void_swift__String_double_swift__String(const Callback_void_swift__String_double_swift__String& callback, const void* NON_NULL param0, double param1, const void* NON_NULL param2);
+  Callback_void_swift__String_double_swift__String create_Callback_void_swift__String_double_swift__String(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(const void* NON_NULL param0, double param1, const void* NON_NULL param2)> closure);
+  using Callback_void_swift__String_swift__String = Callback<void(const swift::String&, const swift::String&)>;
+  Result<void, margelo::nitro::desktop::swift_bridge::ResultTag> callSync_Callback_void_swift__String_swift__String(const Callback_void_swift__String_swift__String& callback, const void* NON_NULL param0, const void* NON_NULL param1) noexcept;
+  Promise<void> callAsync_Callback_void_swift__String_swift__String(const Callback_void_swift__String_swift__String& callback, const void* NON_NULL param0, const void* NON_NULL param1);
+  void callAndForget_Callback_void_swift__String_swift__String(const Callback_void_swift__String_swift__String& callback, const void* NON_NULL param0, const void* NON_NULL param1);
+  Callback_void_swift__String_swift__String create_Callback_void_swift__String_swift__String(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(const void* NON_NULL param0, const void* NON_NULL param1)> closure);
   using std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopTraySpec_ = std::shared_ptr<margelo::nitro::desktop::HybridNativeDesktopTraySpecSwift>;
   using std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopTraySpec_ = std::weak_ptr<margelo::nitro::desktop::HybridNativeDesktopTraySpecSwift>;
   inline std__weak_ptr_margelo__nitro__desktop__HybridNativeDesktopTraySpec_ weakify_std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopTraySpec_(const std__shared_ptr_margelo__nitro__desktop__HybridNativeDesktopTraySpec_& value) {
@@ -321,9 +619,6 @@ namespace margelo::nitro::desktop::swift_bridge {
   Promise<void> callAsync_Callback_void___NitroDesktop__DesktopPointerEvent(const Callback_void___NitroDesktop__DesktopPointerEvent& callback, const void* NON_NULL param0);
   void callAndForget_Callback_void___NitroDesktop__DesktopPointerEvent(const Callback_void___NitroDesktop__DesktopPointerEvent& callback, const void* NON_NULL param0);
   Callback_void___NitroDesktop__DesktopPointerEvent create_Callback_void___NitroDesktop__DesktopPointerEvent(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(const void* NON_NULL param0)> closure);
-  using Callback_void_bool = Callback<void(bool)>;
-  Result<void, margelo::nitro::desktop::swift_bridge::ResultTag> callSync_Callback_void_bool(const Callback_void_bool& callback, bool param0) noexcept;
-  Callback_void_bool create_Callback_void_bool(std::function<Result<void, margelo::nitro::desktop::swift_bridge::ResultTag>(bool param0)> closure);
   using Callback_bool___NitroDesktop__DesktopKeyEvent = Callback<bool(const ::NitroDesktop::DesktopKeyEvent&)>;
   Result<bool, margelo::nitro::desktop::swift_bridge::ResultTag> callSync_Callback_bool___NitroDesktop__DesktopKeyEvent(const Callback_bool___NitroDesktop__DesktopKeyEvent& callback, const void* NON_NULL param0) noexcept;
   Promise<bool> callAsync_Callback_bool___NitroDesktop__DesktopKeyEvent(const Callback_bool___NitroDesktop__DesktopKeyEvent& callback, const void* NON_NULL param0);

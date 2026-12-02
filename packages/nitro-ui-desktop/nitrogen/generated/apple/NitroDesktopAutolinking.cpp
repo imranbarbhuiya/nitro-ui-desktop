@@ -9,12 +9,27 @@
 #include <NitroModules/HybridClassRegistry.hpp>
 
 #include <NitroDesktop/private/HybridNativeDesktopAppSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopButtonSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopCheckboxSpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopClipboardSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopColorWellSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopComboBoxSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopDatePickerSpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopDialogSpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopMenuSpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopNotificationsSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopPopUpButtonSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopProgressIndicatorSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopRadioGroupSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopSearchFieldSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopSegmentedControlSpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopShellSpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopShortcutsSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopSliderSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopSourceListSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopStepperSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopSwitchSpecSwift.hpp>
+#include <NitroDesktop/private/HybridNativeDesktopToolbarSpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopTraySpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopViewAttachmentSpecSwift.hpp>
 #include <NitroDesktop/private/HybridNativeDesktopWindowSpecSwift.hpp>
@@ -25,12 +40,27 @@ namespace margelo::nitro::desktop {
     using namespace margelo::nitro::desktop;
 
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopApp", HybridNativeDesktopAppSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopButton", HybridNativeDesktopButtonSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopCheckbox", HybridNativeDesktopCheckboxSpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopClipboard", HybridNativeDesktopClipboardSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopColorWell", HybridNativeDesktopColorWellSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopComboBox", HybridNativeDesktopComboBoxSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopDatePicker", HybridNativeDesktopDatePickerSpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopDialog", HybridNativeDesktopDialogSpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopMenu", HybridNativeDesktopMenuSpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopNotifications", HybridNativeDesktopNotificationsSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopPopUpButton", HybridNativeDesktopPopUpButtonSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopProgressIndicator", HybridNativeDesktopProgressIndicatorSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopRadioGroup", HybridNativeDesktopRadioGroupSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopSearchField", HybridNativeDesktopSearchFieldSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopSegmentedControl", HybridNativeDesktopSegmentedControlSpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopShell", HybridNativeDesktopShellSpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopShortcuts", HybridNativeDesktopShortcutsSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopSlider", HybridNativeDesktopSliderSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopSourceList", HybridNativeDesktopSourceListSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopStepper", HybridNativeDesktopStepperSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopSwitch", HybridNativeDesktopSwitchSpecSwift::Class::get());
+    HybridClassRegistry::registerHybridClass("desktop.NativeDesktopToolbar", HybridNativeDesktopToolbarSpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopTray", HybridNativeDesktopTraySpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopViewAttachment", HybridNativeDesktopViewAttachmentSpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("desktop.NativeDesktopWindow", HybridNativeDesktopWindowSpecSwift::Class::get());

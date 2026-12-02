@@ -62,7 +62,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     applyNitroTransform()
   }
 
-  public override func viewDidMoveToWindow() {
+  open override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     applyNitroTransform()
   }

@@ -9,10 +9,50 @@
         "language": "swift"
       }
     },
+    "NativeDesktopButton": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopButton"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopCheckbox": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopCheckbox"
+        },
+        "language": "swift"
+      }
+    },
     "NativeDesktopClipboard": {
       "apple": {
         "implementation": {
           "className": "HybridDesktopClipboard"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopColorWell": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopColorWell"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopComboBox": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopComboBox"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopDatePicker": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopDatePicker"
         },
         "language": "swift"
       }
@@ -41,6 +81,46 @@
         "language": "swift"
       }
     },
+    "NativeDesktopPopUpButton": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopPopUpButton"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopProgressIndicator": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopProgressIndicator"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopRadioGroup": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopRadioGroup"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopSearchField": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopSearchField"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopSegmentedControl": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopSegmentedControl"
+        },
+        "language": "swift"
+      }
+    },
     "NativeDesktopShell": {
       "apple": {
         "implementation": {
@@ -53,6 +133,46 @@
       "apple": {
         "implementation": {
           "className": "HybridDesktopShortcuts"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopSlider": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopSlider"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopSourceList": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopSourceList"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopStepper": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopStepper"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopSwitch": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopSwitch"
+        },
+        "language": "swift"
+      }
+    },
+    "NativeDesktopToolbar": {
+      "apple": {
+        "implementation": {
+          "className": "HybridDesktopToolbar"
         },
         "language": "swift"
       }
