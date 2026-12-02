@@ -73,6 +73,10 @@ final class SelfTestRunner {
       finish()
       return
     }
+    if let quitMode = ProcessInfo.processInfo.environment["NITRO_MACOS_QUIT_TEST"], !quitMode.isEmpty {
+      await runQuitAndClosePolicyTest(mode: quitMode)
+      return
+    }
 
     await runGalleryChecks()
 
@@ -268,6 +272,101 @@ final class SelfTestRunner {
   }
 
   // MARK: - ListView Checks & 100k DisplayLink Benchmark
+
+  private func runQuitAndClosePolicyTest(mode: String) async {
+    guard let window = delegate.window, let contentView = window.contentView else {
+      fputs("QUIT_TEST_ERROR: missing main window\n", stderr)
+      exit(1)
+    }
+    for _ in 0 ..< 200 {
+      if findText(in: contentView, prefix: "NITRO_CHECKS:") != nil {
+        break
+      }
+      await sleepMs(50)
+    }
+
+    let openSecondary = evalJS("globalThis.__nitroDesktopBridge.openQuitTestWindows(3)") ?? "0"
+    await sleepMs(120)
+    let visibleCount = NSApp.windows.filter { $0.isVisible }.count
+    print("QUIT_TEST[\(mode)]: opened secondary=\(openSecondary) visibleWindows=\(visibleCount)")
+    fflush(stdout)
+
+    switch mode {
+    case "cmdq":
+      // Exercise the exact App menu Cmd+Q key equivalent with 4 windows open.
+      let ts = ProcessInfo.processInfo.systemUptime
+      if let cmdQ = NSEvent.keyEvent(
+        with: .keyDown,
+        location: .zero,
+        modifierFlags: [.command],
+        timestamp: ts,
+        windowNumber: window.windowNumber,
+        context: nil,
+        characters: "q",
+        charactersIgnoringModifiers: "q",
+        isARepeat: false,
+        keyCode: 12
+      ) {
+        let handled = NSApp.mainMenu?.performKeyEquivalent(with: cmdQ) ?? false
+        print("QUIT_TEST[cmdq]: mainMenu.performKeyEquivalent=\(handled)")
+        fflush(stdout)
+      }
+      // If AppKit did not terminate within 1.5s, fail loudly.
+      await sleepMs(1500)
+      fputs("QUIT_TEST_FAIL[cmdq]: process did not terminate after Cmd+Q\n", stderr)
+      exit(2)
+
+    case "dock":
+      // Exercise Dock Quit (`NSApp.terminate(nil)`) with 4 windows open.
+      print("QUIT_TEST[dock]: calling NSApp.terminate(nil)")
+      fflush(stdout)
+      NSApp.terminate(nil)
+      await sleepMs(1500)
+      fputs("QUIT_TEST_FAIL[dock]: process did not terminate after Dock quit\n", stderr)
+      exit(2)
+
+    case "close_quit":
+      _ = evalJS("globalThis.__nitroDesktopBridge.setLastWindowClosePolicyForTest('quit')")
+      await sleepMs(60)
+      // Close main window first, then remaining secondary windows; AppKit should auto-terminate after the last closes.
+      window.close()
+      await sleepMs(100)
+      let remaining = NSApp.windows.filter { $0.isVisible }
+      print("QUIT_TEST[close_quit]: after main close, remainingVisible=\(remaining.count)")
+      fflush(stdout)
+      for win in remaining {
+        win.close()
+        await sleepMs(80)
+      }
+      await sleepMs(1500)
+      fputs("QUIT_TEST_FAIL[close_quit]: process did not terminate after last window closed under policy=quit\n", stderr)
+      exit(2)
+
+    case "close_keep":
+      _ = evalJS("globalThis.__nitroDesktopBridge.setLastWindowClosePolicyForTest('keepRunning')")
+      await sleepMs(60)
+      for win in NSApp.windows where win.isVisible {
+        win.close()
+        await sleepMs(60)
+      }
+      await sleepMs(450)
+      let visibleAfterAllClosed = NSApp.windows.filter { $0.isVisible }.count
+      _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+      await sleepMs(100)
+      let reopenedVisible = delegate.window?.isVisible ?? false
+      print("QUIT_TEST[close_keep]: stayedAlive=true visibleAfterClose=\(visibleAfterAllClosed) reopenedVisible=\(reopenedVisible)")
+      fflush(stdout)
+      if visibleAfterAllClosed == 0 && reopenedVisible {
+        NSApp.terminate(nil)
+      } else {
+        exit(3)
+      }
+
+    default:
+      fputs("QUIT_TEST_ERROR: unknown mode '\(mode)'\n", stderr)
+      exit(1)
+    }
+  }
 
   private func currentPhysFootprintMB() -> Double {
     var info = task_vm_info_data_t()

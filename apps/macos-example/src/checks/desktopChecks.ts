@@ -75,6 +75,8 @@ export interface DesktopTestBridge {
   resetAppEventListeners: () => string
   startShellTrashAndRecent: (tempFilePath: string) => string
   getShellTrashResult: () => string
+  openQuitTestWindows: (count: number) => string
+  setLastWindowClosePolicyForTest: (policy: 'quit' | 'keepRunning') => string
 }
 
 declare global {
@@ -865,5 +867,26 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
     },
 
     getShellTrashResult: () => shellTrashResult,
+
+    openQuitTestWindows: (count: number) => {
+      for (let i = 0; i < count; i += 1) {
+        const win = createDesktopWindow(
+          {
+            title: `Quit Test Window ${i + 1}`,
+            width: 300,
+            height: 200,
+            show: true,
+          },
+          () => createElement(View, { layout: { flex: 1 } }),
+        )
+        batchWindows.push(win)
+      }
+      return String(DesktopWindowManager.getOpenWindowCount())
+    },
+
+    setLastWindowClosePolicyForTest: (policy: 'quit' | 'keepRunning') => {
+      DesktopWindowManager.setLastWindowClosePolicy(policy)
+      return DesktopWindowManager.getLastWindowClosePolicy()
+    },
   }
 }
