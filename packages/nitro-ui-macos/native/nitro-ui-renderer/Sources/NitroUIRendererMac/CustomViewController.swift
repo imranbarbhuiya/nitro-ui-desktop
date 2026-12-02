@@ -161,6 +161,34 @@ public enum NitroWindowTeardown {
 
   @MainActor
   private static func stripSubtree(_ view: NSView) {
+    // Do not mutate internal subviews or built-in recognizers owned by AppKit system controls/effects.
+    if view is NSVisualEffectView || view is NSTextView {
+      return
+    }
+    if #available(macOS 26.0, *) {
+      if let glassView = view as? NSGlassEffectView {
+        if let content = glassView.contentView {
+          stripSubtree(content)
+          glassView.contentView = nil
+        }
+        return
+      }
+      if let containerView = view as? NSGlassEffectContainerView {
+        if let content = containerView.contentView {
+          stripSubtree(content)
+          containerView.contentView = nil
+        }
+        return
+      }
+    }
+    if let scrollView = view as? NSScrollView {
+      if let doc = scrollView.documentView {
+        stripSubtree(doc)
+        scrollView.documentView = nil
+      }
+      return
+    }
+
     for recognizer in view.gestureRecognizers {
       recognizer.target = nil
       recognizer.action = nil

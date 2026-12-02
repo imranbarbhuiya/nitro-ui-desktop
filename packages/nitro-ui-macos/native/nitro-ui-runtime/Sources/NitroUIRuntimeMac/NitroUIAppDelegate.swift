@@ -55,6 +55,20 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     return .terminateNow
   }
 
+  open func applicationWillTerminate(_ notification: Notification) {
+    autoreleasepool {
+      beforeReloadHandler?()
+      RegisterRootCallback.clear()
+      if let existingWindow = window {
+        NitroWindowTeardown.teardown(existingWindow)
+      }
+      window = nil
+      activeScene?.clearManagedWindows()
+      activeScene = nil
+      runtime = nil
+    }
+  }
+
   open func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
     return dockMenuProvider?()
   }
