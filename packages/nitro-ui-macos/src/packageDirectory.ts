@@ -1,0 +1,44 @@
+import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
+
+export function packageRoot(): string {
+  return resolve(import.meta.dir, '..')
+}
+
+export function tryPackageDirectory(name: string, fromRoots: string[]): string | undefined {
+  for (const root of fromRoots) {
+    try {
+      const anchor = join(root, 'package.json')
+      const require = createRequire(anchor)
+      const manifest = require.resolve(`${name}/package.json`)
+      return dirname(manifest)
+    } catch {
+      // Try next resolution root.
+    }
+  }
+  return undefined
+}
+
+export function packageDirectory(name: string, fromRoots: string[]): string {
+  const found = tryPackageDirectory(name, fromRoots)
+  if (found === undefined) {
+    throw new Error(`Cannot resolve package "${name}". Run \`bun install\` and ensure it is installed.`)
+  }
+  return found
+}
+
+export function resolutionRoots(appRoot: string): string[] {
+  const roots: string[] = [appRoot]
+  const cliDir = tryPackageDirectory('nitro-ui-cli', [appRoot])
+  if (cliDir !== undefined) {
+    roots.push(cliDir)
+  }
+  roots.push(packageRoot())
+  return roots
+}
+
+export async function readPackageManifest(path: string): Promise<unknown> {
+  const contents = await readFile(path, 'utf8')
+  return Bun.JSONC.parse(contents)
+}

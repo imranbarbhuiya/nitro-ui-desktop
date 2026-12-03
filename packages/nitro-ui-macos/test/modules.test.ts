@@ -1,0 +1,169 @@
+import { describe, expect, test } from 'bun:test'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { discoverMacModules, packageDeclaresMacOS } from '../src/modules'
+
+describe('packageDeclaresMacOS', () => {
+  test('detects macOS in single-line and multiline platforms declarations', () => {
+    expect(packageDeclaresMacOS('let package = Package(name: "A", platforms: [.macOS(.v13)])')).toBe(true)
+    expect(packageDeclaresMacOS('let package = Package(name: "A", platforms: [.iOS(.v16), .macOS(.v14)])')).toBe(true)
+    expect(
+      packageDeclaresMacOS(`
+        let package = Package(
+          name: "A",
+          platforms: [
+            .iOS(.v16),
+            SupportedPlatform.macOS(.v13),
+          ]
+        )
+      `),
+    ).toBe(true)
+  })
+
+  test('rejects iOS-only manifests and commented-out macOS declarations', () => {
+    expect(packageDeclaresMacOS('let package = Package(name: "A", platforms: [.iOS(.v16)])')).toBe(false)
+    expect(packageDeclaresMacOS('let package = Package(name: "A")')).toBe(false)
+    expect(
+      packageDeclaresMacOS(`
+        let package = Package(
+          name: "A",
+          platforms: [
+            .iOS(.v16),
+            // .macOS(.v13)
+            /* .macOS(.v14) */
+          ]
+        )
+      `),
+    ).toBe(false)
+    expect(
+      packageDeclaresMacOS(`
+        let note = "platforms: [.macOS(.v13)]"
+        let package = Package(name: "A", platforms: [.iOS(.v16)])
+      `),
+    ).toBe(false)
+  })
+})
+
+describe('discoverMacModules', () => {
+  test('discovers macOS deps, nitro-macos.json deps, overlay glass, local Modules/*, and skips non-Mac modules', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-modules-test-'))
+    try {
+      await writeFile(
+        join(dir, 'package.json'),
+        JSON.stringify({
+          name: 'consumer',
+          dependencies: {
+            'nitro-mmkv': '0.3.0',
+            'nitro-ui-desktop': '0.0.1',
+            'nitro-ui-glass': '0.3.0',
+            'ios-only-camera': '1.0.0',
+            'android-only-mod': '1.0.0',
+          },
+        }),
+      )
+
+      // 1. Cross-platform module with macOS in Package.swift (like nitro-mmkv)
+      const mmkvDir = join(dir, 'node_modules/nitro-mmkv')
+      await mkdir(mmkvDir, { recursive: true })
+      await writeFile(join(mmkvDir, 'package.json'), JSON.stringify({ name: 'nitro-mmkv', version: '0.3.0' }))
+      await writeFile(
+        join(mmkvDir, 'nitro.json'),
+        JSON.stringify({ environment: 'bare', cxxNamespace: ['storage'], apple: { moduleName: 'NitroStorage' } }),
+      )
+      await writeFile(join(mmkvDir, 'Package.swift'), 'let package = Package(name: "NitroStorage", platforms: [.iOS(.v16), .macOS(.v13)])')
+
+      // 2. macOS-only module using nitro-macos.json (like nitro-ui-desktop)
+      const desktopDir = join(dir, 'node_modules/nitro-ui-desktop')
+      await mkdir(desktopDir, { recursive: true })
+      await writeFile(join(desktopDir, 'package.json'), JSON.stringify({ name: 'nitro-ui-desktop', version: '0.0.1' }))
+      await writeFile(
+        join(desktopDir, 'nitro-macos.json'),
+        JSON.stringify({ environment: 'bare', cxxNamespace: ['desktop'], apple: { moduleName: 'NitroDesktop' } }),
+      )
+      await writeFile(join(desktopDir, 'Package.swift'), 'let package = Package(name: "NitroDesktop", platforms: [.macOS(.v13)])')
+
+      // 3. Upstream iOS-only Package.swift satisfied by nitro-ui-macos overlay (nitro-ui-glass)
+      const glassDir = join(dir, 'node_modules/nitro-ui-glass')
+      await mkdir(glassDir, { recursive: true })
+      await writeFile(join(glassDir, 'package.json'), JSON.stringify({ name: 'nitro-ui-glass', version: '0.3.0' }))
+      await writeFile(
+        join(glassDir, 'nitro.json'),
+        JSON.stringify({ environment: 'bare', cxxNamespace: ['glass'], apple: { moduleName: 'NitroGlass' } }),
+      )
+      await writeFile(join(glassDir, 'Package.swift'), 'let package = Package(name: "NitroGlass", platforms: [.iOS(.v16)])')
+
+      // 4. Third-party iOS-only module -> must be skipped with warning reason
+      const iosOnlyDir = join(dir, 'node_modules/ios-only-camera')
+      await mkdir(iosOnlyDir, { recursive: true })
+      await writeFile(join(iosOnlyDir, 'package.json'), JSON.stringify({ name: 'ios-only-camera', version: '1.0.0' }))
+      await writeFile(
+        join(iosOnlyDir, 'nitro.json'),
+        JSON.stringify({ environment: 'bare', cxxNamespace: ['camera'], apple: { moduleName: 'NitroCamera' } }),
+      )
+      await writeFile(join(iosOnlyDir, 'Package.swift'), 'let package = Package(name: "NitroCamera", platforms: [.iOS(.v16)])')
+
+      // 5. Android-only module (no Package.swift) -> must be skipped
+      const androidOnlyDir = join(dir, 'node_modules/android-only-mod')
+      await mkdir(androidOnlyDir, { recursive: true })
+      await writeFile(join(androidOnlyDir, 'package.json'), JSON.stringify({ name: 'android-only-mod', version: '1.0.0' }))
+      await writeFile(
+        join(androidOnlyDir, 'nitro.json'),
+        JSON.stringify({ environment: 'bare', cxxNamespace: ['droid'], apple: { moduleName: 'NitroDroid' } }),
+      )
+
+      // 6. Local app module under Modules/*
+      const localDir = join(dir, 'Modules/Greeter')
+      await mkdir(localDir, { recursive: true })
+      await writeFile(join(localDir, 'package.json'), JSON.stringify({ name: 'greeter', version: '1.0.0' }))
+      await writeFile(
+        join(localDir, 'nitro.json'),
+        JSON.stringify({ environment: 'bare', cxxNamespace: ['greeter'], apple: { moduleName: 'Greeter' } }),
+      )
+      await writeFile(join(localDir, 'Package.swift'), 'let package = Package(name: "Greeter", platforms: [.iOS(.v16), .macOS(.v13)])')
+
+      const result = await discoverMacModules(dir, ['Modules/*'])
+
+      const includedNames = result.included.map((item) => ({
+        name: item.name,
+        packageName: item.packageName,
+        overlay: item.overlay,
+        source: item.source,
+      }))
+      expect(includedNames).toEqual([
+        { name: 'Greeter', packageName: 'greeter', overlay: false, source: 'configured' },
+        { name: 'NitroStorage', packageName: 'nitro-mmkv', overlay: false, source: 'dependency' },
+        { name: 'NitroDesktop', packageName: 'nitro-ui-desktop', overlay: false, source: 'dependency' },
+        { name: 'NitroGlass', packageName: 'nitro-ui-glass', overlay: true, source: 'dependency' },
+      ])
+
+      const skippedNames = result.skipped.map((item) => ({
+        name: item.name,
+        packageName: item.packageName,
+      }))
+      expect(skippedNames).toEqual([
+        { name: 'NitroDroid', packageName: 'android-only-mod' },
+        { name: 'NitroCamera', packageName: 'ios-only-camera' },
+      ])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('rejects reserved NitroUI module names', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-modules-reserved-'))
+    try {
+      await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'consumer' }))
+      const localDir = join(dir, 'Modules/Bad')
+      await mkdir(localDir, { recursive: true })
+      await writeFile(
+        join(localDir, 'nitro.json'),
+        JSON.stringify({ environment: 'bare', cxxNamespace: ['bad'], apple: { moduleName: 'NitroUIConflict' } }),
+      )
+      await writeFile(join(localDir, 'Package.swift'), 'let package = Package(name: "NitroUIConflict", platforms: [.macOS(.v13)])')
+      await expect(discoverMacModules(dir, ['Modules/*'])).rejects.toThrow(/must have a unique module name/)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})

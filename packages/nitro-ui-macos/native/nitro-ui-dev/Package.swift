@@ -22,7 +22,7 @@ let package = Package(
   name: name,
   platforms: [.macOS(.v13)],
   products: [
-    .library(name: name, targets: ["\(name)Cxx", name, "\(name)SwiftBridge", "\(name)MacAutolinking"])
+    .library(name: name, targets: ["\(name)Cxx", name, "\(name)SwiftBridge"])
   ],
   dependencies: [
     .package(path: "../nitro-core"),
@@ -74,12 +74,6 @@ let package = Package(
       cxxSettings: cxxSettings + [
         .unsafeFlags(["-I${GENERATED_MODULEMAP_DIR}", "-fno-modules"])
       ]
-    ),
-    .target(
-      name: "\(name)MacAutolinking",
-      dependencies: [.target(name: "\(name)SwiftBridge")],
-      path: "Sources/NitroUIDevMacAutolinking",
-      cxxSettings: cxxSettings
     ),
   ],
   cxxLanguageStandard: .cxx20

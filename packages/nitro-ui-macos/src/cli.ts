@@ -1,0 +1,141 @@
+#!/usr/bin/env bun
+import { resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { parseArch } from './build'
+
+const usage = `Usage: nitro-ui-macos <command> [options]
+
+Commands:
+  create <AppName> [--no-install] [--package <spec>]
+      Create a new NitroUI ${'0.3.0'} app initialized for macOS.
+  init [--name <Name>] [--bundle-id <id>]
+      Add a macos/ project to an existing NitroUI app (never overwrites existing files).
+  prepare [--clean]
+      Verify NitroUI/nitro-core versions and stage .nitro/macos native packages and autolinking.
+  start [--port <port>]
+      Start the NitroUI dev server with the macOS platform transform.
+  build [--release] [--arch arm64|x86_64] [--clean]
+      Bundle JS/assets and build macos/build/<config>/<Name>.app.
+  run [--release] [--arch arm64|x86_64] [--skip-build] [--server <url>] [--no-dev-server] [-- <app args...>]
+      Build (unless --skip-build) and launch the macOS app.
+  package [--arch arm64|x86_64] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]
+      Build a Release .app and .dmg (ad-hoc signed by default; hardened runtime with --sign).
+
+Global options:
+  --root <directory>  Run against a specific app directory instead of the current directory.
+  --help, -h          Show this help message.
+`
+
+try {
+  const rawArgs = process.argv.slice(2)
+  const separatorIndex = rawArgs.indexOf('--')
+  const cliArgs = separatorIndex === -1 ? rawArgs : rawArgs.slice(0, separatorIndex)
+  const passthroughArgs = separatorIndex === -1 ? [] : rawArgs.slice(separatorIndex + 1)
+
+  const { values, positionals } = parseArgs({
+    args: cliArgs,
+    allowPositionals: true,
+    options: {
+      root: { type: 'string' },
+      name: { type: 'string' },
+      'bundle-id': { type: 'string' },
+      clean: { type: 'boolean', default: false },
+      release: { type: 'boolean', default: false },
+      arch: { type: 'string' },
+      'skip-build': { type: 'boolean', default: false },
+      server: { type: 'string' },
+      'no-dev-server': { type: 'boolean', default: false },
+      port: { type: 'string' },
+      sign: { type: 'string' },
+      notarize: { type: 'string' },
+      output: { type: 'string' },
+      'no-dmg': { type: 'boolean', default: false },
+      'no-install': { type: 'boolean', default: false },
+      package: { type: 'string' },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
+  })
+
+  const root = resolve(values.root ?? process.cwd())
+  const [command, target] = positionals
+
+  if (values.help || command === undefined) {
+    console.log(usage)
+  } else {
+    switch (command) {
+      case 'init': {
+        const { initMacOS } = await import('./init')
+        await initMacOS({ root: root, name: values.name, bundleId: values['bundle-id'] })
+        break
+      }
+      case 'prepare': {
+        const { prepareMacOS } = await import('./prepare')
+        await prepareMacOS(root, { clean: values.clean })
+        break
+      }
+      case 'start': {
+        const { startMacOSDevServer } = await import('./start')
+        let port: number | undefined
+        if (values.port !== undefined) {
+          port = Number(values.port)
+          if (Number.isInteger(port) === false || port < 1 || port > 65535) {
+            throw new Error(`Invalid port "${values.port}". Expected an integer between 1 and 65535.`)
+          }
+        }
+        await startMacOSDevServer({ root: root, port: port })
+        break
+      }
+      case 'build': {
+        const { buildMacOS } = await import('./build')
+        const arch = parseArch(values.arch)
+        await buildMacOS({ root: root, release: values.release, arch: arch, clean: values.clean })
+        break
+      }
+      case 'run': {
+        const { runMacOS } = await import('./runApp')
+        const arch = parseArch(values.arch)
+        await runMacOS({
+          root: root,
+          release: values.release,
+          arch: arch,
+          skipBuild: values['skip-build'],
+          serverURL: values.server,
+          noDevServer: values['no-dev-server'],
+          appArgs: passthroughArgs,
+        })
+        break
+      }
+      case 'package': {
+        const { packageMacOS } = await import('./packageApp')
+        const arch = parseArch(values.arch)
+        await packageMacOS({
+          root: root,
+          arch: arch,
+          signIdentity: values.sign,
+          notarizeProfile: values.notarize,
+          output: values.output,
+          noDmg: values['no-dmg'],
+        })
+        break
+      }
+      case 'create': {
+        if (target === undefined) {
+          throw new Error('Specify a project name or directory, for example: bunx nitro-ui-macos create MyApp')
+        }
+        const { createMacOSApp } = await import('./create')
+        await createMacOSApp({
+          destination: target,
+          noInstall: values['no-install'],
+          macosPackageSpec: values.package,
+        })
+        break
+      }
+      default:
+        throw new Error(`Unknown command "${command}". Run \`nitro-ui-macos --help\` for available commands.`)
+    }
+  }
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error)
+  console.error(message)
+  process.exitCode = 1
+}

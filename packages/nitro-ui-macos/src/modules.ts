@@ -1,0 +1,376 @@
+import { createHash } from 'node:crypto'
+import { readFile, realpath } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { z } from 'zod'
+import { fileExists, isMissingFile, writeChanged } from './files'
+import { packageDirectory, readPackageManifest, tryPackageDirectory } from './packageDirectory'
+import { run } from './run'
+import { SUPPORTED_NITRO_CORE_VERSION } from './versions'
+
+const identifier = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/)
+const versionSchema = z.object({ version: z.string() })
+const packageNameSchema = z.object({ name: z.string() })
+const dependencySchema = z.record(z.string(), z.string())
+const appDependenciesSchema = z.object({
+  dependencies: dependencySchema.optional(),
+  optionalDependencies: dependencySchema.optional(),
+})
+const bareModuleSchema = z.object({ environment: z.literal('bare') })
+const moduleSchema = bareModuleSchema.extend({
+  cxxNamespace: z.array(identifier).min(1),
+  apple: z.object({ moduleName: identifier }),
+})
+
+export const FRAMEWORK_PACKAGES = new Set([
+  'nitro-hermes',
+  'nitro-ui-layout',
+  'nitro-ui-layout-starlight',
+  'nitro-ui-layout-yoga',
+  'nitro-ui-core',
+  'nitro-ui-dev',
+  'nitro-networking',
+  'nitro-ui-renderer',
+  'nitro-ui-navigation',
+  'nitro-ui-runtime',
+  'nitro-ui-macos',
+])
+
+/** Optional upstream packages whose Mac native sources are supplied by nitro-ui-macos overlays. */
+export const OVERLAY_MODULES = new Set(['nitro-ui-glass'])
+
+export interface DiscoveredMacModule {
+  packageName: string
+  directory: string
+  name: string
+  wrapper: string
+  namespace: string
+  source: 'dependency' | 'configured'
+  overlay: boolean
+}
+
+export interface SkippedMacModule {
+  packageName: string
+  name: string
+  directory: string
+  reason: string
+}
+
+export interface ModuleDiscoveryResult {
+  included: DiscoveredMacModule[]
+  skipped: SkippedMacModule[]
+}
+
+// Strips Swift line comments and block comments while respecting string literals.
+function stripSwiftComments(source: string): string {
+  let result = ''
+  let i = 0
+  let inString = false
+  let blockDepth = 0
+
+  while (i < source.length) {
+    const ch = source[i]
+    const next = source[i + 1]
+
+    if (blockDepth > 0) {
+      if (ch === '/' && next === '*') {
+        blockDepth++
+        i += 2
+        continue
+      }
+      if (ch === '*' && next === '/') {
+        blockDepth--
+        i += 2
+        continue
+      }
+      if (ch === '\n') result += '\n'
+      i++
+      continue
+    }
+
+    if (inString) {
+      if (ch === '\\' && next !== undefined) {
+        i += 2
+        continue
+      }
+      if (ch === '"') {
+        result += '"'
+        inString = false
+      }
+      i++
+      continue
+    }
+
+    if (ch === '"') {
+      inString = true
+      result += ch
+      i++
+      continue
+    }
+
+    if (ch === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') {
+        i++
+      }
+      continue
+    }
+
+    if (ch === '/' && next === '*') {
+      blockDepth = 1
+      i += 2
+      continue
+    }
+
+    result += ch ?? ''
+    i++
+  }
+
+  return result
+}
+
+/**
+ * Checks whether a SwiftPM `Package.swift` manifest explicitly declares macOS support in its `platforms: [...]` list.
+ */
+export function packageDeclaresMacOS(manifestContents: string): boolean {
+  const cleaned = stripSwiftComments(manifestContents)
+  const platformsPattern = /\bplatforms\s*:\s*\[/g
+  let match = platformsPattern.exec(cleaned)
+  while (match !== null) {
+    let index = match.index + match[0].length
+    let depth = 1
+    let body = ''
+    while (index < cleaned.length && depth > 0) {
+      const ch = cleaned[index]
+      if (ch === '[') depth++
+      else if (ch === ']') depth--
+      if (depth > 0 && ch !== undefined) body += ch
+      index++
+    }
+    if (/(?:SupportedPlatform)?\.macOS\s*\(/.test(body)) {
+      return true
+    }
+    match = platformsPattern.exec(cleaned)
+  }
+  return false
+}
+
+async function findDependencyManifest(name: string, searchPaths: string[]): Promise<string | undefined> {
+  for (const searchPath of searchPaths) {
+    const path = join(searchPath, name, 'package.json')
+    if (await fileExists(path)) return path
+  }
+  return undefined
+}
+
+async function findNitroConfigFile(directory: string): Promise<string | undefined> {
+  const standard = join(directory, 'nitro.json')
+  if (await fileExists(standard)) return standard
+  const macOnly = join(directory, 'nitro-macos.json')
+  if (await fileExists(macOnly)) return macOnly
+  return undefined
+}
+
+async function findCandidateDirectories(
+  root: string,
+  patterns: string[],
+): Promise<Map<string, { source: 'dependency' | 'configured'; packageName: string }>> {
+  const manifestPath = join(root, 'package.json')
+  const manifestContents = await readPackageManifest(manifestPath)
+  const { dependencies, optionalDependencies } = appDependenciesSchema.parse(manifestContents)
+  const require = createRequire(manifestPath)
+  const directories = new Map<string, { source: 'dependency' | 'configured'; packageName: string }>()
+  const dependencyNames = Object.keys({ ...dependencies, ...optionalDependencies })
+
+  for (const name of dependencyNames) {
+    const searchPaths = require.resolve.paths(`${name}/package.json`) ?? []
+    const packagePath = await findDependencyManifest(name, searchPaths)
+    if (packagePath === undefined) {
+      if (optionalDependencies?.[name] !== undefined) continue
+      throw new Error(`Cannot find app dependency ${name}. Run \`bun install\` before preparing the app.`)
+    }
+    const directory = dirname(packagePath)
+    const configPath = await findNitroConfigFile(directory)
+    if (configPath === undefined) continue
+    const packageContents = await readPackageManifest(packagePath)
+    const installed = packageNameSchema.parse(packageContents)
+    if (FRAMEWORK_PACKAGES.has(installed.name)) continue
+    const canonicalDirectory = await realpath(directory)
+    directories.set(canonicalDirectory, { source: 'dependency', packageName: installed.name })
+  }
+
+  for (const pattern of patterns) {
+    for (const filename of ['nitro.json', 'nitro-macos.json']) {
+      const configPattern = join(pattern, filename)
+      const glob = new Bun.Glob(configPattern)
+      for await (const path of glob.scan({ cwd: root, absolute: true })) {
+        const directory = dirname(path)
+        const canonicalDirectory = await realpath(directory)
+        if (directories.has(canonicalDirectory)) continue
+        let pkgName = directory
+        const pkgJson = join(directory, 'package.json')
+        if (await fileExists(pkgJson)) {
+          const pkgContents = await readPackageManifest(pkgJson)
+          const parsedPkg = packageNameSchema.safeParse(pkgContents)
+          if (parsedPkg.success) {
+            if (FRAMEWORK_PACKAGES.has(parsedPkg.data.name)) continue
+            pkgName = parsedPkg.data.name
+          }
+        }
+        directories.set(canonicalDirectory, { source: 'configured', packageName: pkgName })
+      }
+    }
+  }
+
+  return directories
+}
+
+export async function discoverMacModules(root: string, patterns: string[]): Promise<ModuleDiscoveryResult> {
+  const candidates = await findCandidateDirectories(root, patterns)
+  const sortedDirectories = Array.from(candidates.keys()).sort()
+
+  const names = new Set<string>()
+  const namespaces = new Set<string>()
+  const included: DiscoveredMacModule[] = []
+  const skipped: SkippedMacModule[] = []
+
+  for (const directory of sortedDirectories) {
+    const entry = candidates.get(directory)
+    if (entry === undefined) continue
+    const configPath = await findNitroConfigFile(directory)
+    if (configPath === undefined) continue
+    const contents: unknown = await Bun.file(configPath).json()
+    if (entry.source === 'dependency') {
+      const bare = bareModuleSchema.safeParse(contents)
+      if (bare.success === false) continue
+    }
+    const config = moduleSchema.parse(contents)
+    const name = config.apple.moduleName
+    const namespace = config.cxxNamespace.join('::')
+    const wrapper = `app-${name.toLowerCase()}`
+    if (name.startsWith('NitroUI') || name.startsWith('NitroModules') || names.has(wrapper) || namespaces.has(namespace)) {
+      throw new Error(`Native module ${configPath} must have a unique module name and C++ namespace, distinct from the framework.`)
+    }
+    names.add(wrapper)
+    namespaces.add(namespace)
+
+    const isOverlay = OVERLAY_MODULES.has(entry.packageName)
+    if (isOverlay) {
+      included.push({
+        packageName: entry.packageName,
+        directory: directory,
+        name: name,
+        wrapper: wrapper,
+        namespace: namespace,
+        source: entry.source,
+        overlay: true,
+      })
+      continue
+    }
+
+    const packageSwiftPath = join(directory, 'Package.swift')
+    if ((await fileExists(packageSwiftPath)) === false) {
+      skipped.push({
+        packageName: entry.packageName,
+        name: name,
+        directory: directory,
+        reason: 'no Package.swift found',
+      })
+      continue
+    }
+
+    const manifestContents = await readFile(packageSwiftPath, 'utf8')
+    if (packageDeclaresMacOS(manifestContents) === false) {
+      skipped.push({
+        packageName: entry.packageName,
+        name: name,
+        directory: directory,
+        reason: 'Package.swift does not declare macOS support',
+      })
+      continue
+    }
+
+    included.push({
+      packageName: entry.packageName,
+      directory: directory,
+      name: name,
+      wrapper: wrapper,
+      namespace: namespace,
+      source: entry.source,
+      overlay: false,
+    })
+  }
+
+  return { included: included, skipped: skipped }
+}
+
+export async function generateMacModules(options: {
+  root: string
+  searchRoots: string[]
+  modules: DiscoveredMacModule[]
+  clean: boolean
+}): Promise<void> {
+  const { root, searchRoots, modules, clean } = options
+  const nitrogen = packageDirectory('nitrogen', searchRoots)
+  const nitrogenManifest = await readFile(join(nitrogen, 'package.json'), 'utf8')
+  const generator = join(nitrogen, 'bin/nitrogen.js')
+
+  for (const module of modules) {
+    const generated = join(module.directory, 'nitrogen/generated')
+    const generatedManifest = join(generated, 'hybrid-classes.json')
+    const hasGenerated = await fileExists(generatedManifest)
+
+    const moduleCoreDir = tryPackageDirectory('nitro-core', [module.directory, ...searchRoots])
+    if (moduleCoreDir !== undefined) {
+      const moduleCoreContents: unknown = await Bun.file(join(moduleCoreDir, 'package.json')).json()
+      const moduleCoreManifest = versionSchema.parse(moduleCoreContents)
+      if (moduleCoreManifest.version !== SUPPORTED_NITRO_CORE_VERSION) {
+        throw new Error(
+          `${module.name} resolves nitro-core@${moduleCoreManifest.version}. ` +
+          `Update its dependency to ${SUPPORTED_NITRO_CORE_VERSION} and run \`bun install\`.`,
+        )
+      }
+    }
+
+    const isInsideNodeModules = module.directory.includes('/node_modules/') || module.directory.includes('\\node_modules\\')
+    if (isInsideNodeModules && hasGenerated) {
+      // Published npm dependencies ship pre-generated bindings; avoid mutating node_modules.
+      continue
+    }
+
+    const nitroConfigPath = join(module.directory, 'nitro.json')
+    if ((await fileExists(nitroConfigPath)) === false) {
+      if (hasGenerated) continue
+      throw new Error(`Module ${module.name} at ${module.directory} has no nitro.json and no pre-generated nitrogen/generated bindings.`)
+    }
+
+    const hash = createHash('sha256')
+    hash.update(nitrogenManifest)
+    const glob = new Bun.Glob('**/*.{ts,tsx}')
+    const sources: string[] = []
+    for await (const path of glob.scan({ cwd: module.directory })) {
+      if (path.startsWith('node_modules/') || path.startsWith('nitrogen/')) continue
+      sources.push(path)
+    }
+    sources.sort()
+    const inputs = ['nitro.json', 'package.json', ...sources]
+    for (const input of inputs) {
+      const path = join(module.directory, input)
+      if ((await fileExists(path)) === false) continue
+      const contents = await readFile(path, 'utf8')
+      hash.update(input)
+      hash.update(contents)
+    }
+    const fingerprint = hash.digest('hex')
+    const marker = join(root, '.nitro/macos/codegen', `${module.wrapper}.sha256`)
+    let previous: string | undefined
+    try {
+      previous = await readFile(marker, 'utf8')
+    } catch (error) {
+      if (isMissingFile(error) === false) throw error
+    }
+    if (clean || previous !== fingerprint || hasGenerated === false) {
+      await run([process.execPath, generator, '.', '--out', generated], { cwd: module.directory })
+      await writeChanged(marker, fingerprint)
+    }
+  }
+}

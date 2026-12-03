@@ -1,0 +1,395 @@
+import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { readMacOSConfig, type ResolvedMacOSConfig } from './config'
+import { fileExists, linkPath, writeChanged } from './files'
+import { discoverMacModules, generateMacModules, type DiscoveredMacModule, type SkippedMacModule } from './modules'
+import { packageRoot, resolutionRoots } from './packageDirectory'
+import { verifyInstalledVersions, type ResolvedVersion } from './versions'
+
+export interface PrepareResult {
+  config: ResolvedMacOSConfig
+  resolved: Map<string, ResolvedVersion>
+  includedModules: DiscoveredMacModule[]
+  skippedModules: SkippedMacModule[]
+  nativeDirectory: string
+  appPackageDirectory: string
+}
+
+async function pruneUnexpectedEntries(directory: string, expected: Set<string>): Promise<void> {
+  const entries = await readdir(directory)
+  for (const entry of entries) {
+    if (expected.has(entry)) continue
+    await rm(join(directory, entry), { recursive: true, force: true })
+  }
+}
+
+async function copyManifest(sourceManifest: string, destinationDir: string): Promise<void> {
+  const contents = await readFile(sourceManifest, 'utf8')
+  await writeChanged(join(destinationDir, 'Package.swift'), contents)
+}
+
+async function stagePassthroughPackage(
+  destinationDir: string,
+  sourceDir: string,
+  files: string[],
+): Promise<void> {
+  await mkdir(destinationDir, { recursive: true })
+  const expected = new Set<string>()
+  for (const file of files) {
+    expected.add(file)
+    const sourcePath = join(sourceDir, file)
+    const destinationPath = join(destinationDir, file)
+    if (file === 'Package.swift') {
+      await copyManifest(sourcePath, destinationDir)
+    } else {
+      await linkPath(destinationPath, sourcePath)
+    }
+  }
+  await pruneUnexpectedEntries(destinationDir, expected)
+}
+
+async function stageSwiftPackage(
+  destinationDir: string,
+  sourceDir: string,
+  includeTopLevelFiles: boolean,
+): Promise<void> {
+  await mkdir(destinationDir, { recursive: true })
+  await copyManifest(join(sourceDir, 'Package.swift'), destinationDir)
+  const entries = await readdir(sourceDir, { withFileTypes: true })
+  const expected = new Set(['Package.swift'])
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'Package.swift') continue
+    if (entry.isDirectory() === false && entry.isSymbolicLink() === false && includeTopLevelFiles === false) continue
+    expected.add(entry.name)
+    await linkPath(join(destinationDir, entry.name), join(sourceDir, entry.name))
+  }
+  await pruneUnexpectedEntries(destinationDir, expected)
+}
+
+async function stageNitroCore(destinationDir: string, sourceDir: string, overlayRoot: string): Promise<void> {
+  await mkdir(destinationDir, { recursive: true })
+  await copyManifest(join(overlayRoot, 'nitro-core/Package.swift'), destinationDir)
+  await linkPath(join(destinationDir, 'native'), join(sourceDir, 'native'))
+  await pruneUnexpectedEntries(destinationDir, new Set(['Package.swift', 'native']))
+}
+
+async function stageNitroUICore(destinationDir: string, sourceDir: string, overlayRoot: string): Promise<void> {
+  await mkdir(destinationDir, { recursive: true })
+  await copyManifest(join(overlayRoot, 'nitro-ui-core/Package.swift'), destinationDir)
+  await linkPath(join(destinationDir, 'third-party'), join(sourceDir, 'third-party'))
+  await linkPath(join(destinationDir, 'nitrogen/generated'), join(sourceDir, 'nitrogen/generated'))
+
+  const sourcesDir = join(destinationDir, 'Sources')
+  await mkdir(sourcesDir, { recursive: true })
+  await linkPath(join(sourcesDir, 'NitroUIURL'), join(sourceDir, 'Sources/NitroUIURL'))
+
+  const coreSwiftDir = join(sourcesDir, 'NitroUICore')
+  await mkdir(coreSwiftDir, { recursive: true })
+  const upstreamCoreFiles = await readdir(join(sourceDir, 'Sources/NitroUICore'))
+  const expectedSwift = new Set<string>()
+  for (const file of upstreamCoreFiles) {
+    if (file.startsWith('.')) continue
+    expectedSwift.add(file)
+    if (file === 'HybridLinking.swift') {
+      await linkPath(
+        join(coreSwiftDir, 'HybridLinking.swift'),
+        join(overlayRoot, 'nitro-ui-core/Sources/NitroUICoreMac/HybridLinking.swift'),
+      )
+    } else {
+      await linkPath(join(coreSwiftDir, file), join(sourceDir, 'Sources/NitroUICore', file))
+    }
+  }
+  if (expectedSwift.has('HybridLinking.swift') === false) {
+    expectedSwift.add('HybridLinking.swift')
+    await linkPath(
+      join(coreSwiftDir, 'HybridLinking.swift'),
+      join(overlayRoot, 'nitro-ui-core/Sources/NitroUICoreMac/HybridLinking.swift'),
+    )
+  }
+  await pruneUnexpectedEntries(coreSwiftDir, expectedSwift)
+  await pruneUnexpectedEntries(sourcesDir, new Set(['NitroUICore', 'NitroUIURL']))
+  await pruneUnexpectedEntries(destinationDir, new Set(['Package.swift', 'Sources', 'nitrogen', 'third-party']))
+}
+
+async function stageOverlayWithGenerated(options: {
+  destinationDir: string
+  installedDir: string
+  overlayDir: string
+  macSourceRelative: string
+}): Promise<void> {
+  const { destinationDir, installedDir, overlayDir, macSourceRelative } = options
+  await mkdir(destinationDir, { recursive: true })
+  await copyManifest(join(overlayDir, 'Package.swift'), destinationDir)
+  await linkPath(join(destinationDir, 'nitrogen/generated'), join(installedDir, 'nitrogen/generated'))
+  await linkPath(join(destinationDir, macSourceRelative), join(overlayDir, macSourceRelative))
+  const topLevelDir = macSourceRelative.split('/')[0] ?? macSourceRelative
+  await pruneUnexpectedEntries(destinationDir, new Set(['Package.swift', 'nitrogen', topLevelDir]))
+}
+
+async function stageNitroUIRuntime(destinationDir: string, sourceDir: string, overlayRoot: string): Promise<void> {
+  await mkdir(destinationDir, { recursive: true })
+  await copyManifest(join(overlayRoot, 'nitro-ui-runtime/Package.swift'), destinationDir)
+  const sourcesDir = join(destinationDir, 'Sources')
+  await mkdir(sourcesDir, { recursive: true })
+  await linkPath(join(sourcesDir, 'NitroUIRuntimeCxx'), join(sourceDir, 'Sources/NitroUIRuntimeCxx'))
+  await linkPath(join(sourcesDir, 'NitroUIRuntimeMac'), join(overlayRoot, 'nitro-ui-runtime/Sources/NitroUIRuntimeMac'))
+
+  const sharedSwiftDir = join(sourcesDir, 'NitroUIRuntime')
+  await mkdir(sharedSwiftDir, { recursive: true })
+  const sharedFiles = ['JSRuntime.swift', 'PreparedJavaScript.swift']
+  for (const file of sharedFiles) {
+    await linkPath(join(sharedSwiftDir, file), join(sourceDir, 'Sources/NitroUIRuntime', file))
+  }
+  await pruneUnexpectedEntries(sharedSwiftDir, new Set(sharedFiles))
+  await pruneUnexpectedEntries(sourcesDir, new Set(['NitroUIRuntime', 'NitroUIRuntimeCxx', 'NitroUIRuntimeMac']))
+  await pruneUnexpectedEntries(destinationDir, new Set(['Package.swift', 'Sources']))
+}
+
+async function stageNitroUIDev(destinationDir: string, sourceDir: string, overlayRoot: string): Promise<void> {
+  await mkdir(destinationDir, { recursive: true })
+  await copyManifest(join(overlayRoot, 'nitro-ui-dev/Package.swift'), destinationDir)
+  await linkPath(join(destinationDir, 'nitrogen/generated'), join(sourceDir, 'nitrogen/generated'))
+  const sourcesDir = join(destinationDir, 'Sources')
+  await mkdir(sourcesDir, { recursive: true })
+  await linkPath(join(sourcesDir, 'NitroUIDevMac'), join(overlayRoot, 'nitro-ui-dev/Sources/NitroUIDevMac'))
+  await pruneUnexpectedEntries(sourcesDir, new Set(['NitroUIDevMac']))
+  await pruneUnexpectedEntries(destinationDir, new Set(['Package.swift', 'Sources', 'nitrogen']))
+}
+
+async function writeNitroUIAppPackage(
+  appPackageDirectory: string,
+  modules: DiscoveredMacModule[],
+): Promise<void> {
+  const packages: { wrapper: string; product: string }[] = [
+    { wrapper: 'layout-provider', product: 'NitroLayoutProvider' },
+    { wrapper: 'nitro-ui-runtime', product: 'NitroUIRuntime' },
+    { wrapper: 'nitro-ui-renderer', product: 'NitroUIRenderer' },
+    { wrapper: 'nitro-ui-navigation', product: 'NitroUINavigation' },
+    { wrapper: 'nitro-networking', product: 'NitroUINetworking' },
+    { wrapper: 'nitro-ui-dev', product: 'NitroUIDev' },
+  ]
+  for (const module of modules) {
+    packages.push({ wrapper: module.wrapper, product: module.name })
+  }
+
+  const dependencyLines = packages.map((item) => `    .package(path: "../native/${item.wrapper}")`)
+  const productLines = packages.map((item) => `        .product(name: "${item.product}", package: "${item.wrapper}")`)
+
+  const manifest = `// swift-tools-version: 6.4
+import PackageDescription
+
+let package = Package(
+  name: "NitroUIApp",
+  platforms: [.macOS(.v13)],
+  products: [
+    .library(name: "NitroUIApp", targets: ["NitroUIApp", "NitroUIAppCxx"]),
+  ],
+  dependencies: [
+${dependencyLines.join(',\n')}
+  ],
+  targets: [
+    .target(
+      name: "NitroUIAppCxx",
+      dependencies: [
+${productLines.join(',\n')}
+      ],
+      path: "Sources/NitroUIAppCxx",
+      publicHeadersPath: "include",
+      cxxSettings: [
+        .define("DEBUG", .when(configuration: .debug)),
+        .define("NDEBUG", .when(configuration: .release)),
+        .disableWarning("nullability-extension"),
+      ]
+    ),
+    .target(
+      name: "NitroUIApp",
+      dependencies: [
+        "NitroUIAppCxx",
+${productLines.join(',\n')}
+      ],
+      path: "Sources/NitroUIApp",
+      swiftSettings: [
+        .interoperabilityMode(.Cxx),
+      ]
+    ),
+  ],
+  cxxLanguageStandard: .cxx20
+)
+`
+
+  const includeLines = modules.map((module) => `#include <${module.name}/${module.name}Autolinking.hpp>`)
+  const registrationLines = modules.map(
+    (module) => `    margelo::nitro::${module.namespace}::registerHybridClasses();`,
+  )
+
+  const cxxSource = `#include "NitroUIAppCxx.h"
+#include <mutex>
+#ifdef DEBUG
+#include <NitroUIDev/NitroUIDevAutolinking.hpp>
+#endif
+${includeLines.join('\n')}
+
+void nitroUIRegisterAppModules(void) {
+  static std::once_flag once;
+  std::call_once(once, [] {
+#ifdef DEBUG
+    margelo::nitro::dev::registerHybridClasses();
+#endif
+${registrationLines.join('\n')}
+  });
+}
+`
+
+  const cxxHeader = `#pragma once
+#ifdef __cplusplus
+extern "C" {
+#endif
+void nitroUIRegisterAppModules(void);
+#ifdef __cplusplus
+}
+#endif
+`
+
+  const swiftReexports = `@_exported import NitroUIAppCxx
+@_exported import NitroUIRuntime
+#if DEBUG
+@_exported import NitroUIDev
+#endif
+`
+
+  await writeChanged(join(appPackageDirectory, 'Package.swift'), manifest)
+  await writeChanged(join(appPackageDirectory, 'Sources/NitroUIAppCxx/NitroUIAppCxx.cpp'), cxxSource)
+  await writeChanged(join(appPackageDirectory, 'Sources/NitroUIAppCxx/include/NitroUIAppCxx.h'), cxxHeader)
+  await writeChanged(join(appPackageDirectory, 'Sources/NitroUIApp/NitroUIApp.swift'), swiftReexports)
+}
+
+export async function prepareMacOS(root: string, options: { clean?: boolean; quiet?: boolean } = {}): Promise<PrepareResult> {
+  const clean = options.clean ?? false
+  const config = await readMacOSConfig(root)
+  const searchRoots = resolutionRoots(root)
+  const resolved = await verifyInstalledVersions({
+    root: root,
+    searchRoots: searchRoots,
+    layoutEngine: config.layoutEngine,
+  })
+
+  const discovery = await discoverMacModules(root, config.modules)
+  for (const skipped of discovery.skipped) {
+    console.warn(`[nitro-ui-macos] Skipping native module "${skipped.packageName}" (${skipped.name}): ${skipped.reason}.`)
+  }
+
+  await generateMacModules({
+    root: root,
+    searchRoots: searchRoots,
+    modules: discovery.included,
+    clean: clean,
+  })
+
+  const appleModules: DiscoveredMacModule[] = []
+  for (const module of discovery.included) {
+    const header = join(module.directory, 'nitrogen/generated/apple/c++/include', module.name, `${module.name}Autolinking.hpp`)
+    if (await fileExists(header)) {
+      appleModules.push(module)
+    } else {
+      console.warn(`[nitro-ui-macos] Skipping native module "${module.packageName}" (${module.name}): missing generated Apple autolinking header.`)
+    }
+  }
+
+  const macosStageRoot = join(root, '.nitro/macos')
+  const nativeDirectory = join(macosStageRoot, 'native')
+  const appPackageDirectory = join(macosStageRoot, 'NitroUIApp')
+  await mkdir(nativeDirectory, { recursive: true })
+
+  const overlayRoot = join(packageRoot(), 'native')
+  const expectedNative = new Set<string>([
+    'nitro-core',
+    'nitro-hermes',
+    'nitro-ui-layout',
+    'layout-provider',
+    'nitro-networking',
+    'nitro-ui-core',
+    'nitro-ui-renderer',
+    'nitro-ui-navigation',
+    'nitro-ui-runtime',
+    'nitro-ui-dev',
+  ])
+
+  const getDir = (name: string): string => {
+    const entry = resolved.get(name)
+    if (entry === undefined) throw new Error(`Internal error: package "${name}" was not resolved.`)
+    return entry.directory
+  }
+
+  await stageNitroCore(join(nativeDirectory, 'nitro-core'), getDir('nitro-core'), overlayRoot)
+  await stagePassthroughPackage(join(nativeDirectory, 'nitro-hermes'), getDir('nitro-hermes'), [
+    'Package.swift',
+    'Generated',
+    'Modules',
+    'hermes',
+    'Tests',
+  ])
+  await stagePassthroughPackage(join(nativeDirectory, 'nitro-ui-layout'), getDir('nitro-ui-layout'), [
+    'Package.swift',
+    'Sources',
+    'Generated',
+    'include',
+    'CMakeLists.txt',
+  ])
+  await stageSwiftPackage(join(nativeDirectory, 'layout-provider'), getDir(config.layoutEngine), true)
+  await stagePassthroughPackage(join(nativeDirectory, 'nitro-networking'), getDir('nitro-networking'), [
+    'Package.swift',
+    'Sources',
+    'nitrogen/generated',
+    'third-party',
+  ])
+  await stageNitroUICore(join(nativeDirectory, 'nitro-ui-core'), getDir('nitro-ui-core'), overlayRoot)
+  await stageOverlayWithGenerated({
+    destinationDir: join(nativeDirectory, 'nitro-ui-renderer'),
+    installedDir: getDir('nitro-ui-renderer'),
+    overlayDir: join(overlayRoot, 'nitro-ui-renderer'),
+    macSourceRelative: 'Sources/NitroUIRendererMac',
+  })
+  await stageOverlayWithGenerated({
+    destinationDir: join(nativeDirectory, 'nitro-ui-navigation'),
+    installedDir: getDir('nitro-ui-navigation'),
+    overlayDir: join(overlayRoot, 'nitro-ui-navigation'),
+    macSourceRelative: 'Sources/NitroUINavigationMac',
+  })
+  await stageNitroUIRuntime(join(nativeDirectory, 'nitro-ui-runtime'), getDir('nitro-ui-runtime'), overlayRoot)
+  await stageNitroUIDev(join(nativeDirectory, 'nitro-ui-dev'), getDir('nitro-ui-dev'), overlayRoot)
+
+  for (const module of appleModules) {
+    expectedNative.add(module.wrapper)
+    const destination = join(nativeDirectory, module.wrapper)
+    if (module.overlay && module.packageName === 'nitro-ui-glass') {
+      await stageOverlayWithGenerated({
+        destinationDir: destination,
+        installedDir: module.directory,
+        overlayDir: join(overlayRoot, 'nitro-ui-glass'),
+        macSourceRelative: 'macos',
+      })
+    } else {
+      await stageSwiftPackage(destination, module.directory, false)
+    }
+  }
+
+  await pruneUnexpectedEntries(nativeDirectory, expectedNative)
+  await writeNitroUIAppPackage(appPackageDirectory, appleModules)
+
+  if (clean) {
+    await rm(join(macosStageRoot, 'build'), { recursive: true, force: true })
+  }
+
+  if (options.quiet !== true) {
+    console.log(`Prepared macOS project for ${config.name}: ${appleModules.length} macOS module(s) linked, ${discovery.skipped.length} skipped.`)
+  }
+
+  return {
+    config: config,
+    resolved: resolved,
+    includedModules: appleModules,
+    skippedModules: discovery.skipped,
+    nativeDirectory: nativeDirectory,
+    appPackageDirectory: appPackageDirectory,
+  }
+}
