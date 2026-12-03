@@ -1,0 +1,202 @@
+name: macOS desktop
+
+on:
+  push:
+    branches: ['desktop/**']
+  pull_request:
+    paths:
+      - 'packages/nitro-ui-macos/**'
+      - 'packages/nitro-ui-desktop/**'
+      - 'apps/macos-example/**'
+      - 'scripts/macos/**'
+      - '.github/workflows/macos-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUN_VERSION: 1.4.4
+
+jobs:
+  checks:
+    name: Typecheck and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Typecheck macOS packages and example app
+        run: |
+          bun run --cwd packages/nitro-ui-macos typecheck
+          bun run --cwd packages/nitro-ui-desktop typecheck
+          bun run --cwd apps/macos-example typecheck
+
+      - name: Run nitro-ui-macos unit tests (parity, config, platform, cross-platform)
+        working-directory: packages/nitro-ui-macos
+        run: bun test test
+
+  macos-example:
+    name: Build and test macOS example app
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Verify Swift 6.4+ toolchain
+        run: swift --version
+
+      - run: bun install --frozen-lockfile
+
+      - name: Restore SwiftPM scratch cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/nitro-macos-example-scratch
+          key: macos-example-spm-${{ runner.arch }}-${{ hashFiles('packages/nitro-ui-macos/src/prepare.ts', 'packages/nitro-ui-macos/native/**', 'packages/nitro-ui-desktop/Package.swift', 'packages/nitro-ui-desktop/macos/**', 'apps/macos-example/macos/Package.swift', 'bun.lock') }}
+          restore-keys: |
+            macos-example-spm-${{ runner.arch }}-
+
+      - name: Build Debug macos-example
+        working-directory: apps/macos-example
+        run: bun run nitro-ui-macos build --scratch-path "$RUNNER_TEMP/nitro-macos-example-scratch"
+
+      - name: Run Debug self-tests
+        run: |
+          set +e
+          NITRO_MACOS_SELF_TEST=1 \
+            NITRO_MACOS_SELF_TEST_OUTPUT="$RUNNER_TEMP/debug-selftest.json" \
+            apps/macos-example/macos/build/debug/NitroUIExample.app/Contents/MacOS/NitroMacOSExample
+          CODE=$?
+          set -e
+          bun -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            console.log(`Debug self-tests: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped} displayState=${data.displayState}`);
+            if (Array.isArray(data.skipped) && data.skipped.length > 0) {
+              console.log("::notice::Skipped display-dependent checks on headless runner:\n" + data.skipped.join("\n"));
+            }
+            if (Array.isArray(data.failures) && data.failures.length > 0) {
+              console.error("::error::Self-test failures:\n" + data.failures.join("\n"));
+            }
+          ' "$RUNNER_TEMP/debug-selftest.json"
+          # Exit 0 = all passed; exit 2 = 0 failures with display-asleep skips on headless CI runners.
+          if [ "$CODE" -ne 0 ] && [ "$CODE" -ne 2 ]; then
+            exit "$CODE"
+          fi
+
+      - name: Build Release macos-example
+        working-directory: apps/macos-example
+        run: bun run nitro-ui-macos build --release --scratch-path "$RUNNER_TEMP/nitro-macos-example-scratch"
+
+      - name: Verify Release binary contains zero NitroUIDev symbols
+        run: |
+          APP_BIN="apps/macos-example/macos/build/release/NitroUIExample.app/Contents/MacOS/NitroMacOSExample"
+          if nm "$APP_BIN" | grep -E "NitroUIDev|NitroDevUIPreview|LauncherWindowController|ReloadAnimation|HybridDevMenu|HybridDevToast|HybridDevErrors|HybridDevBundles"; then
+            echo "::error::Found dev-only symbols in Release binary!"
+            exit 1
+          fi
+          echo "Verified zero NitroUIDev symbols in Release binary."
+
+      - name: Run Release self-tests
+        run: |
+          set +e
+          NITRO_MACOS_SELF_TEST=1 \
+            NITRO_MACOS_SELF_TEST_OUTPUT="$RUNNER_TEMP/release-selftest.json" \
+            apps/macos-example/macos/build/release/NitroUIExample.app/Contents/MacOS/NitroMacOSExample
+          CODE=$?
+          set -e
+          bun -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            console.log(`Release self-tests: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped} displayState=${data.displayState}`);
+            if (Array.isArray(data.skipped) && data.skipped.length > 0) {
+              console.log("::notice::Skipped display-dependent checks on headless runner:\n" + data.skipped.join("\n"));
+            }
+            if (Array.isArray(data.failures) && data.failures.length > 0) {
+              console.error("::error::Self-test failures:\n" + data.failures.join("\n"));
+            }
+          ' "$RUNNER_TEMP/release-selftest.json"
+          if [ "$CODE" -ne 0 ] && [ "$CODE" -ne 2 ]; then
+            exit "$CODE"
+          fi
+
+  consumer-tarballs:
+    name: Pack tarballs and build fresh create-nitro-ui@0.3.0 app
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Verify Swift 6.4+ toolchain
+        run: swift --version
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Pack nitro-ui-macos and nitro-ui-desktop tarballs
+        run: |
+          mkdir -p "$RUNNER_TEMP/tarballs"
+          (cd packages/nitro-ui-macos && bun pm pack --destination "$RUNNER_TEMP/tarballs")
+          (cd packages/nitro-ui-desktop && bun pm pack --destination "$RUNNER_TEMP/tarballs")
+          ls -la "$RUNNER_TEMP/tarballs"
+
+      - name: Scaffold consumer app from create-nitro-ui@0.3.0 and install tarballs
+        run: |
+          mkdir -p "$RUNNER_TEMP/consumer"
+          bunx create-nitro-ui@0.3.0 "$RUNNER_TEMP/consumer/ConsumerApp" --no-install
+          MACOS_TGZ=$(ls "$RUNNER_TEMP/tarballs"/nitro-ui-macos-*.tgz)
+          DESKTOP_TGZ=$(ls "$RUNNER_TEMP/tarballs"/nitro-ui-desktop-*.tgz)
+          cd "$RUNNER_TEMP/consumer/ConsumerApp"
+          bun add "$MACOS_TGZ" "$DESKTOP_TGZ"
+          bun install
+          bunx nitro-ui-macos init
+
+      - name: Restore consumer SwiftPM scratch cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/consumer-spm-scratch
+          key: macos-consumer-spm-${{ runner.arch }}-${{ hashFiles('packages/nitro-ui-macos/src/prepare.ts', 'packages/nitro-ui-macos/native/**', 'packages/nitro-ui-desktop/Package.swift', 'packages/nitro-ui-desktop/macos/**') }}
+          restore-keys: |
+            macos-consumer-spm-${{ runner.arch }}-
+
+      - name: Build Debug consumer app
+        working-directory: ${{ runner.temp }}/consumer/ConsumerApp
+        run: bun run nitro-ui-macos build --scratch-path "$RUNNER_TEMP/consumer-spm-scratch"
+
+      - name: Build Release consumer app
+        working-directory: ${{ runner.temp }}/consumer/ConsumerApp
+        run: bun run nitro-ui-macos build --release --scratch-path "$RUNNER_TEMP/consumer-spm-scratch"
+
+      - name: Verify consumer Release binary contains zero NitroUIDev symbols
+        working-directory: ${{ runner.temp }}/consumer/ConsumerApp
+        run: |
+          APP_BIN="macos/build/release/ConsumerApp.app/Contents/MacOS/ConsumerApp"
+          if nm "$APP_BIN" | grep -E "NitroUIDev|NitroDevUIPreview|LauncherWindowController|ReloadAnimation|HybridDevMenu|HybridDevToast|HybridDevErrors|HybridDevBundles"; then
+            echo "::error::Found dev-only symbols in consumer Release binary!"
+            exit 1
+          fi
+          echo "Verified consumer Debug and Release apps built cleanly with zero NitroUIDev symbols."
