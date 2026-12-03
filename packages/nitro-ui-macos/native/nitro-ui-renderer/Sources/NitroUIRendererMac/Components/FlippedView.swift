@@ -8,8 +8,13 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
   public var nitroAccessibilityRole: NSAccessibility.Role?
   var onFrameSizeChanged: ((CGSize) -> Void)?
 
+  /// The fill of this view's own layer. Subclasses with shadows override `nitroBackgroundColor`
+  /// to return the fill of their content view instead.
+  private var layerBackgroundColor: NSColor?
+
   var nitroBackgroundColor: NSColor? {
     didSet {
+      layerBackgroundColor = nitroBackgroundColor
       NitroAnimationContext.performWithoutImplicitAnimations {
         self.ensureLayer().backgroundColor = self.nitroBackgroundColor?.cgColor
       }
@@ -123,7 +128,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     super.viewDidChangeEffectiveAppearance()
     effectiveAppearance.performAsCurrentDrawingAppearance {
       NitroAnimationContext.performWithoutImplicitAnimations {
-        self.layer?.backgroundColor = self.nitroBackgroundColor?.cgColor
+        self.layer?.backgroundColor = self.layerBackgroundColor?.cgColor
         self.layer?.borderColor = self.nitroBorderColor?.cgColor
       }
     }

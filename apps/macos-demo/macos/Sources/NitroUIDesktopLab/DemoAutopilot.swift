@@ -316,7 +316,7 @@ final class DemoAutopilot {
     if let openWinBtn = findButton(in: contentView, title: "Open Companion Window") {
       openWinBtn.performClick(nil)
       await sleepMs(Int(850 * scale))
-      if let companion = NSApp.windows.first(where: { $0 !== window && $0.isVisible }),
+      if let companion = NSApp.windows.first(where: { $0.title == "Desktop Lab Companion" && $0.isVisible }),
          let compContent = companion.contentView,
          let pingBtn = findButton(in: compContent, title: "Ping Main Window") {
         pingBtn.performClick(nil)
