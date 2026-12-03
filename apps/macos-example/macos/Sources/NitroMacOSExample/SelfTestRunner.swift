@@ -1166,6 +1166,18 @@ final class SelfTestRunner {
       detail: "markedBefore=\(hasMarkedBeforeControlled), label=\(markedLabel), during='\(textDuringMarked)', afterCommit='\(textAfterCommit)'"
     )
 
+    // JS replaced the text, so undo must not replay edits recorded against the old text.
+    _ = window.makeFirstResponder(editor1)
+    let canUndoAfterControlled = editor1.undoManager?.canUndo ?? false
+    editor1.undoManager?.undo()
+    await sleepMs(40)
+    record(
+      "partB.textInput.controlledTextClearsUndo",
+      passed: !canUndoAfterControlled && editor1.string == "CONTROLLED",
+      detail: "canUndo=\(canUndoAfterControlled) afterUndo='\(editor1.string)'"
+    )
+    if editor1.string != "CONTROLLED" { editor1.string = "CONTROLLED" }
+
     // Standard Edit menu: Cmd+A, Cmd+C, Cmd+X, Cmd+V, Cmd+Z (Undo).
     _ = window.makeFirstResponder(editor1)
     let pasteboard = NSPasteboard.general

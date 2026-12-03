@@ -158,6 +158,7 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
   }
 
   private var onChange: (() -> Void)?
+  private let textUndoManager = UndoManager()
 
   var contentInsets: NSEdgeInsets = NSEdgeInsets() {
     didSet {
@@ -183,6 +184,7 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
     get { editorView.string }
     set {
       editorView.string = newValue
+      clearUndo()
       updatePlaceholderVisibility()
       layoutChildren()
     }
@@ -260,6 +262,22 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
       self?.onChange?()
     }
     updatePlaceholderVisibility()
+  }
+
+  func undoManager(for view: NSTextView) -> UndoManager? {
+    return textUndoManager
+  }
+
+  /// Recorded edits hold ranges of the previous text, so undoing them would change the wrong characters.
+  private func clearUndo() {
+    editorView.breakUndoCoalescing()
+    if textUndoManager.isUndoing || textUndoManager.isRedoing {
+      DispatchQueue.main.async { [weak self] in
+        self?.textUndoManager.removeAllActions()
+      }
+    } else {
+      textUndoManager.removeAllActions()
+    }
   }
 
   func observeChanges(_ listener: @escaping () -> Void) {
