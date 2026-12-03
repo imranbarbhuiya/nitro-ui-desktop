@@ -403,6 +403,10 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     minimumMacOS: config.minimumMacOS,
     sdkVersion: toolchain.sdkVersion,
   })
+  if (release) {
+    // The unstripped executable stays in the SwiftPM build directory for symbolicating crashes.
+    await run(['xcrun', 'strip', '-rSTx', executablePath], { cwd: root })
+  }
   await chmod(executablePath, 0o755)
 
   await copyFile(bundleFile, join(resourcesDir, bundleResourceName))
