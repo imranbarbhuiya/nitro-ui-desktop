@@ -110,7 +110,7 @@ jobs:
       - name: Verify Release binary contains zero NitroUIDev symbols
         run: |
           APP_BIN="$(swift build -c release --arch arm64 --package-path apps/macos-example/macos --scratch-path "$RUNNER_TEMP/nitro-macos-example-scratch" --show-bin-path)/NitroMacOSExample"
-          nm "$APP_BIN" | grep -q NitroUIRenderer
+          nm "$APP_BIN" | grep -c NitroUIRenderer
           if nm "$APP_BIN" | grep -E "NitroUIDev|NitroDevUIPreview|LauncherWindowController|ReloadAnimation|HybridDevMenu|HybridDevToast|HybridDevErrors|HybridDevBundles"; then
             echo "::error::Found dev-only symbols in Release binary!"
             exit 1
@@ -196,7 +196,7 @@ jobs:
         working-directory: ${{ runner.temp }}/consumer/ConsumerApp
         run: |
           APP_BIN="$(swift build -c release --arch arm64 --package-path macos --scratch-path "$RUNNER_TEMP/consumer-spm-scratch" --show-bin-path)/ConsumerApp"
-          nm "$APP_BIN" | grep -q NitroUIRenderer
+          nm "$APP_BIN" | grep -c NitroUIRenderer
           if nm "$APP_BIN" | grep -E "NitroUIDev|NitroDevUIPreview|LauncherWindowController|ReloadAnimation|HybridDevMenu|HybridDevToast|HybridDevErrors|HybridDevBundles"; then
             echo "::error::Found dev-only symbols in consumer Release binary!"
             exit 1
