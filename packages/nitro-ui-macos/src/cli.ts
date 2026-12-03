@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { parseArch } from './build'
+import { parseArch, parseJobs } from './build'
 
 const usage = `Usage: nitro-ui-macos <command> [options]
 
@@ -14,11 +14,11 @@ Commands:
       Verify NitroUI/nitro-core versions and stage .nitro/macos native packages and autolinking.
   start [--port <port>]
       Start the NitroUI dev server with the macOS platform transform.
-  build [--release] [--arch arm64|x86_64] [--clean]
+  build [--release] [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>] [--clean]
       Bundle JS/assets and build macos/build/<config>/<Name>.app.
-  run [--release] [--arch arm64|x86_64] [--skip-build] [--server <url>] [--no-dev-server] [-- <app args...>]
+  run [--release] [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>] [--skip-build] [--server <url>] [--no-dev-server] [-- <app args...>]
       Build (unless --skip-build) and launch the macOS app.
-  package [--arch arm64|x86_64] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]
+  package [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]
       Build a Release .app and .dmg (ad-hoc signed by default; hardened runtime with --sign).
 
 Global options:
@@ -42,6 +42,8 @@ try {
       clean: { type: 'boolean', default: false },
       release: { type: 'boolean', default: false },
       arch: { type: 'string' },
+      jobs: { type: 'string', short: 'j' },
+      'scratch-path': { type: 'string' },
       'skip-build': { type: 'boolean', default: false },
       server: { type: 'string' },
       'no-dev-server': { type: 'boolean', default: false },
@@ -88,16 +90,27 @@ try {
       case 'build': {
         const { buildMacOS } = await import('./build')
         const arch = parseArch(values.arch)
-        await buildMacOS({ root: root, release: values.release, arch: arch, clean: values.clean })
+        const jobs = parseJobs(values.jobs)
+        await buildMacOS({
+          root: root,
+          release: values.release,
+          arch: arch,
+          jobs: jobs,
+          scratchPath: values['scratch-path'],
+          clean: values.clean,
+        })
         break
       }
       case 'run': {
         const { runMacOS } = await import('./runApp')
         const arch = parseArch(values.arch)
+        const jobs = parseJobs(values.jobs)
         await runMacOS({
           root: root,
           release: values.release,
           arch: arch,
+          jobs: jobs,
+          scratchPath: values['scratch-path'],
           skipBuild: values['skip-build'],
           serverURL: values.server,
           noDevServer: values['no-dev-server'],
@@ -108,9 +121,12 @@ try {
       case 'package': {
         const { packageMacOS } = await import('./packageApp')
         const arch = parseArch(values.arch)
+        const jobs = parseJobs(values.jobs)
         await packageMacOS({
           root: root,
           arch: arch,
+          jobs: jobs,
+          scratchPath: values['scratch-path'],
           signIdentity: values.sign,
           notarizeProfile: values.notarize,
           output: values.output,

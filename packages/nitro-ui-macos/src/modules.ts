@@ -183,10 +183,19 @@ async function findCandidateDirectories(
 
   for (const name of dependencyNames) {
     const searchPaths = require.resolve.paths(`${name}/package.json`) ?? []
-    const packagePath = await findDependencyManifest(name, searchPaths)
+    let packagePath = await findDependencyManifest(name, searchPaths)
+    if (packagePath === undefined) {
+      const resolvedDir = tryPackageDirectory(name, [root])
+      if (resolvedDir !== undefined) {
+        const candidate = join(resolvedDir, 'package.json')
+        if (await fileExists(candidate)) {
+          packagePath = candidate
+        }
+      }
+    }
     if (packagePath === undefined) {
       if (optionalDependencies?.[name] !== undefined) continue
-      throw new Error(`Cannot find app dependency ${name}. Run \`bun install\` before preparing the app.`)
+      throw new Error(`Cannot find app dependency ${name}. Install dependencies before preparing the app.`)
     }
     const directory = dirname(packagePath)
     const configPath = await findNitroConfigFile(directory)

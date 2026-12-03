@@ -33,8 +33,14 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
       defer: false
     )
     window.title = "\(DevTools.appName) — Dev Server"
+    window.backgroundColor = .windowBackgroundColor
     window.isReleasedWhenClosed = false
     window.level = .floating
+    let surface = DevSurfaceView(
+      frame: NSRect(x: 0, y: 0, width: 460, height: 340),
+      fillColor: .windowBackgroundColor
+    )
+    window.contentView = surface
     super.init(window: window)
     window.delegate = self
 

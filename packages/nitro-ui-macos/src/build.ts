@@ -15,6 +15,8 @@ export interface BuildOptions {
   root: string
   release: boolean
   arch?: BuildArch
+  jobs?: number
+  scratchPath?: string
   clean?: boolean
   signIdentity?: string
   skipSign?: boolean
@@ -36,6 +38,15 @@ export function parseArch(value: string | undefined): BuildArch {
   if (value === undefined) return defaultArch()
   if (value === 'arm64' || value === 'x86_64') return value
   throw new Error(`Unsupported architecture "${value}". Use "arm64" or "x86_64".`)
+}
+
+export function parseJobs(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined
+  const parsed = Number(value)
+  if (Number.isInteger(parsed) === false || parsed < 1) {
+    throw new Error(`Invalid --jobs value "${value}". Expected a positive integer.`)
+  }
+  return parsed
 }
 
 async function compileStaticFrameworkIncremental(options: {
@@ -188,11 +199,10 @@ async function installAppIcon(options: {
 }
 
 async function setPlistString(plistPath: string, key: string, value: string, cwd: string): Promise<void> {
-  const setResult = await runCapture(['/usr/libexec/PlistBuddy', '-c', `Set :${key} ${value}`, plistPath], { cwd: cwd })
-  if (setResult.exitCode === 0) return
-  const addResult = await runCapture(['/usr/libexec/PlistBuddy', '-c', `Add :${key} string ${value}`, plistPath], { cwd: cwd })
-  if (addResult.exitCode !== 0) {
-    throw new Error(`PlistBuddy failed setting ${key}: ${addResult.stderr.trim()}`)
+  const result = await runCapture(['plutil', '-replace', key, '-string', value, plistPath], { cwd: cwd })
+  if (result.exitCode !== 0) {
+    const details = result.stderr.trim() || result.stdout.trim()
+    throw new Error(`plutil failed setting ${key}: ${details}`)
   }
 }
 
@@ -285,7 +295,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
 
   const macosDir = join(root, 'macos')
   const stageDir = join(root, '.nitro/macos')
-  const scratchDir = join(stageDir, 'build')
+  const scratchDir = options.scratchPath !== undefined ? resolve(root, options.scratchPath) : join(stageDir, 'build')
   const bundleDir = join(stageDir, 'bundle', configuration)
   await mkdir(bundleDir, { recursive: true })
 
@@ -342,7 +352,11 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     scratchDir,
   ]
 
-  const swiftBuildArgs = [...swiftBaseArgs, '-j', '4', '--product', config.product]
+  const swiftBuildArgs = [...swiftBaseArgs]
+  if (options.jobs !== undefined) {
+    swiftBuildArgs.push('-j', String(options.jobs))
+  }
+  swiftBuildArgs.push('--product', config.product)
   if (frameworkSource !== undefined) {
     const objectFile = await compileStaticFrameworkIncremental({
       root: root,
@@ -356,7 +370,11 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     swiftBuildArgs.push('-Xlinker', objectFile, '-Xlinker', '-dead_strip')
   }
 
-  await run(swiftBuildArgs, { cwd: root })
+  try {
+    await run(swiftBuildArgs, { cwd: root })
+  } catch {
+    throw new Error('macOS native build failed. See the Swift compiler diagnostics above.')
+  }
 
   const binPathResult = await runCapture([...swiftBaseArgs, '--show-bin-path'], { cwd: root })
   if (binPathResult.exitCode !== 0 || binPathResult.stdout.trim() === '') {

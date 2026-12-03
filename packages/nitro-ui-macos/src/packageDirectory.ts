@@ -29,12 +29,29 @@ export function packageDirectory(name: string, fromRoots: string[]): string {
 }
 
 export function resolutionRoots(appRoot: string): string[] {
-  const roots: string[] = [appRoot]
-  const cliDir = tryPackageDirectory('nitro-ui-cli', [appRoot])
-  if (cliDir !== undefined) {
-    roots.push(cliDir)
+  const seen = new Set<string>()
+  const roots: string[] = []
+  const add = (dir: string | undefined): void => {
+    if (dir !== undefined && seen.has(dir) === false) {
+      seen.add(dir)
+      roots.push(dir)
+    }
   }
-  roots.push(packageRoot())
+
+  add(appRoot)
+  // Walk direct NitroUI packages so transitive framework packages resolve under strict isolated linkers (pnpm, bun isolated).
+  const seedPackages = [
+    'nitro-ui-cli',
+    'nitro-ui-renderer',
+    'nitro-ui-navigation',
+    'nitro-ui-runtime',
+    'nitro-ui-core',
+    'nitro-ui-bundler',
+  ]
+  for (const name of seedPackages) {
+    add(tryPackageDirectory(name, roots))
+  }
+  add(packageRoot())
   return roots
 }
 

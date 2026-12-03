@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { readMacOSConfig, readOptionalAppConfig } from './config'
 import { fileExists } from './files'
@@ -7,6 +8,55 @@ import { verifyInstalledVersions } from './versions'
 export interface StartOptions {
   root: string
   port?: number
+}
+
+function resolveRequestedPort(explicitPort: number | undefined): number {
+  if (explicitPort !== undefined) return explicitPort
+  const envURL = process.env.NITRO_DEV_SERVER_URL
+  if (envURL !== undefined && envURL !== '') {
+    try {
+      const parsed = new URL(envURL)
+      if (parsed.port !== '') {
+        const numeric = Number(parsed.port)
+        if (Number.isInteger(numeric) && numeric >= 1 && numeric <= 65535) {
+          return numeric
+        }
+      }
+    } catch {
+      // Ignore malformed env URL and fall back to default port.
+    }
+  }
+  return 8081
+}
+
+export async function assertPortAvailable(port: number): Promise<void> {
+  const hosts = ['127.0.0.1', '0.0.0.0']
+  for (const hostname of hosts) {
+    let listener: { stop(closeActiveConnections?: boolean): void } | undefined
+    try {
+      listener = Bun.listen({
+        hostname: hostname,
+        port: port,
+        socket: {
+          data() {},
+        },
+      })
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : ''
+      const message = error instanceof Error ? error.message : String(error)
+      if (
+        code === 'EADDRINUSE' ||
+        message.includes('EADDRINUSE') ||
+        message.toLowerCase().includes('in use') ||
+        message.includes('Failed to listen')
+      ) {
+        throw new Error(`Port ${port} is already in use. Stop the process using it or pass \`--port <port>\`.`)
+      }
+      throw error
+    } finally {
+      listener?.stop(true)
+    }
+  }
 }
 
 export async function startMacOSDevServer(options: StartOptions): Promise<void> {
@@ -33,12 +83,17 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
     layoutEngine = appConfig.layoutEngine ?? 'nitro-ui-layout-starlight'
   }
 
+  const effectivePort = resolveRequestedPort(port)
+  await assertPortAvailable(effectivePort)
+
   const roots = resolutionRoots(root)
   await verifyInstalledVersions({ root: root, searchRoots: roots, layoutEngine: layoutEngine })
 
   const bundlerDir = packageDirectory('nitro-ui-bundler', roots)
   const preloadPath = resolve(import.meta.dir, 'preload.ts')
   const devEntry = join(bundlerDir, 'src/dev.ts')
+  const devEntrySource = await readFile(devEntry, 'utf8')
+  const supportsPluginsArgs = devEntrySource.includes("'plugins'") && devEntrySource.includes("'root'")
 
   const env: Record<string, string | undefined> = {
     ...process.env,
@@ -48,28 +103,30 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
     env.NITRO_DEV_SERVER_URL = `http://localhost:${port}`
   }
 
-  const server = Bun.spawn(
-    [
-      process.execPath,
-      '--preload',
-      preloadPath,
-      devEntry,
-      resolve(root, entryRelative),
-      '--ios-project',
-      resolve(root, iosProject),
-      '--ios-scheme',
-      iosScheme,
-      '--react-compiler',
-      String(reactCompiler),
-    ],
-    {
-      cwd: root,
-      env: env,
-      stdin: 'inherit',
-      stdout: 'inherit',
-      stderr: 'inherit',
-    },
-  )
+  const spawnArgs = [
+    process.execPath,
+    '--preload',
+    preloadPath,
+    devEntry,
+    resolve(root, entryRelative),
+    '--ios-project',
+    resolve(root, iosProject),
+    '--ios-scheme',
+    iosScheme,
+    '--react-compiler',
+    String(reactCompiler),
+  ]
+  if (supportsPluginsArgs) {
+    spawnArgs.push('--root', root, '--plugins', '[]')
+  }
+
+  const server = Bun.spawn(spawnArgs, {
+    cwd: root,
+    env: env,
+    stdin: 'inherit',
+    stdout: 'inherit',
+    stderr: 'inherit',
+  })
 
   const forwardSignal = (signal: NodeJS.Signals): void => {
     try {

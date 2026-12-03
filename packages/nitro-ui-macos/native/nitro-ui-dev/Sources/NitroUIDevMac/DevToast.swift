@@ -8,6 +8,7 @@ final class Toast: NSObject {
 
   private var panel: NSPanel?
   private var onPress: (() -> Void)?
+  var activePanel: NSPanel? { panel }
 
   private override init() {
     super.init()
@@ -18,7 +19,7 @@ final class Toast: NSObject {
     self.onPress = onPress
 
     let panel = NSPanel(
-      contentRect: NSRect(x: 0, y: 0, width: 260, height: 34),
+      contentRect: NSRect(x: 0, y: 0, width: 280, height: 36),
       styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered,
       defer: false
@@ -28,32 +29,40 @@ final class Toast: NSObject {
     panel.level = .floating
     panel.hasShadow = true
 
-    let effect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 260, height: 34))
-    effect.material = .hudWindow
-    effect.blendingMode = .behindWindow
-    effect.state = .active
-    effect.wantsLayer = true
-    effect.layer?.cornerRadius = 17
-    effect.layer?.masksToBounds = true
-    panel.contentView = effect
+    let surface = DevSurfaceView(
+      frame: NSRect(x: 0, y: 0, width: 280, height: 36),
+      fillColor: .controlBackgroundColor,
+      borderColor: .separatorColor,
+      borderWidth: 1,
+      cornerRadius: 18
+    )
+    panel.contentView = surface
 
     let button = NSButton(title: message, target: self, action: #selector(pressed))
     button.isBordered = false
-    button.font = .systemFont(ofSize: 12, weight: .medium)
+    button.contentTintColor = .labelColor
+    button.attributedTitle = NSAttributedString(
+      string: message,
+      attributes: [
+        .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+        .foregroundColor: NSColor.labelColor,
+      ]
+    )
     if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+      image.isTemplate = true
       button.image = image
       button.imagePosition = .imageLeading
     }
     button.translatesAutoresizingMaskIntoConstraints = false
-    effect.addSubview(button)
+    surface.addSubview(button)
     NSLayoutConstraint.activate([
-      button.centerXAnchor.constraint(equalTo: effect.centerXAnchor),
-      button.centerYAnchor.constraint(equalTo: effect.centerYAnchor),
+      button.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
+      button.centerYAnchor.constraint(equalTo: surface.centerYAnchor),
     ])
 
     if let host = DevTools.hostWindow {
       let frame = host.frame
-      panel.setFrameOrigin(NSPoint(x: frame.midX - 130, y: frame.maxY - 68))
+      panel.setFrameOrigin(NSPoint(x: frame.midX - 140, y: frame.maxY - 68))
     } else {
       panel.center()
     }

@@ -1,7 +1,15 @@
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { z } from 'zod'
-import { deriveBundleId, deriveProductName, readOptionalAppConfig } from './config'
+import {
+  deriveBundleId,
+  deriveProductName,
+  escapeSwiftString,
+  escapeXml,
+  macOSConfigSchema,
+  macOSPlatformClause,
+  readOptionalAppConfig,
+} from './config'
 import { fileExists, isMissingFile, pathExists } from './files'
 import { packageRoot, readPackageManifest } from './packageDirectory'
 
@@ -112,9 +120,30 @@ export async function initMacOS(options: InitOptions): Promise<InitResult> {
     }
   }
 
-  const appName = options.name ?? appConfig.name ?? fallbackName
-  const product = deriveProductName(appName)
-  const bundleId = options.bundleId ?? deriveBundleId(appName)
+  const rawName = options.name ?? appConfig.name ?? fallbackName
+  const product = deriveProductName(rawName)
+  const rawBundleId = options.bundleId ?? deriveBundleId(rawName)
+  const validated = macOSConfigSchema.safeParse({
+    name: rawName,
+    product: product,
+    bundleId: rawBundleId,
+    version: '1.0.0',
+    buildNumber: '1',
+    minimumMacOS: '13.0',
+    icon: 'macos/AppIcon.icns',
+  })
+  if (validated.success === false) {
+    const details = validated.error.issues.map((issue) => `${issue.path.join('.') || 'config'}: ${issue.message}`).join('; ')
+    throw new Error(`Invalid macOS app configuration (${details}).`)
+  }
+  const appName = validated.data.name
+  const bundleId = validated.data.bundleId
+  const minimumMacOS = validated.data.minimumMacOS
+  const swiftAppName = escapeSwiftString(appName)
+  const xmlAppName = escapeXml(appName)
+  const xmlProduct = escapeXml(product)
+  const xmlBundleId = escapeXml(bundleId)
+  const xmlMinMacOS = escapeXml(minimumMacOS)
 
   const result: InitResult = { created: [], skipped: [] }
 
@@ -125,7 +154,7 @@ export async function initMacOS(options: InitOptions): Promise<InitResult> {
       bundleId: bundleId,
       version: '1.0.0',
       buildNumber: '1',
-      minimumMacOS: '13.0',
+      minimumMacOS: minimumMacOS,
       icon: 'macos/AppIcon.icns',
     },
     undefined,
@@ -138,7 +167,7 @@ import PackageDescription
 
 let package = Package(
   name: "${product}",
-  platforms: [.macOS(.v13)],
+  platforms: [${macOSPlatformClause(minimumMacOS)}],
   dependencies: [
     .package(path: "../.nitro/macos/NitroUIApp"),
   ],
@@ -163,7 +192,7 @@ import NitroUIApp
 
 @MainActor
 final class AppDelegate: NitroUIAppDelegate {
-  override var windowTitle: String { "${appName}" }
+  override var windowTitle: String { "${swiftAppName}" }
   override var defaultContentSize: CGSize { CGSize(width: 960, height: 640) }
 
   override func registerAppModules() {
@@ -201,17 +230,17 @@ struct ${product}Main {
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>${appName}</string>
+  <string>${xmlAppName}</string>
   <key>CFBundleExecutable</key>
-  <string>${product}</string>
+  <string>${xmlProduct}</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>${bundleId}</string>
+  <string>${xmlBundleId}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>${appName}</string>
+  <string>${xmlAppName}</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -219,7 +248,7 @@ struct ${product}Main {
   <key>CFBundleVersion</key>
   <string>1</string>
   <key>LSMinimumSystemVersion</key>
-  <string>13.0</string>
+  <string>${xmlMinMacOS}</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>

@@ -43,16 +43,17 @@ final class DevMenu: NSObject, NSWindowDelegate {
       defer: false
     )
     panel.title = "\(DevTools.appName) Dev Menu"
+    panel.backgroundColor = .windowBackgroundColor
     panel.isFloatingPanel = true
     panel.level = .floating
     panel.isReleasedWhenClosed = false
     panel.delegate = self
 
-    let effect = NSVisualEffectView()
-    effect.material = .popover
-    effect.blendingMode = .behindWindow
-    effect.state = .active
-    panel.contentView = effect
+    let surface = DevSurfaceView(
+      frame: NSRect(x: 0, y: 0, width: 320, height: 196),
+      fillColor: .windowBackgroundColor
+    )
+    panel.contentView = surface
 
     let stack = NSStackView()
     stack.orientation = .vertical
@@ -60,12 +61,12 @@ final class DevMenu: NSObject, NSWindowDelegate {
     stack.spacing = 10
     stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
     stack.translatesAutoresizingMaskIntoConstraints = false
-    effect.addSubview(stack)
+    surface.addSubview(stack)
     NSLayoutConstraint.activate([
-      stack.topAnchor.constraint(equalTo: effect.topAnchor),
-      stack.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-      stack.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-      stack.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+      stack.topAnchor.constraint(equalTo: surface.topAnchor),
+      stack.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
+      stack.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
+      stack.bottomAnchor.constraint(equalTo: surface.bottomAnchor),
     ])
 
     let status = NSTextField(labelWithString: "")

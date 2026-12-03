@@ -7,6 +7,8 @@ import { run } from './run'
 export interface PackageOptions {
   root: string
   arch?: BuildArch
+  jobs?: number
+  scratchPath?: string
   signIdentity?: string
   notarizeProfile?: string
   output?: string
@@ -19,7 +21,7 @@ export interface PackageResult {
 }
 
 export async function packageMacOS(options: PackageOptions): Promise<PackageResult> {
-  const { root, arch, signIdentity, notarizeProfile, output, noDmg } = options
+  const { root, arch, jobs, scratchPath, signIdentity, notarizeProfile, output, noDmg } = options
 
   if (notarizeProfile !== undefined && signIdentity === undefined) {
     throw new Error('--notarize requires --sign <Developer ID Application identity>.')
@@ -29,6 +31,8 @@ export async function packageMacOS(options: PackageOptions): Promise<PackageResu
     root: root,
     release: true,
     arch: arch,
+    jobs: jobs,
+    scratchPath: scratchPath,
     signIdentity: signIdentity,
   })
 

@@ -21,6 +21,7 @@ final class ReloadAnimation {
   private var panel: NSPanel?
   private var statusLabel: NSTextField?
   private var spinner: NSProgressIndicator?
+  var activePanel: NSPanel? { panel }
 
   private init() {}
 
@@ -34,7 +35,7 @@ final class ReloadAnimation {
     }
 
     let panel = NSPanel(
-      contentRect: NSRect(x: 0, y: 0, width: 190, height: 42),
+      contentRect: NSRect(x: 0, y: 0, width: 196, height: 44),
       styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered,
       defer: false
@@ -44,14 +45,14 @@ final class ReloadAnimation {
     panel.level = .floating
     panel.hasShadow = true
 
-    let effect = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 190, height: 42))
-    effect.material = .hudWindow
-    effect.blendingMode = .behindWindow
-    effect.state = .active
-    effect.wantsLayer = true
-    effect.layer?.cornerRadius = 10
-    effect.layer?.masksToBounds = true
-    panel.contentView = effect
+    let surface = DevSurfaceView(
+      frame: NSRect(x: 0, y: 0, width: 196, height: 44),
+      fillColor: .controlBackgroundColor,
+      borderColor: .separatorColor,
+      borderWidth: 1,
+      cornerRadius: 10
+    )
+    panel.contentView = surface
 
     let indicator = NSProgressIndicator()
     indicator.style = .spinning
@@ -68,10 +69,10 @@ final class ReloadAnimation {
     row.spacing = 8
     row.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
     row.translatesAutoresizingMaskIntoConstraints = false
-    effect.addSubview(row)
+    surface.addSubview(row)
     NSLayoutConstraint.activate([
-      row.centerXAnchor.constraint(equalTo: effect.centerXAnchor),
-      row.centerYAnchor.constraint(equalTo: effect.centerYAnchor),
+      row.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
+      row.centerYAnchor.constraint(equalTo: surface.centerYAnchor),
     ])
 
     self.panel = panel

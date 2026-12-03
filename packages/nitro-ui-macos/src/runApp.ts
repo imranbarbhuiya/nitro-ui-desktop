@@ -7,14 +7,38 @@ export interface RunAppOptions {
   root: string
   release: boolean
   arch?: BuildArch
+  jobs?: number
+  scratchPath?: string
   skipBuild?: boolean
   serverURL?: string
   noDevServer?: boolean
   appArgs?: string[]
 }
 
+export async function assertDevServerReachable(serverURL: string): Promise<void> {
+  const probeURL = new URL('/client.js', serverURL.endsWith('/') ? serverURL : `${serverURL}/`)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 1500)
+  try {
+    const response = await fetch(probeURL, { method: 'HEAD', signal: controller.signal })
+    if (response.ok || response.status === 405) return
+    throw new Error(`HTTP ${response.status}`)
+  } catch {
+    throw new Error(
+      `Dev server is not running at ${serverURL}. Start it first with \`bun run macos:start\`, pass \`--server <url>\`, or pass \`--no-dev-server\` to launch without connecting.`,
+    )
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function runMacOS(options: RunAppOptions): Promise<void> {
-  const { root, release, arch, skipBuild, serverURL, noDevServer } = options
+  const { root, release, arch, jobs, scratchPath, skipBuild, serverURL, noDevServer } = options
+
+  const effectiveServerURL = serverURL ?? process.env.NITRO_DEV_SERVER_URL ?? 'http://localhost:8081'
+  if (release === false && noDevServer !== true) {
+    await assertDevServerReachable(effectiveServerURL)
+  }
 
   let executablePath: string
   if (skipBuild) {
@@ -25,16 +49,19 @@ export async function runMacOS(options: RunAppOptions): Promise<void> {
       throw new Error(`No built macOS app found at ${executablePath}. Run \`nitro-ui-macos build${release ? ' --release' : ''}\` first.`)
     }
   } else {
-    const built = await buildMacOS({ root: root, release: release, arch: arch })
+    const built = await buildMacOS({
+      root: root,
+      release: release,
+      arch: arch,
+      jobs: jobs,
+      scratchPath: scratchPath,
+    })
     executablePath = built.executablePath
   }
 
   const args: string[] = [executablePath]
   if (release === false && noDevServer !== true) {
-    const url = serverURL ?? process.env.NITRO_DEV_SERVER_URL
-    if (url !== undefined && url !== '') {
-      args.push('-NitroUIDevServerURL', url)
-    }
+    args.push('-NitroUIDevServerURL', effectiveServerURL)
   }
   if (options.appArgs !== undefined && options.appArgs.length > 0) {
     args.push(...options.appArgs)

@@ -3,9 +3,111 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { isMissingFile } from './files'
 
+export function escapeSwiftString(value: string): string {
+  return value
+    .replaceAll('\\', '\\\\')
+    .replaceAll('"', '\\"')
+    .replaceAll('\r', '\\r')
+    .replaceAll('\n', '\\n')
+    .replaceAll('\t', '\\t')
+    .replaceAll('\0', '\\0')
+}
+
+export function escapeXml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;')
+}
+
+export function validateAppName(value: string): string | undefined {
+  if (value.trim().length === 0) {
+    return 'name must not be empty or whitespace-only'
+  }
+  if (value.startsWith('.')) {
+    return 'name must not start with "."'
+  }
+  if (value.includes('/')) {
+    return 'name must not contain "/" (macOS app bundle names cannot contain path separators)'
+  }
+  if (/[\x00-\x1f\x7f]/.test(value)) {
+    return 'name must not contain control characters'
+  }
+  return undefined
+}
+
+export interface ParsedMacOSVersion {
+  major: number
+  minor: number
+  patch: number
+}
+
+export function parseMinimumMacOS(version: string): ParsedMacOSVersion | undefined {
+  const match = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(version.trim())
+  if (match === null) return undefined
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  const patch = match[3] !== undefined ? Number(match[3]) : 0
+  if (Number.isInteger(major) === false || Number.isInteger(minor) === false || Number.isInteger(patch) === false) {
+    return undefined
+  }
+  return { major: major, minor: minor, patch: patch }
+}
+
+export function macOSVersionsMatch(a: string, b: string): boolean {
+  const pa = parseMinimumMacOS(a)
+  const pb = parseMinimumMacOS(b)
+  if (pa === undefined || pb === undefined) return a.trim() === b.trim()
+  return pa.major === pb.major && pa.minor === pb.minor && pa.patch === pb.patch
+}
+
+const NAMED_MACOS_PLATFORM_VERSIONS = new Set([13, 14, 15, 26])
+
+export function macOSPlatformClause(minimumMacOS: string): string {
+  const parsed = parseMinimumMacOS(minimumMacOS)
+  if (parsed === undefined) {
+    return `.macOS("${escapeSwiftString(minimumMacOS)}")`
+  }
+  if (parsed.minor === 0 && parsed.patch === 0 && NAMED_MACOS_PLATFORM_VERSIONS.has(parsed.major)) {
+    return `.macOS(.v${parsed.major})`
+  }
+  const normalized = parsed.patch === 0
+    ? `${parsed.major}.${parsed.minor}`
+    : `${parsed.major}.${parsed.minor}.${parsed.patch}`
+  return `.macOS("${normalized}")`
+}
+
+export function extractPackageMacOSVersion(manifestContents: string): string | undefined {
+  const withoutBlockComments = manifestContents.replace(/\/\*[\s\S]*?\*\//g, '')
+  const withoutComments = withoutBlockComments.replace(/\/\/[^\n]*/g, '')
+  const platformsMatch = /\bplatforms\s*:\s*\[([\s\S]*?)\]/.exec(withoutComments)
+  if (platformsMatch === null) return undefined
+  const body = platformsMatch[1] ?? ''
+  const namedMatch = /(?:SupportedPlatform)?\.macOS\s*\(\s*\.v(\d+)(?:_(\d+))?\s*\)/.exec(body)
+  if (namedMatch !== null) {
+    const major = namedMatch[1]
+    const minor = namedMatch[2] ?? '0'
+    return `${major}.${minor}`
+  }
+  const stringMatch = /(?:SupportedPlatform)?\.macOS\s*\(\s*"([^"]+)"\s*\)/.exec(body)
+  if (stringMatch !== null) {
+    const raw = stringMatch[1] ?? ''
+    if (/^\d+$/.test(raw)) return `${raw}.0`
+    return raw
+  }
+  return undefined
+}
+
 export const macOSConfigSchema = z.object({
   /** Display name of the macOS application (also used for the .app bundle name). */
-  name: z.string().min(1, 'name must not be empty'),
+  name: z.string().superRefine((value, ctx) => {
+    const issue = validateAppName(value)
+    if (issue !== undefined) {
+      ctx.addIssue({ code: 'custom', message: issue })
+    }
+  }),
   /** SwiftPM executable product and target name. Defaults to an alphanumeric identifier derived from name. */
   product: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'product must be a valid Swift identifier').optional(),
   /** Bundle identifier, e.g. com.example.myapp. */
@@ -15,7 +117,15 @@ export const macOSConfigSchema = z.object({
   /** Build number (CFBundleVersion). */
   buildNumber: z.string().min(1).default('1'),
   /** Minimum macOS version (LSMinimumSystemVersion). */
-  minimumMacOS: z.string().regex(/^\d+\.\d+(?:\.\d+)?$/, 'minimumMacOS must be a version like "13.0"').default('13.0'),
+  minimumMacOS: z.string()
+    .regex(/^\d+\.\d+(?:\.\d+)?$/, 'minimumMacOS must be a version like "13.0"')
+    .superRefine((value, ctx) => {
+      const parsed = parseMinimumMacOS(value)
+      if (parsed === undefined || parsed.major < 13) {
+        ctx.addIssue({ code: 'custom', message: 'minimumMacOS must be 13.0 or newer' })
+      }
+    })
+    .default('13.0'),
   /** Optional entry file relative to app root (falls back to app.json entry, then src/index.tsx). */
   entry: z.string().min(1).optional(),
   /** Optional icon path (.icns, .iconset, or .png) relative to app root. */
@@ -61,7 +171,10 @@ export function deriveProductName(appName: string): string {
 }
 
 export function deriveBundleId(appName: string): string {
-  const slug = appName.toLowerCase().replace(/[^a-z0-9-]/g, '')
+  const slug = appName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
   const segment = slug.length > 0 ? slug : 'nitrouiapp'
   return `com.example.${segment}`
 }

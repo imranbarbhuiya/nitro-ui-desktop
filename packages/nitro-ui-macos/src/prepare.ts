@@ -1,6 +1,12 @@
 import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { readMacOSConfig, type ResolvedMacOSConfig } from './config'
+import {
+  extractPackageMacOSVersion,
+  macOSPlatformClause,
+  macOSVersionsMatch,
+  readMacOSConfig,
+  type ResolvedMacOSConfig,
+} from './config'
 import { fileExists, linkPath, writeChanged } from './files'
 import { discoverMacModules, generateMacModules, type DiscoveredMacModule, type SkippedMacModule } from './modules'
 import { packageRoot, resolutionRoots } from './packageDirectory'
@@ -160,6 +166,7 @@ async function writeNitroUIAppPackage(
   appPackageDirectory: string,
   modules: DiscoveredMacModule[],
   includeDev: boolean,
+  minimumMacOS: string,
 ): Promise<void> {
   const packages: { wrapper: string; product: string }[] = [
     { wrapper: 'layout-provider', product: 'NitroLayoutProvider' },
@@ -183,7 +190,7 @@ import PackageDescription
 
 let package = Package(
   name: "NitroUIApp",
-  platforms: [.macOS(.v13)],
+  platforms: [${macOSPlatformClause(minimumMacOS)}],
   products: [
     .library(name: "NitroUIApp", targets: ["NitroUIApp", "NitroUIAppCxx"]),
   ],
@@ -272,6 +279,24 @@ export async function prepareMacOS(
   const clean = options.clean ?? false
   const includeDev = options.includeDev ?? true
   const config = await readMacOSConfig(root)
+  const appPackageSwiftPath = join(root, 'macos/Package.swift')
+  if ((await fileExists(appPackageSwiftPath)) === false) {
+    throw new Error(`Missing ${appPackageSwiftPath}. Run \`nitro-ui-macos init\` first to create the macOS project.`)
+  }
+  const appPackageSwift = await readFile(appPackageSwiftPath, 'utf8')
+  const declaredMacOS = extractPackageMacOSVersion(appPackageSwift)
+  if (declaredMacOS === undefined) {
+    throw new Error(
+      `macos/Package.swift does not declare a .macOS(...) deployment target in \`platforms\`. ` +
+      `Add \`platforms: [${macOSPlatformClause(config.minimumMacOS)}]\` to match macos/config.json minimumMacOS "${config.minimumMacOS}".`,
+    )
+  }
+  if (macOSVersionsMatch(declaredMacOS, config.minimumMacOS) === false) {
+    throw new Error(
+      `macos/config.json sets minimumMacOS "${config.minimumMacOS}", but macos/Package.swift declares macOS "${declaredMacOS}". ` +
+      `Update macos/Package.swift to ${macOSPlatformClause(config.minimumMacOS)} or change minimumMacOS in macos/config.json so they match.`,
+    )
+  }
   const searchRoots = resolutionRoots(root)
   const resolved = await verifyInstalledVersions({
     root: root,
@@ -380,7 +405,7 @@ export async function prepareMacOS(
   }
 
   await pruneUnexpectedEntries(nativeDirectory, expectedNative)
-  await writeNitroUIAppPackage(appPackageDirectory, appleModules, includeDev)
+  await writeNitroUIAppPackage(appPackageDirectory, appleModules, includeDev, config.minimumMacOS)
 
   if (clean) {
     await rm(join(macosStageRoot, 'build'), { recursive: true, force: true })
