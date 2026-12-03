@@ -3,6 +3,12 @@
   "version": "0.0.1",
   "description": "Unofficial macOS (AppKit) target, bundler platform plugin, and CLI for NitroUI.",
   "license": "MIT",
+  "homepage": "https://github.com/imranbarbhuiya/nitro-ui/tree/desktop/macos/packages/nitro-ui-macos",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/imranbarbhuiya/nitro-ui.git",
+    "directory": "packages/nitro-ui-macos"
+  },
   "type": "module",
   "publishConfig": {
     "access": "public"
@@ -23,7 +29,9 @@
     "native",
     "templates",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "PARITY.md",
+    "CONTRIBUTING.md"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",

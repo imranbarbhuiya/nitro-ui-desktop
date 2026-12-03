@@ -2,6 +2,12 @@
   "name": "nitro-ui-desktop",
   "version": "0.0.1",
   "description": "Unofficial desktop APIs and native AppKit controls for NitroUI on macOS.",
+  "homepage": "https://github.com/imranbarbhuiya/nitro-ui/tree/desktop/macos/packages/nitro-ui-desktop",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/imranbarbhuiya/nitro-ui.git",
+    "directory": "packages/nitro-ui-desktop"
+  },
   "publishConfig": {
     "access": "public"
   },
