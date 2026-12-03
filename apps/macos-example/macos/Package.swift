@@ -10,7 +10,6 @@ let package = Package(
     .package(path: "../.nitro/macos/native/app-nitrodesktop"),
     .package(path: "../.nitro/macos/native/nitro-ui-renderer"),
     .package(path: "../.nitro/macos/native/nitro-ui-navigation"),
-    .package(path: "../.nitro/macos/native/nitro-ui-dev"),
   ],
   targets: [
     .executableTarget(
@@ -29,7 +28,6 @@ let package = Package(
         .product(name: "NitroDesktop", package: "app-nitrodesktop"),
         .product(name: "NitroUIRenderer", package: "nitro-ui-renderer"),
         .product(name: "NitroUINavigation", package: "nitro-ui-navigation"),
-        .product(name: "NitroUIDev", package: "nitro-ui-dev"),
       ],
       swiftSettings: [
         .interoperabilityMode(.Cxx),

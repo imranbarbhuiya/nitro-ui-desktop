@@ -1,12 +1,9 @@
 import AppKit
 import Foundation
+import NitroUIApp
 import NitroUINavigation
 import NitroUIRenderer
 import QuartzCore
-
-#if DEBUG
-import NitroUIDev
-#endif
 
 extension SelfTestRunner {
   func runParityChecks(window: NSWindow, contentView: NSView) async {
