@@ -25,7 +25,7 @@ env:
 jobs:
   checks:
     name: Typecheck and unit tests
-    runs-on: ubuntu-24.04
+    runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -200,3 +200,48 @@ jobs:
             exit 1
           fi
           echo "Verified consumer Debug and Release apps built cleanly with zero NitroUIDev symbols."
+
+  ios-consumer:
+    name: Run the same app on iOS
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Create an app that imports nitro-ui-macos and nitro-ui-desktop
+        run: |
+          mkdir -p "$RUNNER_TEMP/tarballs"
+          (cd packages/nitro-ui-macos && bun pm pack --destination "$RUNNER_TEMP/tarballs")
+          (cd packages/nitro-ui-desktop && bun pm pack --destination "$RUNNER_TEMP/tarballs")
+          bunx create-nitro-ui@0.3.0 "$RUNNER_TEMP/ConsumerApp" --no-install
+          cd "$RUNNER_TEMP/ConsumerApp"
+          bun add "$RUNNER_TEMP"/tarballs/nitro-ui-macos-*.tgz "$RUNNER_TEMP"/tarballs/nitro-ui-desktop-*.tgz
+          bunx nitro-ui-macos init
+          cat > src/desktopImport.ts <<'TS'
+          import { Platform } from 'nitro-ui-macos'
+          import { isDesktopSupported } from 'nitro-ui-desktop'
+          console.info(`CONSUMER_CHECK os=${Platform.OS} select=${Platform.select({ ios: 'ios', android: 'android', macos: 'macos' })} desktop=${isDesktopSupported()}`)
+          TS
+          printf "import './desktopImport'\n%s" "$(cat src/index.tsx)" > src/index.tsx
+
+      - name: Build and run the Release app on a simulator
+        working-directory: ${{ runner.temp }}/ConsumerApp
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | bun -e '
+            const { devices } = JSON.parse(await Bun.stdin.text())
+            console.log(Object.values(devices).flat().find((device) => device.name.startsWith("iPhone")).udid)')
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE"
+          bun run nitro-ui ios --release --device "$DEVICE"
+          sleep 15
+          xcrun simctl spawn "$DEVICE" log show --last 5m --info --debug --predicate 'eventMessage CONTAINS "CONSUMER_CHECK"' | tee "$RUNNER_TEMP/ios.log"
+          grep -q "CONSUMER_CHECK os=ios select=ios desktop=false" "$RUNNER_TEMP/ios.log"
+          xcrun simctl spawn "$DEVICE" launchctl list | grep "com.example.consumerapp"

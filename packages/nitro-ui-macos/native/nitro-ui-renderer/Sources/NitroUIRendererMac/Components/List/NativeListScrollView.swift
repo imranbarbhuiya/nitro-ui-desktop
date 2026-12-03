@@ -71,7 +71,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
 
   private var pullOverscrollDistance: CGFloat = 0
   private var hasTriggeredRefreshInCurrentGesture = false
-  private static let pullToRefreshThreshold: CGFloat = 56
+  private static let pullToRefreshThreshold: CGFloat = 120
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -260,8 +260,8 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
   }
 
   private func handlePullToRefreshScrollEvent(_ event: NSEvent, deltaY: CGFloat) {
-    let isTrackpadPhase = !event.phase.isEmpty || event.hasPreciseScrollingDeltas
-    guard isTrackpadPhase else { return }
+    // Momentum and phaseless wheel events never pull, so a flick to the top doesn't refresh.
+    guard !event.phase.isEmpty else { return }
 
     if event.phase == .began {
       pullOverscrollDistance = 0
@@ -277,13 +277,9 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       return
     }
 
-    // Ignore post-release momentum when evaluating pull-to-refresh.
-    guard event.momentumPhase.isEmpty else { return }
-
     let atTop = contentView.bounds.origin.y <= 0.5
     if atTop && deltaY > 0 {
-      let elasticOverscroll = max(0, -contentView.bounds.origin.y)
-      pullOverscrollDistance = max(pullOverscrollDistance + deltaY, elasticOverscroll)
+      pullOverscrollDistance += deltaY
       evaluatePullOverscroll(pullOverscrollDistance)
     } else if pullOverscrollDistance > 0 {
       pullOverscrollDistance = max(0, pullOverscrollDistance + deltaY)
@@ -614,15 +610,6 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       }
       if let hScroller = horizontalScroller, hScroller.hitPart != .noPart {
         anchorId = nil
-      }
-      if isRefreshControlEnabled && !isHorizontal {
-        let originY = contentView.bounds.origin.y
-        if originY < 0 {
-          evaluatePullOverscroll(-originY)
-        } else if pullOverscrollDistance == 0 && !isRefreshing {
-          hasTriggeredRefreshInCurrentGesture = false
-          onPullToRefreshProgress?(0)
-        }
       }
     }
     guard !isSyncingVisibleCells else { return }

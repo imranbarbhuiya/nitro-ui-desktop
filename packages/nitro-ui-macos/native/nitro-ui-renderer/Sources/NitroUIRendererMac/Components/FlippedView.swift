@@ -159,7 +159,12 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
   }
 
   public override var acceptsFirstResponder: Bool {
-    return isKeyboardFocusablePressable
+    guard isKeyboardFocusablePressable else { return false }
+    // Like NSButton, a click presses without taking focus away from a text input.
+    switch NSApp.currentEvent?.type {
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown: return false
+    default: return true
+    }
   }
 
   public override var canBecomeKeyView: Bool {

@@ -96,14 +96,21 @@ extension SelfTestRunner {
     await sleepMs(50)
     _ = evalJS("globalThis.__nitroListBridge.resetRefreshCount(); 'ok'")
 
-    let dispatched = NitroListDiagnostics.triggerTrackpadOverscroll(at: 0, in: contentView, distance: 90)
+    let refreshCount = { Int(self.evalJS("String(globalThis.__nitroListBridge.getRefreshCount())") ?? "-1") ?? -1 }
+    let shortPull = NitroListDiagnostics.triggerTrackpadOverscroll(at: 0, in: contentView, distance: 60)
     await sleepMs(120)
-    let refreshCount = Int(evalJS("String(globalThis.__nitroListBridge.getRefreshCount())") ?? "0") ?? 0
+    let afterShortPull = refreshCount()
+    let flick = NitroListDiagnostics.triggerTrackpadOverscroll(at: 0, in: contentView, distance: 400, momentum: true)
+    await sleepMs(120)
+    let afterFlick = refreshCount()
+    let pull = NitroListDiagnostics.triggerTrackpadOverscroll(at: 0, in: contentView, distance: 160)
+    await sleepMs(120)
+    let afterPull = refreshCount()
 
     record(
       "parity.list.trackpadPullToRefresh",
-      passed: dispatched && refreshCount == 1,
-      detail: "dispatched=\(dispatched) refreshCount=\(refreshCount)"
+      passed: shortPull && flick && pull && afterShortPull == 0 && afterFlick == 0 && afterPull == 1,
+      detail: "dispatched=\(shortPull && flick && pull) shortPull=\(afterShortPull) flick=\(afterFlick) pull=\(afterPull)"
     )
   }
 
@@ -288,6 +295,7 @@ extension SelfTestRunner {
     var spaceActivated = false
     var returnActivated = false
     var tabMovedFocus = false
+    var clickKeepsFocus = false
 
     if await clickTab("Tab:Counter", in: window, contentView: contentView) {
       await sleepMs(100)
@@ -317,6 +325,20 @@ extension SelfTestRunner {
         sendKeyDown(in: window, characters: "\t", keyCode: 48)
         await sleepMs(50)
         tabMovedFocus = window.firstResponder !== incBtn && (window.firstResponder is NSView)
+
+        window.makeFirstResponder(nil)
+        let beforeClick = parseCount()
+        let point = incBtn.convert(NSPoint(x: incBtn.bounds.midX, y: incBtn.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+          if let event = NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+          ) {
+            NSApp.postEvent(event, atStart: false)
+          }
+        }
+        await sleepMs(150)
+        clickKeepsFocus = parseCount() == beforeClick + 1 && window.firstResponder !== incBtn
       }
     }
 
@@ -326,8 +348,8 @@ extension SelfTestRunner {
     record(
       "parity.accessibility.treeAndKeyboardFocus",
       passed: hasListRole && hasRowRole && hasButtonRole && hasStaticTextRole
-        && pressableFocusable && focusRingVisible && spaceActivated && returnActivated && tabMovedFocus,
-      detail: "listAX=\(hasListRole)/\(hasRowRole) counterAX=\(hasButtonRole)/\(hasStaticTextRole)(total=\(counterRoles.count)) focusable=\(pressableFocusable) ring=\(focusRingVisible) space=\(spaceActivated) return=\(returnActivated) tabMoved=\(tabMovedFocus)"
+        && pressableFocusable && focusRingVisible && spaceActivated && returnActivated && tabMovedFocus && clickKeepsFocus,
+      detail: "listAX=\(hasListRole)/\(hasRowRole) counterAX=\(hasButtonRole)/\(hasStaticTextRole)(total=\(counterRoles.count)) focusable=\(pressableFocusable) ring=\(focusRingVisible) space=\(spaceActivated) return=\(returnActivated) tabMoved=\(tabMovedFocus) clickKeepsFocus=\(clickKeepsFocus)"
     )
   }
 

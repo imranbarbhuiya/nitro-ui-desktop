@@ -35,7 +35,8 @@ public enum NitroListDiagnostics {
 
   /// Dispatches a real trackpad-phased overscroll wheel sequence through `scrollWheel(with:)`
   /// on the target list, exercising the exact pull-to-refresh gesture handler in-process.
-  public static func triggerTrackpadOverscroll(at index: Int, in rootView: NSView, distance: CGFloat = 72) -> Bool {
+  /// `momentum` sends the sequence as post-release momentum instead of a finger gesture.
+  public static func triggerTrackpadOverscroll(at index: Int, in rootView: NSView, distance: CGFloat, momentum: Bool = false) -> Bool {
     let lists = findListViews(in: rootView)
     guard index >= 0 && index < lists.count else { return false }
     let scrollView = lists[index].scrollView
@@ -49,13 +50,14 @@ public enum NitroListDiagnostics {
     // CGEventField(rawValue: 99) = kCGScrollWheelEventScrollPhase (1=began, 2=changed, 4=ended)
     // CGEventField(rawValue: 88) = kCGScrollWheelEventIsContinuous (1 = trackpad precise deltas)
     let continuousField = CGEventField(rawValue: 88)!
-    let phaseField = CGEventField(rawValue: 99)!
+    // CGEventField(rawValue: 123) = kCGScrollWheelEventMomentumPhase (1=began, 2=continued, 3=ended)
+    let phaseField = CGEventField(rawValue: momentum ? 123 : 99)!
     beginCG.setIntegerValueField(continuousField, value: 1)
     beginCG.setIntegerValueField(phaseField, value: 1)
     changeCG.setIntegerValueField(continuousField, value: 1)
     changeCG.setIntegerValueField(phaseField, value: 2)
     endCG.setIntegerValueField(continuousField, value: 1)
-    endCG.setIntegerValueField(phaseField, value: 4)
+    endCG.setIntegerValueField(phaseField, value: momentum ? 3 : 4)
 
     if let event = NSEvent(cgEvent: beginCG) {
       scrollView.scrollWheel(with: event)
