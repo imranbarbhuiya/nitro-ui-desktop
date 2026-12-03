@@ -638,5 +638,64 @@ export async function runProgrammaticChecks(
     }
   }
 
+  // Section B: requestAnimationFrame fires consecutive frames, honors cancelAnimationFrame, and restarts after idle
+  {
+    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+    const timestamps: number[] = []
+    let cancelledFired = false
+
+    const cancelId = requestAnimationFrame(() => {
+      cancelledFired = true
+    })
+    cancelAnimationFrame(cancelId)
+
+    const waitNextFrame = (timeoutMs: number): Promise<number | undefined> =>
+      new Promise((resolve) => {
+        let settled = false
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true
+            resolve(undefined)
+          }
+        }, timeoutMs)
+        requestAnimationFrame((ts: number) => {
+          if (!settled) {
+            settled = true
+            clearTimeout(timer)
+            resolve(ts)
+          }
+        })
+      })
+
+    for (let i = 0; i < 3; i += 1) {
+      const ts = await waitNextFrame(800)
+      if (ts !== undefined) {
+        timestamps.push(ts)
+      }
+    }
+
+    // Let the scheduler go idle and verify a new rAF restarts the display link cleanly
+    await sleep(80)
+    const restartedTs = await waitNextFrame(800)
+    if (restartedTs !== undefined) {
+      timestamps.push(restartedTs)
+    }
+
+    let monotonic = timestamps.length === 4
+    for (let i = 1; i < timestamps.length; i += 1) {
+      const prev = timestamps[i - 1]
+      const curr = timestamps[i]
+      if (prev === undefined || curr === undefined || !Number.isFinite(curr) || curr < prev) {
+        monotonic = false
+      }
+    }
+
+    outcomes.push({
+      name: 'parity.raf.framesCancelAndRestart',
+      passed: !cancelledFired && timestamps.length === 4 && monotonic,
+      detail: `frames=${timestamps.length}, cancelledFired=${String(cancelledFired)}, monotonic=${String(monotonic)}, ts=[${timestamps.map((t) => t.toFixed(1)).join(',')}]`,
+    })
+  }
+
   return outcomes
 }

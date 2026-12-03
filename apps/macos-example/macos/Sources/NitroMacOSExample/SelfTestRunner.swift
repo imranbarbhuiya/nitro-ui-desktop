@@ -214,6 +214,10 @@ final class SelfTestRunner {
     await runDesktop20WindowLeakCheck()
     await runNativeControlsChecks(window: window, contentView: contentView)
     await runNavigationSplitChecks(window: window, contentView: contentView)
+    await runParityChecks(window: window, contentView: contentView)
+    #if DEBUG
+      await runDevUILightDarkCaptures(window: window)
+    #endif
   }
 
   // MARK: - Part A.3: Shadow Resize Benchmark (100 shadowed views)
@@ -2288,7 +2292,7 @@ final class SelfTestRunner {
     return result
   }
 
-  private func collectLayers(_ layer: CALayer?) -> [CALayer] {
+  func collectLayers(_ layer: CALayer?) -> [CALayer] {
     guard let layer else { return [] }
     var result: [CALayer] = [layer]
     for sub in layer.sublayers ?? [] {
@@ -2319,7 +2323,7 @@ final class SelfTestRunner {
     return nil
   }
 
-  private func findTextView(in root: NSView, prefix: String) -> NSView? {
+  func findTextView(in root: NSView, prefix: String) -> NSView? {
     for view in allSubviews(in: root) {
       if view.accessibilityRole() == .staticText,
          let value = view.accessibilityValue() as? String,
@@ -2330,7 +2334,7 @@ final class SelfTestRunner {
     return nil
   }
 
-  private func findViewContainingText(in root: NSView, exact: String) -> NSView? {
+  func findViewContainingText(in root: NSView, exact: String) -> NSView? {
     for view in allSubviews(in: root) {
       if view.accessibilityRole() == .staticText,
          let value = view.accessibilityValue() as? String,

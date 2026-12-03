@@ -14,11 +14,13 @@ import { ImageFontsScreen } from './screens/ImageFontsScreen'
 import { ListBenchScreen, ListScreen } from './screens/ListScreen'
 import { NativeControlsScreen } from './screens/NativeControlsScreen'
 import { NavigationSplitScreen } from './screens/NavigationSplitScreen'
+import { ParityScreen } from './screens/ParityScreen'
 import { ScrollScreen } from './screens/ScrollScreen'
 import { TextInputScreen } from './screens/TextInputScreen'
 import { TransformsTextScreen } from './screens/TransformsTextScreen'
 import { VisualsAnimScreen } from './screens/VisualsAnimScreen'
 import { installDesktopTestBridge } from './checks/desktopChecks'
+import { installParityTestBridge } from './checks/parityChecks'
 
 type ScreenId =
   | 'counter'
@@ -36,6 +38,7 @@ type ScreenId =
   | 'glass'
   | 'controls'
   | 'split'
+  | 'parity'
 
 const tabs: readonly { id: ScreenId; label: string; key: string }[] = [
   { id: 'counter', label: 'Tab:Counter', key: '1' },
@@ -53,6 +56,7 @@ const tabs: readonly { id: ScreenId; label: string; key: string }[] = [
   { id: 'glass', label: 'Tab:Glass', key: 'g' },
   { id: 'controls', label: 'Tab:Controls', key: 'u' },
   { id: 'split', label: 'Tab:Split', key: 'y' },
+  { id: 'parity', label: 'Tab:Parity', key: 'p' },
 ]
 
 function TabButton({
@@ -127,6 +131,7 @@ export function App() {
 
   useEffect(() => {
     installDesktopTestBridge(landscape)
+    installParityTestBridge()
     globalThis.__nitroMountShadowBench = (count: number) => {
       setShadowBenchCount(count)
     }
@@ -137,6 +142,7 @@ export function App() {
       globalThis.__nitroMountShadowBench = undefined
       globalThis.__nitroMountListBench = undefined
       globalThis.__nitroDesktopBridge = undefined
+      globalThis.__nitroParityBridge = undefined
     }
   }, [])
 
@@ -232,6 +238,7 @@ export function App() {
             {activeTab === 'glass' ? <GlassScreen /> : null}
             {activeTab === 'controls' ? <NativeControlsScreen /> : null}
             {activeTab === 'split' ? <NavigationSplitScreen /> : null}
+            {activeTab === 'parity' ? <ParityScreen /> : null}
           </>
         )}
       </View>

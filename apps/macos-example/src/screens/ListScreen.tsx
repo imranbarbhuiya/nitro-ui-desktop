@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   createListDataSource,
   List,
@@ -77,6 +77,8 @@ export interface ListBridgeApi {
   loadBulk: (count: number) => void
   getItemCount: () => number
   getFirstKey: () => string
+  getRefreshCount: () => number
+  resetRefreshCount: () => void
 }
 
 declare global {
@@ -125,6 +127,7 @@ export function ListScreen() {
   const [refreshing, setRefreshing] = useState(false)
   const [status, setStatus] = useState('Items: 60')
   const [mutationSeq, setMutationSeq] = useState(1)
+  const refreshCountRef = useRef(0)
 
   const insertFirst = useCallback(() => {
     const seq = mutationSeq
@@ -211,6 +214,10 @@ export function ListScreen() {
       loadBulk: loadBulk,
       getItemCount: () => dataSource.itemCount,
       getFirstKey: () => (dataSource.itemCount > 0 ? dataSource.getItem(0).key : ''),
+      getRefreshCount: () => refreshCountRef.current,
+      resetRefreshCount: () => {
+        refreshCountRef.current = 0
+      },
     }
     return () => {
       globalThis.__nitroListBridge = undefined
@@ -283,12 +290,14 @@ export function ListScreen() {
     () => ({
       refreshing: refreshing,
       onRefresh: () => {
+        refreshCountRef.current += 1
+        setStatus(`Items: ${dataSource.itemCount} (refreshed #${refreshCountRef.current})`)
         setRefreshing(false)
       },
       progressViewOffset: 8,
       tintColor: '#2563eb',
     }),
-    [refreshing],
+    [dataSource, refreshing],
   )
 
   return (
