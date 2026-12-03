@@ -1,16 +1,19 @@
 {
   "name": "nitro-ui-desktop",
   "version": "0.0.1",
-  "private": true,
+  "description": "Unofficial desktop APIs and native AppKit controls for NitroUI on macOS.",
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
-    "nitro-core": "catalog:",
-    "nitro-ui-core": "workspace:*",
-    "nitro-ui-renderer": "workspace:*",
+    "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+    "nitro-ui-core": "0.3.0",
+    "nitro-ui-renderer": "0.3.0",
     "react": "19.3.0"
   },
   "devDependencies": {
     "@types/react": "19.3.0",
-    "nitrogen": "catalog:"
+    "nitrogen": "1.0.0-alpha.nightly.137.gd4793c40b8b8"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -24,5 +27,14 @@
   "imports": {
     "#nitro/*": "./nitrogen/generated/shared/javascript/*.cjs"
   },
+  "files": [
+    "src",
+    "Package.swift",
+    "macos",
+    "nitrogen/generated",
+    "nitro-macos.json",
+    "LICENSE",
+    "README.md"
+  ],
   "license": "MIT"
 }
