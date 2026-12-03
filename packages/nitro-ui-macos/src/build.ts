@@ -280,7 +280,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   const arch = options.arch ?? defaultArch()
 
   const toolchain = await verifyMacOSToolchain(root)
-  const prepared = await prepareMacOS(root, { clean: options.clean })
+  const prepared = await prepareMacOS(root, { clean: options.clean, includeDev: release === false })
   const { config, nativeDirectory } = prepared
 
   const macosDir = join(root, 'macos')
@@ -353,7 +353,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
       minimumMacOS: config.minimumMacOS,
       nativeDirectory: nativeDirectory,
     })
-    swiftBuildArgs.push('-Xlinker', objectFile)
+    swiftBuildArgs.push('-Xlinker', objectFile, '-Xlinker', '-dead_strip')
   }
 
   await run(swiftBuildArgs, { cwd: root })

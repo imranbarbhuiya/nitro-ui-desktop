@@ -36,7 +36,7 @@ async function stagePassthroughPackage(
   await mkdir(destinationDir, { recursive: true })
   const expected = new Set<string>()
   for (const file of files) {
-    expected.add(file)
+    expected.add(file.split('/')[0] ?? file)
     const sourcePath = join(sourceDir, file)
     const destinationPath = join(destinationDir, file)
     if (file === 'Package.swift') {
@@ -159,6 +159,7 @@ async function stageNitroUIDev(destinationDir: string, sourceDir: string, overla
 async function writeNitroUIAppPackage(
   appPackageDirectory: string,
   modules: DiscoveredMacModule[],
+  includeDev: boolean,
 ): Promise<void> {
   const packages: { wrapper: string; product: string }[] = [
     { wrapper: 'layout-provider', product: 'NitroLayoutProvider' },
@@ -166,8 +167,10 @@ async function writeNitroUIAppPackage(
     { wrapper: 'nitro-ui-renderer', product: 'NitroUIRenderer' },
     { wrapper: 'nitro-ui-navigation', product: 'NitroUINavigation' },
     { wrapper: 'nitro-networking', product: 'NitroUINetworking' },
-    { wrapper: 'nitro-ui-dev', product: 'NitroUIDev' },
   ]
+  if (includeDev) {
+    packages.push({ wrapper: 'nitro-ui-dev', product: 'NitroUIDev' })
+  }
   for (const module of modules) {
     packages.push({ wrapper: module.wrapper, product: module.name })
   }
@@ -222,20 +225,21 @@ ${productLines.join(',\n')}
     (module) => `    margelo::nitro::${module.namespace}::registerHybridClasses();`,
   )
 
+  const devInclude = includeDev
+    ? '#ifdef DEBUG\n#include <NitroUIDev/NitroUIDevAutolinking.hpp>\n#endif\n'
+    : ''
+  const devRegistration = includeDev
+    ? '#ifdef DEBUG\n    margelo::nitro::dev::registerHybridClasses();\n#endif\n'
+    : ''
+
   const cxxSource = `#include "NitroUIAppCxx.h"
 #include <mutex>
-#ifdef DEBUG
-#include <NitroUIDev/NitroUIDevAutolinking.hpp>
-#endif
-${includeLines.join('\n')}
+${devInclude}${includeLines.join('\n')}
 
 void nitroUIRegisterAppModules(void) {
   static std::once_flag once;
   std::call_once(once, [] {
-#ifdef DEBUG
-    margelo::nitro::dev::registerHybridClasses();
-#endif
-${registrationLines.join('\n')}
+${devRegistration}${registrationLines.join('\n')}
   });
 }
 `
@@ -250,12 +254,10 @@ void nitroUIRegisterAppModules(void);
 #endif
 `
 
+  const devReexport = includeDev ? '#if DEBUG\n@_exported import NitroUIDev\n#endif\n' : ''
   const swiftReexports = `@_exported import NitroUIAppCxx
 @_exported import NitroUIRuntime
-#if DEBUG
-@_exported import NitroUIDev
-#endif
-`
+${devReexport}`
 
   await writeChanged(join(appPackageDirectory, 'Package.swift'), manifest)
   await writeChanged(join(appPackageDirectory, 'Sources/NitroUIAppCxx/NitroUIAppCxx.cpp'), cxxSource)
@@ -263,8 +265,12 @@ void nitroUIRegisterAppModules(void);
   await writeChanged(join(appPackageDirectory, 'Sources/NitroUIApp/NitroUIApp.swift'), swiftReexports)
 }
 
-export async function prepareMacOS(root: string, options: { clean?: boolean; quiet?: boolean } = {}): Promise<PrepareResult> {
+export async function prepareMacOS(
+  root: string,
+  options: { clean?: boolean; quiet?: boolean; includeDev?: boolean } = {},
+): Promise<PrepareResult> {
   const clean = options.clean ?? false
+  const includeDev = options.includeDev ?? true
   const config = await readMacOSConfig(root)
   const searchRoots = resolutionRoots(root)
   const resolved = await verifyInstalledVersions({
@@ -374,7 +380,7 @@ export async function prepareMacOS(root: string, options: { clean?: boolean; qui
   }
 
   await pruneUnexpectedEntries(nativeDirectory, expectedNative)
-  await writeNitroUIAppPackage(appPackageDirectory, appleModules)
+  await writeNitroUIAppPackage(appPackageDirectory, appleModules, includeDev)
 
   if (clean) {
     await rm(join(macosStageRoot, 'build'), { recursive: true, force: true })

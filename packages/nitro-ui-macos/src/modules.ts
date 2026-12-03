@@ -332,8 +332,8 @@ export async function generateMacModules(options: {
     }
 
     const isInsideNodeModules = module.directory.includes('/node_modules/') || module.directory.includes('\\node_modules\\')
-    if (isInsideNodeModules && hasGenerated) {
-      // Published npm dependencies ship pre-generated bindings; avoid mutating node_modules.
+    if ((module.source === 'dependency' || isInsideNodeModules) && hasGenerated) {
+      // Dependencies ship pre-generated bindings; avoid mutating node_modules or workspace packages.
       continue
     }
 
