@@ -21,6 +21,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
   override init() throws {
     viewController = try HybridViewController()
     try super.init()
+    (view as? FlippedView)?.setSystemBackgroundColor(.windowBackgroundColor)
   }
 
   var onAndroidBackPress: (any Callback<(), Void>)? {

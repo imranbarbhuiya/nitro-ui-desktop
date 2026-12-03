@@ -15,10 +15,16 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
   var nitroBackgroundColor: NSColor? {
     didSet {
       layerBackgroundColor = nitroBackgroundColor
-      NitroAnimationContext.performWithoutImplicitAnimations {
-        self.ensureLayer().backgroundColor = self.nitroBackgroundColor?.cgColor
+      effectiveAppearance.performAsCurrentDrawingAppearance {
+        NitroAnimationContext.performWithoutImplicitAnimations {
+          self.ensureLayer().backgroundColor = self.nitroBackgroundColor?.cgColor
+        }
       }
     }
+  }
+
+  public func setSystemBackgroundColor(_ color: NSColor?) {
+    nitroBackgroundColor = color
   }
 
   var nitroBorderColor: NSColor? {
@@ -70,6 +76,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
   open override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     applyNitroTransform()
+    refreshLayerColors()
   }
 
   public override func viewWillDraw() {
@@ -126,6 +133,10 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
+    refreshLayerColors()
+  }
+
+  private func refreshLayerColors() {
     effectiveAppearance.performAsCurrentDrawingAppearance {
       NitroAnimationContext.performWithoutImplicitAnimations {
         self.layer?.backgroundColor = self.layerBackgroundColor?.cgColor

@@ -36,6 +36,7 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
 
   override init() throws {
     try super.init()
+    view.setSystemBackgroundColor(.windowBackgroundColor)
     tabController.tabStyle = .segmentedControlOnTop
     tabController.onSelectedIndexChanged = { [weak self] index in
       self?.didSelectTab(index)
