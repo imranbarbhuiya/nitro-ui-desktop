@@ -10,6 +10,7 @@ public import NitroUIRenderer
 /// Runs the app's JavaScript in a native AppKit host and manages its main window.
 @MainActor
 open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, @MainActor RuntimeReloadableAppDelegate, @MainActor NitroDesktopHostDelegate {
+  public static var devLoader: (any DevLoader)?
   private var runtime: JSRuntime?
   public var activeRuntime: JSRuntime? { runtime }
   public private(set) var window: NSWindow?
@@ -35,10 +36,14 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
   open func applicationDidFinishLaunching(_ notification: Notification) {
     setupMainMenu()
-    runtime = JSRuntime()
-    registerAppModules()
-    runJavaScript()
-    mountRoot()
+    if let devLoader = Self.devLoader {
+      startWithDevLoader(devLoader)
+    } else {
+      runtime = JSRuntime()
+      registerAppModules()
+      runJavaScript()
+      mountRoot()
+    }
   }
 
   open func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -60,11 +65,13 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
       beforeReloadHandler?()
       RegisterRootCallback.clear()
       if let existingWindow = window {
+        Self.devLoader?.unbind(from: existingWindow)
         NitroWindowTeardown.teardown(existingWindow)
       }
       window = nil
       activeScene?.clearManagedWindows()
       activeScene = nil
+      Self.devLoader?.beforeReload()
       runtime = nil
     }
   }
@@ -90,7 +97,7 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
       if NSApp.activationPolicy() == .regular {
         NSApp.activate(ignoringOtherApps: true)
       }
-    } else {
+    } else if Self.devLoader == nil || runtime != nil {
       mountRoot()
     }
   }
@@ -102,17 +109,23 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         self.beforeReloadHandler?()
         RegisterRootCallback.clear()
         if let existingWindow = self.window {
+          Self.devLoader?.unbind(from: existingWindow)
           NitroWindowTeardown.teardown(existingWindow)
         }
         self.window = nil
         self.activeScene?.clearManagedWindows()
         self.activeScene = nil
+        Self.devLoader?.beforeReload()
         self.runtime = nil
       }
-      self.runtime = JSRuntime()
-      self.registerAppModules()
-      self.runJavaScript()
-      self.mountRoot()
+      if let devLoader = Self.devLoader {
+        self.startWithDevLoader(devLoader)
+      } else {
+        self.runtime = JSRuntime()
+        self.registerAppModules()
+        self.runJavaScript()
+        self.mountRoot()
+      }
     }
   }
 
@@ -132,6 +145,7 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
   open func mountRoot() {
     if let existingWindow = window {
+      Self.devLoader?.unbind(from: existingWindow)
       NitroWindowTeardown.teardown(existingWindow)
       window = nil
     }
@@ -143,10 +157,24 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
       let window = try RegisterRootCallback.onSceneCreated(scene)
       window.delegate = self
       self.window = window
+      Self.devLoader?.bind(to: window)
       window.makeKeyAndOrderFront(nil)
     } catch {
       fatalError("Could not mount NitroUI: \(error)")
     }
+  }
+
+  private func startWithDevLoader(_ devLoader: any DevLoader) {
+    devLoader.showLauncher(
+      registerAppModules: { [weak self] in
+        self?.registerAppModules()
+      },
+      onAppLoaded: { [weak self] newRuntime in
+        guard let self else { return }
+        self.runtime = newRuntime
+        self.mountRoot()
+      }
+    )
   }
 
   private func runJavaScript() {
