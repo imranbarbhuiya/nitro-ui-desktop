@@ -5,11 +5,15 @@ final class NativeListCellView: FlippedView {
   override var isFlipped: Bool { true }
 
   override func isAccessibilityElement() -> Bool {
-    return false
+    return !isHidden
   }
 
   override func accessibilityRole() -> NSAccessibility.Role? {
     return nitroAccessibilityRole ?? .row
+  }
+
+  override func accessibilityChildren() -> [Any]? {
+    return NSAccessibility.unignoredChildren(from: subviews)
   }
 }
 

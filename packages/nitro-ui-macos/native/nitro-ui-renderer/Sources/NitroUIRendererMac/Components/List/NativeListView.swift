@@ -117,11 +117,15 @@ final class NativeListView: FlippedView {
   }
 
   override func isAccessibilityElement() -> Bool {
-    return false
+    return !isHidden
   }
 
   override func accessibilityRole() -> NSAccessibility.Role? {
     return nitroAccessibilityRole ?? .list
+  }
+
+  override func accessibilityChildren() -> [Any]? {
+    return scrollView.visibleAccessibilityRowViews()
   }
 
   override var isUserInteractionEnabled: Bool {

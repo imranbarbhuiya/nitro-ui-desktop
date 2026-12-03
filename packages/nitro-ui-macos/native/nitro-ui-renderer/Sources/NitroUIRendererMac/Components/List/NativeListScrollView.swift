@@ -1072,6 +1072,13 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
 
   // MARK: - Diagnostics
 
+  func visibleAccessibilityRowViews() -> [NSView] {
+    activeCells
+      .sorted { $0.key < $1.key }
+      .map(\.value.cellView)
+      .filter { !$0.isHidden }
+  }
+
   func inspectMetrics(hasRefreshControl: Bool, isRefreshing: Bool) -> NitroListMetrics {
     let pooled = reusePools.values.reduce(0) { $0 + $1.count }
     let visible = visibleViewportRange()

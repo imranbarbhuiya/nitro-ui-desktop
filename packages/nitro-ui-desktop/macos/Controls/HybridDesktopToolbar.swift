@@ -182,7 +182,12 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       previous.toolbar = nil
     }
     attachedWindow = window
-    guard let window else { return }
+    guard let window else {
+      toolbar?.delegate = nil
+      toolbar = nil
+      clearItemCaches()
+      return
+    }
 
     let tb = NSToolbar(identifier: toolbarId)
     tb.delegate = toolbarDelegate

@@ -159,6 +159,7 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
   private var ownsWindowToolbar = false
   private weak var attachedWindow: NSWindow?
   private var screens: [HybridNavigationScreen] = []
+  private var sharedElementIdsByController: [ObjectIdentifier: String] = [:]
   private var presentedModals: [(screen: HybridNavigationScreen, host: ModalSheetHostController)] = []
   private var listeners: [UUID: any Callback<Double, Void>] = [:]
 
@@ -171,7 +172,11 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
       self?.syncWindowChrome()
     }
     stackController.sharedElementIdForController = { [weak self] controller in
-      self?.screens.first(where: { $0.viewController.viewController === controller })?.sharedElementId
+      guard let self else { return nil }
+      if let live = self.screens.first(where: { $0.viewController.viewController === controller })?.sharedElementId {
+        return live
+      }
+      return self.sharedElementIdsByController[ObjectIdentifier(controller)]
     }
     toolbarDelegate.onBack = { [weak self] in
       _ = self?.stackController.requestPopOne()
@@ -263,10 +268,28 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
     syncWindowChrome()
   }
 
+  private func syncSharedElementIds() {
+    for screen in screens {
+      let key = ObjectIdentifier(screen.viewController.viewController)
+      if let id = screen.sharedElementId, !id.isEmpty {
+        sharedElementIdsByController[key] = id
+      } else {
+        sharedElementIdsByController.removeValue(forKey: key)
+      }
+    }
+  }
+
+  private func pruneStaleSharedElementIds() {
+    let liveKeys = Set(screens.map { ObjectIdentifier($0.viewController.viewController) })
+    sharedElementIdsByController = sharedElementIdsByController.filter { liveKeys.contains($0.key) }
+  }
+
   private func updateControllers() {
+    syncSharedElementIds()
     let cards = screens.filter { $0 === screens.first || $0.presentation == .card }
     let controllers = cards.map { $0.viewController.viewController }
     stackController.setViewControllers(controllers, animated: view.window != nil)
+    pruneStaleSharedElementIds()
     updateModals()
     syncWindowChrome()
   }

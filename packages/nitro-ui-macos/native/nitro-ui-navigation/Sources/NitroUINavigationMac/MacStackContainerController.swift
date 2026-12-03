@@ -126,32 +126,69 @@ final class MacStackContainerController: NSViewController {
   private func runSharedElementTransition(
     _ capture: SharedElementTransitionCapture,
     to incoming: NSViewController,
-    allowAsyncRetry: Bool = true
+    existingOverlay: NSImageView? = nil,
+    attemptsRemaining: Int = 12
   ) {
-    guard isViewLoaded, incoming.isViewLoaded else { return }
+    guard isViewLoaded, incoming.isViewLoaded, topViewController === incoming else {
+      existingOverlay?.removeFromSuperview()
+      return
+    }
     view.layoutSubtreeIfNeeded()
     incoming.view.layoutSubtreeIfNeeded()
+
+    let overlay: NSImageView
+    if let existingOverlay {
+      overlay = existingOverlay
+    } else {
+      let created = NSImageView(frame: capture.startFrame)
+      created.identifier = NSUserInterfaceItemIdentifier("NitroSharedElementOverlay")
+      created.image = capture.snapshot
+      created.imageScaling = .scaleAxesIndependently
+      created.wantsLayer = true
+      created.layer?.zPosition = 9_999
+      view.addSubview(created)
+      overlay = created
+    }
+
     guard let destinationView = NavigationSharedElementView.findElement(in: incoming.view, id: capture.elementId) else {
+      if attemptsRemaining > 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { [weak self, weak incoming, weak overlay] in
+          guard let self, let incoming else {
+            overlay?.removeFromSuperview()
+            return
+          }
+          self.runSharedElementTransition(
+            capture,
+            to: incoming,
+            existingOverlay: overlay,
+            attemptsRemaining: attemptsRemaining - 1
+          )
+        }
+        return
+      }
+      overlay.removeFromSuperview()
       return
     }
     let endFrame = destinationView.convert(destinationView.bounds, to: view)
     guard endFrame.width > 0.5, endFrame.height > 0.5 else {
-      if allowAsyncRetry {
-        DispatchQueue.main.async { [weak self, weak incoming] in
-          guard let self, let incoming, self.topViewController === incoming else { return }
-          self.runSharedElementTransition(capture, to: incoming, allowAsyncRetry: false)
+      if attemptsRemaining > 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { [weak self, weak incoming, weak overlay] in
+          guard let self, let incoming else {
+            overlay?.removeFromSuperview()
+            return
+          }
+          self.runSharedElementTransition(
+            capture,
+            to: incoming,
+            existingOverlay: overlay,
+            attemptsRemaining: attemptsRemaining - 1
+          )
         }
+        return
       }
+      overlay.removeFromSuperview()
       return
     }
-
-    let overlay = NSImageView(frame: capture.startFrame)
-    overlay.identifier = NSUserInterfaceItemIdentifier("NitroSharedElementOverlay")
-    overlay.image = capture.snapshot
-    overlay.imageScaling = .scaleAxesIndependently
-    overlay.wantsLayer = true
-    overlay.layer?.zPosition = 9_999
-    view.addSubview(overlay)
 
     destinationView.alphaValue = 0
     NSAnimationContext.runAnimationGroup({ context in
