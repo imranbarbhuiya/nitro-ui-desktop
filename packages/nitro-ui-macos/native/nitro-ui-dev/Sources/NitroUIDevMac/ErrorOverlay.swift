@@ -356,7 +356,8 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
     // Scrollable body
     let scrollView = NSScrollView()
     scrollView.hasVerticalScroller = true
-    scrollView.drawsBackground = false
+    scrollView.drawsBackground = true
+    scrollView.backgroundColor = .windowBackgroundColor
     scrollView.translatesAutoresizingMaskIntoConstraints = false
     container.addSubview(scrollView)
 

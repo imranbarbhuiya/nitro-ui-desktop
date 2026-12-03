@@ -71,8 +71,25 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
     },
   )
 
-  const exitCode = await server.exited
-  if (exitCode !== 0) {
-    process.exitCode = exitCode
+  const forwardSignal = (signal: NodeJS.Signals): void => {
+    try {
+      server.kill(signal)
+    } catch {
+      // Child already exited.
+    }
+  }
+  const onSigInt = (): void => forwardSignal('SIGINT')
+  const onSigTerm = (): void => forwardSignal('SIGTERM')
+  process.on('SIGINT', onSigInt)
+  process.on('SIGTERM', onSigTerm)
+
+  try {
+    const exitCode = await server.exited
+    if (exitCode !== 0) {
+      process.exitCode = exitCode
+    }
+  } finally {
+    process.off('SIGINT', onSigInt)
+    process.off('SIGTERM', onSigTerm)
   }
 }

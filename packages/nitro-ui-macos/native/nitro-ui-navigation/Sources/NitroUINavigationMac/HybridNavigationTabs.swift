@@ -26,8 +26,9 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
 
   private let tabController = NitroTabViewController()
   private var screens: [HybridNavigationScreen] = []
+  private var itemsByScreen: [ObjectIdentifier: NSTabViewItem] = [:]
   private var listeners: [UUID: any Callback<Double, Void>] = [:]
-  private var isUpdatingProgrammatically = false
+  private var programmaticUpdateDepth = 0
 
   var selectedIndex: Double = 0 {
     didSet { updateSelection() }
@@ -52,6 +53,7 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
     if tabController.view.superview !== view {
       view.addSubview(tabController.view)
     }
+    updateSelection()
   }
 
   func removeFromParent() throws {
@@ -63,10 +65,19 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
     guard let screen = child as? HybridNavigationScreen else {
       throw RuntimeError("A tab navigator only accepts navigation screens.")
     }
-    screens.removeAll { $0 === screen }
-    screens.append(screen)
-    screen.parentReference = self
-    updateControllers()
+    performProgrammaticUpdate {
+      let key = ObjectIdentifier(screen)
+      if let existing = itemsByScreen[key] {
+        screens.removeAll { $0 === screen }
+        tabController.removeTabViewItem(existing)
+      }
+      screens.append(screen)
+      screen.parentReference = self
+      let item = tabItem(for: screen)
+      configureTabItem(item, for: screen)
+      tabController.addTabViewItem(item)
+      applySelection()
+    }
   }
 
   func insertBefore(child: any HybridViewSpec, beforeChild: any HybridViewSpec) throws {
@@ -74,19 +85,35 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
     guard let screen = child as? HybridNavigationScreen else {
       throw RuntimeError("A tab navigator only accepts navigation screens.")
     }
-    screens.removeAll { $0 === screen }
-    guard let index = screens.firstIndex(where: { $0 === beforeChild }) else {
+    guard screens.contains(where: { $0 === beforeChild }) else {
       throw RuntimeError("The screen to insert before is not in these tabs.")
     }
-    screens.insert(screen, at: index)
-    screen.parentReference = self
-    updateControllers()
+    performProgrammaticUpdate {
+      let key = ObjectIdentifier(screen)
+      if let existing = itemsByScreen[key] {
+        screens.removeAll { $0 === screen }
+        tabController.removeTabViewItem(existing)
+      }
+      guard let index = screens.firstIndex(where: { $0 === beforeChild }) else { return }
+      screens.insert(screen, at: index)
+      screen.parentReference = self
+      let item = tabItem(for: screen)
+      configureTabItem(item, for: screen)
+      tabController.insertTabViewItem(item, at: index)
+      applySelection()
+    }
   }
 
   func removeChild(child: any HybridViewSpec) throws {
-    screens.removeAll { $0 === child }
-    child.parentReference = nil
-    updateControllers()
+    performProgrammaticUpdate {
+      let key = ObjectIdentifier(child)
+      if let existing = itemsByScreen.removeValue(forKey: key) {
+        tabController.removeTabViewItem(existing)
+      }
+      screens.removeAll { $0 === child }
+      child.parentReference = nil
+      applySelection()
+    }
   }
 
   func addOnTabSelectedListener(listener: any Callback<Double, Void>) throws -> ListenerSubscription {
@@ -98,24 +125,20 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
   }
 
   func screenMetadataChanged(_ screen: HybridNavigationScreen) {
-    guard let index = screens.firstIndex(where: { $0 === screen }),
-          index < tabController.tabViewItems.count else {
+    guard let item = itemsByScreen[ObjectIdentifier(screen)] else {
       return
     }
-    configureTabItem(tabController.tabViewItems[index], for: screen)
+    configureTabItem(item, for: screen)
   }
 
-  private func updateControllers() {
-    isUpdatingProgrammatically = true
-    defer { isUpdatingProgrammatically = false }
-
-    let items: [NSTabViewItem] = screens.map { screen in
-      let item = NSTabViewItem(viewController: screen.viewController.viewController)
-      configureTabItem(item, for: screen)
-      return item
+  private func tabItem(for screen: HybridNavigationScreen) -> NSTabViewItem {
+    let key = ObjectIdentifier(screen)
+    if let existing = itemsByScreen[key] {
+      return existing
     }
-    tabController.tabViewItems = items
-    updateSelection()
+    let created = NSTabViewItem(viewController: screen.viewController.viewController)
+    itemsByScreen[key] = created
+    return created
   }
 
   private func configureTabItem(_ item: NSTabViewItem, for screen: HybridNavigationScreen) {
@@ -128,17 +151,27 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
     item.image = screen.resolvedTabImage
   }
 
+  private func performProgrammaticUpdate(_ body: () -> Void) {
+    programmaticUpdateDepth += 1
+    defer { programmaticUpdateDepth -= 1 }
+    body()
+  }
+
   private func updateSelection() {
+    performProgrammaticUpdate {
+      applySelection()
+    }
+  }
+
+  private func applySelection() {
     let idx = Int(selectedIndex)
     guard idx >= 0, idx < tabController.tabViewItems.count else { return }
     if tabController.selectedTabViewItemIndex == idx { return }
-    isUpdatingProgrammatically = true
     tabController.selectedTabViewItemIndex = idx
-    isUpdatingProgrammatically = false
   }
 
   private func didSelectTab(_ index: Int) {
-    guard !isUpdatingProgrammatically else { return }
+    guard programmaticUpdateDepth == 0 else { return }
     let currentListeners = Array(listeners.values)
     let indexValue = Double(index)
     for listener in currentListeners {
