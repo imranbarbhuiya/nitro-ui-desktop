@@ -143,6 +143,85 @@ final class NativeContainerView: FlippedView, ShadowContentHost {
       throw RuntimeError("Gradient start and end coordinates must be finite.")
     }
 
+    let targetStart = CGPoint(x: start.x, y: start.y)
+    let targetEnd = CGPoint(x: end.x, y: end.y)
+
+    if NitroAnimationContext.isAnimating,
+       let session = NitroAnimationContext.activeSession,
+       let gradientLayer = backgroundGradientLayer {
+      let fromColors = session.currentPresentedValue(
+        for: gradientLayer,
+        keyPath: "colors",
+        fallback: { gradientLayer.colors }
+      )
+      let fromLocations = session.currentPresentedValue(
+        for: gradientLayer,
+        keyPath: "locations",
+        fallback: { gradientLayer.locations }
+      )
+      let fromStart = session.currentPresentedValue(
+        for: gradientLayer,
+        keyPath: "startPoint",
+        fallback: { NSValue(point: gradientLayer.startPoint) }
+      )
+      let fromEnd = session.currentPresentedValue(
+        for: gradientLayer,
+        keyPath: "endPoint",
+        fallback: { NSValue(point: gradientLayer.endPoint) }
+      )
+      NitroAnimationContext.performApplyingModel {
+        self.opaqueFill = nativeColors.allSatisfy { $0.alpha == 1 }
+        gradientLayer.colors = nativeColors
+        gradientLayer.locations = nativeLocations
+        gradientLayer.startPoint = targetStart
+        gradientLayer.endPoint = targetEnd
+        self.updateShadowGeometry()
+      }
+      session.recordLayerChange(
+        layer: gradientLayer,
+        keyPath: "colors",
+        fromValue: fromColors,
+        readToValue: { [weak gradientLayer] in gradientLayer?.colors ?? nativeColors },
+        syncModel: { [weak gradientLayer] value in
+          gradientLayer?.colors = value as? [Any]
+        }
+      )
+      if nativeLocations != nil || fromLocations != nil {
+        session.recordLayerChange(
+          layer: gradientLayer,
+          keyPath: "locations",
+          fromValue: fromLocations,
+          readToValue: { [weak gradientLayer] in gradientLayer?.locations ?? nativeLocations },
+          syncModel: { [weak gradientLayer] value in
+            gradientLayer?.locations = value as? [NSNumber]
+          }
+        )
+      }
+      session.recordLayerChange(
+        layer: gradientLayer,
+        keyPath: "startPoint",
+        fromValue: fromStart,
+        readToValue: { [weak gradientLayer] in NSValue(point: gradientLayer?.startPoint ?? targetStart) },
+        syncModel: { [weak gradientLayer] value in
+          if let pt = (value as? NSValue)?.pointValue {
+            gradientLayer?.startPoint = pt
+          }
+        }
+      )
+      session.recordLayerChange(
+        layer: gradientLayer,
+        keyPath: "endPoint",
+        fromValue: fromEnd,
+        readToValue: { [weak gradientLayer] in NSValue(point: gradientLayer?.endPoint ?? targetEnd) },
+        syncModel: { [weak gradientLayer] value in
+          if let pt = (value as? NSValue)?.pointValue {
+            gradientLayer?.endPoint = pt
+          }
+        }
+      )
+      return
+    }
+
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     let targetLayer = styledContent.ensureLayer()
@@ -166,8 +245,8 @@ final class NativeContainerView: FlippedView, ShadowContentHost {
     opaqueFill = nativeColors.allSatisfy { $0.alpha == 1 }
     gradientLayer.colors = nativeColors
     gradientLayer.locations = nativeLocations
-    gradientLayer.startPoint = CGPoint(x: start.x, y: start.y)
-    gradientLayer.endPoint = CGPoint(x: end.x, y: end.y)
+    gradientLayer.startPoint = targetStart
+    gradientLayer.endPoint = targetEnd
     updateShadowGeometry()
     CATransaction.commit()
   }
@@ -175,6 +254,19 @@ final class NativeContainerView: FlippedView, ShadowContentHost {
   func setBoxShadows(_ options: [BoxShadowOptions]) throws {
     let unchanged = shadows.elementsEqual(options) { $0.options == $1 }
     guard !unchanged else { return }
+
+    if NitroAnimationContext.isAnimating,
+       shadows.count == options.count,
+       !shadows.isEmpty,
+       zip(shadows, options).allSatisfy({ $0.options.inset == $1.inset }) {
+      for (shadow, nextOption) in zip(shadows, options) {
+        try shadow.updateOptions(nextOption)
+      }
+      shadowGeometry = nil
+      updateShadowGeometry()
+      return
+    }
+
     let next = try options.map { try NativeBoxShadow(options: $0) }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -270,6 +362,42 @@ final class NativeContainerView: FlippedView, ShadowContentHost {
 
   private func updateGradientFrame() {
     guard let gradientLayer = backgroundGradientLayer else { return }
+    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+      let fromBounds = session.currentPresentedValue(
+        for: gradientLayer,
+        keyPath: "bounds",
+        fallback: { NSValue(rect: gradientLayer.bounds) }
+      )
+      let fromPos = session.currentPresentedValue(
+        for: gradientLayer,
+        keyPath: "position",
+        fallback: { NSValue(point: gradientLayer.position) }
+      )
+      NitroAnimationContext.performApplyingModel {
+        gradientLayer.frame = self.bounds
+      }
+      let targetBounds = gradientLayer.bounds
+      let targetPos = gradientLayer.position
+      session.recordLayerChange(
+        layer: gradientLayer,
+        keyPath: "bounds",
+        fromValue: fromBounds,
+        readToValue: { [weak gradientLayer] in NSValue(rect: gradientLayer?.bounds ?? targetBounds) },
+        syncModel: { [weak gradientLayer] value in
+          if let rect = (value as? NSValue)?.rectValue { gradientLayer?.bounds = rect }
+        }
+      )
+      session.recordLayerChange(
+        layer: gradientLayer,
+        keyPath: "position",
+        fromValue: fromPos,
+        readToValue: { [weak gradientLayer] in NSValue(point: gradientLayer?.position ?? targetPos) },
+        syncModel: { [weak gradientLayer] value in
+          if let pt = (value as? NSValue)?.pointValue { gradientLayer?.position = pt }
+        }
+      )
+      return
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     gradientLayer.frame = bounds
@@ -279,6 +407,27 @@ final class NativeContainerView: FlippedView, ShadowContentHost {
   func updateBackgroundGradientCorners() {
     updateShadowGeometryIfNeeded()
     guard let gradientLayer = backgroundGradientLayer else { return }
+    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+      let fromRadius = session.currentPresentedValue(
+        for: gradientLayer,
+        keyPath: "cornerRadius",
+        fallback: { gradientLayer.cornerRadius }
+      )
+      NitroAnimationContext.performApplyingModel {
+        self.applyCorners(to: gradientLayer)
+      }
+      let targetRadius = gradientLayer.cornerRadius
+      session.recordLayerChange(
+        layer: gradientLayer,
+        keyPath: "cornerRadius",
+        fromValue: fromRadius,
+        readToValue: { [weak gradientLayer] in gradientLayer?.cornerRadius ?? targetRadius },
+        syncModel: { [weak gradientLayer] value in
+          if let num = value as? NSNumber { gradientLayer?.cornerRadius = CGFloat(num.doubleValue) }
+        }
+      )
+      return
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     applyCorners(to: gradientLayer)

@@ -272,6 +272,7 @@ public extension View {
           layer.cornerRadius = radius
         }
         (self.view as? NativeContainerView)?.updateBackgroundGradientCorners()
+        (self.view as? NitroImageView)?.updateImageCornerRadius()
       }
       if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
         let fromRadius = session.currentPresentedValue(
@@ -291,6 +292,7 @@ public extension View {
             guard let number = value as? NSNumber else { return }
             layer?.cornerRadius = CGFloat(number.doubleValue)
             (view as? NativeContainerView)?.updateBackgroundGradientCorners()
+            (view as? NitroImageView)?.updateImageCornerRadius()
           }
         )
         return
@@ -315,6 +317,7 @@ public extension View {
         layer.maskedCorners = mask
       }
       (view as? NativeContainerView)?.updateBackgroundGradientCorners()
+      (view as? NitroImageView)?.updateImageCornerRadius()
     }
   }
 
@@ -327,6 +330,7 @@ public extension View {
         layer.cornerCurve = curve
       }
       (view as? NativeContainerView)?.updateBackgroundGradientCorners()
+      (view as? NitroImageView)?.updateImageCornerRadius()
     }
   }
 

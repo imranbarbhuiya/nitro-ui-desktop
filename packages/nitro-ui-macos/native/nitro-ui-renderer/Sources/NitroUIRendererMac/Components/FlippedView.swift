@@ -158,7 +158,65 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     return created
   }
 
+  public override var acceptsFirstResponder: Bool {
+    return isKeyboardFocusablePressable
+  }
+
+  public override var canBecomeKeyView: Bool {
+    return isKeyboardFocusablePressable
+  }
+
+  public override var focusRingMaskBounds: NSRect {
+    return isKeyboardFocusablePressable ? bounds : .zero
+  }
+
+  public override func drawFocusRingMask() {
+    guard isKeyboardFocusablePressable else { return }
+    let radius = layer?.cornerRadius ?? 0
+    if radius > 0 {
+      NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    } else {
+      bounds.fill()
+    }
+  }
+
+  public override func keyDown(with event: NSEvent) {
+    let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+    if event.keyCode == 48 || event.charactersIgnoringModifiers == "\t" {
+      let forward = !flags.contains(.shift)
+      if NitroKeyboardFocusRing.moveFocus(from: self, forward: forward, includePressables: true) {
+        return
+      }
+    } else if isKeyboardFocusablePressable,
+              flags.isEmpty,
+              let chars = event.charactersIgnoringModifiers,
+              chars == " " || chars == "\r" || chars == "\u{03}" {
+      if accessibilityPerformPress() {
+        return
+      }
+    }
+    super.keyDown(with: event)
+  }
+
+  public override func insertTab(_ sender: Any?) {
+    if !NitroKeyboardFocusRing.moveFocus(from: self, forward: true, includePressables: true) {
+      super.insertTab(sender)
+    }
+  }
+
+  public override func insertBacktab(_ sender: Any?) {
+    if !NitroKeyboardFocusRing.moveFocus(from: self, forward: false, includePressables: true) {
+      super.insertBacktab(sender)
+    }
+  }
+
   // MARK: - Accessibility
+
+  var isKeyboardFocusablePressable: Bool {
+    guard !isHidden, alphaValue > 0.01, isUserInteractionEnabled else { return false }
+    if self is LabelView || self is NitroTextInputHostView { return false }
+    return activeTapRecognizer != nil
+  }
 
   private var activeTapRecognizer: NitroTapGestureRecognizer? {
     for recognizer in gestureRecognizers {
@@ -228,5 +286,70 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
       return super.accessibilityPerformPress()
     }
     return tap.accessibilityPressHandler?() ?? false
+  }
+}
+
+/// Shared macOS Tab / Shift-Tab keyboard focus ring across Nitro text inputs, pressables, and native controls.
+@MainActor
+enum NitroKeyboardFocusRing {
+  static func focusableViews(in root: NSView, includePressables: Bool) -> [NSView] {
+    var result: [NSView] = []
+    collectFocusableViews(in: root, includePressables: includePressables, into: &result)
+    return result
+  }
+
+  @discardableResult
+  static func moveFocus(from current: NSView, forward: Bool, includePressables: Bool) -> Bool {
+    guard let window = current.window, let contentView = window.contentView else { return false }
+    let items = focusableViews(in: contentView, includePressables: includePressables)
+    guard items.count > 1, let index = items.firstIndex(where: { $0 === current }) else {
+      return false
+    }
+    let nextIndex = forward
+      ? (index + 1) % items.count
+      : (index - 1 + items.count) % items.count
+    return window.makeFirstResponder(items[nextIndex])
+  }
+
+  @discardableResult
+  static func focusFirst(in window: NSWindow, forward: Bool) -> Bool {
+    guard let contentView = window.contentView else { return false }
+    let includePressables = NSApp.isFullKeyboardAccessEnabled
+    var items = focusableViews(in: contentView, includePressables: includePressables)
+    if items.isEmpty && !includePressables {
+      items = focusableViews(in: contentView, includePressables: true)
+    }
+    guard let target = forward ? items.first : items.last else { return false }
+    return window.makeFirstResponder(target)
+  }
+
+  private static func collectFocusableViews(
+    in view: NSView,
+    includePressables: Bool,
+    into result: inout [NSView]
+  ) {
+    if view.isHidden || view.alphaValue <= 0.01 {
+      return
+    }
+    if let controllable = view as? any InteractionControllableView, !controllable.isUserInteractionEnabled {
+      return
+    }
+    if let editor = view as? NitroTextEditorView, editor.isEditable {
+      result.append(editor)
+      return
+    }
+    if includePressables {
+      if let flipped = view as? FlippedView, flipped.isKeyboardFocusablePressable {
+        result.append(flipped)
+        return
+      }
+      if let control = view as? NSControl, control.isEnabled, control.canBecomeKeyView {
+        result.append(control)
+        return
+      }
+    }
+    for subview in view.subviews {
+      collectFocusableViews(in: subview, includePressables: includePressables, into: &result)
+    }
   }
 }

@@ -44,10 +44,18 @@ final class HybridWindow: HybridWindowSpec {
   }
 
   func showSplashScreen(resourceName: String) throws {
-    throw RuntimeError("SplashScreen is not implemented on macOS yet.")
+    guard let nitroWindow = window as? NitroWindow else {
+      throw RuntimeError("Splash screens require a window created by NitroUI.")
+    }
+    try nitroWindow.showSplashScreen(resourceName: resourceName)
   }
 
   func hideSplashScreen() throws {
-    throw RuntimeError("SplashScreen is not implemented on macOS yet.")
+    guard let nitroWindow = window as? NitroWindow else { return }
+    nitroWindow.hideSplashScreen()
+  }
+
+  func dispose() {
+    (window as? NitroWindow)?.hideSplashScreen()
   }
 }

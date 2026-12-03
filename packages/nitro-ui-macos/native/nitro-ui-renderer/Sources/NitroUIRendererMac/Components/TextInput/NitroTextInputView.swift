@@ -41,7 +41,7 @@ final class NitroTextEditorView: NSTextView {
     if let explicit = super.accessibilityLabel(), !explicit.isEmpty {
       return explicit
     }
-    return accessibilityPlaceholderValue() as? String
+    return accessibilityPlaceholderValue()
   }
 
   override func isAccessibilityEnabled() -> Bool {
@@ -135,33 +135,14 @@ final class NitroTextEditorView: NSTextView {
   }
 
   private func focusSiblingTextInput(forward: Bool) -> Bool {
-    guard let contentView = window?.contentView else { return false }
-    var editors: [NitroTextEditorView] = []
-    Self.collectFocusableEditors(in: contentView, into: &editors)
-    guard editors.count > 1, let currentIndex = editors.firstIndex(where: { $0 === self }) else {
-      return false
+    let includePressables = NSApp.isFullKeyboardAccessEnabled
+    if NitroKeyboardFocusRing.moveFocus(from: self, forward: forward, includePressables: includePressables) {
+      return true
     }
-    let nextIndex = forward
-      ? (currentIndex + 1) % editors.count
-      : (currentIndex - 1 + editors.count) % editors.count
-    let nextEditor = editors[nextIndex]
-    return window?.makeFirstResponder(nextEditor) ?? false
-  }
-
-  private static func collectFocusableEditors(in view: NSView, into result: inout [NitroTextEditorView]) {
-    if view.isHidden || view.alphaValue <= 0.01 {
-      return
+    if !includePressables {
+      return NitroKeyboardFocusRing.moveFocus(from: self, forward: forward, includePressables: true)
     }
-    if let controllable = view as? any InteractionControllableView, !controllable.isUserInteractionEnabled {
-      return
-    }
-    if let editor = view as? NitroTextEditorView, editor.isEditable {
-      result.append(editor)
-      return
-    }
-    for subview in view.subviews {
-      collectFocusableEditors(in: subview, into: &result)
-    }
+    return false
   }
 }
 

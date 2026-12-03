@@ -3,6 +3,14 @@ internal import NitroLayout
 
 final class NativeListCellView: FlippedView {
   override var isFlipped: Bool { true }
+
+  override func isAccessibilityElement() -> Bool {
+    return false
+  }
+
+  override func accessibilityRole() -> NSAccessibility.Role? {
+    return nitroAccessibilityRole ?? .row
+  }
 }
 
 final class NativeListCell {

@@ -1,11 +1,13 @@
 internal import AppKit
 internal import Foundation
+internal import QuartzCore
 
 /// Lightweight AppKit view-controller stack used by `NavigationStack` and each column of `NavigationSplit`.
 final class MacStackContainerController: NSViewController {
   private(set) var viewControllers: [NSViewController] = []
   var onPopRequested: ((Int) -> Void)?
   var onTopViewControllerChanged: ((NSViewController?) -> Void)?
+  var sharedElementIdForController: ((NSViewController) -> String?)?
 
   var topViewController: NSViewController? {
     viewControllers.last
@@ -32,7 +34,6 @@ final class MacStackContainerController: NSViewController {
   }
 
   func setViewControllers(_ next: [NSViewController], animated: Bool) {
-    _ = animated
     if viewControllers.count == next.count,
        zip(viewControllers, next).allSatisfy({ $0 === $1 }) {
       syncTopView()
@@ -40,6 +41,12 @@ final class MacStackContainerController: NSViewController {
     }
 
     let previousTop = viewControllers.last
+    let nextTop = next.last
+    let isPop = next.count < viewControllers.count
+    let transitionCapture = animated
+      ? captureSharedElementSource(from: previousTop, to: nextTop, isPop: isPop)
+      : nil
+
     for existing in viewControllers where !next.contains(where: { $0 === existing }) {
       existing.view.removeFromSuperview()
       existing.removeFromParent()
@@ -56,6 +63,10 @@ final class MacStackContainerController: NSViewController {
     viewControllers = next
     syncTopView()
 
+    if let transitionCapture, let nextTop {
+      runSharedElementTransition(transitionCapture, to: nextTop)
+    }
+
     if previousTop !== viewControllers.last {
       onTopViewControllerChanged?(viewControllers.last)
     }
@@ -65,12 +76,94 @@ final class MacStackContainerController: NSViewController {
   func requestPopOne() -> Bool {
     guard viewControllers.count > 1 else { return false }
     let removed = viewControllers.removeLast()
+    let nextTop = viewControllers.last
+    let transitionCapture = view.window != nil
+      ? captureSharedElementSource(from: removed, to: nextTop, isPop: true)
+      : nil
     removed.view.removeFromSuperview()
     removed.removeFromParent()
     syncTopView()
+    if let transitionCapture, let nextTop {
+      runSharedElementTransition(transitionCapture, to: nextTop)
+    }
     onTopViewControllerChanged?(viewControllers.last)
     onPopRequested?(1)
     return true
+  }
+
+  private struct SharedElementTransitionCapture {
+    let elementId: String
+    let snapshot: NSImage
+    let startFrame: NSRect
+  }
+
+  private func captureSharedElementSource(
+    from outgoing: NSViewController?,
+    to incoming: NSViewController?,
+    isPop: Bool
+  ) -> SharedElementTransitionCapture? {
+    guard isViewLoaded, let outgoing, let incoming else { return nil }
+    let elementId = isPop
+      ? sharedElementIdForController?(outgoing)
+      : sharedElementIdForController?(incoming)
+    guard let elementId, elementId.isEmpty == false else { return nil }
+    guard outgoing.isViewLoaded,
+          let sourceView = NavigationSharedElementView.findElement(in: outgoing.view, id: elementId) else {
+      return nil
+    }
+    let bounds = sourceView.bounds
+    guard bounds.width > 0.5, bounds.height > 0.5,
+          let rep = sourceView.bitmapImageRepForCachingDisplay(in: bounds) else {
+      return nil
+    }
+    sourceView.cacheDisplay(in: bounds, to: rep)
+    let snapshot = NSImage(size: bounds.size)
+    snapshot.addRepresentation(rep)
+    let startFrame = sourceView.convert(bounds, to: view)
+    return SharedElementTransitionCapture(elementId: elementId, snapshot: snapshot, startFrame: startFrame)
+  }
+
+  private func runSharedElementTransition(
+    _ capture: SharedElementTransitionCapture,
+    to incoming: NSViewController,
+    allowAsyncRetry: Bool = true
+  ) {
+    guard isViewLoaded, incoming.isViewLoaded else { return }
+    view.layoutSubtreeIfNeeded()
+    incoming.view.layoutSubtreeIfNeeded()
+    guard let destinationView = NavigationSharedElementView.findElement(in: incoming.view, id: capture.elementId) else {
+      return
+    }
+    let endFrame = destinationView.convert(destinationView.bounds, to: view)
+    guard endFrame.width > 0.5, endFrame.height > 0.5 else {
+      if allowAsyncRetry {
+        DispatchQueue.main.async { [weak self, weak incoming] in
+          guard let self, let incoming, self.topViewController === incoming else { return }
+          self.runSharedElementTransition(capture, to: incoming, allowAsyncRetry: false)
+        }
+      }
+      return
+    }
+
+    let overlay = NSImageView(frame: capture.startFrame)
+    overlay.identifier = NSUserInterfaceItemIdentifier("NitroSharedElementOverlay")
+    overlay.image = capture.snapshot
+    overlay.imageScaling = .scaleAxesIndependently
+    overlay.wantsLayer = true
+    overlay.layer?.zPosition = 9_999
+    view.addSubview(overlay)
+
+    destinationView.alphaValue = 0
+    NSAnimationContext.runAnimationGroup({ context in
+      context.duration = 0.24
+      context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      overlay.animator().frame = endFrame
+    }, completionHandler: {
+      DispatchQueue.main.async {
+        destinationView.alphaValue = 1
+        overlay.removeFromSuperview()
+      }
+    })
   }
 
   func detachAll() {

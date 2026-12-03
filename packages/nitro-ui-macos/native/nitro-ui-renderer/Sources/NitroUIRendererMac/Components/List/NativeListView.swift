@@ -33,6 +33,44 @@ public enum NitroListDiagnostics {
     lists[index].scrollView.scrollToOffsetProgrammatically(offset)
   }
 
+  /// Dispatches a real trackpad-phased overscroll wheel sequence through `scrollWheel(with:)`
+  /// on the target list, exercising the exact pull-to-refresh gesture handler in-process.
+  public static func triggerTrackpadOverscroll(at index: Int, in rootView: NSView, distance: CGFloat = 72) -> Bool {
+    let lists = findListViews(in: rootView)
+    guard index >= 0 && index < lists.count else { return false }
+    let scrollView = lists[index].scrollView
+    let steps = 4
+    let perStep = Int32(ceil(distance / CGFloat(steps)))
+    guard let beginCG = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: perStep, wheel2: 0, wheel3: 0),
+          let changeCG = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: perStep, wheel2: 0, wheel3: 0),
+          let endCG = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 0, wheel2: 0, wheel3: 0) else {
+      return false
+    }
+    // CGEventField(rawValue: 99) = kCGScrollWheelEventScrollPhase (1=began, 2=changed, 4=ended)
+    // CGEventField(rawValue: 88) = kCGScrollWheelEventIsContinuous (1 = trackpad precise deltas)
+    let continuousField = CGEventField(rawValue: 88)!
+    let phaseField = CGEventField(rawValue: 99)!
+    beginCG.setIntegerValueField(continuousField, value: 1)
+    beginCG.setIntegerValueField(phaseField, value: 1)
+    changeCG.setIntegerValueField(continuousField, value: 1)
+    changeCG.setIntegerValueField(phaseField, value: 2)
+    endCG.setIntegerValueField(continuousField, value: 1)
+    endCG.setIntegerValueField(phaseField, value: 4)
+
+    if let event = NSEvent(cgEvent: beginCG) {
+      scrollView.scrollWheel(with: event)
+    }
+    for _ in 1 ..< steps {
+      if let event = NSEvent(cgEvent: changeCG) {
+        scrollView.scrollWheel(with: event)
+      }
+    }
+    if let event = NSEvent(cgEvent: endCG) {
+      scrollView.scrollWheel(with: event)
+    }
+    return true
+  }
+
   private static func collect(in view: NSView, into result: inout [NitroListMetrics]) {
     if let listView = view as? NativeListView {
       result.append(listView.inspectMetrics())
@@ -57,17 +95,33 @@ public enum NitroListDiagnostics {
 final class NativeListView: FlippedView {
   let scrollView = NativeListScrollView(frame: .zero)
   var onLayoutNeeded: (() -> Void)?
+  var onRefreshTriggered: (() -> Void)?
 
   private var refreshPill: NSVisualEffectView?
   private var refreshIndicator: NSProgressIndicator?
   private var refreshOffset: CGFloat = 0
   private var refreshTint: NSColor?
+  private var pullProgress: CGFloat = 0
   private(set) var hasRefreshControl = false
   private(set) var isRefreshing = false
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     addSubview(scrollView)
+    scrollView.onPullToRefreshProgress = { [weak self] progress in
+      self?.updatePullProgress(progress)
+    }
+    scrollView.onPullToRefreshTriggered = { [weak self] in
+      self?.onRefreshTriggered?()
+    }
+  }
+
+  override func isAccessibilityElement() -> Bool {
+    return false
+  }
+
+  override func accessibilityRole() -> NSAccessibility.Role? {
+    return nitroAccessibilityRole ?? .list
   }
 
   override var isUserInteractionEnabled: Bool {
@@ -92,16 +146,31 @@ final class NativeListView: FlippedView {
     }
   }
 
-  /// AppKit has no native pull-to-refresh gesture. On macOS, `RefreshControl` displays a native
-  /// `NSProgressIndicator` overlay while `refreshing` is true without intercepting wheel/trackpad
-  /// rubber-band scrolling.
+  /// Configures macOS trackpad pull-to-refresh overscroll and a native spinning `NSProgressIndicator`
+  /// overlay while pulling or refreshing.
   func updateRefreshIndicator(configured: Bool, refreshing: Bool, offset: CGFloat, tint: NSColor?) {
     hasRefreshControl = configured
     isRefreshing = configured && refreshing
     refreshOffset = offset
     refreshTint = tint
+    scrollView.isRefreshControlEnabled = configured
+    scrollView.isRefreshing = isRefreshing
+    if !configured {
+      pullProgress = 0
+    }
+    syncRefreshPill()
+  }
 
-    if !isRefreshing {
+  private func updatePullProgress(_ progress: CGFloat) {
+    let clamped = min(1, max(0, progress))
+    guard abs(pullProgress - clamped) > 0.01 || clamped == 0 || clamped == 1 else { return }
+    pullProgress = clamped
+    syncRefreshPill()
+  }
+
+  private func syncRefreshPill() {
+    let shouldShow = hasRefreshControl && (isRefreshing || pullProgress > 0.05)
+    if !shouldShow {
       refreshIndicator?.stopAnimation(nil)
       refreshPill?.isHidden = true
       return
@@ -124,7 +193,7 @@ final class NativeListView: FlippedView {
       let createdIndicator = NSProgressIndicator(frame: NSRect(x: 6, y: 6, width: 20, height: 20))
       createdIndicator.style = .spinning
       createdIndicator.controlSize = .small
-      createdIndicator.isDisplayedWhenStopped = false
+      createdIndicator.isDisplayedWhenStopped = true
       createdPill.addSubview(createdIndicator)
       addSubview(createdPill)
 
@@ -134,7 +203,7 @@ final class NativeListView: FlippedView {
       indicator = createdIndicator
     }
 
-    if let tint {
+    if let tint = refreshTint {
       pill.layer?.borderWidth = 1.5
       pill.layer?.borderColor = tint.withAlphaComponent(0.65).cgColor
     } else {
@@ -142,14 +211,27 @@ final class NativeListView: FlippedView {
       pill.layer?.borderColor = nil
     }
     pill.isHidden = false
+    pill.alphaValue = isRefreshing ? 1 : max(0.25, pullProgress)
     layoutRefreshIndicator()
-    indicator.startAnimation(nil)
+    if isRefreshing {
+      indicator.isIndeterminate = true
+      indicator.startAnimation(nil)
+    } else {
+      indicator.isIndeterminate = false
+      indicator.minValue = 0
+      indicator.maxValue = 1
+      indicator.doubleValue = Double(pullProgress)
+      indicator.stopAnimation(nil)
+    }
   }
 
   func clearRefreshIndicator() {
     hasRefreshControl = false
     isRefreshing = false
+    pullProgress = 0
     refreshTint = nil
+    scrollView.isRefreshControlEnabled = false
+    scrollView.isRefreshing = false
     refreshIndicator?.stopAnimation(nil)
     refreshPill?.removeFromSuperview()
     refreshPill = nil

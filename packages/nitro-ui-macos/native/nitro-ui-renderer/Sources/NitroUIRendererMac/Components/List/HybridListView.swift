@@ -40,6 +40,13 @@ final class HybridListView: HybridListViewSpec {
         UIErrorHandler.report(error)
       }
     }
+    view.onRefreshTriggered = { [weak self] in
+      do {
+        try self?.onRefresh?.callSync(())
+      } catch {
+        UIErrorHandler.report(error)
+      }
+    }
   }
 
   func setHorizontal(horizontal: Bool) throws {
@@ -53,9 +60,8 @@ final class HybridListView: HybridListViewSpec {
     try scheduleApply()
   }
 
-  /// AppKit has no native pull-to-refresh gesture. On macOS this validates parameters identically
-  /// to iOS and displays a native spinning `NSProgressIndicator` overlay when `refreshing` is true
-  /// on vertical lists, without hijacking trackpad/wheel scrolling to trigger `onRefresh`.
+  /// Configures macOS trackpad pull-to-refresh overscroll and a native `NSProgressIndicator`
+  /// overlay on vertical lists, firing `onRefresh` when pulled past the overscroll threshold.
   func setRefreshControl(
     onRefresh: any Callback<(), Void>,
     refreshing: Bool,

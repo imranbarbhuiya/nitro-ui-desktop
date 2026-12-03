@@ -63,8 +63,8 @@ private struct RectCornerSet: OptionSet {
 
 final class NativeBoxShadow {
   let layer = CALayer()
-  let options: BoxShadowOptions
-  private let color: CGColor
+  private(set) var options: BoxShadowOptions
+  private var color: CGColor
 
   init(options: BoxShadowOptions) throws {
     guard options.offsetX.isFinite, options.offsetY.isFinite, options.spreadDistance.isFinite,
@@ -76,6 +76,15 @@ final class NativeBoxShadow {
     // Non-flipped layer so the rasterized Retina CGImage renders upright.
     layer.isGeometryFlipped = false
     layer.contentsGravity = .resize
+  }
+
+  func updateOptions(_ nextOptions: BoxShadowOptions) throws {
+    guard nextOptions.offsetX.isFinite, nextOptions.offsetY.isFinite, nextOptions.spreadDistance.isFinite,
+          nextOptions.blurRadius.isFinite, nextOptions.blurRadius >= 0 else {
+      throw RuntimeError("Box shadows require finite lengths and a nonnegative blur radius.")
+    }
+    self.color = try resolvedShadowColor(nextOptions.color)
+    self.options = nextOptions
   }
 
   func update(_ content: BoxShadowGeometry) {
@@ -118,6 +127,73 @@ final class NativeBoxShadow {
     // rasterization only for inset shadows and outset shadows behind translucent fills
     // whose penumbra overlaps the interior.
     if !inset && (content.opaqueFill || !box.intersects(shadowExtent)) {
+      if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession, layer.shadowOpacity > 0 {
+        let fromColor = session.currentPresentedValue(
+          for: layer,
+          keyPath: "shadowColor",
+          fallback: { layer.shadowColor ?? color }
+        )
+        let fromRadius = session.currentPresentedValue(
+          for: layer,
+          keyPath: "shadowRadius",
+          fallback: { layer.shadowRadius }
+        )
+        let fromPath = session.currentPresentedValue(
+          for: layer,
+          keyPath: "shadowPath",
+          fallback: { layer.shadowPath ?? silhouette }
+        )
+        NitroAnimationContext.performApplyingModel {
+          self.layer.contents = nil
+          self.layer.mask = nil
+          self.layer.isGeometryFlipped = false
+          self.layer.contentsScale = content.displayScale
+          self.layer.frame = box
+          self.layer.shadowColor = self.color
+          self.layer.shadowOffset = .zero
+          self.layer.shadowOpacity = 1
+          self.layer.shadowRadius = shadowRadius
+          self.layer.shadowPath = silhouette
+        }
+        let targetColor = color
+        session.recordLayerChange(
+          layer: layer,
+          keyPath: "shadowColor",
+          fromValue: fromColor,
+          readToValue: { [weak layer] in layer?.shadowColor ?? targetColor },
+          syncModel: { [weak layer] value in
+            guard let layer, let value else { return }
+            let cfObject = value as AnyObject
+            if CFGetTypeID(cfObject) == CGColor.typeID {
+              layer.shadowColor = (cfObject as! CGColor)
+            }
+          }
+        )
+        session.recordLayerChange(
+          layer: layer,
+          keyPath: "shadowRadius",
+          fromValue: fromRadius,
+          readToValue: { [weak layer] in layer?.shadowRadius ?? shadowRadius },
+          syncModel: { [weak layer] value in
+            guard let layer, let number = value as? NSNumber else { return }
+            layer.shadowRadius = CGFloat(number.doubleValue)
+          }
+        )
+        session.recordLayerChange(
+          layer: layer,
+          keyPath: "shadowPath",
+          fromValue: fromPath,
+          readToValue: { [weak layer] in layer?.shadowPath ?? silhouette },
+          syncModel: { [weak layer] value in
+            guard let layer, let value else { return }
+            let cfObject = value as AnyObject
+            if CFGetTypeID(cfObject) == CGPath.typeID {
+              layer.shadowPath = (cfObject as! CGPath)
+            }
+          }
+        )
+        return
+      }
       layer.contents = nil
       layer.mask = nil
       // Host layer is already flipped (FlippedView); keeping `isGeometryFlipped = false`

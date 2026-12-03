@@ -15,7 +15,8 @@ public protocol NativeImageView: View where ViewType == NitroImageView {}
 private final class ImageShadowChain {
   let contentView = FlippedView()
   private(set) var root: FlippedView
-  let options: [DropShadowOptions]
+  private(set) var stages: [FlippedView] = []
+  private(set) var options: [DropShadowOptions]
 
   init(_ options: [DropShadowOptions], bounds: CGRect) throws {
     self.options = options
@@ -40,12 +41,79 @@ private final class ImageShadowChain {
         stageLayer.shadowRadius = CGFloat(shadow.standardDeviation)
         stageLayer.shadowOffset = CGSize(width: CGFloat(shadow.offsetX), height: CGFloat(shadow.offsetY))
       }
+      stages.append(stage)
       root = stage
     }
     let rootLayer = root.ensureLayer()
     NitroAnimationContext.performWithoutImplicitAnimations {
       rootLayer.shouldRasterize = true
     }
+  }
+
+  func updateAnimated(_ nextOptions: [DropShadowOptions], session: NitroAnimationSession) throws {
+    for (stage, shadow) in zip(stages, nextOptions) {
+      guard shadow.offsetX.isFinite, shadow.offsetY.isFinite, shadow.standardDeviation.isFinite,
+            shadow.standardDeviation >= 0 else {
+        throw RuntimeError("Drop shadows require finite offsets and a nonnegative standard deviation.")
+      }
+      let nextColor = try resolvedShadowColor(shadow.color)
+      let nextRadius = CGFloat(shadow.standardDeviation)
+      let nextOffset = CGSize(width: CGFloat(shadow.offsetX), height: CGFloat(shadow.offsetY))
+      let stageLayer = stage.ensureLayer()
+
+      let fromColor = session.currentPresentedValue(
+        for: stageLayer,
+        keyPath: "shadowColor",
+        fallback: { stageLayer.shadowColor ?? nextColor }
+      )
+      let fromRadius = session.currentPresentedValue(
+        for: stageLayer,
+        keyPath: "shadowRadius",
+        fallback: { stageLayer.shadowRadius }
+      )
+      let fromOffset = session.currentPresentedValue(
+        for: stageLayer,
+        keyPath: "shadowOffset",
+        fallback: { NSValue(size: stageLayer.shadowOffset) }
+      )
+      NitroAnimationContext.performApplyingModel {
+        stageLayer.shadowColor = nextColor
+        stageLayer.shadowRadius = nextRadius
+        stageLayer.shadowOffset = nextOffset
+      }
+      session.recordLayerChange(
+        layer: stageLayer,
+        keyPath: "shadowColor",
+        fromValue: fromColor,
+        readToValue: { [weak stageLayer] in stageLayer?.shadowColor ?? nextColor },
+        syncModel: { [weak stageLayer] value in
+          guard let stageLayer, let value else { return }
+          let cfObject = value as AnyObject
+          if CFGetTypeID(cfObject) == CGColor.typeID {
+            stageLayer.shadowColor = (cfObject as! CGColor)
+          }
+        }
+      )
+      session.recordLayerChange(
+        layer: stageLayer,
+        keyPath: "shadowRadius",
+        fromValue: fromRadius,
+        readToValue: { [weak stageLayer] in stageLayer?.shadowRadius ?? nextRadius },
+        syncModel: { [weak stageLayer] value in
+          if let num = value as? NSNumber { stageLayer?.shadowRadius = CGFloat(num.doubleValue) }
+        }
+      )
+      session.recordLayerChange(
+        layer: stageLayer,
+        keyPath: "shadowOffset",
+        fromValue: fromOffset,
+        readToValue: { [weak stageLayer] in NSValue(size: stageLayer?.shadowOffset ?? nextOffset) },
+        syncModel: { [weak stageLayer] value in
+          if let size = (value as? NSValue)?.sizeValue { stageLayer?.shadowOffset = size }
+        }
+      )
+    }
+    self.options = nextOptions
   }
 }
 
@@ -54,6 +122,8 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
   var styledContent: FlippedView { shadowChain?.contentView ?? self }
 
   private let imageContentLayer = CALayer()
+  private let tintAnimationLayer = CALayer()
+  private let tintMaskLayer = CALayer()
   weak var delegate: (any ImageViewLifecycleDelegate)?
   private var attachedSize: CGSize = .zero
   private var attachedScale: CGFloat = 0
@@ -63,7 +133,7 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
   }
 
   var tint: NSColor? {
-    didSet { updateDisplayedImage() }
+    didSet { updateTintAppearance(from: oldValue) }
   }
 
   var resizeMode: ResizeMode = .cover {
@@ -85,6 +155,11 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
     super.init(frame: frameRect)
     imageContentLayer.isGeometryFlipped = true
     imageContentLayer.masksToBounds = true
+    tintAnimationLayer.isGeometryFlipped = true
+    tintAnimationLayer.isHidden = true
+    tintMaskLayer.isGeometryFlipped = true
+    tintAnimationLayer.mask = tintMaskLayer
+    imageContentLayer.addSublayer(tintAnimationLayer)
     ensureLayer().addSublayer(imageContentLayer)
     updateContentGravity()
   }
@@ -116,6 +191,13 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
   func setDropShadows(_ shadows: [DropShadowOptions]) throws {
     if let shadowChain, shadowChain.options == shadows { return }
     if shadowChain == nil && shadows.isEmpty { return }
+    if NitroAnimationContext.isAnimating,
+       let session = NitroAnimationContext.activeSession,
+       let shadowChain,
+       shadowChain.options.count == shadows.count {
+      try shadowChain.updateAnimated(shadows, session: session)
+      return
+    }
     let next: ImageShadowChain?
     if shadows.isEmpty {
       next = nil
@@ -192,10 +274,90 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
     }
   }
 
-  private func updateImageLayerFrame() {
+  func updateImageCornerRadius() {
+    let styledLayer = styledContent.ensureLayer()
+    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+      let fromRadius = session.currentPresentedValue(
+        for: imageContentLayer,
+        keyPath: "cornerRadius",
+        fallback: { imageContentLayer.cornerRadius }
+      )
+      NitroAnimationContext.performApplyingModel {
+        self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
+        self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
+        self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
+      }
+      let targetRadius = styledLayer.cornerRadius
+      session.recordLayerChange(
+        layer: imageContentLayer,
+        keyPath: "cornerRadius",
+        fromValue: fromRadius,
+        readToValue: { [weak imageContentLayer] in imageContentLayer?.cornerRadius ?? targetRadius },
+        syncModel: { [weak imageContentLayer] value in
+          if let num = value as? NSNumber { imageContentLayer?.cornerRadius = CGFloat(num.doubleValue) }
+        }
+      )
+      return
+    }
     NitroAnimationContext.performWithoutImplicitAnimations {
-      self.imageContentLayer.frame = self.styledContent.bounds
-      let styledLayer = self.styledContent.ensureLayer()
+      self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
+      self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
+      self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
+    }
+  }
+
+  private func updateImageLayerFrame() {
+    let targetRect = styledContent.bounds
+    let styledLayer = styledContent.ensureLayer()
+    if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
+      let fromBounds = session.currentPresentedValue(
+        for: imageContentLayer,
+        keyPath: "bounds",
+        fallback: { NSValue(rect: imageContentLayer.bounds) }
+      )
+      let fromPos = session.currentPresentedValue(
+        for: imageContentLayer,
+        keyPath: "position",
+        fallback: { NSValue(point: imageContentLayer.position) }
+      )
+      NitroAnimationContext.performApplyingModel {
+        self.imageContentLayer.frame = targetRect
+        self.tintAnimationLayer.frame = self.imageContentLayer.bounds
+        self.tintMaskLayer.frame = self.tintAnimationLayer.bounds
+        self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
+        self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
+        self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
+      }
+      let targetBounds = imageContentLayer.bounds
+      let targetPos = imageContentLayer.position
+      session.recordLayerChange(
+        layer: imageContentLayer,
+        keyPath: "bounds",
+        fromValue: fromBounds,
+        readToValue: { [weak imageContentLayer] in NSValue(rect: imageContentLayer?.bounds ?? targetBounds) },
+        syncModel: { [weak imageContentLayer, weak tintAnimationLayer, weak tintMaskLayer] value in
+          if let rect = (value as? NSValue)?.rectValue {
+            imageContentLayer?.bounds = rect
+            tintAnimationLayer?.frame = rect
+            tintMaskLayer?.frame = rect
+          }
+        }
+      )
+      session.recordLayerChange(
+        layer: imageContentLayer,
+        keyPath: "position",
+        fromValue: fromPos,
+        readToValue: { [weak imageContentLayer] in NSValue(point: imageContentLayer?.position ?? targetPos) },
+        syncModel: { [weak imageContentLayer] value in
+          if let pt = (value as? NSValue)?.pointValue { imageContentLayer?.position = pt }
+        }
+      )
+      return
+    }
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      self.imageContentLayer.frame = targetRect
+      self.tintAnimationLayer.frame = self.imageContentLayer.bounds
+      self.tintMaskLayer.frame = self.tintAnimationLayer.bounds
       self.imageContentLayer.cornerRadius = styledLayer.cornerRadius
       self.imageContentLayer.maskedCorners = styledLayer.maskedCorners
       self.imageContentLayer.cornerCurve = styledLayer.cornerCurve
@@ -212,10 +374,63 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
     }
     NitroAnimationContext.performWithoutImplicitAnimations {
       self.imageContentLayer.contentsGravity = gravity
+      self.tintMaskLayer.contentsGravity = gravity
     }
   }
 
-  private func updateDisplayedImage() {
+  private func updateTintAppearance(from oldTint: NSColor?) {
+    if NitroAnimationContext.isAnimating,
+       let session = NitroAnimationContext.activeSession,
+       let tint,
+       let image,
+       let cgImage = image.nitroCGImage {
+      let scale = image.size.width > 0
+        ? max(1, CGFloat(cgImage.width) / image.size.width)
+        : (window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+      let startColor = oldTint?.cgColor ?? NSColor.clear.cgColor
+      let targetColor = tint.cgColor
+      if tintAnimationLayer.isHidden {
+        NitroAnimationContext.performWithoutImplicitAnimations {
+          self.tintAnimationLayer.frame = self.imageContentLayer.bounds
+          self.tintMaskLayer.frame = self.tintAnimationLayer.bounds
+          self.tintMaskLayer.contents = cgImage
+          self.tintMaskLayer.contentsScale = scale
+          self.tintAnimationLayer.backgroundColor = startColor
+          self.tintAnimationLayer.isHidden = false
+        }
+      }
+      let fromColor = session.currentPresentedValue(
+        for: tintAnimationLayer,
+        keyPath: "backgroundColor",
+        fallback: { tintAnimationLayer.backgroundColor ?? startColor }
+      )
+      NitroAnimationContext.performApplyingModel {
+        self.tintAnimationLayer.backgroundColor = targetColor
+      }
+      updateDisplayedImage(keepTintAnimationLayer: true)
+      session.recordLayerChange(
+        layer: tintAnimationLayer,
+        keyPath: "backgroundColor",
+        fromValue: fromColor ?? startColor,
+        readToValue: { [weak tintAnimationLayer] in tintAnimationLayer?.backgroundColor ?? targetColor },
+        syncModel: { [weak self, weak tintAnimationLayer] value in
+          guard let tintAnimationLayer, let value else { return }
+          let cfObject = value as AnyObject
+          if CFGetTypeID(cfObject) == CGColor.typeID {
+            let frozen = (cfObject as! CGColor)
+            tintAnimationLayer.backgroundColor = frozen
+            if let frozenColor = NSColor(cgColor: frozen) {
+              self?.imageContentLayer.contents = self?.image?.tintedCGImage(with: frozenColor)
+            }
+          }
+        }
+      )
+      return
+    }
+    updateDisplayedImage(keepTintAnimationLayer: false)
+  }
+
+  private func updateDisplayedImage(keepTintAnimationLayer: Bool = false) {
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     let cgImage: CGImage?
     if let image {
@@ -227,13 +442,18 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
     } else {
       cgImage = nil
     }
+    let resolvedScale: CGFloat
+    if let image, let cgImage, image.size.width > 0 {
+      resolvedScale = max(1, CGFloat(cgImage.width) / image.size.width)
+    } else {
+      resolvedScale = scale
+    }
     NitroAnimationContext.performWithoutImplicitAnimations {
-      self.imageContentLayer.contents = cgImage
-      if let image, let cgImage, image.size.width > 0 {
-        self.imageContentLayer.contentsScale = max(1, CGFloat(cgImage.width) / image.size.width)
-      } else {
-        self.imageContentLayer.contentsScale = scale
+      if keepTintAnimationLayer == false {
+        self.tintAnimationLayer.isHidden = true
       }
+      self.imageContentLayer.contents = cgImage
+      self.imageContentLayer.contentsScale = resolvedScale
     }
   }
 

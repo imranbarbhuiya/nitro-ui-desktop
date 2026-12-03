@@ -1,0 +1,373 @@
+# NitroUI 0.3.0 macOS Feature Parity
+
+This matrix tracks every member of every Nitrogen spec in NitroUI `0.3.0` (`nitro-ui-core`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`) and compares `nitro-ui-macos` against iOS.
+
+`test/parity.test.ts` parses every `.nitro.ts` spec in these packages and fails if any spec member is missing from or drifts out of this document.
+
+Status legend:
+- `works`: matches iOS behavior directly on macOS
+- `Mac equivalent`: implemented using native AppKit / macOS semantics
+- `no-op by design`: accepted cleanly without throwing where the concept does not apply to macOS
+- `missing`: not implemented
+
+## nitro-ui-core
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `AnimationFrameScheduler` | `constructor` | `works` | CoreVideo display link with main-display and timer fallbacks |
+| `AnimationFrameScheduler` | `requestAnimationFrame()` | `works` | Falls back to `CGMainDisplayID()` when display is asleep and 60 Hz timer on headless hosts; resets link state on start failure |
+| `AnimationFrameScheduler` | `cancelAnimationFrame()` | `works` | Cancels pending callback and stops display link when idle |
+| `Linking` | `static openURL()` | `works` | Opens URLs through `NSWorkspace.shared.open` |
+| `Logger` | `static debug()` | `works` | Shared Apple `os.Logger` implementation |
+| `Logger` | `static info()` | `works` | Shared Apple `os.Logger` implementation |
+| `Logger` | `static warn()` | `works` | Shared Apple `os.Logger` implementation |
+| `Logger` | `static error()` | `works` | Shared Apple `os.Logger` implementation |
+| `NativeURL` | `static parse()` | `works` | Shared C++ Ada URL parser |
+| `NativeURL` | `static canParse()` | `works` | Shared C++ Ada URL parser |
+| `NativeURL` | `origin` | `works` | Shared C++ Ada URL implementation |
+| `NativeURL` | `href` | `works` | Shared C++ Ada URL implementation |
+| `NativeURL` | `setHref()` | `works` | Shared C++ Ada URL implementation |
+| `NativeURL` | `protocol` | `works` | Shared C++ Ada URL implementation |
+| `NativeURL` | `username` | `works` | Shared C++ Ada URL implementation |
+| `NativeURL` | `password` | `works` | Shared C++ Ada URL implementation |
+| `NativeURL` | `host` | `works` | Shared C++ Ada URL implementation |
+| `NativeURL` | `hostname` | `works` | Shared C++ Ada URL implementation |
+| `NativeURL` | `port` | `works` | Shared C++ Ada URL implementation |
+| `NativeURL` | `pathname` | `works` | Shared C++ Ada URL implementation |
+| `NativeURL` | `search` | `works` | Shared C++ Ada URL implementation |
+| `NativeURL` | `hash` | `works` | Shared C++ Ada URL implementation |
+| `NativeURLSearchParams` | `constructor` | `works` | Shared C++ Ada URLSearchParams implementation |
+| `NativeURLSearchParams` | `size` | `works` | Shared C++ Ada URLSearchParams implementation |
+| `NativeURLSearchParams` | `reset()` | `works` | Shared C++ Ada URLSearchParams implementation |
+| `NativeURLSearchParams` | `append()` | `works` | Shared C++ Ada URLSearchParams implementation |
+| `NativeURLSearchParams` | `remove()` | `works` | Shared C++ Ada URLSearchParams implementation |
+| `NativeURLSearchParams` | `get()` | `works` | Shared C++ Ada URLSearchParams implementation |
+| `NativeURLSearchParams` | `getAll()` | `works` | Shared C++ Ada URLSearchParams implementation |
+| `NativeURLSearchParams` | `has()` | `works` | Shared C++ Ada URLSearchParams implementation |
+| `NativeURLSearchParams` | `set()` | `works` | Shared C++ Ada URLSearchParams implementation |
+| `NativeURLSearchParams` | `sort()` | `works` | Shared C++ Ada URLSearchParams implementation |
+| `NativeURLSearchParams` | `serialize()` | `works` | Shared C++ Ada URLSearchParams implementation |
+| `NativeURLSearchParams` | `entry()` | `works` | Shared C++ Ada URLSearchParams implementation |
+| `Performance` | `constructor` | `works` | Shared Apple monotonic clock |
+| `Performance` | `timeOrigin` | `works` | Shared Apple monotonic clock |
+| `Performance` | `now()` | `works` | Shared Apple monotonic clock |
+| `Platform` | `static OS` | `Mac equivalent` | Native spec returns `.ios` for unmodified 0.3.0 dev server protocol; JS bundler plugin replaces static and runtime `Platform.OS` with `'macos'` |
+| `Timers` | `constructor` | `works` | Shared Apple dispatch timers |
+| `Timers` | `setTimeout()` | `works` | Shared Apple dispatch timers |
+| `Timers` | `clearTimeout()` | `works` | Shared Apple dispatch timers |
+| `Timers` | `setInterval()` | `works` | Shared Apple dispatch timers |
+| `Timers` | `clearInterval()` | `works` | Shared Apple dispatch timers |
+
+## nitro-ui-runtime
+
+`nitro-ui-runtime` defines no `.nitro.ts` HybridObject specs. Its runtime surface is composed of the Hermes JS engine (`JSRuntime.swift`, `PreparedJavaScript.swift`, `NitroUIRuntimeCxx`) and the host application delegate:
+
+| Component | Status | Notes |
+| --- | --- | --- |
+| `JSRuntime` / `PreparedJavaScript` / `NitroUIRuntimeCxx` | `works` | Linked directly from upstream `nitro-ui-runtime@0.3.0` |
+| `NitroUIAppDelegate` | `Mac equivalent` | AppKit `NSApplicationDelegate` lifecycle, main menu, reopen, runtime reload, and Debug `DevLoader` hook |
+| JS globals (`console`, `URL`, `fetch`, `WebSocket`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed identically via upstream `nitro-ui-runtime` JS entry |
+
+## nitro-networking
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `FetchCancellation` | `constructor` | `works` | Shared Apple `URLSession` networking |
+| `FetchCancellation` | `cancelled` | `works` | Shared Apple `URLSession` networking |
+| `FetchCancellation` | `cancel()` | `works` | Shared Apple `URLSession` networking |
+| `Networking` | `static fetch()` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `headers` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `headerEntries` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `status` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `ok` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `statusText` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `url` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `redirected` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `type` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `bodyUsed` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `arrayBuffer()` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `json()` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `text()` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `readBodyChunk()` | `works` | Shared Apple `URLSession` networking |
+| `Response` | `cancelBody()` | `works` | Shared Apple `URLSession` networking |
+| `WebSocket` | `constructor` | `works` | Shared Apple `URLSessionWebSocketTask` |
+| `WebSocket` | `send()` | `works` | Shared Apple `URLSessionWebSocketTask` |
+| `WebSocket` | `close()` | `works` | Shared Apple `URLSessionWebSocketTask` |
+| `WebSocket` | `addOnOpenedListener()` | `works` | Shared Apple `URLSessionWebSocketTask` |
+| `WebSocket` | `addOnMessageReceivedListener()` | `works` | Shared Apple `URLSessionWebSocketTask` |
+| `WebSocket` | `addOnClosedListener()` | `works` | Shared Apple `URLSessionWebSocketTask` |
+| `WebSocket` | `addOnErrorListener()` | `works` | Shared Apple `URLSessionWebSocketTask` |
+
+## nitro-ui-dev
+
+Compiled and linked in Debug builds only; completely omitted from Release builds.
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `DevBundles` | `static getServerURL()` | `Mac equivalent` | Reads `-NitroUIDevServerURL`, Bonjour selection, or cached server URL |
+| `DevBundles` | `static isSavedBundle()` | `Mac equivalent` | Reports whether the active bundle came from local Debug cache |
+| `DevBundles` | `static hasAppBundle()` | `Mac equivalent` | Reports whether `app.js` evaluated in the current session |
+| `DevBundles` | `static showLauncher()` | `Mac equivalent` | Shows AppKit Dev Server launcher window with Bonjour discovery, cached bundles, and Retry |
+| `DevBundles` | `static openAfterRestart()` | `Mac equivalent` | Stores pending server URL and triggers full runtime reload |
+| `DevBundles` | `static hideLauncher()` | `Mac equivalent` | Closes the AppKit Dev Server launcher window |
+| `DevErrors` | `static setOnReload()` | `Mac equivalent` | Registers reload callback invoked by `Cmd+R` and Error Overlay Reload button |
+| `DevErrors` | `static configure()` | `Mac equivalent` | Configures dev server base URL for source-map symbolication and open-in-editor |
+| `DevErrors` | `static show()` | `Mac equivalent` | Presents AppKit Error Overlay with symbolicated stack frames, syntax-highlighted code frame, and Open in Editor |
+| `DevErrors` | `static hide()` | `Mac equivalent` | Dismisses Error Overlay and warning banner |
+| `DevErrors` | `static showBuildError()` | `Mac equivalent` | Displays blocking build error sheet until the bundler recovers |
+| `DevErrors` | `static hideBuildError()` | `Mac equivalent` | Clears blocking build error overlay |
+| `DevLoadingView` | `static showReload()` | `Mac equivalent` | Shows AppKit loading HUD pill while fetching bundles |
+| `DevLoadingView` | `static showRefresh()` | `Mac equivalent` | Shows AppKit refreshing HUD pill during Fast Refresh |
+| `DevLoadingView` | `static hide()` | `Mac equivalent` | Hides the loading HUD pill |
+| `DevMenu` | `static setOnSwitchServer()` | `Mac equivalent` | Wires Change Dev Server action |
+| `DevMenu` | `static setConnected()` | `Mac equivalent` | Updates connection indicator in the AppKit Dev Menu panel |
+| `DevMenu` | `static toggle()` | `Mac equivalent` | Toggles AppKit Dev Menu panel (`Cmd+D` or terminal `m`) |
+| `DevMenu` | `static hide()` | `Mac equivalent` | Hides the AppKit Dev Menu panel |
+| `DevToast` | `static show()` | `Mac equivalent` | Displays floating AppKit status pill with optional click handler |
+| `DevToast` | `static hide()` | `Mac equivalent` | Dismisses the status pill |
+
+## nitro-ui-glass
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `LiquidGlass` | `static isSupported` | `works` | True on macOS 26+ when `NSGlassEffectView` is available |
+| `NativeLiquidGlassContainerView` | `constructor` | `works` | Backed by `NSGlassEffectContainerView` on macOS 26+ (fallback container on 13-15) |
+| `NativeLiquidGlassContainerView` | `spacing` | `works` | Configures container spacing |
+| `NativeLiquidGlassView` | `constructor` | `works` | Backed by `NSGlassEffectView` on macOS 26+ (fallback view on 13-15) |
+| `NativeLiquidGlassView` | `effect` | `works` | Supports `regular`, `clear`, and `none` |
+| `NativeLiquidGlassView` | `interactive` | `works` | Configures interactive glass effect |
+| `NativeLiquidGlassView` | `tintColor` | `works` | Applies RGBA tint color |
+| `NativeLiquidGlassView` | `colorScheme` | `works` | Overrides appearance (`light`, `dark`, `system`) |
+| `NativeLiquidGlassView` | `animated` | `works` | Animates effect transitions |
+| `NativeLiquidGlassView` | `animationDuration` | `works` | Controls transition duration |
+
+## nitro-ui-navigation
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `NavigationScreen` | `constructor` | `works` | Owns a `HybridViewController` with adaptive `.windowBackgroundColor` |
+| `NavigationScreen` | `viewController` | `works` | Returns the screen's `HybridViewController` |
+| `NavigationScreen` | `headerShown` | `Mac equivalent` | Controls stack toolbar back button and window title visibility |
+| `NavigationScreen` | `presentation` | `Mac equivalent` | Supports `card` (stack push) and `modal` (AppKit sheet) |
+| `NavigationScreen` | `onAndroidBackPress` | `no-op by design` | Android-only back press handler (same as iOS) |
+| `NavigationScreen` | `androidBackTransition` | `no-op by design` | Android-only predictive back transition (same as iOS) |
+| `NavigationScreen` | `title` | `works` | Updates window title and tab label |
+| `NavigationScreen` | `headerTintColor` | `Mac equivalent` | Tints the stack toolbar Back button |
+| `NavigationScreen` | `sharedElementId` | `Mac equivalent` | Drives AppKit zoom snapshot transitions between matching `NavigationSharedElement` views in `NavigationStack` |
+| `NavigationScreen` | `tabBarImage` | `Mac equivalent` | Sets `NSTabViewItem.image` from `Image` or `ImageLoader` |
+| `NavigationScreen` | `tabBarSFSymbol` | `Mac equivalent` | Sets `NSTabViewItem.image` from macOS SF Symbols |
+| `NavigationScreen` | `tabBarBadge` | `Mac equivalent` | Appends badge text to the `NSTabViewItem` label |
+| `NavigationScreen` | `sheetAllowedDetents` | `Mac equivalent` | Validates detents and sizes the presented AppKit sheet height proportionally |
+| `NavigationScreen` | `sheetInitialDetentIndex` | `Mac equivalent` | Selects the initial detent fraction (including `-1` for tallest) |
+| `NavigationScreen` | `sheetGrabberVisible` | `Mac equivalent` | Displays a centered top grabber pill inside the AppKit sheet |
+| `NavigationScreen` | `sheetCornerRadius` | `Mac equivalent` | Applies corner radius clipping to the AppKit sheet content view |
+| `NavigationSharedElement` | `constructor` | `Mac equivalent` | Backed by `NavigationSharedElementView` (`FlippedView` marker) |
+| `NavigationSharedElement` | `sharedElementId` | `Mac equivalent` | Identifies source and destination views for `NavigationStack` shared-element transitions |
+| `NavigationSplit` | `constructor` | `Mac equivalent` | Native `NSSplitViewController` with sidebar, detail, and inspector columns |
+| `NavigationSplit` | `attachTo()` | `Mac equivalent` | Attaches split controller and window toolbar |
+| `NavigationSplit` | `removeFromParent()` | `Mac equivalent` | Detaches split controller and cleans up toolbar/observers |
+| `NavigationSplit` | `isCollapsed` | `works` | Reports collapsed narrow-width state |
+| `NavigationSplit` | `addOnCollapsedChangedListener()` | `works` | Emits collapse state changes on window resize |
+| `NavigationSplit` | `addOnPopListener()` | `works` | Emits stack pops in split columns |
+| `NavigationSplit` | `restoreScreens()` | `works` | Restores column screens after collapse transitions |
+| `NavigationSplit` | `prefersCollapsed` | `works` | Forces collapsed or expanded layout |
+| `NavigationSplit` | `preferredDisplayMode` | `Mac equivalent` | Maps `detailOnly` / `sidebarBesideDetail` / `automatic` to sidebar collapse |
+| `NavigationSplit` | `displayMode` | `Mac equivalent` | Reports active split display mode |
+| `NavigationSplit` | `addOnDisplayModeChangedListener()` | `works` | Emits display mode changes when sidebar toggles |
+| `NavigationSplit` | `showSidebar()` | `works` | Expands the sidebar column |
+| `NavigationSplit` | `hideSidebar()` | `works` | Collapses the sidebar column |
+| `NavigationSplit` | `preferredSplitBehavior` | `no-op by design` | macOS `NSSplitViewController` always tiles sidebar beside detail; property is stored without throwing |
+| `NavigationSplit` | `showsSidebarToggle` | `works` | Shows or hides the toolbar sidebar toggle button |
+| `NavigationSplit` | `preferredSidebarWidth` | `works` | Sets target sidebar width within bounds |
+| `NavigationSplit` | `minimumSidebarWidth` | `works` | Sets `NSSplitViewItem.minimumThickness` |
+| `NavigationSplit` | `maximumSidebarWidth` | `works` | Sets `NSSplitViewItem.maximumThickness` |
+| `NavigationSplit` | `inspectorVisible` | `works` | Shows or hides the trailing inspector column |
+| `NavigationSplit` | `addOnInspectorHiddenListener()` | `works` | Fires when the inspector column closes |
+| `NavigationSplit` | `preferredInspectorWidth` | `works` | Configures inspector column width |
+| `NavigationSplit` | `minimumDetailWidth` | `works` | Sets detail column minimum thickness and collapse threshold |
+| `NavigationStack` | `constructor` | `Mac equivalent` | Native `MacStackContainerController` supporting push/pop, `Cmd+[`, `Esc`, modal sheets, and shared-element transitions |
+| `NavigationStack` | `attachTo()` | `Mac equivalent` | Attaches stack container and manages unified window toolbar |
+| `NavigationStack` | `removeFromParent()` | `Mac equivalent` | Dismisses sheets, clears owned toolbar, and detaches |
+| `NavigationStack` | `addOnPopListener()` | `works` | Emits pop count on back button, shortcut, or sheet dismissal |
+| `NavigationTabs` | `constructor` | `Mac equivalent` | Native `NSTabViewController` (`.segmentedControlOnTop`) with adaptive background |
+| `NavigationTabs` | `attachTo()` | `Mac equivalent` | Attaches tab view controller to parent |
+| `NavigationTabs` | `removeFromParent()` | `Mac equivalent` | Detaches tab view controller |
+| `NavigationTabs` | `selectedIndex` | `works` | Gets and sets selected tab index |
+| `NavigationTabs` | `addOnTabSelectedListener()` | `works` | Emits user-initiated tab changes |
+
+## nitro-ui-renderer
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `Animator` | `startAnimation()` | `works` | Starts curve or spring Core Animation session with optional delay and completion |
+| `Animator` | `pauseAnimation()` | `works` | Freezes layer presentation timing |
+| `Animator` | `stopAnimation()` | `works` | Stops animation either syncing model to presented values or snapping to target |
+| `Appearance` | `constructor` | `works` | Observes `NSApp.effectiveAppearance` |
+| `Appearance` | `getColorScheme()` | `works` | Returns `'light'` or `'dark'` |
+| `Appearance` | `addOnColorSchemeChangedListener()` | `works` | Emits appearance changes |
+| `Appearance` | `setColorScheme()` | `works` | Sets `NSApp.appearance` (`light`, `dark`, or system default) |
+| `Application` | `static supportsShadows` | `works` | Returns `true` |
+| `Application` | `static createView()` | `works` | Creates a `HybridContainerView` |
+| `Application` | `static createTextInput()` | `works` | Creates single-line or multiline `HybridTextInput` |
+| `Application` | `static registerRoot()` | `works` | Registers root scene factory callback |
+| `Application` | `static reloadRuntime()` | `works` | Triggers `NitroUIAppDelegate.reloadRuntime()` |
+| `ContainerView` | `constructor` | `works` | `NativeContainerView` supporting solid fills, gradients, shadows, corners, borders |
+| `ContainerView` | `setBackgroundGradient()` | `works` | `CAGradientLayer` with animated color, location, startPoint, endPoint, frame, and corner transitions |
+| `ContainerView` | `setBoxShadows()` | `works` | GPU `shadowPath` for outset opaque shadows and Retina raster fallback for inset/translucent shadows; animates GPU shadow color, radius, and path |
+| `Fonts` | `static registerFont()` | `works` | Registers bundled/file fonts via CoreText (`CTFontManagerRegisterFontsForURL`) |
+| `GestureRecognizer` | `numberOfTouches` | `Mac equivalent` | Reports active mouse pointer count (`0` or `1`) |
+| `GestureRecognizer` | `isEnabled` | `works` | Enables or disables recognition |
+| `GestureRecognizer` | `state` | `works` | Maps `NSGestureRecognizer.State` to Nitro gesture state |
+| `LongPressGestureRecognizer` | `constructor` | `Mac equivalent` | Mouse press-and-hold recognizer |
+| `LongPressGestureRecognizer` | `minimumPressDuration` | `works` | Configures hold duration |
+| `LongPressGestureRecognizer` | `allowableMovement` | `works` | Configures movement tolerance in points |
+| `LongPressGestureRecognizer` | `numberOfTapsRequired` | `works` | Configures required clicks |
+| `LongPressGestureRecognizer` | `numberOfTouchesRequired` | `Mac equivalent` | Enforced; values > 1 never trigger on 1-pointer mouse input |
+| `LongPressGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate before beginning |
+| `LongPressGestureRecognizer` | `onLongPress` | `works` | Fires state transitions |
+| `PanGestureRecognizer` | `constructor` | `Mac equivalent` | Mouse drag pan recognizer |
+| `PanGestureRecognizer` | `maximumNumberOfTouches` | `Mac equivalent` | Enforced against single-pointer mouse input |
+| `PanGestureRecognizer` | `minimumNumberOfTouches` | `Mac equivalent` | Enforced against single-pointer mouse input |
+| `PanGestureRecognizer` | `translation()` | `works` | Returns pan delta in points |
+| `PanGestureRecognizer` | `velocity()` | `works` | Returns pan velocity in points/second |
+| `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate before beginning |
+| `PanGestureRecognizer` | `onPan` | `works` | Fires state transitions |
+| `TapGestureRecognizer` | `constructor` | `Mac equivalent` | Click recognizer with transform-aware hit testing, AXPress, and Space/Return keyboard activation |
+| `TapGestureRecognizer` | `numberOfTapsRequired` | `works` | Configures single/multi-click count |
+| `TapGestureRecognizer` | `numberOfTouchesRequired` | `Mac equivalent` | Enforced; values > 1 never trigger on 1-pointer mouse click |
+| `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate before beginning |
+| `TapGestureRecognizer` | `onTap` | `works` | Fires on click, AXPress, or focused Space/Return |
+| `Image` | `width` | `works` | Image width in points |
+| `Image` | `height` | `works` | Image height in points |
+| `Image` | `toRawPixelData()` | `works` | Synchronous raw pixel extraction |
+| `Image` | `toRawPixelDataAsync()` | `works` | Asynchronous raw pixel extraction |
+| `Image` | `toEncodedImageData()` | `works` | PNG, JPG, and HEIC encoding |
+| `Image` | `toEncodedImageDataAsync()` | `works` | Async PNG, JPG, and HEIC encoding |
+| `Image` | `toBase64Async()` | `works` | Async base64 encoding |
+| `Image` | `resize()` | `works` | CoreGraphics resize |
+| `Image` | `resizeAsync()` | `works` | Async CoreGraphics resize |
+| `Image` | `rotate()` | `works` | CoreGraphics rotation |
+| `Image` | `rotateAsync()` | `works` | Async CoreGraphics rotation |
+| `Image` | `crop()` | `works` | CoreGraphics crop |
+| `Image` | `cropAsync()` | `works` | Async CoreGraphics crop |
+| `Image` | `mirrorHorizontally()` | `works` | CoreGraphics horizontal flip |
+| `Image` | `mirrorHorizontallyAsync()` | `works` | Async horizontal flip |
+| `Image` | `saveToFileAsync()` | `works` | Writes encoded image to disk |
+| `Image` | `saveToTemporaryFileAsync()` | `works` | Writes encoded image to temporary file |
+| `Image` | `renderInto()` | `works` | Renders image into a new canvas |
+| `Image` | `renderIntoAsync()` | `works` | Async renderInto |
+| `ImageFactory` | `static createBlankImage()` | `works` | Creates blank solid/transparent image |
+| `ImageFactory` | `static createBlankImageAsync()` | `works` | Async blank image creation |
+| `ImageFactory` | `static loadFromFile()` | `works` | Loads image from file path |
+| `ImageFactory` | `static loadFromFileAsync()` | `works` | Async file load |
+| `ImageFactory` | `static loadFromResources()` | `works` | Loads bundled image / asset catalog resource |
+| `ImageFactory` | `static loadFromResourcesAsync()` | `works` | Async bundled resource load |
+| `ImageFactory` | `static hasResource()` | `works` | Checks whether resource exists in bundle / Assets.car |
+| `ImageFactory` | `static loadFromSymbol()` | `works` | Loads macOS SF Symbol |
+| `ImageFactory` | `static loadFromRawPixelData()` | `works` | Creates image from raw pixels |
+| `ImageFactory` | `static loadFromRawPixelDataAsync()` | `works` | Async raw pixel load |
+| `ImageFactory` | `static loadFromEncodedImageData()` | `works` | Decodes PNG/JPG/WebP/HEIC buffer |
+| `ImageFactory` | `static loadFromEncodedImageDataAsync()` | `works` | Async encoded buffer decode |
+| `ImageLoader` | `constructor` | `works` | Async image loader with view lifecycle binding |
+| `ImageLoader` | `loadImage()` | `works` | Loads image asynchronously |
+| `ImageLoader` | `requestImage()` | `works` | Requests decode sized for an `ImageView` |
+| `ImageLoader` | `dropImage()` | `works` | Cancels/detaches image request for an `ImageView` |
+| `ImageView` | `constructor` | `works` | `NitroImageView` with `.image` accessibility role |
+| `ImageView` | `setDropShadows()` | `works` | Multi-stage drop shadow chain with animated color, radius, and offset changes |
+| `ImageView` | `setTintColor()` | `works` | Alpha-masked tint rendering with Core Animation support during `View.animate` |
+| `ImageView` | `image` | `works` | Accepts `Image` or `ImageLoader` |
+| `ImageView` | `resizeMode` | `works` | Supports `cover`, `contain`, `center`, `stretch` |
+| `ImageView` | `decodeSize` | `works` | Honors `original` vs view-sized downsampling |
+| `ImageView` | `recyclingKey` | `works` | Resets stale content on list cell reuse |
+| `Keyboard` | `static dismiss()` | `Mac equivalent` | Resigns text first responder when `keepFocus` is false; resolves cleanly when `keepFocus` is true (hardware keyboard) |
+| `Label` | `constructor` | `works` | TextKit-backed `LabelView` with `.staticText` accessibility role |
+| `Label` | `text` | `works` | Sets label text and accessibility value/label |
+| `Label` | `color` | `works` | Sets RGBA text color |
+| `Label` | `fontSize` | `works` | Sets point font size |
+| `Label` | `fontWeight` | `works` | Sets system or custom font weight |
+| `Label` | `font` | `works` | Sets named/registered font family |
+| `Label` | `lineHeight` | `works` | Configures minimum/maximum line height |
+| `Label` | `textAlign` | `works` | Supports `start`, `center`, `end`, `justify` with RTL awareness |
+| `Label` | `numberOfLines` | `works` | Caps displayed line count |
+| `Label` | `ellipsizeMode` | `works` | Supports `head`, `middle`, `tail`, `clip` |
+| `ListView` | `constructor` | `works` | Virtualized Fenwick-tree AppKit list with `.list` and `.row` accessibility roles |
+| `ListView` | `setHorizontal()` | `works` | Switches between vertical and horizontal scrolling |
+| `ListView` | `setRefreshControl()` | `Mac equivalent` | Supports macOS trackpad overscroll pull-to-refresh firing `onRefresh` and displays a native `NSProgressIndicator` pill |
+| `ListView` | `clearRefreshControl()` | `works` | Removes pull-to-refresh handler and indicator |
+| `ListView` | `setEstimatedItemSize()` | `works` | Sets estimated extent for unmeasured rows |
+| `ListView` | `setAnchorItemId()` | `works` | Keeps scroll position anchored to a specific item ID |
+| `ListView` | `setContentPadding()` | `works` | Applies edge padding around list content |
+| `ListView` | `showsVerticalScrollIndicator` | `works` | Toggles vertical scroller |
+| `ListView` | `showsHorizontalScrollIndicator` | `works` | Toggles horizontal scroller |
+| `ListView` | `applySnapshot()` | `works` | Diffs items, recycles cells, and animates updates |
+| `ListView` | `clearDataSource()` | `works` | Clears all items and disconnects cell renderer |
+| `MaskedView` | `constructor` | `works` | Masks child view layer with mask child's alpha channel |
+| `Screen` | `size` | `works` | Reports `NSScreen.frame.size` |
+| `Screen` | `displayScale` | `works` | Reports `NSScreen.backingScaleFactor` |
+| `Screen` | `brightness` | `no-op by design` | Returns `NaN`; AppKit exposes no public display brightness API |
+| `ScrollView` | `constructor` | `works` | Flipped `NSScrollView` with nested scroll chaining |
+| `ScrollView` | `showsVerticalScrollIndicator` | `works` | Toggles vertical scroller |
+| `ScrollView` | `showsHorizontalScrollIndicator` | `works` | Toggles horizontal scroller |
+| `ScrollView` | `contentInsetAdjustmentBehavior` | `works` | Applies safe-area insets for `automatic`, `scrollableAxes`, `always`, `never` |
+| `ScrollView` | `isNestedScrollingEnabled` | `no-op by design` | Android-only nested scroll flag (same as iOS) |
+| `ScrollViewContent` | `constructor` | `works` | Document view inside `ScrollView` |
+| `TextInput` | `multiline` | `works` | Single-line or multiline `NSTextView` with `.textField`/`.textArea` accessibility roles |
+| `TextInput` | `text` | `works` | Current text string |
+| `TextInput` | `selectedTextRange` | `works` | Gets and sets UTF-16 selection range |
+| `TextInput` | `markedTextRange` | `works` | Reports active IME marked text range |
+| `TextInput` | `placeholder` | `works` | Sets placeholder text and accessibility placeholder |
+| `TextInput` | `isFocused` | `works` | Reports first responder state |
+| `TextInput` | `setText()` | `works` | Programmatic controlled text update |
+| `TextInput` | `setOnBeforeTextChange()` | `works` | Synchronous edit filter callback |
+| `TextInput` | `focus()` | `works` | Makes editor first responder |
+| `TextInput` | `blur()` | `works` | Resigns first responder |
+| `TextInput` | `addOnTextChangedListener()` | `works` | Emits text changes |
+| `TextInput` | `addOnSelectionChangedListener()` | `works` | Emits selection and marked-text changes |
+| `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits intrinsic content size invalidations |
+| `View` | `constructor` | `works` | Flipped layer-backed `NSView` |
+| `View` | `parent` | `works` | Weak parent view reference |
+| `View` | `safeAreaInsets` | `works` | Reports `NSView.safeAreaInsets` |
+| `View` | `layoutNodePtr` | `works` | Binds Starlight layout node pointer |
+| `View` | `clipsToBounds` | `works` | Controls `CALayer.masksToBounds` |
+| `View` | `backgroundColor` | `works` | Reads packed RGBA fill |
+| `View` | `setBackgroundColor()` | `works` | Sets and animates solid RGBA background |
+| `View` | `opacity` | `works` | Sets and animates `alphaValue` / layer opacity |
+| `View` | `setHidden()` | `works` | Toggles `NSView.isHidden` |
+| `View` | `borderWidth` | `works` | Sets and animates `CALayer.borderWidth` |
+| `View` | `borderColor` | `works` | Reads packed RGBA border color |
+| `View` | `setBorderColor()` | `works` | Sets and animates `CALayer.borderColor` |
+| `View` | `cornerRadius` | `works` | Sets and animates corner radius (synced to gradient and image content layers) |
+| `View` | `maskedCorners` | `works` | Configures per-corner rounding mask |
+| `View` | `cornerCurve` | `works` | Supports `circular` and `continuous` corner curves |
+| `View` | `setTranslation()` | `works` | Sets and animates 3D translation |
+| `View` | `translation` | `works` | Reads current translation |
+| `View` | `setScale()` | `works` | Sets and animates 3D scale |
+| `View` | `scale` | `works` | Reads current scale |
+| `View` | `setRotation()` | `works` | Sets and animates Z rotation in degrees |
+| `View` | `rotation` | `works` | Reads current rotation in degrees |
+| `View` | `getFrame()` | `works` | Returns view frame in parent coordinates |
+| `View` | `getFrameInWindow()` | `works` | Returns transformed frame in window coordinates |
+| `View` | `setFrame()` | `works` | Applies and animates frame bounds and position |
+| `View` | `appendChild()` | `works` | Appends child subview |
+| `View` | `insertBefore()` | `works` | Inserts child subview before sibling |
+| `View` | `removeChild()` | `works` | Removes child subview |
+| `View` | `afterUpdate()` | `works` | Commit hook after prop updates |
+| `View` | `setGestureRecognizers()` | `works` | Attaches recognizers and exposes tappable views as `.button` AX elements with keyboard focus |
+| `View` | `isUserInteractionEnabled` | `works` | Controls hit testing and accessibility interactivity |
+| `View` | `animate()` | `works` | Starts curve `HybridAnimator` recording layer changes |
+| `View` | `animateSpring()` | `works` | Starts spring `HybridAnimator` recording layer changes |
+| `ViewController` | `constructor` | `works` | `CustomViewController` (`NSViewController`) |
+| `ViewController` | `view` | `works` | Root `HybridView` |
+| `ViewController` | `keyboardInset` | `no-op by design` | Always returns `0`; macOS uses a hardware keyboard |
+| `ViewController` | `addOnKeyboardInsetChangedListener()` | `no-op by design` | Returns removable subscription without emitting; macOS has no docked software keyboard |
+| `ViewController` | `addOnSafeAreaInsetsChangedListener()` | `works` | Emits `safeAreaInsets` changes |
+| `ViewController` | `addOnSizeChangedListener()` | `works` | Emits root view size changes |
+| `ViewController` | `present()` | `works` | Presents modal child controller with optional fade animation |
+| `ViewController` | `dismiss()` | `works` | Dismisses presented controller with completion callback |
+| `ViewController` | `addOnKeyPressedListener()` | `works` | Handles key + modifier shortcuts across the controller hierarchy |
+| `Window` | `constructor` | `works` | Creates a `NitroWindow` (`NSWindow`) |
+| `Window` | `screen` | `works` | Returns the window's `HybridScreen` |
+| `Window` | `makeKeyAndVisible()` | `works` | Calls `makeKeyAndOrderFront(nil)` |
+| `Window` | `showSplashScreen()` | `Mac equivalent` | Overlays a macOS `.storyboardc`, `.nib`, or bundled image resource over the window; throws if missing |
+| `Window` | `hideSplashScreen()` | `Mac equivalent` | Lays out committed views and removes the splash overlay |
+| `WindowScene` | `windows` | `works` | Returns managed windows for the scene |

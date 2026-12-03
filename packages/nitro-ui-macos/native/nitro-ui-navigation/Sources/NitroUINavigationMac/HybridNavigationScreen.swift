@@ -120,6 +120,18 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
     return detents
   }
 
+  var resolvedSheetDetentFraction: CGFloat {
+    guard let detents = sheetDetents, !detents.isEmpty else { return 0.72 }
+    let idx = Int(sheetInitialDetentIndex ?? 0)
+    if idx == -1 {
+      return CGFloat(detents.last ?? 0.72)
+    }
+    if detents.indices.contains(idx) {
+      return CGFloat(detents[idx])
+    }
+    return CGFloat(detents[0])
+  }
+
   private func validateSheetOptions() throws {
     let detents = sheetDetents ?? [1]
     if detents != detents.sorted() {
@@ -131,6 +143,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
     if let index = sheetInitialDetentIndex, index != -1, !detents.indices.contains(Int(index)) {
       throw RuntimeError("sheetInitialDetentIndex \(Int(index)) is out of range for \(detents.count) sheet heights.")
     }
+    notifyParentScreenMetadataChanged()
   }
 
   private func updateTabBarIcon() throws {

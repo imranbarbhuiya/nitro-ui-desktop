@@ -8,7 +8,13 @@ private final class StackToolbarDelegate: NSObject, NSToolbarDelegate {
   static let backItemIdentifier = NSToolbarItem.Identifier("NitroNavigationStackBack")
 
   var showsBackButton: Bool = false
+  var headerTint: NSColor? {
+    didSet {
+      backButton?.contentTintColor = headerTint
+    }
+  }
   var onBack: (() -> Void)?
+  private weak var backButton: NSButton?
 
   func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
     [Self.backItemIdentifier, .flexibleSpace]
@@ -28,10 +34,16 @@ private final class StackToolbarDelegate: NSObject, NSToolbarDelegate {
     item.label = "Back"
     item.paletteLabel = "Back"
     item.toolTip = "Go Back"
-    item.image = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Back")
     item.isNavigational = true
-    item.target = self
-    item.action = #selector(handleBack(_:))
+    let button = NSButton(
+      image: NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Back") ?? NSImage(),
+      target: self,
+      action: #selector(handleBack(_:))
+    )
+    button.bezelStyle = .texturedRounded
+    button.contentTintColor = headerTint
+    backButton = button
+    item.view = button
     return item
   }
 
@@ -42,14 +54,95 @@ private final class StackToolbarDelegate: NSObject, NSToolbarDelegate {
 
 private final class ModalSheetHostController: NSViewController {
   var onDidDisappear: (() -> Void)?
+  var preferredSheetSize: NSSize = NSSize(width: 480, height: 360)
+  var grabberVisible: Bool = false {
+    didSet { updateChrome() }
+  }
+  var sheetCornerRadius: CGFloat? {
+    didSet { updateChrome() }
+  }
+
+  private let grabberView = NSView()
+  private weak var contentChildView: NSView?
 
   override func loadView() {
-    view = FlippedView(frame: NSRect(x: 0, y: 0, width: 480, height: 360))
+    let host = FlippedView(frame: NSRect(origin: .zero, size: preferredSheetSize))
+    host.setSystemBackgroundColor(.windowBackgroundColor)
+    host.wantsLayer = true
+    view = host
+    preferredContentSize = preferredSheetSize
+
+    grabberView.identifier = NSUserInterfaceItemIdentifier("NitroSheetGrabber")
+    grabberView.wantsLayer = true
+    grabberView.layer?.cornerRadius = 2.5
+    grabberView.layer?.backgroundColor = NSColor.tertiaryLabelColor.cgColor
+    grabberView.isHidden = !grabberVisible
+    host.addSubview(grabberView)
+    updateChrome()
+  }
+
+  func attachContentView(_ childView: NSView) {
+    contentChildView = childView
+    childView.autoresizingMask = [.width, .height]
+    view.addSubview(childView, positioned: .below, relativeTo: grabberView)
+    layoutSheetViews()
+  }
+
+  func applyOptions(
+    detentFraction: CGFloat,
+    parentSize: NSSize,
+    grabberVisible: Bool,
+    cornerRadius: CGFloat?
+  ) {
+    let width = min(max(360, parentSize.width * 0.72), max(360, parentSize.width - 40))
+    let height = min(max(200, parentSize.height * detentFraction), max(200, parentSize.height - 24))
+    let nextSize = NSSize(width: round(width), height: round(height))
+    preferredSheetSize = nextSize
+    preferredContentSize = nextSize
+    self.grabberVisible = grabberVisible
+    self.sheetCornerRadius = cornerRadius
+    if isViewLoaded {
+      view.setFrameSize(nextSize)
+      view.window?.setContentSize(nextSize)
+      layoutSheetViews()
+    }
+  }
+
+  override func viewDidLayout() {
+    super.viewDidLayout()
+    layoutSheetViews()
   }
 
   override func viewDidDisappear() {
     super.viewDidDisappear()
     onDidDisappear?()
+  }
+
+  private func updateChrome() {
+    guard isViewLoaded else { return }
+    grabberView.isHidden = !grabberVisible
+    if let radius = sheetCornerRadius {
+      view.layer?.cornerRadius = max(0, radius)
+      view.layer?.masksToBounds = true
+    } else {
+      view.layer?.cornerRadius = 0
+      view.layer?.masksToBounds = false
+    }
+    layoutSheetViews()
+  }
+
+  private func layoutSheetViews() {
+    guard isViewLoaded else { return }
+    let topOffset: CGFloat = grabberVisible ? 16 : 0
+    if grabberVisible {
+      grabberView.frame = NSRect(x: (view.bounds.width - 36) / 2, y: 6, width: 36, height: 5)
+    }
+    contentChildView?.frame = NSRect(
+      x: 0,
+      y: topOffset,
+      width: view.bounds.width,
+      height: max(0, view.bounds.height - topOffset)
+    )
   }
 }
 
@@ -76,6 +169,9 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
     }
     stackController.onTopViewControllerChanged = { [weak self] _ in
       self?.syncWindowChrome()
+    }
+    stackController.sharedElementIdForController = { [weak self] controller in
+      self?.screens.first(where: { $0.viewController.viewController === controller })?.sharedElementId
     }
     toolbarDelegate.onBack = { [weak self] in
       _ = self?.stackController.requestPopOne()
@@ -155,7 +251,15 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
   }
 
   func screenMetadataChanged(_ screen: HybridNavigationScreen) {
-    _ = screen
+    if let presented = presentedModals.first(where: { $0.screen === screen }) {
+      let parentSize = view.window?.contentView?.bounds.size ?? NSSize(width: 680, height: 520)
+      presented.host.applyOptions(
+        detentFraction: screen.resolvedSheetDetentFraction,
+        parentSize: parentSize,
+        grabberVisible: screen.sheetGrabberVisible ?? false,
+        cornerRadius: screen.sheetCornerRadius.map { CGFloat($0) }
+      )
+    }
     syncWindowChrome()
   }
 
@@ -184,13 +288,18 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
       removed.screen.viewController.viewController.removeFromParent()
     }
     guard view.window != nil else { return }
+    let parentSize = view.window?.contentView?.bounds.size ?? NSSize(width: 680, height: 520)
     for screen in modals.dropFirst(kept) {
       let host = ModalSheetHostController()
+      host.applyOptions(
+        detentFraction: screen.resolvedSheetDetentFraction,
+        parentSize: parentSize,
+        grabberVisible: screen.sheetGrabberVisible ?? false,
+        cornerRadius: screen.sheetCornerRadius.map { CGFloat($0) }
+      )
       let childVC = screen.viewController.viewController
       host.addChild(childVC)
-      childVC.view.frame = host.view.bounds
-      childVC.view.autoresizingMask = [.width, .height]
-      host.view.addSubview(childVC.view)
+      host.attachContentView(childVC.view)
       host.onDidDisappear = { [weak self, weak screen] in
         guard let self, let screen else { return }
         self.didDismissModal(screen)
@@ -218,8 +327,13 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
     attachedWindow = window
     guard let window else { return }
 
-    let canGoBack = stackController.viewControllers.count > 1
+    let topScreen: HybridNavigationScreen? = stackController.topViewController.flatMap { topVC in
+      screens.first(where: { $0.viewController.viewController === topVC })
+    }
+    let headerShown = topScreen?.headerShown ?? true
+    let canGoBack = stackController.viewControllers.count > 1 && headerShown
     toolbarDelegate.showsBackButton = canGoBack
+    toolbarDelegate.headerTint = topScreen?.headerTint
     if window.toolbar == nil && canGoBack {
       let toolbar = NSToolbar(identifier: StackToolbarDelegate.toolbarIdentifier)
       toolbar.delegate = toolbarDelegate
@@ -243,11 +357,12 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
     }
 
     if ownsWindowToolbar || window.toolbar == nil,
-       let topVC = stackController.topViewController,
-       let screen = screens.first(where: { $0.viewController.viewController === topVC }),
-       screen.headerShown,
-       let title = screen.title, !title.isEmpty {
-      window.title = title
+       let screen = topScreen {
+      if screen.headerShown, let title = screen.title, !title.isEmpty {
+        window.title = title
+      } else if !screen.headerShown {
+        window.title = ""
+      }
     }
   }
 
