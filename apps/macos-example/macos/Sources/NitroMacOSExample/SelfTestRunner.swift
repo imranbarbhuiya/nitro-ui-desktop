@@ -1869,6 +1869,17 @@ final class SelfTestRunner {
     )
   }
 
+  /// Waits for all 20 windows to mount, which takes longer on slow machines.
+  private func mountedWindowCounts() async -> [String: Any] {
+    var counts: [String: Any] = [:]
+    for _ in 0 ..< 50 {
+      await sleepMs(100)
+      counts = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
+      if (counts["mountCount"] as? Int) == 20 { break }
+    }
+    return counts
+  }
+
   private func runDesktop20WindowLeakCheck() async {
     delegate.activeRuntime?.handleMemoryPressure()
     await sleepMs(60)
@@ -1876,8 +1887,7 @@ final class SelfTestRunner {
 
     // Wave 1: 20 React-rendered windows open -> close -> GC (separates one-time heap warm-up).
     _ = evalJS("globalThis.__nitroDesktopBridge.open20Windows()")
-    await sleepMs(140)
-    let wave1OpenDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
+    let wave1OpenDict = await mountedWindowCounts()
     let wave1PeakOpen = (wave1OpenDict["openCount"] as? Int) ?? -1
     let wave1Mounts = (wave1OpenDict["mountCount"] as? Int) ?? -1
 
@@ -1895,8 +1905,7 @@ final class SelfTestRunner {
 
     // Wave 2: another 20 windows open -> close -> GC to verify memory stays stable (no linear leak).
     _ = evalJS("globalThis.__nitroDesktopBridge.open20Windows()")
-    await sleepMs(140)
-    let wave2OpenDict = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.get20WindowCounts()"))
+    let wave2OpenDict = await mountedWindowCounts()
     let wave2PeakOpen = (wave2OpenDict["openCount"] as? Int) ?? -1
     let wave2Mounts = (wave2OpenDict["mountCount"] as? Int) ?? -1
 
