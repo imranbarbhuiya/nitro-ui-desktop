@@ -1,0 +1,8 @@
+{
+  "name": "NitroUIExample",
+  "product": "NitroMacOSExample",
+  "bundleId": "com.margelo.nitroui.macos-example",
+  "version": "0.3.0",
+  "buildNumber": "1",
+  "minimumMacOS": "13.0"
+}

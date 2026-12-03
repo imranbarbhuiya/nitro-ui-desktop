@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Platform } from 'nitro-ui-core'
+import { Platform } from 'nitro-ui-macos'
 import { Application, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
 
 export function CounterScreen() {

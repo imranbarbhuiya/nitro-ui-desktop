@@ -1,10 +1,10 @@
 import AppKit
 import Foundation
-import NitroAppModules
+import NitroDemoHost
 import NitroDesktop
+import NitroUIApp
 import NitroUINavigation
 import NitroUIRenderer
-import NitroUIRuntime
 
 @MainActor
 private weak var activeDemoDelegate: DemoAppDelegate?
@@ -62,6 +62,7 @@ final class DemoAppDelegate: NitroUIAppDelegate {
     activeDemoDelegate = self
     nitroDemoSetHostCallbacks(cProvideListMetrics, cShowAboutPanel, cProvideWindowSize)
     nitroUIRegisterAppModules()
+    nitroDemoRegisterHost()
   }
 
   override func mountRoot() {
@@ -70,10 +71,17 @@ final class DemoAppDelegate: NitroUIAppDelegate {
   }
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
+    let isAutopilot = ProcessInfo.processInfo.environment["NITRO_DEMO_AUTOPILOT"] == "1"
+    #if DEBUG
+      if isAutopilot == false, ProcessInfo.processInfo.arguments.contains("-NitroUIDevServerURL")
+        || ProcessInfo.processInfo.environment["NITRO_DEV_SERVER_URL"] != nil
+      {
+        registerDevLoader()
+      }
+    #endif
     super.applicationDidFinishLaunching(notification)
     installAboutMenuItem()
 
-    let isAutopilot = ProcessInfo.processInfo.environment["NITRO_DEMO_AUTOPILOT"] == "1"
     if isAutopilot {
       let runner = DemoAutopilot(delegate: self)
       autopilot = runner

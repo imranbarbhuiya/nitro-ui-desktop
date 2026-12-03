@@ -1,6 +1,4 @@
-#include "NitroAppModules.h"
-#include <NitroDesktop/NitroDesktopAutolinking.hpp>
-#include <NitroGlass/NitroGlassAutolinking.hpp>
+#include "NitroDemoHost.h"
 #include <NitroModules/HybridClass.hpp>
 #include <NitroModules/HybridClassRegistry.hpp>
 #include <NitroModules/HybridObject.hpp>
@@ -82,11 +80,9 @@ void nitroDemoSetHostCallbacks(
   gWindowSizeProvider = windowSizeProvider;
 }
 
-void nitroUIRegisterAppModules(void) {
+void nitroDemoRegisterHost(void) {
   static std::once_flag once;
   std::call_once(once, [] {
-    margelo::nitro::desktop::registerHybridClasses();
-    margelo::nitro::glass::registerHybridClasses();
     margelo::nitro::HybridClassRegistry::registerHybridClass("demo.Host", DemoLabHost::Class::get());
   });
 }

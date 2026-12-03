@@ -22,8 +22,10 @@ Unofficial experiment built on NitroUI showcasing the native macOS AppKit target
 
 Run from `apps/macos-demo`:
 
-- `bun run start`: build Debug and launch interactively.
-- `bun run build:release`: build arm64 Release with Static Hermes, procedurally generated `AppIcon.icns`, and ad-hoc signing (`build/NitroUI Desktop Lab.app`).
+- `bun run start`: start the macOS dev server (`nitro-ui-macos start`).
+- `bun run run`: build Debug and launch interactively (`nitro-ui-macos run`).
+- `bun run build:release`: build Release with Static Hermes, `AppIcon.icns`, and ad-hoc signing (`macos/build/release/NitroUI Desktop Lab.app`).
+- `bun run package`: build Release `.app` and `.dmg` via `nitro-ui-macos package`.
 - `bun run demo`: build Release and run the env-gated (`NITRO_DEMO_AUTOPILOT=1`) ~45-second in-process autopilot tour using real AppKit/`NSEvent` actions, printing section timestamps and restoring previous appearance, tray, badge, and clipboard state.
 
 Optional environment variables when running the built `.app` directly with `NITRO_DEMO_AUTOPILOT=1`:

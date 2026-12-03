@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Platform } from 'nitro-ui-core'
+import { Platform } from 'nitro-ui-macos'
 import {
   Button,
   DesktopApp,

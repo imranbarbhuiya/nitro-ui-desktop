@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
-import NitroAppModules
-import NitroUIRuntime
+import NitroUIApp
 
 @MainActor
 final class ExampleAppDelegate: NitroUIAppDelegate {
@@ -15,8 +14,16 @@ final class ExampleAppDelegate: NitroUIAppDelegate {
   }
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
+    let isSelfTest = ProcessInfo.processInfo.environment["NITRO_MACOS_SELF_TEST"] == "1"
+    #if DEBUG
+      if isSelfTest == false, ProcessInfo.processInfo.arguments.contains("-NitroUIDevServerURL")
+        || ProcessInfo.processInfo.environment["NITRO_DEV_SERVER_URL"] != nil
+      {
+        registerDevLoader()
+      }
+    #endif
     super.applicationDidFinishLaunching(notification)
-    if ProcessInfo.processInfo.environment["NITRO_MACOS_SELF_TEST"] == "1" {
+    if isSelfTest {
       let runner = SelfTestRunner(delegate: self)
       selfTestRunner = runner
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {

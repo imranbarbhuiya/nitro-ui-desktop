@@ -3,21 +3,23 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
-    "bundle": "bun run scripts/bundle.ts",
-    "bundle:release": "bun run scripts/bundle.ts --release",
-    "build": "bun run scripts/build-app.ts",
-    "build:release": "bun run scripts/build-app.ts --release",
-    "start": "bun run scripts/run.ts",
-    "start:release": "bun run scripts/run.ts --release",
-    "self-test": "bun run scripts/run.ts --self-test",
-    "self-test:release": "bun run scripts/run.ts --self-test --release",
-    "step0": "bun run scripts/step0.ts"
+    "typecheck": "tsc --noEmit",
+    "prepare": "nitro-ui-macos prepare",
+    "start": "nitro-ui-macos start",
+    "build": "nitro-ui-macos build",
+    "build:release": "nitro-ui-macos build --release",
+    "run": "nitro-ui-macos run",
+    "run:release": "nitro-ui-macos run --release",
+    "package": "nitro-ui-macos package",
+    "self-test": "NITRO_MACOS_SELF_TEST=1 nitro-ui-macos run --no-dev-server",
+    "self-test:release": "NITRO_MACOS_SELF_TEST=1 nitro-ui-macos run --release",
+    "step0": "nitro-ui-macos prepare && swift run -j 4 --package-path macos --scratch-path .nitro/macos/build NitroStep0"
   },
   "dependencies": {
     "nitro-ui-core": "workspace:*",
     "nitro-ui-desktop": "workspace:*",
     "nitro-ui-glass": "workspace:*",
+    "nitro-ui-macos": "workspace:*",
     "nitro-ui-navigation": "workspace:*",
     "nitro-ui-renderer": "workspace:*",
     "nitro-ui-runtime": "workspace:*",
@@ -25,7 +27,6 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",
-    "@types/react": "^19.3.0",
-    "nitro-ui-bundler": "workspace:*"
+    "@types/react": "^19.3.0"
   }
 }

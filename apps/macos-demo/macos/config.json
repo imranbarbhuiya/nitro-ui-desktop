@@ -1,0 +1,9 @@
+{
+  "name": "NitroUI Desktop Lab",
+  "product": "NitroUIDesktopLab",
+  "bundleId": "dev.parbez.nitrodesktoplab",
+  "version": "0.3.0",
+  "buildNumber": "1",
+  "minimumMacOS": "13.0",
+  "icon": "macos/AppIcon.icns"
+}

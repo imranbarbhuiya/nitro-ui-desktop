@@ -1,4 +1,4 @@
-import { Platform } from 'nitro-ui-core'
+import { Platform } from 'nitro-ui-macos'
 import {
   AnimationCurve,
   getViewLayoutNode,
@@ -257,20 +257,28 @@ export async function runProgrammaticChecks(
     })
   }
 
-  // Part A #10: Platform.select runtime error when macos key is omitted dynamically
+  // Part A #10: Platform.OS and Platform.select (macOS match + iOS fallback, static and dynamic)
   {
     const dynamicMap: { ios: string; android: string } = { ios: 'iOS', android: 'Android' }
-    let errorMessage = ''
-    try {
-      Platform.select(dynamicMap)
-    } catch (error) {
-      errorMessage = String(error)
+    const dynamicWithMac: { ios: string; android: string; macos: string } = {
+      ios: 'iOS',
+      android: 'Android',
+      macos: 'macOS-dyn',
     }
-    const macValue = Platform.select({ ios: 'iOS', android: 'Android', macos: 'macOS-ok' })
+    const dynamicFallback = Platform.select(dynamicMap)
+    const dynamicMac = Platform.select(dynamicWithMac)
+    const staticMac = Platform.select({ ios: 'iOS', android: 'Android', macos: 'macOS-ok' })
+    const staticFallback = Platform.select({ ios: 'iOS-static', android: 'Android' })
+    const currentOS = Platform.OS
     outcomes.push({
       name: 'partA.10.platformSelectMacOS',
-      passed: macValue === 'macOS-ok' && errorMessage.includes("without a 'macos' value"),
-      detail: `macValue=${macValue}, missingKeyError=${errorMessage}`,
+      passed:
+        currentOS === 'macos' &&
+        staticMac === 'macOS-ok' &&
+        staticFallback === 'iOS-static' &&
+        dynamicMac === 'macOS-dyn' &&
+        dynamicFallback === 'iOS',
+      detail: `os=${currentOS}, staticMac=${staticMac}, staticFallback=${staticFallback}, dynamicMac=${dynamicMac}, dynamicFallback=${dynamicFallback}`,
     })
   }
 

@@ -25,7 +25,7 @@ void nitroDemoSetHostCallbacks(
   NitroDemoWindowSizeProvider windowSizeProvider
 );
 
-void nitroUIRegisterAppModules(void);
+void nitroDemoRegisterHost(void);
 
 #ifdef __cplusplus
 }

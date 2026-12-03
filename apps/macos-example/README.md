@@ -10,19 +10,18 @@ Run from this directory (`apps/macos-example`) or with `bun run --cwd apps/macos
   ```sh
   bun run step0
   ```
-- **Bundle JavaScript only** (Debug writes `build/main.js`; `--release` builds Static Hermes bytecode `build/main.hbc` + `build/NitroUIFramework.o` and asset catalog `build/NitroUIImages.xcassets`):
-  ```sh
-  bun run bundle
-  bun run bundle:release
-  ```
-- **Build the `.app` bundle** (bundles JS/assets, compiles `Assets.car` with `actool`, builds `NitroMacOSExample` with `NITRO_UI_PLATFORM=macos`, assembles and ad-hoc signs `build/NitroUIExample.app`):
+- **Build the `.app` bundle** (runs `nitro-ui-macos build`, assembling `macos/build/<config>/NitroUIExample.app`):
   ```sh
   bun run build
   bun run build:release
   ```
-- **Build and run the app interactively**:
+- **Start the dev server** (`nitro-ui-macos start`):
   ```sh
   bun run start
+  ```
+- **Build and run the app interactively** (`nitro-ui-macos run`):
+  ```sh
+  bun run run
   ```
 - **Build and run the in-process self-test** (drives all gallery screens with real `NSEvent` mouse/scroll/keyboard events and `NSTextInputClient` IME calls, verifies reload weak-ref teardown, captures `/tmp/nitro-macos-*.png`, and exits):
   ```sh
@@ -39,7 +38,7 @@ Optional environment variables for `self-test`:
 
 - `nitro-ui-core`: `Platform` (`'macos'`), `Linking` (`NSWorkspace.shared.open`), `Performance`, `Logger`, `Timers`, `AnimationFrameScheduler` (`CVDisplayLink`), `NativeURL`, `NativeURLSearchParams`.
 - `nitro-networking`: full C++/Apple networking stack.
-- `nitro-ui-renderer` (`Sources/NitroUIRendererMac`):
+- `nitro-ui-renderer` (`packages/nitro-ui-macos/native/nitro-ui-renderer/Sources/NitroUIRendererMac`):
   - `Application` (`createView`, `createTextInput`, `registerRoot`, `reloadRuntime`, `supportsShadows = true`)
   - `WindowScene` (`MacWindowScene`), `Window` (`NSWindow`), `ViewController` (`NSViewController` with animated/non-animated modal `present`/`dismiss`, `addOnKeyPressedListener` with command/control/plain key handling, clean teardown)
   - `View` / `ContainerView` (flipped top-left `NSView`, background color, linear gradients, outset/inset/spread/multi `boxShadow`, border width/color, corner radius/curve/masked corners, opacity, clipsToBounds, frames, center-pivoted transforms with zero-scale recovery and transform-aware hit testing/`getFrameInWindow`, implicit animation suppression outside `animate()`, child mutations, gesture ownership)
@@ -54,8 +53,8 @@ Optional environment variables for `self-test`:
   - `TapGestureRecognizer`, `PanGestureRecognizer`, `LongPressGestureRecognizer` (matching iOS touch counts, nested priority, drag-out failure, disabled passthrough)
   - `Screen` (`NSScreen`; `brightness` returns `NaN` because AppKit has no public display brightness API)
   - `Appearance` (`NSApp.effectiveAppearance` + KVO)
-- `nitro-ui-glass` (`packages/nitro-ui-glass/macos`): `NSGlassEffectView` and `NSGlassEffectContainerView` on macOS 26+ (`effectIsInteractive` on macOS 27+), styles (`regular`, `clear`, `none`), tint, color scheme, corner radius, spacing/merging, and plain-view fallback with `isLiquidGlassSupported = false` on older macOS. Registered through app module hooks without editing `JSRuntime.cpp`.
-- `nitro-ui-runtime` (`Sources/NitroUIRuntimeMac`): `NitroUIAppDelegate` (`NSApplicationDelegate` with full Edit menu Undo/Redo/Cut/Copy/Paste/Delete/Select All, Window menu, `registerAppModules()` hook for local app Nitro modules, `NitroDesktopHostDelegate` hooks, close/reopen lifecycle, clean termination teardown on Cmd+Q / Dock quit, and clean runtime reload teardown).
+- `nitro-ui-glass` (`packages/nitro-ui-macos/native/nitro-ui-glass/macos`): `NSGlassEffectView` and `NSGlassEffectContainerView` on macOS 26+ (`effectIsInteractive` on macOS 27+), styles (`regular`, `clear`, `none`), tint, color scheme, corner radius, spacing/merging, and plain-view fallback with `isLiquidGlassSupported = false` on older macOS. Autolinked via `nitro-ui-macos prepare`.
+- `nitro-ui-runtime` (`packages/nitro-ui-macos/native/nitro-ui-runtime/Sources/NitroUIRuntimeMac`): `NitroUIAppDelegate` (`NSApplicationDelegate` with full Edit menu Undo/Redo/Cut/Copy/Paste/Delete/Select All, Window menu, `registerAppModules()` hook for local app Nitro modules, `NitroDesktopHostDelegate` hooks, close/reopen lifecycle, clean termination teardown on Cmd+Q / Dock quit, and clean runtime reload teardown).
 - `nitro-ui-desktop` (`packages/nitro-ui-desktop`, private workspace package): platform-neutral TypeScript desktop APIs backed by AppKit/Carbon/UserNotifications Nitro HybridObjects: multi-window React roots (`createDesktopWindow`, `DesktopWindowManager`), app/context/Dock menus (`DesktopMenu`), menu-bar tray (`DesktopTray`), async open/save/message-box sheets & dialogs (`DesktopDialog`), clipboard (`DesktopClipboard`), local notifications (`DesktopNotifications`), shell actions (`DesktopShell`), app/system/display/power integration (`DesktopApp`), Carbon global shortcuts without Accessibility permission (`DesktopShortcuts`), and view attachments for hover/move/right+middle click/cursor/tooltip/focus ring/keys/drag-and-drop (`useDesktopInteraction`, `DesktopViewAttachment`). Native macOS Accessibility roles/labels/press actions are exposed on `Text`, `Image`, `TextInput`, and tappable `View`s in `NitroUIRendererMac`.
 
 ## Needs a human check
