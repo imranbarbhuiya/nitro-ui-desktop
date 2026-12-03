@@ -78,7 +78,7 @@ final class DemoAutopilot {
       window.displayIfNeeded()
       captureWindowPNG(of: window, to: "\(captureDir)/demo-\(name)-\(sizeTag)-\(appearanceTag).png")
     }
-    window.setContentSize(NSSize(width: 1200, height: 800))
+    window.setContentSize(NSSize(width: 1100, height: 700))
     window.contentView?.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
     await sleepMs(80)
@@ -106,9 +106,9 @@ final class DemoAutopilot {
     print("=== Desktop Lab Autopilot Tour (target ~\(fastMode ? 12 : 45)s) ===")
     fflush(stdout)
 
-    // Start in Light appearance at 1200x800.
+    // Start in Light appearance at 1100x700.
     NSApp.appearance = NSAppearance(named: .aqua)
-    window.setContentSize(NSSize(width: 1200, height: 800))
+    window.setContentSize(NSSize(width: 1100, height: 700))
     await sleepMs(350)
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
@@ -144,7 +144,7 @@ final class DemoAutopilot {
     _ = NitroSplitDiagnostics.toggleSidebar(at: 0, in: contentView)
     await sleepMs(Int(550 * scale))
     _ = NitroSplitDiagnostics.setSidebarDividerPosition(224, at: 0, in: contentView)
-    await sleepUntil(targetSeconds: 8.5 * scale)
+    await sleepUntil(targetSeconds: 7.0 * scale)
 
     // SECTION 2: Inbox (100k List) & Toolbar Search (00:08.5 -> 00:17.5)
     logSection("Inbox (100,000 Messages): Toolbar Search Filter & Live Scroll")
@@ -177,11 +177,16 @@ final class DemoAutopilot {
       await sleepMs(Int(650 * scale))
     }
 
+    // Read-speed scroll from the top, then jump to the middle and fling to the end.
+    for i in 1 ... 170 {
+      NitroListDiagnostics.scrollList(at: 0, in: contentView, to: CGPoint(x: 0, y: CGFloat(i) * 14))
+      await sleepMs(max(1, Int(8 * scale)))
+    }
     if let midBtn = findButton(in: contentView, title: "Middle") {
       midBtn.performClick(nil)
-      await sleepMs(Int(700 * scale))
+      await sleepMs(Int(600 * scale))
     }
-    let fastSteps = 55
+    let fastSteps = 130
     let startOffsetY = NitroListDiagnostics.inspect(in: contentView).first?.scrollOffset.y ?? 0
     for i in 1 ... fastSteps {
       let progress = CGFloat(i) / CGFloat(fastSteps)
@@ -190,7 +195,7 @@ final class DemoAutopilot {
       NitroListDiagnostics.scrollList(at: 0, in: contentView, to: CGPoint(x: 0, y: targetY))
       contentView.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
-      await sleepMs(Int(28 * scale))
+      await sleepMs(Int(8 * scale))
     }
     await sleepMs(Int(500 * scale))
     if let topBtn = findButton(in: contentView, title: "Top") {
@@ -247,7 +252,7 @@ final class DemoAutopilot {
       var drags: [NSPoint] = []
       for i in 1 ... 18 {
         let frac = CGFloat(i) / 18.0
-        drags.append(NSPoint(x: startWin.x + 170 * frac, y: startWin.y - 10 * sin(frac * .pi)))
+        drags.append(NSPoint(x: startWin.x + 72 * frac, y: startWin.y - 10 * sin(frac * .pi)))
       }
       await sendAnimatedDrag(in: window, down: startWin, drags: drags, up: drags.last ?? startWin, stepMs: Int(28 * scale))
       await sleepMs(Int(600 * scale))
@@ -272,7 +277,7 @@ final class DemoAutopilot {
 
     let textViews = allSubviews(in: contentView).compactMap { $0 as? NSTextView }
     if let subjectInput = textViews.first {
-      sendClick(in: window, view: subjectInput)
+      window.makeFirstResponder(subjectInput)
       await sleepMs(Int(120 * scale))
       for ch in "Thursday Design Notes" {
         sendKeyDown(in: window, characters: String(ch), keyCode: 0)
@@ -281,7 +286,7 @@ final class DemoAutopilot {
     }
     if textViews.count >= 2 {
       let bodyInput = textViews[1]
-      sendClick(in: window, view: bodyInput)
+      window.makeFirstResponder(bodyInput)
       await sleepMs(Int(140 * scale))
       for ch in "Ready for review: " {
         sendKeyDown(in: window, characters: String(ch), keyCode: 0)

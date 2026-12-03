@@ -428,15 +428,19 @@ export function App() {
         ],
         selectedSegmentIndex: appearanceSegmentIndex,
       },
-      {
-        id: 'search',
-        kind: 'search',
-        label: 'Search',
-        placeholder: 'Search inbox',
-        searchValue: searchQuery,
-      },
+      ...(activeScreen === 'list'
+        ? [
+            {
+              id: 'search',
+              kind: 'search' as const,
+              label: 'Search',
+              placeholder: 'Search inbox',
+              searchValue: searchQuery,
+            },
+          ]
+        : []),
     ],
-    [appearanceSegmentIndex, searchQuery],
+    [activeScreen, appearanceSegmentIndex, searchQuery],
   )
 
   let toolbarSubtitle = 'Desktop Lab'

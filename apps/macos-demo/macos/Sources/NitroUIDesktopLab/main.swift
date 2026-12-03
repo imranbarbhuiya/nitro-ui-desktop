@@ -56,7 +56,7 @@ final class DemoAppDelegate: NitroUIAppDelegate {
   private var autopilot: DemoAutopilot?
 
   override var windowTitle: String { "Desktop Lab" }
-  override var defaultContentSize: CGSize { CGSize(width: 1200, height: 800) }
+  override var defaultContentSize: CGSize { CGSize(width: 1100, height: 700) }
 
   override func registerAppModules() {
     activeDemoDelegate = self
@@ -80,7 +80,8 @@ final class DemoAppDelegate: NitroUIAppDelegate {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
         runner.start()
       }
-    } else {
+    }
+    if ProcessInfo.processInfo.environment["NITRO_DEMO_HEADLESS"] != "1" {
       NSApp.activate(ignoringOtherApps: true)
     }
   }

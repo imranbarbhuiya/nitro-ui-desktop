@@ -57,6 +57,18 @@ async function compileAssetCatalogIfNonEmpty(assetCatalogPath: string, resources
   )
 }
 
+/** `swift build` stamps the deployment target as the SDK, which makes AppKit use its pre-Liquid Glass appearance. */
+async function stampBuildSdk(binary: string): Promise<void> {
+  const sdk = (await new Response(
+    spawn(['xcrun', '--sdk', 'macosx', '--show-sdk-version'], { stdout: 'pipe' }).stdout,
+  ).text()).trim()
+  await runOrThrow(
+    ['xcrun', 'vtool', '-set-build-version', 'macos', '13.0', sdk, '-replace', '-output', binary, binary],
+    appRoot,
+    process.env,
+  )
+}
+
 async function compileStaticFramework(frameworkSource: string): Promise<string> {
   const objectFile = resolve(buildDir, 'NitroUIFramework.o')
   const hermesGeneratedInclude = resolve(repoRoot, 'packages/nitro-hermes/Generated/include')
@@ -133,6 +145,7 @@ export async function buildMacOSDemoApp(configuration: BuildConfiguration = 'deb
 
   const binaryDestination = resolve(macOSBinDir, 'NitroUIDesktopLab')
   await copyFile(binarySource, binaryDestination)
+  await stampBuildSdk(binaryDestination)
   await chmod(binaryDestination, 0o755)
   await copyFile(resolve(macosDir, 'Info.plist'), resolve(contentsDir, 'Info.plist'))
   await copyFile(bundleOutput.bundleFile, resolve(resourcesDir, bundleOutput.bundleResourceName))

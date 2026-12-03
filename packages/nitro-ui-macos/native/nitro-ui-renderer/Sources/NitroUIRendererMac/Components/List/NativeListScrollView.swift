@@ -214,7 +214,6 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
   func setAnchorItemId(_ id: String?, alignment: CGFloat) {
     anchorAlignment = alignment
     anchorId = id
-    alignToAnchorIfNeeded(allowFollowUp: true)
   }
 
   func disconnectRenderer() {

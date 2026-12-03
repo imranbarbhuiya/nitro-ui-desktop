@@ -354,15 +354,11 @@ export function LiquidGlassScreen({
           {refractionSpecimens.map((line, index) => (
             <View
               key={index}
-              style={{
-                background: theme.isDark ? '#0b1120aa' : '#ffffffb8',
-                cornerRadius: 6,
-              }}
-              layout={{ paddingVertical: 5, paddingHorizontal: 10 }}
+              layout={{ paddingHorizontal: 10 }}
             >
               <Text
-                fontSize={index % 2 === 0 ? 12 : 11}
-                fontWeight={index === 0 ? 'bold' : 'medium'}
+                fontSize={index % 2 === 0 ? 26 : 18}
+                fontWeight={index % 2 === 0 ? 'bold' : 'semibold'}
                 color={theme.isDark ? '#f8fafc' : '#0f172a'}
                 numberOfLines={1}
               >
@@ -397,7 +393,7 @@ export function LiquidGlassScreen({
             gestureRecognizers={dragGestures}
           >
             <View
-              style={{ background: glassTextBacking, cornerRadius: 10 }}
+              style={{ background: isLiquidGlassSupported ? undefined : glassTextBacking, cornerRadius: 10 }}
               layout={{ paddingVertical: 5, paddingHorizontal: 10, alignItems: 'center', gap: 2 }}
             >
               <Text fontSize={13} fontWeight="bold" color={glassTextPrimary}>
@@ -431,7 +427,7 @@ export function LiquidGlassScreen({
             }}
           >
             <View
-              style={{ background: glassTextBacking, cornerRadius: 10 }}
+              style={{ background: isLiquidGlassSupported ? undefined : glassTextBacking, cornerRadius: 10 }}
               layout={{ paddingVertical: 5, paddingHorizontal: 10, alignItems: 'center', gap: 2 }}
             >
               <Text fontSize={13} fontWeight="bold" color={glassTextPrimary}>
@@ -471,7 +467,7 @@ export function LiquidGlassScreen({
                 gestureRecognizers={pulseTap}
               >
                 <View
-                  style={{ background: glassTextBacking, cornerRadius: 8 }}
+                  style={{ background: isLiquidGlassSupported ? undefined : glassTextBacking, cornerRadius: 8 }}
                   layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
                 >
                   <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>
@@ -494,7 +490,7 @@ export function LiquidGlassScreen({
                 gestureRecognizers={morphTap}
               >
                 <View
-                  style={{ background: glassTextBacking, cornerRadius: 8 }}
+                  style={{ background: isLiquidGlassSupported ? undefined : glassTextBacking, cornerRadius: 8 }}
                   layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
                 >
                   <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>
@@ -517,7 +513,7 @@ export function LiquidGlassScreen({
                 gestureRecognizers={resetTap}
               >
                 <View
-                  style={{ background: glassTextBacking, cornerRadius: 8 }}
+                  style={{ background: isLiquidGlassSupported ? undefined : glassTextBacking, cornerRadius: 8 }}
                   layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
                 >
                   <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>
@@ -540,7 +536,7 @@ export function LiquidGlassScreen({
               layout={{ paddingVertical: 6, paddingHorizontal: 10 }}
             >
               <View
-                style={{ background: glassTextBacking, cornerRadius: 8 }}
+                style={{ background: isLiquidGlassSupported ? undefined : glassTextBacking, cornerRadius: 8 }}
                 layout={{ paddingVertical: 2, paddingHorizontal: 6 }}
               >
                 <Text fontSize={12} fontWeight="semibold" color={glassTextPrimary}>

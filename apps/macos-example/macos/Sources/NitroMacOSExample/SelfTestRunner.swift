@@ -692,6 +692,13 @@ final class SelfTestRunner {
       passed: anchorCentered && (anchored?.scrollOffset.y ?? 0) > 200,
       detail: "offsetY=\(anchored?.scrollOffset.y ?? -1) visibleRange=\(String(describing: anchoredRange))"
     )
+    // The rows at the target must show the target's content, not what the recycled cells held before.
+    let anchoredRowText = findVisibleText(in: contentView, containing: "Row 30")
+    record(
+      "list.anchorRowContent",
+      passed: anchoredRowText != nil,
+      detail: "row30=\(anchoredRowText ?? "missing") visibleRange=\(String(describing: anchoredRange))"
+    )
     _ = evalJS("globalThis.__nitroListBridge.setAnchor(undefined, undefined); 'ok'")
 
     // Animated snapshot mutations: insert, update, move, remove.
@@ -2295,6 +2302,17 @@ final class SelfTestRunner {
       if view.accessibilityRole() == .staticText,
          let value = view.accessibilityValue() as? String,
          value.hasPrefix(prefix) {
+        return value
+      }
+    }
+    return nil
+  }
+
+  private func findVisibleText(in root: NSView, containing needle: String) -> String? {
+    for view in allSubviews(in: root) where !view.isHiddenOrHasHiddenAncestor {
+      if view.accessibilityRole() == .staticText,
+         let value = view.accessibilityValue() as? String,
+         value.contains(needle) {
         return value
       }
     }

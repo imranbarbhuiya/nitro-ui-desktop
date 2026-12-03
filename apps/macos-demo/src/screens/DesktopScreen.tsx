@@ -80,7 +80,7 @@ export function DesktopScreen({
   const [companionPings, setCompanionPings] = useState(0)
   const [trayActive, setTrayActive] = useState(false)
   const [menuLog, setMenuLog] = useState('View menu shortcuts active in the menu bar.')
-  const [contextLog, setContextLog] = useState('Right-click below to open a native menu.')
+  const [contextLog, setContextLog] = useState('Right-click here to open a native menu.')
   const [badgeId, setBadgeId] = useState('none')
   const [dialogLog, setDialogLog] = useState('Choose a sheet or panel to open.')
   const [dragHover, setDragHover] = useState(false)

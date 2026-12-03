@@ -49,6 +49,8 @@ final class HybridListView: HybridListViewSpec {
   func setAnchorItemId(id: String?, alignment: Double?) throws {
     let fraction = CGFloat(alignment ?? 0)
     view.scrollView.setAnchorItemId(id, alignment: fraction)
+    // This runs inside a React commit, where binding rows with `flushSync` is not allowed.
+    try scheduleApply()
   }
 
   /// AppKit has no native pull-to-refresh gesture. On macOS this validates parameters identically

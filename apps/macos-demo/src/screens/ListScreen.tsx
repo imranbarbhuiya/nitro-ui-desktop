@@ -171,6 +171,13 @@ export function ListScreen({
   const [anchor, setAnchor] = useState<
     { type: 'section' | 'message'; key: string; alignment?: number } | undefined
   >(undefined)
+  // The anchor is declarative, so clear it first: the user may have scrolled away since the last jump.
+  const jumpTo = (next: { type: 'section' | 'message'; key: string; alignment: number }) => {
+    setAnchor(undefined)
+    setTimeout(() => {
+      setAnchor(next)
+    }, 0)
+  }
   const [measuredFps, setMeasuredFps] = useState<number>(0)
   const [rafUnavailable, setRafUnavailable] = useState<boolean>(false)
   const [nativeMetrics, setNativeMetrics] = useState<NativeListMetrics>({
@@ -343,19 +350,19 @@ export function ListScreen({
                 <Button
                   title="Top"
                   onPress={() => {
-                    setAnchor({ type: 'section', key: 'sec-0', alignment: 0 })
+                    jumpTo({ type: 'section', key: 'sec-0', alignment: 0 })
                   }}
                 />
                 <Button
                   title="Middle"
                   onPress={() => {
-                    setAnchor({ type: 'section', key: 'sec-50000', alignment: 0.5 })
+                    jumpTo({ type: 'section', key: 'sec-50000', alignment: 0.5 })
                   }}
                 />
                 <Button
                   title="End"
                   onPress={() => {
-                    setAnchor({ type: 'message', key: 'msg-99999', alignment: 1 })
+                    jumpTo({ type: 'message', key: 'msg-99999', alignment: 1 })
                   }}
                 />
               </>
