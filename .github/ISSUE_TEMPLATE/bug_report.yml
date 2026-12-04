@@ -1,0 +1,32 @@
+name: Bug report
+description: Something doesn't work on macOS
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include what you expected, and the full error if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps or code to reproduce
+      description: A small component or a link to a repository.
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: nitro-ui-macos, nitro-ui-desktop, NitroUI, macOS, and the output of `swift --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Build
+      options: [Debug, Release, Both]
+    validations:
+      required: true

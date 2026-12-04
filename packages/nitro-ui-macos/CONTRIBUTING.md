@@ -1,6 +1,6 @@
 # Contributing to nitro-ui-macos
 
-This document explains how to keep `nitro-ui-macos` and `nitro-ui-desktop` in sync with new upstream NitroUI releases without modifying upstream NitroUI files.
+This document explains how to keep `nitro-ui-macos` and `nitro-ui-desktop` in sync with new upstream NitroUI releases.
 
 ## Upgrading to a new NitroUI version
 
@@ -47,10 +47,3 @@ This document explains how to keep `nitro-ui-macos` and `nitro-ui-desktop` in sy
    - Run `bun run --cwd packages/nitro-ui-desktop typecheck`.
    - Build `apps/macos-example` in Debug and Release (`bun run --cwd apps/macos-example nitro-ui-macos build` and `--release`) and run its self-test suite (`NITRO_MACOS_SELF_TEST=1`).
    - Pack tarballs for `nitro-ui-macos` and `nitro-ui-desktop` and verify a fresh consumer app created with `create-nitro-ui@<target-version>` builds cleanly.
-
-## Note on upstream CI workflows
-
-Upstream workflows (`.github/workflows/typecheck.yml`, `app.yml`, and `platforms.yml`) are left untouched so this branch stays cleanly rebaseable against upstream `main`:
-
-- On pull requests in forks where `NUCLEO_LICENSE_KEY` or `ADC_API_KEY` secrets are not configured, upstream's `docs` typecheck job and `harness` Android job may fail due to missing upstream secrets.
-- macOS desktop verification runs in its own isolated workflow: `.github/workflows/macos-desktop.yml`.

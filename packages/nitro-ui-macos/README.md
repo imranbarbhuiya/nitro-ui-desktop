@@ -5,7 +5,7 @@
 
 Out-of-tree native macOS (AppKit) target, bundler platform plugin, and CLI for NitroUI applications. Add it to an existing NitroUI `0.3.0` app without modifying upstream packages or touching your iOS and Android builds.
 
-For desktop-specific APIs (multiple windows, menus, tray icons, file dialogs, clipboard, notifications, global shortcuts, and native AppKit controls), install [`nitro-ui-desktop`](https://github.com/imranbarbhuiya/nitro-ui/blob/desktop/macos/packages/nitro-ui-desktop/README.md) alongside this package.
+For desktop-specific APIs (multiple windows, menus, tray icons, file dialogs, clipboard, notifications, global shortcuts, and native AppKit controls), install [`nitro-ui-desktop`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/README.md) alongside this package.
 
 ## Supported versions
 
@@ -116,7 +116,7 @@ if (Platform.OS === 'macos') {
 
 ## What works
 
-See the complete member-by-member NitroUI `0.3.0` matrix in [`PARITY.md`](https://github.com/imranbarbhuiya/nitro-ui/blob/desktop/macos/packages/nitro-ui-macos/PARITY.md) (verified automatically against every `.nitro.ts` spec).
+See the complete member-by-member NitroUI `0.3.0` matrix in [`PARITY.md`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/PARITY.md) (verified automatically against every `.nitro.ts` spec).
 
 - **AppKit renderer**: `View`, `Text`, `Image` (bitmaps, SVGs, WebP, SF Symbols, animated tintColor, drop shadows, corner radius), custom fonts, `ScrollView`, `TextInput` (IME marked text, undo, standard Edit menu, Tab focus ring), `ListView` (virtualized recycling, self-sizing, anchor alignment, animated snapshot mutations, trackpad overscroll pull-to-refresh), `MaskedView`, GPU and inset box shadows, animated gradients/shadows/borders/corners, tap/pan/long-press gestures, `Window.showSplashScreen`/`hideSplashScreen`, `Keyboard.dismiss` (blurring text first responder when `keepFocus` is false), accessibility roles/labels/`AXPress`, and keyboard focus/Tab order for inputs and pressables
 - **Native macOS navigation**: `NavigationSplit`, `NavigationStack` (with `NavigationSharedElement` snapshot zoom transitions, `headerShown`, `headerTintColor`, modal sheet detents/grabber/cornerRadius), `NavigationTabs`, and `NavigationScreen`
@@ -128,10 +128,10 @@ See the complete member-by-member NitroUI `0.3.0` matrix in [`PARITY.md`](https:
 
 ## What does not work / limitations
 
-- Requires exact NitroUI `0.3.0` and `nitro-core` `1.0.0-alpha.nightly.137.gd4793c40b8b8` (see [`CONTRIBUTING.md`](https://github.com/imranbarbhuiya/nitro-ui/blob/desktop/macos/packages/nitro-ui-macos/CONTRIBUTING.md) for upgrading to newer NitroUI releases)
+- Requires exact NitroUI `0.3.0` and `nitro-core` `1.0.0-alpha.nightly.137.gd4793c40b8b8` (see [`CONTRIBUTING.md`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/CONTRIBUTING.md) for upgrading to newer NitroUI releases)
 - iOS-only Nitro modules that do not declare `.macOS(...)` in `Package.swift` are skipped on macOS
 - No `.macos.ts(x)` file extension resolution (matching upstream NitroUI 0.3.0, which uses `Platform.OS` and `Platform.select`)
-- Hardware/mobile-only APIs are intentional no-ops or return platform-appropriate values: `Screen.brightness` returns `NaN`, `Screen.displayCornerRadii` returns zeros, `WindowScene.homeIndicatorAutoHidden` and `statusBarStyle` are no-ops, `NavigationScreen` Android back hooks are no-ops, and `TextInput` touch-keyboard props (`keyboardType`, `returnKeyType`, `enablesReturnKeyAutomatically`, `textContentType`, `autoCapitalize`, `autoComplete`) are no-ops on macOS; full details are in [`PARITY.md`](https://github.com/imranbarbhuiya/nitro-ui/blob/desktop/macos/packages/nitro-ui-macos/PARITY.md)
+- Hardware/mobile-only APIs are intentional no-ops or return platform-appropriate values: `Screen.brightness` returns `NaN`, `Screen.displayCornerRadii` returns zeros, `WindowScene.homeIndicatorAutoHidden` and `statusBarStyle` are no-ops, `NavigationScreen` Android back hooks are no-ops, and `TextInput` touch-keyboard props (`keyboardType`, `returnKeyType`, `enablesReturnKeyAutomatically`, `textContentType`, `autoCapitalize`, `autoComplete`) are no-ops on macOS; full details are in [`PARITY.md`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/PARITY.md)
 - `package --sign` and `--notarize` wrap Apple's `codesign`, `notarytool`, and `stapler` tools and require your own Apple Developer ID certificate and notarytool keychain profile
 
 ## Troubleshooting
@@ -145,4 +145,4 @@ See the complete member-by-member NitroUI `0.3.0` matrix in [`PARITY.md`](https:
 
 ## License
 
-MIT. See [LICENSE](https://github.com/imranbarbhuiya/nitro-ui/blob/desktop/macos/packages/nitro-ui-macos/LICENSE).
+MIT. See [LICENSE](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/LICENSE).

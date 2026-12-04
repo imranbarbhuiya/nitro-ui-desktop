@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: NitroUI on iOS or Android
+    url: https://github.com/margelo/nitro-ui/issues
+    about: Report problems that also happen without these packages to NitroUI.

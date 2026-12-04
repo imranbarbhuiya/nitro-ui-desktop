@@ -1,0 +1,12 @@
+.DS_Store
+node_modules/
+build/
+.build/
+.swiftpm/
+.nitro/
+*.tgz
+*.tsbuildinfo
+*.xcuserstate
+xcuserdata/
+.env
+.claude/settings.local.json

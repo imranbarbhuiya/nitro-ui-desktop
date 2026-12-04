@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseSync } from 'rolldown/utils'
+import { packageDirectory, packageRoot } from '../src/packageDirectory'
 
 const VALID_STATUSES = new Set(['works', 'Mac equivalent', 'no-op by design', 'missing'])
 
@@ -41,10 +42,10 @@ function walkNitroSpecs(dir: string): string[] {
   return out.sort()
 }
 
-function extractSpecMembersFromPackages(packagesRoot: string): SpecMemberEntry[] {
+function extractSpecMembersFromPackages(): SpecMemberEntry[] {
   const results: SpecMemberEntry[] = []
   for (const packageName of TRACKED_PACKAGES) {
-    const specFiles = walkNitroSpecs(join(packagesRoot, packageName, 'src'))
+    const specFiles = walkNitroSpecs(join(packageDirectory(packageName, [packageRoot()]), 'src'))
     for (const file of specFiles) {
       const source = readFileSync(file, 'utf8')
       const parsed = parseSync(file, source)
@@ -130,7 +131,6 @@ function parseParityMarkdown(markdown: string): {
 
 describe('PARITY.md drift check', () => {
   test('every spec member in NitroUI 0.3.0 packages has an exact valid entry in PARITY.md', () => {
-    const packagesRoot = resolve(import.meta.dir, '../..')
     const parityPath = resolve(import.meta.dir, '../PARITY.md')
     const parityText = readFileSync(parityPath, 'utf8')
 
@@ -141,7 +141,7 @@ describe('PARITY.md drift check', () => {
     expect(parsed.invalidStatuses).toEqual([])
     expect(parsed.duplicateKeys).toEqual([])
 
-    const specMembers = extractSpecMembersFromPackages(packagesRoot)
+    const specMembers = extractSpecMembersFromPackages()
     expect(specMembers.length).toBeGreaterThan(200)
 
     const specKeys = new Set<string>()

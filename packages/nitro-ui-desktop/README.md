@@ -3,7 +3,7 @@
 
 # nitro-ui-desktop
 
-Desktop-specific APIs and native AppKit controls for NitroUI apps running on macOS via [`nitro-ui-macos`](https://github.com/imranbarbhuiya/nitro-ui/blob/desktop/macos/packages/nitro-ui-macos/README.md).
+Desktop-specific APIs and native AppKit controls for NitroUI apps running on macOS via [`nitro-ui-macos`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/README.md).
 
 ## Supported versions
 
@@ -42,4 +42,4 @@ Importing `nitro-ui-desktop` in shared iOS, Android, and macOS code is safe: mod
 
 ## License
 
-MIT. See [LICENSE](https://github.com/imranbarbhuiya/nitro-ui/blob/desktop/macos/packages/nitro-ui-desktop/LICENSE).
+MIT. See [LICENSE](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/LICENSE).

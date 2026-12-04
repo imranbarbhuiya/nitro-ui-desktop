@@ -1,22 +1,16 @@
-name: macOS desktop
+name: CI
 
 on:
   push:
-    branches: ['desktop/**']
+    branches: [main]
   pull_request:
-    paths:
-      - 'packages/nitro-ui-macos/**'
-      - 'packages/nitro-ui-desktop/**'
-      - 'apps/macos-example/**'
-      - 'scripts/macos/**'
-      - '.github/workflows/macos-desktop.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: macos-desktop-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -38,11 +32,7 @@ jobs:
 
       - run: bun install --frozen-lockfile --ignore-scripts
 
-      - name: Typecheck macOS packages and example app
-        run: |
-          bun run --cwd packages/nitro-ui-macos typecheck
-          bun run --cwd packages/nitro-ui-desktop typecheck
-          bun run --cwd apps/macos-example typecheck
+      - run: bun run typecheck
 
       - name: Run nitro-ui-macos unit tests (parity, config, platform, cross-platform)
         working-directory: packages/nitro-ui-macos
@@ -55,7 +45,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: recursive
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@v2

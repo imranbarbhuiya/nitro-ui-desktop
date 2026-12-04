@@ -3,7 +3,7 @@ name: Continuous Delivery
 on:
   push:
     tags:
-      - 'desktop-v*'
+      - 'v*'
 
 jobs:
   Publish:
@@ -33,7 +33,7 @@ jobs:
       - name: Publish
         run: |
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
-          if [ "desktop-v$PACKAGE_VERSION" != "$GITHUB_REF_NAME" ]; then
+          if [ "v$PACKAGE_VERSION" != "$GITHUB_REF_NAME" ]; then
             echo "::error::${{ matrix.package }} is $PACKAGE_VERSION, but the tag is $GITHUB_REF_NAME."
             exit 1
           fi
@@ -42,3 +42,17 @@ jobs:
           else
             npm publish --access public --provenance
           fi
+
+  Release:
+    name: Create GitHub Release
+    needs: Publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Project
+        uses: actions/checkout@v7
+      - name: Create GitHub Release
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
