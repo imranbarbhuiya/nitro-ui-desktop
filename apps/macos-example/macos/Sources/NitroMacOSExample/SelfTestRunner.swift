@@ -1102,6 +1102,322 @@ final class SelfTestRunner {
         detail: scrollDetail
       )
     }
+
+    await runDeferredScrollLabelChecks(window: window, contentView: contentView)
+    await runLabelCacheAndRTLChecks(window: window, contentView: contentView)
+  }
+
+  private func labelViews(in root: NSView) -> [NSView] {
+    allSubviews(in: root).filter { String(describing: type(of: $0)) == "LabelView" }
+  }
+
+  private func findLabelView(in root: NSView, exact: String) -> NSView? {
+    labelViews(in: root).first { ($0.accessibilityValue() as? String) == exact }
+  }
+
+  private func hasNonEmptyAlphaPixels(_ imageObj: Any?) -> Bool {
+    guard let imageObj, CFGetTypeID(imageObj as AnyObject) == CGImage.typeID else {
+      return false
+    }
+    let cgImage = imageObj as! CGImage
+    let w = cgImage.width
+    let h = cgImage.height
+    guard w > 0, h > 0 else { return false }
+    var pixels = [UInt8](repeating: 0, count: w * h * 4)
+    let cs = CGColorSpaceCreateDeviceRGB()
+    let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    guard let ctx = CGContext(
+      data: &pixels,
+      width: w,
+      height: h,
+      bitsPerComponent: 8,
+      bytesPerRow: w * 4,
+      space: cs,
+      bitmapInfo: info
+    ) else { return false }
+    ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+    for i in stride(from: 3, to: pixels.count, by: 4) {
+      if pixels[i] > 0 {
+        return true
+      }
+    }
+    return false
+  }
+
+  private func runDeferredScrollLabelChecks(window: NSWindow, contentView: NSView) async {
+    func waitForFrame() async {
+      await sleepMs(60)
+      contentView.layoutSubtreeIfNeeded()
+      window.displayIfNeeded()
+      await sleepMs(60)
+      contentView.layoutSubtreeIfNeeded()
+      window.displayIfNeeded()
+    }
+
+    func blankVisibleLabels(in scrollView: NSScrollView) -> (visible: Int, blank: [String]) {
+      let labels = labelViews(in: scrollView)
+      var visible = 0
+      var blank: [String] = []
+      for label in labels {
+        guard !label.isHiddenOrHasHiddenAncestor, !label.visibleRect.isEmpty else { continue }
+        let text = (label.accessibilityValue() as? String) ?? ""
+        guard !text.isEmpty else { continue }
+        visible += 1
+        if label.layer?.contents == nil {
+          blank.append(text)
+        }
+      }
+      return (visible, blank)
+    }
+
+    // 1. Direct <Text> rows in ScrollView: remove first 80 rows without scrolling.
+    _ = evalJS("globalThis.__nitroScrollBridge.setMode('direct'); 'ok'")
+    await waitForFrame()
+    if let sv = allSubviews(in: contentView).compactMap({ $0 as? NSScrollView }).first {
+      // Also check RTL natural alignment on a visible single-line LabelView (numberOfLines=1, no textAlign).
+      if let sample = findLabelView(in: sv, exact: "Direct Deferred Row 0") {
+        let prevDir = sample.userInterfaceLayoutDirection
+        sample.userInterfaceLayoutDirection = .leftToRight
+        await waitForFrame()
+        CATransaction.flush()
+        let ltrGravity = sample.layer?.contentsGravity
+
+        sample.userInterfaceLayoutDirection = .rightToLeft
+        await waitForFrame()
+        CATransaction.flush()
+        let rtlGravity = sample.layer?.contentsGravity
+
+        sample.userInterfaceLayoutDirection = prevDir
+        await waitForFrame()
+        CATransaction.flush()
+        let restoredGravity = sample.layer?.contentsGravity
+        record(
+          "partB.label.rtlNaturalAlignment",
+          passed: ltrGravity == .left && rtlGravity == .right && restoredGravity == .left,
+          detail: "ltr=\(String(describing: ltrGravity)) rtl=\(String(describing: rtlGravity)) restored=\(String(describing: restoredGravity))"
+        )
+      } else {
+        record("partB.label.rtlNaturalAlignment", passed: false, detail: "Missing Direct Deferred Row 0")
+      }
+
+      let row80Before = findLabelView(in: sv, exact: "Direct Deferred Row 80")
+      let deferredBefore = row80Before != nil && row80Before!.visibleRect.isEmpty && row80Before!.layer?.contents == nil
+      _ = evalJS("globalThis.__nitroScrollBridge.removeFirst(80); 'ok'")
+      await waitForFrame()
+      let check = blankVisibleLabels(in: sv)
+      let row80After = findLabelView(in: sv, exact: "Direct Deferred Row 80")
+      let row80Visible = row80After.map { !$0.visibleRect.isEmpty } ?? false
+      let row80HasPixels = hasNonEmptyAlphaPixels(row80After?.layer?.contents)
+      record(
+        "partB.scrollView.deferredDirectRemove",
+        passed: deferredBefore && check.visible >= 10 && check.blank.isEmpty && row80Visible && row80HasPixels,
+        detail: "deferredBefore=\(deferredBefore) visible=\(check.visible) blankCount=\(check.blank.count) sampleBlank=\(check.blank.prefix(3)) row80Vis=\(row80Visible) row80Pixels=\(row80HasPixels)"
+      )
+    } else {
+      record("partB.scrollView.deferredDirectRemove", passed: false, detail: "Missing ScrollView")
+    }
+
+    // 2. Wrapped row <View><Text/></View>: collapse 1400pt header keeping documentView height identical, then remove first 40 rows.
+    _ = evalJS("globalThis.__nitroScrollBridge.setMode('wrapped'); 'ok'")
+    await waitForFrame()
+    if let sv = allSubviews(in: contentView).compactMap({ $0 as? NSScrollView }).first {
+      let row0Before = findLabelView(in: sv, exact: "Wrapped Deferred Row 0")
+      let deferredBefore = row0Before != nil && row0Before!.visibleRect.isEmpty && row0Before!.layer?.contents == nil
+      let docHeightBefore = sv.documentView?.frame.height ?? 0
+      _ = evalJS("globalThis.__nitroScrollBridge.collapseHeader(true); 'ok'")
+      await waitForFrame()
+      let docHeightAfter = sv.documentView?.frame.height ?? 0
+      let checkAfterCollapse = blankVisibleLabels(in: sv)
+      let row0After = findLabelView(in: sv, exact: "Wrapped Deferred Row 0")
+      let row0Visible = row0After.map { !$0.visibleRect.isEmpty } ?? false
+      let row0HasPixels = hasNonEmptyAlphaPixels(row0After?.layer?.contents)
+
+      let row40Before = findLabelView(in: sv, exact: "Wrapped Deferred Row 40")
+      let row40Deferred = row40Before != nil && row40Before!.visibleRect.isEmpty && row40Before!.layer?.contents == nil
+      _ = evalJS("globalThis.__nitroScrollBridge.removeFirst(40); 'ok'")
+      await waitForFrame()
+      let checkAfterRemove = blankVisibleLabels(in: sv)
+      let row40After = findLabelView(in: sv, exact: "Wrapped Deferred Row 40")
+      let row40Visible = row40After.map { !$0.visibleRect.isEmpty } ?? false
+      record(
+        "partB.scrollView.deferredAncestorMove",
+        passed: deferredBefore
+          && abs(docHeightBefore - docHeightAfter) < 1
+          && checkAfterCollapse.visible >= 10
+          && checkAfterCollapse.blank.isEmpty
+          && row0Visible
+          && row0HasPixels
+          && row40Deferred
+          && checkAfterRemove.visible >= 10
+          && checkAfterRemove.blank.isEmpty
+          && row40Visible,
+        detail: "def0=\(deferredBefore) docH=\(docHeightBefore)->\(docHeightAfter) collapseVis=\(checkAfterCollapse.visible) collapseBlank=\(checkAfterCollapse.blank.count) row0Pix=\(row0HasPixels) def40=\(row40Deferred) removeVis=\(checkAfterRemove.visible) removeBlank=\(checkAfterRemove.blank.count) row40Vis=\(row40Visible)"
+      )
+
+      // 3a. Ancestor unhide on a deferred label inside ScrollView.
+      let row41 = findLabelView(in: sv, exact: "Wrapped Deferred Row 41")
+      let row41Wrapper = row41?.superview
+      var unhidePassed = false
+      var unhideDetail = "missing row41"
+      if let row41, let row41Wrapper {
+        row41Wrapper.isHidden = true
+        row41.layer?.contents = nil
+        row41.viewDidChangeEffectiveAppearance()
+        await waitForFrame()
+        let blankWhileHidden = row41.layer?.contents == nil
+        row41Wrapper.isHidden = false
+        await waitForFrame()
+        let renderedAfterUnhide = hasNonEmptyAlphaPixels(row41.layer?.contents)
+        unhidePassed = blankWhileHidden && renderedAfterUnhide
+        unhideDetail = "blankWhileHidden=\(blankWhileHidden) renderedAfterUnhide=\(renderedAfterUnhide)"
+      }
+
+      // 3b. Transform bringing an offscreen wrapped row (row 120) into viewport (visibleRect remains empty).
+      let row120 = findLabelView(in: sv, exact: "Wrapped Deferred Row 120")
+      let row120Deferred = row120 != nil && row120!.visibleRect.isEmpty && row120!.layer?.contents == nil
+      _ = evalJS("globalThis.__nitroScrollBridge.setTransformTarget(-2200); 'ok'")
+      await waitForFrame()
+      let row120Rendered = hasNonEmptyAlphaPixels(row120?.layer?.contents)
+      _ = evalJS("globalThis.__nitroScrollBridge.setTransformTarget(0); 'ok'")
+      record(
+        "partB.scrollView.deferredUnhideAndTransform",
+        passed: unhidePassed && row120Deferred && row120Rendered,
+        detail: "\(unhideDetail) row120Def=\(row120Deferred) row120Rendered=\(row120Rendered)"
+      )
+    } else {
+      record("partB.scrollView.deferredAncestorMove", passed: false, detail: "Missing ScrollView")
+    }
+
+    // 4. Shrink documentView while scrolled near bottom so content offset clamps back onto never-seen rows.
+    _ = evalJS("globalThis.__nitroScrollBridge.setMode('direct'); 'ok'")
+    await waitForFrame()
+    if let sv = allSubviews(in: contentView).compactMap({ $0 as? NSScrollView }).first {
+      sv.contentView.scroll(to: NSPoint(x: 0, y: 4500))
+      sv.reflectScrolledClipView(sv.contentView)
+      await waitForFrame()
+      let row85Before = findLabelView(in: sv, exact: "Direct Deferred Row 85")
+      let row85Deferred = row85Before != nil && row85Before!.visibleRect.isEmpty && row85Before!.layer?.contents == nil
+      _ = evalJS("globalThis.__nitroScrollBridge.trimTo(95); 'ok'")
+      await waitForFrame()
+      let check = blankVisibleLabels(in: sv)
+      record(
+        "partB.scrollView.deferredShrinkClamp",
+        passed: row85Deferred && check.visible >= 10 && check.blank.isEmpty,
+        detail: "row85Def=\(row85Deferred) originY=\(sv.contentView.bounds.origin.y) visible=\(check.visible) blank=\(check.blank.count) sample=\(check.blank.prefix(3))"
+      )
+    }
+
+    // 5. Nested ScrollView: inner horizontal ScrollView starts below fold in outer vertical ScrollView.
+    //    Scroll inner to reveal card 8 while STILL offscreen in outer, then scroll ONLY outer into view.
+    _ = evalJS("globalThis.__nitroScrollBridge.setMode('nested'); 'ok'")
+    await waitForFrame()
+    let nestedScrolls = allSubviews(in: contentView).compactMap { $0 as? NSScrollView }
+    if nestedScrolls.count >= 2 {
+      let outerSv = nestedScrolls[0]
+      let innerSv = nestedScrolls[1]
+      let card1 = findLabelView(in: innerSv, exact: "Nested H-Card 1")
+      let card8 = findLabelView(in: innerSv, exact: "Nested H-Card 8")
+      let card1Deferred = card1 != nil && card1!.visibleRect.isEmpty && card1!.layer?.contents == nil
+      let card8Deferred = card8 != nil && card8!.visibleRect.isEmpty && card8!.layer?.contents == nil
+      // Scroll inner horizontally to far right while inner is still below outer's fold.
+      let maxInnerX = max(0, (innerSv.documentView?.frame.width ?? 0) - innerSv.contentView.bounds.width)
+      innerSv.contentView.scroll(to: NSPoint(x: maxInnerX, y: 0))
+      innerSv.reflectScrolledClipView(innerSv.contentView)
+      await waitForFrame()
+      let card8StillDeferred = card8 != nil && card8!.visibleRect.isEmpty && card8!.layer?.contents == nil
+      // Now scroll ONLY outer vertically so inner enters the viewport showing card 8.
+      outerSv.contentView.scroll(to: NSPoint(x: 0, y: 1150))
+      outerSv.reflectScrolledClipView(outerSv.contentView)
+      await waitForFrame()
+      let innerCheckRight = blankVisibleLabels(in: innerSv)
+      let card8Rendered = hasNonEmptyAlphaPixels(card8?.layer?.contents)
+      // Scroll inner back to 0 to also verify card 1 renders.
+      innerSv.contentView.scroll(to: .zero)
+      innerSv.reflectScrolledClipView(innerSv.contentView)
+      await waitForFrame()
+      let innerCheckLeft = blankVisibleLabels(in: innerSv)
+      let card1Rendered = hasNonEmptyAlphaPixels(card1?.layer?.contents)
+      record(
+        "partB.scrollView.deferredNestedScrollView",
+        passed: card1Deferred && card8Deferred && card8StillDeferred
+          && innerCheckRight.visible >= 1 && innerCheckRight.blank.isEmpty && card8Rendered
+          && innerCheckLeft.visible >= 1 && innerCheckLeft.blank.isEmpty && card1Rendered,
+        detail: "card1Def=\(card1Deferred) card8Def=\(card8Deferred) card8StillDef=\(card8StillDeferred) rightVis=\(innerCheckRight.visible) rightBlank=\(innerCheckRight.blank.count) card8Pix=\(card8Rendered) leftVis=\(innerCheckLeft.visible) leftBlank=\(innerCheckLeft.blank.count) card1Pix=\(card1Rendered)"
+      )
+    } else {
+      record("partB.scrollView.deferredNestedScrollView", passed: false, detail: "Expected 2 ScrollViews, got \(nestedScrolls.count)")
+    }
+
+    // 6. Reparent a deferred wrapped row OUT of ScrollView into a visible host in the same window without resizing it.
+    _ = evalJS("globalThis.__nitroScrollBridge.setMode('wrapped'); 'ok'")
+    await waitForFrame()
+    var reparentWasDeferred = false
+    var reparentRendered = false
+    var detachReattachRendered = false
+    var foundReparent = false
+    if let sv = allSubviews(in: contentView).compactMap({ $0 as? NSScrollView }).first,
+       let target = findLabelView(in: sv, exact: "Wrapped Deferred Row 150"),
+       let rowWrapper = target.superview,
+       let origSuper = rowWrapper.superview,
+       let target2 = findLabelView(in: sv, exact: "Wrapped Deferred Row 151"),
+       let rowWrapper2 = target2.superview {
+      foundReparent = true
+      reparentWasDeferred = target.visibleRect.isEmpty && target.layer?.contents == nil
+        && target2.visibleRect.isEmpty && target2.layer?.contents == nil
+      let origOrigin = rowWrapper.frame.origin
+      let origOrigin2 = rowWrapper2.frame.origin
+      let host = NSView(frame: NSRect(x: 20, y: 20, width: max(300, rowWrapper.frame.width), height: 80))
+      host.wantsLayer = true
+      contentView.addSubview(host)
+      // 6a. Same-window direct reparent without removeFromSuperview or size change.
+      rowWrapper.setFrameOrigin(.zero)
+      host.addSubview(rowWrapper)
+      // 6b. Detach from scroll view first, then reattach outside scroll view without size change.
+      rowWrapper2.removeFromSuperview()
+      rowWrapper2.setFrameOrigin(NSPoint(x: 0, y: 32))
+      host.addSubview(rowWrapper2)
+      await waitForFrame()
+      reparentRendered = hasNonEmptyAlphaPixels(target.layer?.contents)
+      detachReattachRendered = hasNonEmptyAlphaPixels(target2.layer?.contents)
+      // Restore before unmounting React mode so teardown stays clean.
+      rowWrapper.setFrameOrigin(origOrigin)
+      origSuper.addSubview(rowWrapper)
+      rowWrapper2.setFrameOrigin(origOrigin2)
+      origSuper.addSubview(rowWrapper2)
+      host.removeFromSuperview()
+    }
+    _ = evalJS("globalThis.__nitroScrollBridge.setMode('default'); 'ok'")
+    await waitForFrame()
+    record(
+      "partB.scrollView.deferredReparentOut",
+      passed: foundReparent && reparentWasDeferred && reparentRendered && detachReattachRendered,
+      detail: "found=\(foundReparent) wasDeferred=\(reparentWasDeferred) directRendered=\(reparentRendered) detachRendered=\(detachReattachRendered)"
+    )
+  }
+
+  private func runLabelCacheAndRTLChecks(window: NSWindow, contentView: NSView) async {
+    // Verify single-line fixed-width text updates still redraw even when NLMarkDirty is skipped.
+    _ = evalJS("globalThis.__nitroScrollBridge.setMode('direct'); 'ok'")
+    await sleepMs(60)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    let beforeLabel = findLabelView(in: contentView, exact: "Direct Deferred Row 0")
+    let beforeContents = beforeLabel?.layer?.contents as AnyObject?
+    _ = evalJS("globalThis.__nitroScrollBridge.setTick(1); 'ok'")
+    await sleepMs(60)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    let afterLabel = findLabelView(in: contentView, exact: "Direct Deferred Row 0 #1")
+    let afterContents = afterLabel?.layer?.contents as AnyObject?
+    let updated = beforeLabel != nil && afterLabel === beforeLabel
+      && beforeContents != nil && afterContents != nil && beforeContents !== afterContents
+    _ = evalJS("globalThis.__nitroScrollBridge.setMode('default'); 'ok'")
+    await sleepMs(40)
+    record(
+      "partB.label.singleLineSameSizeRedraw",
+      passed: updated,
+      detail: "sameView=\(afterLabel === beforeLabel) hadBefore=\(beforeContents != nil) hadAfter=\(afterContents != nil) changed=\(beforeContents !== afterContents)"
+    )
   }
 
   // MARK: - Section 5: TextInput, IME, Edit Menu, Tab Order, Undo

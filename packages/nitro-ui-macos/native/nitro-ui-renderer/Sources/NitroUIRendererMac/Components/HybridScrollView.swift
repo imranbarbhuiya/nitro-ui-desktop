@@ -11,12 +11,70 @@ private struct WeakDeferredLabel {
   weak var label: LabelView?
 }
 
+private struct WeakNitroScrollView {
+  let id: ObjectIdentifier
+  weak var scrollView: NitroScrollView?
+}
+
 final class NitroScrollView: NSScrollView, InteractionControllableView, TransformableView {
+  // Accessed on the main thread by AppKit views inside NitroUIRendererMac.
+  nonisolated(unsafe) private static var unscheduledDeferredScrollViewCount: Int = 0
+  nonisolated(unsafe) private static var activeDeferredScrollViews: [WeakNitroScrollView] = []
+
+  @inline(__always)
+  static var hasUnscheduledDeferredScrollViews: Bool {
+    unscheduledDeferredScrollViewCount > 0
+  }
+
+  /// Schedules a coalesced deferred-label flush on any enclosing `NitroScrollView` that currently
+  /// holds unscheduled deferred labels. Returns immediately when no scroll view needs flushing.
+  static func scheduleCoalescedFlush(for view: NSView?) {
+    guard unscheduledDeferredScrollViewCount > 0 else { return }
+    var cursor = view
+    while let node = cursor {
+      if let scrollView = node as? NitroScrollView,
+         !scrollView.deferredLabels.isEmpty,
+         !scrollView.isFlushScheduled {
+        scrollView.scheduleDeferredFlush()
+        if unscheduledDeferredScrollViewCount == 0 {
+          return
+        }
+      }
+      cursor = node.superview
+    }
+  }
+
+  /// Schedules a coalesced flush on all `NitroScrollView` instances with deferred labels
+  /// (used on superview changes so labels reparented out of a scroll view in the same window
+  /// unregister and redraw promptly).
+  static func scheduleCoalescedFlushForAll() {
+    guard unscheduledDeferredScrollViewCount > 0 else { return }
+    let snapshot = activeDeferredScrollViews
+    for entry in snapshot {
+      if let scrollView = entry.scrollView,
+         !scrollView.deferredLabels.isEmpty,
+         !scrollView.isFlushScheduled {
+        scrollView.scheduleDeferredFlush()
+      }
+    }
+  }
+
   var isUserInteractionEnabled: Bool = true
-  var nitroTransform = NitroTransformState()
+  var nitroTransform = NitroTransformState() {
+    didSet {
+      if !nitroTransform.isIdentity {
+        hasAppliedNonIdentityTransform = true
+      }
+    }
+  }
   private var hasAppliedNonIdentityTransform = false
   private var deferredLabels: [WeakDeferredLabel] = []
   private var deferredBoundsObserver: NSObjectProtocol?
+  private var previousPostsBoundsChanged: Bool?
+  private var isCountedActive = false
+  private var isCountedUnscheduled = false
+  private var isFlushScheduled = false
+  private var hasPendingRunLoopFlush = false
   var contentInsetAdjustmentBehavior: ContentInsetAdjustmentBehavior = .automatic {
     didSet {
       updateAdjustedContentInsets()
@@ -49,11 +107,50 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
     if let deferredBoundsObserver {
       NotificationCenter.default.removeObserver(deferredBoundsObserver)
     }
+    deferredLabels.removeAll()
+    syncGlobalDeferredState(isDeinit: true)
+  }
+
+  private func syncGlobalDeferredState(isDeinit: Bool = false) {
+    let wantActive = !isDeinit && !deferredLabels.isEmpty
+    let wantUnscheduled = wantActive && !isFlushScheduled
+    if wantUnscheduled != isCountedUnscheduled {
+      isCountedUnscheduled = wantUnscheduled
+      Self.unscheduledDeferredScrollViewCount += wantUnscheduled ? 1 : -1
+    }
+    if wantActive != isCountedActive {
+      isCountedActive = wantActive
+      let myId = ObjectIdentifier(self)
+      if wantActive {
+        Self.activeDeferredScrollViews.append(WeakNitroScrollView(id: myId, scrollView: self))
+      } else {
+        Self.activeDeferredScrollViews.removeAll { $0.id == myId || $0.scrollView == nil }
+      }
+    }
+  }
+
+  private func cleanupObserverIfEmpty() {
+    guard deferredLabels.isEmpty, let observer = deferredBoundsObserver else { return }
+    NotificationCenter.default.removeObserver(observer)
+    deferredBoundsObserver = nil
+    if let previous = previousPostsBoundsChanged {
+      contentView.postsBoundsChangedNotifications = previous
+      previousPostsBoundsChanged = nil
+    }
   }
 
   func registerDeferredLabel(_ label: LabelView) {
+    if label.deferredScrollView === self {
+      return
+    }
+    if let previous = label.deferredScrollView {
+      previous.unregisterDeferredLabel(label)
+    }
+    label.deferredSlotIndex = deferredLabels.count
+    label.deferredScrollView = self
     deferredLabels.append(WeakDeferredLabel(label: label))
     if deferredBoundsObserver == nil {
+      previousPostsBoundsChanged = contentView.postsBoundsChangedNotifications
       contentView.postsBoundsChangedNotifications = true
       deferredBoundsObserver = NotificationCenter.default.addObserver(
         forName: NSView.boundsDidChangeNotification,
@@ -63,44 +160,140 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
         self?.flushVisibleDeferredLabels()
       }
     }
+    syncGlobalDeferredState()
+  }
+
+  func unregisterDeferredLabel(_ label: LabelView) {
+    guard label.deferredScrollView === self else { return }
+    let idx = label.deferredSlotIndex
+    label.deferredScrollView = nil
+    label.deferredSlotIndex = -1
+    let lastIdx = deferredLabels.count - 1
+    if idx >= 0 && idx <= lastIdx {
+      if idx != lastIdx {
+        let moved = deferredLabels[lastIdx]
+        deferredLabels[idx] = moved
+        if let movedLabel = moved.label, movedLabel.deferredScrollView === self {
+          movedLabel.deferredSlotIndex = idx
+        }
+      }
+      deferredLabels.removeLast()
+    }
+    if deferredLabels.isEmpty {
+      isFlushScheduled = false
+      cleanupObserverIfEmpty()
+    }
+    syncGlobalDeferredState()
+  }
+
+  private func clearDeferredLabelsOnWindowDetach() {
+    guard !deferredLabels.isEmpty else { return }
+    for entry in deferredLabels {
+      if let label = entry.label, label.deferredScrollView === self {
+        label.deferredScrollView = nil
+        label.deferredSlotIndex = -1
+      }
+    }
+    deferredLabels.removeAll(keepingCapacity: false)
+    isFlushScheduled = false
+    cleanupObserverIfEmpty()
+    syncGlobalDeferredState()
+  }
+
+  func scheduleDeferredFlush() {
+    guard !deferredLabels.isEmpty, !isFlushScheduled else { return }
+    isFlushScheduled = true
+    syncGlobalDeferredState()
+    guard !hasPendingRunLoopFlush else { return }
+    hasPendingRunLoopFlush = true
+    RunLoop.main.perform(inModes: [.common]) { [weak self] in
+      guard let self else { return }
+      self.hasPendingRunLoopFlush = false
+      guard self.isFlushScheduled else { return }
+      self.isFlushScheduled = false
+      self.flushVisibleDeferredLabels()
+    }
   }
 
   private func flushVisibleDeferredLabels() {
-    guard !deferredLabels.isEmpty else { return }
-    var remaining: [WeakDeferredLabel] = []
-    remaining.reserveCapacity(deferredLabels.count)
-    for entry in deferredLabels {
-      guard let label = entry.label, label.isDeferredInScrollView, label.window != nil else {
+    guard !deferredLabels.isEmpty else {
+      isFlushScheduled = false
+      cleanupObserverIfEmpty()
+      syncGlobalDeferredState()
+      return
+    }
+    var writeIdx = 0
+    let initialCount = deferredLabels.count
+    for readIdx in 0 ..< initialCount {
+      let entry = deferredLabels[readIdx]
+      guard let label = entry.label, label.deferredScrollView === self else {
+        continue
+      }
+      guard label.window != nil else {
+        label.deferredScrollView = nil
+        label.deferredSlotIndex = -1
+        continue
+      }
+      if label.isHiddenOrHasHiddenAncestor {
+        // Hidden labels stay dirty (uploadedVersion != contentVersion) and re-evaluate in viewDidUnhide().
+        label.deferredScrollView = nil
+        label.deferredSlotIndex = -1
         continue
       }
       if !label.visibleRect.isEmpty {
-        label.isDeferredInScrollView = false
+        label.deferredScrollView = nil
+        label.deferredSlotIndex = -1
         label.needsDisplay = true
-      } else {
-        remaining.append(entry)
+        continue
       }
+      let nextScrollView = label.findDeferringScrollView()
+      if nextScrollView !== self {
+        label.deferredScrollView = nil
+        label.deferredSlotIndex = -1
+        if let nextScrollView {
+          nextScrollView.registerDeferredLabel(label)
+        } else {
+          label.needsDisplay = true
+        }
+        continue
+      }
+      label.deferredSlotIndex = writeIdx
+      if writeIdx != readIdx {
+        deferredLabels[writeIdx] = entry
+      }
+      writeIdx += 1
     }
-    deferredLabels = remaining
-    if deferredLabels.isEmpty, let observer = deferredBoundsObserver {
-      NotificationCenter.default.removeObserver(observer)
-      deferredBoundsObserver = nil
-      contentView.postsBoundsChangedNotifications = false
+    if writeIdx < initialCount {
+      deferredLabels.removeLast(initialCount - writeIdx)
     }
+    if deferredLabels.isEmpty {
+      isFlushScheduled = false
+      cleanupObserverIfEmpty()
+    }
+    syncGlobalDeferredState()
   }
 
   override var isFlipped: Bool { true }
 
   override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let changed = frame.origin != newOrigin
     super.setFrameOrigin(newOrigin)
     applyNitroTransform()
+    if changed && Self.hasUnscheduledDeferredScrollViews {
+      Self.scheduleCoalescedFlush(for: superview)
+    }
   }
 
   override func setFrameSize(_ newSize: NSSize) {
+    let changed = frame.size != newSize
     super.setFrameSize(newSize)
     applyNitroTransform()
     updateAdjustedContentInsets()
     if !deferredLabels.isEmpty {
       flushVisibleDeferredLabels()
+    }
+    if changed && Self.hasUnscheduledDeferredScrollViews {
+      Self.scheduleCoalescedFlush(for: superview)
     }
   }
 
@@ -116,11 +309,17 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     applyNitroTransform()
+    if Self.hasUnscheduledDeferredScrollViews {
+      Self.scheduleCoalescedFlushForAll()
+    }
   }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     applyNitroTransform()
+    if window == nil && !deferredLabels.isEmpty {
+      clearDeferredLabelsOnWindowDetach()
+    }
   }
 
   override func viewWillDraw() {
@@ -139,6 +338,9 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
     guard let layer = self.layer else { return }
     let target = nitroTransform.makeCATransform3D(for: bounds.size)
     hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
+    if !nitroTransform.isIdentity && Self.hasUnscheduledDeferredScrollViews {
+      Self.scheduleCoalescedFlush(for: superview)
+    }
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
       let fromValue = session.currentPresentedValue(
         for: layer,
@@ -161,6 +363,7 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
             size: self.bounds.size,
             previous: self.nitroTransform
           )
+          self.hasAppliedNonIdentityTransform = !CATransform3DIsIdentity(matrix)
           layer.transform = matrix
         }
       )
@@ -265,6 +468,9 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
       || contentInsets.bottom != next.bottom
       || contentInsets.right != next.right {
       contentInsets = next
+      if !deferredLabels.isEmpty {
+        scheduleDeferredFlush()
+      }
     }
   }
 }

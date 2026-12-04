@@ -15,7 +15,13 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
   }
 
   var isUserInteractionEnabled: Bool = true
-  var nitroTransform = NitroTransformState()
+  var nitroTransform = NitroTransformState() {
+    didSet {
+      if !nitroTransform.isIdentity {
+        hasAppliedNonIdentityTransform = true
+      }
+    }
+  }
   private var hasAppliedNonIdentityTransform = false
 
   private let docView = NativeListDocumentView(frame: .zero)
@@ -309,6 +315,9 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
   }
 
   func setHorizontal(_ horizontal: Bool) {
+    if isHorizontal != horizontal {
+      lastSyncedRange = nil
+    }
     isHorizontal = horizontal
     updateRefreshElasticity()
   }
@@ -446,6 +455,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       CATransaction.begin()
       CATransaction.setDisableActions(true)
 
+      var didChangeAnyExtent = false
       if let range {
         isSyncingVisibleCells = true
         for index in range {
@@ -467,7 +477,10 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
               || cell.boundExplicitWidth != itemWidth
               || cell.boundExplicitHeight != itemHeight
             if needsRebind {
-              bind(cell, snapshot: target, index: index)
+              let delta = bind(cell, snapshot: target, index: index)
+              if abs(delta) > 0.25 {
+                didChangeAnyExtent = true
+              }
             }
           } else {
             cell = dequeueCell(for: itemType)
@@ -475,7 +488,10 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
               docView.addSubview(cell.cellView)
             }
             activeCells[index] = cell
-            bind(cell, snapshot: target, index: index)
+            let delta = bind(cell, snapshot: target, index: index)
+            if abs(delta) > 0.25 {
+              didChangeAnyExtent = true
+            }
             if isNewInSnapshot {
               insertedCells.append(cell)
             }
@@ -487,11 +503,12 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       updateDocumentSize()
 
       // Re-align anchor once if binding updated any cell's measured height/width.
+      var didClampScroll = false
       if anchorId != nil {
         scrollToAnchorOffsetOnly()
         ensureVisibleCellsBoundWithoutAnimation()
       } else {
-        clampScrollOriginIfNeeded()
+        didClampScroll = clampScrollOriginIfNeeded()
       }
 
       // Compute final frames and check whether any visible cell moved.
@@ -510,7 +527,12 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       }
 
       CATransaction.commit()
-      lastSyncedRange = desiredCellRange()
+      if anchorId == nil && !didChangeAnyExtent && !didClampScroll {
+        let finalRange = desiredCellRange()
+        lastSyncedRange = (finalRange == range) ? finalRange : nil
+      } else if anchorId != nil || didChangeAnyExtent {
+        lastSyncedRange = nil
+      }
 
       // Prune measured extents for deleted items when the map grows noticeably.
       if measuredExtents.count > max(256, target.count) {
@@ -649,12 +671,15 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     isProgrammaticScroll = false
   }
 
-  private func clampScrollOriginIfNeeded() {
+  @discardableResult
+  private func clampScrollOriginIfNeeded() -> Bool {
     let current = contentView.bounds.origin
     let clamped = clampedScrollOrigin(for: current)
     if abs(current.x - clamped.x) > 0.5 || abs(current.y - clamped.y) > 0.5 {
       scrollProgrammatically(to: clamped)
+      return true
     }
+    return false
   }
 
   private func clampedScrollOrigin(for point: CGPoint) -> CGPoint {

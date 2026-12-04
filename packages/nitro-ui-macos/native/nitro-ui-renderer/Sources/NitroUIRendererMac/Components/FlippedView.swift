@@ -3,7 +3,13 @@ internal import QuartzCore
 
 open class FlippedView: NSView, InteractionControllableView, TransformableView {
   public var isUserInteractionEnabled: Bool = true
-  public var nitroTransform = NitroTransformState()
+  public var nitroTransform = NitroTransformState() {
+    didSet {
+      if !nitroTransform.isIdentity {
+        hasAppliedNonIdentityTransform = true
+      }
+    }
+  }
   public var nitroAccessibilityLabel: String?
   public var nitroAccessibilityRole: NSAccessibility.Role?
   var onFrameSizeChanged: ((CGSize) -> Void)?
@@ -59,14 +65,22 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
   }
 
   open override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let changed = frame.origin != newOrigin
     super.setFrameOrigin(newOrigin)
     applyNitroTransform()
+    if changed && NitroScrollView.hasUnscheduledDeferredScrollViews {
+      NitroScrollView.scheduleCoalescedFlush(for: self)
+    }
   }
 
   open override func setFrameSize(_ newSize: NSSize) {
+    let changed = frame.size != newSize
     super.setFrameSize(newSize)
     applyNitroTransform()
     onFrameSizeChanged?(newSize)
+    if changed && NitroScrollView.hasUnscheduledDeferredScrollViews {
+      NitroScrollView.scheduleCoalescedFlush(for: self)
+    }
   }
 
   open override func layout() {
@@ -74,9 +88,12 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     applyNitroTransform()
   }
 
-  public override func viewDidMoveToSuperview() {
+  open override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     applyNitroTransform()
+    if NitroScrollView.hasUnscheduledDeferredScrollViews {
+      NitroScrollView.scheduleCoalescedFlushForAll()
+    }
   }
 
   open override func viewDidMoveToWindow() {
@@ -100,6 +117,9 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     let layer = ensureLayer()
     let target = nitroTransform.makeCATransform3D(for: bounds.size)
     hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
+    if !nitroTransform.isIdentity && NitroScrollView.hasUnscheduledDeferredScrollViews {
+      NitroScrollView.scheduleCoalescedFlush(for: self)
+    }
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
       let fromValue = session.currentPresentedValue(
         for: layer,
@@ -122,6 +142,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
             size: self.bounds.size,
             previous: self.nitroTransform
           )
+          self.hasAppliedNonIdentityTransform = !CATransform3DIsIdentity(matrix)
           layer.transform = matrix
         }
       )

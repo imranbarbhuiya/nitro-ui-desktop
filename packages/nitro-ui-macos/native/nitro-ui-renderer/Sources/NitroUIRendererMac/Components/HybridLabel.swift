@@ -14,10 +14,14 @@ private struct LabelStyleKey: Hashable {
   let breakModeRaw: UInt
 }
 
-private enum LabelStyleCache {
+enum LabelStyleCache {
   // The AppKit renderer accesses the label style cache on the main thread.
   nonisolated(unsafe) private static var entries: [LabelStyleKey: LabelResolvedStyle] = [:]
   private static let maxEntries = 128
+
+  static func invalidate(fontName: String) {
+    entries = entries.filter { $0.key.fontName != fontName }
+  }
 
   static func resolve(
     rgba: UInt32,
@@ -78,13 +82,124 @@ private enum LabelStyleCache {
 }
 
 private final class LabelMeasureState {
-  var hasMeasured = false
-  var lastWidth: Float = 0
-  var lastWidthMode: NLConstraintMode = NLMeasureUndefined
-  var lastHeight: Float = 0
-  var lastHeightMode: NLConstraintMode = NLMeasureUndefined
-  var lastReturnedWidth: Float = 0
-  var lastReturnedHeight: Float = 0
+  private struct Entry {
+    let width: Float
+    let widthMode: NLConstraintMode
+    let height: Float
+    let heightMode: NLConstraintMode
+    var returnedWidth: Float
+    var returnedHeight: Float
+
+    @inline(__always)
+    func matchesConstraint(width: Float, widthMode: NLConstraintMode, height: Float, heightMode: NLConstraintMode) -> Bool {
+      let sameW = self.widthMode == widthMode && (widthMode == NLMeasureUndefined || self.width == width)
+      let sameH = self.heightMode == heightMode && (heightMode == NLMeasureUndefined || self.height == height)
+      return sameW && sameH
+    }
+
+    @inline(__always)
+    func matchesSize(width: Float, height: Float) -> Bool {
+      clampMeasured(width, constraint: self.width, mode: widthMode) == returnedWidth
+        && clampMeasured(height, constraint: self.height, mode: heightMode) == returnedHeight
+    }
+  }
+
+  private static let maxExtraEntries = 3
+  // Inline first entry avoids a heap array allocation on the common single-constraint path.
+  private var first: Entry?
+  private var extra: [Entry]?
+  private var hasOverflowed = false
+
+  func reset() {
+    first = nil
+    extra?.removeAll(keepingCapacity: true)
+    hasOverflowed = false
+  }
+
+  func record(
+    width: Float,
+    widthMode: NLConstraintMode,
+    height: Float,
+    heightMode: NLConstraintMode,
+    returnedWidth: Float,
+    returnedHeight: Float
+  ) {
+    guard !hasOverflowed else { return }
+    if var existingFirst = first {
+      if existingFirst.matchesConstraint(width: width, widthMode: widthMode, height: height, heightMode: heightMode) {
+        existingFirst.returnedWidth = returnedWidth
+        existingFirst.returnedHeight = returnedHeight
+        first = existingFirst
+        return
+      }
+      if var list = extra {
+        for index in list.indices {
+          if list[index].matchesConstraint(width: width, widthMode: widthMode, height: height, heightMode: heightMode) {
+            list[index].returnedWidth = returnedWidth
+            list[index].returnedHeight = returnedHeight
+            extra = list
+            return
+          }
+        }
+        if list.count >= Self.maxExtraEntries {
+          hasOverflowed = true
+          first = nil
+          extra = nil
+          return
+        }
+        list.append(
+          Entry(
+            width: width,
+            widthMode: widthMode,
+            height: height,
+            heightMode: heightMode,
+            returnedWidth: returnedWidth,
+            returnedHeight: returnedHeight
+          )
+        )
+        extra = list
+      } else {
+        extra = [
+          Entry(
+            width: width,
+            widthMode: widthMode,
+            height: height,
+            heightMode: heightMode,
+            returnedWidth: returnedWidth,
+            returnedHeight: returnedHeight
+          )
+        ]
+      }
+      return
+    }
+    first = Entry(
+      width: width,
+      widthMode: widthMode,
+      height: height,
+      heightMode: heightMode,
+      returnedWidth: returnedWidth,
+      returnedHeight: returnedHeight
+    )
+  }
+
+  var canMatch: Bool {
+    !hasOverflowed && first != nil
+  }
+
+  func matchesAll(singleLineSize: CGSize) -> Bool {
+    guard !hasOverflowed, let first else { return false }
+    let w = Float(singleLineSize.width)
+    let h = Float(singleLineSize.height)
+    guard first.matchesSize(width: w, height: h) else { return false }
+    if let extra {
+      for entry in extra {
+        if !entry.matchesSize(width: w, height: h) {
+          return false
+        }
+      }
+    }
+    return true
+  }
 }
 
 private func clampMeasured(_ value: Float, constraint: Float, mode: NLConstraintMode) -> Float {
@@ -130,13 +245,14 @@ final class HybridLabel: HybridLabelSpec {
       let measuredWidth = clampMeasured(Float(measuredSize.width), constraint: width, mode: widthMode)
       let measuredHeight = clampMeasured(Float(measuredSize.height), constraint: height, mode: heightMode)
 
-      state.hasMeasured = true
-      state.lastWidth = width
-      state.lastWidthMode = widthMode
-      state.lastHeight = height
-      state.lastHeightMode = heightMode
-      state.lastReturnedWidth = measuredWidth
-      state.lastReturnedHeight = measuredHeight
+      state.record(
+        width: width,
+        widthMode: widthMode,
+        height: height,
+        heightMode: heightMode,
+        returnedWidth: measuredWidth,
+        returnedHeight: measuredHeight
+      )
 
       return NLSize(width: measuredWidth, height: measuredHeight)
     })
@@ -274,24 +390,19 @@ final class HybridLabel: HybridLabelSpec {
     )
     needsTextUpdate = false
 
-    // When only single-line text changed and the measured size under the previous layout
-    // constraints is identical (for example a fixed-width counter or stretched list label),
-    // skip marking the Starlight tree dirty. `sizeThatFits` caches the CTLine reused by draw(_:).
-    if !styleChanged && view.usesSingleLineFastPath && measureState.hasMeasured {
-      let availableWidth = measureState.lastWidthMode == NLMeasureUndefined
-        ? CGFloat.greatestFiniteMagnitude
-        : CGFloat(measureState.lastWidth)
-      let availableHeight = measureState.lastHeightMode == NLMeasureUndefined
-        ? CGFloat.greatestFiniteMagnitude
-        : CGFloat(measureState.lastHeight)
-      let nextSize = view.sizeThatFits(CGSize(width: availableWidth, height: availableHeight))
-      let clampedW = clampMeasured(Float(nextSize.width), constraint: measureState.lastWidth, mode: measureState.lastWidthMode)
-      let clampedH = clampMeasured(Float(nextSize.height), constraint: measureState.lastHeight, mode: measureState.lastHeightMode)
-      if clampedW == measureState.lastReturnedWidth && clampedH == measureState.lastReturnedHeight {
+    // When only single-line text changed and the measured size under every constraint cached
+    // since the last `NLMarkDirty` is identical (for example a fixed-width counter or stretched
+    // list label), skip marking the Starlight tree dirty. `sizeThatFits` caches the CTLine reused
+    // by `updateLayer()`. `applyRenderedContent` already incremented `contentVersion` and set
+    // `needsDisplay = true`, so the label still redraws.
+    if !styleChanged && view.usesSingleLineFastPath && measureState.canMatch {
+      let nextSize = view.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+      if measureState.matchesAll(singleLineSize: nextSize) {
         return
       }
     }
 
+    measureState.reset()
     NLMarkDirty(layoutNode.ref)
   }
 }

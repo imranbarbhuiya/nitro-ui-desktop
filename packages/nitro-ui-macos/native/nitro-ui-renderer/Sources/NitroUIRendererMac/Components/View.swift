@@ -371,6 +371,9 @@ public extension View {
     NitroAnimationContext.performWithoutImplicitAnimations {
       layer.transform = transform
     }
+    if !CATransform3DIsIdentity(transform) && NitroScrollView.hasUnscheduledDeferredScrollViews {
+      NitroScrollView.scheduleCoalescedFlush(for: view)
+    }
   }
 
   private func fallbackTransformComponent(_ keyPath: String) -> Double {
@@ -415,6 +418,9 @@ public extension View {
       layer.setValue(next.y, forKeyPath: "transform.scale.y")
       layer.setValue(next.z, forKeyPath: "transform.scale.z")
     }
+    if (next.x != 1 || next.y != 1 || next.z != 1) && NitroScrollView.hasUnscheduledDeferredScrollViews {
+      NitroScrollView.scheduleCoalescedFlush(for: view)
+    }
   }
 
   var rotation: Double {
@@ -444,6 +450,9 @@ public extension View {
     let layer = backingLayer(of: view)
     NitroAnimationContext.performWithoutImplicitAnimations {
       layer.setValue(normalized, forKeyPath: "transform.rotation.z")
+    }
+    if normalized != 0 && NitroScrollView.hasUnscheduledDeferredScrollViews {
+      NitroScrollView.scheduleCoalescedFlush(for: view)
     }
   }
 

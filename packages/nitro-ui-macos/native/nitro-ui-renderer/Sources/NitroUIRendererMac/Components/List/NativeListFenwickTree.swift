@@ -160,7 +160,8 @@ struct NativeListFenwickTree {
     }
     if isUniform {
       guard uniformExtent > 0.0 else { return n - 1 }
-      var idx = min(max(0, Int(offset / uniformExtent)), n - 1)
+      let raw = offset / uniformExtent
+      var idx = raw >= Double(n - 1) ? (n - 1) : max(0, Int(raw))
       while idx + 1 < n && Double(idx + 1) * uniformExtent <= offset {
         idx += 1
       }

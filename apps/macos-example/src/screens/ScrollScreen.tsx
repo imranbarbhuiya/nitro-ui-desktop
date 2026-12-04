@@ -1,10 +1,189 @@
+import { useEffect, useState } from 'react'
 import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
 
 const verticalRows = Array.from({ length: 14 }, (_, index) => index + 1)
 const horizontalCards = Array.from({ length: 8 }, (_, index) => index + 1)
 const horizontalContentWidth = horizontalCards.length * 140 + (horizontalCards.length - 1) * 10 + 16
+const ALL_DEFERRED_ROWS = Array.from({ length: 200 }, (_, index) => index)
+const NESTED_H_CARDS = Array.from({ length: 8 }, (_, index) => index + 1)
+
+type ScrollTestMode = 'default' | 'direct' | 'wrapped' | 'nested'
+
+interface ScrollTestBridge {
+  setMode: (mode: ScrollTestMode) => void
+  removeFirst: (count: number) => void
+  trimTo: (count: number) => void
+  collapseHeader: (keepDocHeight: boolean) => void
+  setTransformTarget: (translateY: number) => void
+  setTick: (tick: number) => void
+}
+
+declare global {
+  var __nitroScrollBridge: ScrollTestBridge | undefined
+}
 
 export function ScrollScreen() {
+  const [mode, setMode] = useState<ScrollTestMode>('default')
+  const [startIndex, setStartIndex] = useState(0)
+  const [endIndex, setEndIndex] = useState(200)
+  const [headerHeight, setHeaderHeight] = useState(1400)
+  const [footerHeight, setFooterHeight] = useState(0)
+  const [transformY, setTransformY] = useState(0)
+  const [tick, setTick] = useState(0)
+
+  useEffect(() => {
+    globalThis.__nitroScrollBridge = {
+      setMode: (nextMode: ScrollTestMode) => {
+        setMode(nextMode)
+        setStartIndex(0)
+        setEndIndex(200)
+        setHeaderHeight(nextMode === 'wrapped' ? 1400 : 0)
+        setFooterHeight(0)
+        setTransformY(0)
+        setTick(0)
+      },
+      removeFirst: (count: number) => {
+        setStartIndex((prev) => Math.min(200, prev + count))
+      },
+      trimTo: (count: number) => {
+        setEndIndex(Math.max(0, Math.min(200, count)))
+      },
+      collapseHeader: (keepDocHeight: boolean) => {
+        setHeaderHeight(0)
+        setFooterHeight(keepDocHeight ? 1400 : 0)
+      },
+      setTransformTarget: (nextY: number) => {
+        setTransformY(nextY)
+      },
+      setTick: (nextTick: number) => {
+        setTick(nextTick)
+      },
+    }
+    return () => {
+      globalThis.__nitroScrollBridge = undefined
+    }
+  }, [])
+
+  if (mode === 'direct') {
+    const visibleSlice = ALL_DEFERRED_ROWS.slice(startIndex, endIndex)
+    return (
+      <View layout={{ flex: 1, padding: 12 }}>
+        <ScrollView
+          showsVerticalScrollIndicator={true}
+          showsHorizontalScrollIndicator={false}
+          contentInsetAdjustmentBehavior="never"
+          style={{ background: '#ffffff' }}
+          layout={{ flex: 1 }}
+        >
+          <ScrollViewContent layout={{ flexDirection: 'column' }}>
+            {visibleSlice.map((row) => (
+              <Text
+                key={row}
+                fontSize={13}
+                color="#111827"
+                numberOfLines={1}
+                layout={{ height: 28 }}
+              >
+                {row === 0 && tick > 0 ? `Direct Deferred Row 0 #${tick}` : `Direct Deferred Row ${row}`}
+              </Text>
+            ))}
+          </ScrollViewContent>
+        </ScrollView>
+      </View>
+    )
+  }
+
+  if (mode === 'wrapped') {
+    const visibleSlice = ALL_DEFERRED_ROWS.slice(startIndex, endIndex)
+    return (
+      <View layout={{ flex: 1, padding: 12 }}>
+        <ScrollView
+          showsVerticalScrollIndicator={true}
+          showsHorizontalScrollIndicator={false}
+          contentInsetAdjustmentBehavior="never"
+          style={{ background: '#ffffff' }}
+          layout={{ flex: 1 }}
+        >
+          <ScrollViewContent layout={{ flexDirection: 'column' }}>
+            {headerHeight > 0 ? (
+              <View style={{ background: '#e2e8f0' }} layout={{ height: headerHeight }}>
+                <Text fontSize={14} color="#111827" numberOfLines={1}>
+                  Collapsible Header
+                </Text>
+              </View>
+            ) : null}
+            {visibleSlice.map((row) => (
+              <View
+                key={row}
+                style={row === 120 && transformY !== 0 ? { translateY: transformY } : undefined}
+                layout={{ height: 28, justifyContent: 'center', paddingHorizontal: 12 }}
+              >
+                <Text fontSize={13} color="#111827" numberOfLines={1}>
+                  {`Wrapped Deferred Row ${row}`}
+                </Text>
+              </View>
+            ))}
+            {footerHeight > 0 ? <View layout={{ height: footerHeight }} /> : null}
+          </ScrollViewContent>
+        </ScrollView>
+      </View>
+    )
+  }
+
+  if (mode === 'nested') {
+    return (
+      <View layout={{ flex: 1, padding: 12 }}>
+        <ScrollView
+          showsVerticalScrollIndicator={true}
+          showsHorizontalScrollIndicator={false}
+          contentInsetAdjustmentBehavior="never"
+          style={{ background: '#ffffff' }}
+          layout={{ flex: 1 }}
+        >
+          <ScrollViewContent layout={{ flexDirection: 'column' }}>
+            <View style={{ background: '#e2e8f0' }} layout={{ height: 1200 }}>
+              <Text fontSize={14} color="#111827" numberOfLines={1}>
+                Outer Spacer Top
+              </Text>
+            </View>
+            <View layout={{ height: 92 }}>
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                showsHorizontalScrollIndicator={true}
+                contentInsetAdjustmentBehavior="never"
+                style={{ background: '#f8fafc' }}
+                layout={{ flex: 1, flexDirection: 'row' }}
+              >
+                <ScrollViewContent
+                  layout={{
+                    flexDirection: 'row',
+                    flexShrink: 0,
+                    width: horizontalContentWidth,
+                    padding: 8,
+                    gap: 10,
+                  }}
+                >
+                  {NESTED_H_CARDS.map((card) => (
+                    <View
+                      key={card}
+                      style={{ background: '#2563eb', cornerRadius: 8 }}
+                      layout={{ width: 140, height: 72, flexShrink: 0, justifyContent: 'center', alignItems: 'center' }}
+                    >
+                      <Text fontSize={14} fontWeight="semibold" color="#ffffff" numberOfLines={1}>
+                        {`Nested H-Card ${card}`}
+                      </Text>
+                    </View>
+                  ))}
+                </ScrollViewContent>
+              </ScrollView>
+            </View>
+            <View layout={{ height: 800 }} />
+          </ScrollViewContent>
+        </ScrollView>
+      </View>
+    )
+  }
+
   return (
     <View layout={{ flex: 1, padding: 18, gap: 12 }}>
       <Text fontSize={16} fontWeight="bold" color="#111827">

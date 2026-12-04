@@ -11,7 +11,10 @@ enum AssetFonts {
     guard let descriptor = CTFontManagerCreateFontDescriptorFromData(data as CFData) else {
       throw RuntimeError("Font \(name) could not be decoded.")
     }
-    descriptors[name] = descriptor
+    let replaced = descriptors.updateValue(descriptor, forKey: name) != nil
+    if replaced {
+      LabelStyleCache.invalidate(fontName: name)
+    }
   }
 
   static func load(name: String, size: CGFloat) throws -> NSFont {

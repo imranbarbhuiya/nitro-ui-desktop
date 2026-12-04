@@ -159,12 +159,16 @@ final class LabelView: FlippedView {
   private var cachedTruncatedDrawWidth: CGFloat = 0
 
   private var appliedParagraphAlignment: NSTextAlignment = .natural
+  private var appliedLayoutDirection: NSUserInterfaceLayoutDirection = .leftToRight
   private var contentVersion: UInt64 = 0
   private var uploadedVersion: UInt64 = UInt64.max
   private var uploadedBoundsSize: CGSize = CGSize(width: -1, height: -1)
   private var uploadedScale: CGFloat = 0
-  private var uploadedColorSpaceName: CFString?
-  var isDeferredInScrollView = false
+  private var uploadedColorSpace: CGColorSpace?
+  private var uploadedAlignment: NSTextAlignment = .natural
+  private var uploadedLayoutDirection: NSUserInterfaceLayoutDirection = .leftToRight
+  weak var deferredScrollView: NitroScrollView?
+  var deferredSlotIndex: Int = -1
 
   var text: String?
   var paragraphAlignment: TextAlignment?
@@ -222,6 +226,7 @@ final class LabelView: FlippedView {
     self.numberOfLines = numberOfLines
     self.lineBreakMode = lineBreakMode
     self.appliedParagraphAlignment = resolvedParagraphAlignment
+    self.appliedLayoutDirection = userInterfaceLayoutDirection
     self.isSingleLineFastPath = numberOfLines == 1 && !containsLineBreak(content)
     self.multilineAttributedText = nil
     self.cachedCTLine = nil
@@ -323,11 +328,28 @@ final class LabelView: FlippedView {
     }
   }
 
+  override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
+    get { super.userInterfaceLayoutDirection }
+    set {
+      let previous = super.userInterfaceLayoutDirection
+      super.userInterfaceLayoutDirection = newValue
+      if newValue != previous {
+        appliedParagraphAlignment = resolvedParagraphAlignment
+        appliedLayoutDirection = newValue
+        if !renderedText.isEmpty {
+          markContentDirty()
+        }
+      }
+    }
+  }
+
   override func layout() {
     super.layout()
     let alignment = resolvedParagraphAlignment
-    if alignment != appliedParagraphAlignment {
+    let direction = userInterfaceLayoutDirection
+    if alignment != appliedParagraphAlignment || direction != appliedLayoutDirection {
       appliedParagraphAlignment = alignment
+      appliedLayoutDirection = direction
       if !renderedText.isEmpty {
         markContentDirty()
       }
@@ -344,18 +366,113 @@ final class LabelView: FlippedView {
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
     let scale = currentBackingScale()
-    let csName = currentColorSpace().name
-    if (scale != uploadedScale || csName != uploadedColorSpaceName) && !renderedText.isEmpty {
+    let colorSpace = currentColorSpace()
+    if (scale != uploadedScale || !Self.colorSpacesMatch(uploadedColorSpace, colorSpace)) && !renderedText.isEmpty {
+      needsDisplay = true
+    }
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    guard window != nil, !renderedText.isEmpty else { return }
+    if deferredScrollView != nil || needsLayerUpload {
+      if visibleRect.isEmpty, let scrollView = findDeferringScrollView() {
+        scrollView.registerDeferredLabel(self)
+      } else {
+        deferredScrollView?.unregisterDeferredLabel(self)
+        needsDisplay = true
+      }
+    }
+  }
+
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    if let scrollView = deferredScrollView,
+       superview == nil || !isDescendant(of: scrollView.contentView) {
+      scrollView.unregisterDeferredLabel(self)
+    }
+    if window != nil, !needsDisplay, !renderedText.isEmpty, needsLayerUpload {
       needsDisplay = true
     }
   }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if isDeferredInScrollView {
-      isDeferredInScrollView = false
+    if window == nil {
+      deferredScrollView?.unregisterDeferredLabel(self)
+    } else if !needsDisplay, !renderedText.isEmpty, needsLayerUpload {
       needsDisplay = true
     }
+  }
+
+  @inline(__always)
+  private static func colorSpacesMatch(_ lhs: CGColorSpace?, _ rhs: CGColorSpace) -> Bool {
+    guard let lhs else { return false }
+    return lhs === rhs || lhs == rhs
+  }
+
+  private var needsLayerUpload: Bool {
+    uploadedVersion != contentVersion
+      || uploadedBoundsSize != bounds.size
+      || uploadedScale != currentBackingScale()
+      || !Self.colorSpacesMatch(uploadedColorSpace, currentColorSpace())
+      || uploadedAlignment != resolvedParagraphAlignment
+      || uploadedLayoutDirection != userInterfaceLayoutDirection
+  }
+
+  @inline(__always)
+  private static func hasNonIdentityTransform(_ view: NSView, checkActiveAnimations: Bool) -> Bool {
+    if let transformable = view as? any TransformableView {
+      if !transformable.nitroTransform.isIdentity {
+        return true
+      }
+      if checkActiveAnimations, let layer = view.layer {
+        return NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform")
+      }
+      return false
+    }
+    if view is NSClipView {
+      return false
+    }
+    if let layer = view.layer {
+      if !CATransform3DIsIdentity(layer.transform) {
+        return true
+      }
+      if checkActiveAnimations {
+        return NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform")
+      }
+    }
+    return false
+  }
+
+  /// Returns the innermost enclosing `NitroScrollView` whose `contentView.bounds` currently clips
+  /// this label, or `nil` if no `NitroScrollView` clips it or if `self` / an ancestor below that
+  /// scroll view's `contentView` has a non-identity transform (or active transform animation),
+  /// because `NSView.visibleRect` ignores `CALayer.transform`.
+  func findDeferringScrollView() -> NitroScrollView? {
+    let localBounds = bounds
+    guard localBounds.width > 0, localBounds.height > 0 else { return nil }
+    let checkActiveAnimations = NitroAnimationRegistry.hasAnyActiveAnimations
+    var sawTransform = false
+    var previous: NSView?
+    var cursor: NSView? = self
+    while let node = cursor {
+      if let scrollView = node as? NitroScrollView, previous === scrollView.contentView {
+        if sawTransform {
+          return nil
+        }
+        let clipView = scrollView.contentView
+        if !convert(localBounds, to: clipView).intersects(clipView.bounds) {
+          return scrollView
+        }
+      }
+      if !sawTransform && Self.hasNonIdentityTransform(node, checkActiveAnimations: checkActiveAnimations) {
+        sawTransform = true
+      }
+      previous = node
+      cursor = node.superview
+    }
+    return nil
   }
 
   private func currentBackingScale() -> CGFloat {
@@ -449,22 +566,27 @@ final class LabelView: FlippedView {
   override func updateLayer() {
     let scale = currentBackingScale()
     let colorSpace = currentColorSpace()
-    let colorSpaceName = colorSpace.name
     let size = bounds.size
+    let alignment = resolvedParagraphAlignment
+    let layoutDirection = userInterfaceLayoutDirection
     if uploadedVersion == contentVersion
       && uploadedBoundsSize == size
       && uploadedScale == scale
-      && uploadedColorSpaceName == colorSpaceName {
+      && Self.colorSpacesMatch(uploadedColorSpace, colorSpace)
+      && uploadedAlignment == alignment
+      && uploadedLayoutDirection == layoutDirection {
       return
     }
 
     let contentRect = currentContentRect()
     guard !renderedText.isEmpty, contentRect.width > 0, contentRect.height > 0 else {
+      deferredScrollView?.unregisterDeferredLabel(self)
       uploadedVersion = contentVersion
       uploadedBoundsSize = size
       uploadedScale = scale
-      uploadedColorSpaceName = colorSpaceName
-      isDeferredInScrollView = false
+      uploadedColorSpace = colorSpace
+      uploadedAlignment = alignment
+      uploadedLayoutDirection = layoutDirection
       if let layer = self.layer, layer.contents != nil {
         NitroAnimationContext.performWithoutImplicitAnimations {
           layer.contents = nil
@@ -473,27 +595,30 @@ final class LabelView: FlippedView {
       return
     }
 
-    // Avoid eagerly rasterizing offscreen labels inside non-virtualized ScrollViews;
-    // NitroScrollView marks them needsDisplay as soon as they intersect visibleRect.
-    if window != nil,
-       visibleRect.isEmpty,
-       let scrollView = enclosingScrollView as? NitroScrollView {
-      if !isDeferredInScrollView {
-        isDeferredInScrollView = true
-        scrollView.registerDeferredLabel(self)
+    // Avoid eagerly rasterizing offscreen or hidden labels.
+    // - Hidden labels leave `uploadedVersion` stale and re-evaluate in `viewDidUnhide()`.
+    // - Zero `alphaValue` does not empty `visibleRect` in AppKit, so transparent labels in the
+    //   viewport rasterize normally.
+    // - `findDeferringScrollView()` returns `nil` when `self` or an ancestor below the clipping
+    //   `contentView` has a non-identity `layer.transform` (or active transform animation), since
+    //   `visibleRect` ignores layer transforms. Presentation-layer spring overshoot of an animated
+    //   frame whose model rect remains outside the clip view is not exempted so batch offscreen
+    //   layout animations stay deferred.
+    if window != nil, visibleRect.isEmpty {
+      if isHiddenOrHasHiddenAncestor {
+        deferredScrollView?.unregisterDeferredLabel(self)
+        return
       }
-      return
+      if let scrollView = findDeferringScrollView() {
+        scrollView.registerDeferredLabel(self)
+        return
+      }
     }
-    isDeferredInScrollView = false
-
-    uploadedVersion = contentVersion
-    uploadedBoundsSize = size
-    uploadedScale = scale
-    uploadedColorSpaceName = colorSpaceName
+    deferredScrollView?.unregisterDeferredLabel(self)
 
     let layer = ensureLayer()
-    let alignment = resolvedParagraphAlignment
     appliedParagraphAlignment = alignment
+    appliedLayoutDirection = layoutDirection
 
     // Single-line fast path: rasterize only the tight glyph width instead of the full view width
     // when there are no content insets, and position via layer.contentsGravity at native scale.
@@ -503,6 +628,12 @@ final class LabelView: FlippedView {
         style: style,
         baseLine: baseLine
       ) else {
+        uploadedVersion = contentVersion
+        uploadedBoundsSize = size
+        uploadedScale = scale
+        uploadedColorSpace = colorSpace
+        uploadedAlignment = alignment
+        uploadedLayoutDirection = layoutDirection
         NitroAnimationContext.performWithoutImplicitAnimations {
           layer.contents = nil
         }
@@ -544,7 +675,7 @@ final class LabelView: FlippedView {
           gravity = .center
           drawX = (bitmapWidthPt - drawWidth) / 2
         case .natural:
-          if userInterfaceLayoutDirection == .rightToLeft {
+          if layoutDirection == .rightToLeft {
             gravity = .right
             drawX = bitmapWidthPt - drawWidth
           } else {
@@ -563,7 +694,7 @@ final class LabelView: FlippedView {
         case .center:
           drawX = contentRect.minX + (contentRect.width - drawWidth) / 2
         case .natural:
-          drawX = userInterfaceLayoutDirection == .rightToLeft
+          drawX = layoutDirection == .rightToLeft
             ? contentRect.maxX - drawWidth
             : contentRect.minX
         default:
@@ -580,6 +711,12 @@ final class LabelView: FlippedView {
       CTLineDraw(lineToDraw, ctx)
 
       let image = ctx.makeImage()
+      uploadedVersion = contentVersion
+      uploadedBoundsSize = size
+      uploadedScale = scale
+      uploadedColorSpace = colorSpace
+      uploadedAlignment = alignment
+      uploadedLayoutDirection = layoutDirection
       NitroAnimationContext.performWithoutImplicitAnimations {
         layer.contentsScale = scale
         layer.contentsGravity = gravity
@@ -614,6 +751,12 @@ final class LabelView: FlippedView {
     NSGraphicsContext.current = previous
 
     let image = ctx.makeImage()
+    uploadedVersion = contentVersion
+    uploadedBoundsSize = size
+    uploadedScale = scale
+    uploadedColorSpace = colorSpace
+    uploadedAlignment = alignment
+    uploadedLayoutDirection = layoutDirection
     NitroAnimationContext.performWithoutImplicitAnimations {
       layer.contentsScale = scale
       layer.contentsGravity = .resize

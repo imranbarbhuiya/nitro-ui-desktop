@@ -255,6 +255,30 @@ export async function runProgrammaticChecks(
       passed: f2.height > f1.height * 1.5 && approxEqual(f3.height, 32, 1.5) && fitsWithoutWrapping,
       detail: `1-line=${f1.height.toFixed(1)}, 2-line=${f2.height.toFixed(1)}, lineHeight32=${f3.height.toFixed(1)}, ownWidth=${natural.width.toFixed(1)}->h(${natural.height.toFixed(1)}/${atOwnWidth.height.toFixed(1)})`,
     })
+
+    // Single-line NLMarkDirty skip must not leave stale cached widths in Starlight across multi-constraint solves.
+    const multiConstraint = new Label()
+    multiConstraint.text = 'Short'
+    multiConstraint.fontSize = 15
+    multiConstraint.numberOfLines = 1
+    multiConstraint.afterUpdate()
+    const nMulti = getViewLayoutNode(multiConstraint)
+    nl.NLSolve(nMulti, Number.NaN, Number.NaN)
+    nl.NLApplyLayout(nMulti)
+    const shortNaturalW = multiConstraint.getFrame().width
+    nl.NLSolve(nMulti, 30, Number.NaN)
+    nl.NLApplyLayout(nMulti)
+    const clampedW = multiConstraint.getFrame().width
+    multiConstraint.text = 'Much longer single-line string that must invalidate cached unconstrained width'
+    multiConstraint.afterUpdate()
+    nl.NLSolve(nMulti, Number.NaN, Number.NaN)
+    nl.NLApplyLayout(nMulti)
+    const expandedNaturalW = multiConstraint.getFrame().width
+    outcomes.push({
+      name: 'partA.9.labelSingleLineMultiConstraintDirty',
+      passed: expandedNaturalW > shortNaturalW * 3 && approxEqual(clampedW, 30, 1),
+      detail: `shortW=${shortNaturalW.toFixed(1)}, clampedW=${clampedW.toFixed(1)}, expandedW=${expandedNaturalW.toFixed(1)}`,
+    })
   }
 
   // Part A #10: Platform.OS and Platform.select (macOS match + iOS fallback, static and dynamic)
@@ -558,6 +582,31 @@ export async function runProgrammaticChecks(
         name: 'partA2.pauseResumeCompletes',
         passed: approxEqual(finishedX, 110, 3),
         detail: `finishedX=${finishedX.toFixed(1)}`,
+      })
+    }
+
+    // 4c. Interrupting a transform animation returning to identity must allow resetting layer.transform to identity.
+    {
+      const box = Application.createView()
+      box.setFrame({ x: 10, y: 10, width: 40, height: 40 })
+      box.setTranslation(120, 0, 0)
+      rootView.appendChild(box)
+      await sleep(30)
+      const backAnim = box.animate(0.3, AnimationCurve.Linear, () => {
+        box.setTranslation(0, 0, 0)
+      })
+      backAnim.startAnimation()
+      await sleep(80)
+      backAnim.stopAnimation(true)
+      const frozenX = box.getFrameInWindow().x
+      box.setTranslation(0, 0, 0)
+      await sleep(20)
+      const resetX = box.getFrameInWindow().x
+      rootView.removeChild(box)
+      outcomes.push({
+        name: 'partA2.interruptedTransformResetToIdentity',
+        passed: frozenX > 25 && frozenX < 125 && approxEqual(resetX, 10, 1.5),
+        detail: `frozenX=${frozenX.toFixed(1)}, resetX=${resetX.toFixed(1)}`,
       })
     }
 
