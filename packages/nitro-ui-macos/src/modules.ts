@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { readFile, realpath } from 'node:fs/promises'
+import { readFile, readdir, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { dirname, extname, join, relative } from 'node:path'
 import { z } from 'zod'
 import { fileExists, isMissingFile, writeChanged } from './files'
 import { packageDirectory, readPackageManifest, tryPackageDirectory } from './packageDirectory'
@@ -47,6 +47,14 @@ export interface DiscoveredMacModule {
   namespace: string
   source: 'dependency' | 'configured'
   overlay: boolean
+  /** Listed in `nativeModules.include`, so it's linked even if its manifest doesn't declare macOS. */
+  forced: boolean
+}
+
+/** Package names from `nativeModules` in macos/config.json. */
+export interface NativeModuleOverrides {
+  include: string[]
+  exclude: string[]
 }
 
 export interface SkippedMacModule {
@@ -154,6 +162,53 @@ export function packageDeclaresMacOS(manifestContents: string): boolean {
   return false
 }
 
+const iosOnlyFrameworks = ['UIKit', 'MessageUI', 'CarPlay']
+const iosOnlyImport = new RegExp(
+  `^\\s*(?:(?:@\\w+|public|package|internal|fileprivate|private)\\s+)*import\\s+(?:(?:class|struct|enum|protocol|func|typealias)\\s+)?(${iosOnlyFrameworks.join('|')})\\b` +
+  `|^\\s*(?:#\\s*(?:import|include)\\s*<|@import\\s+)(${iosOnlyFrameworks.join('|')})\\b`,
+)
+
+/** The iOS-only framework a Swift or Objective-C file imports outside of any `#if`, where a module can't be excluding it on macOS. */
+export function unconditionalIOSImport(source: string): string | undefined {
+  let depth = 0
+  for (const line of source.split('\n')) {
+    if (/^\s*#\s*if/.test(line)) depth++
+    else if (/^\s*#\s*endif\b/.test(line)) depth--
+    else if (depth === 0) {
+      const match = iosOnlyImport.exec(line)
+      if (match !== null) return match[1] ?? match[2]
+    }
+  }
+  return undefined
+}
+
+const nonSourceDirectories = new Set(['node_modules', 'nitrogen', 'android', 'example', 'examples', 'Tests', 'tests'])
+
+/** NitroUI's module template declares macOS in every Package.swift, so a module supports macOS only if its sources also build there. */
+async function findIOSOnlyImport(directory: string): Promise<{ file: string; framework: string } | undefined> {
+  const entries = await readdir(directory, { withFileTypes: true })
+  for (const entry of entries) {
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) {
+      if (entry.name.startsWith('.') || nonSourceDirectories.has(entry.name)) continue
+      const found = await findIOSOnlyImport(path)
+      if (found !== undefined) return found
+    } else if (['.swift', '.m', '.mm', '.h'].includes(extname(entry.name))) {
+      const framework = unconditionalIOSImport(await readFile(path, 'utf8'))
+      if (framework !== undefined) return { file: path, framework: framework }
+    }
+  }
+  return undefined
+}
+
+/** Adds macOS to a manifest that doesn't declare it, for a module listed in `nativeModules.include`. */
+export function addMacOSPlatform(manifestContents: string, platform: string): string {
+  if (packageDeclaresMacOS(manifestContents)) return manifestContents
+  const patched = manifestContents.replace(/\bplatforms\s*:\s*\[/, (match) => `${match}${platform}, `)
+  if (packageDeclaresMacOS(patched) === false) throw new Error('Package.swift has no platforms list to add macOS to.')
+  return patched
+}
+
 async function findDependencyManifest(name: string, searchPaths: string[]): Promise<string | undefined> {
   for (const searchPath of searchPaths) {
     const path = join(searchPath, name, 'package.json')
@@ -233,7 +288,11 @@ async function findCandidateDirectories(
   return directories
 }
 
-export async function discoverMacModules(root: string, patterns: string[]): Promise<ModuleDiscoveryResult> {
+export async function discoverMacModules(
+  root: string,
+  patterns: string[],
+  overrides: NativeModuleOverrides = { include: [], exclude: [] },
+): Promise<ModuleDiscoveryResult> {
   const candidates = await findCandidateDirectories(root, patterns)
   const sortedDirectories = Array.from(candidates.keys()).sort()
 
@@ -262,6 +321,17 @@ export async function discoverMacModules(root: string, patterns: string[]): Prom
     names.add(wrapper)
     namespaces.add(namespace)
 
+    if (overrides.exclude.includes(entry.packageName)) {
+      skipped.push({
+        packageName: entry.packageName,
+        name: name,
+        directory: directory,
+        reason: 'excluded in macos/config.json',
+      })
+      continue
+    }
+    const forced = overrides.include.includes(entry.packageName)
+
     const isOverlay = OVERLAY_MODULES.has(entry.packageName)
     if (isOverlay) {
       included.push({
@@ -272,6 +342,7 @@ export async function discoverMacModules(root: string, patterns: string[]): Prom
         namespace: namespace,
         source: entry.source,
         overlay: true,
+        forced: false,
       })
       continue
     }
@@ -288,12 +359,23 @@ export async function discoverMacModules(root: string, patterns: string[]): Prom
     }
 
     const manifestContents = await readFile(packageSwiftPath, 'utf8')
-    if (packageDeclaresMacOS(manifestContents) === false) {
+    if (forced === false && packageDeclaresMacOS(manifestContents) === false) {
       skipped.push({
         packageName: entry.packageName,
         name: name,
         directory: directory,
-        reason: 'Package.swift does not declare macOS support',
+        reason: 'Package.swift does not declare macOS support. To try it anyway, add it to nativeModules.include in macos/config.json',
+      })
+      continue
+    }
+
+    const iosImport = forced ? undefined : await findIOSOnlyImport(directory)
+    if (iosImport !== undefined) {
+      skipped.push({
+        packageName: entry.packageName,
+        name: name,
+        directory: directory,
+        reason: `${relative(directory, iosImport.file)} imports ${iosImport.framework}, which macOS doesn't have`,
       })
       continue
     }
@@ -306,6 +388,7 @@ export async function discoverMacModules(root: string, patterns: string[]): Prom
       namespace: namespace,
       source: entry.source,
       overlay: false,
+      forced: forced,
     })
   }
 

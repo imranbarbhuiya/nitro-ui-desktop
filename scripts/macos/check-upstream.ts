@@ -14,6 +14,7 @@ const UPSTREAM_PACKAGES = [
   'nitro-ui-core',
   'nitro-ui-runtime',
   'nitro-networking',
+  'nitro-mmkv',
   'nitro-ui-dev',
   'nitro-ui-glass',
   'nitro-ui-navigation',

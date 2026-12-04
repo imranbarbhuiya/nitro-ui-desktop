@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { discoverMacModules, packageDeclaresMacOS } from '../src/modules'
+import { addMacOSPlatform, discoverMacModules, packageDeclaresMacOS, unconditionalIOSImport } from '../src/modules'
 
 describe('packageDeclaresMacOS', () => {
   test('detects macOS in single-line and multiline platforms declarations', () => {
@@ -165,5 +165,72 @@ describe('discoverMacModules', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('unconditionalIOSImport', () => {
+  test('finds iOS-only imports that macOS would compile', () => {
+    expect(unconditionalIOSImport('import Foundation\nimport UIKit\n')).toBe('UIKit')
+    expect(unconditionalIOSImport('internal import UIKit')).toBe('UIKit')
+    expect(unconditionalIOSImport('@preconcurrency public import UIKit')).toBe('UIKit')
+    expect(unconditionalIOSImport('import class UIKit.UIView')).toBe('UIKit')
+    expect(unconditionalIOSImport('#import <UIKit/UIKit.h>')).toBe('UIKit')
+    expect(unconditionalIOSImport('#if DEBUG\nlet a = 1\n#endif\nimport MessageUI')).toBe('MessageUI')
+  })
+
+  test('allows conditional imports and other frameworks', () => {
+    expect(unconditionalIOSImport('#if canImport(UIKit)\nimport UIKit\n#endif')).toBeUndefined()
+    expect(unconditionalIOSImport('#if os(macOS)\nimport AppKit\n#else\nimport UIKit\n#endif')).toBeUndefined()
+    expect(unconditionalIOSImport('// import UIKit\nimport UIKitPlus\nimport Security')).toBeUndefined()
+  })
+})
+
+describe('native module overrides', () => {
+  async function app(sources: Record<string, string>): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-overrides-test-'))
+    await mkdir(join(dir, 'node_modules/haptics/ios'), { recursive: true })
+    await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'consumer', dependencies: { haptics: '1.0.0' } }))
+    await writeFile(join(dir, 'node_modules/haptics/package.json'), JSON.stringify({ name: 'haptics', version: '1.0.0' }))
+    await writeFile(
+      join(dir, 'node_modules/haptics/nitro.json'),
+      JSON.stringify({ environment: 'bare', cxxNamespace: ['haptics'], apple: { moduleName: 'NitroHaptics' } }),
+    )
+    for (const [path, contents] of Object.entries(sources)) {
+      await writeFile(join(dir, 'node_modules/haptics', path), contents)
+    }
+    return dir
+  }
+
+  const declaresMacOS = 'let package = Package(name: "NitroHaptics", platforms: [.iOS(.v16), .macOS(.v13)])'
+
+  test('skips a module that declares macOS but imports UIKit, unless it is included', async () => {
+    const dir = await app({ 'Package.swift': declaresMacOS, 'ios/Haptics.swift': 'import UIKit' })
+    try {
+      const detected = await discoverMacModules(dir, [])
+      expect(detected.included).toEqual([])
+      expect(detected.skipped[0]?.reason).toBe("ios/Haptics.swift imports UIKit, which macOS doesn't have")
+      const forced = await discoverMacModules(dir, [], { include: ['haptics'], exclude: [] })
+      expect(forced.included.map((module) => [module.packageName, module.forced])).toEqual([['haptics', true]])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('leaves out an excluded module', async () => {
+    const dir = await app({ 'Package.swift': declaresMacOS, 'ios/Haptics.swift': 'import Foundation' })
+    try {
+      expect((await discoverMacModules(dir, [])).included).toHaveLength(1)
+      const excluded = await discoverMacModules(dir, [], { include: [], exclude: ['haptics'] })
+      expect(excluded.included).toEqual([])
+      expect(excluded.skipped[0]?.reason).toBe('excluded in macos/config.json')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('adds macOS to a manifest that does not declare it', () => {
+    expect(addMacOSPlatform('Package(name: "A", platforms: [.iOS(.v16)])', '.macOS(.v13)')).toBe('Package(name: "A", platforms: [.macOS(.v13), .iOS(.v16)])')
+    expect(addMacOSPlatform(declaresMacOS, '.macOS(.v14)')).toBe(declaresMacOS)
+    expect(() => addMacOSPlatform('Package(name: "A")', '.macOS(.v13)')).toThrow('no platforms list')
   })
 })

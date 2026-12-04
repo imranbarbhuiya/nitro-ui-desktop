@@ -126,6 +126,11 @@ export const macOSConfigSchema = z.object({
       }
     })
     .default('13.0'),
+  /** Native modules to link or leave out by package name, overriding detection. */
+  nativeModules: z.object({
+    include: z.array(z.string().min(1)).default([]),
+    exclude: z.array(z.string().min(1)).default([]),
+  }).prefault({}),
   /** Optional entry file relative to app root (falls back to app.json entry, then src/index.tsx). */
   entry: z.string().min(1).optional(),
   /** Optional icon path (.icns, .iconset, or .png) relative to app root. */
@@ -227,6 +232,7 @@ export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig
     layoutEngine: layoutEngine,
     reactCompiler: appConfig.reactCompiler,
     modules: appConfig.modules,
+    nativeModules: macConfig.nativeModules,
     iosProject: appConfig.ios.project,
     iosScheme: appConfig.ios.scheme,
   }

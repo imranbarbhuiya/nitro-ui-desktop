@@ -18,6 +18,7 @@ export const REQUIRED_NITRO_UI_PACKAGES = [
 ] as const
 
 export const OPTIONAL_CHECKED_NITRO_UI_PACKAGES = [
+  'nitro-mmkv',
   'nitro-ui-cli',
   'nitro-ui-glass',
   'nitro-ui-layout-starlight',
@@ -41,6 +42,7 @@ export function expectedVersionForPackage(name: string): string | undefined {
   }
   if (
     name === 'nitro-hermes' ||
+    name === 'nitro-mmkv' ||
     name === 'nitro-networking' ||
     name.startsWith('nitro-ui-')
   ) {

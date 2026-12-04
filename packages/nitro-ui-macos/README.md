@@ -105,11 +105,37 @@ if (Platform.OS === 'macos') {
 
 ## Autolinking native modules
 
-`nitro-ui-macos prepare` discovers bare Nitro modules in your `package.json` dependencies and configured `app.json` `modules` globs (such as `Modules/*`):
+`nitro-ui-macos prepare` finds bare Nitro modules in your `package.json` dependencies and the `modules` globs in `app.json`, such as `Modules/*`. It links a module when:
 
-- A module opts in to macOS by declaring `.macOS(...)` in its `Package.swift` `platforms` array (for example `nitro-mmkv` and `nitro-ui-desktop`).
-- `nitro-ui-glass` is linked automatically through the `nitro-ui-macos` overlay.
-- Modules without macOS support are skipped with a warning naming the package; calling them from JS fails cleanly at runtime.
+- its `Package.swift` declares `.macOS(...)`, and
+- its Swift and Objective-C sources don't import UIKit, MessageUI or CarPlay outside of an `#if`. NitroUI's module template declares macOS for every module, so the manifest alone doesn't show that it builds there.
+
+`nitro-ui-glass` always links, with the implementation from this package. Other modules are skipped, and `prepare` prints why. Importing a skipped module's JavaScript on macOS can throw, so guard it with `Platform.OS`.
+
+Override the choice in `macos/config.json`:
+
+```json
+{
+  "nativeModules": {
+    "include": ["nitro-sqlite"],
+    "exclude": ["some-module"]
+  }
+}
+```
+
+`include` links a module even if it doesn't declare macOS. `exclude` leaves out a module that doesn't compile.
+
+Tested on macOS:
+
+| Library | Result |
+| --- | --- |
+| `nitro-networking` 0.3.0, `nitro-ui-glass` 0.3.0 | Work |
+| `nitro-mmkv` 0.3.0 | Works. Data is stored in Application Support, under the app's bundle identifier |
+| `nitro-sqlite` 11.0.0-alpha.1 | Works with `nativeModules.include`. Outside the App Sandbox it stores databases in Documents, so set `NitroSQLite_DatabaseLocation` to `ApplicationSupport` in `macos/Info.plist` and pass your own `location` |
+| `nitro-motion` 0.1.0, `@nitro-ui-native-components/pressable` 0.1.0 | JavaScript only. Load and render; not tested further |
+| `nitro-keychain` 0.1.0 | Compiles and links; not run |
+
+Libraries for React Native's `react-native-nitro-modules` don't work in NitroUI on any platform unless they also ship a bare module.
 
 ## What works
 
@@ -126,7 +152,7 @@ See the complete member-by-member NitroUI `0.3.0` matrix in [`PARITY.md`](https:
 ## What does not work / limitations
 
 - Requires exact NitroUI `0.3.0` and `nitro-core` `1.0.0-alpha.nightly.137.gd4793c40b8b8` (see [`CONTRIBUTING.md`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/CONTRIBUTING.md) for upgrading to newer NitroUI releases)
-- iOS-only Nitro modules that do not declare `.macOS(...)` in `Package.swift` are skipped on macOS
+- Native modules without macOS support are skipped (see [Autolinking native modules](#autolinking-native-modules))
 - No `.macos.ts(x)` file extension resolution (matching upstream NitroUI 0.3.0, which uses `Platform.OS` and `Platform.select`)
 - Hardware/mobile-only APIs are intentional no-ops or return platform-appropriate values: `Screen.brightness` returns `NaN`, `Screen.displayCornerRadii` returns zeros, `WindowScene.homeIndicatorAutoHidden` and `statusBarStyle` are no-ops, `NavigationScreen` Android back hooks are no-ops, and `TextInput` touch-keyboard props (`keyboardType`, `returnKeyType`, `enablesReturnKeyAutomatically`, `textContentType`, `autoCapitalize`, `autoComplete`) are no-ops on macOS; full details are in [`PARITY.md`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/PARITY.md)
 - `package --sign` and `--notarize` wrap Apple's `codesign`, `notarytool`, and `stapler` tools and require your own Apple Developer ID certificate and notarytool keychain profile

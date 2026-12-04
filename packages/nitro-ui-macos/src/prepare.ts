@@ -8,7 +8,7 @@ import {
   type ResolvedMacOSConfig,
 } from './config'
 import { fileExists, linkPath, writeChanged } from './files'
-import { discoverMacModules, generateMacModules, type DiscoveredMacModule, type SkippedMacModule } from './modules'
+import { addMacOSPlatform, discoverMacModules, generateMacModules, type DiscoveredMacModule, type SkippedMacModule } from './modules'
 import { packageRoot, resolutionRoots } from './packageDirectory'
 import { verifyInstalledVersions, type ResolvedVersion } from './versions'
 
@@ -58,9 +58,12 @@ async function stageSwiftPackage(
   destinationDir: string,
   sourceDir: string,
   includeTopLevelFiles: boolean,
+  addedPlatform?: string,
 ): Promise<void> {
   await mkdir(destinationDir, { recursive: true })
-  await copyManifest(join(sourceDir, 'Package.swift'), destinationDir)
+  const manifest = await readFile(join(sourceDir, 'Package.swift'), 'utf8')
+  const contents = addedPlatform === undefined ? manifest : addMacOSPlatform(manifest, addedPlatform)
+  await writeChanged(join(destinationDir, 'Package.swift'), contents)
   const entries = await readdir(sourceDir, { withFileTypes: true })
   const expected = new Set(['Package.swift'])
   for (const entry of entries) {
@@ -311,7 +314,7 @@ export async function prepareMacOS(
     layoutEngine: config.layoutEngine,
   })
 
-  const discovery = await discoverMacModules(root, config.modules)
+  const discovery = await discoverMacModules(root, config.modules, config.nativeModules)
   for (const skipped of discovery.skipped) {
     console.warn(`[nitro-ui-macos] Skipping native module "${skipped.packageName}" (${skipped.name}): ${skipped.reason}.`)
   }
@@ -407,7 +410,10 @@ export async function prepareMacOS(
         macSourceRelative: 'macos',
       })
     } else {
-      await stageSwiftPackage(destination, module.directory, false)
+      await stageSwiftPackage(destination, module.directory, false, module.forced ? macOSPlatformClause(config.minimumMacOS) : undefined)
+      if (module.packageName === 'nitro-mmkv') {
+        await linkPath(join(destination, 'ios'), join(overlayRoot, 'nitro-mmkv/ios'))
+      }
     }
   }
 

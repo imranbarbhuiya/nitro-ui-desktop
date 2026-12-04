@@ -373,7 +373,9 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   try {
     await run(swiftBuildArgs, { cwd: root })
   } catch {
-    throw new Error('macOS native build failed. See the Swift compiler diagnostics above.')
+    const thirdParty = prepared.includedModules.filter((module) => module.overlay === false && module.packageName !== 'nitro-ui-desktop')
+    const hint = thirdParty.length === 0 ? '' : ` If they are in a native module that doesn't support macOS, add its package to nativeModules.exclude in macos/config.json (linked: ${thirdParty.map((module) => module.packageName).join(', ')}).`
+    throw new Error(`macOS native build failed. See the Swift compiler diagnostics above.${hint}`)
   }
 
   const binPathResult = await runCapture([...swiftBaseArgs, '--show-bin-path'], { cwd: root })
