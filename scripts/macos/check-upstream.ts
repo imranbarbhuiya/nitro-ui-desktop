@@ -410,6 +410,10 @@ async function diffFilteredFiles(
 
 async function main(): Promise<void> {
   const { targetVersion, baseVersion } = parseCliArgs(process.argv.slice(2))
+  if (targetVersion === baseVersion) {
+    console.log(`NitroUI ${targetVersion} is already supported.`)
+    return
+  }
   const workDir = await mkdtemp(join(tmpdir(), 'nitro-upstream-check-'))
 
   try {
