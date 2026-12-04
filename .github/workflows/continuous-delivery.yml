@@ -1,0 +1,44 @@
+name: Continuous Delivery
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+
+jobs:
+  Publish:
+    name: Publish
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      max-parallel: 1
+      matrix:
+        package: [nitro-ui-macos, nitro-ui-desktop]
+    defaults:
+      run:
+        working-directory: packages/${{ matrix.package }}
+    steps:
+      - name: Checkout Project
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org/
+          package-manager-cache: false
+      - name: Publish
+        run: |
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          if [ "desktop-v$PACKAGE_VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::${{ matrix.package }} is $PACKAGE_VERSION, but the tag is $GITHUB_REF_NAME."
+            exit 1
+          fi
+          if npm view "${{ matrix.package }}@$PACKAGE_VERSION" version >/dev/null 2>&1; then
+            echo "${{ matrix.package }}@$PACKAGE_VERSION is already published"
+          else
+            npm publish --access public --provenance
+          fi
