@@ -16,6 +16,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
 
   var isUserInteractionEnabled: Bool = true
   var nitroTransform = NitroTransformState()
+  private var hasAppliedNonIdentityTransform = false
 
   private let docView = NativeListDocumentView(frame: .zero)
   private(set) var isHorizontal = false
@@ -42,8 +43,10 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
   private weak var bindingCell: NativeListCell?
   private var isSyncingVisibleCells = false
   private var isProgrammaticScroll = false
+  private var didSyncDuringProgrammaticScroll = false
   private var hasScheduledSizeReposition = false
   private var lastSyncMainOffset: Double = 0
+  private var lastSyncedRange: ClosedRange<Int>?
 
   private var boundsObserver: NSObjectProtocol?
   private var liveScrollStartObserver: NSObjectProtocol?
@@ -173,9 +176,16 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
   }
 
   func applyNitroTransform() {
+    if nitroTransform.isIdentity
+      && !hasAppliedNonIdentityTransform
+      && !NitroAnimationContext.isAnimating
+      && !NitroAnimationRegistry.hasAnyActiveAnimations {
+      return
+    }
     if !wantsLayer { wantsLayer = true }
     guard let layer = self.layer else { return }
     let target = nitroTransform.makeCATransform3D(for: bounds.size)
+    hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
     if !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
        CATransform3DEqualToTransform(layer.transform, target) {
       return
@@ -315,6 +325,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     cellRenderer = nil
     onApplied = nil
     snapshot = nil
+    lastSyncedRange = nil
   }
 
   func updateFrame(_ frame: CGRect, estimatedItemSize: Double, contentPadding: NSEdgeInsets) -> Bool {
@@ -335,12 +346,18 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     crossAxisSize = nextCrossAxisSize
 
     if self.frame != frame {
+      lastSyncedRange = nil
       NitroAnimationContext.performWithoutImplicitAnimations {
         self.frame = frame
       }
     }
 
+    if crossAxisChanged || paddingChanged {
+      lastSyncedRange = nil
+    }
+
     if previousEstimate != estimatedItemSize, let snapshot {
+      lastSyncedRange = nil
       rebuildFenwickForUnmeasured(snapshot: snapshot)
     }
 
@@ -358,6 +375,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       cellRenderer = nil
       onApplied = nil
       anchorId = nil
+      lastSyncedRange = nil
       measuredExtents.removeAll()
       fenwick = NativeListFenwickTree()
       disposeAllCells()
@@ -370,6 +388,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       snapshot = target
       cellRenderer = renderer
       onApplied = completion
+      lastSyncedRange = nil
 
       let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
       let animate = shouldAnimate && !reduceMotion && previousSnapshot != nil
@@ -389,20 +408,8 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       }
       activeCells.removeAll(keepingCapacity: true)
 
-      // Rebuild Fenwick tree for the new snapshot in O(N).
-      let itemCount = target.items.count
-      var extents = [Double](repeating: estimatedItemSize, count: itemCount)
-      let hasMeasured = !measuredExtents.isEmpty
-      for i in 0 ..< itemCount {
-        let item = target.items[i]
-        if let explicit = explicitMainExtent(for: item) {
-          extents[i] = explicit
-        } else if hasMeasured, let cached = measuredExtents[item.id] {
-          // Reuse cached measurement as initial extent (re-measured on bind if version/crossAxis changed).
-          extents[i] = cached.extent
-        }
-      }
-      fenwick = NativeListFenwickTree(values: extents)
+      // Rebuild Fenwick tree: O(1) and zero allocation when all rows share one uniform extent.
+      fenwick = makeFenwick(for: target)
       updateDocumentSize()
 
       if anchorId != nil {
@@ -417,9 +424,9 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       var animatingOutgoing: [NativeListCell] = []
       var keptCellByNewIndex: [Int: NativeListCell] = [:]
       for (id, cell) in oldCellsById {
-        if let newIndex = target.indices[id] {
-          let newItem = target.items[newIndex]
-          if let range, range.contains(newIndex), cell.itemType == newItem.type {
+        if let newIndex = target.index(of: id, hintedAt: cell.boundIndex) {
+          let newType = target.type(at: newIndex)
+          if let range, range.contains(newIndex), cell.itemType == newType {
             keptCellByNewIndex[newIndex] = cell
           } else {
             recycleCell(cell)
@@ -442,30 +449,34 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       if let range {
         isSyncingVisibleCells = true
         for index in range {
-          let item = target.items[index]
+          let itemId = target.id(at: index)
+          let itemType = target.type(at: index)
+          let itemVersion = target.version(at: index)
+          let itemWidth = target.width(at: index)
+          let itemHeight = target.height(at: index)
           let cell: NativeListCell
-          let isNewInSnapshot = previousSnapshot?.indices[item.id] == nil
+          let isNewInSnapshot = animate && previousSnapshot?.index(of: itemId, hintedAt: index) == nil
           if let kept = keptCellByNewIndex[index] {
             cell = kept
             activeCells[index] = cell
             let needsRebind =
               crossAxisChanged
-              || cell.boundVersion != item.version
+              || cell.boundVersion != itemVersion
               || cell.boundIndex != index
               || cell.boundCrossAxisSize != crossAxisSize
-              || cell.boundExplicitWidth != item.width
-              || cell.boundExplicitHeight != item.height
+              || cell.boundExplicitWidth != itemWidth
+              || cell.boundExplicitHeight != itemHeight
             if needsRebind {
-              bind(cell, item: item, index: index)
+              bind(cell, snapshot: target, index: index)
             }
           } else {
-            cell = dequeueCell(for: item.type)
+            cell = dequeueCell(for: itemType)
             if cell.cellView.superview !== docView {
               docView.addSubview(cell.cellView)
             }
             activeCells[index] = cell
-            bind(cell, item: item, index: index)
-            if animate && isNewInSnapshot {
+            bind(cell, snapshot: target, index: index)
+            if isNewInSnapshot {
               insertedCells.append(cell)
             }
           }
@@ -485,9 +496,9 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
 
       // Compute final frames and check whether any visible cell moved.
       for (index, cell) in activeCells {
-        let item = target.items[index]
-        let targetFrame = frameForItem(at: index, item: item)
-        if animate, let oldFrame = oldFramesById[item.id], oldFrame != targetFrame {
+        let itemId = target.id(at: index)
+        let targetFrame = frameForItem(at: index, snapshot: target)
+        if animate, let oldFrame = oldFramesById[itemId], oldFrame != targetFrame {
           cell.cellView.frame = oldFrame
           movedCells.append((cell: cell, from: oldFrame, to: targetFrame))
         } else {
@@ -499,10 +510,11 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       }
 
       CATransaction.commit()
+      lastSyncedRange = desiredCellRange()
 
       // Prune measured extents for deleted items when the map grows noticeably.
-      if measuredExtents.count > max(256, target.items.count) {
-        measuredExtents = measuredExtents.filter { target.indices[$0.key] != nil }
+      if measuredExtents.count > max(256, target.count) {
+        measuredExtents = measuredExtents.filter { target.index(of: $0.key) != nil }
       }
 
       let hasAnimations = animate && (!animatingOutgoing.isEmpty || !insertedCells.isEmpty || !movedCells.isEmpty)
@@ -546,13 +558,13 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       return
     }
     if crossAxisChanged {
+      lastSyncedRange = nil
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       isSyncingVisibleCells = true
       for (index, cell) in activeCells {
-        guard index < snapshot.items.count else { continue }
-        let item = snapshot.items[index]
-        bind(cell, item: item, index: index)
+        guard index < snapshot.count else { continue }
+        bind(cell, snapshot: snapshot, index: index)
       }
       isSyncingVisibleCells = false
       updateDocumentSize()
@@ -573,19 +585,19 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     guard let index = cell.boundIndex,
           activeCells[index] === cell,
           let snapshot,
-          index < snapshot.items.count else { return }
-    let item = snapshot.items[index]
-    guard explicitMainExtent(for: item) == nil else { return }
+          index < snapshot.count else { return }
+    guard snapshot.explicitMainExtent(at: index, isHorizontal: isHorizontal) == nil else { return }
     let newExtent = max(0.0, Double(isHorizontal ? size.width : size.height))
-    let oldExtent = fenwick.values[index]
+    let oldExtent = fenwick.extent(at: index)
     guard abs(newExtent - oldExtent) > 0.25 else { return }
 
-    measuredExtents[item.id] = MeasuredExtent(
+    measuredExtents[snapshot.id(at: index)] = MeasuredExtent(
       extent: newExtent,
-      version: item.version,
+      version: snapshot.version(at: index),
       crossAxisSize: crossAxisSize
     )
     fenwick.set(at: index, to: newExtent)
+    lastSyncedRange = nil
 
     guard !hasScheduledSizeReposition else { return }
     hasScheduledSizeReposition = true
@@ -613,13 +625,19 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       }
     }
     guard !isSyncingVisibleCells else { return }
+    if isProgrammaticScroll {
+      didSyncDuringProgrammaticScroll = true
+    }
     syncVisibleCells()
   }
 
   func scrollToOffsetProgrammatically(_ point: CGPoint) {
     anchorId = nil
+    didSyncDuringProgrammaticScroll = false
     scrollProgrammatically(to: point)
-    syncVisibleCells()
+    if !didSyncDuringProgrammaticScroll {
+      syncVisibleCells()
+    }
   }
 
   private func scrollProgrammatically(to point: CGPoint) {
@@ -657,16 +675,24 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
   }
 
   private func syncVisibleCells() {
-    guard let snapshot, !snapshot.items.isEmpty else { return }
+    guard let snapshot, !snapshot.isEmpty else { return }
     guard bounds.width > 0 && bounds.height > 0 else { return }
     guard !isSyncingVisibleCells else { return }
+
+    let range = desiredCellRange()
+    let visibleStartOrigin = mainAxisOffset(of: contentView.bounds.origin)
+    if range == lastSyncedRange {
+      let expectedCount = range?.count ?? 0
+      if activeCells.count == expectedCount {
+        lastSyncMainOffset = visibleStartOrigin - leadingPadding
+        return
+      }
+    }
 
     isSyncingVisibleCells = true
     CATransaction.begin()
     CATransaction.setDisableActions(true)
 
-    let range = desiredCellRange()
-    let visibleStartOrigin = mainAxisOffset(of: contentView.bounds.origin)
     var aboveViewportDelta: Double = 0
 
     // 1. Recycle cells outside desired range.
@@ -691,18 +717,17 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     var extentChanged = false
     if let range {
       for index in range {
-        let item = snapshot.items[index]
         if activeCells[index] != nil {
           continue
         }
-        let oldExtent = fenwick.values[index]
+        let oldExtent = fenwick.extent(at: index)
         let itemOriginBefore = leadingPadding + fenwick.prefixSum(before: index)
-        let cell = dequeueCell(for: item.type)
+        let cell = dequeueCell(for: snapshot.type(at: index))
         if cell.cellView.superview !== docView {
           docView.addSubview(cell.cellView)
         }
         activeCells[index] = cell
-        let measuredDelta = bind(cell, item: item, index: index)
+        let measuredDelta = bind(cell, snapshot: snapshot, index: index)
         if abs(measuredDelta) > 0.25 {
           extentChanged = true
           // Preserve visual scroll position when a row strictly above the visible viewport changes size.
@@ -730,10 +755,9 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     if let range {
       var cursor = leadingPadding + fenwick.prefixSum(before: range.lowerBound)
       for index in range {
-        let extent = fenwick.values[index]
+        let extent = fenwick.extent(at: index)
         if let cell = activeCells[index] {
-          let item = snapshot.items[index]
-          let frame = makeCellFrame(mainOrigin: cursor, mainExtent: extent, item: item)
+          let frame = makeCellFrame(mainOrigin: cursor, mainExtent: extent, snapshot: snapshot, index: index)
           if cell.cellView.frame != frame {
             cell.cellView.frame = frame
           }
@@ -743,23 +767,23 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     }
 
     CATransaction.commit()
+    lastSyncedRange = extentChanged ? nil : range
     lastSyncMainOffset = visibleStartOrigin - leadingPadding
     isSyncingVisibleCells = false
   }
 
   private func ensureVisibleCellsBoundWithoutAnimation() {
-    guard let snapshot, !snapshot.items.isEmpty else { return }
+    guard let snapshot, !snapshot.isEmpty else { return }
     guard let range = desiredCellRange() else { return }
     isSyncingVisibleCells = true
     var extentChanged = false
     for index in range where activeCells[index] == nil {
-      let item = snapshot.items[index]
-      let cell = dequeueCell(for: item.type)
+      let cell = dequeueCell(for: snapshot.type(at: index))
       if cell.cellView.superview !== docView {
         docView.addSubview(cell.cellView)
       }
       activeCells[index] = cell
-      let delta = bind(cell, item: item, index: index)
+      let delta = bind(cell, snapshot: snapshot, index: index)
       if abs(delta) > 0.25 {
         extentChanged = true
       }
@@ -767,6 +791,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     if extentChanged {
       updateDocumentSize()
     }
+    lastSyncedRange = nil
     isSyncingVisibleCells = false
   }
 
@@ -788,11 +813,11 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
           let snapshot,
           bounds.width > 0,
           bounds.height > 0,
-          let index = snapshot.indices[anchorId] else {
+          let index = snapshot.index(of: anchorId) else {
       return false
     }
     let itemOrigin = leadingPadding + fenwick.prefixSum(before: index)
-    let itemExtent = fenwick.values[index]
+    let itemExtent = fenwick.extent(at: index)
     let desired: CGFloat
     let maxExtent: CGFloat
     if isHorizontal {
@@ -826,24 +851,28 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
   // MARK: - Cell Binding & Recycling
 
   @discardableResult
-  private func bind(_ cell: NativeListCell, item: ListItemDescriptor, index: Int) -> Double {
+  private func bind(_ cell: NativeListCell, snapshot: NativeListSnapshot, index: Int) -> Double {
     bindingCell = cell
     defer { bindingCell = nil }
 
-    var width = item.width
-    var height = item.height
+    let itemId = snapshot.id(at: index)
+    let itemVersion = snapshot.version(at: index)
+    let explicitWidth = snapshot.width(at: index)
+    let explicitHeight = snapshot.height(at: index)
+    var width = explicitWidth
+    var height = explicitHeight
     if isHorizontal {
       height = height ?? Double(crossAxisSize)
     } else {
       width = width ?? Double(crossAxisSize)
     }
 
-    cell.itemId = item.id
+    cell.itemId = itemId
     cell.boundIndex = index
-    cell.boundVersion = item.version
+    cell.boundVersion = itemVersion
     cell.boundCrossAxisSize = crossAxisSize
-    cell.boundExplicitWidth = item.width
-    cell.boundExplicitHeight = item.height
+    cell.boundExplicitWidth = explicitWidth
+    cell.boundExplicitHeight = explicitHeight
     cell.scrollView = self
     cell.setLayoutConstraints(width: width, height: height)
 
@@ -851,7 +880,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       let arguments: (Double, any HybridViewSpec, String, Double) = (
         cell.cellId,
         cell.container,
-        item.id,
+        itemId,
         Double(index)
       )
       do {
@@ -861,18 +890,18 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       }
     }
 
-    let previousExtent = fenwick.values[index]
+    let previousExtent = fenwick.extent(at: index)
     let nextExtent: Double
-    if let explicit = explicitMainExtent(for: item) {
+    if let explicit = isHorizontal ? explicitWidth : explicitHeight {
       nextExtent = explicit
     } else {
       let measuredSize = cell.contentHost.frame.size
       let measured = Double(isHorizontal ? measuredSize.width : measuredSize.height)
       if measured > 0 {
         nextExtent = measured
-        measuredExtents[item.id] = MeasuredExtent(
+        measuredExtents[itemId] = MeasuredExtent(
           extent: measured,
-          version: item.version,
+          version: itemVersion,
           crossAxisSize: crossAxisSize
         )
       } else {
@@ -952,10 +981,6 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     Double(isHorizontal ? contentPadding.right : contentPadding.bottom)
   }
 
-  private func explicitMainExtent(for item: ListItemDescriptor) -> Double? {
-    isHorizontal ? item.width : item.height
-  }
-
   private func mainAxisOffset(of origin: CGPoint) -> Double {
     Double(isHorizontal ? origin.x : origin.y)
   }
@@ -977,18 +1002,32 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     }
   }
 
-  private func rebuildFenwickForUnmeasured(snapshot: NativeListSnapshot) {
-    let count = snapshot.items.count
+  private func makeFenwick(for snapshot: NativeListSnapshot) -> NativeListFenwickTree {
+    let count = snapshot.count
+    guard count > 0 else { return NativeListFenwickTree() }
+    let uniform = snapshot.uniformMainExtent(isHorizontal: isHorizontal)
+    if uniform.isUniform {
+      if let explicit = uniform.value {
+        return NativeListFenwickTree(count: count, uniformExtent: explicit)
+      }
+      if measuredExtents.isEmpty {
+        return NativeListFenwickTree(count: count, uniformExtent: estimatedItemSize)
+      }
+    }
     var extents = [Double](repeating: estimatedItemSize, count: count)
+    let hasMeasured = !measuredExtents.isEmpty
     for i in 0 ..< count {
-      let item = snapshot.items[i]
-      if let explicit = explicitMainExtent(for: item) {
+      if let explicit = snapshot.explicitMainExtent(at: i, isHorizontal: isHorizontal) {
         extents[i] = explicit
-      } else if let cached = measuredExtents[item.id] {
+      } else if hasMeasured, let cached = measuredExtents[snapshot.id(at: i)] {
         extents[i] = cached.extent
       }
     }
-    fenwick = NativeListFenwickTree(values: extents)
+    return NativeListFenwickTree(values: extents)
+  }
+
+  private func rebuildFenwickForUnmeasured(snapshot: NativeListSnapshot) {
+    fenwick = makeFenwick(for: snapshot)
     updateDocumentSize()
   }
 
@@ -1031,15 +1070,15 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     return first ... max(first, last)
   }
 
-  private func frameForItem(at index: Int, item: ListItemDescriptor) -> NSRect {
+  private func frameForItem(at index: Int, snapshot: NativeListSnapshot) -> NSRect {
     let origin = leadingPadding + fenwick.prefixSum(before: index)
-    let extent = fenwick.values[index]
-    return makeCellFrame(mainOrigin: origin, mainExtent: extent, item: item)
+    let extent = fenwick.extent(at: index)
+    return makeCellFrame(mainOrigin: origin, mainExtent: extent, snapshot: snapshot, index: index)
   }
 
-  private func makeCellFrame(mainOrigin: Double, mainExtent: Double, item: ListItemDescriptor) -> NSRect {
+  private func makeCellFrame(mainOrigin: Double, mainExtent: Double, snapshot: NativeListSnapshot, index: Int) -> NSRect {
     if isHorizontal {
-      let height = CGFloat(item.height ?? Double(crossAxisSize))
+      let height = CGFloat(snapshot.height(at: index) ?? Double(crossAxisSize))
       return NSRect(
         x: CGFloat(mainOrigin),
         y: contentPadding.top,
@@ -1047,7 +1086,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
         height: height
       )
     } else {
-      let width = CGFloat(item.width ?? Double(crossAxisSize))
+      let width = CGFloat(snapshot.width(at: index) ?? Double(crossAxisSize))
       return NSRect(
         x: contentPadding.left,
         y: CGFloat(mainOrigin),
@@ -1083,7 +1122,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       }
     }
     return NitroListMetrics(
-      totalItemCount: snapshot?.items.count ?? 0,
+      totalItemCount: snapshot?.count ?? 0,
       activeCellCount: activeCells.count,
       pooledCellCount: pooled,
       isHorizontal: isHorizontal,

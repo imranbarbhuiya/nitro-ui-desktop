@@ -28,18 +28,20 @@ public enum NitroListDiagnostics {
   }
 
   public static func scrollList(at index: Int, in rootView: NSView, to offset: CGPoint) {
-    let lists = findListViews(in: rootView)
-    guard index >= 0 && index < lists.count else { return }
-    lists[index].scrollView.scrollToOffsetProgrammatically(offset)
+    guard index >= 0 else { return }
+    var remaining = index
+    guard let target = findListView(in: rootView, remaining: &remaining) else { return }
+    target.scrollView.scrollToOffsetProgrammatically(offset)
   }
 
   /// Dispatches a real trackpad-phased overscroll wheel sequence through `scrollWheel(with:)`
   /// on the target list, exercising the exact pull-to-refresh gesture handler in-process.
   /// `momentum` sends the sequence as post-release momentum instead of a finger gesture.
   public static func triggerTrackpadOverscroll(at index: Int, in rootView: NSView, distance: CGFloat, momentum: Bool = false) -> Bool {
-    let lists = findListViews(in: rootView)
-    guard index >= 0 && index < lists.count else { return false }
-    let scrollView = lists[index].scrollView
+    guard index >= 0 else { return false }
+    var remaining = index
+    guard let target = findListView(in: rootView, remaining: &remaining) else { return false }
+    let scrollView = target.scrollView
     let steps = 4
     let perStep = Int32(ceil(distance / CGFloat(steps)))
     guard let beginCG = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: perStep, wheel2: 0, wheel3: 0),
@@ -82,15 +84,19 @@ public enum NitroListDiagnostics {
     }
   }
 
-  private static func findListViews(in view: NSView) -> [NativeListView] {
-    var result: [NativeListView] = []
+  private static func findListView(in view: NSView, remaining: inout Int) -> NativeListView? {
     if let listView = view as? NativeListView {
-      result.append(listView)
+      if remaining == 0 {
+        return listView
+      }
+      remaining -= 1
     }
     for subview in view.subviews {
-      result.append(contentsOf: findListViews(in: subview))
+      if let found = findListView(in: subview, remaining: &remaining) {
+        return found
+      }
     }
-    return result
+    return nil
   }
 }
 

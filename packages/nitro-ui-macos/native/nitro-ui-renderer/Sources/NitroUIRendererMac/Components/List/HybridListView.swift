@@ -131,7 +131,7 @@ final class HybridListView: HybridListViewSpec {
     renderer: any Callback<(Double, any HybridViewSpec, String, Double), Void>,
     onApplied: any Callback<(), Void>
   ) throws {
-    let snapshot = try NativeListSnapshot(items: items)
+    let snapshot = NativeListSnapshot(items: items)
     pendingUpdate = .snapshot(snapshot, animated: animated, renderer: renderer, onApplied: onApplied)
     try scheduleApply()
   }
@@ -143,9 +143,13 @@ final class HybridListView: HybridListViewSpec {
   }
 
   func setFrame(frame: Frame) throws {
+    let rect = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+    let unchanged = view.frame == rect && view.scrollView.frame.size == rect.size
     let baseView: any View = self
     try baseView.setFrame(frame: frame)
-    try scheduleApply()
+    if !unchanged {
+      try scheduleApply()
+    }
   }
 
   private func scheduleApply() throws {
