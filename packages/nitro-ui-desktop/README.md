@@ -1,6 +1,3 @@
-> [!IMPORTANT]
-> This is an unofficial community project. It is not made by or affiliated with Margelo or the NitroUI team. If the NitroUI team wants this package name, I will transfer it to them.
-
 # nitro-ui-desktop
 
 Desktop-specific APIs and native AppKit controls for NitroUI apps running on macOS via [`nitro-ui-macos`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/README.md).
@@ -43,3 +40,7 @@ Importing `nitro-ui-desktop` in shared iOS, Android, and macOS code is safe: mod
 ## License
 
 MIT. See [LICENSE](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/LICENSE).
+
+---
+
+This is an unofficial community project. It is not made by or affiliated with Margelo or the NitroUI team. If the NitroUI team wants this package name, I will transfer it to them.

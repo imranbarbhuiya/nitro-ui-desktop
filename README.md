@@ -1,6 +1,3 @@
-> [!IMPORTANT]
-> This is an unofficial community project. It is not made by or affiliated with Margelo or the NitroUI team. If the NitroUI team wants these package names, I will transfer them.
-
 # NitroUI Desktop
 
 Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with native AppKit views. Your iOS and Android builds stay unchanged.

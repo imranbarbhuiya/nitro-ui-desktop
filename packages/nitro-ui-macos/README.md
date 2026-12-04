@@ -1,6 +1,3 @@
-> [!IMPORTANT]
-> This is an unofficial community project. It is not made by or affiliated with Margelo or the NitroUI team. If the NitroUI team wants this package name, I will transfer it to them.
-
 # nitro-ui-macos
 
 Out-of-tree native macOS (AppKit) target, bundler platform plugin, and CLI for NitroUI applications. Add it to an existing NitroUI `0.3.0` app without modifying upstream packages or touching your iOS and Android builds.
@@ -146,3 +143,7 @@ See the complete member-by-member NitroUI `0.3.0` matrix in [`PARITY.md`](https:
 ## License
 
 MIT. See [LICENSE](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/LICENSE).
+
+---
+
+This is an unofficial community project. It is not made by or affiliated with Margelo or the NitroUI team. If the NitroUI team wants this package name, I will transfer it to them.
