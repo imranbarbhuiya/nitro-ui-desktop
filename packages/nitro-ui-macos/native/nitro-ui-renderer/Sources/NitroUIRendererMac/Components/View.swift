@@ -554,9 +554,19 @@ public extension View {
       return
     }
 
+    let transformable = self.view as? any TransformableView
+    if self.view.frame == rect {
+      if let transformable, !transformable.nitroTransform.isIdentity {
+        NitroAnimationContext.performWithoutImplicitAnimations {
+          transformable.applyNitroTransform()
+        }
+      }
+      return
+    }
+
     NitroAnimationContext.performWithoutImplicitAnimations {
       self.view.frame = rect
-      (self.view as? any TransformableView)?.applyNitroTransform()
+      transformable?.applyNitroTransform()
     }
   }
 

@@ -8,6 +8,7 @@ final class NativeContainerView: FlippedView, ShadowContentHost {
   private var shadows: [NativeBoxShadow] = []
   private var shadowGeometry: BoxShadowGeometry?
   private var opaqueFill = false
+  private var hasAppliedCornerRadius = false
   var styledContent: FlippedView { shadowContent ?? self }
 
   var requestedCornerRadius: CGFloat = 0 {
@@ -349,10 +350,14 @@ final class NativeContainerView: FlippedView, ShadowContentHost {
   }
 
   private func updateCornerRadius() {
+    if requestedCornerRadius == 0 && !hasAppliedCornerRadius {
+      return
+    }
     let shortestSide = min(bounds.width, bounds.height)
     let maximumRadius = shortestSide / 2
     let effectiveRadius = shortestSide > 0 ? min(requestedCornerRadius, maximumRadius) : requestedCornerRadius
     let content = styledContent.ensureLayer()
+    hasAppliedCornerRadius = effectiveRadius != 0
     guard content.cornerRadius != effectiveRadius else { return }
     NitroAnimationContext.performWithoutImplicitAnimations {
       content.cornerRadius = effectiveRadius

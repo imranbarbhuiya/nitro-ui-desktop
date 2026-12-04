@@ -11,10 +11,14 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
   /// The fill of this view's own layer. Subclasses with shadows override `nitroBackgroundColor`
   /// to return the fill of their content view instead.
   private var layerBackgroundColor: NSColor?
+  private var hasAppliedLayerColors = false
+  private var hasAppliedNonIdentityTransform = false
 
   var nitroBackgroundColor: NSColor? {
     didSet {
       layerBackgroundColor = nitroBackgroundColor
+      guard nitroBackgroundColor != nil || hasAppliedLayerColors else { return }
+      hasAppliedLayerColors = layerBackgroundColor != nil || nitroBorderColor != nil
       effectiveAppearance.performAsCurrentDrawingAppearance {
         NitroAnimationContext.performWithoutImplicitAnimations {
           self.ensureLayer().backgroundColor = self.nitroBackgroundColor?.cgColor
@@ -29,6 +33,8 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
 
   var nitroBorderColor: NSColor? {
     didSet {
+      guard nitroBorderColor != nil || hasAppliedLayerColors else { return }
+      hasAppliedLayerColors = layerBackgroundColor != nil || nitroBorderColor != nil
       NitroAnimationContext.performWithoutImplicitAnimations {
         self.ensureLayer().borderColor = self.nitroBorderColor?.cgColor
       }
@@ -85,8 +91,15 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
   }
 
   public func applyNitroTransform() {
+    if nitroTransform.isIdentity
+      && !hasAppliedNonIdentityTransform
+      && !NitroAnimationContext.isAnimating
+      && !NitroAnimationRegistry.hasAnyActiveAnimations {
+      return
+    }
     let layer = ensureLayer()
     let target = nitroTransform.makeCATransform3D(for: bounds.size)
+    hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
       let fromValue = session.currentPresentedValue(
         for: layer,
@@ -137,6 +150,10 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
   }
 
   private func refreshLayerColors() {
+    guard layerBackgroundColor != nil || nitroBorderColor != nil || hasAppliedLayerColors else {
+      return
+    }
+    hasAppliedLayerColors = layerBackgroundColor != nil || nitroBorderColor != nil
     effectiveAppearance.performAsCurrentDrawingAppearance {
       NitroAnimationContext.performWithoutImplicitAnimations {
         self.layer?.backgroundColor = self.layerBackgroundColor?.cgColor

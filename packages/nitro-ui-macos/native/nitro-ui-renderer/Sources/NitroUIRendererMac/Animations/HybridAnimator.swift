@@ -64,7 +64,12 @@ enum NitroAnimationRegistry {
     return activeByTarget.count
   }
 
+  static var hasAnyActiveAnimations: Bool {
+    !activeByTarget.isEmpty
+  }
+
   fileprivate static func activeEntry(for layer: CALayer, keyPath: String) -> ActiveLayerAnimation? {
+    guard !activeByTarget.isEmpty else { return nil }
     let key = AnimationTargetKey(layerID: ObjectIdentifier(layer), keyPath: keyPath)
     guard let entry = activeByTarget[key] else { return nil }
     if entry.layer == nil || entry.animator == nil {
