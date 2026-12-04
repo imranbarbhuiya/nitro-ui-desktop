@@ -1,6 +1,13 @@
 internal import AppKit
 internal import CoreText
 internal import Foundation
+internal import QuartzCore
+
+private let srgbColorSpace: CGColorSpace =
+  CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
+private let labelBitmapInfo: UInt32 =
+  CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 
 /// Immutable resolved text styling shared across labels with identical typography props.
 final class LabelResolvedStyle {
@@ -125,6 +132,16 @@ private func containsLineBreak(_ text: String) -> Bool {
   return false
 }
 
+private func configureTextContext(_ context: CGContext) {
+  context.setAllowsAntialiasing(true)
+  context.setShouldAntialias(true)
+  context.setAllowsFontSmoothing(false)
+  context.setAllowsFontSubpixelPositioning(true)
+  context.setShouldSubpixelPositionFonts(true)
+  context.setAllowsFontSubpixelQuantization(true)
+  context.setShouldSubpixelQuantizeFonts(true)
+}
+
 final class LabelView: FlippedView {
   private var renderedText: String = ""
   private var style: LabelResolvedStyle?
@@ -142,6 +159,12 @@ final class LabelView: FlippedView {
   private var cachedTruncatedDrawWidth: CGFloat = 0
 
   private var appliedParagraphAlignment: NSTextAlignment = .natural
+  private var contentVersion: UInt64 = 0
+  private var uploadedVersion: UInt64 = UInt64.max
+  private var uploadedBoundsSize: CGSize = CGSize(width: -1, height: -1)
+  private var uploadedScale: CGFloat = 0
+  private var uploadedColorSpaceName: CFString?
+  var isDeferredInScrollView = false
 
   var text: String?
   var paragraphAlignment: TextAlignment?
@@ -167,9 +190,11 @@ final class LabelView: FlippedView {
         || contentInsets.right != oldValue.right
       else { return }
       invalidateTruncatedLine()
-      needsDisplay = true
+      markContentDirty()
     }
   }
+
+  override var wantsUpdateLayer: Bool { true }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -179,6 +204,11 @@ final class LabelView: FlippedView {
     if #available(macOS 14.0, *) {
       clipsToBounds = true
     }
+  }
+
+  private func markContentDirty() {
+    contentVersion &+= 1
+    needsDisplay = true
   }
 
   func applyRenderedContent(
@@ -197,7 +227,7 @@ final class LabelView: FlippedView {
     self.cachedCTLine = nil
     self.cachedTruncatedLine = nil
     self.cachedTruncatedWidth = -1
-    needsDisplay = true
+    markContentDirty()
   }
 
   var usesSingleLineFastPath: Bool {
@@ -236,6 +266,26 @@ final class LabelView: FlippedView {
     return line
   }
 
+  private func resolvedSingleLineToDraw(maxWidth: CGFloat, style: LabelResolvedStyle, baseLine: CTLine) -> (CTLine, CGFloat)? {
+    if cachedLineWidth > maxWidth + 0.01 && lineBreakMode == .byTruncatingTail {
+      if cachedTruncatedWidth == maxWidth {
+        guard let truncated = cachedTruncatedLine else { return nil }
+        return (truncated, cachedTruncatedDrawWidth)
+      }
+      let truncated = CTLineCreateTruncatedLine(baseLine, Double(maxWidth), .end, style.ellipsisLine())
+      cachedTruncatedLine = truncated
+      cachedTruncatedWidth = maxWidth
+      guard let truncated else {
+        cachedTruncatedDrawWidth = 0
+        return nil
+      }
+      let tw = CGFloat(CTLineGetTypographicBounds(truncated, nil, nil, nil))
+      cachedTruncatedDrawWidth = tw
+      return (truncated, tw)
+    }
+    return (baseLine, cachedLineWidth)
+  }
+
   private func ensureMultilineAttributedText() -> NSAttributedString? {
     if let multilineAttributedText {
       return multilineAttributedText
@@ -269,7 +319,7 @@ final class LabelView: FlippedView {
     super.setFrameSize(newSize)
     if changed {
       invalidateTruncatedLine()
-      needsDisplay = true
+      markContentDirty()
     }
   }
 
@@ -279,7 +329,7 @@ final class LabelView: FlippedView {
     if alignment != appliedParagraphAlignment {
       appliedParagraphAlignment = alignment
       if !renderedText.isEmpty {
-        needsDisplay = true
+        markContentDirty()
       }
     }
   }
@@ -287,8 +337,33 @@ final class LabelView: FlippedView {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     if !renderedText.isEmpty {
+      markContentDirty()
+    }
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    let scale = currentBackingScale()
+    let csName = currentColorSpace().name
+    if (scale != uploadedScale || csName != uploadedColorSpaceName) && !renderedText.isEmpty {
       needsDisplay = true
     }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if isDeferredInScrollView {
+      isDeferredInScrollView = false
+      needsDisplay = true
+    }
+  }
+
+  private func currentBackingScale() -> CGFloat {
+    return max(1, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+  }
+
+  private func currentColorSpace() -> CGColorSpace {
+    return window?.colorSpace?.cgColorSpace ?? srgbColorSpace
   }
 
   /// Measures text content inside `availableSize`.
@@ -367,12 +442,183 @@ final class LabelView: FlippedView {
     )
   }
 
-  override func draw(_ dirtyRect: NSRect) {
-    guard !renderedText.isEmpty else { return }
+  private var hasZeroInsets: Bool {
+    contentInsets.top == 0 && contentInsets.left == 0 && contentInsets.bottom == 0 && contentInsets.right == 0
+  }
+
+  override func updateLayer() {
+    let scale = currentBackingScale()
+    let colorSpace = currentColorSpace()
+    let colorSpaceName = colorSpace.name
+    let size = bounds.size
+    if uploadedVersion == contentVersion
+      && uploadedBoundsSize == size
+      && uploadedScale == scale
+      && uploadedColorSpaceName == colorSpaceName {
+      return
+    }
+
     let contentRect = currentContentRect()
-    guard contentRect.width > 0, contentRect.height > 0 else { return }
-    guard dirtyRect.intersects(contentRect) else { return }
-    drawText(in: contentRect)
+    guard !renderedText.isEmpty, contentRect.width > 0, contentRect.height > 0 else {
+      uploadedVersion = contentVersion
+      uploadedBoundsSize = size
+      uploadedScale = scale
+      uploadedColorSpaceName = colorSpaceName
+      isDeferredInScrollView = false
+      if let layer = self.layer, layer.contents != nil {
+        NitroAnimationContext.performWithoutImplicitAnimations {
+          layer.contents = nil
+        }
+      }
+      return
+    }
+
+    // Avoid eagerly rasterizing offscreen labels inside non-virtualized ScrollViews;
+    // NitroScrollView marks them needsDisplay as soon as they intersect visibleRect.
+    if window != nil,
+       visibleRect.isEmpty,
+       let scrollView = enclosingScrollView as? NitroScrollView {
+      if !isDeferredInScrollView {
+        isDeferredInScrollView = true
+        scrollView.registerDeferredLabel(self)
+      }
+      return
+    }
+    isDeferredInScrollView = false
+
+    uploadedVersion = contentVersion
+    uploadedBoundsSize = size
+    uploadedScale = scale
+    uploadedColorSpaceName = colorSpaceName
+
+    let layer = ensureLayer()
+    let alignment = resolvedParagraphAlignment
+    appliedParagraphAlignment = alignment
+
+    // Single-line fast path: rasterize only the tight glyph width instead of the full view width
+    // when there are no content insets, and position via layer.contentsGravity at native scale.
+    if isSingleLineFastPath, let style, let baseLine = ensureSingleLineCTLine() {
+      guard let (lineToDraw, drawWidth) = resolvedSingleLineToDraw(
+        maxWidth: contentRect.width,
+        style: style,
+        baseLine: baseLine
+      ) else {
+        NitroAnimationContext.performWithoutImplicitAnimations {
+          layer.contents = nil
+        }
+        return
+      }
+
+      let useTight = hasZeroInsets && drawWidth > 0 && drawWidth <= contentRect.width
+      let bitmapWidthPt = useTight ? min(contentRect.width, ceil(drawWidth)) : size.width
+      let bitmapHeightPt = size.height
+      let pixelW = Int(ceil(bitmapWidthPt * scale))
+      let pixelH = Int(ceil(bitmapHeightPt * scale))
+      guard pixelW > 0, pixelH > 0,
+            let ctx = CGContext(
+              data: nil,
+              width: pixelW,
+              height: pixelH,
+              bitsPerComponent: 8,
+              bytesPerRow: pixelW * 4,
+              space: colorSpace,
+              bitmapInfo: labelBitmapInfo
+            ) else {
+        return
+      }
+      configureTextContext(ctx)
+      ctx.scaleBy(x: scale, y: scale)
+      // CALayer.contents always maps CGImage row 0 to the visual top edge, so flip bitmap coordinates
+      // into top-down view space before drawing with a flipped textMatrix.
+      ctx.translateBy(x: 0, y: bitmapHeightPt)
+      ctx.scaleBy(x: 1, y: -1)
+
+      let gravity: CALayerContentsGravity
+      let drawX: CGFloat
+      if useTight {
+        switch alignment {
+        case .right:
+          gravity = .right
+          drawX = bitmapWidthPt - drawWidth
+        case .center:
+          gravity = .center
+          drawX = (bitmapWidthPt - drawWidth) / 2
+        case .natural:
+          if userInterfaceLayoutDirection == .rightToLeft {
+            gravity = .right
+            drawX = bitmapWidthPt - drawWidth
+          } else {
+            gravity = .left
+            drawX = 0
+          }
+        default:
+          gravity = .left
+          drawX = 0
+        }
+      } else {
+        gravity = .resize
+        switch alignment {
+        case .right:
+          drawX = contentRect.maxX - drawWidth
+        case .center:
+          drawX = contentRect.minX + (contentRect.width - drawWidth) / 2
+        case .natural:
+          drawX = userInterfaceLayoutDirection == .rightToLeft
+            ? contentRect.maxX - drawWidth
+            : contentRect.minX
+        default:
+          drawX = contentRect.minX
+        }
+        ctx.clip(to: contentRect)
+      }
+
+      let rawHeight = max(style.defaultLineHeight, cachedLineAscent + cachedLineDescent + cachedLineLeading)
+      let verticalOffset = max(0, (contentRect.height - rawHeight) / 2)
+      let baselineY = (useTight ? 0 : contentRect.minY) + verticalOffset + max(style.font.ascender, cachedLineAscent)
+      ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+      ctx.textPosition = CGPoint(x: drawX, y: baselineY)
+      CTLineDraw(lineToDraw, ctx)
+
+      let image = ctx.makeImage()
+      NitroAnimationContext.performWithoutImplicitAnimations {
+        layer.contentsScale = scale
+        layer.contentsGravity = gravity
+        layer.contents = image
+      }
+      return
+    }
+
+    // Multi-line fallback using the shared scratch TextKit stack.
+    let pixelW = Int(ceil(size.width * scale))
+    let pixelH = Int(ceil(size.height * scale))
+    guard pixelW > 0, pixelH > 0,
+          let ctx = CGContext(
+            data: nil,
+            width: pixelW,
+            height: pixelH,
+            bitsPerComponent: 8,
+            bytesPerRow: pixelW * 4,
+            space: colorSpace,
+            bitmapInfo: labelBitmapInfo
+          ) else {
+      return
+    }
+    configureTextContext(ctx)
+    ctx.scaleBy(x: scale, y: scale)
+    ctx.translateBy(x: 0, y: size.height)
+    ctx.scaleBy(x: 1, y: -1)
+    let nsContext = NSGraphicsContext(cgContext: ctx, flipped: true)
+    let previous = NSGraphicsContext.current
+    NSGraphicsContext.current = nsContext
+    drawMultilineText(in: contentRect, alignment: alignment)
+    NSGraphicsContext.current = previous
+
+    let image = ctx.makeImage()
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      layer.contentsScale = scale
+      layer.contentsGravity = .resize
+      layer.contents = image
+    }
   }
 
   /// Renders the label content directly into the current flipped `NSGraphicsContext` (used by `HybridMaskedView`).
@@ -380,45 +626,18 @@ final class LabelView: FlippedView {
     guard !renderedText.isEmpty else { return }
     let contentRect = currentContentRect()
     guard contentRect.width > 0, contentRect.height > 0 else { return }
-    drawText(in: contentRect)
-  }
-
-  private func drawText(in contentRect: NSRect) {
     let alignment = resolvedParagraphAlignment
     appliedParagraphAlignment = alignment
 
     if isSingleLineFastPath, let style, let baseLine = ensureSingleLineCTLine() {
-      guard let cgContext = NSGraphicsContext.current?.cgContext else { return }
-      let lineToDraw: CTLine
-      let drawWidth: CGFloat
-      if cachedLineWidth > contentRect.width + 0.01 && lineBreakMode == .byTruncatingTail {
-        if cachedTruncatedWidth == contentRect.width {
-          guard let truncated = cachedTruncatedLine else { return }
-          lineToDraw = truncated
-          drawWidth = cachedTruncatedDrawWidth
-        } else {
-          let truncated = CTLineCreateTruncatedLine(
-            baseLine,
-            Double(contentRect.width),
-            .end,
-            style.ellipsisLine()
-          )
-          cachedTruncatedLine = truncated
-          cachedTruncatedWidth = contentRect.width
-          guard let truncated else {
-            cachedTruncatedDrawWidth = 0
-            return
-          }
-          let tw = CGFloat(CTLineGetTypographicBounds(truncated, nil, nil, nil))
-          cachedTruncatedDrawWidth = tw
-          lineToDraw = truncated
-          drawWidth = tw
-        }
-      } else {
-        lineToDraw = baseLine
-        drawWidth = cachedLineWidth
+      guard let cgContext = NSGraphicsContext.current?.cgContext,
+            let (lineToDraw, drawWidth) = resolvedSingleLineToDraw(
+              maxWidth: contentRect.width,
+              style: style,
+              baseLine: baseLine
+            ) else {
+        return
       }
-
       let x: CGFloat
       switch alignment {
       case .right:
@@ -432,11 +651,9 @@ final class LabelView: FlippedView {
       default:
         x = contentRect.minX
       }
-
       let rawHeight = max(style.defaultLineHeight, cachedLineAscent + cachedLineDescent + cachedLineLeading)
       let verticalOffset = max(0, (contentRect.height - rawHeight) / 2)
       let baselineY = contentRect.minY + verticalOffset + max(style.font.ascender, cachedLineAscent)
-
       cgContext.saveGState()
       cgContext.clip(to: contentRect)
       cgContext.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
@@ -446,6 +663,10 @@ final class LabelView: FlippedView {
       return
     }
 
+    drawMultilineText(in: contentRect, alignment: alignment)
+  }
+
+  private func drawMultilineText(in contentRect: NSRect, alignment: NSTextAlignment) {
     guard let attributed = ensureMultilineAttributedText() else { return }
     let textKit = SharedMultilineTextKit.shared
     textKit.load(

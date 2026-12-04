@@ -7,9 +7,16 @@ final class FlippedClipView: NSClipView {
   override var isFlipped: Bool { true }
 }
 
+private struct WeakDeferredLabel {
+  weak var label: LabelView?
+}
+
 final class NitroScrollView: NSScrollView, InteractionControllableView, TransformableView {
   var isUserInteractionEnabled: Bool = true
   var nitroTransform = NitroTransformState()
+  private var hasAppliedNonIdentityTransform = false
+  private var deferredLabels: [WeakDeferredLabel] = []
+  private var deferredBoundsObserver: NSObjectProtocol?
   var contentInsetAdjustmentBehavior: ContentInsetAdjustmentBehavior = .automatic {
     didSet {
       updateAdjustedContentInsets()
@@ -38,6 +45,49 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
     fatalError("init(coder:) has not been implemented")
   }
 
+  deinit {
+    if let deferredBoundsObserver {
+      NotificationCenter.default.removeObserver(deferredBoundsObserver)
+    }
+  }
+
+  func registerDeferredLabel(_ label: LabelView) {
+    deferredLabels.append(WeakDeferredLabel(label: label))
+    if deferredBoundsObserver == nil {
+      contentView.postsBoundsChangedNotifications = true
+      deferredBoundsObserver = NotificationCenter.default.addObserver(
+        forName: NSView.boundsDidChangeNotification,
+        object: contentView,
+        queue: nil
+      ) { [weak self] _ in
+        self?.flushVisibleDeferredLabels()
+      }
+    }
+  }
+
+  private func flushVisibleDeferredLabels() {
+    guard !deferredLabels.isEmpty else { return }
+    var remaining: [WeakDeferredLabel] = []
+    remaining.reserveCapacity(deferredLabels.count)
+    for entry in deferredLabels {
+      guard let label = entry.label, label.isDeferredInScrollView, label.window != nil else {
+        continue
+      }
+      if !label.visibleRect.isEmpty {
+        label.isDeferredInScrollView = false
+        label.needsDisplay = true
+      } else {
+        remaining.append(entry)
+      }
+    }
+    deferredLabels = remaining
+    if deferredLabels.isEmpty, let observer = deferredBoundsObserver {
+      NotificationCenter.default.removeObserver(observer)
+      deferredBoundsObserver = nil
+      contentView.postsBoundsChangedNotifications = false
+    }
+  }
+
   override var isFlipped: Bool { true }
 
   override func setFrameOrigin(_ newOrigin: NSPoint) {
@@ -49,12 +99,18 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
     super.setFrameSize(newSize)
     applyNitroTransform()
     updateAdjustedContentInsets()
+    if !deferredLabels.isEmpty {
+      flushVisibleDeferredLabels()
+    }
   }
 
   override func layout() {
     super.layout()
     applyNitroTransform()
     updateAdjustedContentInsets()
+    if !deferredLabels.isEmpty {
+      flushVisibleDeferredLabels()
+    }
   }
 
   override func viewDidMoveToSuperview() {
@@ -73,9 +129,16 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
   }
 
   func applyNitroTransform() {
+    if nitroTransform.isIdentity
+      && !hasAppliedNonIdentityTransform
+      && !NitroAnimationContext.isAnimating
+      && !NitroAnimationRegistry.hasAnyActiveAnimations {
+      return
+    }
     if !wantsLayer { wantsLayer = true }
     guard let layer = self.layer else { return }
     let target = nitroTransform.makeCATransform3D(for: bounds.size)
+    hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
       let fromValue = session.currentPresentedValue(
         for: layer,
