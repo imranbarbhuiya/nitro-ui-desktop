@@ -39,7 +39,8 @@ describe('CLI error diagnostics (A9)', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
-  })
+    // The real `xcrun --show-sdk-version` runs first and takes about 4 s on a cold CI runner.
+  }, 30_000)
 
   test('port already in use gives one clear message and non-zero exit', async () => {
     const blocker = Bun.listen({
