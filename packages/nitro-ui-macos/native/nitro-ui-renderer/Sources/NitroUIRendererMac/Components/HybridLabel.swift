@@ -3,6 +3,100 @@ internal import Foundation
 internal import NitroLayout
 internal import NitroModules
 
+private struct LabelStyleKey: Hashable {
+  let rgba: UInt32
+  let fontSizeBits: UInt64
+  let fontWeightRaw: Int32
+  let fontName: String?
+  let lineHeightBits: UInt64?
+  let alignmentRaw: Int
+  let isSingleLine: Bool
+  let breakModeRaw: UInt
+}
+
+private enum LabelStyleCache {
+  // The AppKit renderer accesses the label style cache on the main thread.
+  nonisolated(unsafe) private static var entries: [LabelStyleKey: LabelResolvedStyle] = [:]
+  private static let maxEntries = 128
+
+  static func resolve(
+    rgba: UInt32,
+    fontSize: Double,
+    fontWeight: FontWeight,
+    fontName: String?,
+    lineHeight: Double?,
+    alignment: NSTextAlignment,
+    isSingleLine: Bool,
+    containerBreakMode: NSLineBreakMode
+  ) throws -> LabelResolvedStyle {
+    let key = LabelStyleKey(
+      rgba: rgba,
+      fontSizeBits: fontSize.bitPattern,
+      fontWeightRaw: fontWeight.rawValue,
+      fontName: fontName,
+      lineHeightBits: lineHeight?.bitPattern,
+      alignmentRaw: alignment.rawValue,
+      isSingleLine: isSingleLine,
+      breakModeRaw: containerBreakMode.rawValue
+    )
+    if let cached = entries[key] {
+      return cached
+    }
+    let resolvedFont: NSFont
+    if let fontName {
+      resolvedFont = try AssetFonts.load(name: fontName, size: CGFloat(fontSize))
+    } else {
+      resolvedFont = NSFont.systemFont(ofSize: CGFloat(fontSize), weight: fontWeight.toNSFontWeight())
+    }
+    let textColor = NSColor(rgba: rgba)
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = alignment
+    // Multi-line TextKit requires word wrapping on the paragraph style so lines wrap up to
+    // `maximumNumberOfLines` and only the final visible line truncates via `textContainer.lineBreakMode`.
+    paragraph.lineBreakMode = isSingleLine ? containerBreakMode : .byWordWrapping
+    let cgLineHeight: CGFloat?
+    if let lineHeight {
+      let lh = CGFloat(lineHeight)
+      paragraph.minimumLineHeight = lh
+      paragraph.maximumLineHeight = lh
+      cgLineHeight = lh
+    } else {
+      cgLineHeight = nil
+    }
+    let built = LabelResolvedStyle(
+      font: resolvedFont,
+      color: textColor,
+      lineHeight: cgLineHeight,
+      paragraphStyle: paragraph
+    )
+    if entries.count >= maxEntries {
+      entries.removeAll(keepingCapacity: true)
+    }
+    entries[key] = built
+    return built
+  }
+}
+
+private final class LabelMeasureState {
+  var hasMeasured = false
+  var lastWidth: Float = 0
+  var lastWidthMode: NLConstraintMode = NLMeasureUndefined
+  var lastHeight: Float = 0
+  var lastHeightMode: NLConstraintMode = NLMeasureUndefined
+  var lastReturnedWidth: Float = 0
+  var lastReturnedHeight: Float = 0
+}
+
+private func clampMeasured(_ value: Float, constraint: Float, mode: NLConstraintMode) -> Float {
+  if mode == NLMeasureExactly {
+    return constraint
+  }
+  if mode == NLMeasureAtMost {
+    return min(value, constraint)
+  }
+  return value
+}
+
 final class HybridLabel: HybridLabelSpec {
   typealias AllowedChildrenType = Never
 
@@ -11,9 +105,18 @@ final class HybridLabel: HybridLabelSpec {
   var parentReference: (any HybridViewSpec)?
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
 
+  private let measureState = LabelMeasureState()
+  private var needsTextUpdate = true
+  private var needsStyleUpdate = true
+  private var cachedStyle: LabelResolvedStyle?
+  private var cachedStyleAlignment: NSTextAlignment = .natural
+  private var cachedLines: Int = 0
+  private var cachedBreakMode: NSLineBreakMode = .byTruncatingTail
+
   override init() throws {
     let label = LabelView()
     view = label
+    let state = measureState
 
     layoutNode = LayoutNode(measure: { width, widthMode, height, heightMode in
       let availableWidth = widthMode == NLMeasureUndefined
@@ -24,20 +127,16 @@ final class HybridLabel: HybridLabelSpec {
         : CGFloat(height)
       let availableSize = CGSize(width: availableWidth, height: availableHeight)
       let measuredSize = label.sizeThatFits(availableSize)
-      var measuredWidth = Float(measuredSize.width)
-      var measuredHeight = Float(measuredSize.height)
+      let measuredWidth = clampMeasured(Float(measuredSize.width), constraint: width, mode: widthMode)
+      let measuredHeight = clampMeasured(Float(measuredSize.height), constraint: height, mode: heightMode)
 
-      if widthMode == NLMeasureExactly {
-        measuredWidth = width
-      } else if widthMode == NLMeasureAtMost {
-        measuredWidth = min(measuredWidth, width)
-      }
-
-      if heightMode == NLMeasureExactly {
-        measuredHeight = height
-      } else if heightMode == NLMeasureAtMost {
-        measuredHeight = min(measuredHeight, height)
-      }
+      state.hasMeasured = true
+      state.lastWidth = width
+      state.lastWidthMode = widthMode
+      state.lastHeight = height
+      state.lastHeightMode = heightMode
+      state.lastReturnedWidth = measuredWidth
+      state.lastReturnedHeight = measuredHeight
 
       return NLSize(width: measuredWidth, height: measuredHeight)
     })
@@ -49,79 +148,150 @@ final class HybridLabel: HybridLabelSpec {
     applyAnimatedFrame(NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height))
   }
 
-  private var needsTextUpdate = true
-
   var text: String? {
     get { view.text }
     set {
       guard view.text != newValue else { return }
       view.text = newValue
       needsTextUpdate = true
-      NLMarkDirty(layoutNode.ref)
     }
   }
 
-  var color: Double = 0x000000ff { didSet { needsTextUpdate = true } }
-  var fontSize: Double = 17 { didSet { needsTextUpdate = true } }
-  var fontWeight: FontWeight = .regular { didSet { needsTextUpdate = true } }
-  var font: String? { didSet { needsTextUpdate = true } }
-  var lineHeight: Double? { didSet { needsTextUpdate = true } }
-  var textAlign: TextAlignment? {
-    get { view.paragraphAlignment }
-    set {
-      view.paragraphAlignment = newValue
+  var color: Double = 0x000000ff {
+    didSet {
+      guard color != oldValue else { return }
+      needsStyleUpdate = true
       needsTextUpdate = true
     }
   }
-  var numberOfLines: Double = 0 { didSet { needsTextUpdate = true } }
-  var ellipsizeMode: EllipsizeMode = .tail { didSet { needsTextUpdate = true } }
+  var fontSize: Double = 17 {
+    didSet {
+      guard fontSize != oldValue else { return }
+      needsStyleUpdate = true
+      needsTextUpdate = true
+    }
+  }
+  var fontWeight: FontWeight = .regular {
+    didSet {
+      guard fontWeight != oldValue else { return }
+      needsStyleUpdate = true
+      needsTextUpdate = true
+    }
+  }
+  var font: String? {
+    didSet {
+      guard font != oldValue else { return }
+      needsStyleUpdate = true
+      needsTextUpdate = true
+    }
+  }
+  var lineHeight: Double? {
+    didSet {
+      guard lineHeight != oldValue else { return }
+      needsStyleUpdate = true
+      needsTextUpdate = true
+    }
+  }
+  var textAlign: TextAlignment? {
+    get { view.paragraphAlignment }
+    set {
+      guard view.paragraphAlignment != newValue else { return }
+      view.paragraphAlignment = newValue
+      needsStyleUpdate = true
+      needsTextUpdate = true
+    }
+  }
+  var numberOfLines: Double = 0 {
+    didSet {
+      guard numberOfLines != oldValue else { return }
+      needsStyleUpdate = true
+      needsTextUpdate = true
+    }
+  }
+  var ellipsizeMode: EllipsizeMode = .tail {
+    didSet {
+      guard ellipsizeMode != oldValue else { return }
+      needsStyleUpdate = true
+      needsTextUpdate = true
+    }
+  }
 
   func afterUpdate() throws {
     guard needsTextUpdate else { return }
-    guard fontSize.isFinite && fontSize > 0 else {
-      throw RuntimeError("fontSize must be a positive, finite number.")
+
+    let styleChanged = needsStyleUpdate || cachedStyle == nil || cachedStyleAlignment != view.resolvedParagraphAlignment
+    let style: LabelResolvedStyle
+    let lines: Int
+    let containerBreakMode: NSLineBreakMode
+
+    if styleChanged {
+      guard fontSize.isFinite && fontSize > 0 else {
+        throw RuntimeError("fontSize must be a positive, finite number.")
+      }
+      guard let validatedLines = Int(exactly: numberOfLines), validatedLines >= 0 else {
+        throw RuntimeError("numberOfLines must be a nonnegative integer.")
+      }
+      guard let rgba = UInt32(exactly: color) else {
+        throw RuntimeError("Text color must be an integer in 0xRRGGBBAA format.")
+      }
+      if let lineHeight {
+        guard lineHeight.isFinite && lineHeight > 0 else {
+          throw RuntimeError("lineHeight must be a positive, finite number.")
+        }
+      }
+
+      let alignment = view.resolvedParagraphAlignment
+      let breakMode: NSLineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
+      style = try LabelStyleCache.resolve(
+        rgba: rgba,
+        fontSize: fontSize,
+        fontWeight: fontWeight,
+        fontName: font,
+        lineHeight: lineHeight,
+        alignment: alignment,
+        isSingleLine: validatedLines == 1,
+        containerBreakMode: breakMode
+      )
+      cachedStyle = style
+      cachedStyleAlignment = alignment
+      cachedLines = validatedLines
+      cachedBreakMode = breakMode
+      lines = validatedLines
+      containerBreakMode = breakMode
+      needsStyleUpdate = false
+    } else {
+      style = cachedStyle!
+      lines = cachedLines
+      containerBreakMode = cachedBreakMode
     }
-    guard let lines = Int(exactly: numberOfLines), lines >= 0 else {
-      throw RuntimeError("numberOfLines must be a nonnegative integer.")
-    }
-    guard let rgba = UInt32(exactly: color) else {
-      throw RuntimeError("Text color must be an integer in 0xRRGGBBAA format.")
-    }
-    if let lineHeight {
-      guard lineHeight.isFinite && lineHeight > 0 else {
-        throw RuntimeError("lineHeight must be a positive, finite number.")
+
+    let content = text ?? ""
+    view.applyRenderedContent(
+      content: content,
+      style: style,
+      numberOfLines: lines,
+      lineBreakMode: containerBreakMode
+    )
+    needsTextUpdate = false
+
+    // When only single-line text changed and the measured size under the previous layout
+    // constraints is identical (for example a fixed-width counter or stretched list label),
+    // skip marking the Starlight tree dirty. `sizeThatFits` caches the CTLine reused by draw(_:).
+    if !styleChanged && view.usesSingleLineFastPath && measureState.hasMeasured {
+      let availableWidth = measureState.lastWidthMode == NLMeasureUndefined
+        ? CGFloat.greatestFiniteMagnitude
+        : CGFloat(measureState.lastWidth)
+      let availableHeight = measureState.lastHeightMode == NLMeasureUndefined
+        ? CGFloat.greatestFiniteMagnitude
+        : CGFloat(measureState.lastHeight)
+      let nextSize = view.sizeThatFits(CGSize(width: availableWidth, height: availableHeight))
+      let clampedW = clampMeasured(Float(nextSize.width), constraint: measureState.lastWidth, mode: measureState.lastWidthMode)
+      let clampedH = clampMeasured(Float(nextSize.height), constraint: measureState.lastHeight, mode: measureState.lastHeightMode)
+      if clampedW == measureState.lastReturnedWidth && clampedH == measureState.lastReturnedHeight {
+        return
       }
     }
 
-    let resolvedFont: NSFont
-    if let font {
-      resolvedFont = try AssetFonts.load(name: font, size: CGFloat(fontSize))
-    } else {
-      resolvedFont = NSFont.systemFont(ofSize: CGFloat(fontSize), weight: fontWeight.toNSFontWeight())
-    }
-
-    let textColor = NSColor(rgba: rgba)
-    let paragraph = NSMutableParagraphStyle()
-    paragraph.alignment = view.resolvedParagraphAlignment
-    let containerBreakMode: NSLineBreakMode = ellipsizeMode == .tail ? .byTruncatingTail : .byClipping
-    // Multi-line TextKit requires word wrapping on the paragraph style so lines wrap up to
-    // `maximumNumberOfLines` and only the final visible line truncates via `textContainer.lineBreakMode`.
-    paragraph.lineBreakMode = lines == 1 ? containerBreakMode : .byWordWrapping
-    if let lineHeight {
-      paragraph.minimumLineHeight = CGFloat(lineHeight)
-      paragraph.maximumLineHeight = CGFloat(lineHeight)
-    }
-
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: resolvedFont,
-      .foregroundColor: textColor,
-      .paragraphStyle: paragraph,
-    ]
-    let content = text ?? ""
-    view.numberOfLines = lines
-    view.lineBreakMode = containerBreakMode
-    view.attributedText = NSAttributedString(string: content, attributes: attributes)
     NLMarkDirty(layoutNode.ref)
-    needsTextUpdate = false
   }
 }

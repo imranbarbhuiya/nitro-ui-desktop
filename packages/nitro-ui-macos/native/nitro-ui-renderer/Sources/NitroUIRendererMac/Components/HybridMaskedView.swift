@@ -115,7 +115,7 @@ final class NitroMaskedView: FlippedView {
     let graphicsContext = NSGraphicsContext(cgContext: context, flipped: true)
     let previous = NSGraphicsContext.current
     NSGraphicsContext.current = graphicsContext
-    label.draw(label.bounds)
+    label.drawContentIgnoringDirtyRect()
     NSGraphicsContext.current = previous
     return context.makeImage()
   }
