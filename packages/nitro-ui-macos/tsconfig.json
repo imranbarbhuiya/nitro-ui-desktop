@@ -1,8 +1,6 @@
 {
   "extends": "../../config/tsconfig.json",
   "compilerOptions": {
-    "composite": false,
-    "noEmit": true,
     "types": [
       "bun"
     ]
