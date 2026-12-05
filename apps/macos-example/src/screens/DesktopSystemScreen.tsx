@@ -93,6 +93,27 @@ export function DesktopSystemScreen() {
     return [g]
   }, [tempDir])
 
+  const notifyTap = useMemo(() => {
+    const g = new TapGestureRecognizer()
+    g.onTap = () => {
+      void DesktopNotifications.requestPermission()
+        .then((status) => {
+          setNotifStatus(status)
+          if (status !== 'authorized' && status !== 'provisional') {
+            setLog(`Notification permission: ${status}`)
+            return
+          }
+          return DesktopNotifications.show({ title: 'NitroUI Example', body: 'Hello from NitroUI on macOS' }).then((id) => {
+            setLog(`Notification sent (${id})`)
+          })
+        })
+        .catch((error: unknown) => {
+          setLog(`Notification failed: ${String(error)}`)
+        })
+    }
+    return [g]
+  }, [])
+
   const toggleBadgeTap = useMemo(() => {
     const g = new TapGestureRecognizer()
     g.onTap = () => {
@@ -169,6 +190,15 @@ export function DesktopSystemScreen() {
           >
             <Text fontSize={12} fontWeight="semibold" color="#ffffff">
               {badge === '' ? 'Set Dock Badge' : 'Clear Dock Badge'}
+            </Text>
+          </View>
+          <View
+            style={{ background: '#db2777', cornerRadius: 8 }}
+            layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
+            gestureRecognizers={notifyTap}
+          >
+            <Text fontSize={12} fontWeight="semibold" color="#ffffff">
+              Send Notification
             </Text>
           </View>
           <View

@@ -60,6 +60,24 @@ export function GlassScreen() {
     }
   }, [childTaps])
 
+  const [gap, setGap] = useState(16)
+
+  const spacingGesture = useMemo(() => {
+    const tap = new TapGestureRecognizer()
+    tap.onTap = () => {
+      setSpacing((value) => (value === 0 ? 28 : value === 28 ? 80 : 0))
+    }
+    return [tap]
+  }, [])
+
+  const gapGesture = useMemo(() => {
+    const tap = new TapGestureRecognizer()
+    tap.onTap = () => {
+      setGap((value) => (value === 16 ? 4 : value === 4 ? 48 : 16))
+    }
+    return [tap]
+  }, [])
+
   const childTapGesture = useMemo(() => {
     const tap = new TapGestureRecognizer()
     tap.onTap = () => {
@@ -79,6 +97,27 @@ export function GlassScreen() {
         </Text>
       </View>
 
+      <View layout={{ flexDirection: 'row', gap: 8 }}>
+        <View
+          style={{ background: '#4f46e5', cornerRadius: 8 }}
+          layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
+          gestureRecognizers={spacingGesture}
+        >
+          <Text fontSize={12} fontWeight="semibold" color="#ffffff">
+            {`Container Spacing: ${spacing}`}
+          </Text>
+        </View>
+        <View
+          style={{ background: '#0891b2', cornerRadius: 8 }}
+          layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
+          gestureRecognizers={gapGesture}
+        >
+          <Text fontSize={12} fontWeight="semibold" color="#ffffff">
+            {`Gap: ${gap}`}
+          </Text>
+        </View>
+      </View>
+
       <View
         style={{
           background: {
@@ -93,7 +132,7 @@ export function GlassScreen() {
       >
         <LiquidGlassContainerView
           spacing={spacing}
-          layout={{ flexDirection: 'row', gap: 16, alignItems: 'center', justifyContent: 'center' }}
+          layout={{ flexDirection: 'row', gap, alignItems: 'center', justifyContent: 'center' }}
         >
           <LiquidGlassView
             effect={effect}
