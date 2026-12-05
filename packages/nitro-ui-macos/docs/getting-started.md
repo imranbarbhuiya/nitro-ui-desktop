@@ -88,6 +88,19 @@ Build and launch the Debug `.app` bundle (`macos/build/debug/<Name>.app`):
 bun run macos
 ```
 
+Like `nitro-ui ios`, `run` (alias `nitro-ui-macos macos`) launches the app and returns to the prompt. A second `run` quits the running Debug or Release instance of the app before launching the new one.
+
+### Logs
+
+- JavaScript `console` output goes to the macOS unified log (NitroUI's `Logger`, category `JavaScript`). The `macos:start` terminal prints it for the Debug app as `[JS] info ...` lines, the same way the NitroUI dev server prints iOS logs, along with the app's errors as `[macOS] error ...` lines.
+- The app's stdout and stderr (`print`, crash messages) go to `.nitro/macos/logs/debug.log` or `.nitro/macos/logs/release.log`. The `macos:start` terminal also prints the Debug file as it grows.
+- Pass `--attach` to keep `run` attached instead: it streams the app's stdout, stderr, and unified log (including JS `console` output) until the app quits, forwards Ctrl+C to the app, and exits with the app's exit code. Use it for Release builds, scripts, and self-tests.
+- Console.app, or `log stream --predicate 'subsystem == "<bundleId>"'`, also shows the unified log.
+
+```sh
+bunx nitro-ui-macos run --release --attach
+```
+
 To use a custom port:
 
 ```sh
@@ -95,7 +108,9 @@ bunx nitro-ui-macos start --port 8082
 bunx nitro-ui-macos run --server http://localhost:8082
 ```
 
-You can also set `NITRO_DEV_SERVER_URL=http://localhost:8082` in the environment. To launch the already-bundled Debug JS without a running dev server, pass `--no-dev-server`. To relaunch without rebuilding native code, pass `--skip-build`.
+You can also set `NITRO_DEV_SERVER_URL=http://localhost:8082` in the environment. To launch the already-bundled Debug JS without a running dev server, pass `--no-dev-server`. To relaunch the last build without rebuilding, pass `--skip-build` (or `--launch-only`). To build without launching, like `nitro-ui ios --build-only`, pass `--build-only`.
+
+`build` and `run` print the Swift compiler's progress and diagnostics, and the summary lines of their own steps. Asset catalog, signing, and binary-editing tools stay quiet unless they warn or fail; when a tool fails, its full output is printed. Pass `--verbose` to print every tool command and all of its output.
 
 Forward extra launch arguments to the app binary after `--`:
 
@@ -167,6 +182,7 @@ See [Building and distributing](building-and-distributing.md) for icons, signing
 Global options:
 
 - `--root <directory>` — run against a specific app directory instead of the current directory
+- `--verbose` — print every tool command `build`, `run`, and `package` run, and all of its output
 - `--help`, `-h` — print usage help
 
 | Command | Options | What it does |
@@ -174,9 +190,9 @@ Global options:
 | `create <AppName>` | `[--no-install] [--package <spec>]` | Scaffolds a new NitroUI app with `create-nitro-ui`, adds `nitro-ui-macos`, runs `init`, and optionally installs and prepares. |
 | `init` | `[--name <Name>] [--bundle-id <id>]` | Creates `macos/`, `.agents/skills/nitro-ui-macos/SKILL.md`, and updates `.gitignore`, `package.json`, and `AGENTS.md` without overwriting existing files or scripts. |
 | `prepare` | `[--clean]` | Checks NitroUI and `nitro-core` versions and `minimumMacOS`, autolinks macOS Nitro modules, runs Nitrogen for local modules when needed, stages `.nitro/macos/native/`, and generates `.nitro/macos/NitroUIApp/`. `--clean` forces codegen and removes `.nitro/macos/build/`. |
-| `start` | `[--port <port>]` | Verifies the port is free (default `8081`, or port from `NITRO_DEV_SERVER_URL`) and starts `nitro-ui-bundler` with the macOS platform plugin preloaded. |
+| `start` | `[--port <port>]` | Verifies the port is free (default `8081`, or port from `NITRO_DEV_SERVER_URL`), starts `nitro-ui-bundler` with the macOS platform plugin preloaded, and prints the Debug app's JS logs, errors, stdout, and stderr. |
 | `build` | `[--release] [--arch arm64\|x86_64] [--jobs <n>\|-j <n>] [--scratch-path <dir>] [--clean]` | Verifies the Swift toolchain, runs `prepare`, bundles JS and assets, compiles Static Hermes framework code in Release, builds with `swift build`, stamps the SDK version with `vtool`, strips the Release `.app` binary, compiles asset catalogs with `actool`, copies the icon, syncs `Info.plist`, and signs the `.app`. |
-| `run` | `[--release] [--arch arm64\|x86_64] [--jobs <n>\|-j <n>] [--scratch-path <dir>] [--skip-build] [--server <url>] [--no-dev-server] [-- <args...>]` | Checks that the dev server is reachable in Debug (unless `--no-dev-server`), builds (unless `--skip-build`), and launches `macos/build/<config>/<Name>.app`. |
+| `run` (alias `macos`) | `[--release] [--attach] [--build-only] [--skip-build\|--launch-only] [--arch arm64\|x86_64] [--jobs <n>\|-j <n>] [--scratch-path <dir>] [--server <url>] [--no-dev-server] [-- <args...>]` | Checks that the dev server is reachable in Debug (unless `--no-dev-server`), builds (unless `--skip-build`), quits a running instance of the app, launches `macos/build/<config>/<Name>.app`, and returns. `--attach` streams the app's output and JS logs until it quits and exits with its exit code. `--build-only` builds without launching. |
 | `package` | `[--arch arm64\|x86_64] [--jobs <n>\|-j <n>] [--scratch-path <dir>] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]` | Builds a Release `.app` and packages a `.dmg` via `hdiutil`. See [Building and distributing](building-and-distributing.md). |
 
 ## How staging works

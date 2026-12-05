@@ -50,6 +50,23 @@ In Debug mode, `nitro-ui-macos run` probes `/client.js` before building and laun
 - Pass `--server <url>` (or set `NITRO_DEV_SERVER_URL`) if the server runs on a non-default port
 - Pass `--no-dev-server` to launch with the bundled Debug JS
 
+## `console.log` output doesn't appear
+
+`run` launches the app and returns, like `nitro-ui ios`. JavaScript `console` output goes to the macOS unified log, not to the app's stdout:
+
+- Debug: watch the `bun run macos:start` terminal, which prints it as `[JS] info ...` lines.
+- Release, or without a dev server: pass `--attach` (`bunx nitro-ui-macos run --release --attach`) to stream it in the `run` terminal, or open Console.app and filter by the app's bundle ID.
+
+The app's stdout and stderr are in `.nitro/macos/logs/debug.log` or `.nitro/macos/logs/release.log`.
+
+## `The app exited right after launch`
+
+The app quit within a second of launching. `run` prints what it wrote to stdout and stderr above the message. Run `bunx nitro-ui-macos run --attach` to watch it start, including its unified log errors.
+
+## `<tool> exited with status <code>`
+
+A build tool failed (for example `actool`, `codesign`, `vtool`, `strip`, or `hdiutil`). Its full output is printed above the message. Run the same command with `--verbose` to see every command the CLI runs and all of its output.
+
 ## Native module skipped or fails to compile
 
 `prepare` prints a warning when it skips a native module (missing `Package.swift`, no `.macOS(...)` in `platforms`, or an unconditional import of `UIKit`, `MessageUI`, or `CarPlay`).

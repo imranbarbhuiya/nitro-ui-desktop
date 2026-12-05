@@ -52,12 +52,12 @@ Shipped in `docs/` inside this package (`node_modules/nitro-ui-macos/docs/`):
 | `nitro-ui-macos create <AppName> [--no-install] [--package <spec>]` | Scaffolds a NitroUI app via `create-nitro-ui`, adds `nitro-ui-macos`, and initializes `macos/` and agent docs. |
 | `nitro-ui-macos init [--name <Name>] [--bundle-id <id>]` | Creates `macos/`, `.agents/skills/nitro-ui-macos/SKILL.md`, and updates `.gitignore`, `package.json`, and `AGENTS.md`. Never overwrites existing files or scripts. |
 | `nitro-ui-macos prepare [--clean]` | Validates versions and `minimumMacOS`, autolinks macOS Nitro modules, generates local bindings, and stages `.nitro/macos/`. |
-| `nitro-ui-macos start [--port <port>]` | Verifies the port is free and starts `nitro-ui-bundler` with the macOS platform plugin preloaded. |
+| `nitro-ui-macos start [--port <port>]` | Verifies the port is free, starts `nitro-ui-bundler` with the macOS platform plugin preloaded, and prints the Debug app's JS logs and output. |
 | `nitro-ui-macos build [--release] [--arch arm64\|x86_64] [--jobs <n>] [--scratch-path <dir>] [--clean]` | Prepares, bundles JS/assets (and Static Hermes in Release), compiles via `swift build`, stamps SDK version, compiles asset catalogs, and signs the `.app`. |
-| `nitro-ui-macos run [--release] [--arch arm64\|x86_64] [--jobs <n>] [--scratch-path <dir>] [--skip-build] [--server <url>] [--no-dev-server] [-- <args...>]` | Checks dev server reachability (in Debug unless `--no-dev-server`), builds (unless `--skip-build`), and launches `macos/build/<config>/<Name>.app`. |
+| `nitro-ui-macos run [--release] [--attach] [--build-only] [--skip-build] [--arch arm64\|x86_64] [--jobs <n>] [--scratch-path <dir>] [--server <url>] [--no-dev-server] [-- <args...>]` | Checks dev server reachability (in Debug unless `--no-dev-server`), builds (unless `--skip-build`), replaces a running instance, launches `macos/build/<config>/<Name>.app`, and returns like `nitro-ui ios` (alias `macos`). `--attach` streams the app's output and JS logs until it quits. |
 | `nitro-ui-macos package [--arch arm64\|x86_64] [--jobs <n>] [--scratch-path <dir>] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]` | Builds a Release `.app` and creates a `.dmg` via `hdiutil`, with optional Developer ID signing and notarization. |
 
-Global options: `--root <directory>`, `--help` / `-h`. See [Getting started](docs/getting-started.md) for full details.
+Global options: `--root <directory>`, `--verbose`, `--help` / `-h`. See [Getting started](docs/getting-started.md) for full details.
 
 ## What works
 

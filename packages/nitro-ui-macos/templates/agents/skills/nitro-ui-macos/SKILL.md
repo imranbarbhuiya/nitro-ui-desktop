@@ -41,8 +41,9 @@ Read `docs/` and `PARITY.md` next to that `package.json`.
 - Add desktop APIs and native AppKit controls: `bun add nitro-ui-desktop && bun run macos:prepare`
 - Stage native overlays and run local module codegen: `bun run macos:prepare` (pass `--clean` to clear `.nitro/macos/build` and force codegen)
 - Start dev server (terminal 1): `bun run macos:start` (default port `8081`; override with `--port <port>` or `NITRO_DEV_SERVER_URL`)
-- Build and launch Debug app (terminal 2): `bun run macos` (supports `--server <url>`, `--no-dev-server`, `--skip-build`, `--arch arm64|x86_64`, `--jobs <n>`, `--scratch-path <dir>`, and `-- <app args...>`)
-- Build Debug or Release `.app`: `bun run macos:build` or `bunx nitro-ui-macos build --release`
+- Build and launch Debug app (terminal 2): `bun run macos` (supports `--server <url>`, `--no-dev-server`, `--skip-build`, `--build-only`, `--attach`, `--arch arm64|x86_64`, `--jobs <n>`, `--scratch-path <dir>`, and `-- <app args...>`). It launches the app and returns, like `nitro-ui ios`; a second run replaces the running app.
+- Read logs: JS `console` output and app errors print in the `macos:start` terminal for Debug builds. For Release, scripts, or checks that need the app's exit code, use `bunx nitro-ui-macos run --release --attach`, which streams stdout, stderr, and JS logs until the app quits and exits with its code. stdout and stderr are also in `.nitro/macos/logs/<debug|release>.log`.
+- Build Debug or Release `.app`: `bun run macos:build` or `bunx nitro-ui-macos build --release` (add `--verbose` to see every tool command and its full output)
 - Package `.dmg` (and optional Developer ID signing/notarization): `bun run macos:package` (supports `--sign <identity>`, `--notarize <keychain-profile>`, `--output <path.dmg>`, `--no-dmg`)
 
 Debug shortcuts inside the running app: `Cmd+R` reloads JS, `Cmd+D` (or `m` in the dev server terminal) toggles the Dev Menu, and `Shift+Cmd+D` switches dev server URL. Pass `-NitroUIDevServerURL <url>` when launching the Debug binary directly. Release builds omit `NitroUIDev` entirely.
