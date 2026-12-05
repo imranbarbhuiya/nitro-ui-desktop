@@ -1,0 +1,42 @@
+{
+  "name": "nitro-ui-cross-platform-example",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "Modules/*"
+  ],
+  "scripts": {
+    "postinstall": "nitro-ui prepare",
+    "start": "nitro-ui start",
+    "ios": "nitro-ui ios",
+    "ios:release": "nitro-ui ios --release",
+    "ios:build": "nitro-ui ios --build-only",
+    "ios:build:release": "nitro-ui ios --build-only --release",
+    "android": "nitro-ui android",
+    "android:build": "nitro-ui android --build-only",
+    "macos": "nitro-ui-macos run",
+    "macos:release": "nitro-ui-macos run --release",
+    "macos:start": "nitro-ui-macos start",
+    "macos:prepare": "nitro-ui-macos prepare",
+    "macos:build": "nitro-ui-macos build",
+    "macos:build:release": "nitro-ui-macos build --release",
+    "macos:package": "nitro-ui-macos package",
+    "self-test": "NITRO_MACOS_SELF_TEST=1 nitro-ui-macos run --no-dev-server",
+    "self-test:release": "NITRO_MACOS_SELF_TEST=1 nitro-ui-macos run --release",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "nitro-ui-core": "0.3.0",
+    "nitro-ui-desktop": "workspace:*",
+    "nitro-ui-macos": "workspace:*",
+    "nitro-ui-renderer": "0.3.0",
+    "nitro-ui-navigation": "0.3.0",
+    "nitro-ui-glass": "0.3.0",
+    "nitro-ui-cli": "0.3.0",
+    "react": "19.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}

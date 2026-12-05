@@ -8,6 +8,7 @@ Bun workspace containing the native macOS (AppKit) target and desktop API packag
 - `packages/nitro-ui-desktop/` — desktop APIs and native AppKit controls (`src/`, `macos/`, generated bindings in `nitrogen/generated/`).
 - `apps/macos-example/` — 16-screen gallery and in-process self-test host (`SelfTestRunner`).
 - `apps/macos-demo/` — NitroUI Desktop Lab demo app and autopilot tour (`DemoAutopilot`).
+- `apps/cross-platform-example/` — upstream `create-nitro-ui` app initialized with `nitro-ui-macos init`, sharing one `src/` tree across iOS and macOS.
 - `scripts/macos/check-upstream.ts` — compares upstream NitroUI npm tarballs against the pinned version in `packages/nitro-ui-macos/src/versions.ts`.
 - `config/` — shared TypeScript configs (`tsconfig.json`, `tsconfig.hermes.json`).
 - `.github/workflows/` — `ci.yml` (checks, example Debug/Release self-tests, consumer tarball builds, iOS simulator consumer check), `continuous-delivery.yml` (npm publish + GitHub Release on `v*` tags), `upstream.yml` (daily npm check).
@@ -57,7 +58,7 @@ Inspect what will ship on npm before releasing:
 - `scripts/macos/check-upstream.ts` downloads upstream npm tarballs and exits non-zero when relevant spec, shared-native, iOS-counterpart, `Package.swift`, `nitro-core`, or overridden bundler changes exist. `.github/workflows/upstream.yml` runs it daily.
 - `packages/nitro-ui-macos/PARITY.md` lists every member of every `.nitro.ts` spec across the tracked upstream NitroUI packages. `packages/nitro-ui-macos/test/parity.test.ts` fails if any spec member drifts.
 - Follow `packages/nitro-ui-macos/CONTRIBUTING.md` when upgrading to a new NitroUI release.
-- `packages/nitro-ui-desktop` keeps `nitro.json` in git for local `nitrogen` codegen, while `package.json` `files` ships only `nitro-macos.json` so upstream `nitro-ui prepare` ignores the package on iOS and Android.
+- `packages/nitro-ui-desktop` keeps only `nitro-macos.json` (no `nitro.json` in git or npm tarballs) so upstream `nitro-ui prepare` ignores the package on iOS and Android in both workspace and published installs; its `specs` script stages a temporary `nitro.json` only while `nitrogen` runs.
 
 ## Release flow
 
