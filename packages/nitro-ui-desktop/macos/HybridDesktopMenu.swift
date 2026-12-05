@@ -27,10 +27,24 @@ internal final class DesktopMenuTarget: NSObject {
 enum DesktopMenuBuilder {
   nonisolated(unsafe) private static var appMenuItemsByID: [String: NSMenuItem] = [:]
   nonisolated(unsafe) private static var appMenuTarget: DesktopMenuTarget?
+  nonisolated(unsafe) private static var defaultAppMenu: NSMenu?
+  nonisolated(unsafe) private static var defaultWindowsMenu: NSMenu?
+  nonisolated(unsafe) private static var hasSavedDefaultAppMenu = false
+  nonisolated(unsafe) private static var hasReloadCleanup = false
   nonisolated(unsafe) private static var dockMenuTarget: DesktopMenuTarget?
   nonisolated(unsafe) private static var dockMenu: NSMenu?
   nonisolated(unsafe) private static var activeContextTarget: DesktopMenuTarget?
   nonisolated(unsafe) static var activeContextMenuForTesting: NSMenu?
+
+  private static func ensureReloadCleanup() {
+    guard !hasReloadCleanup else { return }
+    hasReloadCleanup = true
+    _ = DesktopLifecycleCoordinator.shared.registerCleanup {
+      hasReloadCleanup = false
+      resetApplicationMenu()
+      clearDockMenu()
+    }
+  }
 
   static func buildMenu(
     title: String,
@@ -146,6 +160,13 @@ enum DesktopMenuBuilder {
     mergeDefaultEditMenu: Bool,
     onClick: @escaping (String) -> Void
   ) {
+    if !hasSavedDefaultAppMenu {
+      defaultAppMenu = NSApp.mainMenu
+      defaultWindowsMenu = NSApp.windowsMenu
+      hasSavedDefaultAppMenu = true
+    }
+    ensureReloadCleanup()
+
     let built = buildMenu(title: "MainMenu", items: items, onClick: onClick, trackForUpdates: true)
     appMenuTarget = built.target
 
@@ -164,6 +185,14 @@ enum DesktopMenuBuilder {
        let windowSubmenu = windowItem.submenu {
       NSApp.windowsMenu = windowSubmenu
     }
+  }
+
+  static func resetApplicationMenu() {
+    appMenuItemsByID.removeAll()
+    appMenuTarget = nil
+    guard hasSavedDefaultAppMenu else { return }
+    NSApp.mainMenu = defaultAppMenu
+    NSApp.windowsMenu = defaultWindowsMenu
   }
 
   static func updateMenuItem(
@@ -218,6 +247,7 @@ enum DesktopMenuBuilder {
 
   static func setDockMenu(items: [FlatMenuItem], onClick: @escaping (String) -> Void) {
     DesktopLifecycleCoordinator.shared.ensureInstalled()
+    ensureReloadCleanup()
     let built = buildMenu(title: "DockMenu", items: items, onClick: onClick, trackForUpdates: false)
     configureAutoEnable(menu: built.menu)
     dockMenu = built.menu
@@ -237,7 +267,7 @@ enum DesktopMenuBuilder {
     }
   }
 
-  private static func configureAutoEnable(menu: NSMenu) {
+  static func configureAutoEnable(menu: NSMenu) {
     var hasExplicitlyDisabledCustom = false
     for item in menu.items {
       if item.target is DesktopMenuTarget && !item.isEnabled {
@@ -270,7 +300,7 @@ enum DesktopMenuBuilder {
   }
 
   private static func makeDefaultEditMenuItem() -> NSMenuItem {
-    let editItem = NSMenuItem()
+    let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
     let editMenu = NSMenu(title: "Edit")
     editMenu.addItem(NSMenuItem(title: "Undo", action: #selector(DesktopEditUndoActions.undo(_:)), keyEquivalent: "z"))
     let redoItem = NSMenuItem(title: "Redo", action: #selector(DesktopEditUndoActions.redo(_:)), keyEquivalent: "z")
@@ -415,6 +445,10 @@ final class HybridDesktopMenu: HybridNativeDesktopMenuSpec {
         DesktopErrorHandler.report(error)
       }
     }
+  }
+
+  static func resetApplicationMenu() throws {
+    DesktopMenuBuilder.resetApplicationMenu()
   }
 
   static func updateMenuItem(

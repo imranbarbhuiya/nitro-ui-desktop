@@ -82,6 +82,12 @@ export const DesktopMenu = {
     })
   },
 
+  /** Restores the host's default application menu captured before the first `setApplicationMenu` call. */
+  resetApplicationMenu(): void {
+    assertDesktopSupported('DesktopMenu.resetApplicationMenu')
+    NativeDesktopMenu.resetApplicationMenu()
+  },
+
   updateMenuItem(
     id: string,
     patch: { label?: string; enabled?: boolean; checked?: boolean },

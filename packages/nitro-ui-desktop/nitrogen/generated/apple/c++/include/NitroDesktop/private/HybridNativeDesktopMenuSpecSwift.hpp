@@ -59,6 +59,7 @@ namespace margelo::nitro::desktop {
     // Methods
     // Static methods
     static void setApplicationMenu(const swift::Array<::NitroDesktop::FlatMenuItem>& items, bool mergeDefaultEditMenu, const Callback<void(const swift::String&)>& onClick);
+    static void resetApplicationMenu();
     static bool updateMenuItem(const swift::String& id, const swift::Optional<swift::String>& label, const swift::Optional<bool>& enabled, const swift::Optional<bool>& checked);
     static void showContextMenu(const swift::Array<::NitroDesktop::FlatMenuItem>& items, double x, double y, const swift::Optional<::NitroUIRenderer::HybridViewSpec_cxx>& view, const Callback<void(const swift::String&)>& onClick);
     static void setDockMenu(const swift::Array<::NitroDesktop::FlatMenuItem>& items, const Callback<void(const swift::String&)>& onClick);

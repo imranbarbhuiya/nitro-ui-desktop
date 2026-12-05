@@ -12,6 +12,8 @@ export declare class NativeDesktopMenu extends HybridObject {
     onClick: (id: string) => void,
   ): void
 
+  static resetApplicationMenu(): void
+
   static updateMenuItem(
     id: string,
     label?: string,

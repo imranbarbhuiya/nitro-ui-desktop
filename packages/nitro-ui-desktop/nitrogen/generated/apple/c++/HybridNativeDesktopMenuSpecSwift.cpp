@@ -31,6 +31,13 @@ namespace margelo::nitro::desktop {
     }
   }
 
+  void HybridNativeDesktopMenuSpecSwift::resetApplicationMenu() {
+    auto __result = ::NitroDesktop::HybridNativeDesktopMenuSpec_cxx::resetApplicationMenu();
+    if (__result.hasError()) [[unlikely]] {
+      std::rethrow_exception(__result.error());
+    }
+  }
+
   bool HybridNativeDesktopMenuSpecSwift::updateMenuItem(const swift::String& id, const swift::Optional<swift::String>& label, const swift::Optional<bool>& enabled, const swift::Optional<bool>& checked) {
     auto __result = ::NitroDesktop::HybridNativeDesktopMenuSpec_cxx::updateMenuItem(id, label, enabled, checked);
     if (__result.hasError()) [[unlikely]] {
@@ -67,6 +74,7 @@ namespace margelo::nitro::desktop {
   const std::shared_ptr<const HybridClass>& HybridNativeDesktopMenuSpecSwift::Class::get() {
     static const auto hybridClass = HybridClass::create<Class>([](HybridClass& clazz) {
       clazz.registerStaticHybridMethod("setApplicationMenu", &HybridNativeDesktopMenuSpecSwift::setApplicationMenu);
+      clazz.registerStaticHybridMethod("resetApplicationMenu", &HybridNativeDesktopMenuSpecSwift::resetApplicationMenu);
       clazz.registerStaticHybridMethod("updateMenuItem", &HybridNativeDesktopMenuSpecSwift::updateMenuItem);
       clazz.registerStaticHybridMethod("showContextMenu", &HybridNativeDesktopMenuSpecSwift::showContextMenu);
       clazz.registerStaticHybridMethod("setDockMenu", &HybridNativeDesktopMenuSpecSwift::setDockMenu);

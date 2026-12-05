@@ -24,6 +24,7 @@ public protocol HybridNativeDesktopMenuSpec_protocol: HybridNativeDesktopMenuSpe
 
   // Static Methods
   static func setApplicationMenu(items: [FlatMenuItem], mergeDefaultEditMenu: Bool, onClick: any Callback<(/* id */ String), Void>) throws -> Void
+  static func resetApplicationMenu() throws -> Void
   static func updateMenuItem(id: String, label: String?, enabled: Bool?, checked: Bool?) throws -> Bool
   static func showContextMenu(items: [FlatMenuItem], x: Double, y: Double, view: (any HybridViewSpec)?, onClick: any Callback<(/* id */ String), Void>) throws -> Void
   static func setDockMenu(items: [FlatMenuItem], onClick: any Callback<(/* id */ String), Void>) throws -> Void

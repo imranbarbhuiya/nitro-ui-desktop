@@ -141,6 +141,15 @@ public final class HybridNativeDesktopMenuSpec_cxx {
     }
   }
 
+  public class func resetApplicationMenu() -> bridge.Result_void {
+    do {
+      try HybridDesktopMenu.resetApplicationMenu()
+      return bridge.Result_void.withValue()
+    } catch {
+      return bridge.Result_void.withError(error.toCpp())
+    }
+  }
+
   public class func updateMenuItem(id: String, label: String?, enabled: Bool?, checked: Bool?) -> bridge.Result_bool {
     do {
       let value = try HybridDesktopMenu.updateMenuItem(id: id, label: label, enabled: enabled, checked: checked)
