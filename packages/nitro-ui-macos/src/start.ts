@@ -1,11 +1,10 @@
-import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { readMacOSConfig, readOptionalAppConfig } from './config'
 import { fileExists } from './files'
 import { packageDirectory, resolutionRoots } from './packageDirectory'
 import { verifyInstalledVersions } from './versions'
 
-export interface StartOptions {
+interface StartOptions {
   root: string
   port?: number
 }
@@ -61,39 +60,20 @@ export async function assertPortAvailable(port: number): Promise<void> {
 
 export async function startMacOSDevServer(options: StartOptions): Promise<void> {
   const { root, port } = options
-  let entryRelative: string
-  let reactCompiler: boolean
-  let iosProject: string
-  let iosScheme: string
-  let layoutEngine: string
-
-  if (await fileExists(join(root, 'macos/config.json'))) {
-    const config = await readMacOSConfig(root)
-    entryRelative = config.entry
-    reactCompiler = config.reactCompiler
-    iosProject = config.iosProject
-    iosScheme = config.iosScheme
-    layoutEngine = config.layoutEngine
-  } else {
-    const appConfig = await readOptionalAppConfig(root)
-    entryRelative = appConfig.entry
-    reactCompiler = appConfig.reactCompiler
-    iosProject = appConfig.ios.project
-    iosScheme = appConfig.ios.scheme
-    layoutEngine = appConfig.layoutEngine ?? 'nitro-ui-layout-starlight'
-  }
+  // macos/config.json can only override the entry; everything else comes from app.json.
+  const macConfig = (await fileExists(join(root, 'macos/config.json'))) ? await readMacOSConfig(root) : undefined
+  const appConfig = await readOptionalAppConfig(root)
+  const entryRelative = macConfig?.entry ?? appConfig.entry
 
   const effectivePort = resolveRequestedPort(port)
   await assertPortAvailable(effectivePort)
 
   const roots = resolutionRoots(root)
-  await verifyInstalledVersions({ root: root, searchRoots: roots, layoutEngine: layoutEngine })
+  await verifyInstalledVersions({ root: root, searchRoots: roots, layoutEngine: appConfig.layoutEngine })
 
   const bundlerDir = packageDirectory('nitro-ui-bundler', roots)
   const preloadPath = resolve(import.meta.dir, 'preload.ts')
   const devEntry = join(bundlerDir, 'src/dev.ts')
-  const devEntrySource = await readFile(devEntry, 'utf8')
-  const supportsPluginsArgs = devEntrySource.includes("'plugins'") && devEntrySource.includes("'root'")
 
   const env: Record<string, string | undefined> = {
     ...process.env,
@@ -110,15 +90,12 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
     devEntry,
     resolve(root, entryRelative),
     '--ios-project',
-    resolve(root, iosProject),
+    resolve(root, appConfig.ios.project),
     '--ios-scheme',
-    iosScheme,
+    appConfig.ios.scheme,
     '--react-compiler',
-    String(reactCompiler),
+    String(appConfig.reactCompiler),
   ]
-  if (supportsPluginsArgs) {
-    spawnArgs.push('--root', root, '--plugins', '[]')
-  }
 
   const server = Bun.spawn(spawnArgs, {
     cwd: root,

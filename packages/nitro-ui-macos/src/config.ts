@@ -22,7 +22,7 @@ export function escapeXml(value: string): string {
     .replaceAll("'", '&apos;')
 }
 
-export function validateAppName(value: string): string | undefined {
+function validateAppName(value: string): string | undefined {
   if (value.trim().length === 0) {
     return 'name must not be empty or whitespace-only'
   }
@@ -38,22 +38,16 @@ export function validateAppName(value: string): string | undefined {
   return undefined
 }
 
-export interface ParsedMacOSVersion {
+interface ParsedMacOSVersion {
   major: number
   minor: number
   patch: number
 }
 
-export function parseMinimumMacOS(version: string): ParsedMacOSVersion | undefined {
+function parseMinimumMacOS(version: string): ParsedMacOSVersion | undefined {
   const match = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(version.trim())
   if (match === null) return undefined
-  const major = Number(match[1])
-  const minor = Number(match[2])
-  const patch = match[3] !== undefined ? Number(match[3]) : 0
-  if (Number.isInteger(major) === false || Number.isInteger(minor) === false || Number.isInteger(patch) === false) {
-    return undefined
-  }
-  return { major: major, minor: minor, patch: patch }
+  return { major: Number(match[1]), minor: Number(match[2]), patch: match[3] !== undefined ? Number(match[3]) : 0 }
 }
 
 export function macOSVersionsMatch(a: string, b: string): boolean {
@@ -141,7 +135,7 @@ export const macOSConfigSchema = z.object({
   entitlements: z.string().min(1).optional(),
 })
 
-export type MacOSConfig = z.infer<typeof macOSConfigSchema>
+type MacOSConfig = z.infer<typeof macOSConfigSchema>
 
 export interface ResolvedMacOSConfig extends MacOSConfig {
   product: string
@@ -156,7 +150,7 @@ export interface ResolvedMacOSConfig extends MacOSConfig {
 
 const optionalAppConfigSchema = z.object({
   name: z.string().min(1).optional(),
-  layoutEngine: z.string().min(1).optional(),
+  layoutEngine: z.string().min(1).default('nitro-ui-layout-starlight'),
   reactCompiler: z.boolean().default(true),
   entry: z.string().min(1).default('src/index.tsx'),
   modules: z.array(z.string().min(1)).default(['Modules/*']),
@@ -166,7 +160,7 @@ const optionalAppConfigSchema = z.object({
   }).prefault({}),
 })
 
-export type OptionalAppConfig = z.infer<typeof optionalAppConfigSchema>
+type OptionalAppConfig = z.infer<typeof optionalAppConfigSchema>
 
 export function deriveProductName(appName: string): string {
   const cleaned = appName.replace(/[^A-Za-z0-9_]/g, '')
@@ -216,7 +210,6 @@ export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig
   const product = macConfig.product ?? deriveProductName(macConfig.name)
   const entry = macConfig.entry ?? appConfig.entry
   const infoPlist = macConfig.infoPlist ?? 'macos/Info.plist'
-  const layoutEngine = appConfig.layoutEngine ?? 'nitro-ui-layout-starlight'
 
   return {
     name: macConfig.name,
@@ -229,7 +222,7 @@ export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig
     icon: macConfig.icon,
     infoPlist: infoPlist,
     entitlements: macConfig.entitlements,
-    layoutEngine: layoutEngine,
+    layoutEngine: appConfig.layoutEngine,
     reactCompiler: appConfig.reactCompiler,
     modules: appConfig.modules,
     nativeModules: macConfig.nativeModules,
