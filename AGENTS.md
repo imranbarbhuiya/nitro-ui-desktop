@@ -68,7 +68,6 @@ Inspect what will ship on npm before releasing:
 ## Rules
 
 - Keep new benchmarks and throwaway experiments out of the repository.
-- Keep verification notes out of the repository: what still needs a manual or on-screen check goes in your report to the maintainer, not in READMEs or docs.
 - Do not hand-edit generated files: `packages/nitro-ui-desktop/nitrogen/generated/` (run `bun run --cwd packages/nitro-ui-desktop specs` instead) or disposable `.nitro/` directories.
 - Do not add top-level desktop HybridObject lookups in `packages/nitro-ui-desktop` or break iOS/Android import safety in `packages/nitro-ui-macos` (`test/crossPlatformImport.test.ts` verifies this).
 - Keep Debug dev tools (`NitroUIDev`) completely excluded from Release builds (CI checks the built binary with `nm`).
