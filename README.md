@@ -10,14 +10,14 @@ Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with native App
 
 | Package | What it is |
 | --- | --- |
-| [`nitro-ui-macos`](packages/nitro-ui-macos) | The macOS renderer, dev tools and CLI |
-| [`nitro-ui-desktop`](packages/nitro-ui-desktop) | Desktop APIs: windows, menus, tray, dialogs, shortcuts, drag and drop, and native controls |
+| [`nitro-ui-macos`](packages/nitro-ui-macos) | The macOS renderer, dev tools, bundler plugin, and CLI |
+| [`nitro-ui-desktop`](packages/nitro-ui-desktop) | Desktop APIs: windows, menus, tray, dialogs, clipboard, notifications, shell, shortcuts, drag and drop, and native AppKit controls |
 
 Windows is planned after macOS. There is no Windows code yet.
 
 ## Start
 
-You need macOS with Xcode 27 and [Bun](https://bun.com/docs/installation).
+You need macOS with Xcode 27+ (Swift 6.4+) and [Bun](https://bun.com/docs/installation).
 
 ```sh
 bunx nitro-ui-macos create MyApp
@@ -33,11 +33,24 @@ bun add nitro-ui-macos
 bunx nitro-ui-macos init
 ```
 
+`create` and `init` also install an agent skill at `.agents/skills/nitro-ui-macos/SKILL.md` and add a `## macOS` section to `AGENTS.md`.
+
 The first build compiles Hermes and takes several minutes. Later builds are incremental.
+
+## Guides
+
+All guides also ship inside `node_modules/nitro-ui-macos/docs/`.
+
+- [Getting started](packages/nitro-ui-macos/docs/getting-started.md) — create or initialize an app, configuration, CLI flags, dev tools
+- [macOS-only code](packages/nitro-ui-macos/docs/macos-only-code.md) — `Platform`, conditional code, cross-platform import safety, Liquid Glass checks
+- [Desktop APIs](packages/nitro-ui-macos/docs/desktop-apis.md) — examples for every `nitro-ui-desktop` API and AppKit control
+- [Native modules on macOS](packages/nitro-ui-macos/docs/native-modules.md) — autolinking, overrides, tested libraries, writing macOS modules
+- [Building and distributing](packages/nitro-ui-macos/docs/building-and-distributing.md) — Release builds, icons, signing, `.dmg`, notarization
+- [Troubleshooting](packages/nitro-ui-macos/docs/troubleshooting.md) — common errors and fixes
 
 ## Status
 
-This is an early release that supports exactly NitroUI 0.3.0. [PARITY.md](packages/nitro-ui-macos/PARITY.md) lists every NitroUI API and how it behaves on macOS. The [package README](packages/nitro-ui-macos#what-does-not-work--limitations) lists what doesn't work.
+This is an early release that supports exactly NitroUI 0.3.0 (macOS 13.0+ deployment target). [PARITY.md](packages/nitro-ui-macos/PARITY.md) lists every NitroUI spec member and how it behaves on macOS. The [`nitro-ui-macos` README](packages/nitro-ui-macos/README.md#limitations) summarizes current limitations.
 
 Found a bug? [Open an issue](https://github.com/imranbarbhuiya/nitro-ui-desktop/issues/new/choose). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).
 

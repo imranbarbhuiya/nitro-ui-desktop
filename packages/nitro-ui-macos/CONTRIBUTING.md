@@ -9,7 +9,7 @@ This document explains how to keep `nitro-ui-macos` and `nitro-ui-desktop` in sy
    Run the upstream diff script against the target NitroUI version (it defaults `--from` to `SUPPORTED_NITRO_UI_VERSION` in `packages/nitro-ui-macos/src/versions.ts`):
 
    ```sh
-   bun scripts/macos/check-upstream.ts <target-version>
+   bun run check-upstream <target-version>
    ```
 
    To compare two arbitrary npm versions:
@@ -18,8 +18,8 @@ This document explains how to keep `nitro-ui-macos` and `nitro-ui-desktop` in sy
    bun scripts/macos/check-upstream.ts 0.3.0 --from 0.2.1
    ```
 
-   The script downloads the official npm tarballs for each NitroUI package and reports:
-   - Added, removed, or changed `.nitro.ts` spec members across `nitro-ui-core`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`
+   The script downloads the official npm tarballs for each tracked NitroUI package (`nitro-ui-core`, `nitro-ui-runtime`, `nitro-networking`, `nitro-mmkv`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, `nitro-ui-renderer`, `nitro-ui-bundler`, `nitro-hermes`, `nitro-ui-layout`, and `nitro-ui-layout-starlight`) and reports:
+   - Added, removed, or changed `.nitro.ts` spec members across those packages
    - Changes in shared Swift or C++ files linked by `packages/nitro-ui-macos/src/prepare.ts`
    - Changes in iOS Swift files alongside their macOS counterparts in `packages/nitro-ui-macos/native/`
    - Changes in upstream `Package.swift` manifests
@@ -43,7 +43,6 @@ This document explains how to keep `nitro-ui-macos` and `nitro-ui-desktop` in sy
 
 4. **Verify everything**
 
-   - Run `bun run --cwd packages/nitro-ui-macos typecheck` and `bun test packages/nitro-ui-macos/test` (this includes the `PARITY.md` drift check and cross-platform iOS/Android import safety checks).
-   - Run `bun run --cwd packages/nitro-ui-desktop typecheck`.
-   - Build `apps/macos-example` in Debug and Release (`bun run --cwd apps/macos-example nitro-ui-macos build` and `--release`) and run its self-test suite (`NITRO_MACOS_SELF_TEST=1`).
+   - Run `bun run typecheck` and `bun run test` from the repo root (includes the `PARITY.md` drift check and cross-platform iOS/Android import safety checks).
+   - Build and run `apps/macos-example` self-tests in Debug and Release (`bun run --cwd apps/macos-example self-test` and `self-test:release`) with the display awake.
    - Pack tarballs for `nitro-ui-macos` and `nitro-ui-desktop` and verify a fresh consumer app created with `create-nitro-ui@<target-version>` builds cleanly.

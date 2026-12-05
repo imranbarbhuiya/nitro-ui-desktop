@@ -2,7 +2,7 @@
 
 ## Set up
 
-You need macOS with Xcode 27 (Swift 6.4) and Bun.
+You need macOS with Xcode 27+ (Swift 6.4+) and Bun. See [AGENTS.md](AGENTS.md) for the repository layout and rules.
 
 ```sh
 bun install

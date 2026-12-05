@@ -1,0 +1,76 @@
+# NitroUI Desktop monorepo
+
+Bun workspace containing the native macOS (AppKit) target and desktop API package for NitroUI.
+
+## Layout
+
+- `packages/nitro-ui-macos/` — macOS renderer overlays (`native/`), Rolldown platform transform (`src/inlinePlatform.ts`, `src/preload.ts`), CLI (`src/cli.ts`: `create`, `init`, `prepare`, `start`, `build`, `run`, `package`), unit tests (`test/`), shipped user guides (`docs/`), shipped templates including the app agent skill (`templates/`), and `PARITY.md`.
+- `packages/nitro-ui-desktop/` — desktop APIs and native AppKit controls (`src/`, `macos/`, generated bindings in `nitrogen/generated/`).
+- `apps/macos-example/` — 16-screen gallery and in-process self-test host (`SelfTestRunner`).
+- `apps/macos-demo/` — NitroUI Desktop Lab demo app and autopilot tour (`DemoAutopilot`).
+- `scripts/macos/check-upstream.ts` — compares upstream NitroUI npm tarballs against the pinned version in `packages/nitro-ui-macos/src/versions.ts`.
+- `config/` — shared TypeScript configs (`tsconfig.json`, `tsconfig.hermes.json`).
+- `.github/workflows/` — `ci.yml` (checks, example Debug/Release self-tests, consumer tarball builds, iOS simulator consumer check), `continuous-delivery.yml` (npm publish + GitHub Release on `v*` tags), `upstream.yml` (daily npm check).
+
+## Requirements
+
+- macOS with Xcode 27 or newer (Swift 6.4+) for native builds and self-tests
+- Bun (CI uses the version in `.github/workflows/ci.yml`)
+
+## Commands
+
+Run from the repository root:
+
+```sh
+bun install
+bun run typecheck        # typechecks packages/*, apps/*, and scripts/
+bun run test             # runs `bun test test` in packages/nitro-ui-macos
+bun run check-upstream <version>
+```
+
+Regenerate Nitrogen bindings in `packages/nitro-ui-desktop` after editing `.nitro.ts` specs:
+
+```sh
+bun run --cwd packages/nitro-ui-desktop specs
+```
+
+Run the native self-test suite with the display awake (some checks skip on asleep/headless displays; exit `0` = all passed, exit `2` = zero failures with display-asleep skips):
+
+```sh
+cd apps/macos-example
+bun run self-test
+bun run self-test:release
+```
+
+Inspect what will ship on npm before releasing:
+
+```sh
+(cd packages/nitro-ui-macos && npm pack --dry-run)
+(cd packages/nitro-ui-desktop && npm pack --dry-run)
+```
+
+## How the native renderer relates to upstream
+
+- `packages/nitro-ui-macos/src/versions.ts` pins exact supported `nitro-ui-*` (`SUPPORTED_NITRO_UI_VERSION`) and `nitro-core` (`SUPPORTED_NITRO_CORE_VERSION`) versions. `prepare` and `start` enforce them against installed `node_modules`.
+- `packages/nitro-ui-macos/src/prepare.ts` stages symlinks to shared C++, Nitrogen-generated bridges, and cross-platform Swift sources from installed upstream packages into `.nitro/macos/native/`, then overlays AppKit implementations from `packages/nitro-ui-macos/native/`. Upstream files in `node_modules` are never modified.
+- `start` and `build` preload `packages/nitro-ui-macos/src/preload.ts` into the installed `nitro-ui-bundler` to swap in `src/inlinePlatform.ts` so `Platform.OS` and `Platform.select` resolve for `'macos'` without forking the bundler.
+- `scripts/macos/check-upstream.ts` downloads upstream npm tarballs and exits non-zero when relevant spec, shared-native, iOS-counterpart, `Package.swift`, `nitro-core`, or overridden bundler changes exist. `.github/workflows/upstream.yml` runs it daily.
+- `packages/nitro-ui-macos/PARITY.md` lists every member of every `.nitro.ts` spec across the tracked upstream NitroUI packages. `packages/nitro-ui-macos/test/parity.test.ts` fails if any spec member drifts.
+- Follow `packages/nitro-ui-macos/CONTRIBUTING.md` when upgrading to a new NitroUI release.
+- `packages/nitro-ui-desktop` keeps `nitro.json` in git for local `nitrogen` codegen, while `package.json` `files` ships only `nitro-macos.json` so upstream `nitro-ui prepare` ignores the package on iOS and Android.
+
+## Release flow
+
+1. Set the same `"version"` in both `packages/nitro-ui-macos/package.json` and `packages/nitro-ui-desktop/package.json`, commit, and push to `main`.
+2. Wait for the `CI` workflow on `main` to pass.
+3. Push the tag `v<version>`. `.github/workflows/continuous-delivery.yml` checks that both `package.json` versions match the tag, runs `npm publish --access public --provenance` for each package, and creates a GitHub Release with generated notes.
+
+## Rules
+
+- Keep new benchmarks and throwaway experiments out of the repository.
+- Do not hand-edit generated files: `packages/nitro-ui-desktop/nitrogen/generated/` (run `bun run --cwd packages/nitro-ui-desktop specs` instead) or disposable `.nitro/` directories.
+- Do not add top-level desktop HybridObject lookups in `packages/nitro-ui-desktop` or break iOS/Android import safety in `packages/nitro-ui-macos` (`test/crossPlatformImport.test.ts` verifies this).
+- Keep Debug dev tools (`NitroUIDev`) completely excluded from Release builds (CI checks the built binary with `nm`).
+- Add unit tests in `packages/nitro-ui-macos/test/` for CLI, config, autolinking, and bundler changes, and self-tests in `apps/macos-example` for native behavior changes.
+- Keep the Margelo independence note only in the root `README.md` `About` section; do not add "unofficial" wording anywhere.
+- Do not reference unrelated repositories, clients, or local paths in commits, comments, or documentation.

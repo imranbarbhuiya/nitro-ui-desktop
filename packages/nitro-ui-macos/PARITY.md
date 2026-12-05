@@ -135,7 +135,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `NativeLiquidGlassContainerView` | `spacing` | `works` | Configures container spacing |
 | `NativeLiquidGlassView` | `constructor` | `works` | Backed by `NSGlassEffectView` on macOS 26+ (fallback view on 13-15) |
 | `NativeLiquidGlassView` | `effect` | `works` | Supports `regular`, `clear`, and `none` |
-| `NativeLiquidGlassView` | `interactive` | `works` | Configures interactive glass effect |
+| `NativeLiquidGlassView` | `interactive` | `works` | Configures interactive glass effect (`effectIsInteractive` on macOS 27+) |
 | `NativeLiquidGlassView` | `tintColor` | `works` | Applies RGBA tint color |
 | `NativeLiquidGlassView` | `colorScheme` | `works` | Overrides appearance (`light`, `dark`, `system`) |
 | `NativeLiquidGlassView` | `animated` | `works` | Animates effect transitions |
@@ -280,7 +280,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ImageView` | `decodeSize` | `works` | Honors `original` vs view-sized downsampling |
 | `ImageView` | `recyclingKey` | `works` | Resets stale content on list cell reuse |
 | `Keyboard` | `static dismiss()` | `Mac equivalent` | Resigns text first responder when `keepFocus` is false; resolves cleanly when `keepFocus` is true (hardware keyboard) |
-| `Label` | `constructor` | `works` | TextKit-backed `LabelView` with `.staticText` accessibility role |
+| `Label` | `constructor` | `works` | Layer-backed `LabelView` (`wantsUpdateLayer`) using CoreText for single-line and a shared TextKit stack for multiline, with `.staticText` accessibility role |
 | `Label` | `text` | `works` | Sets label text and accessibility value/label |
 | `Label` | `color` | `works` | Sets RGBA text color |
 | `Label` | `fontSize` | `works` | Sets point font size |
