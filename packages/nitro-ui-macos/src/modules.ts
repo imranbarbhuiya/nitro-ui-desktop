@@ -22,7 +22,7 @@ const moduleSchema = bareModuleSchema.extend({
   apple: z.object({ moduleName: identifier }),
 })
 
-export const FRAMEWORK_PACKAGES = new Set([
+const FRAMEWORK_PACKAGES = new Set([
   'nitro-hermes',
   'nitro-ui-layout',
   'nitro-ui-layout-starlight',
@@ -37,7 +37,7 @@ export const FRAMEWORK_PACKAGES = new Set([
 ])
 
 /** Optional upstream packages whose Mac native sources are supplied by nitro-ui-macos overlays. */
-export const OVERLAY_MODULES = new Set(['nitro-ui-glass'])
+const OVERLAY_MODULES = new Set(['nitro-ui-glass'])
 
 export interface DiscoveredMacModule {
   packageName: string
@@ -52,7 +52,7 @@ export interface DiscoveredMacModule {
 }
 
 /** Package names from `nativeModules` in macos/config.json. */
-export interface NativeModuleOverrides {
+interface NativeModuleOverrides {
   include: string[]
   exclude: string[]
 }
@@ -64,7 +64,7 @@ export interface SkippedMacModule {
   reason: string
 }
 
-export interface ModuleDiscoveryResult {
+interface ModuleDiscoveryResult {
   included: DiscoveredMacModule[]
   skipped: SkippedMacModule[]
 }

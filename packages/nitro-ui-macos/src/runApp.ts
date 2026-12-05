@@ -3,7 +3,7 @@ import { buildMacOS, type BuildArch } from './build'
 import { readMacOSConfig } from './config'
 import { fileExists } from './files'
 
-export interface RunAppOptions {
+interface RunAppOptions {
   root: string
   release: boolean
   arch?: BuildArch

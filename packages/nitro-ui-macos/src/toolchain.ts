@@ -1,14 +1,14 @@
 import { runCapture } from './run'
 
-export interface SwiftVersion {
+interface SwiftVersion {
   major: number
   minor: number
   patch: number
   raw: string
 }
 
-export const MINIMUM_SWIFT_MAJOR = 6
-export const MINIMUM_SWIFT_MINOR = 4
+const MINIMUM_SWIFT_MAJOR = 6
+const MINIMUM_SWIFT_MINOR = 4
 
 export function parseSwiftVersion(output: string): SwiftVersion | undefined {
   const match = /Apple Swift version (\d+)\.(\d+)(?:\.(\d+))?|Swift version (\d+)\.(\d+)(?:\.(\d+))?/.exec(output)
@@ -31,7 +31,7 @@ export function isSupportedSwiftVersion(version: SwiftVersion): boolean {
   return version.minor >= MINIMUM_SWIFT_MINOR
 }
 
-export interface MacOSToolchain {
+interface MacOSToolchain {
   swiftVersion: SwiftVersion
   sdkVersion: string
 }

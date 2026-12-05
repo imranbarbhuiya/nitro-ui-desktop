@@ -8,17 +8,14 @@ import {
   type ResolvedMacOSConfig,
 } from './config'
 import { fileExists, linkPath, writeChanged } from './files'
-import { addMacOSPlatform, discoverMacModules, generateMacModules, type DiscoveredMacModule, type SkippedMacModule } from './modules'
+import { addMacOSPlatform, discoverMacModules, generateMacModules, type DiscoveredMacModule } from './modules'
 import { packageRoot, resolutionRoots } from './packageDirectory'
-import { verifyInstalledVersions, type ResolvedVersion } from './versions'
+import { verifyInstalledVersions } from './versions'
 
-export interface PrepareResult {
+interface PrepareResult {
   config: ResolvedMacOSConfig
-  resolved: Map<string, ResolvedVersion>
   includedModules: DiscoveredMacModule[]
-  skippedModules: SkippedMacModule[]
   nativeDirectory: string
-  appPackageDirectory: string
 }
 
 async function pruneUnexpectedEntries(directory: string, expected: Set<string>): Promise<void> {
@@ -430,10 +427,7 @@ export async function prepareMacOS(
 
   return {
     config: config,
-    resolved: resolved,
     includedModules: appleModules,
-    skippedModules: discovery.skipped,
     nativeDirectory: nativeDirectory,
-    appPackageDirectory: appPackageDirectory,
   }
 }

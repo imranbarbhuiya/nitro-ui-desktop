@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { buildMacOS, type BuildArch } from './build'
 import { run } from './run'
 
-export interface PackageOptions {
+interface PackageOptions {
   root: string
   arch?: BuildArch
   jobs?: number
@@ -15,7 +15,7 @@ export interface PackageOptions {
   noDmg?: boolean
 }
 
-export interface PackageResult {
+interface PackageResult {
   appBundlePath: string
   dmgPath?: string
 }

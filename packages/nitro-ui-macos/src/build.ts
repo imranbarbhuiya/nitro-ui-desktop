@@ -9,9 +9,9 @@ import { run, runCapture } from './run'
 import { verifyMacOSToolchain } from './toolchain'
 
 export type BuildArch = 'arm64' | 'x86_64'
-export type BuildConfiguration = 'debug' | 'release'
+type BuildConfiguration = 'debug' | 'release'
 
-export interface BuildOptions {
+interface BuildOptions {
   root: string
   release: boolean
   arch?: BuildArch
@@ -19,18 +19,15 @@ export interface BuildOptions {
   scratchPath?: string
   clean?: boolean
   signIdentity?: string
-  skipSign?: boolean
 }
 
-export interface BuildResult {
+interface BuildResult {
   appBundlePath: string
   executablePath: string
-  configuration: BuildConfiguration
-  arch: BuildArch
   config: ResolvedMacOSConfig
 }
 
-export function defaultArch(): BuildArch {
+function defaultArch(): BuildArch {
   return process.arch === 'x64' ? 'x86_64' : 'arm64'
 }
 
@@ -263,7 +260,7 @@ async function stampBuildSdk(options: {
   )
 }
 
-export async function signAppBundle(options: {
+async function signAppBundle(options: {
   root: string
   appBundlePath: string
   identity?: string
@@ -426,30 +423,26 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     minimumMacOS: config.minimumMacOS,
   })
 
-  if (options.skipSign !== true) {
-    let entitlementsPath: string | undefined
-    if (config.entitlements !== undefined) {
-      entitlementsPath = resolve(root, config.entitlements)
-    } else {
-      const defaultEntitlements = join(root, 'macos/Entitlements.plist')
-      if (await fileExists(defaultEntitlements)) {
-        entitlementsPath = defaultEntitlements
-      }
+  let entitlementsPath: string | undefined
+  if (config.entitlements !== undefined) {
+    entitlementsPath = resolve(root, config.entitlements)
+  } else {
+    const defaultEntitlements = join(root, 'macos/Entitlements.plist')
+    if (await fileExists(defaultEntitlements)) {
+      entitlementsPath = defaultEntitlements
     }
-    await signAppBundle({
-      root: root,
-      appBundlePath: appBundlePath,
-      identity: options.signIdentity,
-      entitlementsPath: entitlementsPath,
-    })
   }
+  await signAppBundle({
+    root: root,
+    appBundlePath: appBundlePath,
+    identity: options.signIdentity,
+    entitlementsPath: entitlementsPath,
+  })
 
   console.log(`Built ${appBundlePath} (${configuration}, ${arch})`)
   return {
     appBundlePath: appBundlePath,
     executablePath: executablePath,
-    configuration: configuration,
-    arch: arch,
     config: config,
   }
 }
