@@ -29,6 +29,7 @@
     "src",
     "native",
     "templates",
+    "docs",
     "LICENSE",
     "README.md",
     "PARITY.md",

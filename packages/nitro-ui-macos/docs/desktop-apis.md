@@ -1,0 +1,719 @@
+# Desktop APIs (`nitro-ui-desktop`)
+
+`nitro-ui-desktop` provides desktop APIs and native AppKit controls on macOS.
+
+Install it alongside `nitro-ui-macos` and run `prepare`:
+
+```sh
+bun add nitro-ui-desktop
+bun run macos:prepare
+```
+
+All imports from `nitro-ui-desktop` are safe on iOS and Android (native HybridObjects are not looked up at module load). Guard calls with `isDesktopSupported()` or `isMacOS()` in cross-platform code.
+
+## Platform guards
+
+Exports: `isDesktopSupported`, `isMacOS`, `assertDesktopSupported`, `assertMacOSSupported`.
+
+```ts
+import {
+  assertDesktopSupported,
+  assertMacOSSupported,
+  isDesktopSupported,
+  isMacOS,
+} from 'nitro-ui-desktop'
+
+if (isDesktopSupported()) {
+  assertDesktopSupported('MyFeature')
+}
+
+if (isMacOS()) {
+  assertMacOSSupported('DockBadge')
+}
+```
+
+## Windows
+
+Exports: `createDesktopWindow`, `DesktopWindow`, `DesktopWindowManager`.
+
+`createDesktopWindow` opens an `NSWindow` with its own React root sharing the same JS runtime.
+
+```tsx
+import { useEffect, useRef } from 'react'
+import {
+  Button,
+  createDesktopWindow,
+  DesktopWindowManager,
+  type DesktopWindow,
+} from 'nitro-ui-desktop'
+import { Text, View, type ViewRef } from 'nitro-ui-renderer'
+
+function InspectorWindow({ win }: { win: DesktopWindow }) {
+  const dragBarRef = useRef<ViewRef | null>(null)
+
+  useEffect(() => {
+    win.setShouldCloseHandler(() => true)
+    const dragSub = dragBarRef.current ? win.addDragRegion(dragBarRef.current) : undefined
+    return () => {
+      win.setShouldCloseHandler(undefined)
+      dragSub?.remove()
+    }
+  }, [win])
+
+  return (
+    <View layout={{ flex: 1, padding: 16, gap: 12 }}>
+      <View ref={dragBarRef} layout={{ height: 28 }}>
+        <Text fontWeight="semibold">Drag bar</Text>
+      </View>
+      <Button title="Close" onPress={() => win.close()} />
+    </View>
+  )
+}
+
+export function openInspector(): DesktopWindow {
+  DesktopWindowManager.setLastWindowClosePolicy('keepRunning') // or 'quit'
+  const win = createDesktopWindow(
+    {
+      title: 'Inspector',
+      width: 420,
+      height: 300,
+      minWidth: 320,
+      minHeight: 200,
+      titleBarStyle: 'hiddenInset', // 'default' | 'hidden' | 'transparent' | 'hiddenInset'
+      vibrancy: 'sidebar', // 'none' | 'window' | 'sidebar' | 'hud' | 'popover' | 'sheet' | 'underWindow' | 'header'
+      frameAutosaveName: 'InspectorWindow',
+    },
+    (desktopWin) => <InspectorWindow win={desktopWin} />,
+  )
+  const sub = win.onClose(() => {
+    sub.remove()
+    console.log('Open windows:', DesktopWindowManager.getOpenWindowCount())
+  })
+  return win
+}
+```
+
+`DesktopWindow` members:
+- Properties: `id`, `title`, `isVisible`, `isFocused`, `isFullscreen`, `isMinimized`, `alwaysOnTop`, `resizable`, `closable`, `minimizable`, `vibrancy`, `titleBarStyle`
+- Methods: `getFrame()`, `setFrame(frame)`, `setSize(w, h)`, `setPosition(x, y)`, `setMinSize(w, h)`, `setMaxSize(w, h)`, `show()`, `hide()`, `focus()`, `minimize()`, `setFullscreen(bool)`, `close()` (honors `setShouldCloseHandler`), `destroy()` (unmounts and closes immediately), `addDragRegion(view)`, `setShouldCloseHandler(handler?)`
+- Events (return `DesktopSubscription` with `remove()`): `onFocus`, `onBlur`, `onMove`, `onResize`, `onClose`, `onFullscreenChange`
+
+`DesktopWindowManager` methods: `setLastWindowClosePolicy(policy)`, `getLastWindowClosePolicy()`, `getOpenWindowCount()`, `getLiveNativeWindowCount()`.
+
+## Menus
+
+Exports: `DesktopMenu` (and types `MenuItem`, `SetApplicationMenuOptions`).
+
+By default, `setApplicationMenu` preserves and merges the standard Edit menu (`mergeDefaultEditMenu: true`) if you do not define one.
+
+```ts
+import { DesktopMenu, type MenuItem } from 'nitro-ui-desktop'
+
+const menu: MenuItem[] = [
+  {
+    label: 'MyApp',
+    submenu: [
+      { role: 'about' },
+      { type: 'separator' },
+      { role: 'hide' },
+      { role: 'quit' },
+    ],
+  },
+  {
+    label: 'File',
+    submenu: [
+      {
+        id: 'file-save',
+        label: 'Save',
+        shortcut: 'CmdOrCtrl+S',
+        onClick: () => console.log('Saved'),
+      },
+    ],
+  },
+]
+
+DesktopMenu.setApplicationMenu(menu)
+DesktopMenu.updateMenuItem('file-save', { enabled: false, checked: true })
+
+// Context menu (optionally anchored to a ViewRef / ViewSpec)
+DesktopMenu.showContextMenu(
+  [{ label: 'Copy Path', onClick: () => console.log('copied') }],
+  { x: 20, y: 20 },
+)
+
+// macOS Dock menu
+DesktopMenu.setDockMenu([{ label: 'New Window', onClick: () => console.log('new') }])
+DesktopMenu.clearDockMenu()
+```
+
+Supported `MenuItemRole` values: `'none'`, `'about'`, `'hide'`, `'hideOthers'`, `'unhide'`, `'quit'`, `'undo'`, `'redo'`, `'cut'`, `'copy'`, `'paste'`, `'delete'`, `'selectAll'`, `'close'`, `'minimize'`, `'zoom'`, `'toggleFullscreen'`, `'front'`.
+
+## Menu bar tray
+
+Export: `DesktopTray`.
+
+```ts
+import { DesktopTray } from 'nitro-ui-desktop'
+
+const tray = new DesktopTray({
+  title: 'Sync',
+  tooltip: 'MyApp status',
+  symbolName: 'arrow.triangle.2.circlepath',
+  isTemplate: true,
+})
+
+tray.setMenu([
+  { label: 'Sync Now', onClick: () => console.log('syncing') },
+  { type: 'separator' },
+  { label: 'Quit', role: 'quit' },
+])
+
+tray.setOnClick((button) => {
+  console.log('Clicked tray with', button) // 'left' | 'right'
+})
+
+// Other icon setters: tray.setIconFromFile(path, true), tray.setIconFromImage(image, true), tray.setIconFromSymbol('star', true)
+// Call tray.clearMenu() to remove the menu, and tray.remove() when unmounting.
+```
+
+## Dialogs
+
+Export: `DesktopDialog`. Pass `parentWindow` (a `DesktopWindow`) to attach the panel as a sheet; omit it for a standalone modal panel.
+
+```ts
+import { DesktopDialog } from 'nitro-ui-desktop'
+
+const openResult = await DesktopDialog.showOpenDialog({
+  title: 'Choose markdown files',
+  canChooseFiles: true,
+  canChooseDirectories: false,
+  allowsMultipleSelection: true,
+  filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
+})
+if (!openResult.canceled) {
+  console.log(openResult.paths)
+}
+
+const saveResult = await DesktopDialog.showSaveDialog({
+  title: 'Export report',
+  defaultFileName: 'report.txt',
+})
+if (!saveResult.canceled && saveResult.path !== undefined) {
+  console.log(saveResult.path)
+}
+
+const answer = await DesktopDialog.showMessageBox({
+  title: 'Discard changes?',
+  message: 'Unsaved edits will be lost.',
+  style: 'warning', // 'info' | 'warning' | 'critical'
+  buttons: ['Discard', 'Cancel'],
+})
+console.log('Clicked button index:', answer.buttonIndex)
+```
+
+## Clipboard
+
+Exports: `DesktopClipboard`, `getDesktopClipboard`.
+
+```ts
+import { DesktopClipboard, getDesktopClipboard } from 'nitro-ui-desktop'
+
+const clipboard = getDesktopClipboard()
+clipboard.setText('hello')
+console.log(clipboard.getText(), clipboard.changeCount)
+
+clipboard.setHtml('<b>hello</b>', 'hello')
+console.log(clipboard.getHtml())
+
+clipboard.setFiles(['/path/to/file.txt'])
+console.log(clipboard.getFiles())
+
+// Also supports clipboard.getImage() / clipboard.setImage(image) and clipboard.clear().
+// For a named macOS pasteboard:
+const custom = new DesktopClipboard('com.example.myapp.scratch')
+custom.clear()
+```
+
+## Notifications
+
+Export: `DesktopNotifications`.
+
+Requires a bundled `.app` with a non-empty `CFBundleIdentifier` (`getPermissionStatus()` returns `'unavailable'` otherwise) and user authorization.
+
+```ts
+import { DesktopNotifications } from 'nitro-ui-desktop'
+
+const clickSub = DesktopNotifications.onClick((event) => {
+  console.log('Notification clicked:', event.id, event.actionId)
+})
+
+let status = await DesktopNotifications.getPermissionStatus()
+if (status === 'notDetermined') {
+  status = await DesktopNotifications.requestPermission()
+}
+
+if (status === 'authorized' || status === 'provisional') {
+  const id = await DesktopNotifications.show({
+    title: 'Export complete',
+    subtitle: 'Quarterly Report',
+    body: 'Saved to Downloads.',
+    actions: [{ id: 'open', title: 'Open' }],
+  })
+  // Later, if needed:
+  DesktopNotifications.cancel(id)
+}
+
+clickSub.remove()
+```
+
+## Shell
+
+Export: `DesktopShell`.
+
+```ts
+import { DesktopShell } from 'nitro-ui-desktop'
+
+await DesktopShell.openUrl('https://example.com')
+await DesktopShell.openPath('/path/to/document.pdf')
+DesktopShell.revealInFileManager('/path/to/document.pdf')
+const trashedPath = await DesktopShell.moveToTrash('/path/to/old.txt')
+```
+
+## App and system (`DesktopApp`)
+
+Export: `DesktopApp`.
+
+```ts
+import { DesktopApp } from 'nitro-ui-desktop'
+
+// macOS-only Dock and activation policy helpers
+DesktopApp.setDockBadge('2')
+const badge = DesktopApp.getDockBadge()
+const bounceId = DesktopApp.bounceDock('informational') // or 'critical'
+DesktopApp.cancelBounceDock(bounceId)
+DesktopApp.setActivationPolicy('regular') // 'regular' | 'accessory' | 'prohibited'
+const policy = DesktopApp.getActivationPolicy()
+
+// Window/app visibility and quit handling
+DesktopApp.activate()
+DesktopApp.setShouldQuitHandler(() => true) // return false to cancel quit
+// Also: DesktopApp.hide(), DesktopApp.show(), DesktopApp.quit()
+
+// Launch at login
+const loginStatus = DesktopApp.getLaunchAtLoginStatus()
+DesktopApp.setLaunchAtLogin(false)
+
+// Single-instance lock
+const isPrimary = DesktopApp.requestSingleInstanceLock('com.example.myapp.lock')
+const secondSub = DesktopApp.onSecondInstance((args) => console.log('Args:', args))
+// DesktopApp.releaseSingleInstanceLock()
+
+// File and URL open events + recent documents
+const filesSub = DesktopApp.onOpenFiles((paths) => console.log('Files:', paths))
+const urlSub = DesktopApp.onOpenUrl((url) => console.log('URL:', url))
+DesktopApp.addRecentDocument('/path/to/doc.md')
+DesktopApp.clearRecentDocuments()
+
+// Paths, locale, accessibility, accent color (packed 0xRRGGBBAA), displays, power events
+const appData = DesktopApp.getPath('appData') // 'home' | 'desktop' | 'documents' | 'downloads' | 'temp' | 'appData' | 'cache' | 'logs'
+const locale = DesktopApp.getLocale()
+const languages = DesktopApp.getPreferredLanguages()
+const reducedMotion = DesktopApp.isReducedMotionEnabled()
+const accentRgba = DesktopApp.getAccentColor()
+const screens = DesktopApp.getScreens()
+const screenSub = DesktopApp.onScreensChanged((next) => console.log(next.length))
+const powerSub = DesktopApp.onPowerEvent((event) => console.log(event))
+
+secondSub.remove()
+filesSub.remove()
+urlSub.remove()
+screenSub.remove()
+powerSub.remove()
+```
+
+## Global shortcuts
+
+Export: `DesktopShortcuts`.
+
+Uses Carbon `RegisterEventHotKey`, so it works across apps without Accessibility permission. Accelerators must include one non-modifier key and may fail if reserved by macOS or already registered.
+
+Valid modifiers: `Cmd`/`Command`/`Meta`/`Super`/`CmdOrCtrl`/`CommandOrControl`, `Ctrl`/`Control`, `Alt`/`Option`/`Opt`, `Shift`. Valid keys: `a`–`z`, `0`–`9`, `space`, `return`/`enter`, `tab`, `escape`/`esc`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `f1`–`f12`, `-`, `=`, `[`, `]`, `;`, `'`, `,`, `.`, `/`, `\`, `` ` ``.
+
+```ts
+import { DesktopShortcuts } from 'nitro-ui-desktop'
+
+const id = DesktopShortcuts.register('CmdOrCtrl+Shift+K', () => {
+  console.log('Global shortcut triggered')
+})
+
+console.log(DesktopShortcuts.isRegistered('CmdOrCtrl+Shift+K'))
+DesktopShortcuts.unregister(id)
+// Or clear all shortcuts registered by this app:
+DesktopShortcuts.unregisterAll()
+```
+
+## View interactions and drag and drop
+
+Exports: `useDesktopInteraction`, `attachDesktopInteraction`, `DesktopViewAttachment`.
+
+Attach hover, pointer movement, secondary/middle clicks, cursors, tooltips, keyboard focus rings, key events, and drag-and-drop to any NitroUI `View`.
+
+```tsx
+import { useMemo, useRef, useState } from 'react'
+import { useDesktopInteraction, type DesktopInteractionOptions } from 'nitro-ui-desktop'
+import { Text, View, type ViewRef } from 'nitro-ui-renderer'
+
+export function InteractiveCard() {
+  const ref = useRef<ViewRef | null>(null)
+  const [hovered, setHovered] = useState(false)
+
+  const options = useMemo<DesktopInteractionOptions>(
+    () => ({
+      cursor: 'pointer',
+      tooltip: 'Right-click or drop files here',
+      focusable: true,
+      showsFocusRing: true,
+      acceptsDrop: true,
+      dragSource: { text: 'Dragged card', files: [] },
+      onHoverChange: (isHovered) => setHovered(isHovered),
+      onPointerMove: (_x, _y) => {},
+      onSecondaryClick: (event) => console.log('Right-click at', event.x, event.y),
+      onMiddleClick: (event) => console.log('Middle-click at', event.x, event.y),
+      onFocusChange: (focused) => console.log('Focused:', focused),
+      onKeyDown: (event) => {
+        console.log('Key down:', event.key)
+        return true // handled
+      },
+      onKeyUp: (event) => console.log('Key up:', event.key),
+      onDragHoverChange: (over) => console.log('Drag over:', over),
+      onDrop: (event) => console.log('Dropped:', event.text, event.files),
+      onDragStart: () => console.log('Drag started'),
+      onDragEnd: (succeeded) => console.log('Drag ended:', succeeded),
+    }),
+    [],
+  )
+
+  useDesktopInteraction(ref, options)
+
+  return (
+    <View ref={ref} style={{ background: hovered ? '#dbeafe' : '#f1f5f9' }} layout={{ padding: 16 }}>
+      <Text>Interactive desktop view</Text>
+    </View>
+  )
+}
+```
+
+Outside React hooks, use `attachDesktopInteraction(view, options)` (or `new DesktopViewAttachment(view, options)`), call `attachment.update(options)` as needed, `attachment.focus()` / `attachment.blur()`, and `attachment.detach()` when done.
+
+## Native AppKit controls
+
+All controls except `WindowToolbar` accept `SharedViewProps` and `size?: 'mini' | 'small' | 'regular' | 'large'`, `tooltip`, `accessibilityLabel`, and `disabled` (except `ProgressIndicator`, which has no `disabled` prop).
+
+### `Button` (`NSButton`)
+
+Variants: `'push'` (default), `'default'`, `'destructive'`, `'borderless'`, `'inline'`, `'glass'` (`NSButton.BezelStyle.glass` on macOS 26+, falls back to `'push'` on older macOS). Roles: `'normal'` or `'toggle'`.
+
+```tsx
+import { useState } from 'react'
+import { Button } from 'nitro-ui-desktop'
+
+export function ButtonsExample() {
+  const [pinned, setPinned] = useState(false)
+  return (
+    <>
+      <Button title="Save" variant="default" symbolName="checkmark" onPress={() => console.log('save')} />
+      <Button title="Pin" role="toggle" pressed={pinned} onPressedChange={setPinned} />
+    </>
+  )
+}
+```
+
+### `SegmentedControl` (`NSSegmentedControl`)
+
+```tsx
+import { useState } from 'react'
+import { SegmentedControl } from 'nitro-ui-desktop'
+
+export function SegmentedExample() {
+  const [index, setIndex] = useState(0)
+  return (
+    <SegmentedControl
+      segments={[
+        { id: 'list', label: 'List', symbolName: 'list.bullet' },
+        { id: 'grid', label: 'Grid', symbolName: 'square.grid.2x2' },
+      ]}
+      selectedIndex={index}
+      trackingMode="selectOne" // 'selectOne' | 'selectAny' | 'momentary'
+      onSelect={(nextIndex, _segmentId) => setIndex(nextIndex)}
+    />
+  )
+}
+```
+
+For `trackingMode="selectAny"`, pass `selectedIndices` and `onSelectedIndicesChange`.
+
+### `Switch` (`NSSwitch`)
+
+```tsx
+import { useState } from 'react'
+import { Switch } from 'nitro-ui-desktop'
+
+export function SwitchExample() {
+  const [enabled, setEnabled] = useState(true)
+  return <Switch value={enabled} onValueChange={setEnabled} accessibilityLabel="Auto-sync" />
+}
+```
+
+### `Checkbox` (`NSButton` checkbox)
+
+```tsx
+import { useState } from 'react'
+import { Checkbox } from 'nitro-ui-desktop'
+
+export function CheckboxExample() {
+  const [checked, setChecked] = useState(false)
+  return <Checkbox label="Enable notifications" checked={checked} mixed={false} onChange={setChecked} />
+}
+```
+
+### `RadioGroup` (`NSButton` radio group)
+
+```tsx
+import { useState } from 'react'
+import { RadioGroup } from 'nitro-ui-desktop'
+
+export function RadioExample() {
+  const [selected, setSelected] = useState('auto')
+  return (
+    <RadioGroup
+      options={[
+        { id: 'auto', label: 'Automatic' },
+        { id: 'light', label: 'Light' },
+        { id: 'dark', label: 'Dark' },
+      ]}
+      selectedId={selected}
+      orientation="vertical" // 'vertical' | 'horizontal'
+      spacing={6}
+      onSelect={setSelected}
+    />
+  )
+}
+```
+
+### `Slider` (`NSSlider`)
+
+```tsx
+import { useState } from 'react'
+import { Slider } from 'nitro-ui-desktop'
+
+export function SliderExample() {
+  const [volume, setVolume] = useState(50)
+  return (
+    <Slider
+      value={volume}
+      min={0}
+      max={100}
+      tickMarks={5}
+      allowsTickMarkValuesOnly={false}
+      continuous
+      onValueChange={setVolume}
+    />
+  )
+}
+```
+
+### `Stepper` (`NSStepper`)
+
+```tsx
+import { useState } from 'react'
+import { Stepper } from 'nitro-ui-desktop'
+
+export function StepperExample() {
+  const [count, setCount] = useState(1)
+  return <Stepper value={count} min={0} max={10} step={1} onValueChange={setCount} />
+}
+```
+
+### `ProgressIndicator` (`NSProgressIndicator`)
+
+```tsx
+import { ProgressIndicator } from 'nitro-ui-desktop'
+
+export function ProgressExample() {
+  return (
+    <>
+      <ProgressIndicator variant="bar" value={65} min={0} max={100} />
+      <ProgressIndicator variant="spinner" indeterminate size="small" />
+    </>
+  )
+}
+```
+
+### `PopUpButton` (`NSPopUpButton`)
+
+```tsx
+import { useState } from 'react'
+import { PopUpButton } from 'nitro-ui-desktop'
+
+export function PopUpExample() {
+  const [selectedId, setSelectedId] = useState('md')
+  return (
+    <PopUpButton
+      options={[
+        { id: 'md', label: 'Markdown' },
+        { id: 'sep', label: '', isSeparator: true },
+        { id: 'pdf', label: 'PDF', symbolName: 'doc.richtext' },
+      ]}
+      selectedId={selectedId}
+      onSelect={(id) => setSelectedId(id)}
+    />
+  )
+}
+```
+
+Set `pullsDown` to render as a pull-down action menu.
+
+### `ComboBox` (`NSComboBox`)
+
+```tsx
+import { useState } from 'react'
+import { ComboBox } from 'nitro-ui-desktop'
+
+export function ComboBoxExample() {
+  const [value, setValue] = useState('Draft')
+  return (
+    <ComboBox
+      items={['Draft', 'In Review', 'Published']}
+      value={value}
+      placeholder="Status"
+      completes
+      editable
+      onValueChange={setValue}
+      onSubmit={(submitted) => console.log('Submitted:', submitted)}
+    />
+  )
+}
+```
+
+### `SearchField` (`NSSearchField`)
+
+```tsx
+import { useState } from 'react'
+import { SearchField } from 'nitro-ui-desktop'
+
+export function SearchExample() {
+  const [query, setQuery] = useState('')
+  return (
+    <SearchField
+      value={query}
+      placeholder="Filter items"
+      onValueChange={setQuery}
+      onSubmit={(text) => console.log('Search:', text)}
+      onCancel={() => setQuery('')}
+    />
+  )
+}
+```
+
+### `DatePicker` (`NSDatePicker`)
+
+`timestampMs`, `minTimestampMs`, and `maxTimestampMs` use Unix epoch milliseconds.
+
+```tsx
+import { useState } from 'react'
+import { DatePicker } from 'nitro-ui-desktop'
+
+export function DatePickerExample() {
+  const [timestampMs, setTimestampMs] = useState(() => Date.now())
+  return (
+    <DatePicker
+      timestampMs={timestampMs}
+      mode="date" // 'date' | 'time' | 'dateAndTime'
+      pickerStyle="field" // 'field' | 'graphical'
+      onValueChange={setTimestampMs}
+    />
+  )
+}
+```
+
+### `ColorWell` (`NSColorWell`)
+
+`supportsAlpha` takes effect on macOS 14 and newer. `onColorChange` receives the packed unsigned 32-bit `0xRRGGBBAA` integer and a `#RRGGBBAA` hex string.
+
+```tsx
+import { useState } from 'react'
+import { ColorWell } from 'nitro-ui-desktop'
+
+export function ColorWellExample() {
+  const [hex, setHex] = useState('#007affff')
+  return (
+    <ColorWell
+      color={hex}
+      wellStyle="minimal" // 'default' | 'minimal' | 'expanded'
+      supportsAlpha
+      onColorChange={(_rgba, nextHex) => setHex(nextHex)}
+    />
+  )
+}
+```
+
+### `SourceList` (`NSOutlineView` `.sourceList`)
+
+Uses a flat list of `SourceListItem` nodes linked by `parentId`.
+
+```tsx
+import { useState } from 'react'
+import { SourceList, type SourceListItem } from 'nitro-ui-desktop'
+
+const items: SourceListItem[] = [
+  { id: 'sec-main', label: 'Workspace', isSection: true },
+  { id: 'inbox', parentId: 'sec-main', label: 'Inbox', symbolName: 'tray', badge: '4' },
+  { id: 'archive', parentId: 'sec-main', label: 'Archive', symbolName: 'archivebox' },
+]
+
+export function Sidebar() {
+  const [selectedId, setSelectedId] = useState('inbox')
+  return (
+    <SourceList
+      items={items}
+      selectedId={selectedId}
+      onSelect={setSelectedId}
+      layout={{ flex: 1 }}
+    />
+  )
+}
+```
+
+Also supports `expandedIds`, `onToggleExpand`, `reorderable`, `onReorder`, `contextMenuItems` (`FlatMenuItem[]`), and `onContextMenuAction`.
+
+### `WindowToolbar` (`NSToolbar`)
+
+Mount `WindowToolbar` anywhere inside a window's React tree (it renders with zero layout size). It attaches to the enclosing window and cleans up on unmount.
+
+```tsx
+import { WindowToolbar, type ToolbarItemConfig } from 'nitro-ui-desktop'
+
+const toolbarItems: ToolbarItemConfig[] = [
+  { id: 'sidebar', kind: 'sidebarToggle', label: 'Sidebar', symbolName: 'sidebar.leading' },
+  { id: 'sep', kind: 'sidebarTrackingSeparator' },
+  { id: 'space', kind: 'flexibleSpace' },
+  { id: 'search', kind: 'search', placeholder: 'Search' },
+  { id: 'add', kind: 'button', label: 'New', symbolName: 'plus' },
+]
+
+export function AppToolbar({ onSearch }: { onSearch: (text: string) => void }) {
+  return (
+    <WindowToolbar
+      title="Inbox"
+      subtitle="4 unread"
+      toolbarStyle="unified" // 'unified' | 'unifiedCompact' | 'expanded' | 'preference'
+      displayMode="iconOnly" // 'iconOnly' | 'iconAndLabel' | 'labelOnly'
+      items={toolbarItems}
+      onItemPress={(id) => console.log('Pressed:', id)}
+      onSearchChange={(_id, text) => onSearch(text)}
+    />
+  )
+}
+```
+
+Supported `ToolbarItemKind` values: `'button'`, `'toggle'`, `'segmented'`, `'search'`, `'menu'`, `'sidebarToggle'`, `'sidebarTrackingSeparator'`, `'flexibleSpace'`, `'space'`. Additional callbacks: `onSegmentSelect`, `onSearchSubmit`, `onMenuSelect`, `onSidebarToggle`.
