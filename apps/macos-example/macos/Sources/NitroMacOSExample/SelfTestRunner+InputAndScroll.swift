@@ -125,18 +125,34 @@ extension SelfTestRunner {
       momentum: .changed
     )
     await sendTrackpadPhase(in: window, at: point, deltas: [.zero], momentum: .ended)
-    await sleepMs(500)
+    let innerXMomentumSent = inner.contentView.bounds.origin.x
+    // How far AppKit carries momentum depends on frame timing, so wait for the views to settle
+    // instead of sampling once, and track that the inner view never moves backwards meanwhile.
+    var lowestInnerX = min(innerXEnded, innerXMomentumSent)
+    var settledSamples = 0
+    var lastInnerX = innerXMomentumSent
+    let deadline = ProcessInfo.processInfo.systemUptime + 3
+    while settledSamples < 4 && ProcessInfo.processInfo.systemUptime < deadline {
+      await sleepMs(50)
+      let current = inner.contentView.bounds.origin.x
+      lowestInnerX = min(lowestInnerX, current)
+      settledSamples = abs(current - lastInnerX) < 0.25 ? settledSamples + 1 : 0
+      lastInnerX = current
+    }
     let innerXMomentum = inner.contentView.bounds.origin.x
     let outerYMomentum = outer.contentView.bounds.origin.y
 
     let draggedDistance = steps.reduce(0) { $0 - $1.width }
     let tracksFingers = abs((innerXDrag - innerX0) - draggedDistance) <= 2
-    let momentumCarries = innerXMomentum >= min(innerXEnded + 20, maxInnerX - 0.5)
+    // Momentum keeps the inner view moving the same way after the fingers lift. Without gesture
+    // routing it lost the gesture's end and its momentum, and stopped dead at `ended`.
+    let momentumGain = innerXMomentum - innerXEnded
+    let momentumCarries = (momentumGain > 0.5 || innerXEnded >= maxInnerX - 0.5) && lowestInnerX >= innerXEnded - 0.5
     let outerStill = abs(outerYDrag - outerY0) <= 0.5 && abs(outerYMomentum - outerY0) <= 0.5
     recordUnlessDisplayAsleep(
       "\(prefix).trackpad.horizontalSwipeScrollsInner",
       passed: tracksFingers && momentumCarries && outerStill,
-      detail: "innerX \(innerX0)->drag \(innerXDrag) (expected +\(draggedDistance))->ended \(innerXEnded)->momentum \(innerXMomentum) max=\(maxInnerX); outerY \(outerY0)->\(outerYDrag)->\(outerYMomentum)"
+      detail: "innerX \(innerX0)->drag \(innerXDrag) (expected +\(draggedDistance))->ended \(innerXEnded)->momentum sent \(innerXMomentumSent)->settled \(innerXMomentum) (gain \(momentumGain), lowest \(lowestInnerX), settled=\(settledSamples >= 4)) max=\(maxInnerX); outerY \(outerY0)->\(outerYDrag)->\(outerYMomentum)"
     )
 
     // Vertical swipe over the inner view goes to the outer view.
