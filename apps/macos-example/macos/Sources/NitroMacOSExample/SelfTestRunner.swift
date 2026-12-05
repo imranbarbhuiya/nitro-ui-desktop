@@ -215,6 +215,7 @@ final class SelfTestRunner {
     await runNativeControlsChecks(window: window, contentView: contentView)
     await runNavigationSplitChecks(window: window, contentView: contentView)
     await runParityChecks(window: window, contentView: contentView)
+    await runAppearanceReadabilityChecks(window: window, contentView: contentView)
     #if DEBUG
       await runDevUILightDarkCaptures(window: window)
     #endif
@@ -915,6 +916,7 @@ final class SelfTestRunner {
     await sleepMs(100)
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
+    await runGlassMergeChecks(window: window, contentView: contentView)
     captureScreenshot(of: contentView, to: "/tmp/nitro-macos-glass.png")
   }
 

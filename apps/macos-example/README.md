@@ -35,6 +35,7 @@ Optional environment variables for `self-test`:
 
 - `NITRO_MACOS_SELF_TEST_OUTPUT`: write the structured JSON self-test report to this path.
 - `NITRO_MACOS_SCREENSHOT_PATH`: override the primary screenshot output path.
+- `NITRO_MACOS_APPEARANCE_CAPTURE_DIR`: where the Light and Dark readability checks write each tab's capture and per-label contrast listing, and the Liquid Glass merge check writes its summary (default `/tmp/nitro-macos-appearance`).
 - `NITRO_MACOS_SHADOW_BENCH=1`: run the live window resize box-shadow benchmark instead of the full suite.
 - `NITRO_MACOS_LIST_BENCH=1`: run the 100,000-row DisplayLink scroll benchmark instead of the full suite.
 - `NITRO_MACOS_QUIT_TEST=<mode>`: exercise the quit lifecycle test mode.
