@@ -60,7 +60,7 @@ export async function assertPortAvailable(port: number): Promise<void> {
 }
 
 /**
- * Prints the Debug app's unified log (JS `console` output and errors) and the stdout and stderr `run` saves,
+ * Prints the Debug app's own unified log messages (including JS `console` output) and the stdout and stderr `run` saves,
  * like the NitroUI dev server does for the iOS app it opens. Returns a function that stops both.
  */
 async function showDebugAppLogs(root: string, config: ResolvedMacOSConfig): Promise<() => void> {

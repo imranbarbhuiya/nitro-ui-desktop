@@ -30,15 +30,15 @@ export async function resetAppOutput(path: string): Promise<void> {
 }
 
 /**
- * Selects the app's own unified log messages, including JavaScript `console` output
- * (NitroUI's Logger writes it under the "JavaScript" category), and errors from any framework it loads,
- * except the App Intents registration errors AppKit logs on every launch of an app without App Intents.
+ * Selects the unified log messages the app binary writes itself, including JavaScript `console` output
+ * (NitroUI's Logger writes it under the "JavaScript" category) and the app's own native logging. Nitro Modules'
+ * internal info messages (redacted as `<private>`) are left out, and so are system frameworks' messages: AppKit
+ * logs many non-actionable errors per launch. Console.app still shows everything.
  */
 export function appLogPredicate(executablePath: string): string {
   const executable = JSON.stringify(executablePath)
   const directory = JSON.stringify(`${dirname(executablePath)}/`)
-  const appIntentsNoise = 'subsystem == "com.apple.appintents" OR eventMessage BEGINSWITH "Error registering app with AppIntents framework"'
-  return `processImagePath == ${executable} AND (senderImagePath BEGINSWITH ${directory} OR (messageType >= 16 AND NOT (${appIntentsNoise})))`
+  return `processImagePath == ${executable} AND senderImagePath BEGINSWITH ${directory} AND NOT (subsystem == "com.margelo.nitro" AND messageType < 16)`
 }
 
 /** Formats a `log stream --style ndjson` line the way the NitroUI dev server prints iOS logs: `[JS] info message`. */
@@ -90,7 +90,9 @@ export async function streamAppLogs(executablePath: string): Promise<() => void>
       const formatted = formatAppLogLine(line)
       if (formatted !== undefined) console.log(formatted)
     }
-    if (controller.signal.aborted === false) {
+    await logs.exited
+    // A signal means the whole process group is shutting down (Ctrl+C), not that the stream failed.
+    if (controller.signal.aborted === false && logs.signalCode === null) {
       throw new Error((await errors).trim() || 'The macOS log stream stopped.')
     }
   }

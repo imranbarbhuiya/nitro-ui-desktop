@@ -61,7 +61,7 @@ The app's stdout and stderr are in `.nitro/macos/logs/debug.log` or `.nitro/maco
 
 ## `The app exited right after launch`
 
-The app quit within a second of launching. `run` prints what it wrote to stdout and stderr above the message. Run `bunx nitro-ui-macos run --attach` to watch it start, including its unified log errors.
+The app quit within a second of launching. `run` prints what it wrote to stdout and stderr above the message. Run `bunx nitro-ui-macos run --attach` to watch it start, including its JS and native log messages. Errors that system frameworks log are only in Console.app.
 
 ## `<tool> exited with status <code>`
 

@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import { appLogPredicate, appOutputPath, formatAppLogLine } from '../src/appLogs'
 
 describe('app logs', () => {
-  test('predicate selects the app binary and errors from frameworks it loads', () => {
+  test('predicate selects what the app binary logs, without Nitro internals', () => {
     expect(appLogPredicate('/Apps/My App.app/Contents/MacOS/MyApp')).toBe(
-      'processImagePath == "/Apps/My App.app/Contents/MacOS/MyApp" AND (senderImagePath BEGINSWITH "/Apps/My App.app/Contents/MacOS/" OR ' +
-        '(messageType >= 16 AND NOT (subsystem == "com.apple.appintents" OR eventMessage BEGINSWITH "Error registering app with AppIntents framework")))',
+      'processImagePath == "/Apps/My App.app/Contents/MacOS/MyApp" AND senderImagePath BEGINSWITH "/Apps/My App.app/Contents/MacOS/" ' +
+        'AND NOT (subsystem == "com.margelo.nitro" AND messageType < 16)',
     )
   })
 
