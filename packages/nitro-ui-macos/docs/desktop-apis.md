@@ -134,6 +134,8 @@ const menu: MenuItem[] = [
 
 DesktopMenu.setApplicationMenu(menu)
 DesktopMenu.updateMenuItem('file-save', { enabled: false, checked: true })
+// Restore the host's default menu bar captured before the first setApplicationMenu call:
+DesktopMenu.resetApplicationMenu()
 
 // Context menu (optionally anchored to a ViewRef / ViewSpec)
 DesktopMenu.showContextMenu(
@@ -172,6 +174,8 @@ tray.setOnClick((button) => {
   console.log('Clicked tray with', button) // 'left' | 'right'
 })
 
+// When both setMenu and setOnClick are set, clicking (left or right) opens the menu and calls
+// the onClick listener as it opens (calling setMenu inside onClick updates the opening menu).
 // Other icon setters: tray.setIconFromFile(path, true), tray.setIconFromImage(image, true), tray.setIconFromSymbol('star', true)
 // Call tray.clearMenu() to remove the menu, and tray.remove() when unmounting.
 ```
@@ -238,7 +242,7 @@ custom.clear()
 
 Export: `DesktopNotifications`.
 
-Requires a bundled `.app` with a non-empty `CFBundleIdentifier` (`getPermissionStatus()` returns `'unavailable'` otherwise) and user authorization.
+Requires a bundled `.app` with a non-empty `CFBundleIdentifier` (`getPermissionStatus()` returns `'unavailable'` otherwise) and user authorization. Delivered notifications present as banner and list even while the app is frontmost (without sound).
 
 ```ts
 import { DesktopNotifications } from 'nitro-ui-desktop'
@@ -287,6 +291,8 @@ Export: `DesktopApp`.
 import { DesktopApp } from 'nitro-ui-desktop'
 
 // macOS-only Dock and activation policy helpers
+// Note: if your app uses DesktopNotifications (UNUserNotificationCenter), macOS may hide visual
+// Dock badges until notification permission (which includes badge authorization) is granted.
 DesktopApp.setDockBadge('2')
 const badge = DesktopApp.getDockBadge()
 const bounceId = DesktopApp.bounceDock('informational') // or 'critical'
