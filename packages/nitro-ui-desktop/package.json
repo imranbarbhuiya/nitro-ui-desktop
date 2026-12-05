@@ -24,7 +24,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "specs": "bun run --bun nitrogen"
+    "specs": "sh -c 'trap \"rm -f nitro.json\" EXIT INT TERM; cp nitro-macos.json nitro.json && bun run --bun nitrogen'"
   },
   "type": "module",
   "exports": {
