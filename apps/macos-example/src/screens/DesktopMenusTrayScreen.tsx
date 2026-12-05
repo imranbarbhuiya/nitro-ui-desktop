@@ -6,99 +6,136 @@ import {
 } from 'nitro-ui-desktop'
 import { TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer'
 
+let persistedAppMenuInstalled = false
+let persistedDockMenuInstalled = false
+let persistedCheckedItem = false
+
+export function resetPersistedMenusScreenStateForTest(): void {
+  persistedAppMenuInstalled = false
+  persistedDockMenuInstalled = false
+  persistedCheckedItem = false
+}
+
 export function DesktopMenusTrayScreen() {
   const [menuEvents, setMenuEvents] = useState('None')
-  const [checkedItem, setCheckedItem] = useState(false)
+  const [appMenuInstalled, setAppMenuInstalled] = useState(() => persistedAppMenuInstalled)
+  const [dockMenuInstalled, setDockMenuInstalled] = useState(() => persistedDockMenuInstalled)
   const [trayActive, setTrayActive] = useState(false)
   const [trayClicks, setTrayClicks] = useState(0)
   const [shortcutId, setShortcutId] = useState<string | undefined>(undefined)
   const [shortcutHits, setShortcutHits] = useState(0)
+  const appMenuInstalledRef = useRef(persistedAppMenuInstalled)
+  const dockMenuInstalledRef = useRef(persistedDockMenuInstalled)
+  const checkedItemRef = useRef(persistedCheckedItem)
   const trayRef = useRef<DesktopTray | null>(null)
+  const shortcutIdRef = useRef<string | undefined>(undefined)
   const contextAnchorRef = useRef<ViewRef | null>(null)
 
   useEffect(() => {
     return () => {
       trayRef.current?.remove()
       trayRef.current = null
-      if (shortcutId !== undefined) {
-        DesktopShortcuts.unregister(shortcutId)
+      if (shortcutIdRef.current !== undefined) {
+        DesktopShortcuts.unregister(shortcutIdRef.current)
+        shortcutIdRef.current = undefined
       }
     }
-  }, [shortcutId])
+  }, [])
 
-  const installMenuTap = useMemo(() => {
+  const toggleAppMenuTap = useMemo(() => {
     const g = new TapGestureRecognizer()
     g.onTap = () => {
-      DesktopMenu.setApplicationMenu(
-        [
-          {
-            id: 'app',
-            label: 'NitroUI',
-            submenu: [
-              { id: 'app.about', role: 'about' },
-              { id: 'app.sep1', type: 'separator' },
-              { id: 'app.hide', role: 'hide' },
-              { id: 'app.quit', role: 'quit' },
-            ],
-          },
-          {
-            id: 'actions',
-            label: 'Actions',
-            submenu: [
-              {
-                id: 'actions.ping',
-                label: 'Ping from Menu',
-                shortcut: 'CmdOrCtrl+Shift+P',
-                onClick: () => {
-                  setMenuEvents('Menu item: actions.ping clicked')
+      if (appMenuInstalledRef.current) {
+        DesktopMenu.resetApplicationMenu()
+        appMenuInstalledRef.current = false
+        persistedAppMenuInstalled = false
+        setAppMenuInstalled(false)
+        setMenuEvents('Restored default App Menu')
+      } else {
+        DesktopMenu.setApplicationMenu(
+          [
+            {
+              id: 'app',
+              label: 'NitroUI',
+              submenu: [
+                { id: 'app.about', role: 'about' },
+                { id: 'app.sep1', type: 'separator' },
+                { id: 'app.hide', role: 'hide' },
+                { id: 'app.quit', role: 'quit' },
+              ],
+            },
+            {
+              id: 'actions',
+              label: 'Actions',
+              submenu: [
+                {
+                  id: 'actions.ping',
+                  label: 'Ping from Menu',
+                  shortcut: 'CmdOrCtrl+Shift+P',
+                  onClick: () => {
+                    setMenuEvents('Menu item: actions.ping clicked')
+                  },
                 },
-              },
-              {
-                id: 'actions.toggle',
-                label: 'Toggle Checkmark',
-                checked: checkedItem,
-                onClick: () => {
-                  setCheckedItem((prev) => {
-                    const next = !prev
+                {
+                  id: 'actions.toggle',
+                  label: 'Toggle Checkmark',
+                  checked: checkedItemRef.current,
+                  onClick: () => {
+                    const next = !checkedItemRef.current
+                    checkedItemRef.current = next
+                    persistedCheckedItem = next
                     DesktopMenu.updateMenuItem('actions.toggle', { checked: next })
                     setMenuEvents(`Toggled check -> ${String(next)}`)
-                    return next
-                  })
+                  },
                 },
-              },
-              { id: 'actions.sep', type: 'separator' },
-              { id: 'actions.disabled', label: 'Disabled Action', enabled: false },
-            ],
-          },
-          {
-            id: 'window',
-            label: 'Window',
-            submenu: [
-              { id: 'window.minimize', role: 'minimize' },
-              { id: 'window.close', role: 'close' },
-            ],
-          },
-        ],
-        { mergeDefaultEditMenu: true },
-      )
-      setMenuEvents('Installed App Menu (Edit menu merged)')
+                { id: 'actions.sep', type: 'separator' },
+                { id: 'actions.disabled', label: 'Disabled Action', enabled: false },
+              ],
+            },
+            {
+              id: 'window',
+              label: 'Window',
+              submenu: [
+                { id: 'window.minimize', role: 'minimize' },
+                { id: 'window.close', role: 'close' },
+              ],
+            },
+          ],
+          { mergeDefaultEditMenu: true },
+        )
+        appMenuInstalledRef.current = true
+        persistedAppMenuInstalled = true
+        setAppMenuInstalled(true)
+        setMenuEvents('Installed App Menu (Edit menu merged)')
+      }
     }
     return [g]
-  }, [checkedItem])
+  }, [])
 
-  const setDockMenuTap = useMemo(() => {
+  const toggleDockMenuTap = useMemo(() => {
     const g = new TapGestureRecognizer()
     g.onTap = () => {
-      DesktopMenu.setDockMenu([
-        {
-          id: 'dock.hello',
-          label: 'Say Hello from Dock',
-          onClick: () => {
-            setMenuEvents('Dock menu item clicked')
+      if (dockMenuInstalledRef.current) {
+        DesktopMenu.clearDockMenu()
+        dockMenuInstalledRef.current = false
+        persistedDockMenuInstalled = false
+        setDockMenuInstalled(false)
+        setMenuEvents('Cleared Dock menu')
+      } else {
+        DesktopMenu.setDockMenu([
+          {
+            id: 'dock.hello',
+            label: 'Say Hello from Dock',
+            onClick: () => {
+              setMenuEvents('Dock menu item clicked')
+            },
           },
-        },
-      ])
-      setMenuEvents('Dock menu installed')
+        ])
+        dockMenuInstalledRef.current = true
+        persistedDockMenuInstalled = true
+        setDockMenuInstalled(true)
+        setMenuEvents('Dock menu installed')
+      }
     }
     return [g]
   }, [])
@@ -170,8 +207,9 @@ export function DesktopMenusTrayScreen() {
   const toggleShortcutTap = useMemo(() => {
     const g = new TapGestureRecognizer()
     g.onTap = () => {
-      if (shortcutId !== undefined) {
-        DesktopShortcuts.unregister(shortcutId)
+      if (shortcutIdRef.current !== undefined) {
+        DesktopShortcuts.unregister(shortcutIdRef.current)
+        shortcutIdRef.current = undefined
         setShortcutId(undefined)
         setMenuEvents('Unregistered global shortcut')
       } else {
@@ -179,12 +217,13 @@ export function DesktopMenusTrayScreen() {
           setShortcutHits((h) => h + 1)
           setMenuEvents('Global shortcut Cmd+Shift+Alt+K fired!')
         })
+        shortcutIdRef.current = id
         setShortcutId(id)
         setMenuEvents('Registered global shortcut Cmd+Shift+Alt+K (no Accessibility needed)')
       }
     }
     return [g]
-  }, [shortcutId])
+  }, [])
 
   return (
     <View layout={{ flex: 1, padding: 18, gap: 14 }}>
@@ -199,16 +238,16 @@ export function DesktopMenusTrayScreen() {
           {`Last Event: ${menuEvents}`}
         </Text>
         <Text fontSize={12} color="#64748b">
-          {`Tray Active: ${String(trayActive)} (clicks: ${trayClicks}) | Shortcut Registered: ${String(shortcutId !== undefined)} (hits: ${shortcutHits})`}
+          {`App Menu: ${appMenuInstalled ? 'Custom' : 'Default'} | Dock Menu: ${dockMenuInstalled ? 'Set' : 'Cleared'} | Tray Active: ${String(trayActive)} (clicks: ${trayClicks}) | Shortcut Registered: ${String(shortcutId !== undefined)} (hits: ${shortcutHits})`}
         </Text>
         <View layout={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
           <View
-            style={{ background: '#2563eb', cornerRadius: 8 }}
+            style={{ background: appMenuInstalled ? '#475569' : '#2563eb', cornerRadius: 8 }}
             layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={installMenuTap}
+            gestureRecognizers={toggleAppMenuTap}
           >
             <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              Install App Menu
+              {appMenuInstalled ? 'Restore Default App Menu' : 'Install App Menu'}
             </Text>
           </View>
           <View
@@ -222,12 +261,12 @@ export function DesktopMenusTrayScreen() {
             </Text>
           </View>
           <View
-            style={{ background: '#0284c7', cornerRadius: 8 }}
+            style={{ background: dockMenuInstalled ? '#475569' : '#0284c7', cornerRadius: 8 }}
             layout={{ paddingVertical: 8, paddingHorizontal: 12 }}
-            gestureRecognizers={setDockMenuTap}
+            gestureRecognizers={toggleDockMenuTap}
           >
             <Text fontSize={12} fontWeight="semibold" color="#ffffff">
-              Set Dock Menu
+              {dockMenuInstalled ? 'Clear Dock Menu' : 'Set Dock Menu'}
             </Text>
           </View>
           <View
