@@ -109,19 +109,8 @@ async function updateAgentsMd(root: string, result: InitResult): Promise<'create
   if (hasMacOSSection(existing)) {
     return 'unchanged'
   }
-  if (existing.trim().length === 0) {
-    await writeFile(agentsPath, `# NitroUI app\n\n${MACOS_AGENTS_SECTION}`)
-    return 'updated'
-  }
-  let separator: string
-  if (/\r?\n\r?\n$/.test(existing)) {
-    separator = ''
-  } else if (/\r?\n$/.test(existing)) {
-    separator = '\n'
-  } else {
-    separator = '\n\n'
-  }
-  await writeFile(agentsPath, `${existing}${separator}${MACOS_AGENTS_SECTION}`)
+  const body = existing.trimEnd()
+  await writeFile(agentsPath, body.length === 0 ? `# NitroUI app\n\n${MACOS_AGENTS_SECTION}` : `${body}\n\n${MACOS_AGENTS_SECTION}`)
   return 'updated'
 }
 
