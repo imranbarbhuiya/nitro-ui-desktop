@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { basename, join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { z } from 'zod'
+import { MAC_CORE_OVERRIDES, SHARED_RUNTIME_SWIFT_FILES } from '../../packages/nitro-ui-macos/src/prepare'
 import { SUPPORTED_NITRO_UI_VERSION } from '../../packages/nitro-ui-macos/src/versions'
 
 const repoRoot = resolve(import.meta.dir, '../..')
@@ -25,12 +26,6 @@ const UPSTREAM_PACKAGES = [
   'nitro-ui-layout-starlight',
 ] as const
 
-const MAC_CORE_OVERRIDDEN_SWIFT = new Set([
-  'HybridLinking.swift',
-  'AnimationFrameDisplayLink.swift',
-  'HybridAnimationFrameScheduler.swift',
-])
-
 const OVERRIDDEN_BUNDLER_FILES = [
   'src/inlinePlatform.ts',
   'src/dev.ts',
@@ -48,6 +43,12 @@ interface ExtractedPackage {
   name: string
   version: string
   directory: string | undefined
+}
+
+interface FileDiff {
+  added: string[]
+  removed: string[]
+  changed: string[]
 }
 
 interface SpecMemberInfo {
@@ -282,6 +283,10 @@ async function collectSpecMembers(pkgDir: string): Promise<Map<string, SpecMembe
   return result
 }
 
+function isSharedRuntimeSwiftFile(relFile: string): boolean {
+  return SHARED_RUNTIME_SWIFT_FILES.some((file) => relFile === `Sources/NitroUIRuntime/${file}`)
+}
+
 function isLinkedSharedNativeFile(pkgName: string, relFile: string): boolean {
   if (relFile === 'Package.swift') return false
   if (relFile.includes('/android/') || relFile.startsWith('nitrogen/generated/android/')) return false
@@ -293,15 +298,12 @@ function isLinkedSharedNativeFile(pkgName: string, relFile: string): boolean {
       if (relFile.startsWith('nitrogen/generated/')) return true
       if (relFile.startsWith('Sources/NitroUICore/')) {
         const fileName = basename(relFile)
-        return !MAC_CORE_OVERRIDDEN_SWIFT.has(fileName)
+        return !MAC_CORE_OVERRIDES.has(fileName)
       }
       return false
     case 'nitro-ui-runtime':
       if (relFile.startsWith('Sources/NitroUIRuntimeCxx/')) return true
-      return (
-        relFile === 'Sources/NitroUIRuntime/JSRuntime.swift' ||
-        relFile === 'Sources/NitroUIRuntime/PreparedJavaScript.swift'
-      )
+      return isSharedRuntimeSwiftFile(relFile)
     case 'nitro-networking':
       return (
         relFile.startsWith('Sources/') ||
@@ -334,13 +336,9 @@ function isUpstreamIOSSwiftFile(pkgName: string, relFile: string): boolean {
 
   switch (pkgName) {
     case 'nitro-ui-core':
-      return relFile.startsWith('Sources/NitroUICore/') && MAC_CORE_OVERRIDDEN_SWIFT.has(basename(relFile))
+      return relFile.startsWith('Sources/NitroUICore/') && MAC_CORE_OVERRIDES.has(basename(relFile))
     case 'nitro-ui-runtime':
-      return (
-        relFile.startsWith('Sources/NitroUIRuntime/') &&
-        relFile !== 'Sources/NitroUIRuntime/JSRuntime.swift' &&
-        relFile !== 'Sources/NitroUIRuntime/PreparedJavaScript.swift'
-      )
+      return relFile.startsWith('Sources/NitroUIRuntime/') && !isSharedRuntimeSwiftFile(relFile)
     case 'nitro-ui-renderer':
     case 'nitro-ui-navigation':
     case 'nitro-ui-dev':
@@ -377,7 +375,7 @@ async function diffFilteredFiles(
   baseDir: string | undefined,
   targetDir: string | undefined,
   predicate: (relFile: string) => boolean,
-): Promise<{ added: string[]; removed: string[]; changed: string[] }> {
+): Promise<FileDiff> {
   const baseFiles = baseDir === undefined ? [] : (await listAllFiles(baseDir)).filter(predicate)
   const targetFiles = targetDir === undefined ? [] : (await listAllFiles(targetDir)).filter(predicate)
   const baseSet = new Set(baseFiles)
@@ -407,6 +405,14 @@ async function diffFilteredFiles(
   }
 
   return { added: added, removed: removed, changed: changed }
+}
+
+function formatDiff(pkgName: string, diff: FileDiff, suffix: (file: string) => string = () => ''): string[] {
+  return [
+    ...diff.added.map((file) => `+ [${pkgName}] ${file}${suffix(file)}`),
+    ...diff.changed.map((file) => `~ [${pkgName}] ${file}${suffix(file)}`),
+    ...diff.removed.map((file) => `- [${pkgName}] ${file}${suffix(file)}`),
+  ]
 }
 
 async function main(): Promise<void> {
@@ -477,9 +483,7 @@ async function main(): Promise<void> {
       const sharedDiff = await diffFilteredFiles(basePkg.directory, targetPkg.directory, (file) =>
         isLinkedSharedNativeFile(pkgName, file),
       )
-      for (const file of sharedDiff.added) sharedNativeChanges.push(`+ [${pkgName}] ${file}`)
-      for (const file of sharedDiff.changed) sharedNativeChanges.push(`~ [${pkgName}] ${file}`)
-      for (const file of sharedDiff.removed) sharedNativeChanges.push(`- [${pkgName}] ${file}`)
+      sharedNativeChanges.push(...formatDiff(pkgName, sharedDiff))
 
       // 4. Upstream iOS Swift files + Mac counterpart mapping
       const iosDiff = await diffFilteredFiles(basePkg.directory, targetPkg.directory, (file) =>
@@ -493,15 +497,7 @@ async function main(): Promise<void> {
         }
         return ' -> Mac: (no matching filename in packages/nitro-ui-macos/native)'
       }
-      for (const file of iosDiff.added) {
-        iosCounterpartChanges.push(`+ [${pkgName}] ${file}${formatCounterpart(file)}`)
-      }
-      for (const file of iosDiff.changed) {
-        iosCounterpartChanges.push(`~ [${pkgName}] ${file}${formatCounterpart(file)}`)
-      }
-      for (const file of iosDiff.removed) {
-        iosCounterpartChanges.push(`- [${pkgName}] ${file}${formatCounterpart(file)}`)
-      }
+      iosCounterpartChanges.push(...formatDiff(pkgName, iosDiff, formatCounterpart))
 
       // 5. Package.swift manifests
       const manifestDiff = await diffFilteredFiles(
@@ -509,9 +505,7 @@ async function main(): Promise<void> {
         targetPkg.directory,
         (file) => file === 'Package.swift',
       )
-      for (const file of manifestDiff.added) packageSwiftChanges.push(`+ [${pkgName}] ${file}`)
-      for (const file of manifestDiff.changed) packageSwiftChanges.push(`~ [${pkgName}] ${file}`)
-      for (const file of manifestDiff.removed) packageSwiftChanges.push(`- [${pkgName}] ${file}`)
+      packageSwiftChanges.push(...formatDiff(pkgName, manifestDiff))
 
       // 6. Bundler files overridden by nitro-ui-macos
       if (pkgName === 'nitro-ui-bundler') {
@@ -521,9 +515,7 @@ async function main(): Promise<void> {
           targetPkg.directory,
           (file) => overrideSet.has(file),
         )
-        for (const file of bundlerDiff.added) bundlerOverrideChanges.push(`+ [${pkgName}] ${file}`)
-        for (const file of bundlerDiff.changed) bundlerOverrideChanges.push(`~ [${pkgName}] ${file}`)
-        for (const file of bundlerDiff.removed) bundlerOverrideChanges.push(`- [${pkgName}] ${file}`)
+        bundlerOverrideChanges.push(...formatDiff(pkgName, bundlerDiff))
       }
     }
 

@@ -18,6 +18,16 @@ interface PrepareResult {
   nativeDirectory: string
 }
 
+/** nitro-ui-core Swift files replaced by the Mac versions in native/nitro-ui-core/Sources/NitroUICoreMac. */
+export const MAC_CORE_OVERRIDES = new Set([
+  'HybridLinking.swift',
+  'AnimationFrameDisplayLink.swift',
+  'HybridAnimationFrameScheduler.swift',
+])
+
+/** The only nitro-ui-runtime Swift files shared with macOS; the rest is replaced by NitroUIRuntimeMac. */
+export const SHARED_RUNTIME_SWIFT_FILES = ['JSRuntime.swift', 'PreparedJavaScript.swift']
+
 async function pruneUnexpectedEntries(directory: string, expected: Set<string>): Promise<void> {
   const entries = await readdir(directory)
   for (const entry of entries) {
@@ -92,16 +102,11 @@ async function stageNitroUICore(destinationDir: string, sourceDir: string, overl
   const coreSwiftDir = join(sourcesDir, 'NitroUICore')
   await mkdir(coreSwiftDir, { recursive: true })
   const upstreamCoreFiles = await readdir(join(sourceDir, 'Sources/NitroUICore'))
-  const macCoreOverrides = new Set([
-    'HybridLinking.swift',
-    'AnimationFrameDisplayLink.swift',
-    'HybridAnimationFrameScheduler.swift',
-  ])
   const expectedSwift = new Set<string>()
   for (const file of upstreamCoreFiles) {
     if (file.startsWith('.')) continue
     expectedSwift.add(file)
-    if (macCoreOverrides.has(file)) {
+    if (MAC_CORE_OVERRIDES.has(file)) {
       await linkPath(
         join(coreSwiftDir, file),
         join(overlayRoot, 'nitro-ui-core/Sources/NitroUICoreMac', file),
@@ -110,7 +115,7 @@ async function stageNitroUICore(destinationDir: string, sourceDir: string, overl
       await linkPath(join(coreSwiftDir, file), join(sourceDir, 'Sources/NitroUICore', file))
     }
   }
-  for (const overrideFile of macCoreOverrides) {
+  for (const overrideFile of MAC_CORE_OVERRIDES) {
     if (expectedSwift.has(overrideFile) === false) {
       expectedSwift.add(overrideFile)
       await linkPath(
@@ -149,11 +154,10 @@ async function stageNitroUIRuntime(destinationDir: string, sourceDir: string, ov
 
   const sharedSwiftDir = join(sourcesDir, 'NitroUIRuntime')
   await mkdir(sharedSwiftDir, { recursive: true })
-  const sharedFiles = ['JSRuntime.swift', 'PreparedJavaScript.swift']
-  for (const file of sharedFiles) {
+  for (const file of SHARED_RUNTIME_SWIFT_FILES) {
     await linkPath(join(sharedSwiftDir, file), join(sourceDir, 'Sources/NitroUIRuntime', file))
   }
-  await pruneUnexpectedEntries(sharedSwiftDir, new Set(sharedFiles))
+  await pruneUnexpectedEntries(sharedSwiftDir, new Set(SHARED_RUNTIME_SWIFT_FILES))
   await pruneUnexpectedEntries(sourcesDir, new Set(['NitroUIRuntime', 'NitroUIRuntimeCxx', 'NitroUIRuntimeMac']))
   await pruneUnexpectedEntries(destinationDir, new Set(['Package.swift', 'Sources']))
 }
