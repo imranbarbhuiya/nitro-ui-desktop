@@ -2,12 +2,13 @@
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parseArch, parseJobs } from './build'
+import { SUPPORTED_NITRO_UI_VERSION } from './versions'
 
 const usage = `Usage: nitro-ui-macos <command> [options]
 
 Commands:
   create <AppName> [--no-install] [--package <spec>]
-      Create a new NitroUI ${'0.3.0'} app initialized for macOS.
+      Create a new NitroUI ${SUPPORTED_NITRO_UI_VERSION} app initialized for macOS.
   init [--name <Name>] [--bundle-id <id>]
       Add a macos/ project to an existing NitroUI app (never overwrites existing files).
   prepare [--clean]
