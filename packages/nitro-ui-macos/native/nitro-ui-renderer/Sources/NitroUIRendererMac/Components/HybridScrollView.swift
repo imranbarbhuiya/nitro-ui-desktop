@@ -75,6 +75,7 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
   private var isCountedUnscheduled = false
   private var isFlushScheduled = false
   private var hasPendingRunLoopFlush = false
+  private var gestureRouter = NitroScrollGestureRouter()
   var contentInsetAdjustmentBehavior: ContentInsetAdjustmentBehavior = .automatic {
     didSet {
       updateAdjustedContentInsets()
@@ -406,6 +407,21 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
     let canScrollVertically = docSize.height > visibleSize.height + 0.5
     let canScrollHorizontally = docSize.width > visibleSize.width + 0.5
 
+    if let routed = gestureRouter.route(
+      event,
+      canScrollVertically: canScrollVertically,
+      canScrollHorizontally: canScrollHorizontally
+    ) {
+      for routedEvent in routed.events {
+        switch routed.target {
+        case .this: super.scrollWheel(with: routedEvent)
+        case .enclosing: nextResponder?.scrollWheel(with: routedEvent)
+        }
+      }
+      return
+    }
+
+    // A mouse wheel has no gestures, so each event picks its own scroll view.
     let deltaX = event.scrollingDeltaX
     let deltaY = event.scrollingDeltaY
     let verticalDominant = abs(deltaY) >= abs(deltaX)
@@ -420,23 +436,21 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
       return
     }
 
-    // For non-trackpad discrete wheel events at a scroll boundary, chain to an outer scroll view.
-    if event.phase.isEmpty && event.momentumPhase.isEmpty {
-      let origin = contentView.bounds.origin
-      if verticalDominant {
-        let minY = -contentInsets.top
-        let maxY = max(minY, docSize.height - visibleSize.height + contentInsets.bottom)
-        if (deltaY > 0 && origin.y <= minY + 0.5) || (deltaY < 0 && origin.y >= maxY - 0.5) {
-          nextResponder?.scrollWheel(with: event)
-          return
-        }
-      } else {
-        let minX = -contentInsets.left
-        let maxX = max(minX, docSize.width - visibleSize.width + contentInsets.right)
-        if (deltaX > 0 && origin.x <= minX + 0.5) || (deltaX < 0 && origin.x >= maxX - 0.5) {
-          nextResponder?.scrollWheel(with: event)
-          return
-        }
+    // At a scroll boundary, chain to an outer scroll view.
+    let origin = contentView.bounds.origin
+    if verticalDominant {
+      let minY = -contentInsets.top
+      let maxY = max(minY, docSize.height - visibleSize.height + contentInsets.bottom)
+      if (deltaY > 0 && origin.y <= minY + 0.5) || (deltaY < 0 && origin.y >= maxY - 0.5) {
+        nextResponder?.scrollWheel(with: event)
+        return
+      }
+    } else {
+      let minX = -contentInsets.left
+      let maxX = max(minX, docSize.width - visibleSize.width + contentInsets.right)
+      if (deltaX > 0 && origin.x <= minX + 0.5) || (deltaX < 0 && origin.x >= maxX - 0.5) {
+        nextResponder?.scrollWheel(with: event)
+        return
       }
     }
 

@@ -57,6 +57,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
   private var boundsObserver: NSObjectProtocol?
   private var liveScrollStartObserver: NSObjectProtocol?
   private var liveScrollEndObserver: NSObjectProtocol?
+  private var gestureRouter = NitroScrollGestureRouter()
 
   var isRefreshControlEnabled = false {
     didSet {
@@ -229,6 +230,28 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     let canScrollVertically = !isHorizontal && (docSize.height > visibleSize.height + 0.5 || isRefreshControlEnabled)
     let canScrollHorizontally = isHorizontal && docSize.width > visibleSize.width + 0.5
 
+    if let routed = gestureRouter.route(
+      event,
+      canScrollVertically: canScrollVertically,
+      canScrollHorizontally: canScrollHorizontally
+    ) {
+      for routedEvent in routed.events {
+        switch routed.target {
+        case .this:
+          // Trackpad pull-to-refresh overscroll at top of vertical lists.
+          if isRefreshControlEnabled && !isHorizontal {
+            handlePullToRefreshScrollEvent(routedEvent, deltaY: routedEvent.scrollingDeltaY)
+          }
+          anchorId = nil
+          super.scrollWheel(with: routedEvent)
+        case .enclosing:
+          nextResponder?.scrollWheel(with: routedEvent)
+        }
+      }
+      return
+    }
+
+    // A mouse wheel has no gestures, so each event picks its own scroll view.
     let deltaX = event.scrollingDeltaX
     let deltaY = event.scrollingDeltaY
     let verticalDominant = abs(deltaY) >= abs(deltaX)
@@ -243,27 +266,20 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       return
     }
 
-    // Trackpad pull-to-refresh overscroll at top of vertical lists.
-    if isRefreshControlEnabled && !isHorizontal && verticalDominant {
-      handlePullToRefreshScrollEvent(event, deltaY: deltaY)
-    }
-
-    // For non-trackpad discrete wheel events at a scroll boundary, chain to an outer scroll view.
-    if event.phase.isEmpty && event.momentumPhase.isEmpty {
-      let origin = contentView.bounds.origin
-      if verticalDominant {
-        let maxY = max(0, docSize.height - visibleSize.height)
-        let allowTopOverscroll = isRefreshControlEnabled && deltaY > 0
-        if (!allowTopOverscroll && deltaY > 0 && origin.y <= 0.5) || (deltaY < 0 && origin.y >= maxY - 0.5) {
-          nextResponder?.scrollWheel(with: event)
-          return
-        }
-      } else {
-        let maxX = max(0, docSize.width - visibleSize.width)
-        if (deltaX > 0 && origin.x <= 0.5) || (deltaX < 0 && origin.x >= maxX - 0.5) {
-          nextResponder?.scrollWheel(with: event)
-          return
-        }
+    // At a scroll boundary, chain to an outer scroll view.
+    let origin = contentView.bounds.origin
+    if verticalDominant {
+      let maxY = max(0, docSize.height - visibleSize.height)
+      let allowTopOverscroll = isRefreshControlEnabled && deltaY > 0
+      if (!allowTopOverscroll && deltaY > 0 && origin.y <= 0.5) || (deltaY < 0 && origin.y >= maxY - 0.5) {
+        nextResponder?.scrollWheel(with: event)
+        return
+      }
+    } else {
+      let maxX = max(0, docSize.width - visibleSize.width)
+      if (deltaX > 0 && origin.x <= 0.5) || (deltaX < 0 && origin.x >= maxX - 0.5) {
+        nextResponder?.scrollWheel(with: event)
+        return
       }
     }
 

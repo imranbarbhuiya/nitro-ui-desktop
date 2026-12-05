@@ -772,6 +772,8 @@ final class SelfTestRunner {
       }
     }
 
+    await runTrackpadNestedListChecks(window: window, contentView: contentView)
+
     // Live window resize re-layout with no blank visible rows.
     window.setContentSize(NSSize(width: 960, height: 620))
     await sleepMs(100)
@@ -1103,6 +1105,7 @@ final class SelfTestRunner {
       )
     }
 
+    await runTrackpadNestedScrollViewChecks(window: window, contentView: contentView)
     await runDeferredScrollLabelChecks(window: window, contentView: contentView)
     await runLabelCacheAndRTLChecks(window: window, contentView: contentView)
   }

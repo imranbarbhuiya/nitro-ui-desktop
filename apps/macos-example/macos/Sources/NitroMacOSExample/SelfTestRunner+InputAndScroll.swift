@@ -1,8 +1,9 @@
 import AppKit
+import CoreGraphics
 import Foundation
 
-/// Mouse focus for text inputs, driven with synthesized events sent through `NSWindow.sendEvent`
-/// like real hardware input.
+/// Mouse focus for text inputs and trackpad scrolling in nested scroll views, driven with
+/// synthesized events sent through `NSWindow.sendEvent` like real hardware input.
 extension SelfTestRunner {
   // MARK: - TextInput click focus
 
@@ -63,5 +64,207 @@ extension SelfTestRunner {
     }
     NSApp.postEvent(up, atStart: false)
     window.sendEvent(down)
+  }
+
+  // MARK: - Trackpad scrolling in nested scroll views
+
+  /// A horizontal swipe over the inner ScrollView scrolls it with momentum, and a vertical swipe
+  /// over it scrolls the outer one.
+  func runTrackpadNestedScrollViewChecks(window: NSWindow, contentView: NSView) async {
+    let scrollViews = allSubviews(in: contentView).compactMap { $0 as? NSScrollView }
+    guard scrollViews.count >= 2 else {
+      record("scroll.trackpad.found", passed: false, detail: "Expected >=2 NSScrollViews, found \(scrollViews.count)")
+      return
+    }
+    await runTrackpadNestedChecks(prefix: "scroll", window: window, outer: scrollViews[0], inner: scrollViews[1])
+  }
+
+  /// Same as `runTrackpadNestedScrollViewChecks` for the horizontal List nested in a vertical ScrollView.
+  func runTrackpadNestedListChecks(window: NSWindow, contentView: NSView) async {
+    let scrollViews = allSubviews(in: contentView).compactMap { $0 as? NSScrollView }
+    guard scrollViews.count >= 3 else {
+      record("list.trackpad.found", passed: false, detail: "Expected >=3 NSScrollViews, found \(scrollViews.count)")
+      return
+    }
+    await runTrackpadNestedChecks(prefix: "list", window: window, outer: scrollViews[1], inner: scrollViews[2])
+  }
+
+  private func runTrackpadNestedChecks(
+    prefix: String,
+    window: NSWindow,
+    outer: NSScrollView,
+    inner: NSScrollView
+  ) async {
+    scrollClip(of: outer, to: .zero)
+    scrollClip(of: inner, to: .zero)
+    inner.superview?.scrollToVisible(inner.frame)
+    await sleepMs(120)
+
+    let point = inner.convert(NSPoint(x: inner.bounds.midX, y: inner.bounds.midY), to: nil)
+    let innerX0 = inner.contentView.bounds.origin.x
+    let outerY0 = outer.contentView.bounds.origin.y
+    let maxInnerX = (inner.documentView?.frame.width ?? 0) - inner.contentView.bounds.width
+
+    // Horizontal swipe with one frame of vertical finger jitter, then a momentum fling.
+    var steps: [CGSize] = [CGSize(width: -4, height: 0)]
+    for index in 0 ..< 10 {
+      steps.append(index == 5 ? CGSize(width: 0, height: 1) : CGSize(width: -10, height: 0))
+    }
+    await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .mayBegin)
+    await sendTrackpadPhase(in: window, at: point, deltas: [steps[0]], phase: .began)
+    await sendTrackpadPhase(in: window, at: point, deltas: Array(steps.dropFirst()), phase: .changed)
+    let innerXDrag = inner.contentView.bounds.origin.x
+    let outerYDrag = outer.contentView.bounds.origin.y
+    await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .ended)
+    let innerXEnded = inner.contentView.bounds.origin.x
+    await sendTrackpadPhase(in: window, at: point, deltas: [CGSize(width: -8, height: 0)], momentum: .began)
+    await sendTrackpadPhase(
+      in: window,
+      at: point,
+      deltas: Array(repeating: CGSize(width: -6, height: 0), count: 6),
+      momentum: .changed
+    )
+    await sendTrackpadPhase(in: window, at: point, deltas: [.zero], momentum: .ended)
+    await sleepMs(500)
+    let innerXMomentum = inner.contentView.bounds.origin.x
+    let outerYMomentum = outer.contentView.bounds.origin.y
+
+    let draggedDistance = steps.reduce(0) { $0 - $1.width }
+    let tracksFingers = abs((innerXDrag - innerX0) - draggedDistance) <= 2
+    let momentumCarries = innerXMomentum >= min(innerXEnded + 20, maxInnerX - 0.5)
+    let outerStill = abs(outerYDrag - outerY0) <= 0.5 && abs(outerYMomentum - outerY0) <= 0.5
+    recordUnlessDisplayAsleep(
+      "\(prefix).trackpad.horizontalSwipeScrollsInner",
+      passed: tracksFingers && momentumCarries && outerStill,
+      detail: "innerX \(innerX0)->drag \(innerXDrag) (expected +\(draggedDistance))->ended \(innerXEnded)->momentum \(innerXMomentum) max=\(maxInnerX); outerY \(outerY0)->\(outerYDrag)->\(outerYMomentum)"
+    )
+
+    // Vertical swipe over the inner view goes to the outer view.
+    let innerX1 = inner.contentView.bounds.origin.x
+    let outerY1 = outer.contentView.bounds.origin.y
+    let verticalSteps = [CGSize(width: 0, height: -4)] + Array(repeating: CGSize(width: 0, height: -10), count: 8)
+    await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .mayBegin)
+    await sendTrackpadPhase(in: window, at: point, deltas: [verticalSteps[0]], phase: .began)
+    var outerTrace = [outer.contentView.bounds.origin.y]
+    for step in verticalSteps.dropFirst() {
+      await sendTrackpadPhase(in: window, at: point, deltas: [step], phase: .changed)
+      outerTrace.append(outer.contentView.bounds.origin.y)
+    }
+    let outerYDragV = outer.contentView.bounds.origin.y
+    await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .ended)
+    await sleepMs(400)
+    let innerX2 = inner.contentView.bounds.origin.x
+    let verticalDistance = verticalSteps.reduce(0) { $0 - $1.height }
+    // The outer view follows the fingers until it reaches its end.
+    let outerBottom = (outer.documentView?.frame.height ?? 0) - outer.contentView.bounds.height
+    let outerRoom = restingOrigin(of: outer, near: NSPoint(x: 0, y: outerBottom)).y - outerY1
+    let expectedOuterMove = min(verticalDistance, outerRoom)
+    let outerMove = outerYDragV - outerY1
+    recordUnlessDisplayAsleep(
+      "\(prefix).trackpad.verticalSwipeScrollsOuter",
+      passed: outerMove >= expectedOuterMove - 2 && outerMove <= verticalDistance + 2 && abs(innerX2 - innerX1) <= 1,
+      detail: "outerY \(outerY1)->drag \(outerYDragV) (expected +\(expectedOuterMove), room \(outerRoom)) trace=\(outerTrace); innerX \(innerX1)->\(innerX2)"
+    )
+
+    scrollClip(of: inner, to: .zero)
+    scrollClip(of: outer, to: .zero)
+  }
+
+  private func recordUnlessDisplayAsleep(_ name: String, passed: Bool, detail: String) {
+    let sleepState = DisplaySleepState.current()
+    if !passed && sleepState.isDisplayAsleepOrLocked {
+      recordSkipped(name, detail: "\(sleepState.description); \(detail)")
+    } else {
+      record(name, passed: passed, detail: detail)
+    }
+  }
+
+  /// The scroll origin closest to `point` that doesn't rubber-band.
+  private func restingOrigin(of scrollView: NSScrollView, near point: NSPoint) -> NSPoint {
+    let clip = scrollView.contentView
+    return clip.constrainBoundsRect(NSRect(origin: point, size: clip.bounds.size)).origin
+  }
+
+  private func scrollClip(of scrollView: NSScrollView, to point: NSPoint) {
+    scrollView.contentView.scroll(to: restingOrigin(of: scrollView, near: point))
+    scrollView.reflectScrolledClipView(scrollView.contentView)
+  }
+
+  /// Sends one trackpad scroll event per delta, a display frame apart. Pass `phase` for finger
+  /// events and `momentum` for the fling that follows them.
+  private func sendTrackpadPhase(
+    in window: NSWindow,
+    at windowPoint: NSPoint,
+    deltas: [CGSize],
+    phase: NSEvent.Phase = [],
+    momentum: NSEvent.Phase = []
+  ) async {
+    for delta in deltas {
+      guard let event = makeTrackpadScrollEvent(
+        in: window,
+        at: windowPoint,
+        delta: delta,
+        phase: phase,
+        momentum: momentum
+      ) else {
+        record("trackpad.makeEvent", passed: false, detail: "Failed to create a trackpad scroll event")
+        return
+      }
+      window.sendEvent(event)
+      await sleepMs(8)
+    }
+  }
+
+  private func makeTrackpadScrollEvent(
+    in window: NSWindow,
+    at windowPoint: NSPoint,
+    delta: CGSize,
+    phase: NSEvent.Phase,
+    momentum: NSEvent.Phase
+  ) -> NSEvent? {
+    // A CGEvent copied from a window mouse event keeps that window, so the converted NSEvent
+    // has the right window and locationInWindow for hit testing.
+    guard let base = NSEvent.mouseEvent(
+      with: .mouseMoved,
+      location: windowPoint,
+      modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 0,
+      pressure: 0
+    ), let cgEvent = base.cgEvent?.copy() else {
+      return nil
+    }
+    cgEvent.type = .scrollWheel
+    cgEvent.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+    cgEvent.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta.height))
+    cgEvent.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(delta.width))
+    cgEvent.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: Double(delta.height))
+    cgEvent.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: Double(delta.width))
+    cgEvent.setIntegerValueField(.scrollWheelEventScrollPhase, value: Self.cgScrollPhase(phase))
+    cgEvent.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Self.cgMomentumPhase(momentum))
+    return NSEvent(cgEvent: cgEvent)
+  }
+
+  private static func cgScrollPhase(_ phase: NSEvent.Phase) -> Int64 {
+    switch phase {
+    case .mayBegin: Int64(CGScrollPhase.mayBegin.rawValue)
+    case .began: Int64(CGScrollPhase.began.rawValue)
+    case .changed: Int64(CGScrollPhase.changed.rawValue)
+    case .ended: Int64(CGScrollPhase.ended.rawValue)
+    case .cancelled: Int64(CGScrollPhase.cancelled.rawValue)
+    default: 0
+    }
+  }
+
+  private static func cgMomentumPhase(_ phase: NSEvent.Phase) -> Int64 {
+    switch phase {
+    case .began: Int64(CGMomentumScrollPhase.begin.rawValue)
+    case .changed: Int64(CGMomentumScrollPhase.continuous.rawValue)
+    case .ended: Int64(CGMomentumScrollPhase.end.rawValue)
+    default: 0
+    }
   }
 }
