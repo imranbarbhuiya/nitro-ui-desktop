@@ -32,6 +32,27 @@ export async function assertDevServerReachable(serverURL: string): Promise<void>
   }
 }
 
+export function buildLaunchArgs(options: {
+  executablePath: string
+  release: boolean
+  noDevServer?: boolean
+  serverURL: string
+  appArgs?: string[]
+}): string[] {
+  const args: string[] = [options.executablePath]
+  if (options.release === false) {
+    if (options.noDevServer === true) {
+      args.push('-NitroUINoDevServer', 'YES')
+    } else {
+      args.push('-NitroUIDevServerURL', options.serverURL)
+    }
+  }
+  if (options.appArgs !== undefined && options.appArgs.length > 0) {
+    args.push(...options.appArgs)
+  }
+  return args
+}
+
 export async function runMacOS(options: RunAppOptions): Promise<void> {
   const { root, release, arch, jobs, scratchPath, skipBuild, serverURL, noDevServer } = options
 
@@ -59,13 +80,13 @@ export async function runMacOS(options: RunAppOptions): Promise<void> {
     executablePath = built.executablePath
   }
 
-  const args: string[] = [executablePath]
-  if (release === false && noDevServer !== true) {
-    args.push('-NitroUIDevServerURL', effectiveServerURL)
-  }
-  if (options.appArgs !== undefined && options.appArgs.length > 0) {
-    args.push(...options.appArgs)
-  }
+  const args = buildLaunchArgs({
+    executablePath: executablePath,
+    release: release,
+    noDevServer: noDevServer,
+    serverURL: effectiveServerURL,
+    appArgs: options.appArgs,
+  })
 
   const child = Bun.spawn(args, {
     cwd: root,

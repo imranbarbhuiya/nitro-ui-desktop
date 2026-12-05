@@ -13,10 +13,15 @@ extension DevSession: DevLoader {
 }
 #endif
 
-/// Makes NitroUIAppDelegate load JavaScript from a dev server. Does nothing in Release builds.
+/// Makes NitroUIAppDelegate load JavaScript from a dev server unless `-NitroUINoDevServer YES` is passed.
+/// Does nothing in Release builds.
 @MainActor
 public func registerDevLoader() {
   #if DEBUG
+  let launchArguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+  if launchArguments["NitroUINoDevServer"] as? String == "YES" {
+    return
+  }
   NitroUIAppDelegate.devLoader = DevSession.shared
   #endif
 }

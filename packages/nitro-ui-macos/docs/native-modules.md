@@ -26,7 +26,7 @@ Other incompatible modules are skipped, and `prepare` prints the reason. Guard a
 ### Nitrogen codegen
 
 - Dependency modules that already ship `nitrogen/generated/hybrid-classes.json` are linked as-is so `node_modules` is never mutated.
-- Local modules (for example under `Modules/*`) are fingerprinted across `nitrogen`'s `package.json`, `nitro.json`, `package.json`, and all `.ts`/`.tsx` sources. `prepare` saves the hash in `.nitro/macos/codegen/<wrapper>.sha256` and runs `nitrogen` only when inputs change, generated files are missing, or `--clean` is passed.
+- Local modules (for example under `Modules/*`) are fingerprinted across `nitrogen`'s `package.json`, `nitro.json` (or `nitro-macos.json`), `package.json`, and all `.ts`/`.tsx` sources. `prepare` saves the hash in `.nitro/macos/codegen/<wrapper>.sha256` and runs `nitrogen` only when inputs change, generated files are missing, or `--clean` is passed.
 - If a linked module resolves its own `nitro-core`, its version must match the exact `SUPPORTED_NITRO_CORE_VERSION` pinned by `nitro-ui-macos`.
 
 ## Overriding autolinking
@@ -77,12 +77,13 @@ import UIKit
 3. Use `nitro.json` with `"environment": "bare"`, a unique `cxxNamespace`, and an `apple.moduleName` that does not start with `NitroUI` or `NitroModules`.
 4. Run `bun run macos:prepare` after changing specs or `nitro.json`.
 
-### macOS-only npm package (`nitro-macos.json`)
+### macOS-only modules and npm packages (`nitro-macos.json`)
 
-If you publish a macOS-only Nitro module and want upstream `nitro-ui prepare` to ignore it on iOS and Android:
+If you author a macOS-only Nitro module (either as an npm/workspace package or under `Modules/*`) and want upstream `nitro-ui prepare` to ignore it on iOS and Android:
 
-1. Keep `nitro.json` in your repository for local `nitrogen` codegen, and maintain an identical `nitro-macos.json`.
-2. Include `nitro-macos.json` and pre-generated `nitrogen/generated` in `package.json` `files`, and omit `nitro.json` from `files`.
-3. Guard JS entrypoints so importing the package on iOS or Android never touches native HybridObjects at module load time.
+1. Keep only `nitro-macos.json` in the repository — do not keep `nitro.json` alongside it, or upstream `nitro-ui prepare` will autolink the module when installed from a workspace or git checkout.
+2. For local modules under `Modules/*`, `nitro-ui-macos prepare` reads `nitro-macos.json` and runs `nitrogen` with a temporary `nitro.json` copy that it removes afterward (upstream `nitrogen` ignores `--config`).
+3. For npm packages, run `nitrogen` the same way in your codegen script and include `nitro-macos.json` and pre-generated `nitrogen/generated` in `package.json` `files`.
+4. Guard JS entrypoints so importing the package on iOS or Android never touches native HybridObjects at module load time.
 
-`nitro-ui-desktop` uses this pattern: `nitro-ui-macos prepare` reads `nitro-macos.json`, while upstream `nitro-ui prepare` skips the package on mobile.
+`nitro-ui-desktop` uses this pattern: `nitro-ui-macos prepare` reads `nitro-macos.json`, while upstream `nitro-ui prepare` skips the package on mobile in both npm tarball and workspace installs.

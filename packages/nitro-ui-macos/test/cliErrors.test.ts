@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCapture } from '../src/run'
-import { assertDevServerReachable } from '../src/runApp'
+import { assertDevServerReachable, buildLaunchArgs } from '../src/runApp'
 import { assertPortAvailable } from '../src/start'
 
 const binPath = resolve(import.meta.dir, '../src/bin.js')
@@ -95,5 +95,35 @@ describe('CLI error diagnostics (A9)', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  test('buildLaunchArgs forwards dev server flag, no-dev-server flag, and release args accurately', () => {
+    expect(
+      buildLaunchArgs({
+        executablePath: '/App',
+        release: false,
+        serverURL: 'http://localhost:8081',
+        appArgs: ['--flag'],
+      }),
+    ).toEqual(['/App', '-NitroUIDevServerURL', 'http://localhost:8081', '--flag'])
+
+    expect(
+      buildLaunchArgs({
+        executablePath: '/App',
+        release: false,
+        noDevServer: true,
+        serverURL: 'http://localhost:8081',
+        appArgs: ['--flag'],
+      }),
+    ).toEqual(['/App', '-NitroUINoDevServer', 'YES', '--flag'])
+
+    expect(
+      buildLaunchArgs({
+        executablePath: '/App',
+        release: true,
+        noDevServer: true,
+        serverURL: 'http://localhost:8081',
+      }),
+    ).toEqual(['/App'])
   })
 })

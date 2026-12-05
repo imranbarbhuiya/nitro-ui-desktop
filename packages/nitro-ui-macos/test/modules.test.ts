@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { addMacOSPlatform, discoverMacModules, packageDeclaresMacOS, unconditionalIOSImport } from '../src/modules'
+import { fileExists } from '../src/files'
+import {
+  addMacOSPlatform,
+  discoverMacModules,
+  generateMacModules,
+  packageDeclaresMacOS,
+  unconditionalIOSImport,
+} from '../src/modules'
 
 describe('packageDeclaresMacOS', () => {
   test('detects macOS in single-line and multiline platforms declarations', () => {
@@ -232,5 +239,60 @@ describe('native module overrides', () => {
     expect(addMacOSPlatform('Package(name: "A", platforms: [.iOS(.v16)])', '.macOS(.v13)')).toBe('Package(name: "A", platforms: [.macOS(.v13), .iOS(.v16)])')
     expect(addMacOSPlatform(declaresMacOS, '.macOS(.v14)')).toBe(declaresMacOS)
     expect(() => addMacOSPlatform('Package(name: "A")', '.macOS(.v13)')).toThrow('no platforms list')
+  })
+})
+
+describe('generateMacModules', () => {
+  test('stages a temporary nitro.json for local nitro-macos.json modules and cleans it up', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-codegen-test-'))
+    try {
+      await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'consumer' }))
+
+      const nitrogenDir = join(dir, 'node_modules/nitrogen')
+      await mkdir(join(nitrogenDir, 'bin'), { recursive: true })
+      await writeFile(join(nitrogenDir, 'package.json'), JSON.stringify({ name: 'nitrogen', version: '1.0.0' }))
+      const logPath = join(dir, 'runs.log')
+      await writeFile(
+        join(nitrogenDir, 'bin/nitrogen.js'),
+        `import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+if (!existsSync('nitro.json')) process.exit(2)
+const cfg = JSON.parse(readFileSync('nitro.json', 'utf8'))
+appendFileSync(${JSON.stringify(logPath)}, cfg.apple.moduleName + '\\n')
+mkdirSync(join('nitrogen', 'generated'), { recursive: true })
+writeFileSync(join('nitrogen', 'generated', 'hybrid-classes.json'), '{}')
+`,
+      )
+
+      const localDir = join(dir, 'Modules/MacOnly')
+      await mkdir(localDir, { recursive: true })
+      await writeFile(join(localDir, 'package.json'), JSON.stringify({ name: 'mac-only', version: '1.0.0' }))
+      await writeFile(
+        join(localDir, 'nitro-macos.json'),
+        JSON.stringify({ environment: 'bare', cxxNamespace: ['maconly'], apple: { moduleName: 'MacOnly' } }),
+      )
+      await writeFile(join(localDir, 'Package.swift'), 'let package = Package(name: "MacOnly", platforms: [.macOS(.v13)])')
+
+      const discovered = await discoverMacModules(dir, ['Modules/*'])
+      expect(discovered.included.map((item) => item.name)).toEqual(['MacOnly'])
+
+      await generateMacModules({ root: dir, searchRoots: [dir], modules: discovered.included, clean: false })
+      expect(await fileExists(join(localDir, 'nitro.json'))).toBe(false)
+      expect(await fileExists(join(localDir, 'nitrogen/generated/hybrid-classes.json'))).toBe(true)
+      expect((await readFile(logPath, 'utf8')).trim().split('\n')).toEqual(['MacOnly'])
+
+      // Re-running without changes skips codegen based on the nitro-macos.json fingerprint.
+      await generateMacModules({ root: dir, searchRoots: [dir], modules: discovered.included, clean: false })
+      expect((await readFile(logPath, 'utf8')).trim().split('\n')).toEqual(['MacOnly'])
+
+      // Failing nitrogen still cleans up the temporary nitro.json.
+      await writeFile(join(nitrogenDir, 'bin/nitrogen.js'), 'process.exit(1)\n')
+      await expect(
+        generateMacModules({ root: dir, searchRoots: [dir], modules: discovered.included, clean: true }),
+      ).rejects.toThrow()
+      expect(await fileExists(join(localDir, 'nitro.json'))).toBe(false)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

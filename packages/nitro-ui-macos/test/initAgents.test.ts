@@ -164,4 +164,29 @@ printf -- '---\\nname: nitro-ui\\ndescription: upstream\\n---\\n' > "$target/.ag
       await rm(workspace, { recursive: true, force: true })
     }
   })
+
+  test('init preserves existing package.json key order when adding scripts', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-pkgorder-'))
+    try {
+      await writeFile(
+        join(dir, 'package.json'),
+        JSON.stringify(
+          {
+            name: 'ordered-app',
+            private: true,
+            type: 'module',
+            scripts: { start: 'nitro-ui start' },
+            dependencies: { react: '19.3.0' },
+          },
+          undefined,
+          2,
+        ),
+      )
+      await initMacOS({ root: dir, quiet: true })
+      const updated = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as Record<string, unknown>
+      expect(Object.keys(updated)).toEqual(['name', 'private', 'type', 'scripts', 'dependencies'])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

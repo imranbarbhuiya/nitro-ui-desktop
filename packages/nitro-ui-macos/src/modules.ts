@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { readFile, readdir, realpath } from 'node:fs/promises'
+import { copyFile, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, extname, join, relative } from 'node:path'
+import { basename, dirname, extname, join, relative } from 'node:path'
 import { z } from 'zod'
 import { fileExists, isMissingFile, writeChanged } from './files'
 import { packageDirectory, readPackageManifest, tryPackageDirectory } from './packageDirectory'
@@ -429,11 +429,12 @@ export async function generateMacModules(options: {
       continue
     }
 
-    const nitroConfigPath = join(module.directory, 'nitro.json')
-    if ((await fileExists(nitroConfigPath)) === false) {
+    const nitroConfigPath = await findNitroConfigFile(module.directory)
+    if (nitroConfigPath === undefined) {
       if (hasGenerated) continue
-      throw new Error(`Module ${module.name} at ${module.directory} has no nitro.json and no pre-generated nitrogen/generated bindings.`)
+      throw new Error(`Module ${module.name} at ${module.directory} has no nitro.json or nitro-macos.json and no pre-generated nitrogen/generated bindings.`)
     }
+    const configFilename = basename(nitroConfigPath)
 
     const hash = createHash('sha256')
     hash.update(nitrogenManifest)
@@ -444,7 +445,7 @@ export async function generateMacModules(options: {
       sources.push(path)
     }
     sources.sort()
-    const inputs = ['nitro.json', 'package.json', ...sources]
+    const inputs = [configFilename, 'package.json', ...sources]
     for (const input of inputs) {
       const path = join(module.directory, input)
       if ((await fileExists(path)) === false) continue
@@ -461,7 +462,18 @@ export async function generateMacModules(options: {
       if (isMissingFile(error) === false) throw error
     }
     if (clean || previous !== fingerprint || hasGenerated === false) {
-      await run([process.execPath, generator, '.', '--out', generated], { cwd: module.directory })
+      // Upstream nitrogen declares --config but still reads ./nitro.json; stage a temporary copy for nitro-macos.json modules.
+      const tempConfigPath = configFilename === 'nitro.json' ? undefined : join(module.directory, 'nitro.json')
+      if (tempConfigPath !== undefined) {
+        await copyFile(nitroConfigPath, tempConfigPath)
+      }
+      try {
+        await run([process.execPath, generator, '.', '--out', generated], { cwd: module.directory })
+      } finally {
+        if (tempConfigPath !== undefined) {
+          await rm(tempConfigPath, { force: true })
+        }
+      }
       await writeChanged(marker, fingerprint)
     }
   }

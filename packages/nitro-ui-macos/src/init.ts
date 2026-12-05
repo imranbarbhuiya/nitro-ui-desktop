@@ -135,7 +135,8 @@ async function updatePackageScripts(root: string): Promise<string[]> {
     }
   }
   if (added.length === 0) return []
-  const nextManifest = { ...manifest, scripts: scripts }
+  const rawRecord = z.record(z.string(), z.unknown()).parse(raw)
+  const nextManifest = { ...rawRecord, scripts: scripts }
   await writeFile(manifestPath, `${JSON.stringify(nextManifest, undefined, 2)}\n`)
   return added
 }
