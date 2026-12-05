@@ -166,9 +166,9 @@ export function GlassScreen() {
           </LiquidGlassView>
 
           <LiquidGlassView
-            effect="clear"
+            effect="regular"
             interactive={true}
-            colorScheme="dark"
+            colorScheme={colorScheme}
             animated={false}
             style={{
               cornerRadius: 32,
@@ -177,7 +177,7 @@ export function GlassScreen() {
             layout={{ width: 150, height: 110, justifyContent: 'center', alignItems: 'center', padding: 14 }}
           >
             <Text fontSize={13} fontWeight="semibold" color="#ffffff">
-              Clear Orb
+              Glass Orb
             </Text>
           </LiquidGlassView>
         </LiquidGlassContainerView>
