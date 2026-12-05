@@ -33,5 +33,3 @@ Optional environment variables when running the built `.app` directly with `NITR
 - `NITRO_DEMO_CAPTURE_DIR=/path/to/dir`: saves in-process light and dark PNG captures of all 6 screens at `1200x800` and `900x600`.
 - `NITRO_DEMO_HEADLESS=1`: runs with `.accessory` activation policy to avoid stealing focus.
 - `NITRO_DEMO_FAST=1`: compresses tour pacing for quick verification.
-
-Note: in-process captures cannot composite WindowServer backdrop blur for `NSGlassEffectView` or macOS 26 sidebar glass; live Liquid Glass refraction and merging still need a human check on screen.
