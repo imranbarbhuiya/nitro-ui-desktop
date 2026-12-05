@@ -25,7 +25,7 @@ export async function assertDevServerReachable(serverURL: string): Promise<void>
     throw new Error(`HTTP ${response.status}`)
   } catch {
     throw new Error(
-      `Dev server is not running at ${serverURL}. Start it first with \`bun run macos:start\`, pass \`--server <url>\`, or pass \`--no-dev-server\` to launch without connecting.`,
+      `Dev server is not running at ${serverURL}. Start it first with \`nitro-ui-macos start\` (\`bun run macos:start\` in apps set up by \`init\`), pass \`--server <url>\`, or pass \`--no-dev-server\` to launch without connecting.`,
     )
   } finally {
     clearTimeout(timer)
