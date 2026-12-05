@@ -1,0 +1,68 @@
+---
+name: nitro-ui-macos
+description: Add, configure, run, build, package, or debug macOS support in a NitroUI app, write macOS-only code, autolink macOS native modules, or use nitro-ui-desktop APIs and AppKit controls.
+---
+
+# NitroUI on macOS
+
+Use this skill when working on the macOS target of a NitroUI app (`nitro-ui-macos` and `nitro-ui-desktop`).
+
+## Shipped guides
+
+Read the relevant guide in `node_modules/nitro-ui-macos/docs/` before making changes:
+
+- `node_modules/nitro-ui-macos/docs/getting-started.md` — setup, `macos/config.json`, CLI flags, dev tools
+- `node_modules/nitro-ui-macos/docs/macos-only-code.md` — `Platform`, conditional code, cross-platform import safety, Liquid Glass checks
+- `node_modules/nitro-ui-macos/docs/desktop-apis.md` — working examples for every `nitro-ui-desktop` API and native AppKit control
+- `node_modules/nitro-ui-macos/docs/native-modules.md` — autolinking rules, overrides, tested libraries, writing macOS modules
+- `node_modules/nitro-ui-macos/docs/building-and-distributing.md` — Release builds, icons, `Info.plist`, signing, `.dmg`, notarization
+- `node_modules/nitro-ui-macos/docs/troubleshooting.md` — common errors and fixes
+- `node_modules/nitro-ui-macos/PARITY.md` — member-by-member NitroUI spec parity matrix
+
+If `node_modules` is not hoisted (for example in a workspace or pnpm project), locate the installed package from the app root:
+
+```sh
+bun -e 'console.log(require.resolve("nitro-ui-macos/package.json"))'
+```
+
+Read `docs/` and `PARITY.md` next to that `package.json`.
+
+## Project layout and ownership
+
+- `macos/` is permanent and owned by the app (`config.json`, `Package.swift`, `Sources/<Product>/main.swift`, `Info.plist`, `Entitlements.plist`, `AppIcon.icns`).
+- `.nitro/macos/` is disposable staged native packages, codegen hashes, and build output. Never edit files under `.nitro/`.
+- Never modify upstream packages in `node_modules`.
+- Keep `minimumMacOS` in `macos/config.json` (13.0 or newer) matching `platforms: [.macOS(...)]` in `macos/Package.swift`. `build` syncs `CFBundleName`, `CFBundleDisplayName`, `CFBundleExecutable`, `CFBundleIdentifier`, `CFBundleShortVersionString`, `CFBundleVersion`, `LSMinimumSystemVersion`, and `CFBundleIconFile` from `macos/config.json` into the built `Contents/Info.plist`.
+
+## Common commands
+
+- Create a new app: `bunx nitro-ui-macos create MyApp`
+- Add macOS to an existing app: `bun add nitro-ui-macos && bunx nitro-ui-macos init` (never overwrites existing files or scripts)
+- Add desktop APIs and native AppKit controls: `bun add nitro-ui-desktop && bun run macos:prepare`
+- Stage native overlays and run local module codegen: `bun run macos:prepare` (pass `--clean` to clear `.nitro/macos/build` and force codegen)
+- Start dev server (terminal 1): `bun run macos:start` (default port `8081`; override with `--port <port>` or `NITRO_DEV_SERVER_URL`)
+- Build and launch Debug app (terminal 2): `bun run macos` (supports `--server <url>`, `--no-dev-server`, `--skip-build`, `--arch arm64|x86_64`, `--jobs <n>`, `--scratch-path <dir>`, and `-- <app args...>`)
+- Build Debug or Release `.app`: `bun run macos:build` or `bunx nitro-ui-macos build --release`
+- Package `.dmg` (and optional Developer ID signing/notarization): `bun run macos:package` (supports `--sign <identity>`, `--notarize <keychain-profile>`, `--output <path.dmg>`, `--no-dmg`)
+
+Debug shortcuts inside the running app: `Cmd+R` reloads JS, `Cmd+D` (or `m` in the dev server terminal) toggles the Dev Menu, and `Shift+Cmd+D` switches dev server URL. Pass `-NitroUIDevServerURL <url>` when launching the Debug binary directly. Release builds omit `NitroUIDev` entirely.
+
+## macOS-only code patterns
+
+- Do **not** create `.macos.ts` or `.macos.tsx` files. `nitro-ui-bundler` does not resolve platform-specific file extensions.
+- Import `Platform` from `nitro-ui-macos` (not `nitro-ui-core`) when checking `'macos'` so TypeScript accepts `'macos'`. On macOS, `Platform.select` falls back to `ios` if `macos` is omitted. On iOS and Android it delegates to `nitro-ui-core`.
+- Do not put `Platform.OS` inside `Platform.select(...)` and do not nest `Platform.select(...)` calls; the `inlinePlatform` plugin rejects both at bundle time.
+- Importing `nitro-ui-desktop` is safe on iOS and Android (no eager native lookup), but always guard calls and rendered controls with `isDesktopSupported()` or `isMacOS()`.
+- Guard JS imports/calls to native modules that `prepare` skips on macOS using `Platform.OS`.
+- Check `isLiquidGlassSupported` from `nitro-ui-glass` before assuming Liquid Glass rendering (macOS 26+, interactive on macOS 27+).
+
+## Key requirements and limitations
+
+- Host toolchain requires macOS, Xcode 27+ (Swift 6.4+), and Bun on `PATH`.
+- `nitro-ui-macos` enforces exact versions of upstream NitroUI packages and `nitro-core` (see `dependencies` in `node_modules/nitro-ui-macos/package.json`).
+- Native modules are skipped if `Package.swift` lacks `.macOS(...)` or if Swift/Objective-C sources import `UIKit`, `MessageUI`, or `CarPlay` outside `#if`. Override per package with `nativeModules.include` / `nativeModules.exclude` in `macos/config.json`.
+- For macOS-only npm modules that upstream `nitro-ui prepare` should ignore on mobile, ship `nitro-macos.json` instead of `nitro.json`.
+- Intentional no-ops/differences on macOS: `Screen.brightness` returns `NaN`, `ViewController.keyboardInset` returns `0` (and its listener never emits), `NavigationSplit.preferredSplitBehavior` is stored as a no-op, and Android-only hooks are no-ops.
+- `DesktopNotifications` requires launching a bundled `.app` with `CFBundleIdentifier` and user authorization.
+- `DesktopShortcuts` uses Carbon hotkeys (no Accessibility permission needed), requires a non-modifier key, and cannot override system-reserved shortcuts.
+- First build compiles Hermes and takes several minutes; later builds are incremental.

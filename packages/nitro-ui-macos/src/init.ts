@@ -80,6 +80,51 @@ async function updateGitignore(root: string): Promise<boolean> {
   return true
 }
 
+const SKILL_RELATIVE_PATH = '.agents/skills/nitro-ui-macos/SKILL.md'
+
+const MACOS_AGENTS_SECTION = `## macOS
+
+Use the [nitro-ui-macos skill](${SKILL_RELATIVE_PATH}) when adding, running, building, or debugging macOS support, writing macOS-only code, or using \`nitro-ui-desktop\`.
+
+\`macos/\` is a permanent, user-owned native project (\`macos/config.json\`, \`macos/Package.swift\`, \`macos/Sources/\`, \`macos/Info.plist\`, \`macos/Entitlements.plist\`). \`.nitro/macos/\` contains disposable staged packages and build output. Run \`bun run macos:prepare\` after changing native module configuration or specs; do not edit generated files in \`.nitro/\`.
+`
+
+function hasMacOSSection(contents: string): boolean {
+  return /^##\s+macOS\s*$/im.test(contents) || contents.includes(SKILL_RELATIVE_PATH)
+}
+
+async function updateAgentsMd(root: string, result: InitResult): Promise<'created' | 'updated' | 'unchanged'> {
+  const agentsPath = join(root, 'AGENTS.md')
+  let existing: string | undefined
+  try {
+    existing = await readFile(agentsPath, 'utf8')
+  } catch (error) {
+    if (isMissingFile(error) === false) throw error
+  }
+  if (existing === undefined) {
+    await writeFile(agentsPath, `# NitroUI app\n\n${MACOS_AGENTS_SECTION}`)
+    result.created.push('AGENTS.md')
+    return 'created'
+  }
+  if (hasMacOSSection(existing)) {
+    return 'unchanged'
+  }
+  if (existing.trim().length === 0) {
+    await writeFile(agentsPath, `# NitroUI app\n\n${MACOS_AGENTS_SECTION}`)
+    return 'updated'
+  }
+  let separator: string
+  if (/\r?\n\r?\n$/.test(existing)) {
+    separator = ''
+  } else if (/\r?\n$/.test(existing)) {
+    separator = '\n'
+  } else {
+    separator = '\n\n'
+  }
+  await writeFile(agentsPath, `${existing}${separator}${MACOS_AGENTS_SECTION}`)
+  return 'updated'
+}
+
 async function updatePackageScripts(root: string): Promise<string[]> {
   const manifestPath = join(root, 'package.json')
   if ((await fileExists(manifestPath)) === false) return []
@@ -283,6 +328,10 @@ struct ${product}Main {
     await copyIfMissing(root, 'macos/AppIcon.icns', templateIcon, result)
   }
 
+  const templateSkill = join(packageRoot(), 'templates/agents/skills/nitro-ui-macos/SKILL.md')
+  await copyIfMissing(root, SKILL_RELATIVE_PATH, templateSkill, result)
+
+  const agentsStatus = await updateAgentsMd(root, result)
   const gitignoreUpdated = await updateGitignore(root)
   const scriptsAdded = await updatePackageScripts(root)
 
@@ -293,6 +342,7 @@ struct ${product}Main {
     if (result.skipped.length > 0) {
       console.log(`Skipped existing:\n${result.skipped.map((file) => `  - ${file}`).join('\n')}`)
     }
+    if (agentsStatus === 'updated') console.log('Updated AGENTS.md with macOS section.')
     if (gitignoreUpdated) console.log('Updated .gitignore with macOS build directories.')
     if (scriptsAdded.length > 0) console.log(`Added package.json scripts: ${scriptsAdded.join(', ')}`)
   }
