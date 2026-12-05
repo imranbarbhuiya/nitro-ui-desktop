@@ -17,7 +17,7 @@ export const REQUIRED_NITRO_UI_PACKAGES = [
   'nitro-ui-runtime',
 ] as const
 
-export const OPTIONAL_CHECKED_NITRO_UI_PACKAGES = [
+const OPTIONAL_CHECKED_NITRO_UI_PACKAGES = [
   'nitro-mmkv',
   'nitro-ui-cli',
   'nitro-ui-glass',
@@ -71,14 +71,7 @@ export async function verifyInstalledVersions(options: {
   const { root, searchRoots, layoutEngine } = options
   const resolved = new Map<string, ResolvedVersion>()
 
-  const requiredNames: string[] = [...REQUIRED_NITRO_UI_PACKAGES, layoutEngine, 'nitro-core']
-  for (const name of requiredNames) {
-    const directory = tryPackageDirectory(name, searchRoots)
-    if (directory === undefined) {
-      throw new Error(
-        `Cannot find required package "${name}" from ${root}. Run \`bun install\` and ensure NitroUI ${SUPPORTED_NITRO_UI_VERSION} is installed.`,
-      )
-    }
+  const verify = async (name: string, directory: string): Promise<void> => {
     const manifestContents = await readPackageManifest(join(directory, 'package.json'))
     const manifest = versionManifestSchema.parse(manifestContents)
     const expected = expectedVersionForPackage(name)
@@ -88,17 +81,21 @@ export async function verifyInstalledVersions(options: {
     resolved.set(name, { name: name, version: manifest.version, directory: directory })
   }
 
+  const requiredNames: string[] = [...REQUIRED_NITRO_UI_PACKAGES, layoutEngine, 'nitro-core']
+  for (const name of requiredNames) {
+    const directory = tryPackageDirectory(name, searchRoots)
+    if (directory === undefined) {
+      throw new Error(
+        `Cannot find required package "${name}" from ${root}. Run \`bun install\` and ensure NitroUI ${SUPPORTED_NITRO_UI_VERSION} is installed.`,
+      )
+    }
+    await verify(name, directory)
+  }
+
   for (const name of OPTIONAL_CHECKED_NITRO_UI_PACKAGES) {
     if (resolved.has(name)) continue
     const directory = tryPackageDirectory(name, [root])
-    if (directory === undefined) continue
-    const manifestContents = await readPackageManifest(join(directory, 'package.json'))
-    const manifest = versionManifestSchema.parse(manifestContents)
-    const expected = expectedVersionForPackage(name)
-    if (expected !== undefined) {
-      assertExactSupportedVersion(name, manifest.version, expected)
-    }
-    resolved.set(name, { name: name, version: manifest.version, directory: directory })
+    if (directory !== undefined) await verify(name, directory)
   }
 
   return resolved
