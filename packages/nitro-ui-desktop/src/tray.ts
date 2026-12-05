@@ -46,6 +46,10 @@ export class DesktopTray {
     this.nativeTray.setIconFromSymbol(symbolName, isTemplate)
   }
 
+  /**
+   * Attaches a menu opened on tray click (left or right). When combined with `setOnClick`,
+   * the click listener runs as the menu opens and may call `setMenu` to update items in place.
+   */
   setMenu(items: readonly MenuItem[]): void {
     const flattened = flattenMenuItems(items)
     this.nativeTray.setMenu(flattened.items, (id: string) => {
@@ -57,6 +61,10 @@ export class DesktopTray {
     this.nativeTray.clearMenu()
   }
 
+  /**
+   * Registers a click listener receiving `'left'` or `'right'`. When a menu is also attached,
+   * clicking still opens the menu and reports the click as the menu opens.
+   */
   setOnClick(listener?: (button: TrayClickButton) => void): void {
     this.nativeTray.setOnClickListener(listener)
   }

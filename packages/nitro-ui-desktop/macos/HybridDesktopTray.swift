@@ -11,23 +11,71 @@ private final class TrayButtonTarget: NSObject {
   }
 }
 
+private final class TrayMenuDelegate: NSObject, NSMenuDelegate {
+  weak var owner: HybridDesktopTray?
+
+  func menuWillOpen(_ menu: NSMenu) {
+    owner?.handleMenuWillOpen(menu)
+  }
+
+  func menuDidClose(_ menu: NSMenu) {
+    owner?.handleMenuDidClose(menu)
+  }
+}
+
 final class HybridDesktopTray: HybridNativeDesktopTraySpec {
   nonisolated(unsafe) private static var activeTrays: [ObjectIdentifier: WeakTrayBox] = [:]
+  nonisolated(unsafe) static var activeTrayMenuForTesting: NSMenu?
+  nonisolated(unsafe) private static var testingButtonOverride: TrayClickButton?
 
   private final class WeakTrayBox {
     weak var tray: HybridDesktopTray?
     init(_ tray: HybridDesktopTray) { self.tray = tray }
   }
 
-  public static func simulateLeftClickForTesting(title: String) -> Bool {
+  private static func findActiveTray(title: String) -> HybridDesktopTray? {
     activeTrays = activeTrays.filter { $0.value.tray != nil }
     for box in activeTrays.values {
-      if let tray = box.tray, !tray.isRemoved, tray.title == title, let button = tray.statusItem?.button {
-        button.performClick(nil)
-        return true
+      if let tray = box.tray, !tray.isRemoved, tray.title == title {
+        return tray
       }
     }
-    return false
+    return nil
+  }
+
+  public static func simulateLeftClickForTesting(title: String) -> Bool {
+    return simulateClickForTesting(title: title, button: .left)
+  }
+
+  public static func simulateRightClickForTesting(title: String) -> Bool {
+    return simulateClickForTesting(title: title, button: .right)
+  }
+
+  private static func simulateClickForTesting(title: String, button clickButton: TrayClickButton) -> Bool {
+    guard let tray = findActiveTray(title: title), let button = tray.statusItem?.button else {
+      return false
+    }
+    testingButtonOverride = clickButton
+    defer { testingButtonOverride = nil }
+    button.performClick(nil)
+    return true
+  }
+
+  public static func hasAttachedMenuForTesting(title: String) -> Bool {
+    guard let tray = findActiveTray(title: title) else { return false }
+    return tray.statusItem?.menu != nil
+  }
+
+  public static func invokeButtonActionForTesting(title: String) -> Bool {
+    guard let tray = findActiveTray(title: title),
+          let button = tray.statusItem?.button,
+          let action = button.action,
+          let target = button.target else {
+      return false
+    }
+    testingButtonOverride = .left
+    defer { testingButtonOverride = nil }
+    return NSApp.sendAction(action, to: target, from: button)
   }
 
   public static var activeTrayCountForTesting: Int {
@@ -37,10 +85,12 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
 
   private var statusItem: NSStatusItem?
   private let buttonTarget = TrayButtonTarget()
+  private let menuDelegate = TrayMenuDelegate()
   private var menu: NSMenu?
   private var menuTarget: AnyObject?
   private var clickListener: (any Callback<TrayClickButton, Void>)?
   private var reloadCleanupID: UUID?
+  private var isOpeningMenu = false
   private(set) var isRemoved = false
 
   init(options: TrayOptions) throws {
@@ -48,6 +98,7 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     self.statusItem = item
     buttonTarget.owner = self
+    menuDelegate.owner = self
 
     if let button = item.button {
       button.title = options.title ?? ""
@@ -124,12 +175,42 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
         DesktopErrorHandler.report(error)
       }
     }
+    DesktopMenuBuilder.configureAutoEnable(menu: built.menu)
+
+    if isOpeningMenu, let currentMenu = self.menu {
+      // Allow setOnClick handlers to rebuild menu items dynamically as the menu opens.
+      currentMenu.removeAllItems()
+      currentMenu.autoenablesItems = built.menu.autoenablesItems
+      let replacementItems = built.menu.items
+      built.menu.removeAllItems()
+      for item in replacementItems {
+        currentMenu.addItem(item)
+      }
+      self.menuTarget = built.target
+      if currentMenu.items.isEmpty {
+        currentMenu.cancelTrackingWithoutAnimation()
+        statusItem?.menu = nil
+      }
+      return
+    }
+
+    self.menu?.delegate = nil
+    built.menu.delegate = menuDelegate
     self.menu = built.menu
     self.menuTarget = built.target
     syncMenuAttachment()
   }
 
   func clearMenu() throws {
+    if let existing = self.menu {
+      if isOpeningMenu {
+        existing.cancelTrackingWithoutAnimation()
+      }
+      if Self.activeTrayMenuForTesting === existing {
+        Self.activeTrayMenuForTesting = nil
+      }
+      existing.delegate = nil
+    }
     self.menu = nil
     self.menuTarget = nil
     statusItem?.menu = nil
@@ -146,31 +227,65 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
 
   private func syncMenuAttachment() {
     guard let statusItem else { return }
-    // When a click listener is registered, keep statusItem.menu nil so button.action fires;
-    // right-click then opens `menu` via popUpMenu. Without a click listener, attach directly.
-    if clickListener != nil {
-      statusItem.menu = nil
-    } else {
+    // Keep non-empty menus attached directly to statusItem so AppKit (and out-of-process
+    // menu bar hosting) opens the menu natively on both left and right click; `menuWillOpen`
+    // forwards the click to `clickListener`. When no menu is set, button.action handles clicks.
+    if let menu, !menu.items.isEmpty {
       statusItem.menu = menu
+    } else {
+      statusItem.menu = nil
+    }
+  }
+
+  private static func currentClickButton() -> TrayClickButton {
+    if let override = testingButtonOverride {
+      return override
+    }
+    guard let event = NSApp.currentEvent else { return .left }
+    if event.type == .rightMouseUp || event.type == .rightMouseDown {
+      return .right
+    }
+    if (event.type == .leftMouseDown || event.type == .leftMouseUp),
+       event.modifierFlags.contains(.control) {
+      return .right
+    }
+    return .left
+  }
+
+  private func invokeClickListener(_ button: TrayClickButton) {
+    guard let clickListener else { return }
+    do {
+      try clickListener.callSync(button)
+    } catch {
+      DesktopErrorHandler.report(error)
+    }
+  }
+
+  fileprivate func handleMenuWillOpen(_ openingMenu: NSMenu) {
+    Self.activeTrayMenuForTesting = openingMenu
+    isOpeningMenu = true
+    defer { isOpeningMenu = false }
+    invokeClickListener(Self.currentClickButton())
+    if isRemoved || self.menu == nil || openingMenu.items.isEmpty {
+      openingMenu.cancelTrackingWithoutAnimation()
+    }
+  }
+
+  fileprivate func handleMenuDidClose(_ closedMenu: NSMenu) {
+    if Self.activeTrayMenuForTesting === closedMenu {
+      Self.activeTrayMenuForTesting = nil
     }
   }
 
   fileprivate func handleButtonAction() {
-    let eventType = NSApp.currentEvent?.type
-    let button: TrayClickButton = (eventType == .rightMouseUp || eventType == .rightMouseDown) ? .right : .left
-    if button == .right, let menu, let statusItem {
+    if let menu, !menu.items.isEmpty, let statusItem {
+      // If button.action is triggered directly while a menu is configured, route through
+      // statusItem.menu so `menuWillOpen` opens the menu and reports the click once.
       statusItem.menu = menu
       statusItem.button?.performClick(nil)
-      statusItem.menu = nil
       return
     }
-    if let clickListener {
-      do {
-        try clickListener.callSync(button)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
+    invokeClickListener(Self.currentClickButton())
   }
 
   private func removeInternal() {
@@ -182,8 +297,18 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
       reloadCleanupID = nil
     }
     clickListener = nil
+    if let existing = menu {
+      if isOpeningMenu {
+        existing.cancelTrackingWithoutAnimation()
+      }
+      if Self.activeTrayMenuForTesting === existing {
+        Self.activeTrayMenuForTesting = nil
+      }
+      existing.delegate = nil
+    }
     menu = nil
     menuTarget = nil
+    menuDelegate.owner = nil
     buttonTarget.owner = nil
     if let item = statusItem {
       item.menu = nil
