@@ -40,7 +40,3 @@ Importing `nitro-ui-desktop` in shared iOS, Android, and macOS code is safe: mod
 ## License
 
 MIT. See [LICENSE](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/LICENSE).
-
----
-
-This is an unofficial community project. It is not made by or affiliated with Margelo or the NitroUI team. If the NitroUI team wants this package name, I will transfer it to them.

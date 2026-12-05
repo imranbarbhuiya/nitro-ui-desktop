@@ -1,6 +1,6 @@
 # NitroUI Desktop Lab
 
-Unofficial experiment built on NitroUI showcasing the native macOS AppKit target (`nitro-ui-renderer`, `nitro-ui-navigation`, `nitro-ui-glass`, and `nitro-ui-desktop`) in a standalone desktop demo app (`dev.parbez.nitrodesktoplab`).
+Demo app built on NitroUI, showcasing the native macOS AppKit target (`nitro-ui-renderer`, `nitro-ui-navigation`, `nitro-ui-glass`, and `nitro-ui-desktop`) in a standalone desktop demo app (`dev.parbez.nitrodesktoplab`).
 
 ## Navigation & Chrome
 

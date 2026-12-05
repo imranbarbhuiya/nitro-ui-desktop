@@ -169,7 +169,3 @@ See the complete member-by-member NitroUI `0.3.0` matrix in [`PARITY.md`](https:
 ## License
 
 MIT. See [LICENSE](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/LICENSE).
-
----
-
-This is an unofficial community project. It is not made by or affiliated with Margelo or the NitroUI team. If the NitroUI team wants this package name, I will transfer it to them.

@@ -41,6 +41,10 @@ This is an early release that supports exactly NitroUI 0.3.0. [PARITY.md](packag
 
 Found a bug? [Open an issue](https://github.com/imranbarbhuiya/nitro-ui-desktop/issues/new/choose). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## About
+
+NitroUI is made by [Margelo](https://margelo.com). NitroUI Desktop is maintained independently, and parts of its macOS renderer are ported from NitroUI's iOS renderer. If the NitroUI team wants the `nitro-ui-macos` or `nitro-ui-desktop` package names, they're theirs.
+
 ## License
 
-MIT. NitroUI is made by Margelo, and parts of the macOS renderer are ported from its iOS renderer. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

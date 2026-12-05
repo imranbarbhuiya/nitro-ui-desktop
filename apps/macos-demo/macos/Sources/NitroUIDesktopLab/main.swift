@@ -101,7 +101,7 @@ final class DemoAppDelegate: NitroUIAppDelegate {
 
   @objc func showAboutDialog(_ sender: Any? = nil) {
     let credits = NSAttributedString(
-      string: "Unofficial experiment built on NitroUI",
+      string: "Built on NitroUI",
       attributes: [
         .font: NSFont.systemFont(ofSize: 12),
         .foregroundColor: NSColor.secondaryLabelColor,
