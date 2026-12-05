@@ -1,7 +1,11 @@
-import { join } from 'node:path'
+import { spawn } from 'node:child_process'
+import { closeSync, openSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { appExecutablePath, appOutputPath, resetAppOutput, streamAppLogs } from './appLogs'
 import { buildMacOS, type BuildArch } from './build'
-import { readMacOSConfig } from './config'
-import { fileExists } from './files'
+import { readMacOSConfig, type ResolvedMacOSConfig } from './config'
+import { displayPath, fileExists } from './files'
+import { runCapture } from './run'
 
 interface RunAppOptions {
   root: string
@@ -10,9 +14,12 @@ interface RunAppOptions {
   jobs?: number
   scratchPath?: string
   skipBuild?: boolean
+  buildOnly?: boolean
+  attach?: boolean
   serverURL?: string
   noDevServer?: boolean
   appArgs?: string[]
+  verbose?: boolean
 }
 
 export async function assertDevServerReachable(serverURL: string): Promise<void> {
@@ -25,7 +32,8 @@ export async function assertDevServerReachable(serverURL: string): Promise<void>
     throw new Error(`HTTP ${response.status}`)
   } catch {
     throw new Error(
-      `Dev server is not running at ${serverURL}. Start it first with \`nitro-ui-macos start\` (\`bun run macos:start\` in apps set up by \`init\`), pass \`--server <url>\`, or pass \`--no-dev-server\` to launch without connecting.`,
+      `Dev server is not running at ${serverURL}. Start the dev server with \`nitro-ui-macos start\` (\`bun run macos:start\`), ` +
+      `pass \`--server <url>\` if it runs elsewhere, or pass \`--no-dev-server\` to use the bundled JS.`,
     )
   } finally {
     clearTimeout(timer)
@@ -53,30 +61,131 @@ export function buildLaunchArgs(options: {
   return args
 }
 
+/** Flushes Foundation's stdout on every write, so output reaches the log file as it happens. */
+export function launchEnvironment(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  return { ...env, NSUnbufferedIO: 'YES' }
+}
+
+/** PIDs in `ps -axww -o pid=,args=` output whose process runs one of the executables. */
+export function findAppProcesses(psOutput: string, executablePaths: readonly string[]): number[] {
+  const pids: number[] = []
+  for (const line of psOutput.split('\n')) {
+    const match = /^\s*(\d+)\s+(.*)$/.exec(line)
+    if (match === null || match[1] === undefined || match[2] === undefined) continue
+    const command = match[2]
+    if (executablePaths.some((path) => command === path || command.startsWith(`${path} `))) {
+      pids.push(Number(match[1]))
+    }
+  }
+  return pids
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Quits any Debug or Release instance of the app, so the new launch replaces it like `simctl launch --terminate-running-process`. */
+async function stopRunningApp(root: string, config: ResolvedMacOSConfig): Promise<void> {
+  const ps = await runCapture(['ps', '-axww', '-o', 'pid=,args='], { cwd: root })
+  if (ps.exitCode !== 0) return
+  const executables = [appExecutablePath(root, config, false), appExecutablePath(root, config, true)]
+  const pids = findAppProcesses(ps.stdout, executables).filter((pid) => pid !== process.pid)
+  for (const pid of pids) process.kill(pid, 'SIGTERM')
+  const deadline = Date.now() + 5000
+  while (pids.some(isRunning) && Date.now() < deadline) await Bun.sleep(100)
+  for (const pid of pids.filter(isRunning)) process.kill(pid, 'SIGKILL')
+}
+
+/**
+ * Launches the app in its own session with stdout and stderr in `outputPath`, and returns whether it is still
+ * running a second later. If it quit by then, its output is printed, and a non-zero exit throws.
+ */
+async function launchDetached(args: string[], root: string, outputPath: string): Promise<boolean> {
+  const [executable, ...rest] = args
+  if (executable === undefined) throw new Error('Internal error: missing executable path.')
+  await resetAppOutput(outputPath)
+  const output = openSync(outputPath, 'a')
+  try {
+    const child = spawn(executable, rest, {
+      cwd: root,
+      env: launchEnvironment(process.env),
+      detached: true,
+      stdio: ['ignore', output, output],
+    })
+    const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)))
+    await new Promise<void>((resolve, reject) => {
+      child.once('spawn', resolve)
+      child.once('error', reject)
+    })
+    // A crash at launch would otherwise go unnoticed once the CLI returns.
+    const early = await Promise.race([exited, Bun.sleep(1000).then(() => 'running' as const)])
+    child.unref()
+    if (early === 'running') return true
+    const printed = (await readFile(outputPath, 'utf8')).trimEnd()
+    if (printed !== '') console.log(printed)
+    if (early !== 0) {
+      throw new Error(`The app exited right after launch with ${early === null ? 'a signal' : `status ${early}`}. Its output is above and in ${displayPath(outputPath)}.`)
+    }
+    return false
+  } finally {
+    closeSync(output)
+  }
+}
+
+/** Launches the app with its stdout, stderr, and unified log (including JS `console`) streamed here until it quits. */
+async function launchAttached(args: string[], root: string, executablePath: string): Promise<number> {
+  let stopLogs: () => void = () => {}
+  try {
+    stopLogs = await streamAppLogs(executablePath)
+  } catch (error) {
+    console.warn(`JS logs won't stream here: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  const child = Bun.spawn(args, {
+    cwd: root,
+    env: launchEnvironment(process.env),
+    stdin: 'inherit',
+    stdout: 'inherit',
+    stderr: 'inherit',
+  })
+  try {
+    return await child.exited
+  } finally {
+    // `log stream` delivers entries shortly after they are written.
+    await Bun.sleep(500)
+    stopLogs()
+  }
+}
+
 export async function runMacOS(options: RunAppOptions): Promise<void> {
-  const { root, release, arch, jobs, scratchPath, skipBuild, serverURL, noDevServer } = options
+  const { root, release, arch, jobs, scratchPath, skipBuild, buildOnly, serverURL, noDevServer, verbose } = options
+  const buildOptions = { root: root, release: release, arch: arch, jobs: jobs, scratchPath: scratchPath, verbose: verbose }
+  if (buildOnly === true) {
+    await buildMacOS(buildOptions)
+    return
+  }
 
   const effectiveServerURL = serverURL ?? process.env.NITRO_DEV_SERVER_URL ?? 'http://localhost:8081'
-  if (release === false && noDevServer !== true) {
+  const usesDevServer = release === false && noDevServer !== true
+  if (usesDevServer) {
     await assertDevServerReachable(effectiveServerURL)
   }
 
+  let config: ResolvedMacOSConfig
   let executablePath: string
-  if (skipBuild) {
-    const config = await readMacOSConfig(root)
-    const configuration = release ? 'release' : 'debug'
-    executablePath = join(root, 'macos/build', configuration, `${config.name}.app`, 'Contents/MacOS', config.product)
+  if (skipBuild === true) {
+    config = await readMacOSConfig(root)
+    executablePath = appExecutablePath(root, config, release)
     if ((await fileExists(executablePath)) === false) {
-      throw new Error(`No built macOS app found at ${executablePath}. Run \`nitro-ui-macos build${release ? ' --release' : ''}\` first.`)
+      throw new Error(`No build at ${executablePath}. Build the app first with \`nitro-ui-macos build${release ? ' --release' : ''}\`.`)
     }
   } else {
-    const built = await buildMacOS({
-      root: root,
-      release: release,
-      arch: arch,
-      jobs: jobs,
-      scratchPath: scratchPath,
-    })
+    const built = await buildMacOS(buildOptions)
+    config = built.config
     executablePath = built.executablePath
   }
 
@@ -88,15 +197,22 @@ export async function runMacOS(options: RunAppOptions): Promise<void> {
     appArgs: options.appArgs,
   })
 
-  const child = Bun.spawn(args, {
-    cwd: root,
-    env: process.env,
-    stdin: 'inherit',
-    stdout: 'inherit',
-    stderr: 'inherit',
-  })
-  const exitCode = await child.exited
-  if (exitCode !== 0) {
-    process.exitCode = exitCode
+  await stopRunningApp(root, config)
+  if (options.attach === true) {
+    const exitCode = await launchAttached(args, root, executablePath)
+    if (exitCode !== 0) process.exitCode = exitCode
+    return
   }
+
+  const outputPath = appOutputPath(root, release)
+  if ((await launchDetached(args, root, outputPath)) === false) {
+    console.log('macOS app exited.')
+    return
+  }
+  const output = displayPath(outputPath)
+  console.log(
+    usesDevServer
+      ? `macOS app running. JS logs stream to the \`nitro-ui-macos start\` terminal; stdout and stderr go to ${output}.`
+      : `macOS app running. stdout and stderr go to ${output}; pass --attach to stream them and JS logs here.`,
+  )
 }

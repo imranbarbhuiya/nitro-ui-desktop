@@ -1,0 +1,146 @@
+import { mkdir, open, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { Readable } from 'node:stream'
+import { z } from 'zod'
+import type { ResolvedMacOSConfig } from './config'
+import { isMissingFile } from './files'
+
+const logEntrySchema = z.object({
+  eventMessage: z.string(),
+  messageType: z.string(),
+  category: z.string(),
+})
+
+/** The executable inside `macos/build/<config>/<Name>.app`. */
+export function appExecutablePath(root: string, config: Pick<ResolvedMacOSConfig, 'name' | 'product'>, release: boolean): string {
+  return join(root, 'macos/build', release ? 'release' : 'debug', `${config.name}.app`, 'Contents/MacOS', config.product)
+}
+
+/** Where `run` sends the app's stdout and stderr when it doesn't stay attached. */
+export function appOutputPath(root: string, release: boolean): string {
+  return join(root, '.nitro/macos/logs', release ? 'release.log' : 'debug.log')
+}
+
+/** Replaces the app's output file with an empty one, so a reader following it starts over at the new launch. */
+export async function resetAppOutput(path: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
+  await rm(path, { force: true })
+  await writeFile(path, '')
+}
+
+/**
+ * Selects the app's own unified log messages, including JavaScript `console` output
+ * (NitroUI's Logger writes it under the "JavaScript" category), and errors from any framework it loads,
+ * except the App Intents registration errors AppKit logs on every launch of an app without App Intents.
+ */
+export function appLogPredicate(executablePath: string): string {
+  const executable = JSON.stringify(executablePath)
+  const directory = JSON.stringify(`${dirname(executablePath)}/`)
+  const appIntentsNoise = 'subsystem == "com.apple.appintents" OR eventMessage BEGINSWITH "Error registering app with AppIntents framework"'
+  return `processImagePath == ${executable} AND (senderImagePath BEGINSWITH ${directory} OR (messageType >= 16 AND NOT (${appIntentsNoise})))`
+}
+
+/** Formats a `log stream --style ndjson` line the way the NitroUI dev server prints iOS logs: `[JS] info message`. */
+export function formatAppLogLine(line: string): string | undefined {
+  if (line.startsWith('{') === false) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(line)
+  } catch {
+    return undefined
+  }
+  const entry = logEntrySchema.safeParse(parsed)
+  if (entry.success === false) return undefined
+  const source = entry.data.category === 'JavaScript' ? 'JS' : 'macOS'
+  return `[${source}] ${entry.data.messageType.toLowerCase()} ${entry.data.eventMessage}`
+}
+
+/**
+ * Prints the app's unified log until the returned function is called.
+ * Resolves once `log stream` is listening, so messages logged right after launch aren't missed.
+ */
+export async function streamAppLogs(executablePath: string): Promise<() => void> {
+  const controller = new AbortController()
+  const logs = Bun.spawn(
+    [
+      '/usr/bin/log',
+      'stream',
+      '--style',
+      'ndjson',
+      '--level',
+      'debug',
+      '--type',
+      'log',
+      '--predicate',
+      appLogPredicate(executablePath),
+    ],
+    { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', signal: controller.signal },
+  )
+  const errors = new Response(logs.stderr).text()
+  const lines = createInterface({ input: Readable.from(logs.stdout) })[Symbol.asyncIterator]()
+
+  // `log stream` prints a "Filtering the log data" line once it is listening.
+  if ((await lines.next()).done === true) {
+    throw new Error((await errors).trim() || 'Could not start the macOS log stream.')
+  }
+
+  const forward = async (): Promise<void> => {
+    for await (const line of lines) {
+      const formatted = formatAppLogLine(line)
+      if (formatted !== undefined) console.log(formatted)
+    }
+    if (controller.signal.aborted === false) {
+      throw new Error((await errors).trim() || 'The macOS log stream stopped.')
+    }
+  }
+  forward().catch((error: unknown) => {
+    if (controller.signal.aborted === false) console.error(error instanceof Error ? error.message : String(error))
+  })
+  return () => controller.abort()
+}
+
+/**
+ * Prints what `run` writes to the app's output file from now on, until the returned function is called.
+ * Starts over when `run` replaces the file for a new launch.
+ */
+export function followAppOutput(path: string): () => void {
+  let stopped = false
+  const follow = async (): Promise<void> => {
+    let inode: number | undefined
+    let offset: number | undefined
+    while (stopped === false) {
+      try {
+        const information = await stat(path)
+        if (information.ino !== inode || information.size < (offset ?? 0)) {
+          // Skip what an earlier session left in the file, but read a new launch's file from the start.
+          offset = inode === undefined && offset === undefined ? information.size : 0
+          inode = information.ino
+        }
+        const start = offset ?? 0
+        if (information.size > start) {
+          const handle = await open(path, 'r')
+          try {
+            const buffer = Buffer.alloc(information.size - start)
+            const { bytesRead } = await handle.read(buffer, 0, buffer.length, start)
+            process.stdout.write(buffer.subarray(0, bytesRead))
+            offset = start + bytesRead
+          } finally {
+            await handle.close()
+          }
+        }
+      } catch (error) {
+        if (isMissingFile(error) === false) throw error
+        // No launch yet: read the file from the start once it appears.
+        offset = 0
+      }
+      await Bun.sleep(250)
+    }
+  }
+  follow().catch((error: unknown) => {
+    console.error(`Stopped showing app output: ${error instanceof Error ? error.message : String(error)}`)
+  })
+  return () => {
+    stopped = true
+  }
+}

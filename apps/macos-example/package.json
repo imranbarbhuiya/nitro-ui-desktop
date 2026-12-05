@@ -11,8 +11,8 @@
     "run": "nitro-ui-macos run",
     "run:release": "nitro-ui-macos run --release",
     "package": "nitro-ui-macos package",
-    "self-test": "NITRO_MACOS_SELF_TEST=1 nitro-ui-macos run --no-dev-server",
-    "self-test:release": "NITRO_MACOS_SELF_TEST=1 nitro-ui-macos run --release",
+    "self-test": "NITRO_MACOS_SELF_TEST=1 nitro-ui-macos run --attach --no-dev-server",
+    "self-test:release": "NITRO_MACOS_SELF_TEST=1 nitro-ui-macos run --attach --release",
     "step0": "nitro-ui-macos prepare && swift run -j 4 --package-path macos --scratch-path .nitro/macos/build NitroStep0"
   },
   "dependencies": {

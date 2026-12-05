@@ -14,16 +14,20 @@ Commands:
   prepare [--clean]
       Verify NitroUI/nitro-core versions and stage .nitro/macos native packages and autolinking.
   start [--port <port>]
-      Start the NitroUI dev server with the macOS platform transform.
+      Start the NitroUI dev server with the macOS platform transform. Debug apps' JS logs stream here.
   build [--release] [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>] [--clean]
       Bundle JS/assets and build macos/build/<config>/<Name>.app.
-  run [--release] [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>] [--skip-build] [--server <url>] [--no-dev-server] [-- <app args...>]
-      Build (unless --skip-build) and launch the macOS app.
+  run [--release] [--attach] [--build-only | --skip-build] [--server <url>] [--no-dev-server] [-- <app args...>]
+      Build and launch the macOS app, replacing a running instance, and return (alias: macos).
+      --attach stays attached, streaming the app's output and JS logs, and exits with its exit code.
+      --build-only builds without launching; --skip-build (or --launch-only) launches the last build.
+      Also takes build's --arch, --jobs, and --scratch-path.
   package [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]
       Build a Release .app and .dmg (ad-hoc signed by default; hardened runtime with --sign).
 
 Global options:
   --root <directory>  Run against a specific app directory instead of the current directory.
+  --verbose           Print each tool command and all of its output.
   --help, -h          Show this help message.
 `
 
@@ -46,6 +50,9 @@ try {
       jobs: { type: 'string', short: 'j' },
       'scratch-path': { type: 'string' },
       'skip-build': { type: 'boolean', default: false },
+      'launch-only': { type: 'boolean', default: false },
+      'build-only': { type: 'boolean', default: false },
+      attach: { type: 'boolean', default: false },
       server: { type: 'string' },
       'no-dev-server': { type: 'boolean', default: false },
       port: { type: 'string' },
@@ -55,12 +62,14 @@ try {
       'no-dmg': { type: 'boolean', default: false },
       'no-install': { type: 'boolean', default: false },
       package: { type: 'string' },
+      verbose: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
   })
 
   const root = resolve(values.root ?? process.cwd())
   const [command, target] = positionals
+  const verbose = values.verbose
 
   if (values.help || command === undefined) {
     console.log(usage)
@@ -99,10 +108,16 @@ try {
           jobs: jobs,
           scratchPath: values['scratch-path'],
           clean: values.clean,
+          verbose: verbose,
         })
         break
       }
-      case 'run': {
+      case 'run':
+      case 'macos': {
+        const skipBuild = values['skip-build'] || values['launch-only']
+        if (skipBuild && values['build-only']) {
+          throw new Error('Pass either --build-only or --skip-build, not both.')
+        }
         const { runMacOS } = await import('./runApp')
         const arch = parseArch(values.arch)
         const jobs = parseJobs(values.jobs)
@@ -112,10 +127,13 @@ try {
           arch: arch,
           jobs: jobs,
           scratchPath: values['scratch-path'],
-          skipBuild: values['skip-build'],
+          skipBuild: skipBuild,
+          buildOnly: values['build-only'],
+          attach: values.attach,
           serverURL: values.server,
           noDevServer: values['no-dev-server'],
           appArgs: passthroughArgs,
+          verbose: verbose,
         })
         break
       }
@@ -132,6 +150,7 @@ try {
           notarizeProfile: values.notarize,
           output: values.output,
           noDmg: values['no-dmg'],
+          verbose: verbose,
         })
         break
       }
@@ -148,7 +167,7 @@ try {
         break
       }
       default:
-        throw new Error(`Unknown command "${command}". Run \`nitro-ui-macos --help\` for available commands.`)
+        throw new Error(`Unknown command: ${command}. Run \`nitro-ui-macos --help\` for available commands.`)
     }
   }
 } catch (error) {

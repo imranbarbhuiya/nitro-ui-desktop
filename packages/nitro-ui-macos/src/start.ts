@@ -1,5 +1,6 @@
 import { join, resolve } from 'node:path'
-import { readMacOSConfig, readOptionalAppConfig } from './config'
+import { appExecutablePath, appOutputPath, followAppOutput, streamAppLogs } from './appLogs'
+import { readMacOSConfig, readOptionalAppConfig, type ResolvedMacOSConfig } from './config'
 import { fileExists } from './files'
 import { packageDirectory, resolutionRoots } from './packageDirectory'
 import { verifyInstalledVersions } from './versions'
@@ -55,6 +56,24 @@ export async function assertPortAvailable(port: number): Promise<void> {
     } finally {
       listener?.stop(true)
     }
+  }
+}
+
+/**
+ * Prints the Debug app's unified log (JS `console` output and errors) and the stdout and stderr `run` saves,
+ * like the NitroUI dev server does for the iOS app it opens. Returns a function that stops both.
+ */
+async function showDebugAppLogs(root: string, config: ResolvedMacOSConfig): Promise<() => void> {
+  const stopOutput = followAppOutput(appOutputPath(root, false))
+  try {
+    const stopLogs = await streamAppLogs(appExecutablePath(root, config, false))
+    return () => {
+      stopLogs()
+      stopOutput()
+    }
+  } catch (error) {
+    console.warn(`JS logs from the macOS app won't show here: ${error instanceof Error ? error.message : String(error)}`)
+    return stopOutput
   }
 }
 
@@ -116,6 +135,7 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
   const onSigTerm = (): void => forwardSignal('SIGTERM')
   process.on('SIGINT', onSigInt)
   process.on('SIGTERM', onSigTerm)
+  const stopAppLogs = macConfig === undefined ? () => {} : await showDebugAppLogs(root, macConfig)
 
   try {
     const exitCode = await server.exited
@@ -123,6 +143,7 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
       process.exitCode = exitCode
     }
   } finally {
+    stopAppLogs()
     process.off('SIGINT', onSigInt)
     process.off('SIGTERM', onSigTerm)
   }

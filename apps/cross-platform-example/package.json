@@ -21,8 +21,8 @@
     "macos:build": "nitro-ui-macos build",
     "macos:build:release": "nitro-ui-macos build --release",
     "macos:package": "nitro-ui-macos package",
-    "self-test": "NITRO_MACOS_SELF_TEST=1 nitro-ui-macos run --no-dev-server",
-    "self-test:release": "NITRO_MACOS_SELF_TEST=1 nitro-ui-macos run --release",
+    "self-test": "NITRO_MACOS_SELF_TEST=1 nitro-ui-macos run --attach --no-dev-server",
+    "self-test:release": "NITRO_MACOS_SELF_TEST=1 nitro-ui-macos run --attach --release",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
