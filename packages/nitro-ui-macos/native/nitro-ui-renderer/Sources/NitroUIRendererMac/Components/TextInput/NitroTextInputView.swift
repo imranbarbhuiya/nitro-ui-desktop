@@ -146,11 +146,19 @@ final class NitroTextEditorView: NSTextView {
   }
 }
 
+/// Placeholder text drawn over the editor. It takes no clicks, so a click on it lands on the editor
+/// and the window makes the editor first responder.
+private final class NitroTextInputPlaceholderField: NSTextField {
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    return nil
+  }
+}
+
 final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
   let multiline: Bool
   let scrollView: NSScrollView
   let editorView: NitroTextEditorView
-  private let placeholderField: NSTextField
+  private let placeholderField: NitroTextInputPlaceholderField
 
   var onBeforeTextChange: ((NSRange, String) -> Bool)? {
     get { editorView.onBeforeTextChange }
@@ -238,7 +246,7 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
     scroll.documentView = editor
     self.scrollView = scroll
 
-    let placeholderField = NSTextField(labelWithString: "")
+    let placeholderField = NitroTextInputPlaceholderField(labelWithString: "")
     placeholderField.font = editor.font
     placeholderField.textColor = .placeholderTextColor
     placeholderField.drawsBackground = false

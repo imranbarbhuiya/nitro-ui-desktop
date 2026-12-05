@@ -1424,6 +1424,7 @@ final class SelfTestRunner {
 
   private func runTextInputChecks(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Inputs", in: window, contentView: contentView) else { return }
+    await runTextInputClickFocusChecks(window: window, contentView: contentView)
 
     let editors = allSubviews(in: contentView).compactMap { $0 as? NSTextView }
     guard editors.count >= 3 else {
