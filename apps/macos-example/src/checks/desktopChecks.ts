@@ -16,6 +16,7 @@ import {
 } from 'nitro-ui-desktop'
 import { Text, View } from 'nitro-ui-renderer'
 import type { ImageLoader } from 'nitro-ui-renderer/hybrids'
+import { resetPersistedMenusScreenStateForTest } from '../screens/DesktopMenusTrayScreen'
 import type { CheckOutcome } from './partAChecks'
 
 function delay(ms: number): Promise<void> {
@@ -58,9 +59,16 @@ export interface DesktopTestBridge {
   getMenuCounts: () => string
   showTestContextMenu: () => string
   cleanupTestMenus: () => string
+  tryUpdateMenuItem: (id: string) => string
   createTestTray: () => string
+  clearTestTrayMenu: () => string
+  createDynamicTestTray: () => string
   getTrayState: () => string
   removeTestTray: () => string
+  getDockBadge: () => string
+  setupNotificationClickProbe: () => string
+  getNotificationClickEvents: () => string
+  cleanupNotificationClickProbe: () => string
   openDialogHostWindow: () => string
   startSheetOpenDialog: () => string
   startSheetSaveDialog: () => string
@@ -95,6 +103,10 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
 
   let activeTray: DesktopTray | undefined
   let trayClickCount = 0
+  let trayClickButtons: string[] = []
+  let trayMenuItemHits = 0
+  let notifClickSub: DesktopSubscription | undefined
+  let notifClickEvents: Array<{ id: string; actionId: string }> = []
 
   let dialogHostWindow: DesktopWindow | undefined
   const dialogResults: Record<string, string> = {}
@@ -630,37 +642,77 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
 
     cleanupTestMenus: () => {
       DesktopMenu.clearDockMenu()
-      DesktopMenu.setApplicationMenu(
-        [
-          {
-            id: 'app',
-            label: 'NitroUI',
-            submenu: [{ id: 'app.quit', role: 'quit' }],
-          },
-        ],
-        { mergeDefaultEditMenu: true },
-      )
+      DesktopMenu.resetApplicationMenu()
+      resetPersistedMenusScreenStateForTest()
       return 'ok'
+    },
+
+    tryUpdateMenuItem: (id: string) => {
+      return DesktopMenu.updateMenuItem(id, { checked: true }) ? 'true' : 'false'
     },
 
     createTestTray: () => {
       trayClickCount = 0
+      trayClickButtons = []
+      trayMenuItemHits = 0
       const tray = new DesktopTray({
         title: 'NitroSelfTest',
         tooltip: 'Self Test Tray Tooltip',
         symbolName: 'star.fill',
         isTemplate: true,
       })
-      tray.setOnClick(() => {
+      tray.setOnClick((button) => {
         trayClickCount += 1
+        trayClickButtons.push(button)
       })
       tray.setMenu([
         {
           id: 'tray.item',
           label: 'Tray Item',
-          onClick: () => {},
+          onClick: () => {
+            trayMenuItemHits += 1
+          },
+        },
+        {
+          id: 'tray.disabled',
+          label: 'Tray Disabled',
+          enabled: false,
         },
       ])
+      activeTray = tray
+      return 'ok'
+    },
+
+    clearTestTrayMenu: () => {
+      activeTray?.clearMenu()
+      return 'ok'
+    },
+
+    createDynamicTestTray: () => {
+      activeTray?.remove()
+      trayClickCount = 0
+      trayClickButtons = []
+      trayMenuItemHits = 0
+      const tray = new DesktopTray({
+        title: 'NitroDynamicTray',
+        tooltip: 'Dynamic Tray Menu Test',
+        symbolName: 'star',
+        isTemplate: true,
+      })
+      tray.setMenu([{ id: 'dyn.initial', label: 'Initial Item' }])
+      tray.setOnClick((button) => {
+        trayClickCount += 1
+        trayClickButtons.push(button)
+        tray.setMenu([
+          {
+            id: 'dyn.updated',
+            label: `Updated #${trayClickCount} (${button})`,
+            onClick: () => {
+              trayMenuItemHits += 1
+            },
+          },
+        ])
+      })
       activeTray = tray
       return 'ok'
     },
@@ -668,6 +720,8 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
     getTrayState: () => {
       return JSON.stringify({
         clicks: trayClickCount,
+        buttons: trayClickButtons,
+        menuItemHits: trayMenuItemHits,
         isRemoved: activeTray?.isRemoved ?? true,
       })
     },
@@ -680,8 +734,33 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       }
       return JSON.stringify({
         clicks: trayClickCount,
+        buttons: trayClickButtons,
+        menuItemHits: trayMenuItemHits,
         isRemoved: tray?.isRemoved ?? true,
       })
+    },
+
+    getDockBadge: () => {
+      return DesktopApp.getDockBadge()
+    },
+
+    setupNotificationClickProbe: () => {
+      notifClickSub?.remove()
+      notifClickEvents = []
+      notifClickSub = DesktopNotifications.onClick((event) => {
+        notifClickEvents.push({ id: event.id, actionId: event.actionId })
+      })
+      return 'ok'
+    },
+
+    getNotificationClickEvents: () => {
+      return JSON.stringify(notifClickEvents)
+    },
+
+    cleanupNotificationClickProbe: () => {
+      notifClickSub?.remove()
+      notifClickSub = undefined
+      return 'ok'
     },
 
     openDialogHostWindow: () => {

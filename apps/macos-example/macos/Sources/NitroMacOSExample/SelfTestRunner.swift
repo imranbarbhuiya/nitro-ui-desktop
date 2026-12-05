@@ -1852,6 +1852,7 @@ final class SelfTestRunner {
     }
 
     // 2. Menus (App menu bar + Edit menu merge + dynamic update + action callback + Dock menu + Context menu).
+    let originalMainMenu = NSApp.mainMenu
     _ = evalJS("globalThis.__nitroDesktopBridge.installTestMenus()")
     await sleepMs(40)
     let mainMenu = NSApp.mainMenu
@@ -1900,28 +1901,51 @@ final class SelfTestRunner {
 
     _ = evalJS("globalThis.__nitroDesktopBridge.cleanupTestMenus()")
     let dockCleared = delegate.applicationDockMenu(NSApp) == nil
+    let appMenuRestored = NSApp.mainMenu === originalMainMenu
+      && !(NSApp.mainMenu?.items.contains { $0.submenu?.title == "TestActions" } ?? true)
     record(
       "desktop.menus.appEditMergeDynamicDockContext",
       passed: hasEditMerged && hasSeparator && hasDisabled && dynamicUpdateOk && pingHits == 1
-        && hasDockItem && dockHits == 1 && observedCtx && ctxHits == 1 && dockCleared,
-      detail: "editMerged=\(hasEditMerged), sep=\(hasSeparator), disabled=\(hasDisabled), dynamicUpdate=\(dynamicUpdateOk), pingHits=\(pingHits), dock=\(hasDockItem)/\(dockHits), ctxObserved=\(observedCtx)/\(ctxHits), dockCleared=\(dockCleared)"
+        && hasDockItem && dockHits == 1 && observedCtx && ctxHits == 1 && dockCleared && appMenuRestored,
+      detail: "editMerged=\(hasEditMerged), sep=\(hasSeparator), disabled=\(hasDisabled), dynamicUpdate=\(dynamicUpdateOk), pingHits=\(pingHits), dock=\(hasDockItem)/\(dockHits), ctxObserved=\(observedCtx)/\(ctxHits), dockCleared=\(dockCleared), appMenuRestored=\(appMenuRestored)"
     )
 
-    // 3. Tray (create, simulate click, remove -> 0 leftover status items).
+    // 3. Tray (create, simulate click opens menu AND reports click, remove -> 0 leftover status items).
     _ = evalJS("globalThis.__nitroDesktopBridge.createTestTray()")
     await sleepMs(40)
     let trayCountWhileActive = DesktopDiagnostics.activeTrayCount
+    final class TrayObservation: @unchecked Sendable {
+      var menuObserved = false
+      var disabledRespected = false
+    }
+    let trayObs = TrayObservation()
+    let trayDismissTimer = Timer(timeInterval: 0.05, repeats: false) { _ in
+      MainActor.assumeIsolated {
+        if let trayMenu = DesktopDiagnostics.activeTrayMenu {
+          trayObs.menuObserved = trayMenu.items.first?.title == "Tray Item"
+          trayObs.disabledRespected = trayMenu.items.first { $0.title == "Tray Disabled" }?.isEnabled == false
+          trayMenu.performActionForItem(at: 0)
+          trayMenu.cancelTrackingWithoutAnimation()
+        }
+      }
+    }
+    RunLoop.main.add(trayDismissTimer, forMode: .common)
     let simulatedClick = DesktopDiagnostics.simulateTrayLeftClick(title: "NitroSelfTest")
+    trayDismissTimer.invalidate()
+    let trayMenuObserved = trayObs.menuObserved
+    let trayDisabledRespected = trayObs.disabledRespected
     await sleepMs(40)
     let trayStateBeforeRemove = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.getTrayState()"))
     let trayClicks = (trayStateBeforeRemove["clicks"] as? Int) ?? 0
+    let trayMenuHits = (trayStateBeforeRemove["menuItemHits"] as? Int) ?? 0
     let trayStateAfterRemove = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.removeTestTray()"))
     let trayRemovedFlag = (trayStateAfterRemove["isRemoved"] as? Bool) ?? false
     let trayCountAfterRemove = DesktopDiagnostics.activeTrayCount
     record(
       "desktop.tray.createClickRemove",
-      passed: trayCountWhileActive == 1 && simulatedClick && trayClicks == 1 && trayRemovedFlag && trayCountAfterRemove == 0,
-      detail: "active=\(trayCountWhileActive), clickSim=\(simulatedClick), clicks=\(trayClicks), removed=\(trayRemovedFlag), remaining=\(trayCountAfterRemove)"
+      passed: trayCountWhileActive == 1 && simulatedClick && trayMenuObserved && trayDisabledRespected
+        && trayClicks == 1 && trayMenuHits == 1 && trayRemovedFlag && trayCountAfterRemove == 0,
+      detail: "active=\(trayCountWhileActive), clickSim=\(simulatedClick), menuObserved=\(trayMenuObserved), disabledOk=\(trayDisabledRespected), clicks=\(trayClicks), menuHits=\(trayMenuHits), removed=\(trayRemovedFlag), remaining=\(trayCountAfterRemove)"
     )
 
     // 4. Dialogs (sheet-attached NSOpenPanel, NSSavePanel, NSAlert dismissed programmatically).
@@ -2083,6 +2107,8 @@ final class SelfTestRunner {
         && invalidUrlThrew && missingPathThrew && missingRevealThrew,
       detail: "created=\(createdTmp), origGone=\(originalGone), trashed=\(trashedExisted), cleanedTrash=\(cleanedTrash), validations=\(invalidUrlThrew)/\(missingPathThrew)/\(missingRevealThrew), err='\(trashError)'"
     )
+
+    await runDesktopInteractiveChecks(window: window, contentView: contentView)
   }
 
   private func runDesktopPointerDndAndGalleryChecks(window: NSWindow, contentView: NSView) async {
