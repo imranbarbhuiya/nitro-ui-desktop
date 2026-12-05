@@ -129,6 +129,40 @@ jobs:
             exit "$CODE"
           fi
 
+      - name: Restore cross-platform-example SwiftPM scratch cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/nitro-cross-platform-example-scratch
+          key: cross-platform-example-spm-${{ runner.arch }}-${{ hashFiles('packages/nitro-ui-macos/src/prepare.ts', 'packages/nitro-ui-macos/native/**', 'packages/nitro-ui-desktop/Package.swift', 'packages/nitro-ui-desktop/macos/**', 'apps/cross-platform-example/macos/Package.swift', 'bun.lock') }}
+          restore-keys: |
+            cross-platform-example-spm-${{ runner.arch }}-
+
+      - name: Build Debug cross-platform-example
+        working-directory: apps/cross-platform-example
+        run: bun run nitro-ui-macos build --scratch-path "$RUNNER_TEMP/nitro-cross-platform-example-scratch"
+
+      - name: Run cross-platform-example Debug self-test
+        working-directory: apps/cross-platform-example
+        run: NITRO_MACOS_SELF_TEST=1 bun run nitro-ui-macos run --skip-build --no-dev-server
+
+      - name: Build Release cross-platform-example
+        working-directory: apps/cross-platform-example
+        run: bun run nitro-ui-macos build --release --scratch-path "$RUNNER_TEMP/nitro-cross-platform-example-scratch"
+
+      - name: Verify cross-platform-example Release binary contains zero NitroUIDev symbols
+        run: |
+          APP_BIN="$(swift build -c release --arch arm64 --package-path apps/cross-platform-example/macos --scratch-path "$RUNNER_TEMP/nitro-cross-platform-example-scratch" --show-bin-path)/CrossPlatformExample"
+          nm "$APP_BIN" | grep -c NitroUIRenderer
+          if nm "$APP_BIN" | grep -E "NitroUIDev|NitroDevUIPreview|LauncherWindowController|ReloadAnimation|HybridDevMenu|HybridDevToast|HybridDevErrors|HybridDevBundles"; then
+            echo "::error::Found dev-only symbols in cross-platform-example Release binary!"
+            exit 1
+          fi
+          echo "Verified zero NitroUIDev symbols in cross-platform-example Release binary."
+
+      - name: Run cross-platform-example Release self-test
+        working-directory: apps/cross-platform-example
+        run: NITRO_MACOS_SELF_TEST=1 bun run nitro-ui-macos run --skip-build --release
+
   consumer-tarballs:
     name: Pack tarballs and build fresh create-nitro-ui@0.3.0 app
     runs-on: xcode-27
@@ -223,16 +257,30 @@ jobs:
           TS
           printf "import './desktopImport'\n%s" "$(cat src/index.tsx)" > src/index.tsx
 
-      - name: Build and run the Release app on a simulator
-        working-directory: ${{ runner.temp }}/ConsumerApp
+      - name: Boot iOS simulator
         run: |
           DEVICE=$(xcrun simctl list devices available -j | bun -e '
             const { devices } = JSON.parse(await Bun.stdin.text())
             console.log(Object.values(devices).flat().find((device) => device.name.startsWith("iPhone")).udid)')
           xcrun simctl boot "$DEVICE"
           xcrun simctl bootstatus "$DEVICE"
-          bun run nitro-ui ios --release --device "$DEVICE"
+          echo "IOS_DEVICE=$DEVICE" >> "$GITHUB_ENV"
+
+      - name: Build and run the tarball Release app on a simulator
+        working-directory: ${{ runner.temp }}/ConsumerApp
+        run: |
+          bun run nitro-ui ios --release --device "$IOS_DEVICE"
           sleep 15
-          xcrun simctl spawn "$DEVICE" log show --last 5m --info --debug --predicate 'eventMessage CONTAINS "CONSUMER_CHECK"' | tee "$RUNNER_TEMP/ios.log"
+          xcrun simctl spawn "$IOS_DEVICE" log show --last 5m --info --debug --predicate 'eventMessage CONTAINS "CONSUMER_CHECK"' | tee "$RUNNER_TEMP/ios.log"
           grep -q "CONSUMER_CHECK os=ios select=ios desktop=false" "$RUNNER_TEMP/ios.log"
-          xcrun simctl spawn "$DEVICE" launchctl list | grep "com.example.consumerapp"
+          xcrun simctl spawn "$IOS_DEVICE" launchctl list | grep "com.example.consumerapp"
+          rm -rf .nitro/build
+
+      - name: Build and run apps/cross-platform-example Release on a simulator
+        working-directory: apps/cross-platform-example
+        run: |
+          bun run nitro-ui ios --release --device "$IOS_DEVICE"
+          sleep 15
+          xcrun simctl spawn "$IOS_DEVICE" log show --last 5m --info --debug --predicate 'eventMessage CONTAINS "CROSS_PLATFORM_READY"' | tee "$RUNNER_TEMP/xplat-ios.log"
+          grep -q "CROSS_PLATFORM_READY os=ios select=ios desktop=false" "$RUNNER_TEMP/xplat-ios.log"
+          xcrun simctl spawn "$IOS_DEVICE" launchctl list | grep "com.example.crossplatformexample"
