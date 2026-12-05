@@ -72,5 +72,3 @@ Inspect what will ship on npm before releasing:
 - Do not add top-level desktop HybridObject lookups in `packages/nitro-ui-desktop` or break iOS/Android import safety in `packages/nitro-ui-macos` (`test/crossPlatformImport.test.ts` verifies this).
 - Keep Debug dev tools (`NitroUIDev`) completely excluded from Release builds (CI checks the built binary with `nm`).
 - Add unit tests in `packages/nitro-ui-macos/test/` for CLI, config, autolinking, and bundler changes, and self-tests in `apps/macos-example` for native behavior changes.
-- Keep the Margelo independence note only in the root `README.md` `About` section; do not add "unofficial" wording anywhere.
-- Do not reference unrelated repositories, clients, or local paths in commits, comments, or documentation.
