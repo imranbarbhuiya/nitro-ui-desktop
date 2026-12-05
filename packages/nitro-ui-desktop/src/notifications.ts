@@ -20,7 +20,10 @@ export const DesktopNotifications = {
     return NativeDesktopNotifications.requestPermission()
   },
 
-  /** Schedules a local notification. Rejects if permission has not been granted. */
+  /**
+   * Schedules a local notification (presented as banner + list even while the app is frontmost,
+   * without sound). Rejects if permission has not been granted.
+   */
   show(options: NotificationOptions): Promise<string> {
     assertDesktopSupported('DesktopNotifications.show')
     return NativeDesktopNotifications.show(options)

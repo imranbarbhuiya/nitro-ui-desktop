@@ -65,8 +65,44 @@ public enum DesktopDiagnostics {
   }
 
   @MainActor
+  public static func simulateTrayRightClick(title: String) -> Bool {
+    return HybridDesktopTray.simulateRightClickForTesting(title: title)
+  }
+
+  @MainActor
+  public static func trayHasAttachedMenu(title: String) -> Bool {
+    return HybridDesktopTray.hasAttachedMenuForTesting(title: title)
+  }
+
+  @MainActor
+  public static func invokeTrayButtonAction(title: String) -> Bool {
+    return HybridDesktopTray.invokeButtonActionForTesting(title: title)
+  }
+
+  @MainActor
+  public static var activeTrayMenu: NSMenu? {
+    return HybridDesktopTray.activeTrayMenuForTesting
+  }
+
+  @MainActor
   public static var activeTrayCount: Int {
     return HybridDesktopTray.activeTrayCountForTesting
+  }
+
+  @MainActor
+  public static func inspectNotificationDelegate() -> (
+    isCenterAvailable: Bool,
+    isDelegateInstalled: Bool,
+    respondsToWillPresent: Bool,
+    respondsToDidReceive: Bool,
+    willPresentOptionsRaw: UInt
+  ) {
+    return HybridDesktopNotifications.inspectDelegateForTesting()
+  }
+
+  @MainActor
+  public static func dispatchNotificationClick(id: String, actionId: String = "default") {
+    HybridDesktopNotifications.dispatchClickForTesting(id: id, actionId: actionId)
   }
 
   @MainActor

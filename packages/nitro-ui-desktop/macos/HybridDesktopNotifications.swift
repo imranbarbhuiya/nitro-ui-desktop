@@ -3,11 +3,26 @@ internal import Foundation
 internal import NitroModules
 @preconcurrency internal import UserNotifications
 
-private final class DesktopNotificationCenterDelegate: NSObject {
+// Declared on a base class without UNUserNotificationCenterDelegate conformance because
+// Swift 6.4 with C++ interop imports the optional protocol requirement's block parameter as
+// `(Int) -> Void` instead of `(UNNotificationPresentationOptions) -> Void`, causing a direct
+// extension method to miss protocol witness matching and omit the Objective-C selector.
+private class DesktopNotificationCenterDelegateBase: NSObject {
+  @objc(userNotificationCenter:willPresentNotification:withCompletionHandler:)
+  func handleWillPresent(
+    _ center: UNUserNotificationCenter,
+    notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    completionHandler([.banner, .list])
+  }
+}
+
+private final class DesktopNotificationCenterDelegate: DesktopNotificationCenterDelegateBase {
   nonisolated(unsafe) static let shared = DesktopNotificationCenterDelegate()
 
   private var listeners: [UUID: any Callback<NotificationClickEvent, Void>] = [:]
-  private var isInstalled = false
+  private var hasReloadCleanup = false
 
   private override init() {
     super.init()
@@ -20,15 +35,23 @@ private final class DesktopNotificationCenterDelegate: NSObject {
     return Bundle.main.bundleURL.pathExtension == "app"
   }
 
+  @MainActor
   func ensureInstalled() {
-    guard Self.isCenterAvailable, !isInstalled else { return }
-    isInstalled = true
-    UNUserNotificationCenter.current().delegate = self
-    _ = DesktopLifecycleCoordinator.shared.registerCleanup { [weak self] in
-      self?.listeners.removeAll()
+    guard Self.isCenterAvailable else { return }
+    let center = UNUserNotificationCenter.current()
+    if center.delegate !== self {
+      center.delegate = self
+    }
+    if !hasReloadCleanup {
+      hasReloadCleanup = true
+      _ = DesktopLifecycleCoordinator.shared.registerCleanup { [weak self] in
+        self?.hasReloadCleanup = false
+        self?.listeners.removeAll()
+      }
     }
   }
 
+  @MainActor
   func addListener(_ listener: any Callback<NotificationClickEvent, Void>) -> DesktopSubscription {
     ensureInstalled()
     let token = UUID()
@@ -36,6 +59,48 @@ private final class DesktopNotificationCenterDelegate: NSObject {
     return DesktopSubscription(remove: .native { [weak self] in
       self?.listeners.removeValue(forKey: token)
     })
+  }
+
+  @MainActor
+  func dispatchClickEvent(_ event: NotificationClickEvent) {
+    for listener in listeners.values {
+      do {
+        try listener.callSync(event)
+      } catch {
+        DesktopErrorHandler.report(error)
+      }
+    }
+  }
+
+  @MainActor
+  static func inspectForTesting() -> (
+    isCenterAvailable: Bool,
+    isDelegateInstalled: Bool,
+    respondsToWillPresent: Bool,
+    respondsToDidReceive: Bool,
+    willPresentOptionsRaw: UInt
+  ) {
+    guard isCenterAvailable else {
+      return (false, false, false, false, 0)
+    }
+    shared.ensureInstalled()
+    let center = UNUserNotificationCenter.current()
+    guard let delegate = center.delegate as? NSObject else {
+      return (true, false, false, false, 0)
+    }
+    let willPresentSel = NSSelectorFromString("userNotificationCenter:willPresentNotification:withCompletionHandler:")
+    let didReceiveSel = NSSelectorFromString("userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:")
+    let respondsWillPresent = delegate.responds(to: willPresentSel)
+    let respondsDidReceive = delegate.responds(to: didReceiveSel)
+    var optionsRaw: UInt = 0
+    if respondsWillPresent, let imp = delegate.method(for: willPresentSel) {
+      typealias WillPresentFn = @convention(c) (AnyObject, Selector, AnyObject?, AnyObject?, AnyObject) -> Void
+      let completionBlock: @convention(block) (UInt) -> Void = { options in
+        optionsRaw = options
+      }
+      unsafeBitCast(imp, to: WillPresentFn.self)(delegate, willPresentSel, center, nil, completionBlock as AnyObject)
+    }
+    return (true, delegate === shared, respondsWillPresent, respondsDidReceive, optionsRaw)
   }
 }
 
@@ -50,23 +115,9 @@ extension DesktopNotificationCenterDelegate: UNUserNotificationCenterDelegate {
       actionId: response.actionIdentifier == UNNotificationDefaultActionIdentifier ? "default" : response.actionIdentifier
     )
     DispatchQueue.main.async {
-      for listener in self.listeners.values {
-        do {
-          try listener.callSync(event)
-        } catch {
-          DesktopErrorHandler.report(error)
-        }
-      }
+      self.dispatchClickEvent(event)
       completionHandler()
     }
-  }
-
-  func userNotificationCenter(
-    _ center: UNUserNotificationCenter,
-    willPresent notification: UNNotification,
-    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
-  ) {
-    completionHandler([.banner, .list])
   }
 }
 
@@ -81,10 +132,31 @@ final class HybridDesktopNotifications: HybridNativeDesktopNotificationsSpec {
     }
   }
 
+  @MainActor
+  static func inspectDelegateForTesting() -> (
+    isCenterAvailable: Bool,
+    isDelegateInstalled: Bool,
+    respondsToWillPresent: Bool,
+    respondsToDidReceive: Bool,
+    willPresentOptionsRaw: UInt
+  ) {
+    return DesktopNotificationCenterDelegate.inspectForTesting()
+  }
+
+  @MainActor
+  static func dispatchClickForTesting(id: String, actionId: String) {
+    DesktopNotificationCenterDelegate.shared.dispatchClickEvent(
+      NotificationClickEvent(id: id, actionId: actionId)
+    )
+  }
+
   static func getPermissionStatus() throws -> any Promise<NotificationPermission> {
     return .async {
       guard DesktopNotificationCenterDelegate.isCenterAvailable else {
         return .unavailable
+      }
+      await MainActor.run {
+        DesktopNotificationCenterDelegate.shared.ensureInstalled()
       }
       return await withCheckedContinuation { continuation in
         UNUserNotificationCenter.current().getNotificationSettings { settings in
@@ -99,7 +171,9 @@ final class HybridDesktopNotifications: HybridNativeDesktopNotificationsSpec {
       guard DesktopNotificationCenterDelegate.isCenterAvailable else {
         return .unavailable
       }
-      DesktopNotificationCenterDelegate.shared.ensureInstalled()
+      await MainActor.run {
+        DesktopNotificationCenterDelegate.shared.ensureInstalled()
+      }
       return try await withCheckedThrowingContinuation { continuation in
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, error in
           if let error {
@@ -122,7 +196,9 @@ final class HybridDesktopNotifications: HybridNativeDesktopNotificationsSpec {
         )
       }
 
-      DesktopNotificationCenterDelegate.shared.ensureInstalled()
+      await MainActor.run {
+        DesktopNotificationCenterDelegate.shared.ensureInstalled()
+      }
       let center = UNUserNotificationCenter.current()
       return try await withCheckedThrowingContinuation { continuation in
         center.getNotificationSettings { settings in
@@ -191,6 +267,8 @@ final class HybridDesktopNotifications: HybridNativeDesktopNotificationsSpec {
   }
 
   static func addOnClickListener(listener: any Callback<NotificationClickEvent, Void>) throws -> DesktopSubscription {
-    return DesktopNotificationCenterDelegate.shared.addListener(listener)
+    return MainActor.assumeIsolated {
+      DesktopNotificationCenterDelegate.shared.addListener(listener)
+    }
   }
 }
