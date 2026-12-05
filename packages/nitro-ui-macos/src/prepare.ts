@@ -283,6 +283,12 @@ ${devReexport}`
   await writeChanged(join(appPackageDirectory, 'Sources/NitroUIApp/NitroUIApp.swift'), swiftReexports)
 }
 
+/** Matches `nitro-ui prepare`'s summary, plus how many modules were skipped on macOS when there are any. */
+export function prepareSummary(name: string, linked: number, skipped: number): string {
+  const summary = `Prepared ${name} for macOS: resolved framework sources and ${linked} app modules.`
+  return skipped === 0 ? summary : `${summary} Skipped ${skipped} that don't support macOS (see the warnings above).`
+}
+
 export async function prepareMacOS(
   root: string,
   options: { clean?: boolean; quiet?: boolean; includeDev?: boolean } = {},
@@ -426,7 +432,7 @@ export async function prepareMacOS(
   }
 
   if (options.quiet !== true) {
-    console.log(`Prepared macOS project for ${config.name}: ${appleModules.length} macOS module(s) linked, ${discovery.skipped.length} skipped.`)
+    console.log(prepareSummary(config.name, appleModules.length, discovery.skipped.length))
   }
 
   return {

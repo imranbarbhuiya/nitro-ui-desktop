@@ -2,11 +2,12 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat } from 'no
 import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
 import type { ResolvedMacOSConfig } from './config'
-import { directoryExists, fileExists, isMissingFile, writeChanged } from './files'
+import { directoryExists, displayPath, fileExists, isMissingFile, writeChanged } from './files'
 import { packageDirectory, resolutionRoots } from './packageDirectory'
 import { prepareMacOS } from './prepare'
-import { run, runCapture } from './run'
+import { run, runCapture, runQuiet } from './run'
 import { verifyMacOSToolchain } from './toolchain'
+import { actoolOutput, binaryEditOutput, codesignOutput, showNothing } from './toolOutput'
 
 export type BuildArch = 'arm64' | 'x86_64'
 type BuildConfiguration = 'debug' | 'release'
@@ -19,6 +20,7 @@ interface BuildOptions {
   scratchPath?: string
   clean?: boolean
   signIdentity?: string
+  verbose?: boolean
 }
 
 interface BuildResult {
@@ -54,8 +56,9 @@ async function compileStaticFrameworkIncremental(options: {
   arch: BuildArch
   minimumMacOS: string
   nativeDirectory: string
+  verbose?: boolean
 }): Promise<string> {
-  const { root, frameworkSource, objectFile, flagsStampPath, arch, minimumMacOS, nativeDirectory } = options
+  const { root, frameworkSource, objectFile, flagsStampPath, arch, minimumMacOS, nativeDirectory, verbose } = options
   const hermesGeneratedInclude = join(nativeDirectory, 'nitro-hermes/Generated/include')
   const hermesInclude = join(nativeDirectory, 'nitro-hermes/hermes/include')
   const runtimeCxxInclude = join(nativeDirectory, 'nitro-ui-runtime/Sources/NitroUIRuntimeCxx/include')
@@ -101,7 +104,7 @@ async function compileStaticFrameworkIncremental(options: {
   }
 
   if (upToDate === false) {
-    await run(command, { cwd: root })
+    await run(command, { cwd: root, verbose: verbose })
     await writeChanged(flagsStampPath, flagsSignature)
   }
   return objectFile
@@ -112,16 +115,22 @@ async function compileAssetCatalogIfNonEmpty(options: {
   assetCatalogPath: string
   resourcesDir: string
   minimumMacOS: string
+  verbose?: boolean
 }): Promise<void> {
-  const { root, assetCatalogPath, resourcesDir, minimumMacOS } = options
+  const { root, assetCatalogPath, resourcesDir, minimumMacOS, verbose } = options
   if ((await directoryExists(assetCatalogPath)) === false) return
   const entries = await readdir(assetCatalogPath)
   const hasAssets = entries.some((entry) => entry.endsWith('.imageset') || entry.endsWith('.dataset'))
   if (hasAssets === false) return
-  await run(
+  await runQuiet(
     [
       'xcrun',
       'actool',
+      '--output-format',
+      'human-readable-text',
+      '--warnings',
+      '--notices',
+      '--errors',
       '--compile',
       resourcesDir,
       '--platform',
@@ -130,7 +139,7 @@ async function compileAssetCatalogIfNonEmpty(options: {
       minimumMacOS,
       assetCatalogPath,
     ],
-    { cwd: root },
+    { cwd: root, verbose: verbose, filter: actoolOutput },
   )
 }
 
@@ -138,8 +147,9 @@ async function installAppIcon(options: {
   root: string
   config: ResolvedMacOSConfig
   resourcesDir: string
+  verbose?: boolean
 }): Promise<boolean> {
-  const { root, config, resourcesDir } = options
+  const { root, config, resourcesDir, verbose } = options
   let iconSource: string | undefined
   if (config.icon !== undefined) {
     iconSource = resolve(root, config.icon)
@@ -162,7 +172,7 @@ async function installAppIcon(options: {
     return true
   }
   if (ext === '.iconset' && (await directoryExists(iconSource))) {
-    await run(['iconutil', '-c', 'icns', iconSource, '-o', icnsDestination], { cwd: root })
+    await runQuiet(['iconutil', '-c', 'icns', iconSource, '-o', icnsDestination], { cwd: root, verbose: verbose })
     return true
   }
   if (ext === '.png') {
@@ -184,9 +194,14 @@ async function installAppIcon(options: {
       ]
       for (const size of sizes) {
         const out = join(iconsetDir, size.name)
-        await run(['sips', '-z', String(size.pixels), String(size.pixels), iconSource, '--out', out], { cwd: root })
+        // sips echoes the source and output paths of every resize.
+        await runQuiet(['sips', '-z', String(size.pixels), String(size.pixels), iconSource, '--out', out], {
+          cwd: root,
+          verbose: verbose,
+          filter: showNothing,
+        })
       }
-      await run(['iconutil', '-c', 'icns', iconsetDir, '-o', icnsDestination], { cwd: root })
+      await runQuiet(['iconutil', '-c', 'icns', iconsetDir, '-o', icnsDestination], { cwd: root, verbose: verbose })
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }
@@ -252,11 +267,12 @@ async function stampBuildSdk(options: {
   binary: string
   minimumMacOS: string
   sdkVersion: string
+  verbose?: boolean
 }): Promise<void> {
-  const { root, binary, minimumMacOS, sdkVersion } = options
-  await run(
+  const { root, binary, minimumMacOS, sdkVersion, verbose } = options
+  await runQuiet(
     ['xcrun', 'vtool', '-set-build-version', 'macos', minimumMacOS, sdkVersion, '-replace', '-output', binary, binary],
-    { cwd: root },
+    { cwd: root, verbose: verbose, filter: binaryEditOutput },
   )
 }
 
@@ -265,8 +281,9 @@ async function signAppBundle(options: {
   appBundlePath: string
   identity?: string
   entitlementsPath?: string
+  verbose?: boolean
 }): Promise<void> {
-  const { root, appBundlePath, identity, entitlementsPath } = options
+  const { root, appBundlePath, identity, entitlementsPath, verbose } = options
   const args = ['codesign', '--force', '--deep']
   if (identity !== undefined) {
     args.push('--options', 'runtime', '--timestamp')
@@ -275,14 +292,14 @@ async function signAppBundle(options: {
     args.push('--entitlements', entitlementsPath)
   }
   args.push('--sign', identity ?? '-', appBundlePath)
-  await run(args, { cwd: root })
+  await runQuiet(args, { cwd: root, verbose: verbose, filter: codesignOutput })
   if (identity !== undefined) {
-    await run(['codesign', '--verify', '--deep', '--strict', appBundlePath], { cwd: root })
+    await runQuiet(['codesign', '--verify', '--deep', '--strict', appBundlePath], { cwd: root, verbose: verbose })
   }
 }
 
 export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
-  const { root, release } = options
+  const { root, release, verbose } = options
   const configuration: BuildConfiguration = release ? 'release' : 'debug'
   const arch = options.arch ?? defaultArch()
 
@@ -330,6 +347,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
 
   await run(workerArgs, {
     cwd: root,
+    verbose: verbose,
     env: {
       ...process.env,
       NITRO_UI_MACOS_BUNDLER_INLINE_PLATFORM: join(bundlerDir, 'src/inlinePlatform.ts'),
@@ -363,12 +381,13 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
       arch: arch,
       minimumMacOS: config.minimumMacOS,
       nativeDirectory: nativeDirectory,
+      verbose: verbose,
     })
     swiftBuildArgs.push('-Xlinker', objectFile, '-Xlinker', '-dead_strip')
   }
 
   try {
-    await run(swiftBuildArgs, { cwd: root })
+    await run(swiftBuildArgs, { cwd: root, verbose: verbose })
   } catch {
     const thirdParty = prepared.includedModules.filter((module) => module.overlay === false && module.packageName !== 'nitro-ui-desktop')
     const hint = thirdParty.length === 0 ? '' : ` If they are in a native module that doesn't support macOS, add its package to nativeModules.exclude in macos/config.json (linked: ${thirdParty.map((module) => module.packageName).join(', ')}).`
@@ -401,15 +420,16 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     binary: executablePath,
     minimumMacOS: config.minimumMacOS,
     sdkVersion: toolchain.sdkVersion,
+    verbose: verbose,
   })
   if (release) {
     // The unstripped executable stays in the SwiftPM build directory for symbolicating crashes.
-    await run(['xcrun', 'strip', '-rSTx', executablePath], { cwd: root })
+    await runQuiet(['xcrun', 'strip', '-rSTx', executablePath], { cwd: root, verbose: verbose, filter: binaryEditOutput })
   }
   await chmod(executablePath, 0o755)
 
   await copyFile(bundleFile, join(resourcesDir, bundleResourceName))
-  const hasIcon = await installAppIcon({ root: root, config: config, resourcesDir: resourcesDir })
+  const hasIcon = await installAppIcon({ root: root, config: config, resourcesDir: resourcesDir, verbose: verbose })
   await syncInfoPlist({
     root: root,
     config: config,
@@ -421,6 +441,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     assetCatalogPath: assetCatalogPath,
     resourcesDir: resourcesDir,
     minimumMacOS: config.minimumMacOS,
+    verbose: verbose,
   })
 
   let entitlementsPath: string | undefined
@@ -437,9 +458,10 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     appBundlePath: appBundlePath,
     identity: options.signIdentity,
     entitlementsPath: entitlementsPath,
+    verbose: verbose,
   })
 
-  console.log(`Built ${appBundlePath} (${configuration}, ${arch})`)
+  console.log(`Built ${displayPath(appBundlePath)} (${configuration}, ${arch})`)
   return {
     appBundlePath: appBundlePath,
     executablePath: executablePath,

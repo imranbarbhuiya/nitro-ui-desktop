@@ -1,10 +1,26 @@
-export async function run(
-  command: string[],
-  options: {
-    cwd: string
-    env?: Record<string, string | undefined>
-  },
-): Promise<void> {
+import { showAll, type SuccessOutputFilter } from './toolOutput'
+
+interface RunOptions {
+  cwd: string
+  env?: Record<string, string | undefined>
+  /** Print each command before running it, and everything quiet tools print. */
+  verbose?: boolean
+}
+
+/** The tool's name for messages: `actool` rather than `xcrun` for `xcrun actool ...`. */
+export function toolName(command: readonly string[]): string {
+  const [first, second] = command
+  if (first === 'xcrun' && second !== undefined && second.startsWith('-') === false) return second
+  return first ?? ''
+}
+
+export function commandFailure(command: readonly string[], status: number): Error {
+  return new Error(`${toolName(command)} exited with status ${status}: ${command.join(' ')}`)
+}
+
+/** Runs a command with its output streamed to the terminal. */
+export async function run(command: string[], options: RunOptions): Promise<void> {
+  if (options.verbose === true) console.log(`$ ${command.join(' ')}`)
   const child = Bun.spawn(command, {
     cwd: options.cwd,
     env: options.env ?? process.env,
@@ -13,9 +29,44 @@ export async function run(
     stderr: 'inherit',
   })
   const status = await child.exited
+  if (status !== 0) throw commandFailure(command, status)
+}
+
+async function readInterleaved(streams: ReadableStream<Uint8Array>[]): Promise<string> {
+  const chunks: string[] = []
+  await Promise.all(
+    streams.map(async (stream) => {
+      const decoder = new TextDecoder()
+      for await (const chunk of stream) chunks.push(decoder.decode(chunk, { stream: true }))
+      chunks.push(decoder.decode())
+    }),
+  )
+  return chunks.join('')
+}
+
+/**
+ * Runs a tool whose successful output is mostly noise. On success it prints only what `filter` keeps
+ * (everything with `verbose`); on failure it prints the tool's full output before throwing.
+ */
+export async function runQuiet(
+  command: string[],
+  options: RunOptions & { filter?: SuccessOutputFilter },
+): Promise<void> {
+  if (options.verbose === true) console.log(`$ ${command.join(' ')}`)
+  const child = Bun.spawn(command, {
+    cwd: options.cwd,
+    env: options.env ?? process.env,
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  const [output, status] = await Promise.all([readInterleaved([child.stdout, child.stderr]), child.exited])
   if (status !== 0) {
-    throw new Error(`Command failed (${status}): ${command.join(' ')}`)
+    if (output.trim() !== '') console.error(output.trimEnd())
+    throw commandFailure(command, status)
   }
+  const shown = options.verbose === true ? showAll(output) : (options.filter ?? showAll)(output)
+  if (shown !== '') console.log(shown)
 }
 
 export async function runCapture(
