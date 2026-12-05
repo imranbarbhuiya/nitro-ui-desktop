@@ -9,8 +9,10 @@ import {
   View,
   type ViewRef,
 } from 'nitro-ui-renderer'
+import { useExampleTheme } from '../theme'
 
 export function GesturesKeysScreen() {
+  const theme = useExampleTheme()
   const controller = useRootContext()
   const panContainerRef = useRef<ViewRef | null>(null)
 
@@ -128,10 +130,10 @@ export function GesturesKeysScreen() {
   return (
     <View layout={{ flex: 1, padding: 18, gap: 12 }}>
       <View
-        style={{ background: '#ffffff', cornerRadius: 12, borderColor: '#d7deea' }}
+        style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
         layout={{ padding: 12, gap: 10, borderWidth: 1 }}
       >
-        <Text fontSize={15} fontWeight="bold" color="#111827">
+        <Text fontSize={15} fontWeight="bold" color={theme.textStrong}>
           {`Tap Edge Cases (touchesAfterEnd=${lastTapTouchesAfterEnd})`}
         </Text>
         <View layout={{ flexDirection: 'row', gap: 10 }}>
@@ -198,10 +200,10 @@ export function GesturesKeysScreen() {
       <View layout={{ flexDirection: 'row', gap: 12, flex: 1 }}>
         <View
           ref={panContainerRef}
-          style={{ background: '#ffffff', cornerRadius: 12, borderColor: '#d7deea' }}
+          style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
           layout={{ flex: 1, padding: 12, gap: 8, borderWidth: 1 }}
         >
-          <Text fontSize={13} fontWeight="bold" color="#111827">
+          <Text fontSize={13} fontWeight="bold" color={theme.textStrong}>
             {`Pan: ${panStatus}`}
           </Text>
           <View
@@ -221,7 +223,7 @@ export function GesturesKeysScreen() {
         </View>
 
         <View
-          style={{ background: '#ffffff', cornerRadius: 12, borderColor: '#d7deea' }}
+          style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
           layout={{ width: 250, padding: 12, gap: 10, borderWidth: 1 }}
         >
           <View
@@ -233,11 +235,11 @@ export function GesturesKeysScreen() {
               {`LongPress: ${longPressCount} (${longPressState})`}
             </Text>
           </View>
-          <View style={{ background: '#f1f5f9', cornerRadius: 8 }} layout={{ padding: 10, gap: 4 }}>
-            <Text fontSize={12} fontWeight="semibold" color="#1e293b">
+          <View style={{ background: theme.chip, cornerRadius: 8 }} layout={{ padding: 10, gap: 4 }}>
+            <Text fontSize={12} fontWeight="semibold" color={theme.text}>
               {`Key Cmd+K: ${cmdKCount}`}
             </Text>
-            <Text fontSize={12} fontWeight="semibold" color="#1e293b">
+            <Text fontSize={12} fontWeight="semibold" color={theme.text}>
               {`Key J: ${plainJCount}`}
             </Text>
           </View>

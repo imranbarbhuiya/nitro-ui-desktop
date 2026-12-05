@@ -8,6 +8,7 @@ import {
   type SplitNavigationProp,
 } from 'nitro-ui-navigation'
 import { Text, View } from 'nitro-ui-renderer'
+import { useExampleTheme } from '../theme'
 
 type SplitParamList = {
   Sidebar: undefined
@@ -116,11 +117,12 @@ function DetailPane({
   itemId: string
   onPushSub: () => void
 }) {
+  const theme = useExampleTheme()
   const splitView = useSplitView()
   return (
     <View layout={{ flex: 1, padding: 16, gap: 10 }}>
-      <Text fontSize={18} fontWeight="bold">{`Detail: ${itemId}`}</Text>
-      <Text fontSize={13}>{`collapsed=${splitView.isCollapsed} mode=${splitView.displayMode} inspector=${splitView.isInspectorVisible}`}</Text>
+      <Text fontSize={18} fontWeight="bold" color={theme.textStrong}>{`Detail: ${itemId}`}</Text>
+      <Text fontSize={13} color={theme.textSecondary}>{`collapsed=${splitView.isCollapsed} mode=${splitView.displayMode} inspector=${splitView.isInspectorVisible}`}</Text>
       <View layout={{ flexDirection: 'row', gap: 8 }}>
         <Button title="Push SubDetail" onPress={onPushSub} />
         <Button
@@ -168,9 +170,10 @@ function SubDetailPane({
     return unsubscribe
   }, [navigation, blockPopRef, onBlockedPop])
 
+  const theme = useExampleTheme()
   return (
     <View layout={{ flex: 1, padding: 16, gap: 8 }}>
-      <Text fontSize={18} fontWeight="bold">{`SubDetail: ${label}`}</Text>
+      <Text fontSize={18} fontWeight="bold" color={theme.textStrong}>{`SubDetail: ${label}`}</Text>
       <Button
         title="Back"
         onPress={() => {
@@ -182,15 +185,19 @@ function SubDetailPane({
 }
 
 function InspectorPane({ itemId }: { itemId: string }) {
+  const theme = useExampleTheme()
   return (
     <View layout={{ flex: 1, padding: 14, gap: 6 }}>
-      <Text fontSize={14} fontWeight="semibold">Inspector Panel</Text>
-      <Text fontSize={12}>{`Inspecting ${itemId}`}</Text>
+      <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
+        Inspector Panel
+      </Text>
+      <Text fontSize={12} color={theme.textSecondary}>{`Inspecting ${itemId}`}</Text>
     </View>
   )
 }
 
 export function NavigationSplitScreen() {
+  const theme = useExampleTheme()
   const [mounted, setMounted] = useState(true)
   const [prefersCollapsed, setPrefersCollapsed] = useState(false)
   const [activeDetailId, setActiveDetailId] = useState('overview')
@@ -286,7 +293,9 @@ export function NavigationSplitScreen() {
   if (!mounted) {
     return (
       <View layout={{ flex: 1, padding: 16 }}>
-        <Text fontSize={14}>SplitUnmounted</Text>
+        <Text fontSize={14} color={theme.text}>
+          SplitUnmounted
+        </Text>
       </View>
     )
   }
@@ -308,7 +317,9 @@ export function NavigationSplitScreen() {
           }}
           placeholder={
             <View layout={{ flex: 1, padding: 16 }}>
-              <Text fontSize={14}>Select an item</Text>
+              <Text fontSize={14} color={theme.textMuted}>
+                Select an item
+              </Text>
             </View>
           }
         >

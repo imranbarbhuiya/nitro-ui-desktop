@@ -16,6 +16,7 @@ import {
 import { Button } from 'nitro-ui-desktop'
 import landscape from '../assets/landscape.png'
 import { registerParityScreenActions } from '../checks/parityChecks'
+import { useExampleTheme } from '../theme'
 
 type ParityStackParamList = {
   ParityHome: undefined
@@ -31,6 +32,7 @@ function ParityHomeScreen({
 }: {
   navigation: StackNavigationProp<ParityStackParamList, 'ParityHome'>
 }) {
+  const theme = useExampleTheme()
   const gradientRef = useRef<ViewDefinitionMap['View']['view'] | null>(null)
   const shadowRef = useRef<ViewDefinitionMap['View']['view'] | null>(null)
   const imageRef = useRef<ViewDefinitionMap['Image']['view'] | null>(null)
@@ -124,8 +126,8 @@ function ParityHomeScreen({
   }, [navigation])
 
   return (
-    <View style={{ background: '#f8fafc' }} layout={{ flex: 1, padding: 16, gap: 12 }}>
-      <Text fontSize={18} fontWeight="bold" color="#0f172a">
+    <View style={{ background: theme.surfaceSubtle }} layout={{ flex: 1, padding: 16, gap: 12 }}>
+      <Text fontSize={18} fontWeight="bold" color={theme.textStrong}>
         Parity Home Screen
       </Text>
       <SharedElement id="hero-badge">
@@ -206,9 +208,10 @@ function ParityDetailScreen({
 }: {
   navigation: StackNavigationProp<ParityStackParamList, 'ParityDetail'>
 }) {
+  const { isDark } = useExampleTheme()
   return (
-    <View style={{ background: '#f0fdf4' }} layout={{ flex: 1, padding: 20, gap: 16 }}>
-      <Text fontSize={18} fontWeight="bold" color="#14532d">
+    <View style={{ background: isDark ? '#052e16' : '#f0fdf4' }} layout={{ flex: 1, padding: 20, gap: 16 }}>
+      <Text fontSize={18} fontWeight="bold" color={isDark ? '#bbf7d0' : '#14532d'}>
         Parity Detail Screen
       </Text>
       <SharedElement id="hero-badge">
@@ -236,9 +239,10 @@ function ParityHiddenHeaderScreen({
 }: {
   navigation: StackNavigationProp<ParityStackParamList, 'ParityHiddenHeader'>
 }) {
+  const { isDark } = useExampleTheme()
   return (
-    <View style={{ background: '#fef2f2' }} layout={{ flex: 1, padding: 20, gap: 12 }}>
-      <Text fontSize={18} fontWeight="bold" color="#7f1d1d">
+    <View style={{ background: isDark ? '#450a0a' : '#fef2f2' }} layout={{ flex: 1, padding: 20, gap: 12 }}>
+      <Text fontSize={18} fontWeight="bold" color={isDark ? '#fecaca' : '#7f1d1d'}>
         Parity Hidden Header Screen
       </Text>
       <Button
@@ -256,12 +260,13 @@ function ParitySheetScreen({
 }: {
   navigation: StackNavigationProp<ParityStackParamList, 'ParitySheet'>
 }) {
+  const theme = useExampleTheme()
   return (
-    <View style={{ background: '#ffffff' }} layout={{ flex: 1, padding: 18, gap: 12 }}>
-      <Text fontSize={16} fontWeight="bold" color="#0f172a">
+    <View style={{ background: theme.surface }} layout={{ flex: 1, padding: 18, gap: 12 }}>
+      <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
         Parity Modal Sheet
       </Text>
-      <Text fontSize={12} color="#475569">
+      <Text fontSize={12} color={theme.textMuted}>
         Detents [0.45, 0.85], grabber visible, cornerRadius 18
       </Text>
       <Button

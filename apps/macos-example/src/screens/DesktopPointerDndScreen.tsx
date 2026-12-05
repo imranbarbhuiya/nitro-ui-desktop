@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { useDesktopInteraction, type DesktopInteractionOptions } from 'nitro-ui-desktop'
 import { Text, View, type ViewRef } from 'nitro-ui-renderer'
+import { useExampleTheme } from '../theme'
 
 export function DesktopPointerDndScreen() {
+  const theme = useExampleTheme()
   const hoverBoxRef = useRef<ViewRef | null>(null)
   const focusBoxRef = useRef<ViewRef | null>(null)
   const dropZoneRef = useRef<ViewRef | null>(null)
@@ -98,7 +100,7 @@ export function DesktopPointerDndScreen() {
 
   return (
     <View layout={{ flex: 1, padding: 18, gap: 14 }}>
-      <Text fontSize={16} fontWeight="bold" color="#0f172a">
+      <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
         Pointer, Hover, Cursor, Tooltip, Focus Ring & Drag-and-Drop
       </Text>
 
@@ -106,19 +108,19 @@ export function DesktopPointerDndScreen() {
         <View
           ref={hoverBoxRef}
           style={{
-            background: hovered ? '#dbeafe' : '#ffffff',
+            background: hovered ? (theme.isDark ? '#1e3a8a' : '#dbeafe') : theme.surface,
             cornerRadius: 12,
-            borderColor: hovered ? '#2563eb' : '#cbd5e1',
+            borderColor: hovered ? '#2563eb' : theme.border,
           }}
           layout={{ flex: 1, padding: 14, gap: 6, borderWidth: 1 }}
         >
-          <Text fontSize={14} fontWeight="semibold" color="#0f172a">
+          <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
             Hover + Right/Middle Click
           </Text>
-          <Text fontSize={12} color="#334155">
+          <Text fontSize={12} color={theme.textSecondary}>
             {`Hover: ${String(hovered)} | Pos: (${pointerPos})`}
           </Text>
-          <Text fontSize={12} color="#334155">
+          <Text fontSize={12} color={theme.textSecondary}>
             {`RightClicks: ${rightClicks} | MiddleClicks: ${middleClicks}`}
           </Text>
         </View>
@@ -126,16 +128,16 @@ export function DesktopPointerDndScreen() {
         <View
           ref={focusBoxRef}
           style={{
-            background: focused ? '#f5f3ff' : '#ffffff',
+            background: focused ? (theme.isDark ? '#3b0764' : '#f5f3ff') : theme.surface,
             cornerRadius: 12,
-            borderColor: focused ? '#7c3aed' : '#cbd5e1',
+            borderColor: focused ? '#7c3aed' : theme.border,
           }}
           layout={{ flex: 1, padding: 14, gap: 6, borderWidth: 1 }}
         >
-          <Text fontSize={14} fontWeight="semibold" color="#0f172a">
+          <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
             Focusable View + Focus Ring
           </Text>
-          <Text fontSize={12} color="#334155">
+          <Text fontSize={12} color={theme.textSecondary}>
             {`Focused: ${String(focused)} | LastKey: ${lastKey}`}
           </Text>
         </View>
@@ -145,16 +147,16 @@ export function DesktopPointerDndScreen() {
         <View
           ref={dropZoneRef}
           style={{
-            background: dragOver ? '#dcfce7' : '#ffffff',
+            background: dragOver ? (theme.isDark ? '#14532d' : '#dcfce7') : theme.surface,
             cornerRadius: 12,
-            borderColor: dragOver ? '#16a34a' : '#cbd5e1',
+            borderColor: dragOver ? '#16a34a' : theme.border,
           }}
           layout={{ flex: 1, padding: 14, gap: 6, borderWidth: 1 }}
         >
-          <Text fontSize={14} fontWeight="semibold" color="#0f172a">
+          <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
             Drop Target (Files & Text)
           </Text>
-          <Text fontSize={12} color="#334155">
+          <Text fontSize={12} color={theme.textSecondary}>
             {droppedSummary}
           </Text>
         </View>

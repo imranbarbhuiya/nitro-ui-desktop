@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
+import { useExampleTheme } from '../theme'
 
 const verticalRows = Array.from({ length: 14 }, (_, index) => index + 1)
 const horizontalCards = Array.from({ length: 8 }, (_, index) => index + 1)
@@ -23,6 +24,7 @@ declare global {
 }
 
 export function ScrollScreen() {
+  const theme = useExampleTheme()
   const [mode, setMode] = useState<ScrollTestMode>('default')
   const [startIndex, setStartIndex] = useState(0)
   const [endIndex, setEndIndex] = useState(200)
@@ -186,7 +188,7 @@ export function ScrollScreen() {
 
   return (
     <View layout={{ flex: 1, padding: 18, gap: 12 }}>
-      <Text fontSize={16} fontWeight="bold" color="#111827">
+      <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
         Vertical ScrollView with Nested Horizontal ScrollView
       </Text>
       <ScrollView

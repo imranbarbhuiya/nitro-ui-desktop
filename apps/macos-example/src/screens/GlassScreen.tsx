@@ -7,6 +7,7 @@ import {
   type LiquidGlassEffect,
 } from 'nitro-ui-glass'
 import { TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { useExampleTheme } from '../theme'
 
 export interface GlassBridgeApi {
   isSupported: () => boolean
@@ -24,6 +25,7 @@ declare global {
 }
 
 export function GlassScreen() {
+  const theme = useExampleTheme()
   const [effect, setEffect] = useState<LiquidGlassEffect>('regular')
   const [interactive, setInteractive] = useState(true)
   const [tint, setTint] = useState<string | undefined>('#3b82f644')
@@ -89,10 +91,10 @@ export function GlassScreen() {
   return (
     <View layout={{ flex: 1, padding: 16, gap: 12 }}>
       <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text fontSize={16} fontWeight="bold" color="#0f172a">
+        <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
           macOS Liquid Glass (NSGlassEffectView)
         </Text>
-        <Text fontSize={12} color="#334155">
+        <Text fontSize={12} color={theme.textSecondary}>
           {`Supported: ${String(isLiquidGlassSupported)} | Child Taps: ${childTaps}`}
         </Text>
       </View>

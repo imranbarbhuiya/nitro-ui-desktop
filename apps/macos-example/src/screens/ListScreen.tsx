@@ -10,6 +10,7 @@ import {
   type ListItem,
   type ListRenderers,
 } from 'nitro-ui-renderer'
+import { useExampleTheme } from '../theme'
 
 type ListRowTypes = {
   header: { title: string }
@@ -109,6 +110,7 @@ function ActionChip({ label, onPress }: { label: string; onPress: () => void }) 
 }
 
 export function ListScreen() {
+  const theme = useExampleTheme()
   const dataSource = useMemo(() => {
     const ds = createListDataSource<ListRowTypes>()
     ds.replaceData(makeSampleItems(60), false)
@@ -303,10 +305,10 @@ export function ListScreen() {
   return (
     <View layout={{ flex: 1, padding: 14, gap: 10 }}>
       <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text fontSize={15} fontWeight="bold" color="#0f172a">
+        <Text fontSize={15} fontWeight="bold" color={theme.textStrong}>
           AppKit Recycling ListView
         </Text>
-        <Text fontSize={12} color="#475569">
+        <Text fontSize={12} color={theme.textMuted}>
           {status}
         </Text>
       </View>

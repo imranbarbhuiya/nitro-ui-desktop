@@ -6,6 +6,7 @@ import {
   type LastWindowClosePolicy,
 } from 'nitro-ui-desktop'
 import { TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer'
+import { useExampleTheme } from '../theme'
 
 function ChildWindowContent({
   windowTitle,
@@ -16,6 +17,7 @@ function ChildWindowContent({
   desktopWindow: DesktopWindow
   hasDragRegion: boolean
 }) {
+  const theme = useExampleTheme()
   const [clicks, setClicks] = useState(0)
   const [blockClose, setBlockClose] = useState(false)
   const dragBarRef = useRef<ViewRef | null>(null)
@@ -67,15 +69,15 @@ function ChildWindowContent({
           style={{ background: '#1e293b22', cornerRadius: 8 }}
           layout={{ height: 34, justifyContent: 'center', alignItems: 'center' }}
         >
-          <Text fontSize={12} fontWeight="semibold" color="#0f172a">
+          <Text fontSize={12} fontWeight="semibold" color={theme.textStrong}>
             Drag Here (Custom Title Bar Drag Region)
           </Text>
         </View>
       ) : null}
-      <Text fontSize={16} fontWeight="bold" color="#0f172a">
+      <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
         {windowTitle}
       </Text>
-      <Text fontSize={13} color="#334155">
+      <Text fontSize={13} color={theme.textSecondary}>
         {`Independent React Root | Clicks: ${clicks} | Close Blocked: ${String(blockClose)}`}
       </Text>
       <View layout={{ flexDirection: 'row', gap: 8 }}>
@@ -112,6 +114,7 @@ function ChildWindowContent({
 }
 
 export function DesktopWindowsScreen() {
+  const theme = useExampleTheme()
   const [openCount, setOpenCount] = useState(() => DesktopWindowManager.getOpenWindowCount())
   const [policy, setPolicy] = useState<LastWindowClosePolicy>(() =>
     DesktopWindowManager.getLastWindowClosePolicy(),
@@ -216,13 +219,13 @@ export function DesktopWindowsScreen() {
   return (
     <View layout={{ flex: 1, padding: 18, gap: 14 }}>
       <View
-        style={{ background: '#ffffff', cornerRadius: 12, borderColor: '#d7deea' }}
+        style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
         layout={{ padding: 16, gap: 12, borderWidth: 1 }}
       >
-        <Text fontSize={16} fontWeight="bold" color="#0f172a">
+        <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
           Desktop Multi-Window Manager
         </Text>
-        <Text fontSize={13} color="#475569">
+        <Text fontSize={13} color={theme.textMuted}>
           {`Open Desktop Windows: ${openCount} | Last-Window Policy: ${policy} | Status: ${status}`}
         </Text>
         <View layout={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
@@ -266,13 +269,13 @@ export function DesktopWindowsScreen() {
       </View>
 
       <View
-        style={{ background: '#ffffff', cornerRadius: 12, borderColor: '#d7deea' }}
+        style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
         layout={{ padding: 16, gap: 8, borderWidth: 1 }}
       >
-        <Text fontSize={14} fontWeight="semibold" color="#1e293b">
+        <Text fontSize={14} fontWeight="semibold" color={theme.text}>
           Window Capabilities
         </Text>
-        <Text fontSize={12} color="#475569">
+        <Text fontSize={12} color={theme.textMuted}>
           Each window mounts an independent React root via public renderRoot + ViewController, sharing one JS runtime.
           Supports title, bounds, min/max size, alwaysOnTop, hidden/transparent title bar with drag regions, vibrancy,
           close interception, remembered frameAutosaveName, and full teardown on close.

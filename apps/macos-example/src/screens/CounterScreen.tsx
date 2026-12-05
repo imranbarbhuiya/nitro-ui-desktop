@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Platform } from 'nitro-ui-macos'
 import { Application, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { useExampleTheme } from '../theme'
 
 export function CounterScreen() {
+  const theme = useExampleTheme()
   const [count, setCount] = useState(0)
 
   const incrementTap = useMemo(() => {
@@ -38,9 +40,9 @@ export function CounterScreen() {
     >
       <View
         style={{
-          background: '#ffffff',
+          background: theme.surface,
           cornerRadius: 16,
-          borderColor: '#d7deea',
+          borderColor: theme.border,
         }}
         layout={{
           flex: 1,
@@ -52,10 +54,10 @@ export function CounterScreen() {
           borderWidth: 1,
         }}
       >
-        <Text fontSize={26} fontWeight="bold" color="#111827">
+        <Text fontSize={26} fontWeight="bold" color={theme.textStrong}>
           NitroUI for macOS
         </Text>
-        <Text fontSize={14} color="#4b5563">
+        <Text fontSize={14} color={theme.textMuted}>
           {subtitle}
         </Text>
         <View
@@ -112,7 +114,7 @@ export function CounterScreen() {
       </View>
       <View
         style={{
-          background: '#e5ebf5',
+          background: theme.chip,
           cornerRadius: 10,
         }}
         layout={{
@@ -123,10 +125,10 @@ export function CounterScreen() {
           paddingHorizontal: 16,
         }}
       >
-        <Text fontSize={13} color="#374151">
+        <Text fontSize={13} color={theme.textSecondary}>
           Resize this window to verify Starlight flex relayout
         </Text>
-        <Text fontSize={13} fontWeight="medium" color="#1f2937">
+        <Text fontSize={13} fontWeight="medium" color={theme.text}>
           {`Taps: ${count}`}
         </Text>
       </View>

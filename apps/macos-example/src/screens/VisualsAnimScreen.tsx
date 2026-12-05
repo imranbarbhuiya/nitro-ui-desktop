@@ -8,8 +8,10 @@ import {
   type Animator,
   type ViewRef,
 } from 'nitro-ui-renderer'
+import { useExampleTheme } from '../theme'
 
 export function VisualsAnimScreen() {
+  const theme = useExampleTheme()
   const animBoxRef = useRef<ViewRef | null>(null)
   const activeAnimatorRef = useRef<Animator | null>(null)
   const [animState, setAnimState] = useState('idle')
@@ -61,22 +63,22 @@ export function VisualsAnimScreen() {
   return (
     <View layout={{ flex: 1, padding: 20, gap: 14 }}>
       <View
-        style={{ background: '#ffffff', cornerRadius: 12, borderColor: '#d7deea' }}
+        style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
         layout={{ padding: 14, gap: 12, borderWidth: 1 }}
       >
-        <Text fontSize={16} fontWeight="bold" color="#111827">
+        <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
           Box Shadows (Outset, Spread, Inset & Multi-Shadow)
         </Text>
         <View layout={{ flexDirection: 'row', gap: 24, paddingVertical: 8, paddingHorizontal: 10 }}>
           <View
             style={{
-              background: '#ffffff',
+              background: theme.surface,
               cornerRadius: 14,
               boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 16, spreadDistance: 0, color: '#1e3a8a44' }],
             }}
             layout={{ width: 120, height: 64, justifyContent: 'center', alignItems: 'center' }}
           >
-            <Text fontSize={12} fontWeight="semibold" color="#1e293b">
+            <Text fontSize={12} fontWeight="semibold" color={theme.text}>
               Outset Soft
             </Text>
           </View>
@@ -97,27 +99,27 @@ export function VisualsAnimScreen() {
           </View>
           <View
             style={{
-              background: '#f8fafc',
+              background: theme.surfaceSubtle,
               cornerRadius: 14,
-              borderColor: '#cbd5e1',
+              borderColor: theme.border,
               boxShadow: [{ offsetX: 0, offsetY: 3, blurRadius: 8, spreadDistance: 0, color: '#0f172a55', inset: true }],
             }}
             layout={{ width: 120, height: 64, justifyContent: 'center', alignItems: 'center', borderWidth: 1 }}
           >
-            <Text fontSize={12} fontWeight="semibold" color="#334155">
+            <Text fontSize={12} fontWeight="semibold" color={theme.textSecondary}>
               Inset Shadow
             </Text>
           </View>
           <View
             style={{
-              background: '#ffffff99',
+              background: theme.isDark ? '#1e293b99' : '#ffffff99',
               cornerRadius: 14,
               borderColor: '#94a3b8',
               boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 12, spreadDistance: 2, color: '#0f172a44' }],
             }}
             layout={{ width: 132, height: 64, justifyContent: 'center', alignItems: 'center', borderWidth: 1 }}
           >
-            <Text fontSize={12} fontWeight="semibold" color="#1e293b">
+            <Text fontSize={12} fontWeight="semibold" color={theme.text}>
               Translucent
             </Text>
           </View>
@@ -125,10 +127,10 @@ export function VisualsAnimScreen() {
       </View>
 
       <View
-        style={{ background: '#ffffff', cornerRadius: 12, borderColor: '#d7deea' }}
+        style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
         layout={{ padding: 14, gap: 10, borderWidth: 1 }}
       >
-        <Text fontSize={16} fontWeight="bold" color="#111827">
+        <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
           MaskedView (Shape Mask & Text Mask over Linear Gradient)
         </Text>
         <View layout={{ flexDirection: 'row', gap: 20, alignItems: 'center' }}>
@@ -177,11 +179,11 @@ export function VisualsAnimScreen() {
       </View>
 
       <View
-        style={{ background: '#ffffff', cornerRadius: 12, borderColor: '#d7deea' }}
+        style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
         layout={{ padding: 14, gap: 10, borderWidth: 1 }}
       >
         <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Text fontSize={15} fontWeight="bold" color="#111827">
+          <Text fontSize={15} fontWeight="bold" color={theme.textStrong}>
             {`Animator (${animState})`}
           </Text>
           <View layout={{ flexDirection: 'row', gap: 8 }}>

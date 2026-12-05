@@ -3,6 +3,7 @@ import { Image, Text, View } from 'nitro-ui-renderer'
 import { ImageFactory, ImageLoader } from 'nitro-ui-renderer/hybrids'
 import abelFont from '../assets/Abel-Regular.ttf'
 import landscape from '../assets/landscape.png'
+import { useExampleTheme } from '../theme'
 
 function createCheckerboardImage() {
   const width = 64
@@ -27,6 +28,7 @@ function createCheckerboardImage() {
 }
 
 export function ImageFontsScreen() {
+  const theme = useExampleTheme()
   const symbolImage = useMemo(() => ImageFactory.loadFromSymbol('star.fill'), [])
   const asyncEncodedLoader = useMemo(() => {
     return new ImageLoader(async () => {
@@ -39,10 +41,10 @@ export function ImageFontsScreen() {
   return (
     <View layout={{ flex: 1, padding: 20, gap: 14 }}>
       <View
-        style={{ background: '#ffffff', cornerRadius: 12, borderColor: '#d7deea' }}
+        style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
         layout={{ padding: 14, gap: 10, borderWidth: 1 }}
       >
-        <Text fontSize={16} fontWeight="bold" color="#111827">
+        <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
           Bundled PNG Resize Modes, Tinted SF Symbol & Async ImageLoader
         </Text>
         <View layout={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
@@ -50,10 +52,10 @@ export function ImageFontsScreen() {
             <Image
               image={landscape}
               resizeMode="cover"
-              style={{ background: '#e2e8f0', cornerRadius: 8 }}
+              style={{ background: theme.chip, cornerRadius: 8 }}
               layout={{ width: 92, height: 64 }}
             />
-            <Text fontSize={11} color="#475569">
+            <Text fontSize={11} color={theme.textMuted}>
               cover
             </Text>
           </View>
@@ -61,10 +63,10 @@ export function ImageFontsScreen() {
             <Image
               image={landscape}
               resizeMode="contain"
-              style={{ background: '#e2e8f0', cornerRadius: 8 }}
+              style={{ background: theme.chip, cornerRadius: 8 }}
               layout={{ width: 92, height: 64 }}
             />
-            <Text fontSize={11} color="#475569">
+            <Text fontSize={11} color={theme.textMuted}>
               contain
             </Text>
           </View>
@@ -72,10 +74,10 @@ export function ImageFontsScreen() {
             <Image
               image={landscape}
               resizeMode="stretch"
-              style={{ background: '#e2e8f0', cornerRadius: 8 }}
+              style={{ background: theme.chip, cornerRadius: 8 }}
               layout={{ width: 92, height: 64 }}
             />
-            <Text fontSize={11} color="#475569">
+            <Text fontSize={11} color={theme.textMuted}>
               stretch
             </Text>
           </View>
@@ -83,10 +85,10 @@ export function ImageFontsScreen() {
             <Image
               image={landscape}
               resizeMode="center"
-              style={{ background: '#e2e8f0', cornerRadius: 8 }}
+              style={{ background: theme.chip, cornerRadius: 8 }}
               layout={{ width: 92, height: 64 }}
             />
-            <Text fontSize={11} color="#475569">
+            <Text fontSize={11} color={theme.textMuted}>
               center
             </Text>
           </View>
@@ -100,7 +102,7 @@ export function ImageFontsScreen() {
               }}
               layout={{ width: 52, height: 52 }}
             />
-            <Text fontSize={11} color="#475569">
+            <Text fontSize={11} color={theme.textMuted}>
               tinted symbol
             </Text>
           </View>
@@ -108,10 +110,10 @@ export function ImageFontsScreen() {
             <Image
               image={asyncEncodedLoader}
               resizeMode="cover"
-              style={{ background: '#e2e8f0', cornerRadius: 8 }}
+              style={{ background: theme.chip, cornerRadius: 8 }}
               layout={{ width: 64, height: 64 }}
             />
-            <Text fontSize={11} color="#475569">
+            <Text fontSize={11} color={theme.textMuted}>
               loader PNG
             </Text>
           </View>
@@ -119,16 +121,16 @@ export function ImageFontsScreen() {
       </View>
 
       <View
-        style={{ background: '#ffffff', cornerRadius: 12, borderColor: '#d7deea' }}
+        style={{ background: theme.surface, cornerRadius: 12, borderColor: theme.border }}
         layout={{ padding: 14, gap: 8, borderWidth: 1 }}
       >
-        <Text fontSize={16} fontWeight="bold" color="#111827">
+        <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
           Bundled Custom Font (Asset Catalog)
         </Text>
-        <Text font={abelFont} fontSize={26} color="#1e3a8a">
+        <Text font={abelFont} fontSize={26} color={theme.isDark ? '#93c5fd' : '#1e3a8a'}>
           Abel Regular 26pt rendered via CoreText
         </Text>
-        <Text fontSize={13} color="#475569">
+        <Text fontSize={13} color={theme.textMuted}>
           System Regular 13pt for comparison
         </Text>
       </View>

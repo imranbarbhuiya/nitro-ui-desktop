@@ -21,6 +21,7 @@ import { TransformsTextScreen } from './screens/TransformsTextScreen'
 import { VisualsAnimScreen } from './screens/VisualsAnimScreen'
 import { installDesktopTestBridge } from './checks/desktopChecks'
 import { installParityTestBridge } from './checks/parityChecks'
+import { useExampleTheme } from './theme'
 
 type ScreenId =
   | 'counter'
@@ -68,6 +69,7 @@ function TabButton({
   active: boolean
   onSelect: () => void
 }) {
+  const theme = useExampleTheme()
   const tap = useMemo(() => {
     const gesture = new TapGestureRecognizer()
     gesture.onTap = () => {
@@ -79,13 +81,13 @@ function TabButton({
   return (
     <View
       style={{
-        background: active ? '#2563eb' : '#e2e8f0',
+        background: active ? '#2563eb' : theme.chip,
         cornerRadius: 8,
       }}
       layout={{ paddingVertical: 6, paddingHorizontal: 10 }}
       gestureRecognizers={tap}
     >
-      <Text fontSize={12} fontWeight="semibold" color={active ? '#ffffff' : '#1e293b'}>
+      <Text fontSize={12} fontWeight="semibold" color={active ? '#ffffff' : theme.text}>
         {label}
       </Text>
     </View>
@@ -123,6 +125,7 @@ function ShadowBenchGrid({ count }: { count: number }) {
 }
 
 export function App() {
+  const theme = useExampleTheme()
   const controller = useRootContext()
   const [activeTab, setActiveTab] = useState<ScreenId>('counter')
   const [checksReport, setChecksReport] = useState<string>('')
@@ -187,14 +190,14 @@ export function App() {
 
   return (
     <View
-      style={{ background: '#f3f5f9' }}
+      style={{ background: theme.canvas }}
       layout={{
         flex: 1,
         flexDirection: 'column',
       }}
     >
       <View
-        style={{ background: '#ffffff', borderColor: '#d7deea' }}
+        style={{ background: theme.surface, borderColor: theme.border }}
         layout={{
           flexDirection: 'row',
           flexWrap: 'wrap',

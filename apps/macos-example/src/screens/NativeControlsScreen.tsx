@@ -23,6 +23,7 @@ import {
   type ToolbarItemConfig,
 } from 'nitro-ui-desktop'
 import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
+import { useExampleTheme } from '../theme'
 
 export interface ControlsTestSnapshot {
   rejectMode: boolean
@@ -113,6 +114,7 @@ const sourceMenuItems: FlatMenuItem[] = [
 const initialDateMs = Date.UTC(2026, 4, 15, 10, 30, 0)
 
 export function NativeControlsScreen() {
+  const theme = useExampleTheme()
   const [rejectMode, setRejectMode] = useState(false)
   const rejectRef = useRef(false)
   rejectRef.current = rejectMode
@@ -335,7 +337,7 @@ export function NativeControlsScreen() {
       {mounted ? (
         <ScrollView layout={{ flex: 1 }}>
           <ScrollViewContent layout={{ padding: 14, gap: 12 }}>
-            <Text fontSize={14} fontWeight="bold">
+            <Text fontSize={14} fontWeight="bold" color={theme.textStrong}>
               {`ControlsScreen reject=${rejectMode} presses=${buttonPresses} toggle=${togglePressed}`}
             </Text>
 
@@ -500,7 +502,7 @@ export function NativeControlsScreen() {
               />
             </View>
 
-            <View layout={{ height: 180, width: 260, borderWidth: 1 }} style={{ borderColor: '#cbd5e1' }}>
+            <View layout={{ height: 180, width: 260, borderWidth: 1 }} style={{ borderColor: theme.border }}>
               <SourceList
                 items={sourceItems}
                 selectedId={sourceSelectedId}
@@ -531,7 +533,9 @@ export function NativeControlsScreen() {
         </ScrollView>
       ) : (
         <View layout={{ flex: 1, padding: 16 }}>
-          <Text fontSize={14}>ControlsUnmounted</Text>
+          <Text fontSize={14} color={theme.text}>
+            ControlsUnmounted
+          </Text>
         </View>
       )}
     </View>
