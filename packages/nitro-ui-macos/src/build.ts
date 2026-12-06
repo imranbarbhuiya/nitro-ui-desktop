@@ -1,13 +1,14 @@
-import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { extname, join, resolve } from 'node:path'
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ResolvedMacOSConfig } from './config'
 import { directoryExists, displayPath, fileExists, isMissingFile, writeChanged } from './files'
 import { packageDirectory, resolutionRoots } from './packageDirectory'
 import { prepareMacOS } from './prepare'
-import { run, runCapture, runQuiet } from './run'
+import { commandFailure, run, runCapture, runLines, runQuiet } from './run'
 import { verifyMacOSToolchain } from './toolchain'
-import { actoolOutput, binaryEditOutput, codesignOutput, showNothing } from './toolOutput'
+import { actoolOutput, binaryEditOutput, codesignOutput, compilerDiagnostics, showNothing, stripAnsi } from './toolOutput'
 
 export type BuildArch = 'arm64' | 'x86_64'
 type BuildConfiguration = 'debug' | 'release'
@@ -298,6 +299,55 @@ async function signAppBundle(options: {
   }
 }
 
+/** Whether a source file belongs to the app itself, rather than to a package, staged copy, or generated code. */
+function isAppSource(file: string, root: string): boolean {
+  let path: string
+  try {
+    path = relative(realpathSync(root), realpathSync(resolve(root, file)))
+  } catch {
+    return false
+  }
+  if (path === '' || path.startsWith('..') || isAbsolute(path)) return false
+  const parts = path.split(sep)
+  return parts.includes('node_modules') === false && parts.includes('.nitro') === false && path.includes(`nitrogen${sep}generated`) === false
+}
+
+/**
+ * Runs `swift build` showing one progress line instead of its output. On success it prints only warnings in the app's own
+ * sources; on failure it prints every error. Either way the full output is saved to `.nitro/macos/logs/build-<configuration>.log`.
+ */
+async function runSwiftBuild(command: string[], root: string, configuration: BuildConfiguration): Promise<void> {
+  const label = `Compiling native code (${configuration})`
+  const interactive = process.stdout.isTTY === true
+  const started = performance.now()
+  if (interactive) process.stdout.write(`${label}...`)
+  const { status, output } = await runLines(command, {
+    cwd: root,
+    onLine: (line) => {
+      const step = interactive ? /^\[(\d+) ?\/ ?(\d+)\]/.exec(stripAnsi(line)) : null
+      if (step !== null) process.stdout.write(`\r\u001B[2K${label}... ${step[1]}/${step[2]}`)
+    },
+  })
+  if (interactive) process.stdout.write('\r\u001B[2K')
+
+  const logPath = join(root, '.nitro/macos/logs', `build-${configuration}.log`)
+  await mkdir(join(root, '.nitro/macos/logs'), { recursive: true })
+  await writeFile(logPath, `${stripAnsi(output)}\n`)
+
+  const diagnostics = compilerDiagnostics(output)
+  if (status !== 0) {
+    const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error')
+    console.error(errors.length === 0 ? stripAnsi(output).trimEnd() : errors.map((error) => error.text).join('\n\n'))
+    console.error(`\nFull compiler output: ${displayPath(logPath)}`)
+    throw commandFailure(command, status)
+  }
+  console.log(`Compiled native code (${configuration}) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
+  const warnings = diagnostics.filter(
+    (diagnostic) => diagnostic.severity === 'warning' && diagnostic.file !== undefined && isAppSource(diagnostic.file, root),
+  )
+  if (warnings.length > 0) console.warn(warnings.map((warning) => warning.text).join('\n\n'))
+}
+
 export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   const { root, release, verbose } = options
   const configuration: BuildConfiguration = release ? 'release' : 'debug'
@@ -387,7 +437,11 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   }
 
   try {
-    await run(swiftBuildArgs, { cwd: root, verbose: verbose })
+    if (verbose === true) {
+      await run(swiftBuildArgs, { cwd: root, verbose: verbose })
+    } else {
+      await runSwiftBuild(swiftBuildArgs, root, configuration)
+    }
   } catch {
     const thirdParty = prepared.includedModules.filter((module) => module.overlay === false && module.packageName !== 'nitro-ui-desktop')
     const hint = thirdParty.length === 0 ? '' : ` If they are in a native module that doesn't support macOS, add its package to nativeModules.exclude in macos/config.json (linked: ${thirdParty.map((module) => module.packageName).join(', ')}).`

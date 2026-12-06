@@ -69,6 +69,42 @@ export async function runQuiet(
   if (shown !== '') console.log(shown)
 }
 
+/**
+ * Runs a tool with its output captured instead of shown, calling `onLine` for each line as it arrives.
+ * Returns the exit status and the output of both streams, line by line in arrival order.
+ */
+export async function runLines(
+  command: string[],
+  options: RunOptions & { onLine: (line: string) => void },
+): Promise<{ status: number; output: string }> {
+  if (options.verbose === true) console.log(`$ ${command.join(' ')}`)
+  const child = Bun.spawn(command, {
+    cwd: options.cwd,
+    env: options.env ?? process.env,
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  const lines: string[] = []
+  const take = (line: string) => {
+    lines.push(line)
+    options.onLine(line)
+  }
+  const read = async (stream: ReadableStream<Uint8Array>) => {
+    const decoder = new TextDecoder()
+    let pending = ''
+    for await (const chunk of stream) {
+      const parts = (pending + decoder.decode(chunk, { stream: true })).split('\n')
+      pending = parts.pop() ?? ''
+      for (const part of parts) take(part)
+    }
+    pending += decoder.decode()
+    if (pending !== '') take(pending)
+  }
+  const [status] = await Promise.all([child.exited, read(child.stdout), read(child.stderr)])
+  return { status: status, output: lines.join('\n') }
+}
+
 export async function runCapture(
   command: string[],
   options: {

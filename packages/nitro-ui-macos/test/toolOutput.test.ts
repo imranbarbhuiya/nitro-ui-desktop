@@ -1,11 +1,12 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { tmpdir } from 'node:os'
 import { prepareSummary } from '../src/prepare'
-import { run, runQuiet, toolName } from '../src/run'
+import { run, runLines, runQuiet, toolName } from '../src/run'
 import {
   actoolOutput,
   binaryEditOutput,
   codesignOutput,
+  compilerDiagnostics,
   hdiutilOutput,
   showNothing,
   staplerOutput,
@@ -125,5 +126,97 @@ describe('messages', () => {
     expect(prepareSummary('MyApp', 2, 1)).toBe(
       "Prepared MyApp for macOS: resolved framework sources and 2 app modules. Skipped 1 that don't support macOS (see the warnings above).",
     )
+  })
+})
+
+describe('swift build output', () => {
+  const esc = '\u001B'
+  const output = [
+    'Building for production...',
+    '[Planning deferred tasks]',
+    '[23 / 31]',
+    'In file included from /pkg/Sources/C/c.c:1:',
+    `${esc}[1m/pkg/Sources/C/include/c.h:2:47: ${esc}[0m${esc}[0;1;35mwarning: ${esc}[0mimplicit conversion loses integer precision`,
+    '    2 | static inline uint32_t f(uint64_t v) { return v; }',
+    '      |                                        ~~~~~~ ^',
+    '1 warning generated.',
+    '/pkg/Gen.h:4348:77: warning: pointer is missing a nullability type specifier',
+    '/pkg/Gen.h:4348:77: note: insert \'_Nullable\' if the pointer may be null',
+    '[196 / 244] NitroUINetworking',
+    'error: SwiftCompile normal arm64 failed with a nonzero exit code. Command line:     cd /private/tmp',
+    '    ',
+    `/pkg/Sources/A/main.swift:4:14: ${esc}[1;31merror: ${esc}[1;39mcannot convert value of type 'String' to specified type 'Int'${esc}[0;0m`,
+    `${esc}[0;36m4 |${esc}[0;0m let y: Int = "s"`,
+    `  ${esc}[0;36m|${esc}[0;0m              \`- error: cannot convert value of type 'String' to specified type 'Int'`,
+    '',
+    `/pkg/Sources/A/main.swift:4:14: error: cannot convert value of type 'String' to specified type 'Int'`,
+    '4 | let y: Int = "s"',
+    `  |              \`- error: cannot convert value of type 'String' to specified type 'Int'`,
+    'Failed frontend command:',
+    '/usr/bin/swift-frontend -frontend -emit-module /pkg/Sources/A/main.swift',
+    '[#SendableClosureCaptures]: <https://docs.swift.org/compiler/documentation/diagnostics/sendable-closure-captures>',
+    'Undefined symbols for architecture arm64:',
+    '  "_g", referenced from:',
+    'ld: symbol(s) not found for architecture arm64',
+    'clang: error: linker command failed with exit code 1 (use -v to see invocation)',
+    'error: Build failed',
+  ].join('\n')
+
+  test('keeps each diagnostic with its include chain, snippet, and notes, once', () => {
+    expect(compilerDiagnostics(output)).toEqual([
+      {
+        severity: 'warning',
+        file: '/pkg/Sources/C/include/c.h',
+        text: [
+          'In file included from /pkg/Sources/C/c.c:1:',
+          '/pkg/Sources/C/include/c.h:2:47: warning: implicit conversion loses integer precision',
+          '    2 | static inline uint32_t f(uint64_t v) { return v; }',
+          '      |                                        ~~~~~~ ^',
+        ].join('\n'),
+      },
+      {
+        severity: 'warning',
+        file: '/pkg/Gen.h',
+        text: [
+          '/pkg/Gen.h:4348:77: warning: pointer is missing a nullability type specifier',
+          "/pkg/Gen.h:4348:77: note: insert '_Nullable' if the pointer may be null",
+        ].join('\n'),
+      },
+      {
+        severity: 'error',
+        file: '/pkg/Sources/A/main.swift',
+        text: [
+          "/pkg/Sources/A/main.swift:4:14: error: cannot convert value of type 'String' to specified type 'Int'",
+          '4 | let y: Int = "s"',
+          "  |              `- error: cannot convert value of type 'String' to specified type 'Int'",
+        ].join('\n'),
+      },
+      {
+        severity: 'error',
+        file: undefined,
+        text: ['Undefined symbols for architecture arm64:', '  "_g", referenced from:', 'ld: symbol(s) not found for architecture arm64'].join('\n'),
+      },
+      {
+        severity: 'error',
+        file: undefined,
+        text: 'clang: error: linker command failed with exit code 1 (use -v to see invocation)',
+      },
+    ])
+  })
+
+  test('drops terminal link markers around diagnostic group names', () => {
+    const line = `/pkg/A.swift:1:29: warning: never used [#${esc}]8;;https://docs.swift.org/x${esc}\\NoUsage${esc}]8;;${esc}\\]`
+    expect(compilerDiagnostics(line)[0]?.text).toBe('/pkg/A.swift:1:29: warning: never used [#NoUsage]')
+  })
+
+  test('runLines reports each line as it arrives and returns the whole output', async () => {
+    const seen: string[] = []
+    const result = await runLines(['/bin/sh', '-c', 'printf "a\\nb"; printf "c\\n" >&2; exit 3'], {
+      cwd: tmpdir(),
+      onLine: (line) => seen.push(line),
+    })
+    expect(result.status).toBe(3)
+    expect(seen.toSorted()).toEqual(['a', 'b', 'c'])
+    expect(result.output.split('\n').toSorted()).toEqual(['a', 'b', 'c'])
   })
 })

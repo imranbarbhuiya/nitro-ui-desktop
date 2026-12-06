@@ -110,7 +110,7 @@ bunx nitro-ui-macos run --server http://localhost:8082
 
 You can also set `NITRO_DEV_SERVER_URL=http://localhost:8082` in the environment. To launch the already-bundled Debug JS without a running dev server, pass `--no-dev-server`. To relaunch the last build without rebuilding, pass `--skip-build` (or `--launch-only`). To build without launching, like `nitro-ui ios --build-only`, pass `--build-only`.
 
-`build` and `run` print the Swift compiler's progress and diagnostics, and the summary lines of their own steps. Asset catalog, signing, and binary-editing tools stay quiet unless they warn or fail; when a tool fails, its full output is printed. Pass `--verbose` to print every tool command and all of its output.
+`build` and `run` print one progress line while the Swift package compiles, then the summary lines of their own steps. Compiler warnings are shown only for your app's own Swift and C sources, not for packages or generated code; when the build fails, every error is shown. The full compiler output is saved to `.nitro/macos/logs/build-debug.log` or `build-release.log`. Asset catalog, signing, and binary-editing tools stay quiet unless they warn or fail; when a tool fails, its full output is printed. Pass `--verbose` to print every tool command and all of its output.
 
 Forward extra launch arguments to the app binary after `--`:
 

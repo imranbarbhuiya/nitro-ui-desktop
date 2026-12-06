@@ -71,6 +71,7 @@ A build tool failed (for example `actool`, `codesign`, `vtool`, `strip`, or `hdi
 
 `prepare` prints a warning when it skips a native module (missing `Package.swift`, no `.macOS(...)` in `platforms`, or an unconditional import of `UIKit`, `MessageUI`, or `CarPlay`).
 
+- `build` shows warnings only for your app's own sources. The full compiler output, including warnings in packages, is in `.nitro/macos/logs/build-debug.log` or `build-release.log`.
 - If a linked third-party module fails to compile during `swift build`, add its package name to `nativeModules.exclude` in `macos/config.json`.
 - If a module actually works on macOS despite omitting `.macOS(...)`, add its package name to `nativeModules.include` in `macos/config.json`.
 - If importing a skipped module throws at runtime on macOS, guard the import/call with `Platform.OS`.
