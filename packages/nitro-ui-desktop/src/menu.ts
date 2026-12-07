@@ -8,7 +8,11 @@ export interface MenuItem {
   type?: MenuItemType
   label?: string
   role?: MenuItemRole
-  /** Platform-neutral accelerator, e.g. `'CmdOrCtrl+S'`, `'CmdOrCtrl+Shift+Z'`, `'Alt+K'`. */
+  /**
+   * Platform-neutral accelerator, e.g. `'CmdOrCtrl+S'`, `'CmdOrCtrl+Shift+Z'`, `'Alt+K'`.
+   * An empty string means no shortcut, also for a role that has a default one (such as `'quit'`).
+   * An unknown key makes the menu call throw.
+   */
   shortcut?: string
   enabled?: boolean
   checked?: boolean
