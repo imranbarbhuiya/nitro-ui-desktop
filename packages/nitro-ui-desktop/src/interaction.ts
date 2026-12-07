@@ -33,6 +33,7 @@ export interface DesktopInteractionOptions {
 
 export class DesktopViewAttachment {
   private readonly nativeAttachment: NativeDesktopViewAttachment
+  private options: DesktopInteractionOptions = {}
 
   constructor(view: ViewSpec, options?: DesktopInteractionOptions) {
     assertDesktopSupported('DesktopViewAttachment')
@@ -47,6 +48,7 @@ export class DesktopViewAttachment {
   }
 
   set cursor(value: CursorStyle) {
+    this.options = { ...this.options, cursor: value }
     this.nativeAttachment.cursor = value
   }
 
@@ -55,6 +57,7 @@ export class DesktopViewAttachment {
   }
 
   set tooltip(value: string | undefined) {
+    this.options = { ...this.options, tooltip: value }
     this.nativeAttachment.tooltip = value
   }
 
@@ -63,6 +66,7 @@ export class DesktopViewAttachment {
   }
 
   set focusable(value: boolean) {
+    this.options = { ...this.options, focusable: value }
     this.nativeAttachment.focusable = value
   }
 
@@ -71,6 +75,7 @@ export class DesktopViewAttachment {
   }
 
   set showsFocusRing(value: boolean) {
+    this.options = { ...this.options, showsFocusRing: value }
     this.nativeAttachment.showsFocusRing = value
   }
 
@@ -83,6 +88,7 @@ export class DesktopViewAttachment {
   }
 
   set acceptsDrop(value: boolean) {
+    this.options = { ...this.options, acceptsDrop: value }
     this.nativeAttachment.acceptsDrop = value
   }
 
@@ -94,24 +100,49 @@ export class DesktopViewAttachment {
     return this.nativeAttachment.blur()
   }
 
+  /**
+   * Applies `options`, touching only the native settings that changed. Callbacks are called
+   * through wrappers that read the latest options, so passing new function instances on every
+   * render costs nothing; only adding or removing a callback reaches native code.
+   */
   update(options: DesktopInteractionOptions): void {
-    this.nativeAttachment.cursor = options.cursor ?? 'default'
-    this.nativeAttachment.tooltip = options.tooltip
-    this.nativeAttachment.focusable = options.focusable ?? false
-    this.nativeAttachment.showsFocusRing = options.showsFocusRing ?? true
-    this.nativeAttachment.acceptsDrop = options.acceptsDrop ?? false
-    this.nativeAttachment.setDragSource(options.dragSource)
-    this.nativeAttachment.setOnHoverChange(options.onHoverChange)
-    this.nativeAttachment.setOnPointerMove(options.onPointerMove)
-    this.nativeAttachment.setOnSecondaryClick(options.onSecondaryClick)
-    this.nativeAttachment.setOnMiddleClick(options.onMiddleClick)
-    this.nativeAttachment.setOnFocusChange(options.onFocusChange)
-    this.nativeAttachment.setOnKeyDown(options.onKeyDown)
-    this.nativeAttachment.setOnKeyUp(options.onKeyUp)
-    this.nativeAttachment.setOnDragHoverChange(options.onDragHoverChange)
-    this.nativeAttachment.setOnDrop(options.onDrop)
-    this.nativeAttachment.setOnDragStart(options.onDragStart)
-    this.nativeAttachment.setOnDragEnd(options.onDragEnd)
+    const previous = this.options
+    this.options = options
+    const native = this.nativeAttachment
+    if (options.cursor !== previous.cursor) native.cursor = options.cursor ?? 'default'
+    if (options.tooltip !== previous.tooltip) native.tooltip = options.tooltip
+    if (options.focusable !== previous.focusable) native.focusable = options.focusable ?? false
+    if (options.showsFocusRing !== previous.showsFocusRing) native.showsFocusRing = options.showsFocusRing ?? true
+    if (options.acceptsDrop !== previous.acceptsDrop) native.acceptsDrop = options.acceptsDrop ?? false
+    if (options.dragSource !== previous.dragSource) native.setDragSource(options.dragSource)
+
+    const added = (key: keyof DesktopInteractionOptions): boolean | undefined => {
+      const has = options[key] !== undefined
+      return has === (previous[key] !== undefined) ? undefined : has
+    }
+    const latest = (): DesktopInteractionOptions => this.options
+    let has = added('onHoverChange')
+    if (has !== undefined) native.setOnHoverChange(has ? (hovered, x, y) => latest().onHoverChange?.(hovered, x, y) : undefined)
+    has = added('onPointerMove')
+    if (has !== undefined) native.setOnPointerMove(has ? (x, y) => latest().onPointerMove?.(x, y) : undefined)
+    has = added('onSecondaryClick')
+    if (has !== undefined) native.setOnSecondaryClick(has ? (event) => latest().onSecondaryClick?.(event) : undefined)
+    has = added('onMiddleClick')
+    if (has !== undefined) native.setOnMiddleClick(has ? (event) => latest().onMiddleClick?.(event) : undefined)
+    has = added('onFocusChange')
+    if (has !== undefined) native.setOnFocusChange(has ? (focused) => latest().onFocusChange?.(focused) : undefined)
+    has = added('onKeyDown')
+    if (has !== undefined) native.setOnKeyDown(has ? (event) => latest().onKeyDown?.(event) ?? false : undefined)
+    has = added('onKeyUp')
+    if (has !== undefined) native.setOnKeyUp(has ? (event) => latest().onKeyUp?.(event) : undefined)
+    has = added('onDragHoverChange')
+    if (has !== undefined) native.setOnDragHoverChange(has ? (over) => latest().onDragHoverChange?.(over) : undefined)
+    has = added('onDrop')
+    if (has !== undefined) native.setOnDrop(has ? (event) => latest().onDrop?.(event) : undefined)
+    has = added('onDragStart')
+    if (has !== undefined) native.setOnDragStart(has ? () => latest().onDragStart?.() : undefined)
+    has = added('onDragEnd')
+    if (has !== undefined) native.setOnDragEnd(has ? (succeeded) => latest().onDragEnd?.(succeeded) : undefined)
   }
 
   detach(): void {
@@ -135,25 +166,26 @@ export function useDesktopInteraction(
   options: DesktopInteractionOptions,
 ): RefObject<DesktopViewAttachment | null> {
   const attachmentRef = useRef<DesktopViewAttachment | null>(null)
-  const latestOptionsRef = useRef<DesktopInteractionOptions>(options)
-  latestOptionsRef.current = options
+  const attachedViewRef = useRef<ViewSpec | null>(null)
 
+  // Runs after every commit so a view that mounts or changes later still gets attached.
   useEffect(() => {
     const view = viewRef.current
-    if (view === null) {
-      return
+    if (view !== attachedViewRef.current) {
+      attachmentRef.current?.detach()
+      attachedViewRef.current = view
+      attachmentRef.current = view === null ? null : new DesktopViewAttachment(view)
     }
-    const attachment = new DesktopViewAttachment(view, latestOptionsRef.current)
-    attachmentRef.current = attachment
-    return () => {
-      attachment.detach()
-      attachmentRef.current = null
-    }
-  }, [viewRef])
+    attachmentRef.current?.update(options)
+  })
 
   useEffect(() => {
-    attachmentRef.current?.update(options)
-  }, [options])
+    return () => {
+      attachmentRef.current?.detach()
+      attachmentRef.current = null
+      attachedViewRef.current = null
+    }
+  }, [])
 
   return attachmentRef
 }
