@@ -152,7 +152,7 @@ DesktopMenu.clearDockMenu()
 
 Supported `MenuItemRole` values: `'none'`, `'about'`, `'hide'`, `'hideOthers'`, `'unhide'`, `'quit'`, `'undo'`, `'redo'`, `'cut'`, `'copy'`, `'paste'`, `'delete'`, `'selectAll'`, `'close'`, `'minimize'`, `'zoom'`, `'toggleFullscreen'`, `'front'`.
 
-- `shortcut` uses the accelerator syntax described under [Global shortcuts](#global-shortcuts), plus `+` as a key (`'Cmd++'` or `'Cmd+Plus'`). An unknown key makes `setApplicationMenu`, `showContextMenu`, `setDockMenu` and `DesktopTray.setMenu` throw.
+- `shortcut` uses the accelerator syntax described under [Global shortcuts](#global-shortcuts), plus `+` as a key (`'Cmd++'` or `'Cmd+Plus'`). An unknown key makes `setApplicationMenu`, `showContextMenu`, `setDockMenu` and `DesktopTray.setMenu` throw. An empty `shortcut` means no shortcut, and also removes a role item's default shortcut.
 - `updateMenuItem` changes items of the application menu only. `enabled` has no effect on role items, which AppKit enables from the focused view.
 - `showContextMenu` returns after the menu closes; JS does not run while it is open. Without `view`, `x` and `y` are screen points from the top-left of the primary display; with `view`, they are points in that view.
 
@@ -440,7 +440,7 @@ Outside React hooks, use `attachDesktopInteraction(view, options)` (or `new Desk
 
 All controls except `WindowToolbar` accept `SharedViewProps` (without `children`) and `size?: 'mini' | 'small' | 'regular' | 'large'`, `tooltip`, `accessibilityLabel`, and `disabled` (except `ProgressIndicator`, which has no `disabled` prop). `tintColor` is supported by `Button`, `SegmentedControl`, `Checkbox`, `RadioGroup`, `Slider`, `PopUpButton`, `DatePicker` (text color) and `SourceList` (icon color); `Switch` and `ProgressIndicator` always use the system accent color.
 
-Controlled values: when the user changes a control, its callback receives the proposed value, and the control keeps showing the prop value unless you update it. Text fields (`ComboBox`, `SearchField`, and toolbar `search` items with `searchValue`) keep what the user types while they edit, so the caret and input-method composition are not disturbed; a value you never accept is reverted when editing ends.
+Controlled values: when the user changes a control, its callback receives the proposed value, and the control keeps showing the prop value unless you update it. Text fields (`ComboBox`, `SearchField`, and toolbar `search` items with `searchValue`) keep what the user types while they edit, so the caret and input-method composition are not disturbed; a value you never accept is reverted when editing ends. A value you set that differs from the field's text is written right away, even while the user edits. During input-method composition, `onValueChange` receives only committed text, not the marked text; a value you set while the user composes replaces the composed text when composition ends.
 
 ### `Button` (`NSButton`)
 
@@ -648,7 +648,7 @@ export function SearchExample() {
 }
 ```
 
-With `sendsWholeSearchString`, `onValueChange` fires when the user presses Return or clears the field instead of on every keystroke. A ref exposes `focus()` (`SearchFieldHandle`), which returns `false` when the field is not in a window.
+With `sendsWholeSearchString`, `onValueChange` fires when the user presses Return or clears the field instead of on every keystroke. Clicking the clear button calls `onValueChange('')` once and then `onCancel`; deleting the last character calls only `onValueChange('')`. A ref exposes `focus()` (`SearchFieldHandle`), which returns `false` when the field is not in a window.
 
 ### `DatePicker` (`NSDatePicker`)
 
