@@ -1,6 +1,326 @@
 import AppKit
 import Foundation
+import NitroUIApp
+@_spi(Testing) import NitroUINavigation
+#if DEBUG
+  @_spi(Testing) import NitroUIDev
+#endif
 
 extension SelfTestRunner {
-  func runNavigationFixChecks(window: NSWindow, contentView: NSView) async {}
+  func runNavigationFixChecks(window: NSWindow, contentView: NSView) async {
+    #if DEBUG
+      await runLauncherCloseCheck()
+    #endif
+    runMainMenuCheck()
+    runOpenURLBufferCheck()
+    await runSplitToolbarChecks(window: window, contentView: contentView)
+    await runStackFixtureChecks(window: window, contentView: contentView)
+    // Replaces the main window, so it runs last.
+    await runReloadKeepsWindowCheck()
+  }
+
+  // MARK: - Dev launcher close
+
+  #if DEBUG
+    private func runLauncherCloseCheck() async {
+      var userCloses = 0
+      let closable = NitroDevUIPreview.showLauncher(onClose: { userCloses += 1 })
+      closable?.performClose(nil)
+      await sleepMs(40)
+      let closedByUser = closable?.isVisible == false && userCloses == 1
+
+      let dismissed = NitroDevUIPreview.showLauncher(onClose: { userCloses += 1 })
+      NitroDevUIPreview.hideLauncher()
+      await sleepMs(40)
+      let hiddenQuietly = dismissed?.isVisible == false && userCloses == 1
+
+      record(
+        "navFix.devLauncherClose",
+        passed: closable != nil && closedByUser && hiddenQuietly,
+        detail: "shown=\(closable != nil) closedByUser=\(closedByUser) hiddenQuietly=\(hiddenQuietly) closes=\(userCloses)"
+      )
+    }
+  #endif
+
+  // MARK: - App delegate
+
+  private func runMainMenuCheck() {
+    var actions = Set<String>()
+    func collect(_ menu: NSMenu) {
+      for item in menu.items {
+        if let action = item.action { actions.insert(NSStringFromSelector(action)) }
+        if let submenu = item.submenu { collect(submenu) }
+      }
+    }
+    if let mainMenu = NSApp.mainMenu { collect(mainMenu) }
+    let expected = [
+      "orderFrontStandardAboutPanel:", "hide:", "hideOtherApplications:", "unhideAllApplications:",
+      "performZoom:", "arrangeInFront:", "toggleFullScreen:", "terminate:",
+    ]
+    let missing = expected.filter { !actions.contains($0) }
+    record(
+      "navFix.defaultMainMenu",
+      passed: missing.isEmpty && NSApp.servicesMenu != nil,
+      detail: "missing=\(missing) services=\(NSApp.servicesMenu != nil)"
+    )
+  }
+
+  private func runOpenURLBufferCheck() {
+    let installed = delegate.openURLsHandler
+    let url = URL(string: "nitro-navfix://cold-launch")!
+    delegate.openURLsHandler = nil
+    delegate.application(NSApp, open: [url])
+    var received: [URL] = []
+    delegate.openURLsHandler = { received.append(contentsOf: $0) }
+    let deliveredWhenSet = received == [url]
+    delegate.application(NSApp, open: [url])
+    let deliveredDirectly = received == [url, url]
+    delegate.openURLsHandler = installed
+    record(
+      "navFix.openURLsBeforeHandler",
+      passed: deliveredWhenSet && deliveredDirectly,
+      detail: "whenSet=\(deliveredWhenSet) direct=\(deliveredDirectly) received=\(received.count)"
+    )
+  }
+
+  // MARK: - Split toolbar
+
+  private func toolbarItemIDs(_ window: NSWindow) -> [String] {
+    window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []
+  }
+
+  private func runSplitToolbarChecks(window: NSWindow, contentView: NSView) async {
+    window.setContentSize(NSSize(width: 900, height: 600))
+    guard await clickTab("Tab:Split", in: window, contentView: contentView) else { return }
+    _ = evalJS("globalThis.__nitroSplitBridge.setMounted(true); 'ok'")
+    await sleepMs(300)
+
+    // The gallery split hides the sidebar toggle, but its detail column still needs a Back button.
+    let toolbarInstalled = window.toolbar?.identifier == "NitroNavigationSplitToolbar"
+    let noToggle = !toolbarItemIDs(window).contains(NSToolbarItem.Identifier.toggleSidebar.rawValue)
+    _ = evalJS("globalThis.__nitroSplitBridge.pushSubDetail('NavFix'); 'ok'")
+    await sleepMs(250)
+    let backShown = toolbarItemIDs(window).contains("NitroNavigationSplitBack")
+    sendKeyDown(in: window, characters: "[", keyCode: 33, modifiers: [.command])
+    await sleepMs(250)
+    let backHiddenAfterPop = !toolbarItemIDs(window).contains("NitroNavigationSplitBack")
+    record(
+      "navFix.splitBackWithoutSidebarToggle",
+      passed: toolbarInstalled && noToggle && backShown && backHiddenAfterPop,
+      detail: "toolbar=\(toolbarInstalled) noToggle=\(noToggle) back=\(backShown) hiddenAfterPop=\(backHiddenAfterPop) items=\(toolbarItemIDs(window))"
+    )
+
+    // A collapsed split has no sidebar, so toggling it must not reveal an empty one.
+    _ = evalJS("globalThis.__nitroSplitBridge.setPrefersCollapsed(true); 'ok'")
+    await sleepMs(250)
+    let collapsed = NitroSplitDiagnostics.inspect(in: contentView).first
+    _ = NitroSplitDiagnostics.toggleSidebar(at: 0, in: contentView)
+    await sleepMs(250)
+    let afterToggle = NitroSplitDiagnostics.inspect(in: contentView).first
+    _ = evalJS("globalThis.__nitroSplitBridge.setPrefersCollapsed(false); 'ok'")
+    await sleepMs(250)
+    let expanded = NitroSplitDiagnostics.inspect(in: contentView).first
+    record(
+      "navFix.splitToggleIgnoredWhileCollapsed",
+      passed: collapsed?.isCollapsed == true && afterToggle?.sidebarCollapsed == true
+        && expanded?.isCollapsed == false && expanded?.sidebarCollapsed == false,
+      detail: "collapsed=\(String(describing: collapsed?.isCollapsed)) sidebarAfterToggle=\(String(describing: afterToggle?.sidebarCollapsed)) expanded=\(String(describing: expanded?.sidebarCollapsed))"
+    )
+
+    _ = evalJS("globalThis.__nitroSplitBridge.setMounted(false); 'ok'")
+    await sleepMs(200)
+    record(
+      "navFix.splitReleasesToolbar",
+      passed: window.toolbar == nil,
+      detail: "toolbar=\(String(describing: window.toolbar?.identifier))"
+    )
+    window.setContentSize(NSSize(width: 760, height: 560))
+  }
+
+  // MARK: - Stacks in tabs, sheets, keys
+
+  private func navFixSnapshot() -> (routes: [String: [String]], presses: [String: Int]) {
+    guard let json = evalJS("globalThis.__nitroNavigationFixesBridge.snapshot()"),
+          let data = json.data(using: .utf8),
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      return ([:], [:])
+    }
+    return (
+      (object["routes"] as? [String: [String]]) ?? [:],
+      (object["keyPresses"] as? [String: Int]) ?? [:]
+    )
+  }
+
+  private func navFixRun(_ action: String) async {
+    let result = evalJS("globalThis.__nitroNavigationFixesBridge.run('\(action)')") ?? "nil"
+    if result != "ok" {
+      record("navFix.action.\(action)", passed: false, detail: result)
+    }
+    await sleepMs(350)
+  }
+
+  private func sheetTexts(_ sheet: NSWindow?) -> [String] {
+    guard let content = sheet?.contentView else { return [] }
+    return allSubviews(in: content).compactMap { ($0 as? NSTextField)?.stringValue }
+  }
+
+  private func runStackFixtureChecks(window: NSWindow, contentView: NSView) async {
+    // The fixture replaces the gallery; going back to a tab without a navigator shows the window as it was.
+    guard await clickTab("Tab:Counter", in: window, contentView: contentView) else { return }
+    let originalTitle = window.title
+    let originalToolbar = window.toolbar
+    _ = evalJS("globalThis.__nitroMountNavigationFixes(true); 'ok'")
+    await sleepMs(500)
+    let backID = "NitroNavigationStackBack"
+
+    // Each tab's stack owns the toolbar only while it is on screen.
+    await navFixRun("firstPush")
+    let backOnFirst = toolbarItemIDs(window).contains(backID)
+    await navFixRun("showSecondTab")
+    let noBackOnSecond = !toolbarItemIDs(window).contains(backID)
+    record(
+      "navFix.stackToolbarFollowsVisibleTab",
+      passed: backOnFirst && noBackOnSecond,
+      detail: "backOnFirst=\(backOnFirst) noBackOnSecond=\(noBackOnSecond) items=\(toolbarItemIDs(window))"
+    )
+
+    // A sheet pushed while its stack is off screen opens once the stack is shown.
+    await navFixRun("firstOpenSheet")
+    let noSheetWhileHidden = window.attachedSheet == nil
+    await navFixRun("showFirstTab")
+    let sheetAfterReturn = window.attachedSheet != nil
+    record(
+      "navFix.sheetPresentedWhenStackShown",
+      passed: noSheetWhileHidden && sheetAfterReturn,
+      detail: "noSheetWhileHidden=\(noSheetWhileHidden) sheetAfterReturn=\(sheetAfterReturn) routes=\(navFixSnapshot().routes["first"] ?? [])"
+    )
+
+    // Hiding the app orders the sheet out; that is not the user closing it.
+    NSApp.hide(nil)
+    await sleepMs(400)
+    NSApp.unhide(nil)
+    await sleepMs(400)
+    let sheet = window.attachedSheet
+    let routesAfterHide = navFixSnapshot().routes["first"] ?? []
+    record(
+      "navFix.sheetSurvivesAppHide",
+      passed: sheet != nil && routesAfterHide.last == "FirstSheet",
+      detail: "sheet=\(sheet != nil) routes=\(routesAfterHide)"
+    )
+
+    // The sheet shows its title and a close button, and its screen gets key presses.
+    let header = sheet?.contentView.flatMap { root in
+      allSubviews(in: root).first { $0.identifier?.rawValue == "NitroSheetHeader" }
+    }
+    let hasTitle = sheetTexts(sheet).contains("NavFix Sheet")
+    let closeButton = sheet?.contentView.flatMap { root in
+      allSubviews(in: root).first { $0.identifier?.rawValue == "NitroSheetCloseButton" } as? NSButton
+    }
+    if let sheet {
+      sendKeyDown(in: sheet, characters: "u", keyCode: 32)
+      sendKeyDown(in: sheet, characters: "k", keyCode: 40)
+    }
+    await sleepMs(80)
+    let sheetPresses = navFixSnapshot().presses
+    record(
+      "navFix.sheetHeaderAndKeys",
+      passed: header?.isHidden == false && hasTitle && closeButton != nil
+        && sheetPresses["firstSheet"] == 1 && sheetPresses["firstHome"] == nil,
+      detail: "header=\(header != nil) title=\(hasTitle) close=\(closeButton != nil) presses=\(sheetPresses)"
+    )
+
+    // Escape closes the sheet and pops its route.
+    if let sheet {
+      sendKeyDown(in: sheet, characters: "\u{1b}", keyCode: 53)
+    }
+    await sleepMs(500)
+    let routesAfterEscape = navFixSnapshot().routes["first"] ?? []
+    let escapeClosed = window.attachedSheet == nil && routesAfterEscape == ["FirstHome", "FirstDetail"]
+
+    // So does the close button.
+    await navFixRun("firstOpenSheet")
+    let reopened = window.attachedSheet
+    let reopenedClose = reopened?.contentView.flatMap { root in
+      allSubviews(in: root).first { $0.identifier?.rawValue == "NitroSheetCloseButton" } as? NSButton
+    }
+    reopenedClose?.performClick(nil)
+    await sleepMs(500)
+    let routesAfterClose = navFixSnapshot().routes["first"] ?? []
+    let closeButtonClosed = reopened != nil && window.attachedSheet == nil
+      && routesAfterClose == ["FirstHome", "FirstDetail"]
+    record(
+      "navFix.sheetUserDismissal",
+      passed: escapeClosed && closeButtonClosed,
+      detail: "escape=\(escapeClosed) \(routesAfterEscape) closeButton=\(closeButtonClosed) \(routesAfterClose)"
+    )
+
+    // A covered screen gets no key presses; Escape with nothing focused goes back.
+    sendKeyDown(in: window, characters: "k", keyCode: 40)
+    await sleepMs(60)
+    let coveredPresses = navFixSnapshot().presses["firstHome"] ?? 0
+    window.makeFirstResponder(nil)
+    sendKeyDown(in: window, characters: "\u{1b}", keyCode: 53)
+    await sleepMs(400)
+    let routesAfterWindowEscape = navFixSnapshot().routes["first"] ?? []
+    sendKeyDown(in: window, characters: "k", keyCode: 40)
+    await sleepMs(60)
+    let visiblePresses = navFixSnapshot().presses["firstHome"] ?? 0
+    record(
+      "navFix.keysSkipCoveredScreensAndEscapeGoesBack",
+      passed: coveredPresses == 0 && routesAfterWindowEscape == ["FirstHome"] && visiblePresses == 1,
+      detail: "covered=\(coveredPresses) routes=\(routesAfterWindowEscape) visible=\(visiblePresses)"
+    )
+
+    // In nested stacks the innermost screen gets keys first, and Cmd+[ pops the inner stack.
+    await navFixRun("showSecondTab")
+    await navFixRun("secondPush")
+    await navFixRun("innerPush")
+    sendKeyDown(in: window, characters: "j", keyCode: 38)
+    await sleepMs(60)
+    let nestedPresses = navFixSnapshot().presses
+    sendKeyDown(in: window, characters: "[", keyCode: 33, modifiers: [.command])
+    await sleepMs(400)
+    let nestedRoutes = navFixSnapshot().routes
+    record(
+      "navFix.nestedStackGetsKeysAndBackFirst",
+      passed: nestedPresses["innerDetail"] == 1 && nestedPresses["fixtureRoot"] == nil
+        && nestedRoutes["inner"] == ["InnerHome"] && nestedRoutes["second"] == ["SecondHome", "SecondDetail"],
+      detail: "presses=\(nestedPresses) routes=\(nestedRoutes)"
+    )
+
+    _ = evalJS("globalThis.__nitroMountNavigationFixes(false); 'ok'")
+    await sleepMs(400)
+    record(
+      "navFix.stackRestoresWindowChrome",
+      passed: window.toolbar === originalToolbar && window.title == originalTitle,
+      detail: "toolbar=\(String(describing: window.toolbar?.identifier)) title=\(window.title) original=\(originalTitle)"
+    )
+  }
+
+  // MARK: - Reload
+
+  private func runReloadKeepsWindowCheck() async {
+    guard let original = delegate.window else { return }
+    let quitPolicy = delegate.shouldTerminateAfterLastWindowClosedHandler
+    // A reload closes the only window; with this policy that used to quit the app.
+    delegate.shouldTerminateAfterLastWindowClosedHandler = { true }
+    original.setFrame(
+      NSRect(x: original.frame.minX + 37, y: original.frame.minY - 23, width: 810, height: 590),
+      display: true
+    )
+    let expected = original.frame
+    delegate.reloadRuntime()
+    for _ in 0 ..< 100 {
+      if let window = delegate.window, window !== original { break }
+      await sleepMs(50)
+    }
+    await sleepMs(300)
+    delegate.shouldTerminateAfterLastWindowClosedHandler = quitPolicy
+    let reloaded = delegate.window
+    record(
+      "navFix.reloadKeepsWindowFrame",
+      passed: reloaded != nil && reloaded !== original && reloaded?.frame == expected,
+      detail: "expected=\(expected) actual=\(String(describing: reloaded?.frame))"
+    )
+  }
 }
