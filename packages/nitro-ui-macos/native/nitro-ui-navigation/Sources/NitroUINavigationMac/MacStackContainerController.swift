@@ -1,9 +1,10 @@
 internal import AppKit
 internal import Foundation
+internal import NitroUIRenderer
 internal import QuartzCore
 
 /// Lightweight AppKit view-controller stack used by `NavigationStack` and each column of `NavigationSplit`.
-final class MacStackContainerController: NSViewController {
+final class MacStackContainerController: NSViewController, NitroBackNavigating {
   private(set) var viewControllers: [NSViewController] = []
   var onPopRequested: ((Int) -> Void)?
   var onTopViewControllerChanged: ((NSViewController?) -> Void)?
@@ -70,6 +71,10 @@ final class MacStackContainerController: NSViewController {
     if previousTop !== viewControllers.last {
       onTopViewControllerChanged?(viewControllers.last)
     }
+  }
+
+  func navigateBack() -> Bool {
+    requestPopOne()
   }
 
   @discardableResult
@@ -150,46 +155,36 @@ final class MacStackContainerController: NSViewController {
       overlay = created
     }
 
-    guard let destinationView = NavigationSharedElementView.findElement(in: incoming.view, id: capture.elementId) else {
-      if attemptsRemaining > 0 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { [weak self, weak incoming, weak overlay] in
-          guard let self, let incoming else {
-            overlay?.removeFromSuperview()
-            return
-          }
-          self.runSharedElementTransition(
-            capture,
-            to: incoming,
-            existingOverlay: overlay,
-            attemptsRemaining: attemptsRemaining - 1
-          )
-        }
+    // The incoming screen may not have laid out its shared element yet, so try again on the next frames.
+    let retry = { [weak self, weak incoming, weak overlay] in
+      guard attemptsRemaining > 0 else {
+        overlay?.removeFromSuperview()
         return
       }
-      overlay.removeFromSuperview()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) {
+        guard let self, let incoming else {
+          overlay?.removeFromSuperview()
+          return
+        }
+        self.runSharedElementTransition(
+          capture,
+          to: incoming,
+          existingOverlay: overlay,
+          attemptsRemaining: attemptsRemaining - 1
+        )
+      }
+    }
+    guard let destinationView = NavigationSharedElementView.findElement(in: incoming.view, id: capture.elementId) else {
+      retry()
       return
     }
     let endFrame = destinationView.convert(destinationView.bounds, to: view)
     guard endFrame.width > 0.5, endFrame.height > 0.5 else {
-      if attemptsRemaining > 0 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { [weak self, weak incoming, weak overlay] in
-          guard let self, let incoming else {
-            overlay?.removeFromSuperview()
-            return
-          }
-          self.runSharedElementTransition(
-            capture,
-            to: incoming,
-            existingOverlay: overlay,
-            attemptsRemaining: attemptsRemaining - 1
-          )
-        }
-        return
-      }
-      overlay.removeFromSuperview()
+      retry()
       return
     }
 
+    let destinationAlpha = destinationView.alphaValue
     destinationView.alphaValue = 0
     NSAnimationContext.runAnimationGroup({ context in
       context.duration = 0.24
@@ -197,7 +192,7 @@ final class MacStackContainerController: NSViewController {
       overlay.animator().frame = endFrame
     }, completionHandler: {
       DispatchQueue.main.async {
-        destinationView.alphaValue = 1
+        destinationView.alphaValue = destinationAlpha
         overlay.removeFromSuperview()
       }
     })
@@ -239,13 +234,12 @@ private final class StackContainerView: NSView {
   override var isFlipped: Bool { true }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
-    if flags == .command, event.charactersIgnoringModifiers == "[" {
-      if onBackShortcut?() == true {
-        return true
-      }
+    // Nested stacks are subviews, so they get the shortcut first and the innermost stack goes back.
+    if super.performKeyEquivalent(with: event) {
+      return true
     }
-    return super.performKeyEquivalent(with: event)
+    let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+    return flags == .command && event.charactersIgnoringModifiers == "[" && onBackShortcut?() == true
   }
 
   override func cancelOperation(_ sender: Any?) {

@@ -24,6 +24,14 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
     (view as? FlippedView)?.setSystemBackgroundColor(.windowBackgroundColor)
   }
 
+  /// Whether the screen paints the window background behind its content. A split's sidebar turns it off.
+  var fillsBackground = true {
+    didSet {
+      guard fillsBackground != oldValue else { return }
+      (view as? FlippedView)?.setSystemBackgroundColor(fillsBackground ? .windowBackgroundColor : nil)
+    }
+  }
+
   var onAndroidBackPress: (any Callback<(), Void>)? {
     get { nil }
     set {}
@@ -122,7 +130,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
 
   var resolvedSheetDetentFraction: CGFloat {
     guard let detents = sheetDetents, !detents.isEmpty else { return 0.72 }
-    let idx = Int(sheetInitialDetentIndex ?? 0)
+    guard let idx = Int(exactly: sheetInitialDetentIndex ?? 0) else { return CGFloat(detents[0]) }
     if idx == -1 {
       return CGFloat(detents.last ?? 0.72)
     }
@@ -140,8 +148,10 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
     if detents.contains(where: { $0 <= 0 || $0 > 1 }) {
       throw RuntimeError("sheetAllowedDetents heights must be above 0 and at most 1.")
     }
-    if let index = sheetInitialDetentIndex, index != -1, !detents.indices.contains(Int(index)) {
-      throw RuntimeError("sheetInitialDetentIndex \(Int(index)) is out of range for \(detents.count) sheet heights.")
+    if let index = sheetInitialDetentIndex, index != -1 {
+      guard let position = Int(exactly: index), detents.indices.contains(position) else {
+        throw RuntimeError("sheetInitialDetentIndex \(index) is out of range for \(detents.count) sheet heights.")
+      }
     }
     notifyParentScreenMetadataChanged()
   }

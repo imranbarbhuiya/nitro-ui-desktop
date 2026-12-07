@@ -4,6 +4,7 @@ internal import NitroModules
 internal import NitroUIRenderer
 
 /// Diagnostics snapshot for verifying native `NSSplitViewController` state in self-tests and autopilot.
+@_spi(NitroUITesting)
 public struct NitroSplitDiagnosticsSnapshot {
   public let isCollapsed: Bool
   public let sidebarCollapsed: Bool
@@ -15,6 +16,7 @@ public struct NitroSplitDiagnosticsSnapshot {
   public let isSidebarItem: Bool
 }
 
+@_spi(NitroUITesting)
 public enum NitroSplitDiagnostics {
   @MainActor
   public static func inspect(in root: NSView) -> [NitroSplitDiagnosticsSnapshot] {
@@ -68,14 +70,15 @@ public enum NitroSplitDiagnostics {
   }
 }
 
-private final class SplitHostView: FlippedView {
+private final class SplitHostView: NavigatorHostView {
   weak var owner: HybridNavigationSplit?
 }
 
 final class NitroSplitViewController: NSSplitViewController {
   var onDidLayout: (() -> Void)?
   var onDidResizeSubviews: (() -> Void)?
-  var onWindowChanged: ((NSWindow?) -> Void)?
+  /// Whether the sidebar can be shown. A collapsed split shows its routes in one column, so it has no sidebar.
+  var canToggleSidebar: (() -> Bool)?
 
   override func viewDidLayout() {
     super.viewDidLayout()
@@ -84,13 +87,19 @@ final class NitroSplitViewController: NSSplitViewController {
 
   override func viewDidAppear() {
     super.viewDidAppear()
-    onWindowChanged?(view.window)
     onDidLayout?()
   }
 
-  override func viewWillDisappear() {
-    super.viewWillDisappear()
-    onWindowChanged?(nil)
+  override func toggleSidebar(_ sender: Any?) {
+    guard canToggleSidebar?() ?? true else { return }
+    super.toggleSidebar(sender)
+  }
+
+  override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+    if item.action == #selector(toggleSidebar(_:)), canToggleSidebar?() == false {
+      return false
+    }
+    return super.validateUserInterfaceItem(item)
   }
 
   override func splitViewDidResizeSubviews(_ notification: Notification) {
@@ -99,91 +108,16 @@ final class NitroSplitViewController: NSSplitViewController {
   }
 }
 
-private final class SplitToolbarDelegate: NSObject, NSToolbarDelegate {
-  static let toolbarIdentifier = NSToolbar.Identifier("NitroNavigationSplitToolbar")
-  static let backItemIdentifier = NSToolbarItem.Identifier("NitroNavigationSplitBack")
-
-  var showsSidebarToggle: Bool = true
-  var showsBackButton: Bool = false
-  var onBack: (() -> Void)?
-  var onToggleSidebar: (() -> Void)?
-
-  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    [.toggleSidebar, Self.backItemIdentifier, .sidebarTrackingSeparator, .flexibleSpace]
-  }
-
-  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    var items: [NSToolbarItem.Identifier] = []
-    if showsSidebarToggle {
-      items.append(.toggleSidebar)
-    }
-    items.append(.sidebarTrackingSeparator)
-    if showsBackButton {
-      items.append(Self.backItemIdentifier)
-    }
-    items.append(.flexibleSpace)
-    return items
-  }
-
-  func toolbar(
-    _ toolbar: NSToolbar,
-    itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
-    willBeInsertedIntoToolbar flag: Bool
-  ) -> NSToolbarItem? {
-    if itemIdentifier == .toggleSidebar {
-      let item = NSToolbarItem(itemIdentifier: .toggleSidebar)
-      item.label = "Sidebar"
-      item.paletteLabel = "Toggle Sidebar"
-      item.toolTip = "Toggle Sidebar"
-      item.image = NSImage(systemSymbolName: "sidebar.leading", accessibilityDescription: "Toggle Sidebar")
-      item.isNavigational = true
-      item.target = self
-      item.action = #selector(handleToggleSidebar(_:))
-      return item
-    }
-    if itemIdentifier == Self.backItemIdentifier {
-      let item = NSToolbarItem(itemIdentifier: Self.backItemIdentifier)
-      item.label = "Back"
-      item.paletteLabel = "Back"
-      item.toolTip = "Go Back"
-      item.image = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: "Back")
-      item.isNavigational = true
-      item.target = self
-      item.action = #selector(handleBack(_:))
-      return item
-    }
-    return nil
-  }
-
-  @objc private func handleToggleSidebar(_ sender: Any?) {
-    onToggleSidebar?()
-  }
-
-  @objc private func handleBack(_ sender: Any?) {
-    onBack?()
-  }
-}
-
-private final class InspectorSheetController: NSViewController {
-  var onDidDisappear: (() -> Void)?
-
-  override func loadView() {
-    view = FlippedView(frame: NSRect(x: 0, y: 0, width: 340, height: 420))
-  }
-
-  override func viewDidDisappear() {
-    super.viewDidDisappear()
-    onDidDisappear?()
-  }
-}
-
 final class HybridNavigationSplit: HybridNavigationSplitSpec {
   typealias AllowedChildrenType = HybridNavigationScreen
 
-  let view: NSView
+  private static let toolbarIdentifier = NSToolbar.Identifier("NitroNavigationSplitToolbar")
+  private static let backItemIdentifier = NSToolbarItem.Identifier("NitroNavigationSplitBack")
+
   private let hostView = SplitHostView()
+  var view: NSView { hostView }
   let layoutNode = LayoutNode()
-  weak var parentReference: (any HybridViewSpec)?
+  var parentReference: (any HybridViewSpec)?
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
 
   let splitController = NitroSplitViewController()
@@ -195,14 +129,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
   private let contentItem: NSSplitViewItem
   private let inspectorItem: NSSplitViewItem
   private var inspectorItemAdded = false
-  private var inspectorSheetWrapper: InspectorSheetController?
+  private var inspectorSheet: SheetHostController?
 
   private var sidebarCollapsedObserver: NSKeyValueObservation?
   private var inspectorCollapsedObserver: NSKeyValueObservation?
 
-  private let ownToolbarDelegate = SplitToolbarDelegate()
-  private var ownsWindowToolbar = false
-  private weak var attachedWindow: NSWindow?
+  private let windowToolbar = NavigatorWindowToolbar(
+    identifier: toolbarIdentifier,
+    delegate: NavigatorToolbarDelegate(backItemIdentifier: backItemIdentifier, hasSidebar: true)
+  )
 
   // The first screen is placeholder, the second is inspector, and the rest are routes starting with sidebar.
   private var screens: [HybridNavigationScreen] = []
@@ -237,8 +172,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
 
   var showsSidebarToggle = true {
     didSet {
-      ownToolbarDelegate.showsSidebarToggle = showsSidebarToggle
-      syncOwnToolbar()
+      syncWindowTitleAndToolbar()
     }
   }
 
@@ -283,7 +217,6 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
   }
 
   override init() throws {
-    view = hostView
     sidebarItem = NSSplitViewItem(sidebarWithViewController: primary)
     contentItem = NSSplitViewItem(viewController: secondary)
     if #available(macOS 14.0, *) {
@@ -294,6 +227,9 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     try super.init()
 
     hostView.owner = self
+    hostView.onWindowChanged = { [weak self] in
+      self?.handleWindowChanged()
+    }
 
     sidebarItem.canCollapse = true
     sidebarItem.allowsFullHeightLayout = true
@@ -319,8 +255,8 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     splitController.onDidResizeSubviews = { [weak self] in
       self?.handleSplitDidResize()
     }
-    splitController.onWindowChanged = { [weak self] window in
-      self?.handleWindowChanged(window)
+    splitController.canToggleSidebar = { [weak self] in
+      self?.isCollapsed == false
     }
 
     secondary.onPopRequested = { [weak self] count in
@@ -330,23 +266,18 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
       self?.syncWindowTitleAndToolbar()
     }
 
-    ownToolbarDelegate.onToggleSidebar = { [weak self] in
+    windowToolbar.delegate.onToggleSidebar = { [weak self] in
       self?.splitController.toggleSidebar(nil)
     }
-    ownToolbarDelegate.onBack = { [weak self] in
+    windowToolbar.delegate.onBack = { [weak self] in
       _ = self?.secondary.requestPopOne()
     }
+    windowToolbar.onOtherReleased = { [weak self] window in
+      guard let self, self.view.window === window else { return }
+      self.syncWindowTitleAndToolbar()
+    }
 
-    sidebarCollapsedObserver = sidebarItem.observe(\.isCollapsed, options: [.old, .new]) { [weak self] _, _ in
-      guard let self, !self.isUpdatingCollapseProgrammatically else { return }
-      self.reportDisplayModeSoon()
-    }
-    inspectorCollapsedObserver = inspectorItem.observe(\.isCollapsed, options: [.old, .new]) { [weak self] item, change in
-      guard let self, !self.isUpdatingInspectorProgrammatically else { return }
-      if change.oldValue == false, item.isCollapsed == true, self.inspectorVisible {
-        self.didCloseInspectorFromUser()
-      }
-    }
+    installObserversIfNeeded()
   }
 
   deinit {
@@ -366,7 +297,6 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     if splitController.view.superview !== hostView {
       hostView.addSubview(splitController.view)
     }
-    handleWindowChanged(hostView.window)
     evaluateCollapsedState()
     updateControllers(animated: false)
     applyPreferredDisplayMode()
@@ -376,7 +306,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
 
   private func installObserversIfNeeded() {
     if sidebarCollapsedObserver == nil {
-      sidebarCollapsedObserver = sidebarItem.observe(\.isCollapsed, options: [.old, .new]) { [weak self] _, _ in
+      sidebarCollapsedObserver = sidebarItem.observe(\.isCollapsed) { [weak self] _, _ in
         guard let self, !self.isUpdatingCollapseProgrammatically else { return }
         self.reportDisplayModeSoon()
       }
@@ -397,13 +327,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     inspectorCollapsedObserver?.invalidate()
     inspectorCollapsedObserver = nil
 
-    if ownsWindowToolbar, let window = attachedWindow,
-       window.toolbar?.identifier == SplitToolbarDelegate.toolbarIdentifier {
-      window.toolbar = nil
-    }
-    ownsWindowToolbar = false
-    attachedWindow = nil
-
+    windowToolbar.release()
     dismissInspectorSheetIfNeeded()
     primary.detachAll()
     secondary.detachAll()
@@ -471,20 +395,29 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
   }
 
   func showSidebar() throws {
-    if isCollapsed { return }
-    if sidebarItem.isCollapsed {
-      sidebarItem.isCollapsed = false
-      applyPreferredSidebarWidthIfPossible()
-    }
-    reportDisplayMode()
+    setSidebarCollapsed(false)
   }
 
   func hideSidebar() throws {
-    if isCollapsed { return }
-    if !sidebarItem.isCollapsed {
-      sidebarItem.isCollapsed = true
+    setSidebarCollapsed(true)
+  }
+
+  private func setSidebarCollapsed(_ collapsed: Bool) {
+    guard !isCollapsed, sidebarItem.isCollapsed != collapsed else { return }
+    if isInWindow {
+      NSAnimationContext.runAnimationGroup({ _ in
+        sidebarItem.animator().isCollapsed = collapsed
+      }, completionHandler: { [weak self] in
+        guard let self, !collapsed else { return }
+        self.applyPreferredSidebarWidthIfPossible()
+      })
+    } else {
+      sidebarItem.isCollapsed = collapsed
+      if !collapsed {
+        applyPreferredSidebarWidthIfPossible()
+      }
     }
-    reportDisplayMode()
+    reportDisplayModeSoon()
   }
 
   func addOnInspectorHiddenListener(listener: any Callback<(), Void>) throws -> ListenerSubscription {
@@ -496,7 +429,9 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
   }
 
   func screenMetadataChanged(_ screen: HybridNavigationScreen) {
-    _ = screen
+    if screen === screens.dropFirst().first, let inspectorSheet {
+      configure(inspectorSheet, for: screen)
+    }
     syncWindowTitleAndToolbar()
   }
 
@@ -580,9 +515,6 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
   }
 
   private func handleSplitDidLayout() {
-    if let window = splitController.view.window, attachedWindow !== window {
-      handleWindowChanged(window)
-    }
     evaluateCollapsedState()
     if !hasAppliedInitialSidebarWidth {
       applyPreferredSidebarWidthIfPossible()
@@ -595,55 +527,31 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     reportDisplayModeSoon()
   }
 
-  private func handleWindowChanged(_ window: NSWindow?) {
-    if attachedWindow === window { return }
-    attachedWindow = window
-    guard let window else { return }
-    if window.toolbar == nil && showsSidebarToggle {
-      let toolbar = NSToolbar(identifier: SplitToolbarDelegate.toolbarIdentifier)
-      toolbar.delegate = ownToolbarDelegate
-      toolbar.displayMode = .iconOnly
-      toolbar.allowsUserCustomization = false
-      window.toolbar = toolbar
-      window.toolbarStyle = .unified
-      ownsWindowToolbar = true
-    }
-    syncWindowTitleAndToolbar()
-  }
-
-  private func syncOwnToolbar() {
-    guard let window = attachedWindow else { return }
-    if ownsWindowToolbar, let toolbar = window.toolbar,
-       toolbar.identifier == SplitToolbarDelegate.toolbarIdentifier {
-      let desired = ownToolbarDelegate.toolbarDefaultItemIdentifiers(toolbar)
-      let current = toolbar.items.map(\.itemIdentifier)
-      if current != desired {
-        while !toolbar.items.isEmpty {
-          toolbar.removeItem(at: 0)
-        }
-        for (idx, id) in desired.enumerated() {
-          toolbar.insertItem(withItemIdentifier: id, at: idx)
-        }
-      }
-    } else if window.toolbar == nil && showsSidebarToggle {
-      handleWindowChanged(window)
+  /// The toolbar and the inspector sheet need a window, so they are applied, or given up, whenever the split moves.
+  private func handleWindowChanged() {
+    if view.window == nil {
+      windowToolbar.release()
+    } else {
+      syncWindowTitleAndToolbar()
+      updateInspector()
     }
   }
 
   private func syncWindowTitleAndToolbar() {
-    let canGoBack = secondary.viewControllers.count > 1
-    ownToolbarDelegate.showsBackButton = canGoBack
-    syncOwnToolbar()
+    guard let window = view.window, windowToolbar.claim(window) else { return }
+    let topScreen = secondary.topViewController.flatMap { topVC in
+      screens.first(where: { $0.viewController.viewController === topVC })
+    }
+    let delegate = windowToolbar.delegate
+    delegate.showsSidebarToggle = showsSidebarToggle
+    delegate.isSidebarToggleEnabled = !isCollapsed
+    delegate.showsBackButton = secondary.viewControllers.count > 1
+    delegate.headerTint = topScreen?.headerTint
+    windowToolbar.reloadItems()
+    window.toolbar?.validateVisibleItems()
 
-    guard let window = attachedWindow else { return }
-    // Only set window title when we own the toolbar or no toolbar custom title is active.
-    if ownsWindowToolbar || window.toolbar == nil {
-      if let topVC = secondary.topViewController,
-         let screen = screens.first(where: { $0.viewController.viewController === topVC }) {
-        if screen.headerShown, let title = screen.title, !title.isEmpty {
-          window.title = title
-        }
-      }
+    if let topScreen, topScreen.headerShown, let title = topScreen.title, !title.isEmpty {
+      windowToolbar.setTitle(title)
     }
   }
 
@@ -655,9 +563,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     if prefersCollapsed {
       shouldCollapse = true
     } else if width > 0 {
-      let minSide = CGFloat(minimumSidebarWidth ?? 180)
-      let minDet = CGFloat(minimumDetailWidth ?? 320)
-      shouldCollapse = width < (minSide + minDet)
+      shouldCollapse = width < sidebarItem.minimumThickness + contentItem.minimumThickness
     } else {
       shouldCollapse = false
     }
@@ -680,6 +586,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
       applyPreferredSidebarWidthIfPossible()
     }
     updateInspector()
+    syncWindowTitleAndToolbar()
 
     let currentListeners = Array(collapsedListeners.values)
     for listener in currentListeners {
@@ -754,6 +661,10 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     let details = Array(routes.dropFirst())
 
     let sidebarControllers: [NSViewController] = isCollapsed ? [] : Array(routes.prefix(1))
+    // The sidebar column shows the system sidebar material, so its screen must not paint over it.
+    for screen in screens {
+      screen.fillsBackground = !sidebarControllers.contains { $0 === screen.viewController.viewController }
+    }
     let secondaryControllers: [NSViewController]
     if isCollapsed {
       secondaryControllers = routes.isEmpty ? [placeholder.viewController.viewController] : routes
@@ -830,34 +741,38 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
   }
 
   private func presentInspectorSheetIfNeeded() {
-    guard isInWindow, inspectorSheetWrapper == nil else { return }
+    guard isInWindow, inspectorSheet == nil else { return }
     if inspectorItemAdded {
       splitController.removeSplitViewItem(inspectorItem)
       inspectorItemAdded = false
     }
-    let sheet = InspectorSheetController()
-    sheet.addChild(inspector)
-    inspector.view.frame = sheet.view.bounds
-    inspector.view.autoresizingMask = [.width, .height]
-    sheet.view.addSubview(inspector.view)
-    sheet.onDidDisappear = { [weak self] in
-      guard let self else { return }
-      self.inspectorSheetWrapper = nil
-      if self.inspectorVisible {
-        self.didCloseInspectorFromUser()
-      }
+    let sheet = SheetHostController()
+    sheet.preferredSheetSize = NSSize(width: 340, height: 420)
+    if let screen = screens.dropFirst().first {
+      configure(sheet, for: screen)
     }
-    inspectorSheetWrapper = sheet
+    sheet.addChild(inspector)
+    sheet.attachContentView(inspector.view)
+    sheet.onUserDismiss = { [weak self] in
+      guard let self else { return }
+      self.dismissInspectorSheetIfNeeded()
+      self.didCloseInspectorFromUser()
+    }
+    inspectorSheet = sheet
     splitController.presentAsSheet(sheet)
   }
 
+  private func configure(_ sheet: SheetHostController, for screen: HybridNavigationScreen) {
+    sheet.headerShown = screen.headerShown
+    sheet.headerTitle = screen.title ?? ""
+    sheet.headerTint = screen.headerTint
+  }
+
   private func dismissInspectorSheetIfNeeded() {
-    guard let sheet = inspectorSheetWrapper else { return }
-    sheet.onDidDisappear = nil
-    inspectorSheetWrapper = nil
-    if sheet.presentingViewController != nil {
-      splitController.dismiss(sheet)
-    }
+    guard let sheet = inspectorSheet else { return }
+    sheet.onUserDismiss = nil
+    inspectorSheet = nil
+    sheet.presentingViewController?.dismiss(sheet)
     inspector.view.removeFromSuperview()
     inspector.removeFromParent()
   }

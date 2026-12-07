@@ -165,8 +165,7 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
   }
 
   private func applySelection() {
-    let idx = Int(selectedIndex)
-    guard idx >= 0, idx < tabController.tabViewItems.count else { return }
+    guard let idx = Int(exactly: selectedIndex), idx >= 0, idx < tabController.tabViewItems.count else { return }
     if tabController.selectedTabViewItemIndex == idx { return }
     tabController.selectedTabViewItemIndex = idx
   }
