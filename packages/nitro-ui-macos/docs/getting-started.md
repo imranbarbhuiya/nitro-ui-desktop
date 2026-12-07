@@ -102,6 +102,8 @@ bunx nitro-ui-macos run --server http://localhost:8082
 
 While it runs, `start` records its process and port in `.nitro/macos/dev-server.json`. `run` warns when the dev server it is about to use wasn't started by `nitro-ui-macos start` for this app.
 
+Like `nitro-ui start`, the dev server listens on every network interface so apps on other devices can reach it, and it advertises itself over Bonjour. Its endpoints have no authentication: anyone on the same network can download your app's JavaScript bundle and make it open your app's source files in your editor. Run it on networks you trust.
+
 ### Logs
 
 - JavaScript `console` output goes to the macOS unified log (NitroUI's `Logger`, category `JavaScript`). The `macos:start` terminal prints it for the Debug app as `[JS] info ...` lines, the same way the NitroUI dev server prints iOS logs, along with the app binary's own native log messages as `[macOS] ...` lines. Messages from system frameworks and Nitro Modules' internal info messages are left out; Console.app shows them.
