@@ -152,6 +152,9 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     if options.closable ?? true { mask.insert(.closable) }
     if options.minimizable ?? true { mask.insert(.miniaturizable) }
     if options.resizable ?? true { mask.insert(.resizable) }
+    // Title bar styles other than the default extend the content under the title bar. Start with
+    // that mask so the content size below is the size the window keeps.
+    if (options.titleBarStyle ?? .default) != .default { mask.insert(.fullSizeContentView) }
 
     let window = DesktopManagedWindow(
       contentRect: NSRect(origin: .zero, size: contentSize),
@@ -384,9 +387,17 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     if !handleWindowShouldClose() {
       return
     }
+    Self.endAttachedSheet(of: window)
     bypassingShouldClose = true
     window.close()
     bypassingShouldClose = false
+  }
+
+  /// Ends an open sheet so the dialog promise waiting on it settles as cancelled.
+  private static func endAttachedSheet(of window: NSWindow) {
+    if let sheet = window.attachedSheet {
+      window.endSheet(sheet, returnCode: .abort)
+    }
   }
 
   func destroy() throws {
@@ -505,6 +516,9 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
 
   fileprivate func handleWindowWillClose() {
     guard !isDestroyed else { return }
+    if let window = nsWindow {
+      Self.endAttachedSheet(of: window)
+    }
     emitCloseOnce()
     // Defer teardown to the next runloop turn so JS close listeners can flush React unmount first.
     DispatchQueue.main.async { [weak self] in
@@ -582,10 +596,7 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     if let window = nsWindow {
       delegateProxy.owner = nil
       MainActor.assumeIsolated {
-        // Ending an open sheet settles the dialog promise waiting on it.
-        if let sheet = window.attachedSheet {
-          window.endSheet(sheet, returnCode: .abort)
-        }
+        Self.endAttachedSheet(of: window)
         NitroWindowTeardown.teardown(window)
       }
     }
