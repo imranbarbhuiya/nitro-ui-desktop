@@ -1813,7 +1813,8 @@ final class SelfTestRunner {
       }
     }
 
-    // 3. Images tab: NitroImageView exposes .image role and SF Symbol accessibility label.
+    // 3. Images tab: images keep the .image role, and those without a label or tap stay out of the accessibility
+    // tree, like UIImageView.
     var imageRoleOk = false
     var symbolLabelOk = false
     if await clickTab("Tab:Images", in: window, contentView: contentView) {
@@ -1822,7 +1823,7 @@ final class SelfTestRunner {
         String(describing: type(of: $0)) == "NitroImageView"
       }
       imageRoleOk = !imgViews.isEmpty && imgViews.allSatisfy {
-        $0.isAccessibilityElement() && $0.accessibilityRole() == .image
+        !$0.isAccessibilityElement() && $0.accessibilityRole() == .image
       }
       symbolLabelOk = imgViews.contains { view in
         let label = view.accessibilityLabel() ?? ""
