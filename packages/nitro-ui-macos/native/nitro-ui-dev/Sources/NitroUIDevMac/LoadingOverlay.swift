@@ -30,7 +30,6 @@ final class ReloadAnimation {
     if let panel {
       statusLabel?.stringValue = mode.label
       position(panel)
-      panel.orderFront(nil)
       return
     }
 
@@ -79,26 +78,20 @@ final class ReloadAnimation {
     self.statusLabel = label
     self.spinner = indicator
     position(panel)
-    panel.orderFront(nil)
   }
 
   func hide() {
     DevSession.shared.isReloading = false
     spinner?.stopAnimation(nil)
-    panel?.orderOut(nil)
+    DevTools.hide(panel)
     panel = nil
     statusLabel = nil
     spinner = nil
   }
 
   private func position(_ panel: NSPanel) {
-    if let host = DevTools.hostWindow {
-      let frame = host.frame
-      let size = panel.frame.size
-      panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.maxY - size.height - 44))
-    } else {
-      panel.center()
-    }
+    let size = panel.frame.size
+    DevTools.show(panel) { NSPoint(x: $0.midX - size.width / 2, y: $0.maxY - size.height - 44) }
   }
 }
 #endif

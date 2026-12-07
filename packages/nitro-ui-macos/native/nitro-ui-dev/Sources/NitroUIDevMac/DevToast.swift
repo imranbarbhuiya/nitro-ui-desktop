@@ -60,19 +60,13 @@ final class Toast: NSObject {
       button.centerYAnchor.constraint(equalTo: surface.centerYAnchor),
     ])
 
-    if let host = DevTools.hostWindow {
-      let frame = host.frame
-      panel.setFrameOrigin(NSPoint(x: frame.midX - 140, y: frame.maxY - 68))
-    } else {
-      panel.center()
-    }
-    panel.orderFront(nil)
+    DevTools.show(panel) { NSPoint(x: $0.midX - 140, y: $0.maxY - 68) }
     self.panel = panel
   }
 
   func hide() {
     onPress = nil
-    panel?.orderOut(nil)
+    DevTools.hide(panel)
     panel = nil
   }
 

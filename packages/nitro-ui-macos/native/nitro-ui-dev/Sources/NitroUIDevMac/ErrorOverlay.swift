@@ -32,15 +32,18 @@ final class ErrorSheet: NSObject {
   func show(_ message: String, title: String) {
     ReloadAnimation.shared.hide()
     let id: UUID
+    let needsSymbolication: Bool
     if let existing = reports.firstIndex(where: { $0.message == message && $0.title == title }) {
       reports[existing].occurrences += 1
       selectedIndex = existing
       id = reports[existing].id
+      needsSymbolication = reports[existing].frames.isEmpty
     } else {
       let report = ErrorReport(message: message, title: title)
       id = report.id
       reports.append(report)
       selectedIndex = reports.count - 1
+      needsSymbolication = true
     }
 
     let isWarning = title.hasSuffix("Warning")
@@ -48,7 +51,9 @@ final class ErrorSheet: NSObject {
       sheetRequested = true
     }
     refreshUI()
-    symbolicate(id, message)
+    if needsSymbolication {
+      symbolicate(id, message)
+    }
   }
 
   func showLoadError(_ message: String, title: String) {
@@ -132,7 +137,7 @@ final class ErrorSheet: NSObject {
         self?.present()
       }
     }
-    warningBanner?.show(errors: errorCount, warnings: warningCount, relativeTo: DevTools.hostWindow)
+    warningBanner?.show(errors: errorCount, warnings: warningCount)
   }
 
   private func triggerReload() {
@@ -642,6 +647,7 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
 @MainActor
 private final class WarningBannerController: NSObject {
   private var panel: NSPanel?
+  private var button: NSButton?
   private let onOpen: () -> Void
 
   init(onOpen: @escaping () -> Void) {
@@ -649,12 +655,17 @@ private final class WarningBannerController: NSObject {
     super.init()
   }
 
-  func show(errors: Int, warnings: Int, relativeTo hostWindow: NSWindow?) {
-    hide()
+  func show(errors: Int, warnings: Int) {
     var parts: [String] = []
     if errors > 0 { parts.append("\(errors) \(errors == 1 ? "Error" : "Errors")") }
     if warnings > 0 { parts.append("\(warnings) \(warnings == 1 ? "Warning" : "Warnings")") }
     let title = parts.joined(separator: " · ")
+
+    if let panel, let button {
+      button.title = title
+      place(panel)
+      return
+    }
 
     let panel = NSPanel(
       contentRect: NSRect(x: 0, y: 0, width: 220, height: 34),
@@ -671,20 +682,19 @@ private final class WarningBannerController: NSObject {
     button.bezelStyle = .rounded
     button.frame = NSRect(x: 4, y: 3, width: 212, height: 28)
     panel.contentView?.addSubview(button)
-
-    if let hostWindow {
-      let frame = hostWindow.frame
-      panel.setFrameOrigin(NSPoint(x: frame.midX - 110, y: frame.minY + 18))
-    } else {
-      panel.center()
-    }
-    panel.orderFront(nil)
     self.panel = panel
+    self.button = button
+    place(panel)
+  }
+
+  private func place(_ panel: NSPanel) {
+    DevTools.show(panel) { NSPoint(x: $0.midX - 110, y: $0.minY + 18) }
   }
 
   func hide() {
-    panel?.orderOut(nil)
+    DevTools.hide(panel)
     panel = nil
+    button = nil
   }
 
   @objc private func clicked() {

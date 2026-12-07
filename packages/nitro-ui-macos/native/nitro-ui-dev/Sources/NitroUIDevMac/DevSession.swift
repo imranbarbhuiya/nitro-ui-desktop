@@ -31,7 +31,18 @@ public final class DevSession {
     ErrorSheet.shared.hide()
     DevMenu.shared.hide()
     Toast.shared.hide()
+    // These call into the runtime that is about to go away.
+    ErrorSheet.shared.onReload = nil
+    DevMenu.shared.onSwitchServer = nil
+    keepCurrentServer()
     runtime = nil
+  }
+
+  /// Reloads from the same server, whoever started the reload, unless another server was picked.
+  private func keepCurrentServer() {
+    if pendingServer == nil, let current = session?.serverURL {
+      pendingServer = (current, false)
+    }
   }
 
   public func triggerReload() {
@@ -39,12 +50,10 @@ public final class DevSession {
       onReload()
       return
     }
-    if let current = session?.serverURL {
-      pendingServer = (current, false)
-    }
     if let delegate = NSApp.delegate as? NitroUIAppDelegate {
       delegate.reloadRuntime()
     } else if let register = registerAppModules, let loaded = onAppLoaded {
+      keepCurrentServer()
       showLauncher(registerAppModules: register, onAppLoaded: loaded)
     }
   }
@@ -98,7 +107,8 @@ public final class DevSession {
           DevBundleLoader.discard(load)
           DevLauncher.hideLoading()
           Launcher.shared.showWithError(
-            "Dev client failed to start: \(error.localizedDescription)",
+            "Dev client failed to start: \(error.localizedDescription). If it names a missing module, "
+              + "register the app's modules in your NitroUIAppDelegate's registerAppModules().",
             attemptedURL: serverURL,
             onOpen: { [weak self] url, saved in self?.load(from: url, useSavedBundle: saved) }
           )
@@ -129,7 +139,7 @@ public final class DevSession {
           do {
             try await DevBundleLoader.save(load, from: serverURL)
           } catch {
-            print("Could not cache Debug bundle:", error)
+            ErrorSheet.shared.show("Could not cache the Debug bundle: \(error.localizedDescription)", title: "Warning")
           }
         case .buildError(_, let title, let message):
           DevBundleLoader.discard(load)

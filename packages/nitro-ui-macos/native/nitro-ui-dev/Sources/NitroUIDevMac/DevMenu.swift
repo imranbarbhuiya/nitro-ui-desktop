@@ -15,6 +15,7 @@ final class DevMenu: NSObject, NSWindowDelegate {
   private var panel: NSPanel?
   private var statusLabel: NSTextField?
   private var serverLabel: NSTextField?
+  private var copyServerButton: NSButton?
 
   private override init() {
     super.init()
@@ -37,7 +38,7 @@ final class DevMenu: NSObject, NSWindowDelegate {
     }
 
     let panel = NSPanel(
-      contentRect: NSRect(x: 0, y: 0, width: 320, height: 196),
+      contentRect: NSRect(x: 0, y: 0, width: 320, height: 232),
       styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel],
       backing: .buffered,
       defer: false
@@ -50,7 +51,7 @@ final class DevMenu: NSObject, NSWindowDelegate {
     panel.delegate = self
 
     let surface = DevSurfaceView(
-      frame: NSRect(x: 0, y: 0, width: 320, height: 196),
+      frame: NSRect(x: 0, y: 0, width: 320, height: 232),
       fillColor: .windowBackgroundColor
     )
     panel.contentView = surface
@@ -98,6 +99,12 @@ final class DevMenu: NSObject, NSWindowDelegate {
     stack.addArrangedSubview(switchButton)
     switchButton.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
 
+    let copyButton = NSButton(title: "Copy Server URL", target: self, action: #selector(copyServerURLClicked))
+    copyButton.bezelStyle = .rounded
+    copyServerButton = copyButton
+    stack.addArrangedSubview(copyButton)
+    copyButton.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+
     let closeButton = NSButton(title: "Close", target: self, action: #selector(closeClicked))
     closeButton.bezelStyle = .rounded
     closeButton.keyEquivalent = "\u{1b}"
@@ -113,16 +120,18 @@ final class DevMenu: NSObject, NSWindowDelegate {
 
   func hide() {
     panel?.orderOut(nil)
-    panel = nil
-    statusLabel = nil
-    serverLabel = nil
-    ErrorSheet.shared.updateNotification()
+    clearPanel()
   }
 
   func windowWillClose(_ notification: Notification) {
+    clearPanel()
+  }
+
+  private func clearPanel() {
     panel = nil
     statusLabel = nil
     serverLabel = nil
+    copyServerButton = nil
     ErrorSheet.shared.updateNotification()
   }
 
@@ -130,7 +139,9 @@ final class DevMenu: NSObject, NSWindowDelegate {
     let dot = isConnected ? "● Connected" : "○ Disconnected"
     statusLabel?.stringValue = dot
     statusLabel?.textColor = isConnected ? .systemGreen : .systemOrange
-    serverLabel?.stringValue = DevSession.shared.session?.serverURL ?? "No dev server"
+    let serverURL = DevSession.shared.session?.serverURL
+    serverLabel?.stringValue = serverURL ?? "No dev server"
+    copyServerButton?.isEnabled = serverURL != nil
   }
 
   private func positionPanel(_ panel: NSPanel) {
@@ -162,6 +173,17 @@ final class DevMenu: NSObject, NSWindowDelegate {
         DevSession.shared.pendingServer = (url, saved)
         DevSession.shared.triggerReload()
       }, onClose: nil)
+    }
+  }
+
+  @objc private func copyServerURLClicked() {
+    guard let serverURL = DevSession.shared.session?.serverURL else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(serverURL, forType: .string)
+    hide()
+    Toast.shared.show("Copied \(serverURL)", symbol: "doc.on.doc", onPress: nil)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+      Toast.shared.hide()
     }
   }
 

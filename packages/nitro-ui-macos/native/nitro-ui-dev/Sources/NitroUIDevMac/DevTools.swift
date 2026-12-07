@@ -6,11 +6,32 @@ import AppKit
 enum DevTools {
   static weak var appWindow: NSWindow?
 
+  /// The app window the dev tools sit on. Never one of the dev tools' own panels or the launcher.
   static var hostWindow: NSWindow? {
-    if let appWindow, appWindow.isVisible {
-      return appWindow
+    appWindow ?? NSApp.windows.first { window in
+      window.isVisible && !(window is NSPanel) && !(window.windowController is LauncherWindowController)
     }
-    return appWindow ?? NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible })
+  }
+
+  /// Shows `panel` as a child of the app window so it moves with it, at the origin `origin` picks for the host frame.
+  static func show(_ panel: NSWindow, origin: (NSRect) -> NSPoint) {
+    guard let host = hostWindow else {
+      panel.center()
+      panel.orderFront(nil)
+      return
+    }
+    panel.setFrameOrigin(origin(host.frame))
+    if panel.parent !== host {
+      panel.parent?.removeChildWindow(panel)
+      host.addChildWindow(panel, ordered: .above)
+    }
+    panel.orderFront(nil)
+  }
+
+  static func hide(_ panel: NSWindow?) {
+    guard let panel else { return }
+    panel.parent?.removeChildWindow(panel)
+    panel.orderOut(nil)
   }
 
   static var appName: String {
@@ -95,13 +116,19 @@ final class DevSurfaceView: NSView {
 }
 
 /// Debug-only hooks for capturing dev overlay panels in Light and Dark appearances.
+@_spi(NitroUITesting)
 @MainActor
 public enum NitroDevUIPreview {
-  public static func showLauncher(errorMessage: String? = nil, url: String = "http://localhost:8081") -> NSWindow? {
+  public static func showLauncher(
+    errorMessage: String? = nil,
+    url: String = "http://localhost:8081",
+    onClose: (() -> Void)? = nil
+  ) -> NSWindow? {
     Launcher.shared.showWithError(
       errorMessage ?? "Could not connect to \(url): Could not connect to the server.",
       attemptedURL: url,
-      onOpen: { _, _ in }
+      onOpen: { _, _ in },
+      onClose: onClose
     )
     return NSApp.windows.first { $0.isVisible && $0.title.contains("Dev Server") }
   }

@@ -1,7 +1,8 @@
 #if DEBUG
 import AppKit
 
-/// Registers Cmd+R (Reload) and Cmd+D (Dev Menu) in Debug builds via the menu bar and a local key monitor.
+/// Registers Cmd+R (Reload) and Cmd+D (Dev Menu) in Debug builds via the menu bar, and through a local key
+/// monitor when the app replaced the menu bar and nothing else in it uses those shortcuts.
 @MainActor
 final class DevShortcuts: NSObject {
   static let shared = DevShortcuts()
@@ -20,8 +21,16 @@ final class DevShortcuts: NSObject {
     keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard let self else { return event }
       let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-      guard flags == [.command], let chars = event.charactersIgnoringModifiers?.lowercased() else {
+      guard flags == [.command], let chars = event.charactersIgnoringModifiers?.lowercased(),
+            chars == "r" || chars == "d" else {
         return event
+      }
+      // The Developer menu, or the app's own menu item or key listener, handles the shortcut.
+      if let mainMenu = NSApp.mainMenu, Self.menu(mainMenu, hasCommandShortcut: chars) {
+        return event
+      }
+      if let window = event.window, window.performKeyEquivalent(with: event) {
+        return nil
       }
       if chars == "r" {
         self.triggerReload(nil)
@@ -32,6 +41,13 @@ final class DevShortcuts: NSObject {
         return nil
       }
       return event
+    }
+  }
+
+  private static func menu(_ menu: NSMenu, hasCommandShortcut key: String) -> Bool {
+    menu.items.contains { item in
+      (item.keyEquivalent == key && item.keyEquivalentModifierMask == [.command])
+        || item.submenu.map { Self.menu($0, hasCommandShortcut: key) } == true
     }
   }
 
