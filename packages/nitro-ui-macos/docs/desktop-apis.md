@@ -287,6 +287,10 @@ DesktopShell.revealInFileManager('/path/to/document.pdf')
 const trashedPath = await DesktopShell.moveToTrash('/path/to/old.txt')
 ```
 
+`openUrl`, `openPath` and `moveToTrash` report every failure as a rejected promise; `revealInFileManager` throws when the path does not exist.
+
+`openUrl` accepts absolute URLs with any scheme except `file:`, and rejects strings without a scheme. Use `openPath` for local files. Any other scheme reaches the app registered for it, and `openPath` launches app bundles and scripts, so validate untrusted input (links from documents, messages or the network) before passing it to either: allow only the schemes and folders your app expects.
+
 ## App and system (`DesktopApp`)
 
 Export: `DesktopApp`.
