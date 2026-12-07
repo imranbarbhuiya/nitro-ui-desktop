@@ -52,10 +52,32 @@ private final class DesktopAppState {
     screenListeners.removeAll()
     powerListeners.removeAll()
     releaseSingleInstanceLock()
+    removeScreenObserver()
+    removePowerObservers()
+  }
+
+  func removeScreenListener(_ token: UUID) {
+    screenListeners.removeValue(forKey: token)
+    if screenListeners.isEmpty {
+      removeScreenObserver()
+    }
+  }
+
+  func removePowerListener(_ token: UUID) {
+    powerListeners.removeValue(forKey: token)
+    if powerListeners.isEmpty {
+      removePowerObservers()
+    }
+  }
+
+  private func removeScreenObserver() {
     if let screenObserver {
       NotificationCenter.default.removeObserver(screenObserver)
       self.screenObserver = nil
     }
+  }
+
+  private func removePowerObservers() {
     let wsCenter = NSWorkspace.shared.notificationCenter
     for observer in powerObservers {
       wsCenter.removeObserver(observer)
@@ -410,7 +432,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
       return fm.urls(for: .downloadsDirectory, in: .userDomainMask).first?.path
         ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Downloads").path
     case .temp:
-      return NSTemporaryDirectory()
+      return URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).path
     case .appdata:
       return fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path
         ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support").path
@@ -460,7 +482,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
     let token = UUID()
     DesktopAppState.shared.screenListeners[token] = listener
     return DesktopSubscription(remove: .native {
-      DesktopAppState.shared.screenListeners.removeValue(forKey: token)
+      DesktopAppState.shared.removeScreenListener(token)
     })
   }
 
@@ -470,7 +492,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
     let token = UUID()
     DesktopAppState.shared.powerListeners[token] = listener
     return DesktopSubscription(remove: .native {
-      DesktopAppState.shared.powerListeners.removeValue(forKey: token)
+      DesktopAppState.shared.removePowerListener(token)
     })
   }
 }
