@@ -130,6 +130,7 @@ final class SelfTestRunner {
 
     // 9. Runtime reload & weak-ref leak verification (#7) — run after window/contentView locals are out of scope.
     await runReloadLifecycleCheck()
+    await runDesktopApiFixChecks()
 
     finish()
   }
