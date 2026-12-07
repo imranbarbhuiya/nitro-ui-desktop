@@ -253,8 +253,7 @@ extension NSImage {
   /// Decodes the first frame of `data` upright, applying its EXIF orientation. With `prepare`, the pixels are
   /// decoded now instead of when the image is first drawn.
   static func decoded(from data: Data, scale: CGFloat = 1, prepare: Bool = false) -> NSImage? {
-    if let source = CGImageSourceCreateWithData(data as CFData, nil),
-       let cg = uprightImage(from: source, prepare: prepare) {
+    if let cg = uprightImage(from: data, prepare: prepare) {
       let pointSize = NSSize(
         width: CGFloat(cg.width) / max(1, scale),
         height: CGFloat(cg.height) / max(1, scale)
@@ -264,9 +263,13 @@ extension NSImage {
     return NSImage(data: data)
   }
 
-  private static func uprightImage(from source: CGImageSource, prepare: Bool) -> CGImage? {
-    guard CGImageSourceGetCount(source) > 0 else { return nil }
-    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+  private static func uprightImage(from data: Data, prepare: Bool) -> CGImage? {
+    // The orientation is read through a source of its own: once a source has returned an image's properties,
+    // Image I/O ignores kCGImageSourceShouldCacheImmediately for that image and decodes it on first draw instead.
+    guard let propertiesSource = CGImageSourceCreateWithData(data as CFData, nil),
+          CGImageSourceGetCount(propertiesSource) > 0,
+          let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    let properties = CGImageSourceCopyPropertiesAtIndex(propertiesSource, 0, nil) as? [CFString: Any]
     let orientation = properties?[kCGImagePropertyOrientation] as? Int ?? 1
     if orientation != 1,
        let width = properties?[kCGImagePropertyPixelWidth] as? CGFloat,
