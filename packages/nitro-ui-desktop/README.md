@@ -25,7 +25,8 @@ Importing `nitro-ui-desktop` in shared iOS, Android, and macOS code is safe: mod
 
 Full documentation ships inside `node_modules/nitro-ui-macos/docs/` and on GitHub:
 
-- [Desktop APIs guide (examples for every export)](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis.md)
+- [Desktop APIs](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/index.md) — one page per API, with examples and types
+- [Native controls](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/controls/index.md) — one page per AppKit control, with props
 - [Getting started](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/getting-started.md)
 - [macOS-only code](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/macos-only-code.md)
 - [Native modules on macOS](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/native-modules.md)

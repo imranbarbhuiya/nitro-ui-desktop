@@ -1,86 +1,140 @@
 # Building and distributing
 
+Build a Release app, set its icon and `Info.plist`, and ship it as a signed, notarized `.dmg`.
+
 ## Release builds
 
-Build a Release `.app` bundle:
+Build the Release configuration:
 
 ```sh
 bunx nitro-ui-macos build --release
 ```
 
-Output path: `macos/build/release/<Name>.app`.
+The app is written to `macos/build/release/<Name>.app`. A Release build differs from a Debug build in four ways:
 
-What a Release build does differently from Debug:
+- It leaves out NitroUI's dev tools (`NitroUIDev`) completely.
+- It compiles your JavaScript to Hermes bytecode (`main.hbc`) and links a Static Hermes framework object, compiled with `clang -O3` and linked with `-dead_strip`. That object is rebuilt only when its source or flags change.
+- It strips the executable inside the `.app` with `strip -rSTx`. The unstripped executable stays in the SwiftPM build directory for symbolicating crash reports.
+- It loads its JavaScript from the app bundle, never from a dev server.
 
-- Excludes `NitroUIDev` completely (`prepare` omits it from `.nitro/macos/NitroUIApp`).
-- Compiles the JS bundle to Hermes bytecode (`main.hbc`) and generates `NitroUIFramework.c`, compiled incrementally with `xcrun clang -O3 -DSTATIC_HERMES` and linked with `-dead_strip`.
-- Stamps the active macOS SDK version onto the executable with `xcrun vtool` (required for macOS 26+ Liquid Glass appearance).
-- Strips the `.app` copy of the executable with `xcrun strip -rSTx`. The unstripped binary remains in the SwiftPM build directory (`.nitro/macos/build/` by default, or `--scratch-path`) for symbolicating crash reports.
-- Compiles non-empty `.xcassets` catalogs with `xcrun actool`.
-- Ad-hoc signs the bundle (`--sign -`) unless a signing identity is passed via `package --sign`.
+To run it, pass `--release` to `run`. Add `--attach` to stream its logs and wait for it to quit:
 
-### Architecture, parallelism, and build cache
+```sh
+bunx nitro-ui-macos run --release --attach
+```
 
-- `--arch arm64|x86_64` — defaults to the host architecture (`x86_64` on Intel, `arm64` on Apple Silicon).
-- `--jobs <n>` / `-j <n>` — caps `swift build` parallel jobs.
-- `--scratch-path <dir>` — stores SwiftPM build artifacts outside `.nitro/macos/build` so you can share a cache across builds.
-- `--clean` — cleans the SwiftPM build directory (`.nitro/macos/build`, or `--scratch-path` when it is a SwiftPM build directory) and re-runs Nitrogen codegen for local modules.
+## What a build does
 
-The CLI builds one architecture at a time. To ship a universal binary, build both slices separately (`--arch arm64` and `--arch x86_64`), combine the two `Contents/MacOS/<Product>` executables with `lipo -create`, then re-sign and notarize the `.app` (and `.dmg`) by hand.
+Both configurations run the same steps:
+
+1. Check for macOS, `xcrun`, the macOS SDK, and Swift 6.4 or newer.
+2. Run [`prepare`](cli.md#prepare).
+3. Bundle the JavaScript and collect imported images into an asset catalog.
+4. Run `swift build` for your app's product.
+5. Copy the executable into `Contents/MacOS/` and stamp it with the macOS SDK version using `xcrun vtool`. macOS 26 and newer use that version to decide whether the app gets the current appearance, including Liquid Glass.
+6. Install the [app icon](#app-icon), write [`Info.plist`](#infoplist-and-entitlements), and compile the asset catalog with `xcrun actool` when it contains images.
+7. Sign the bundle. `build` signs ad hoc; [`package --sign`](#code-signing-and-notarization) signs with your identity.
+
+Each build replaces the previous `.app` at the same path.
+
+### Architecture, parallel jobs, and build cache
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--arch arm64` or `--arch x86_64` | The host architecture | The architecture to build. |
+| `--jobs <n>`, `-j <n>` | SwiftPM's default | Maximum parallel compile jobs. Lower it to keep the Mac responsive. |
+| `--scratch-path <dir>` | `.nitro/macos/build` | SwiftPM build directory, relative to the app root. |
+| `--clean` | Off | Delete the SwiftPM build directory and run Nitrogen again for local modules. With `--scratch-path`, that directory is deleted instead, but only when it is a SwiftPM build directory. |
+
+`build`, `run`, and `package` all accept `--arch`, `--jobs`, and `--scratch-path`. Only `build` and `prepare` accept `--clean`.
+
+`--clean` refuses to delete a `--scratch-path` that isn't a SwiftPM build directory, or that contains the app, and stops with `Not cleaning <dir>: it isn't a SwiftPM build directory. Delete it yourself or pass another --scratch-path.`
+
+### Universal binaries
+
+The CLI builds one architecture at a time. To ship a universal app:
+
+1. Build `--arch arm64`, copy the `.app` somewhere safe, then build `--arch x86_64`.
+2. Combine the two `Contents/MacOS/<Product>` executables with `lipo -create`.
+3. Sign and notarize the combined `.app` (and `.dmg`) yourself, as in [Signing by hand](#signing-by-hand).
 
 ## App icon
 
-Set `"icon"` in `macos/config.json` (relative to the app root). If omitted, `build` uses `macos/AppIcon.icns` when present.
+Set `icon` in `macos/config.json` to a path relative to the app root. When it isn't set, `build` uses `macos/AppIcon.icns` if that file exists, and the app has no custom icon otherwise.
 
-Supported formats:
+| Format | What `build` does |
+| --- | --- |
+| `.icns` | Copies it to `Contents/Resources/AppIcon.icns`. |
+| `.iconset` directory | Compiles it with `iconutil -c icns`. |
+| `.png` | Resizes it with `sips` to every size from 16×16 to 1024×1024, then compiles the set with `iconutil`. Start from a square 1024×1024 image. |
 
-- `.icns` — copied directly to `Contents/Resources/AppIcon.icns`
-- `.iconset` directory — compiled via `iconutil -c icns`
-- `.png` — resized to all standard macOS icon sizes (`16x16` through `512x512@2x` / `1024px`) with `sips` and compiled via `iconutil -c icns`
-
-Provide a square 1024×1024 PNG if using `.png` input.
+Any other format fails the build with `Unsupported icon format "<path>". Provide a .icns, .iconset directory, or .png file.` A configured path that doesn't exist fails with `macos/config.json sets icon to "<path>", but <path> does not exist.` A `.png` icon is converted once and reused until the `.png` changes.
 
 ## `Info.plist` and entitlements
 
-During every build, `build` copies `macos/Info.plist` (or `config.infoPlist`) into `Contents/Info.plist` and overwrites these keys from `macos/config.json` via `plutil`:
+Every build copies `macos/Info.plist`, or the file set in [`infoPlist`](configuration.md#infoplist), to `Contents/Info.plist`. Without either, it writes a minimal `Info.plist`. It then replaces these keys with values from `macos/config.json`:
 
-- `CFBundleName` and `CFBundleDisplayName` → `name`
-- `CFBundleExecutable` → `product`
-- `CFBundleIdentifier` → `bundleId`
-- `CFBundleShortVersionString` → `version`
-- `CFBundleVersion` → `buildNumber`
-- `LSMinimumSystemVersion` → `minimumMacOS`
-- `CFBundleIconFile` → `"AppIcon"` (when an icon is installed)
+| Key | From |
+| --- | --- |
+| `CFBundleName`, `CFBundleDisplayName` | `name` |
+| `CFBundleExecutable` | `product` |
+| `CFBundleIdentifier` | `bundleId` |
+| `CFBundleShortVersionString` | `version` |
+| `CFBundleVersion` | `buildNumber` |
+| `LSMinimumSystemVersion` | `minimumMacOS` |
+| `CFBundleIconFile` | `"AppIcon"`, when an icon was installed |
 
-Debug builds also get what the dev tools need to reach a dev server, keeping any value `macos/Info.plist` already sets: `NSAppTransportSecurity` → `NSAllowsLocalNetworking` (plain HTTP to `localhost` and the local network), `_nitroui._tcp` in `NSBonjourServices`, and an `NSLocalNetworkUsageDescription`. Release builds don't connect to a dev server and get none of these; add them to `macos/Info.plist` yourself if the app itself talks to local network services.
+Change these values in `macos/config.json`, not in `Info.plist`; a build overwrites them. Add every other key, such as URL schemes, document types, and usage descriptions, directly to `macos/Info.plist`. For example, to receive `myapp://` links with [`DesktopApp.onOpenUrl`](desktop-apis/app.md#files-and-urls-opened-with-the-app):
 
-Edit version, bundle ID, display name, and `minimumMacOS` in `macos/config.json` (and keep `macos/Package.swift`'s `.macOS(...)` matching `minimumMacOS`). Add custom keys (such as URL schemes, usage descriptions, or document types) directly to `macos/Info.plist`.
+```xml
+<key>CFBundleURLTypes</key>
+<array>
+  <dict>
+    <key>CFBundleURLName</key>
+    <string>com.example.fieldnotes</string>
+    <key>CFBundleURLSchemes</key>
+    <array>
+      <string>myapp</string>
+    </array>
+  </dict>
+</array>
+```
 
-If `macos/Entitlements.plist` exists, `codesign` embeds it when signing. The scaffolded file grants only `com.apple.security.network.client`.
+Debug builds also get what the dev tools need to reach a dev server, keeping any value your `Info.plist` already sets:
 
-When `macos/config.json` sets `infoPlist`, `entitlements`, or `icon`, that file must exist: the build stops with an error instead of falling back to the default, so a mistyped path can't ship an app without its entitlements. Without `macos/Info.plist` or `infoPlist`, `build` writes a minimal `Info.plist`.
+- `NSAppTransportSecurity` → `NSAllowsLocalNetworking`, for plain HTTP to `localhost` and the local network
+- `_nitroui._tcp` in `NSBonjourServices`, to find dev servers on the network
+- an `NSLocalNetworkUsageDescription`
+
+Release builds don't connect to a dev server and get none of these. Add them to `macos/Info.plist` yourself if the app itself talks to local network services.
+
+When `macos/Entitlements.plist`, or the file set in [`entitlements`](configuration.md#entitlements), exists, `codesign` embeds it. The file `init` creates grants only `com.apple.security.network.client`. Add entitlements such as the App Sandbox there.
+
+When `macos/config.json` sets `infoPlist`, `entitlements`, or `icon`, that file must exist. The build stops with `macos/config.json sets <field> to "<path>", but <path> does not exist.` instead of falling back to the default, so a mistyped path can't ship an app without its entitlements.
 
 ## Packaging a `.dmg`
 
-`nitro-ui-macos package` builds a Release `.app` and creates a compressed `UDZO` `.dmg` containing the `.app` and a symlink to `/Applications`:
+`package` builds a Release app and creates a compressed (`UDZO`) disk image that contains the app and a link to `/Applications`:
 
 ```sh
 bun run macos:package
 ```
 
-Default DMG path: `macos/build/release/<Name>-<version>.dmg`.
+The image is written to `macos/build/release/<Name>-<version>.dmg`.
 
-Options:
-
-- `--output <path.dmg>` — custom output path for the `.dmg`
-- `--no-dmg` — skip `.dmg` creation and produce only the signed (and optionally notarized) `.app`
-- `--arch`, `--jobs`, `--scratch-path` — forwarded to the Release build
+| Option | What it does |
+| --- | --- |
+| `--output <path.dmg>` | Write the image to this path, relative to the app root. |
+| `--no-dmg` | Skip the image and produce only the signed `.app`. Can't be combined with `--output`. |
+| `--arch`, `--jobs`, `--scratch-path` | Passed to the Release build. |
 
 ## Code signing and notarization
 
-By default, `package` ad-hoc signs the `.app`. Distribution outside your machine requires an Apple **Developer ID Application** certificate and a `notarytool` keychain profile.
+Without `--sign`, `package` signs the app ad hoc. That runs on your Mac, but Gatekeeper blocks it on other Macs. To distribute the app, you need a Developer ID Application certificate in your keychain and a `notarytool` keychain profile.
 
-### 1. Store notarization credentials (once per machine)
+### 1. Store notarization credentials
+
+Do this once per Mac. Use an app-specific password for your Apple ID.
 
 ```sh
 xcrun notarytool store-credentials "my-notary-profile" \
@@ -89,7 +143,7 @@ xcrun notarytool store-credentials "my-notary-profile" \
   --password "app-specific-password"
 ```
 
-Find your signing identity name with:
+Find the exact name of your signing identity:
 
 ```sh
 security find-identity -v -p codesigning
@@ -103,28 +157,32 @@ bunx nitro-ui-macos package \
   --notarize "my-notary-profile"
 ```
 
-What the CLI runs when `--sign` and `--notarize` are provided:
+With `--sign` and `--notarize`, `package` runs:
 
-- Signs the `.app` with `codesign --force --deep --options runtime --timestamp` (plus `--entitlements` if present) and checks it with `codesign --verify --deep --strict`.
-- Archives the signed `.app` into a temporary `.zip` via `ditto -c -k --keepParent`, submits the `.zip` with `xcrun notarytool submit <zip> --keychain-profile <profile> --wait`, and staples the `.app` with `xcrun stapler staple`.
-- With `.dmg` (default): then creates the `.dmg` from the stapled `.app`, signs it, submits it to `notarytool --wait`, and staples it. The `.app` keeps its ticket after users copy it out of the disk image, so Gatekeeper accepts it offline.
-- With `--no-dmg`: stops after stapling the `.app`.
+1. `codesign --force --deep --options runtime --timestamp --sign <identity>` on the app, with `--entitlements` when an entitlements file exists, then `codesign --verify --deep --strict`.
+2. `ditto -c -k --keepParent` to zip the signed app, `xcrun notarytool submit <zip> --keychain-profile <profile> --wait`, then `xcrun stapler staple` on the `.app`.
+3. `hdiutil create` to make the `.dmg` from the stapled app, then `codesign --force --timestamp --sign <identity>` on it.
+4. `xcrun notarytool submit <dmg> --keychain-profile <profile> --wait`, then `xcrun stapler staple` on the `.dmg`.
 
-`--notarize` requires `--sign`.
+The app carries its own ticket, so Gatekeeper accepts it offline even after users copy it out of the disk image. With `--no-dmg`, `package` stops after step 2.
 
-### Verifying or signing by hand
+`--output` together with `--no-dmg` stops before building with `--output names the .dmg, so it can't be used with --no-dmg.`
 
-Verify Gatekeeper acceptance after notarizing:
+`--notarize` without `--sign` stops before building with `--notarize requires --sign <Developer ID Application identity>.`
+
+### Check the result
 
 ```sh
-spctl -a -vv -t exec "macos/build/release/MyApp.app"
-xcrun stapler validate "macos/build/release/MyApp-1.0.0.dmg"
+spctl -a -vv -t exec "macos/build/release/Field Notes.app"
+xcrun stapler validate "macos/build/release/Field Notes-1.2.0.dmg"
 ```
 
-To inspect a notarization failure log:
+If notarization fails, read the log for the submission ID that `notarytool` printed:
 
 ```sh
 xcrun notarytool log <submission-id> --keychain-profile "my-notary-profile"
 ```
 
-For Mac App Store distribution, installer `.pkg` creation, or custom DMG window layouts, build with `--no-dmg` (or `build --release`) and run `codesign`, `productbuild`, and `xcrun notarytool` manually with your distribution profile and sandbox entitlements.
+### Signing by hand
+
+For the Mac App Store, an installer `.pkg`, or a custom `.dmg` layout, build with `build --release` or `package --no-dmg`, then run `codesign`, `productbuild`, and `xcrun notarytool` yourself with your own profile and entitlements. Mac App Store builds need the App Sandbox entitlement.

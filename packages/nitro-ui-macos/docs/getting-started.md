@@ -1,98 +1,138 @@
 # Getting started
 
-`nitro-ui-macos` adds a native AppKit macOS target to a NitroUI app without modifying upstream packages or touching your `ios/` and `android/` builds.
+Create a NitroUI app with a native macOS target, or add macOS to an app you already have, and run it on your Mac.
+
+`nitro-ui-macos` adds a `macos/` project to a NitroUI app. Your React components render as AppKit views, and your `ios/` and `android/` projects stay unchanged. Upstream packages in `node_modules` are never modified.
 
 ## Requirements
 
-- macOS with Xcode 27 or newer (Swift 6.4+)
-- [Bun](https://bun.com/docs/installation) on `PATH` (your app may be installed with `bun`, `npm`, or `pnpm`; the CLI itself runs with `bun`)
-- Exact NitroUI and `nitro-core` versions matching the installed `nitro-ui-macos` release (check `dependencies` in `node_modules/nitro-ui-macos/package.json`; `prepare` checks every required package and exits with an error on mismatch)
-- Deployment target: macOS 13.0 or newer (configurable via `minimumMacOS` in `macos/config.json`)
+| Tool | Version |
+| --- | --- |
+| macOS with Xcode | Xcode 27 or newer, which includes Swift 6.4 |
+| [Bun](https://bun.com/docs/installation) | On your `PATH`. The CLI itself runs with `bun`, even when your app uses `npm` or `pnpm`. |
+| NitroUI | The exact version `nitro-ui-macos` supports. This release supports NitroUI 0.3.0. |
+| Deployment target | macOS 13.0 or newer. Set it with [`minimumMacOS`](configuration.md#minimummacos). |
+
+`prepare`, `start`, and `build` check the installed NitroUI packages and `nitro-core` against the versions in `node_modules/nitro-ui-macos/package.json` and stop with an error when they differ. See [Troubleshooting](troubleshooting.md#unsupported-package-version-or-cannot-find-required-package).
 
 ## Create a new app
+
+Run this from the directory where you keep your projects. `create` scaffolds a NitroUI app, adds the macOS target, installs dependencies, and stages the native project.
 
 ```sh
 bunx nitro-ui-macos create MyApp
 cd MyApp
+```
+
+Start the dev server in one terminal:
+
+```sh
 bun run macos:start
 ```
 
-In a second terminal:
+Build and launch the app from a second terminal:
 
 ```sh
 bun run macos
 ```
 
-`create` scaffolds a NitroUI app with `create-nitro-ui`, adds `nitro-ui-macos` to `dependencies`, runs `init`, runs `bun install`, and runs `prepare`. Pass `--no-install` to skip `bun install` and `prepare`, or `--package <spec>` to install a specific `nitro-ui-macos` version or tarball path.
+The first build compiles Hermes and takes several minutes. Later builds are incremental.
 
-App names passed to `create` must start with a letter and contain only ASCII letters and digits.
+The app name must start with a letter and contain only ASCII letters and digits. `create` uses the last path segment as the name, so `bunx nitro-ui-macos create apps/Notes` creates `apps/Notes` with the name `Notes`.
 
-The first native build compiles Hermes and takes several minutes. Later builds are incremental.
+`create` runs these steps:
+
+1. `bunx create-nitro-ui@0.3.0 <dir> --no-install` to scaffold the NitroUI app.
+2. Adds `nitro-ui-macos` to `dependencies` in the new `package.json`.
+3. Runs [`init`](#what-init-creates).
+4. Runs `bun install` and [`prepare`](cli.md#prepare), unless you pass `--no-install`.
+
+See [`create`](cli.md#create) for its flags.
 
 ## Add macOS to an existing NitroUI app
 
-From your app root:
+From your app root, install the package and run `init`:
 
 ```sh
 bun add nitro-ui-macos
 bunx nitro-ui-macos init
-bun run macos:start
 ```
 
-In a second terminal:
+With npm or pnpm, install with your package manager and run `npx nitro-ui-macos init` or `pnpm exec nitro-ui-macos init`.
+
+Then start the dev server and run the app:
 
 ```sh
-bun run macos
+bun run macos:start   # terminal 1
+bun run macos         # terminal 2
 ```
 
-With `npm` or `pnpm`, install `nitro-ui-macos` using your package manager and run `npx nitro-ui-macos init` or `pnpm exec nitro-ui-macos init`.
+`init` takes the app name from `name` in `app.json`, then `name` in `package.json`, then the directory name. It derives the bundle ID from the name as `com.example.<name>`. Pass `--name` and `--bundle-id` to choose them yourself:
 
-To add desktop APIs (multiple windows, menus, tray icon, dialogs, clipboard, notifications, global shortcuts, drag and drop, and native AppKit controls), also install the `nitro-ui-desktop` release with the same version as `nitro-ui-macos` (`prepare` stops with an error on a mismatched pair) and run `prepare`:
+```sh
+bunx nitro-ui-macos init --name "Field Notes" --bundle-id com.example.fieldnotes
+```
+
+## Add desktop APIs
+
+Install `nitro-ui-desktop` for windows, menus, a menu bar icon, dialogs, clipboard, notifications, global shortcuts, drag and drop, and native AppKit controls. Use the release with the same version as `nitro-ui-macos`, then run `prepare` so the macOS project links it:
 
 ```sh
 bun add nitro-ui-desktop@<nitro-ui-macos version>
 bun run macos:prepare
 ```
 
+The two packages are released together. `prepare` stops on a mismatched pair with `nitro-ui-desktop <version> needs nitro-ui-macos <version>, but nitro-ui-macos <version> is installed.`
+
+See [Desktop APIs](desktop-apis/index.md) and [Native controls](controls/index.md).
+
 ## What `init` creates
 
-`nitro-ui-macos init` never overwrites existing files or existing `package.json` scripts. It creates:
+`init` never overwrites a file or a `package.json` script that already exists. Running it again is safe.
 
-- `macos/config.json` — app name, SwiftPM product name, bundle ID, version, build number, minimum macOS version, and icon path
-- `macos/Package.swift` — SwiftPM executable manifest linking `../.nitro/macos/NitroUIApp`
-- `macos/Sources/<Product>/main.swift` — AppKit `@main` entrypoint and `NitroUIAppDelegate` subclass
-- `macos/Info.plist` — bundle metadata template
-- `macos/Entitlements.plist` — defaults to `com.apple.security.network.client`
-- `macos/AppIcon.icns` — default app icon
-- `.agents/skills/nitro-ui-macos/SKILL.md` — agent skill for working on the macOS target
+| Path | What it is |
+| --- | --- |
+| `macos/config.json` | App name, SwiftPM product, bundle ID, version, build number, minimum macOS version, and icon. See [Configuration](configuration.md). |
+| `macos/Package.swift` | SwiftPM manifest for the app executable. It depends on the generated `../.nitro/macos/NitroUIApp` package. |
+| `macos/Sources/<Product>/main.swift` | The AppKit entry point and an `AppDelegate` subclass of `NitroUIAppDelegate` that sets the window title and a 960×640 default size. |
+| `macos/Info.plist` | The bundle metadata template. `build` fills in the keys that come from `config.json`. |
+| `macos/Entitlements.plist` | Grants `com.apple.security.network.client`. |
+| `macos/AppIcon.icns` | A default app icon. |
+| `.agents/skills/nitro-ui-macos/SKILL.md` | A skill that points coding agents at these guides. |
 
-It also updates:
+It also updates three files:
 
-- `.gitignore` — appends `.nitro/`, `macos/.build/`, `macos/.swiftpm/`, and `macos/build/` if missing
-- `package.json` — adds `macos`, `macos:start`, `macos:prepare`, `macos:build`, and `macos:package` scripts if not already defined
-- `AGENTS.md` — creates the file if missing, or appends a `## macOS` section once (safe to re-run)
+- `.gitignore` gets `.nitro/`, `macos/.build/`, `macos/.swiftpm/`, and `macos/build/` if they are missing.
+- `package.json` gets these scripts if they are not defined yet:
 
-`macos/` is owned by your app. `.nitro/macos/` is generated and disposable; do not edit files inside it.
+  | Script | Runs |
+  | --- | --- |
+  | `macos` | `nitro-ui-macos run` |
+  | `macos:start` | `nitro-ui-macos start` |
+  | `macos:prepare` | `nitro-ui-macos prepare` |
+  | `macos:build` | `nitro-ui-macos build` |
+  | `macos:package` | `nitro-ui-macos package` |
+
+- `AGENTS.md` is created, or gets a `## macOS` section appended once.
+
+`macos/` belongs to your app: commit it and edit it. `.nitro/macos/` is generated and disposable. Don't edit files inside it; `prepare` rewrites them.
 
 ## Run and debug
 
-Start the dev server (`nitro-ui-bundler` with the macOS platform plugin preloaded via Bun `--preload`):
+`bun run macos:start` starts the NitroUI dev server with the macOS platform transform. `bun run macos` builds the Debug app at `macos/build/debug/<Name>.app`, launches it, and returns to the prompt. Running it again quits the running copy of the app first.
+
+The Debug app loads JavaScript from the dev server and reloads when you save. To use another port:
 
 ```sh
-bun run macos:start
+bunx nitro-ui-macos start --port 8082
+bunx nitro-ui-macos run --server http://localhost:8082
 ```
 
-Build and launch the Debug `.app` bundle (`macos/build/debug/<Name>.app`):
-
-```sh
-bun run macos
-```
-
-Like `nitro-ui ios`, `run` (alias `nitro-ui-macos macos`) launches the app and returns to the prompt. A second `run` quits the running Debug or Release instance of the app before launching the new one.
+You can also set `NITRO_DEV_SERVER_URL=http://localhost:8082` for both commands. See [`run`](cli.md#run) for every flag, including `--no-dev-server`, `--skip-build`, `--build-only`, and `--attach`.
 
 ### macOS and iOS dev servers
 
-`macos:start` and upstream `nitro-ui start` both default to port `8081` and both advertise themselves over Bonjour, but each builds bundles for its own platforms. The Mac app connected to `nitro-ui start` gets the iOS bundle, so `Platform.OS` is `'ios'` and every desktop API throws; an iOS app opened from the `macos:start` terminal (`i`) gets the macOS bundle. To work on both at once, run them on different ports:
+`macos:start` and upstream `nitro-ui start` both default to port `8081` and both advertise themselves over Bonjour, but each builds bundles for its own platforms. A Mac app connected to `nitro-ui start` gets the iOS bundle, so `Platform.OS` is `'ios'` and every desktop API throws. An iOS app opened from the `macos:start` terminal with `i` gets the macOS bundle. To work on both at once, run them on different ports:
 
 ```sh
 bunx nitro-ui start                                     # iOS and Android, port 8081
@@ -102,118 +142,66 @@ bunx nitro-ui-macos run --server http://localhost:8082
 
 While it runs, `start` records its process and port in `.nitro/macos/dev-server.json`. `run` warns when the dev server it is about to use wasn't started by `nitro-ui-macos start` for this app.
 
-Like `nitro-ui start`, the dev server listens on every network interface so apps on other devices can reach it, and it advertises itself over Bonjour. Its endpoints have no authentication: anyone on the same network can download your app's JavaScript bundle and make it open your app's source files in your editor. Run it on networks you trust.
+Like `nitro-ui start`, the dev server listens on every network interface so apps on other devices can reach it. Its endpoints have no authentication: anyone on the same network can download your app's JavaScript bundle and make it open your app's source files in your editor. Run it on networks you trust.
 
 ### Logs
 
-- JavaScript `console` output goes to the macOS unified log (NitroUI's `Logger`, category `JavaScript`). The `macos:start` terminal prints it for the Debug app as `[JS] info ...` lines, the same way the NitroUI dev server prints iOS logs, along with the app binary's own native log messages as `[macOS] ...` lines. Messages from system frameworks and Nitro Modules' internal info messages are left out; Console.app shows them.
-- The app's stdout and stderr (`print`, crash messages) go to `.nitro/macos/logs/debug.log` or `.nitro/macos/logs/release.log`. The `macos:start` terminal also prints the Debug file as it grows.
-- Pass `--attach` to keep `run` attached instead: it streams the app's stdout, stderr, and unified log (including JS `console` output) until the app quits, and exits with the app's exit code. Ctrl+C, `SIGTERM`, and `SIGHUP` (a CI timeout, `timeout`, or a closed terminal) go to the app, and `run` waits for it to quit. Use it for Release builds, scripts, and self-tests.
-- Console.app, or `log stream --predicate 'subsystem == "<bundleId>"'`, shows the full unified log.
+- JavaScript `console` output goes to the macOS unified log. The `macos:start` terminal prints it for the Debug app as `[JS] info ...` lines, along with the app's own native log messages as `[macOS] ...` lines. Messages from system frameworks are left out; Console.app shows them.
+- The app's stdout and stderr go to `.nitro/macos/logs/debug.log` or `.nitro/macos/logs/release.log`. The `macos:start` terminal also prints the Debug file as it grows.
+- `run --attach` keeps `run` attached instead. It streams stdout, stderr, and the unified log (including JS `console` output) until the app quits, and exits with the app's exit code. Ctrl+C, `SIGTERM`, and `SIGHUP` (a CI timeout, `timeout`, or a closed terminal) go to the app, and `run` waits for it to quit. Use it for Release builds, scripts, and self-tests.
 
 ```sh
 bunx nitro-ui-macos run --release --attach
 ```
 
-To use a custom port:
+To see the full unified log, open Console.app or run:
 
 ```sh
-bunx nitro-ui-macos start --port 8082
-bunx nitro-ui-macos run --server http://localhost:8082
-```
-
-You can also set `NITRO_DEV_SERVER_URL=http://localhost:8082` in the environment. To launch the already-bundled Debug JS without a running dev server, pass `--no-dev-server`. To relaunch the last build without rebuilding, pass `--skip-build` (or `--launch-only`). To build without launching, like `nitro-ui ios --build-only`, pass `--build-only`.
-
-`build` and `run` print one progress line while the Swift package compiles, then the summary lines of their own steps. Compiler warnings are shown only for your app's own Swift and C sources, not for packages or generated code; when the build fails, every error is shown. The full compiler output is saved to `.nitro/macos/logs/build-debug.log` or `build-release.log`. Asset catalog, signing, and binary-editing tools stay quiet unless they warn or fail; when a tool fails, its full output is printed. Pass `--verbose` to print every tool command and all of its output.
-
-Forward extra launch arguments to the app binary after `--`:
-
-```sh
-bunx nitro-ui-macos run -- --my-flag
+log stream --predicate 'subsystem == "com.example.myapp"'
 ```
 
 ### Debug tools
 
-Compiled into Debug builds only and omitted from Release builds:
+Debug builds include NitroUI's dev tools. Release builds leave them out completely.
 
-- `Cmd+R` — full JS runtime reload
-- `Cmd+D` (or `m` in the dev server terminal) — toggle the native Dev Menu panel
-- `Shift+Cmd+D` — open Change Dev Server
-- Error overlay with symbolicated stack frames, code frame, and Open in Editor
-- Dev Server launcher window with Bonjour discovery, saved Debug bundle cache, and retry
-- `-NitroUIDevServerURL <url>` launch argument (passed automatically by `run`)
+| Shortcut | Action |
+| --- | --- |
+| `Cmd+R` | Reload the JavaScript runtime |
+| `Cmd+D`, or `m` in the dev server terminal | Show or hide the Dev Menu |
+| `Shift+Cmd+D` | Change the dev server URL |
+
+Errors show in an overlay with symbolicated stack frames, a code frame, and Open in Editor. When the app can't reach a dev server, it opens a launcher window that finds servers on your network with Bonjour and can run the last bundle it saved.
+
+`run` passes `-NitroUIDevServerURL <url>` to the app. Pass the same argument when you launch the Debug binary yourself.
+
+A reload tears down what the previous JavaScript run created with `nitro-ui-desktop`: extra windows close, menu bar icons go away, global shortcuts unregister, and the app menu returns to its default. Set them up again from code that runs at startup.
 
 ## Build
 
-Debug build:
+Build the Debug app without launching it:
 
 ```sh
 bun run macos:build
 ```
 
-Release build (Static Hermes framework object + `main.hbc` bytecode, no dev code):
+Build a Release app. Release builds compile your JavaScript to Hermes bytecode and leave out the dev tools.
 
 ```sh
 bunx nitro-ui-macos build --release
 ```
 
-See [Building and distributing](building-and-distributing.md) for icons, signing, `.dmg` creation, and notarization.
+The app is written to `macos/build/release/<Name>.app`. To sign it, package a `.dmg`, and notarize, see [Building and distributing](building-and-distributing.md).
 
-## Configuration (`macos/config.json`)
+## How the macOS target fits together
 
-`macos/config.json` accepts JSON or JSONC. Every command checks it and lists each problem with the field it is in; unknown fields are errors, so a misspelled field is caught instead of ignored:
+1. `prepare` links shared C++, Nitrogen-generated bridges, and cross-platform Swift sources from your installed NitroUI packages into `.nitro/macos/native/`, then adds the AppKit implementations that ship in `nitro-ui-macos`. It also autolinks [native modules](native-modules.md) and generates the `.nitro/macos/NitroUIApp` Swift package.
+2. `start` and `build` run the installed `nitro-ui-bundler` with a preload that makes `Platform.OS` and `Platform.select` resolve for `'macos'`. Your iOS and Android builds keep using the bundler unchanged. See [macOS-only code](macos-only-code.md).
+3. `swift build` compiles `macos/` against the generated package. `build` then assembles `macos/build/<config>/<Name>.app`.
 
-```json
-{
-  "name": "MyApp",
-  "product": "MyApp",
-  "bundleId": "com.example.myapp",
-  "version": "1.0.0",
-  "buildNumber": "1",
-  "minimumMacOS": "13.0",
-  "icon": "macos/AppIcon.icns"
-}
-```
+## Next steps
 
-| Field | Required | Default | Notes |
-| --- | --- | --- | --- |
-| `name` | Yes | — | Display name and `.app` bundle name. Cannot be empty, start with `.`, contain `/`, or include control characters. |
-| `bundleId` | Yes | — | Reverse-DNS identifier (e.g. `com.example.myapp`). |
-| `product` | No | Derived from `name` | SwiftPM executable product and target name (`[A-Za-z][A-Za-z0-9_]*`). |
-| `version` | No | `"1.0.0"` | Written to `CFBundleShortVersionString`. |
-| `buildNumber` | No | `"1"` | Written to `CFBundleVersion`. |
-| `minimumMacOS` | No | `"13.0"` | Must be `13.0` or newer and must match `.macOS(...)` in `macos/Package.swift`. |
-| `icon` | No | `macos/AppIcon.icns` if present | Path relative to app root: `.icns`, `.iconset` directory, or `.png`. Must exist when set. |
-| `entry` | No | `app.json` `entry`, then `src/index.tsx` | JS/TS entry file relative to app root. |
-| `infoPlist` | No | `macos/Info.plist` if present | Custom `Info.plist` template relative to app root. Must exist when set. |
-| `entitlements` | No | `macos/Entitlements.plist` if present | Custom entitlements plist relative to app root. Must exist when set. |
-| `nativeModules` | No | `{ "include": [], "exclude": [] }` | Override native module autolinking by package name. |
-
-`prepare` also reads `app.json` when present (`name`, `entry`, `layoutEngine` defaulting to `nitro-ui-layout-starlight`, `reactCompiler` defaulting to `true`, `modules` defaulting to `["Modules/*"]`, and `ios.project` / `ios.scheme` forwarded to `nitro-ui-bundler`).
-
-## CLI reference
-
-Global options:
-
-- `--root <directory>` — run against a specific app directory instead of the current directory (every command but `create`; symlinks are resolved)
-- `--verbose` — print every tool command `build`, `run`, and `package` run, and all of its output
-- `--version`, `-v` — print the `nitro-ui-macos` version
-- `--help`, `-h` — print usage help
-
-Each command accepts only its own options below; any other option is an error rather than being ignored.
-
-| Command | Options | What it does |
-| --- | --- | --- |
-| `create <AppName>` | `[--no-install] [--package <spec>]` | Scaffolds a new NitroUI app with `create-nitro-ui`, adds `nitro-ui-macos`, runs `init`, and optionally installs and prepares. |
-| `init` | `[--name <Name>] [--bundle-id <id>]` | Creates `macos/`, `.agents/skills/nitro-ui-macos/SKILL.md`, and updates `.gitignore`, `package.json`, and `AGENTS.md` without overwriting existing files or scripts. |
-| `prepare` | `[--clean]` | Checks NitroUI and `nitro-core` versions and `minimumMacOS`, autolinks macOS Nitro modules, runs Nitrogen for local modules when needed, stages `.nitro/macos/native/`, and generates `.nitro/macos/NitroUIApp/`. `--clean` forces codegen and removes `.nitro/macos/build/`. |
-| `start` | `[--port <port>]` | Verifies the port is free (default `8081`, or port from `NITRO_DEV_SERVER_URL`), starts `nitro-ui-bundler` with the macOS platform plugin preloaded, and prints the Debug app's JS logs, native log messages, stdout, and stderr. |
-| `build` | `[--release] [--arch arm64\|x86_64] [--jobs <n>\|-j <n>] [--scratch-path <dir>] [--clean]` | Verifies the Swift toolchain, runs `prepare`, bundles JS and assets, compiles Static Hermes framework code in Release, builds with `swift build`, stamps the SDK version with `vtool`, strips the Release `.app` binary, compiles asset catalogs with `actool`, copies the icon, syncs `Info.plist`, and signs the `.app`. `--clean` forces codegen and deletes the SwiftPM build directory first: `.nitro/macos/build/`, or the `--scratch-path` directory when it is one. |
-| `run` (alias `macos`) | `[--release] [--attach] [--build-only] [--skip-build\|--launch-only] [--arch arm64\|x86_64] [--jobs <n>\|-j <n>] [--scratch-path <dir>] [--server <url>] [--no-dev-server] [-- <args...>]` | Checks that the dev server is reachable in Debug (unless `--no-dev-server`), builds (unless `--skip-build`), quits a running instance of the app, launches `macos/build/<config>/<Name>.app`, and returns. `--attach` streams the app's output and JS logs until it quits and exits with its exit code. `--build-only` builds without launching. |
-| `package` | `[--arch arm64\|x86_64] [--jobs <n>\|-j <n>] [--scratch-path <dir>] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]` | Builds a Release `.app` and packages a `.dmg` via `hdiutil`. See [Building and distributing](building-and-distributing.md). |
-
-## How staging works
-
-1. `nitro-ui-macos prepare` symlinks shared C++, Nitrogen-generated bridges, and cross-platform Swift sources from installed upstream packages into `.nitro/macos/native/`, then overlays the AppKit implementations from `nitro-ui-macos/native/`. Files in `node_modules` are never modified.
-2. `start` and `build` load the installed `nitro-ui-bundler` with Bun's `--preload nitro-ui-macos/preload`, which replaces `inlinePlatform.ts` so `Platform.OS` and `Platform.select` resolve for `'macos'`. Your iOS and Android builds continue using unmodified `nitro-ui-bundler`.
-3. `swift build` compiles `macos/` against the generated `.nitro/macos/NitroUIApp` library and autolinked modules, then assembles `macos/build/<config>/<Name>.app`.
+- Branch on the platform in shared code: [macOS-only code](macos-only-code.md)
+- Open windows, set menus, and read files: [Desktop APIs](desktop-apis/index.md)
+- Use AppKit buttons, sliders, sidebars, and toolbars: [Native controls](controls/index.md)
+- Every command and flag: [CLI reference](cli.md)
+- Ship a signed `.dmg`: [Building and distributing](building-and-distributing.md)

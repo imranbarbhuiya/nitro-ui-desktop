@@ -11,12 +11,15 @@ Use this skill when working on the macOS target of a NitroUI app (`nitro-ui-maco
 
 Read the relevant guide in `node_modules/nitro-ui-macos/docs/` before making changes:
 
-- `node_modules/nitro-ui-macos/docs/getting-started.md` — setup, `macos/config.json`, CLI flags, dev tools
+- `node_modules/nitro-ui-macos/docs/getting-started.md` — create or add the macOS target, run, debug, and build
+- `node_modules/nitro-ui-macos/docs/cli.md` — every CLI command and flag, with defaults
+- `node_modules/nitro-ui-macos/docs/configuration.md` — `macos/config.json` fields, defaults, and validation
 - `node_modules/nitro-ui-macos/docs/macos-only-code.md` — `Platform`, conditional code, cross-platform import safety, Liquid Glass checks
-- `node_modules/nitro-ui-macos/docs/desktop-apis.md` — working examples for every `nitro-ui-desktop` API and native AppKit control
+- `node_modules/nitro-ui-macos/docs/desktop-apis/index.md` — overview of `nitro-ui-desktop`, with one page per API in `docs/desktop-apis/` (windows, menus, tray, dialogs, clipboard, notifications, shell, app, shortcuts, interactions)
+- `node_modules/nitro-ui-macos/docs/controls/index.md` — native AppKit controls, with one page per control in `docs/controls/` and its exact props
 - `node_modules/nitro-ui-macos/docs/native-modules.md` — autolinking rules, overrides, tested libraries, writing macOS modules
 - `node_modules/nitro-ui-macos/docs/building-and-distributing.md` — Release builds, icons, `Info.plist`, signing, `.dmg`, notarization
-- `node_modules/nitro-ui-macos/docs/troubleshooting.md` — common errors and fixes
+- `node_modules/nitro-ui-macos/docs/troubleshooting.md` — error messages and fixes
 - `node_modules/nitro-ui-macos/PARITY.md` — member-by-member NitroUI spec parity matrix
 
 If `node_modules` is not hoisted (for example in a workspace or pnpm project), locate the installed package from the app root:

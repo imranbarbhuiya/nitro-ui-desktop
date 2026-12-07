@@ -38,12 +38,15 @@ bun run macos         # terminal 2: build and launch
 
 Shipped in `docs/` inside this package (`node_modules/nitro-ui-macos/docs/`):
 
-- [Getting started](docs/getting-started.md) — setup, `macos/config.json`, CLI reference, debug tools, staging overview
+- [Getting started](docs/getting-started.md) — create or add the macOS target, run, debug, and build
+- [CLI reference](docs/cli.md) — every command and flag
+- [Configuration](docs/configuration.md) — `macos/config.json` and the `app.json` fields the target reads
 - [macOS-only code](docs/macos-only-code.md) — `Platform.OS`, `Platform.select`, desktop guards, Liquid Glass checks
-- [Desktop APIs](docs/desktop-apis.md) — working examples for every `nitro-ui-desktop` export and AppKit control
-- [Native modules on macOS](docs/native-modules.md) — autolinking rules, `nativeModules` overrides, tested libraries table, writing macOS modules
+- [Desktop APIs](docs/desktop-apis/index.md) — windows, menus, menu bar icon, dialogs, clipboard, notifications, shell, app and system, global shortcuts, interactions and drag and drop
+- [Native controls](docs/controls/index.md) — AppKit buttons, segmented controls, switches, sliders, pickers, source lists, and window toolbars
+- [Native modules on macOS](docs/native-modules.md) — autolinking rules, `nativeModules` overrides, tested libraries, writing macOS modules
 - [Building and distributing](docs/building-and-distributing.md) — Release builds, app icons, `Info.plist`, code signing, `.dmg`, notarization
-- [Troubleshooting](docs/troubleshooting.md) — common errors and fixes
+- [Troubleshooting](docs/troubleshooting.md) — error messages and fixes
 
 ## Commands
 
@@ -57,7 +60,7 @@ Shipped in `docs/` inside this package (`node_modules/nitro-ui-macos/docs/`):
 | `nitro-ui-macos run [--release] [--attach] [--build-only] [--skip-build] [--arch arm64\|x86_64] [--jobs <n>] [--scratch-path <dir>] [--server <url>] [--no-dev-server] [-- <args...>]` | Checks dev server reachability (in Debug unless `--no-dev-server`), builds (unless `--skip-build`), replaces a running instance, launches `macos/build/<config>/<Name>.app`, and returns like `nitro-ui ios` (alias `macos`). `--attach` streams the app's output and JS logs until it quits. |
 | `nitro-ui-macos package [--arch arm64\|x86_64] [--jobs <n>] [--scratch-path <dir>] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]` | Builds a Release `.app` and creates a `.dmg` via `hdiutil`, with optional Developer ID signing and notarization. |
 
-Global options: `--root <directory>`, `--verbose`, `--version` / `-v`, `--help` / `-h`. See [Getting started](docs/getting-started.md) for full details.
+Global options: `--root <directory>`, `--verbose`, `--version` / `-v`, `--help` / `-h`. See the [CLI reference](docs/cli.md) for every flag.
 
 ## What works
 

@@ -41,12 +41,15 @@ The first build compiles Hermes and takes several minutes. Later builds are incr
 
 All guides also ship inside `node_modules/nitro-ui-macos/docs/`.
 
-- [Getting started](packages/nitro-ui-macos/docs/getting-started.md) — create or initialize an app, configuration, CLI flags, dev tools
+- [Getting started](packages/nitro-ui-macos/docs/getting-started.md) — create or add the macOS target, run, debug, and build
+- [CLI reference](packages/nitro-ui-macos/docs/cli.md) — every command and flag
+- [Configuration](packages/nitro-ui-macos/docs/configuration.md) — `macos/config.json` reference
 - [macOS-only code](packages/nitro-ui-macos/docs/macos-only-code.md) — `Platform`, conditional code, cross-platform import safety, Liquid Glass checks
-- [Desktop APIs](packages/nitro-ui-macos/docs/desktop-apis.md) — examples for every `nitro-ui-desktop` API and AppKit control
+- [Desktop APIs](packages/nitro-ui-macos/docs/desktop-apis/index.md) — windows, menus, menu bar icon, dialogs, clipboard, notifications, shell, shortcuts, drag and drop
+- [Native controls](packages/nitro-ui-macos/docs/controls/index.md) — AppKit controls as React components
 - [Native modules on macOS](packages/nitro-ui-macos/docs/native-modules.md) — autolinking, overrides, tested libraries, writing macOS modules
 - [Building and distributing](packages/nitro-ui-macos/docs/building-and-distributing.md) — Release builds, icons, signing, `.dmg`, notarization
-- [Troubleshooting](packages/nitro-ui-macos/docs/troubleshooting.md) — common errors and fixes
+- [Troubleshooting](packages/nitro-ui-macos/docs/troubleshooting.md) — error messages and fixes
 
 ## Status
 

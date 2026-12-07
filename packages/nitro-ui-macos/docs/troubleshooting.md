@@ -1,56 +1,108 @@
 # Troubleshooting
 
-## `Missing .../macos/config.json` or `Missing .../macos/Package.swift`
+Find the error message you got and the fix for it, from setup and builds to runtime errors from desktop APIs.
 
-Run `nitro-ui-macos init` from your NitroUI app root (or pass `--root <dir>`) before running `prepare`, `build`, or `run`.
+Add `--verbose` to `build`, `run`, or `package` to print every tool command the CLI runs and all of its output.
 
-## `Found Swift <version>, but NitroUI requires Swift 6.4+ (Xcode 27+)`
+## Setup
 
-Install Xcode 27 or newer, select it, and verify:
+### Missing `macos/config.json` or `macos/Package.swift`
+
+```text
+Missing <app>/macos/config.json. Run `nitro-ui-macos init` first to add macOS support to this app.
+Missing <app>/macos/Package.swift. Run `nitro-ui-macos init` first to create the macOS project.
+```
+
+Run `bunx nitro-ui-macos init` from your app root, or pass `--root <dir>` to point the CLI at the app. `init` only creates missing files, so it restores one you deleted without touching the rest.
+
+### Swift or Xcode not found
+
+```text
+nitro-ui-macos native builds require macOS with Xcode and Swift 6.4 or newer.
+Xcode Command Line Tools (`xcrun`) were not found. ...
+Could not locate the macOS SDK via `xcrun --sdk macosx --show-sdk-version`. ...
+`swift` was not found in PATH. Install Xcode 27+ with Swift 6.4+.
+Found Swift <version>, but NitroUI requires Swift 6.4+ (Xcode 27+). ...
+```
+
+Native builds need a Mac with Xcode 27 or newer. Install it, select it, and check the Swift version:
 
 ```sh
 sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
 swift --version
 ```
 
-The same command fixes `Xcode Command Line Tools (xcrun) were not found` and `Could not locate the macOS SDK`.
+### `env: bun: No such file or directory`
 
-## `env: bun: No such file or directory`
+The CLI runs with `bun`, even when your app uses npm or pnpm. [Install Bun](https://bun.com/docs/installation) and make sure `bun` is on your `PATH`.
 
-Even when your project uses `npm` or `pnpm`, the `nitro-ui-macos` CLI runs with `bun`. Install Bun from https://bun.com/docs/installation and make sure `bun` is on `PATH`.
-
-## `Unsupported <package> version ...` or `Cannot find required package`
-
-`nitro-ui-macos` checks exact versions of required NitroUI packages, optional installed NitroUI packages (`nitro-mmkv`, `nitro-ui-cli`, `nitro-ui-glass`, `nitro-ui-layout-starlight`, `nitro-ui-layout-yoga`), and `nitro-core`.
-
-Compare the versions installed in your app against `dependencies` in `node_modules/nitro-ui-macos/package.json`, align them, and run `bun install` (or your package manager's install command).
-
-## `minimumMacOS` mismatch
+### Unsupported package version or cannot find required package
 
 ```text
-macos/config.json sets minimumMacOS "14.0", but macos/Package.swift declares macOS "13.0".
+Unsupported <package> version <installed> (expected <supported>). nitro-ui-macos only supports NitroUI <version> and nitro-core <version>.
+Cannot find required package "<package>" from <app>. Run `bun install` and ensure NitroUI <version> is installed.
 ```
 
-Update `platforms: [.macOS(...)]` in `macos/Package.swift` to match `minimumMacOS` in `macos/config.json` (or vice versa). `minimumMacOS` must be `13.0` or newer.
+`nitro-ui-macos` supports exactly one NitroUI release. It checks every required NitroUI package, the layout engine from `app.json`, `nitro-core`, and these packages when installed: `nitro-mmkv`, `nitro-ui-cli`, `nitro-ui-glass`, `nitro-ui-layout-starlight`, and `nitro-ui-layout-yoga`.
 
-## `Port <port> is already in use`
+Compare your app's versions with `dependencies` in `node_modules/nitro-ui-macos/package.json`, set them to match, and install again.
 
-Stop the process using port `8081` (or the requested port), or run on another port:
+### `nitro-ui-desktop` and `nitro-ui-macos` versions don't match
+
+```text
+nitro-ui-desktop <version> needs nitro-ui-macos <version>, but nitro-ui-macos <version> is installed. Install the same version of both, for example `bun add nitro-ui-macos@<version> nitro-ui-desktop@<version>`.
+```
+
+The two packages are released together, and `nitro-ui-desktop`'s Swift code compiles against the native overlays in `nitro-ui-macos`. Install the same version of both.
+
+### App name rejected by `create`
+
+```text
+Cannot create an app named "<name>". Use a name containing only letters and numbers, starting with a letter.
+```
+
+The last segment of the path you pass to `create` becomes the app name. Use letters and digits only, such as `FieldNotes`. You can set a display name with spaces later in [`macos/config.json`](configuration.md#name).
+
+### `minimumMacOS` doesn't match `Package.swift`
+
+```text
+macos/config.json sets minimumMacOS "14.0", but macos/Package.swift declares macOS "13.0". Update macos/Package.swift to .macOS(.v14) or change minimumMacOS in macos/config.json so they match.
+```
+
+Change `platforms` in `macos/Package.swift` to the clause in the message, or change [`minimumMacOS`](configuration.md#minimummacos). If `Package.swift` has no `.macOS(...)` entry at all, `prepare` tells you which clause to add. `minimumMacOS` must be 13.0 or newer.
+
+## Dev server and running
+
+### Port already in use
+
+```text
+Port 8081 is already in use. Stop the process using it or pass `--port <port>`.
+```
+
+Another dev server, often the iOS one, is using the port. Stop it, or run the macOS dev server on another port and point `run` at it:
 
 ```sh
 bunx nitro-ui-macos start --port 8082
 bunx nitro-ui-macos run --server http://localhost:8082
 ```
 
-## `Dev server is not running at <url>`
+### Port already used by `nitro-ui start`
 
-In Debug mode, `nitro-ui-macos run` probes `/client.js` before building and launching. Either:
+`macos:start` and upstream `nitro-ui start` both default to port `8081`. Give the macOS dev server its own port, as above, to run both. See [macOS and iOS dev servers](getting-started.md#macos-and-ios-dev-servers).
 
-- Start the dev server in another terminal with `bun run macos:start`
-- Pass `--server <url>` (or set `NITRO_DEV_SERVER_URL`) if the server runs on a non-default port
-- Pass `--no-dev-server` to launch with the bundled Debug JS
+### Dev server is not running
 
-## `The dev server at <url> wasn't started by nitro-ui-macos start`
+```text
+Dev server is not running at http://localhost:8081. Start the dev server with `nitro-ui-macos start` (`bun run macos:start`), pass `--server <url>` if it runs elsewhere, or pass `--no-dev-server` to use the bundled JS.
+```
+
+A Debug `run` checks the dev server before it builds. Do one of these:
+
+- Start it in another terminal with `bun run macos:start`.
+- Pass `--server <url>`, or set `NITRO_DEV_SERVER_URL`, when it runs on another port.
+- Pass `--no-dev-server` to launch with the JavaScript bundled at build time.
+
+### `The dev server at <url> wasn't started by nitro-ui-macos start`
 
 `run` found a dev server, but not this app's `nitro-ui-macos start`. It is usually upstream `nitro-ui start`, which serves the iOS bundle: in the Mac app, `Platform.OS` is `'ios'`, `isDesktopSupported()` is `false`, and every desktop API throws. Stop it, or keep it and run the macOS server on another port:
 
@@ -61,64 +113,213 @@ bunx nitro-ui-macos run --server http://localhost:8082
 
 The reverse also happens: an iOS app opened from the `macos:start` terminal with `i` gets the macOS bundle. Open it from `nitro-ui start` instead.
 
-## `console.log` output doesn't appear
+### `console.log` output doesn't appear
 
-`run` launches the app and returns, like `nitro-ui ios`. JavaScript `console` output goes to the macOS unified log, not to the app's stdout:
+`run` launches the app and returns. JavaScript `console` output goes to the macOS unified log, not to the terminal that ran `run`.
 
-- Debug: watch the `bun run macos:start` terminal, which prints it as `[JS] info ...` lines.
-- Release, or without a dev server: pass `--attach` (`bunx nitro-ui-macos run --release --attach`) to stream it in the `run` terminal, or open Console.app and filter by the app's bundle ID.
+- Debug: watch the `bun run macos:start` terminal. It prints the output as `[JS] info ...` lines.
+- Release, or without a dev server: run `bunx nitro-ui-macos run --release --attach` to stream it, or open Console.app and filter by your bundle ID.
 
 The app's stdout and stderr are in `.nitro/macos/logs/debug.log` or `.nitro/macos/logs/release.log`.
 
-## `The app exited right after launch`
+### The app exited right after launch
 
-The app quit within a second of launching. `run` prints what it wrote to stdout and stderr above the message. Run `bunx nitro-ui-macos run --attach` to watch it start, including its JS and native log messages. Errors that system frameworks log are only in Console.app.
+```text
+The app exited right after launch with status 1. Its output is above and in .nitro/macos/logs/debug.log.
+```
 
-## `<tool> exited with status <code>`
+The app quit within a second of launching. Its stdout and stderr are printed above the message. Run `bunx nitro-ui-macos run --attach` to watch it start, including its JS and native log messages. Errors that system frameworks log only appear in Console.app.
 
-A build tool failed (for example `actool`, `codesign`, `vtool`, `strip`, or `hdiutil`). Its full output is printed above the message. Run the same command with `--verbose` to see every command the CLI runs and all of its output.
+### No build to launch
 
-## Native module skipped or fails to compile
+```text
+No build at <path>. Build the app first with `nitro-ui-macos build`.
+```
 
-`prepare` prints a warning when it skips a native module (missing `Package.swift`, no `.macOS(...)` in `platforms`, or an unconditional import of `UIKit`, `MessageUI`, or `CarPlay`).
+`--skip-build` launches the last build of the same configuration. Build once without it, or pass `--release` only if you built Release.
 
-- `build` shows warnings only for your app's own sources. The full compiler output, including warnings in packages, is in `.nitro/macos/logs/build-debug.log` or `build-release.log`.
-- If a linked third-party module fails to compile during `swift build`, add its package name to `nativeModules.exclude` in `macos/config.json`.
-- If a module actually works on macOS despite omitting `.macOS(...)`, add its package name to `nativeModules.include` in `macos/config.json`.
-- If importing a skipped module throws at runtime on macOS, guard the import/call with `Platform.OS`.
+### Invalid flags
 
-See [Native modules on macOS](native-modules.md) for details.
+```text
+Invalid port "abc". Expected an integer between 1 and 65535.
+Unsupported architecture "arm64e". Use "arm64" or "x86_64".
+Invalid --jobs value "0". Expected a positive integer.
+Pass either --build-only or --skip-build, not both.
+Invalid dev server URL "<url>". Pass an http URL such as --server http://localhost:8081.
+build doesn't take --port. Run `nitro-ui-macos --help` for each command's options.
+Unexpected argument for build: <value>
+Only run takes app arguments after --.
+--output names the .dmg, so it can't be used with --no-dmg.
+Directory not found: <path>
+Unknown command: <name>. Run `nitro-ui-macos --help` for available commands.
+```
 
-## `Platform.OS can't be used inside Platform.select` / `Platform.select calls can't be nested`
+Each command accepts only its own options; the CLI stops instead of ignoring the rest.
 
-The `inlinePlatform` bundler transform rejects both patterns. Pass plain per-platform values inside a single `Platform.select({ ios, android, macos })` call.
+See the [CLI reference](cli.md) for the accepted values.
 
-## `--notarize requires --sign`
+## Bundling
 
-`nitro-ui-macos package --notarize <profile>` requires `--sign "Developer ID Application: ..."` because Apple's notarization service rejects unsigned or ad-hoc signed binaries.
+### `Platform.select` errors
 
-## Local notifications return `'unavailable'` or reject
+```text
+Platform.OS can't be used inside Platform.select. Use the value for each platform instead.
+Platform.select calls can't be nested. Use a single Platform.select instead.
+```
 
-`DesktopNotifications` uses `UNUserNotificationCenter`, which only works inside a `.app` bundle with a non-empty `CFBundleIdentifier` (not a bare executable outside `.app`). Make sure you launch the built `.app` bundle and request permission with `DesktopNotifications.requestPermission()` before calling `DesktopNotifications.show()`.
+The macOS bundler transform rejects both patterns. Pass plain values for each platform in a single `Platform.select({ ios, android, macos })` call. See [macOS-only code](macos-only-code.md#rules-the-transform-enforces).
 
-## Global shortcut fails to register
+### A `.macos.tsx` file is ignored
 
-`DesktopShortcuts.register` uses Carbon `RegisterEventHotKey`:
+Platform file extensions aren't supported. Put the macOS branch in the shared file behind `Platform.OS` or `isMacOS()`. See [macOS-only code](macos-only-code.md#no-platform-file-extensions).
 
-- Modifier-only shortcuts are not supported; include a non-modifier key (e.g. `CmdOrCtrl+Shift+K`).
-- Duplicate registrations throw; check `DesktopShortcuts.isRegistered(accelerator)` or unregister first.
-- Shortcuts reserved by macOS fail with an `OSStatus` error; choose a different key combination.
+## Native build
 
-## Liquid Glass renders as a plain view
+### Native module skipped
 
-`LiquidGlassView` and `LiquidGlassContainerView` require macOS 26 or newer. On macOS 13–15 they fall back to plain views and `isLiquidGlassSupported` is `false`. On macOS 26, also confirm `UIDesignRequiresCompatibility` is not set to `true` in `macos/Info.plist`. Interactive glass (`interactive={true}`) requires macOS 27 or newer.
+```text
+[nitro-ui-macos] Skipping native module "<package>" (<module>): <reason>.
+```
 
-## Stale build or codegen state
+`prepare` prints the reason:
 
-Run a clean prepare or build to clear `.nitro/macos/build` and re-run Nitrogen codegen for local modules:
+| Reason | Fix |
+| --- | --- |
+| `no Package.swift found` | The module has no Swift package for Apple platforms. It can't link on macOS. |
+| `Package.swift does not declare macOS support. ...` | If the module works on macOS anyway, add it to `nativeModules.include`. |
+| `<file> imports UIKit, which macOS doesn't have` | The module uses iOS-only frameworks. Guard its JavaScript with `Platform.OS`, or add it to `nativeModules.include` if the import is unused on macOS. |
+| `excluded in macos/config.json` | You listed it in `nativeModules.exclude`. |
+| `missing generated Apple autolinking header` | Its Nitrogen output is incomplete. Run `bunx nitro-ui-macos prepare --clean`. |
+
+If importing a skipped module throws at runtime on macOS, guard it as shown in [macOS-only code](macos-only-code.md#guard-native-modules-that-macos-skips). See [Native modules](native-modules.md) for the detection rules.
+
+### `macOS native build failed`
+
+```text
+macOS native build failed. See the Swift compiler diagnostics above. If they are in a native module that doesn't support macOS, add its package to nativeModules.exclude in macos/config.json (linked: <packages>).
+```
+
+The errors are printed above the message, and the full compiler output is in `.nitro/macos/logs/build-debug.log` or `build-release.log`. `build` shows warnings only for your app's own sources; the log file has the rest.
+
+When the errors are in a third-party module, add its package name to `nativeModules.exclude` in `macos/config.json` and guard its JavaScript.
+
+### Native module setup errors
+
+```text
+Native module <path> must have a unique module name and C++ namespace, distinct from the framework.
+Module <name> at <path> has no nitro.json or nitro-macos.json and no pre-generated nitrogen/generated bindings.
+<module> resolves nitro-core@<version>. Update its dependency to <version> and run `bun install`.
+Cannot find app dependency <package>. Install dependencies before preparing the app.
+```
+
+Module names can't start with `NitroUI` or `NitroModules`, and each module needs its own C++ namespace. Every module must resolve the same `nitro-core` version as `nitro-ui-macos`. See [Native modules](native-modules.md#writing-a-macos-implementation).
+
+### `<tool> exited with status <code>`
+
+```text
+codesign exited with status 1: codesign --force --deep --sign - <app>
+```
+
+A build tool such as `actool`, `codesign`, `vtool`, `strip`, `iconutil`, or `hdiutil` failed. Its full output is printed above the message. Run the command again with `--verbose` to see every command and its output.
+
+### Configured file or icon errors
+
+```text
+macos/config.json sets icon to "<path>", but <path> does not exist.
+Unsupported icon format "<path>". Provide a .icns, .iconset directory, or .png file.
+```
+
+A configured `icon`, `infoPlist`, or `entitlements` path must exist; the build doesn't fall back to the default. Fix the path in `macos/config.json`, or remove the field to use the file in `macos/`. See [App icon](building-and-distributing.md#app-icon).
+
+### Invalid `macos/config.json`
+
+```text
+Invalid macos/config.json:
+  bundleID: Unrecognized key: "bundleID"
+```
+
+Every command lists each problem with the field it is in. Unknown fields are errors, so check the spelling against [Configuration](configuration.md#type).
+
+### Stale build or codegen state
+
+Clear the SwiftPM build directory and run Nitrogen again for local modules:
 
 ```sh
 bunx nitro-ui-macos build --clean
 ```
 
-If `.nitro/macos` has broken symlinks after moving the project directory, delete `.nitro/macos` and re-run `bun run macos:prepare`.
+If `.nitro/macos` contains broken links after you moved the project, delete `.nitro/macos` and run `bun run macos:prepare`.
+
+## Distribution
+
+### `--notarize requires --sign`
+
+```text
+--notarize requires --sign <Developer ID Application identity>.
+```
+
+Apple's notary service rejects ad hoc signatures. Pass your Developer ID identity with `--sign`. See [Code signing and notarization](building-and-distributing.md#code-signing-and-notarization).
+
+### Gatekeeper blocks the app on another Mac
+
+Gatekeeper blocks an app signed ad hoc when it is downloaded to another Mac. Sign with a Developer ID identity and notarize with `package --sign ... --notarize ...`, then check with `spctl -a -vv -t exec <app>`.
+
+## Desktop APIs
+
+### `<API> is not supported on platform 'ios'`
+
+```text
+DesktopMenu.setApplicationMenu is not supported on platform 'ios'.
+DesktopApp.setDockBadge is only supported on macOS (current platform: 'android').
+```
+
+A `nitro-ui-desktop` call ran on iOS or Android. Guard it with `isDesktopSupported()` or `isMacOS()`. See [Guard `nitro-ui-desktop`](macos-only-code.md#guard-nitro-ui-desktop).
+
+### Notifications return `'unavailable'` or fail to show
+
+```text
+Local notifications require running from a macOS .app bundle with a valid CFBundleIdentifier.
+Notification delivery blocked: authorizationStatus=<n>. Grant notification permission first (ad-hoc signed .app bundles require explicit user authorization).
+```
+
+`DesktopNotifications` needs the built `.app` with a bundle identifier and the user's permission. Launch the app with `run`, not the bare executable, and call `requestPermission()` before `show()`. If the user denied permission, they can allow it again in System Settings > Notifications. See [Notifications](desktop-apis/notifications.md).
+
+### Global shortcut fails to register
+
+```text
+Global shortcut 'Cmd+Shift+K' is already registered.
+Failed to register global shortcut 'Cmd+Space' (OSStatus=<n>). The shortcut may be reserved by the system.
+Accelerator 'Cmd+Shift' needs a key besides its modifiers.
+Accelerator 'Cmd+K+J' names more than one key.
+Unknown key '<key>' in accelerator '<accelerator>'.
+Key '+' in 'Cmd++' has no fixed key and cannot be a global shortcut.
+```
+
+Include exactly one key from the [supported keys](desktop-apis/shortcuts.md#accelerators), check `isRegistered()` before registering, and pick another combination when macOS reserves the one you chose. Menu shortcuts use the same parser, so an unknown key in a menu item's `shortcut` makes the menu call throw.
+
+### Menu bar icon errors
+
+```text
+Failed to load tray icon image from '<path>'.
+No system symbol named '<name>' found for tray icon.
+```
+
+Use an absolute path to an image file, or an SF Symbol name that exists on the oldest macOS version you support. See [Menu bar icon](desktop-apis/tray.md).
+
+### Path errors from `DesktopShell`
+
+```text
+Path does not exist: '<path>'.
+DesktopShell.openUrl needs an absolute URL with a scheme, such as 'https://example.com' (got '<url>').
+DesktopShell.openUrl does not open file: URLs. Use DesktopShell.openPath for local files.
+```
+
+`openPath`, `revealInFileManager`, and `moveToTrash` need a path that exists. `openUrl` needs a URL with a scheme, such as `https://`, and doesn't open `file:` URLs. `openUrl`, `openPath`, and `moveToTrash` reject their promise; `revealInFileManager` throws. See [Shell](desktop-apis/shell.md).
+
+### `'<name>' is a system pasteboard and cannot be released`
+
+`DesktopClipboard.release()` only releases named pasteboards you created. Don't call it on the general clipboard. See [Clipboard](desktop-apis/clipboard.md).
+
+### Liquid Glass renders as a plain view
+
+`LiquidGlassView` and `LiquidGlassContainerView` need macOS 26 or newer. On macOS 13 to 15 they render as plain views and `isLiquidGlassSupported` is `false`. On macOS 26, also check that `UIDesignRequiresCompatibility` isn't `true` in `macos/Info.plist`. Interactive glass needs macOS 27 or newer. See [Check for Liquid Glass](macos-only-code.md#check-for-liquid-glass).
