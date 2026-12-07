@@ -230,8 +230,8 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
   var value: String = "" {
     didSet {
       controlled.valueDidChange()
-      if value != oldValue && textState.shouldApply(value, to: comboBox) {
-        showValue()
+      if value != oldValue {
+        textState.valueDidChange(value, in: comboBox) { showValue() }
       }
     }
   }
@@ -295,7 +295,10 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
     try super.init()
 
     delegateProxy.onTextChange = { [weak self] in
-      self?.handleProposedValue(self?.comboBox.stringValue ?? "")
+      guard let self, !self.isApplyingProgrammatically else { return }
+      if let text = self.textState.textDidChange(in: self.comboBox, write: { self.showValue() }) {
+        self.handleProposedValue(text)
+      }
     }
     delegateProxy.onSelectionChange = { [weak self] in
       guard let self else { return }
@@ -358,12 +361,9 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
 
   private func handleProposedValue(_ proposed: String) {
     guard !isApplyingProgrammatically, !disabled else { return }
-    guard proposed != value || textState.isAwaitingValue else { return }
-    // While the user types, keep their text and wait for JS to answer (see `ControlledTextState`).
+    guard proposed != value else { return }
+    // While the user types, a rejected edit stays until editing ends (see `ControlledTextState`).
     let isEditing = comboBox.currentEditor() != nil
-    if isEditing {
-      textState.propose(proposed)
-    }
     controlled.propose(restore: { if !isEditing { showValue() } }) {
       try onValueChangeListener?.callSync(proposed)
     }
@@ -371,8 +371,8 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
 
   private func handleSubmit() {
     guard !isApplyingProgrammatically, !disabled else { return }
-    let submitted = comboBox.stringValue
-    if submitted != value && !textState.isAwaitingValue {
+    let submitted = ControlledTextState.committedText(of: comboBox).text
+    if submitted != value {
       handleProposedValue(submitted)
     }
     if let listener = onSubmitListener {
@@ -435,8 +435,8 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
   var value: String = "" {
     didSet {
       controlled.valueDidChange()
-      if value != oldValue && textState.shouldApply(value, to: searchField) {
-        showValue()
+      if value != oldValue {
+        textState.valueDidChange(value, in: searchField) { showValue() }
       }
     }
   }
@@ -493,9 +493,14 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     try super.init()
 
     delegateProxy.onTextChange = { [weak self] in
-      // With `sendsWholeSearchString`, the value is sent on Return or when the field is cleared.
-      guard let self, !self.sendsWholeSearchString else { return }
-      self.handleTextChange()
+      guard let self, !self.isApplyingProgrammatically,
+            let text = self.textState.textDidChange(in: self.searchField, write: { self.showValue() }) else {
+        return
+      }
+      // With `sendsWholeSearchString`, the value is sent on Return or by the clear button.
+      if !self.sendsWholeSearchString {
+        self.proposeValue(text)
+      }
     }
     delegateProxy.onEndEditing = { [weak self] in
       guard let self else { return }
@@ -508,18 +513,16 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     delegateProxy.onCancel = { [weak self] in
       self?.handleCancel()
     }
+    // Typing is reported by the delegate and Return by `onSubmit`, so the field's own action is
+    // not used; the clear button gets its own action, so it is told apart from deleting text.
     actionProxy.onAction = { [weak self] _ in
-      guard let self else { return }
-      if self.searchField.stringValue.isEmpty && !self.value.isEmpty {
-        // The clear button: `handleCancel` proposes the empty value once.
-        self.handleCancel()
-      } else {
-        self.handleTextChange()
-      }
+      self?.handleCancel()
     }
     control.delegate = delegateProxy
-    control.target = actionProxy
-    control.action = #selector(ControlActionProxy.handleAction(_:))
+    if let cancelButton = (control.cell as? NSSearchFieldCell)?.cancelButtonCell {
+      cancelButton.target = actionProxy
+      cancelButton.action = #selector(ControlActionProxy.handleAction(_:))
+    }
   }
 
   deinit {
@@ -553,6 +556,10 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     delegateProxy.onCancel = nil
     DesktopControlHelpers.onMainThread { [searchField] in
       searchField.delegate = nil
+      if let cancelButton = (searchField.cell as? NSSearchFieldCell)?.cancelButtonCell {
+        cancelButton.target = nil
+        cancelButton.action = nil
+      }
     }
     DesktopControlHelpers.detachAction(of: searchField, proxy: actionProxy, host: view)
   }
@@ -566,18 +573,11 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     }
   }
 
-  private func handleTextChange() {
-    proposeValue(searchField.stringValue)
-  }
-
   private func proposeValue(_ proposed: String) {
     guard !isApplyingProgrammatically, !disabled else { return }
-    guard proposed != value || textState.isAwaitingValue else { return }
-    // While the user types, keep their text and wait for JS to answer (see `ControlledTextState`).
+    guard proposed != value else { return }
+    // While the user types, a rejected edit stays until editing ends (see `ControlledTextState`).
     let isEditing = searchField.currentEditor() != nil
-    if isEditing {
-      textState.propose(proposed)
-    }
     controlled.propose(restore: { if !isEditing { showValue() } }) {
       try onValueChangeListener?.callSync(proposed)
     }
@@ -585,12 +585,13 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
 
   private func handleSubmit() {
     guard !disabled else { return }
+    let submitted = ControlledTextState.committedText(of: searchField).text
     if sendsWholeSearchString {
-      handleTextChange()
+      proposeValue(submitted)
     }
     if let listener = onSubmitListener {
       do {
-        try listener.callSync(searchField.stringValue)
+        try listener.callSync(submitted)
       } catch {
         DesktopErrorHandler.report(error)
       }

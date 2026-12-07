@@ -74,57 +74,68 @@ final class ControlledValue {
 
 /// Keeps an editable text control in step with a value controlled from JS while the user types.
 ///
-/// React commits a new value after the change callback returns. While the field is being edited
-/// it keeps the user's text, and a new value from JS is written only when it is not an echo of an
-/// older keystroke (which would move the caret back) and no input-method composition is in
-/// progress (the composed text is proposed again when it is committed). Callers pass only values
-/// that changed. Text that JS never accepts is reverted when editing ends.
+/// The rule for values coming from JS: every value JS sets is its current answer to all edits
+/// sent before it, never a stale echo of an older keystroke. JS runs on the main thread, so no
+/// native edit can happen while React renders, and React renders default-priority updates
+/// synchronously (`renderRootSync`), so a commit always includes every change callback that ran
+/// before it. From that:
+/// - A value equal to the field's committed text needs nothing; a different one is written,
+///   whatever the timing (slow renders, fast programmatic sets).
+/// - Callers pass only values that changed, so re-sending an unchanged prop never touches the text.
+/// - An edit JS rejects (it sets no new value) stays visible while the user edits; when editing
+///   ends the field shows the JS value again.
+/// - Input-method composition (marked text) is not sent to JS; the committed text is sent when
+///   composition ends. A JS value that arrives during composition, and differs from the text
+///   around the marked range, is kept and written when composition ends, replacing the composed
+///   text, which is then not sent.
 final class ControlledTextState {
-  private struct Proposal {
-    let text: String
-    let time: TimeInterval
-  }
+  private var deferredValue: String?
 
-  /// React answers a change within a few run-loop turns, so an older unanswered change was
-  /// rejected and a matching value from JS is a new value, not an echo.
-  private static let echoWindow: TimeInterval = 0.5
-
-  private var proposals: [Proposal] = []
-
-  /// Whether changes sent to JS during the current edit may still be answered.
-  var isAwaitingValue: Bool {
-    removeExpired()
-    return !proposals.isEmpty
-  }
-
-  /// Records a change about to be sent to JS while the field is being edited.
-  func propose(_ text: String) {
-    removeExpired()
-    proposals.append(Proposal(text: text, time: ProcessInfo.processInfo.systemUptime))
-  }
-
-  /// Returns whether `value`, newly set from JS, should be written into `field`.
-  func shouldApply(_ value: String, to field: NSTextField) -> Bool {
-    removeExpired()
-    if let editor = field.currentEditor() as? NSTextView, editor.hasMarkedText() {
-      return false
+  /// The field's text without marked text, and whether a composition is in progress.
+  static func committedText(of field: NSTextField) -> (text: String, isComposing: Bool) {
+    guard let editor = field.currentEditor() as? NSTextView, editor.hasMarkedText() else {
+      return (field.stringValue, false)
     }
-    if let index = proposals.lastIndex(where: { $0.text == value }) {
-      proposals.removeFirst(index + 1)
-      // JS accepted one of the user's edits; newer keystrokes are still on their way.
-      return proposals.isEmpty && field.stringValue != value
-    }
-    proposals.removeAll()
-    return field.stringValue != value
+    let marked = editor.markedRange()
+    let text = editor.string as NSString
+    guard NSMaxRange(marked) <= text.length else { return (field.stringValue, true) }
+    return (text.replacingCharacters(in: marked, with: ""), true)
   }
 
+  /// Handles a value JS just set. Calls `write` when the field must show it now.
+  func valueDidChange(_ value: String, in field: NSTextField, write: () -> Void) {
+    let current = Self.committedText(of: field)
+    if current.isComposing {
+      deferredValue = current.text == value ? nil : value
+      return
+    }
+    deferredValue = nil
+    if field.stringValue != value {
+      write()
+    }
+  }
+
+  /// Handles a native text change. Returns the committed text to send to JS, or `nil` when
+  /// nothing should be sent: during composition, or when the JS value deferred during
+  /// composition replaced the composed text (`write` is called to show it).
+  func textDidChange(in field: NSTextField, write: () -> Void) -> String? {
+    let current = Self.committedText(of: field)
+    if current.isComposing {
+      return nil
+    }
+    if let deferredValue {
+      self.deferredValue = nil
+      if deferredValue != field.stringValue {
+        write()
+      }
+      return nil
+    }
+    return current.text
+  }
+
+  /// Forgets a deferred value, for example when editing ends and the field shows the JS value.
   func reset() {
-    proposals.removeAll()
-  }
-
-  private func removeExpired() {
-    let cutoff = ProcessInfo.processInfo.systemUptime - Self.echoWindow
-    proposals.removeAll { $0.time < cutoff }
+    deferredValue = nil
   }
 }
 
