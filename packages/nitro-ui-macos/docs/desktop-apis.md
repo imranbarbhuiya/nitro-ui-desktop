@@ -152,6 +152,10 @@ DesktopMenu.clearDockMenu()
 
 Supported `MenuItemRole` values: `'none'`, `'about'`, `'hide'`, `'hideOthers'`, `'unhide'`, `'quit'`, `'undo'`, `'redo'`, `'cut'`, `'copy'`, `'paste'`, `'delete'`, `'selectAll'`, `'close'`, `'minimize'`, `'zoom'`, `'toggleFullscreen'`, `'front'`.
 
+- `shortcut` uses the accelerator syntax described under [Global shortcuts](#global-shortcuts), plus `+` as a key (`'Cmd++'` or `'Cmd+Plus'`). An unknown key makes `setApplicationMenu`, `showContextMenu`, `setDockMenu` and `DesktopTray.setMenu` throw.
+- `updateMenuItem` changes items of the application menu only. `enabled` has no effect on role items, which AppKit enables from the focused view.
+- `showContextMenu` returns after the menu closes; JS does not run while it is open. Without `view`, `x` and `y` are screen points from the top-left of the primary display; with `view`, they are points in that view.
+
 ## Menu bar tray
 
 Export: `DesktopTray`.
@@ -186,7 +190,7 @@ A tray stays in the menu bar until you call `remove()` or the runtime reloads, e
 
 ## Dialogs
 
-Export: `DesktopDialog`. Pass `parentWindow` (a `DesktopWindow`) to attach the panel as a sheet; omit it for a standalone modal panel.
+Export: `DesktopDialog`. Pass `parentWindow` (a `DesktopWindow`) or `parentView` (any view, for example one in the main window) to attach the dialog as a sheet to that window. Without either, the open and save panels open in their own windows, and the message box is app-modal: JS does not run until it is dismissed. Closing a window ends its sheet: panels resolve as canceled and the message box with `buttonIndex: -1`.
 
 ```ts
 import { DesktopDialog } from 'nitro-ui-desktop'
@@ -360,7 +364,7 @@ Export: `DesktopShortcuts`.
 
 Uses Carbon `RegisterEventHotKey`, so it works across apps without Accessibility permission. Accelerators must include one non-modifier key and may fail if reserved by macOS or already registered.
 
-Valid modifiers: `Cmd`/`Command`/`Meta`/`Super`/`CmdOrCtrl`/`CommandOrControl`, `Ctrl`/`Control`, `Alt`/`Option`/`Opt`, `Shift`. Valid keys: `a`–`z`, `0`–`9`, `space`, `return`/`enter`, `tab`, `escape`/`esc`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `f1`–`f12`, `-`, `=`, `[`, `]`, `;`, `'`, `,`, `.`, `/`, `\`, `` ` ``.
+Accelerators are case-insensitive tokens joined by `+`. Valid modifiers: `Cmd`/`Command`/`Meta`/`Super`/`CmdOrCtrl`/`CommandOrControl`, `Ctrl`/`Control`, `Alt`/`Option`/`Opt`, `Shift`. Valid keys: `a`–`z`, `0`–`9`, `space`, `return`/`enter`, `tab`, `escape`/`esc`, `backspace` (⌫), `delete` (forward delete, ⌦), `up`, `down`, `left`, `right` (or `arrowUp` and so on), `home`, `end`, `pageUp`, `pageDown`, `f1`–`f20`, `-`/`minus`, `=`, `[`, `]`, `;`, `'`, `,`, `.`, `/`, `\`, `` ` ``. Menu shortcuts also accept `+`/`plus`, which has no fixed key and so cannot be a global shortcut.
 
 ```ts
 import { DesktopShortcuts } from 'nitro-ui-desktop'
@@ -425,6 +429,10 @@ export function InteractiveCard() {
   )
 }
 ```
+
+`useDesktopInteraction` attaches when the ref's view mounts, including later, conditional mounts, and only sends options that changed to native code, so inline options objects and callbacks are fine.
+
+Key events: `key` is the character the key types without modifiers (`event.charactersIgnoringModifiers`, for example `'k'`, or a private-use character for function and arrow keys); `code` is the hardware key code (`NSEvent.keyCode`, the same for every keyboard layout). `meta` is Command and `alt` is Option.
 
 Outside React hooks, use `attachDesktopInteraction(view, options)` (or `new DesktopViewAttachment(view, options)`), call `attachment.update(options)` as needed, `attachment.focus()` / `attachment.blur()`, and `attachment.detach()` when done.
 
