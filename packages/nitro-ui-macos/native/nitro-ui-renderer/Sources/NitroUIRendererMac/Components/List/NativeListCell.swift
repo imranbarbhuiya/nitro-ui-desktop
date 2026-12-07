@@ -2,8 +2,6 @@ internal import AppKit
 internal import NitroLayout
 
 final class NativeListCellView: FlippedView {
-  override var isFlipped: Bool { true }
-
   override func isAccessibilityElement() -> Bool {
     return !isHidden
   }

@@ -3,10 +3,6 @@ internal import Foundation
 internal import NitroModules
 internal import QuartzCore
 
-final class FlippedClipView: NSClipView {
-  override var isFlipped: Bool { true }
-}
-
 private struct WeakDeferredLabel {
   weak var label: LabelView?
 }
@@ -16,7 +12,7 @@ private struct WeakNitroScrollView {
   weak var scrollView: NitroScrollView?
 }
 
-final class NitroScrollView: NSScrollView, InteractionControllableView, TransformableView {
+final class NitroScrollView: NitroScrollViewBase, TransformableView {
   // Accessed on the main thread by AppKit views inside NitroUIRendererMac.
   nonisolated(unsafe) private static var unscheduledDeferredScrollViewCount: Int = 0
   nonisolated(unsafe) private static var activeDeferredScrollViews: [WeakNitroScrollView] = []
@@ -59,7 +55,6 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
     }
   }
 
-  var isUserInteractionEnabled: Bool = true
   var nitroTransform = NitroTransformState() {
     didSet {
       if !nitroTransform.isIdentity {
@@ -75,33 +70,10 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
   private var isCountedUnscheduled = false
   private var isFlushScheduled = false
   private var hasPendingRunLoopFlush = false
-  private var gestureRouter = NitroScrollGestureRouter()
   var contentInsetAdjustmentBehavior: ContentInsetAdjustmentBehavior = .automatic {
     didSet {
       updateAdjustedContentInsets()
     }
-  }
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    let clipView = FlippedClipView(frame: NSRect(origin: .zero, size: frameRect.size))
-    clipView.drawsBackground = false
-    contentView = clipView
-
-    drawsBackground = false
-    borderType = .noBorder
-    wantsLayer = true
-    scrollerStyle = .overlay
-    autohidesScrollers = true
-    hasVerticalScroller = true
-    hasHorizontalScroller = true
-    automaticallyAdjustsContentInsets = false
-    usesPredominantAxisScrolling = true
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
   }
 
   deinit {
@@ -274,8 +246,6 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
     syncGlobalDeferredState()
   }
 
-  override var isFlipped: Bool { true }
-
   override func setFrameOrigin(_ newOrigin: NSPoint) {
     let changed = frame.origin != newOrigin
     super.setFrameOrigin(newOrigin)
@@ -377,84 +347,6 @@ final class NitroScrollView: NSScrollView, InteractionControllableView, Transfor
     NitroAnimationContext.performWithoutImplicitAnimations {
       layer.transform = target
     }
-  }
-
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    guard isUserInteractionEnabled, !isHidden, alphaValue > 0.01 else {
-      return nil
-    }
-    guard let localPoint = NitroViewGeometry.convertFromSuperview(point, in: self) else {
-      return nil
-    }
-    guard bounds.contains(localPoint) else {
-      return nil
-    }
-    for subview in subviews.reversed() {
-      if let hit = subview.hitTest(localPoint) {
-        return hit
-      }
-    }
-    return self
-  }
-
-  override func scrollWheel(with event: NSEvent) {
-    guard isUserInteractionEnabled else {
-      nextResponder?.scrollWheel(with: event)
-      return
-    }
-    let docSize = documentView?.frame.size ?? .zero
-    let visibleSize = contentView.bounds.size
-    let canScrollVertically = docSize.height > visibleSize.height + 0.5
-    let canScrollHorizontally = docSize.width > visibleSize.width + 0.5
-
-    if let routed = gestureRouter.route(
-      event,
-      canScrollVertically: canScrollVertically,
-      canScrollHorizontally: canScrollHorizontally
-    ) {
-      for routedEvent in routed.events {
-        switch routed.target {
-        case .this: super.scrollWheel(with: routedEvent)
-        case .enclosing: nextResponder?.scrollWheel(with: routedEvent)
-        }
-      }
-      return
-    }
-
-    // A mouse wheel has no gestures, so each event picks its own scroll view.
-    let deltaX = event.scrollingDeltaX
-    let deltaY = event.scrollingDeltaY
-    let verticalDominant = abs(deltaY) >= abs(deltaX)
-
-    // Forward scroll events along non-scrollable axes to enclosing scroll views.
-    if verticalDominant && !canScrollVertically {
-      nextResponder?.scrollWheel(with: event)
-      return
-    }
-    if !verticalDominant && !canScrollHorizontally {
-      nextResponder?.scrollWheel(with: event)
-      return
-    }
-
-    // At a scroll boundary, chain to an outer scroll view.
-    let origin = contentView.bounds.origin
-    if verticalDominant {
-      let minY = -contentInsets.top
-      let maxY = max(minY, docSize.height - visibleSize.height + contentInsets.bottom)
-      if (deltaY > 0 && origin.y <= minY + 0.5) || (deltaY < 0 && origin.y >= maxY - 0.5) {
-        nextResponder?.scrollWheel(with: event)
-        return
-      }
-    } else {
-      let minX = -contentInsets.left
-      let maxX = max(minX, docSize.width - visibleSize.width + contentInsets.right)
-      if (deltaX > 0 && origin.x <= minX + 0.5) || (deltaX < 0 && origin.x >= maxX - 0.5) {
-        nextResponder?.scrollWheel(with: event)
-        return
-      }
-    }
-
-    super.scrollWheel(with: event)
   }
 
   func updateAdjustedContentInsets() {

@@ -3,28 +3,8 @@ internal import Foundation
 internal import NitroModules
 internal import QuartzCore
 
-final class NativeListDocumentView: FlippedView {
-  override var isFlipped: Bool { true }
-}
-
-final class NativeListScrollView: NSScrollView, InteractionControllableView, TransformableView {
-  private struct MeasuredExtent {
-    let extent: Double
-    let version: Double
-    let crossAxisSize: CGFloat
-  }
-
-  var isUserInteractionEnabled: Bool = true
-  var nitroTransform = NitroTransformState() {
-    didSet {
-      if !nitroTransform.isIdentity {
-        hasAppliedNonIdentityTransform = true
-      }
-    }
-  }
-  private var hasAppliedNonIdentityTransform = false
-
-  private let docView = NativeListDocumentView(frame: .zero)
+final class NativeListScrollView: NitroScrollViewBase {
+  private let docView = FlippedView(frame: .zero)
   private(set) var isHorizontal = false
   private(set) var crossAxisSize: CGFloat = 0
   private var estimatedItemSize: Double = 44.0
@@ -34,7 +14,8 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
 
   private var snapshot: NativeListSnapshot?
   private var fenwick = NativeListFenwickTree()
-  private var measuredExtents: [String: MeasuredExtent] = [:]
+  /// Measured main-axis extents by item id, reused when a snapshot brings the row back.
+  private var measuredExtents: [String: Double] = [:]
 
   private var activeCells: [Int: NativeListCell] = [:]
   private var reusePools: [String: [NativeListCell]] = [:]
@@ -59,7 +40,6 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
   private var boundsObserver: NSObjectProtocol?
   private var liveScrollStartObserver: NSObjectProtocol?
   private var liveScrollEndObserver: NSObjectProtocol?
-  private var gestureRouter = NitroScrollGestureRouter()
 
   var isRefreshControlEnabled = false {
     didSet {
@@ -91,25 +71,12 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
-    let clipView = FlippedClipView(frame: NSRect(origin: .zero, size: frameRect.size))
-    clipView.drawsBackground = false
-    clipView.postsBoundsChangedNotifications = true
-    contentView = clipView
+    contentView.postsBoundsChangedNotifications = true
     documentView = docView
-
-    drawsBackground = false
-    borderType = .noBorder
-    wantsLayer = true
-    scrollerStyle = .overlay
-    autohidesScrollers = true
-    hasVerticalScroller = true
-    hasHorizontalScroller = true
-    automaticallyAdjustsContentInsets = false
-    usesPredominantAxisScrolling = true
 
     boundsObserver = NotificationCenter.default.addObserver(
       forName: NSView.boundsDidChangeNotification,
-      object: clipView,
+      object: contentView,
       queue: nil
     ) { [weak self] _ in
       self?.handleClipViewBoundsChanged()
@@ -156,141 +123,17 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     fatalError("init(coder:) has not been implemented")
   }
 
-  override var isFlipped: Bool { true }
-
-  override func setFrameOrigin(_ newOrigin: NSPoint) {
-    super.setFrameOrigin(newOrigin)
-    applyNitroTransform()
+  override func canScroll(vertical: Bool, towardStart: Bool) -> Bool {
+    guard vertical != isHorizontal else { return false }
+    // A refreshable list overscrolls vertically even when its rows fit.
+    return super.canScroll(vertical: vertical, towardStart: towardStart) || (vertical && isRefreshControlEnabled)
   }
 
-  override func setFrameSize(_ newSize: NSSize) {
-    super.setFrameSize(newSize)
-    applyNitroTransform()
-  }
-
-  override func layout() {
-    super.layout()
-    applyNitroTransform()
-  }
-
-  override func viewDidMoveToSuperview() {
-    super.viewDidMoveToSuperview()
-    applyNitroTransform()
-  }
-
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    applyNitroTransform()
-  }
-
-  override func viewWillDraw() {
-    super.viewWillDraw()
-    applyNitroTransform()
-  }
-
-  func applyNitroTransform() {
-    if nitroTransform.isIdentity
-      && !hasAppliedNonIdentityTransform
-      && !NitroAnimationContext.isAnimating
-      && !NitroAnimationRegistry.hasAnyActiveAnimations {
-      return
+  override func willScroll(with event: NSEvent) {
+    if isRefreshControlEnabled && !isHorizontal {
+      handlePullToRefreshScrollEvent(event, deltaY: event.scrollingDeltaY)
     }
-    if !wantsLayer { wantsLayer = true }
-    guard let layer = self.layer else { return }
-    let target = nitroTransform.makeCATransform3D(for: bounds.size)
-    hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
-    if !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
-       CATransform3DEqualToTransform(layer.transform, target) {
-      return
-    }
-    NitroAnimationContext.performWithoutImplicitAnimations {
-      layer.transform = target
-    }
-  }
-
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    guard isUserInteractionEnabled, !isHidden, alphaValue > 0.01 else {
-      return nil
-    }
-    guard let localPoint = NitroViewGeometry.convertFromSuperview(point, in: self) else {
-      return nil
-    }
-    guard bounds.contains(localPoint) else {
-      return nil
-    }
-    for subview in subviews.reversed() {
-      if let hit = subview.hitTest(localPoint) {
-        return hit
-      }
-    }
-    return self
-  }
-
-  override func scrollWheel(with event: NSEvent) {
-    guard isUserInteractionEnabled else {
-      nextResponder?.scrollWheel(with: event)
-      return
-    }
-    let docSize = docView.frame.size
-    let visibleSize = contentView.bounds.size
-    let canScrollVertically = !isHorizontal && (docSize.height > visibleSize.height + 0.5 || isRefreshControlEnabled)
-    let canScrollHorizontally = isHorizontal && docSize.width > visibleSize.width + 0.5
-
-    if let routed = gestureRouter.route(
-      event,
-      canScrollVertically: canScrollVertically,
-      canScrollHorizontally: canScrollHorizontally
-    ) {
-      for routedEvent in routed.events {
-        switch routed.target {
-        case .this:
-          // Trackpad pull-to-refresh overscroll at top of vertical lists.
-          if isRefreshControlEnabled && !isHorizontal {
-            handlePullToRefreshScrollEvent(routedEvent, deltaY: routedEvent.scrollingDeltaY)
-          }
-          anchorId = nil
-          super.scrollWheel(with: routedEvent)
-        case .enclosing:
-          nextResponder?.scrollWheel(with: routedEvent)
-        }
-      }
-      return
-    }
-
-    // A mouse wheel has no gestures, so each event picks its own scroll view.
-    let deltaX = event.scrollingDeltaX
-    let deltaY = event.scrollingDeltaY
-    let verticalDominant = abs(deltaY) >= abs(deltaX)
-
-    // Forward scroll events along the non-scrollable axis to enclosing scroll views.
-    if verticalDominant && !canScrollVertically {
-      nextResponder?.scrollWheel(with: event)
-      return
-    }
-    if !verticalDominant && !canScrollHorizontally {
-      nextResponder?.scrollWheel(with: event)
-      return
-    }
-
-    // At a scroll boundary, chain to an outer scroll view.
-    let origin = contentView.bounds.origin
-    if verticalDominant {
-      let maxY = max(0, docSize.height - visibleSize.height)
-      let allowTopOverscroll = isRefreshControlEnabled && deltaY > 0
-      if (!allowTopOverscroll && deltaY > 0 && origin.y <= 0.5) || (deltaY < 0 && origin.y >= maxY - 0.5) {
-        nextResponder?.scrollWheel(with: event)
-        return
-      }
-    } else {
-      let maxX = max(0, docSize.width - visibleSize.width)
-      if (deltaX > 0 && origin.x <= 0.5) || (deltaX < 0 && origin.x >= maxX - 0.5) {
-        nextResponder?.scrollWheel(with: event)
-        return
-      }
-    }
-
     anchorId = nil
-    super.scrollWheel(with: event)
   }
 
   private func updateRefreshElasticity() {
@@ -389,7 +232,8 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
 
     if previousEstimate != estimatedItemSize, let snapshot {
       lastSyncedRange = nil
-      rebuildFenwickForUnmeasured(snapshot: snapshot)
+      fenwick = makeFenwick(for: snapshot)
+      updateDocumentSize()
     }
 
     return crossAxisChanged || paddingChanged
@@ -640,11 +484,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     let oldExtent = fenwick.extent(at: index)
     guard abs(newExtent - oldExtent) > 0.25 else { return }
 
-    measuredExtents[snapshot.id(at: index)] = MeasuredExtent(
-      extent: newExtent,
-      version: snapshot.version(at: index),
-      crossAxisSize: crossAxisSize
-    )
+    measuredExtents[snapshot.id(at: index)] = newExtent
     fenwick.set(at: index, to: newExtent)
     lastSyncedRange = nil
 
@@ -960,11 +800,7 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       let measured = Double(isHorizontal ? measuredSize.width : measuredSize.height)
       if measured > 0 {
         nextExtent = measured
-        measuredExtents[itemId] = MeasuredExtent(
-          extent: measured,
-          version: itemVersion,
-          crossAxisSize: crossAxisSize
-        )
+        measuredExtents[itemId] = measured
       } else {
         nextExtent = previousExtent
       }
@@ -1081,15 +917,10 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       if let explicit = snapshot.explicitMainExtent(at: i, isHorizontal: isHorizontal) {
         extents[i] = explicit
       } else if hasMeasured, let cached = measuredExtents[snapshot.id(at: i)] {
-        extents[i] = cached.extent
+        extents[i] = cached
       }
     }
     return NativeListFenwickTree(values: extents)
-  }
-
-  private func rebuildFenwickForUnmeasured(snapshot: NativeListSnapshot) {
-    fenwick = makeFenwick(for: snapshot)
-    updateDocumentSize()
   }
 
   private func desiredCellRange() -> ClosedRange<Int>? {
