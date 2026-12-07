@@ -218,6 +218,7 @@ final class SelfTestRunner {
     await runParityChecks(window: window, contentView: contentView)
     await runAppearanceReadabilityChecks(window: window, contentView: contentView)
     await runViewFixesChecks(window: window, contentView: contentView)
+    await runImageFixesChecks(window: window, contentView: contentView)
     #if DEBUG
       await runDevUILightDarkCaptures(window: window)
     #endif
