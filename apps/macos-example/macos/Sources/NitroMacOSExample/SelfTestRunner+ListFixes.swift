@@ -52,6 +52,7 @@ extension SelfTestRunner {
   // MARK: - Snapshot apply keeps every cell tracked
 
   private func runListCellAccountingChecks(contentView: NSView) async {
+    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     // Animated inserts above the anchor move its offset while the snapshot applies: in the middle,
     // stuck to the bottom like a chat (the offset clamps to the end), and with no anchor at the
     // top, where the inserted row is in view.
@@ -88,8 +89,11 @@ extension SelfTestRunner {
       let blank = listMetrics(in: contentView)?.blankVisibleRowCount ?? -1
       record(
         "listFix.anchoredInsertKeepsCellsTracked.\(name)",
-        passed: balanced && blank == 0 && fadesOnlyInserted && (key != nil || fadingRows > 0),
-        detail: "fadingRows=\(fadingRows) onlyInserted=\(fadesOnlyInserted) " + details.joined(separator: " | ")
+        // With Reduce Motion the list applies snapshots without fading, so no row may be transparent.
+        passed: balanced && blank == 0 && fadesOnlyInserted
+          && (reduceMotion ? fadingRows == 0 : key != nil || fadingRows > 0),
+        detail: "reduceMotion=\(reduceMotion) fadingRows=\(fadingRows) onlyInserted=\(fadesOnlyInserted) "
+          + details.joined(separator: " | ")
       )
       _ = evalJS("globalThis.__nitroListBridge.setAnchor(undefined, undefined); 'ok'")
       _ = evalJS("globalThis.__nitroListBridge.loadBulk(60); 'ok'")
