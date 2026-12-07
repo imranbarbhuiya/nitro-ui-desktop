@@ -4,34 +4,24 @@ internal import NitroModulesCxx
 internal import QuartzCore
 
 /// Owns frame requests separately from the platform display link.
-/// Tracks the link's running state explicitly so a failed start never leaves future requests stuck.
 final class HybridAnimationFrameScheduler: HybridAnimationFrameSchedulerSpec {
   private let timeOrigin = CACurrentMediaTime()
   private let lock = NSLock()
   private var callbacks: [Double: any Callback<(Double), Void>] = [:]
   private var nextId: Double = 1
   private var displayLink: AnimationFrameDisplayLink?
-  private var isLinkRunning = false
 
   func requestAnimationFrame(callback: any Callback<(Double), Void>) throws -> Double {
     lock.lock()
     defer { lock.unlock() }
 
     if displayLink == nil {
-      displayLink = try AnimationFrameDisplayLink { [weak self] timestamp in
+      displayLink = AnimationFrameDisplayLink { [weak self] timestamp in
         self?.fire(timestamp: timestamp)
       }
     }
-    if isLinkRunning == false {
-      do {
-        try displayLink?.start()
-        isLinkRunning = true
-      } catch {
-        displayLink?.stop()
-        displayLink = nil
-        isLinkRunning = false
-        throw error
-      }
+    if callbacks.isEmpty {
+      displayLink?.start()
     }
     let id = nextId
     nextId += 1
@@ -43,9 +33,8 @@ final class HybridAnimationFrameScheduler: HybridAnimationFrameSchedulerSpec {
     lock.lock()
     defer { lock.unlock() }
     callbacks.removeValue(forKey: id)
-    if callbacks.isEmpty && isLinkRunning {
+    if callbacks.isEmpty {
       displayLink?.stop()
-      isLinkRunning = false
     }
   }
 
@@ -69,9 +58,8 @@ final class HybridAnimationFrameScheduler: HybridAnimationFrameSchedulerSpec {
     }
 
     lock.lock()
-    if callbacks.isEmpty && isLinkRunning {
+    if callbacks.isEmpty {
       displayLink?.stop()
-      isLinkRunning = false
     }
     lock.unlock()
   }
@@ -81,7 +69,6 @@ final class HybridAnimationFrameScheduler: HybridAnimationFrameSchedulerSpec {
     callbacks.removeAll()
     displayLink?.stop()
     displayLink = nil
-    isLinkRunning = false
     lock.unlock()
   }
 
