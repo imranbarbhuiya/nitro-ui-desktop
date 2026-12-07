@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { z } from 'zod'
-import { readPackageManifest, tryPackageDirectory } from './packageDirectory'
+import { packageRoot, readPackageManifest, tryPackageDirectory } from './packageDirectory'
 
 export const SUPPORTED_NITRO_UI_VERSION = '0.3.0'
 export const SUPPORTED_NITRO_CORE_VERSION = '1.0.0-alpha.nightly.137.gd4793c40b8b8'
@@ -28,6 +28,11 @@ const OPTIONAL_CHECKED_NITRO_UI_PACKAGES = [
 const versionManifestSchema = z.object({
   name: z.string(),
   version: z.string(),
+})
+
+const desktopManifestSchema = z.object({
+  version: z.string(),
+  peerDependencies: z.record(z.string(), z.string()).optional(),
 })
 
 export interface ResolvedVersion {
@@ -99,4 +104,24 @@ export async function verifyInstalledVersions(options: {
   }
 
   return resolved
+}
+
+/**
+ * nitro-ui-desktop's Swift compiles against this package's native overlays, so both must come from the same release;
+ * a mismatched pair fails later as Swift compiler errors that don't name the cause.
+ */
+export async function verifyDesktopPackageVersion(desktopDirectory: string): Promise<void> {
+  const [desktopContents, macosContents] = await Promise.all([
+    readPackageManifest(join(desktopDirectory, 'package.json')),
+    readPackageManifest(join(packageRoot(), 'package.json')),
+  ])
+  const desktop = desktopManifestSchema.parse(desktopContents)
+  const macos = versionManifestSchema.parse(macosContents)
+  const required = desktop.peerDependencies?.['nitro-ui-macos'] ?? desktop.version
+  if (required !== macos.version) {
+    throw new Error(
+      `nitro-ui-desktop ${desktop.version} needs nitro-ui-macos ${required}, but nitro-ui-macos ${macos.version} is installed. ` +
+      `Install the same version of both, for example \`bun add nitro-ui-macos@${required} nitro-ui-desktop@${required}\`.`,
+    )
+  }
 }

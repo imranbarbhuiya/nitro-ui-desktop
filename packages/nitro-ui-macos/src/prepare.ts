@@ -10,7 +10,7 @@ import {
 import { fileExists, linkPath, writeChanged } from './files'
 import { addMacOSPlatform, discoverMacModules, generateMacModules, type DiscoveredMacModule } from './modules'
 import { packageRoot, resolutionRoots } from './packageDirectory'
-import { verifyInstalledVersions } from './versions'
+import { verifyDesktopPackageVersion, verifyInstalledVersions } from './versions'
 
 interface PrepareResult {
   config: ResolvedMacOSConfig
@@ -322,6 +322,8 @@ export async function prepareMacOS(
   })
 
   const discovery = await discoverMacModules(root, config.modules, config.nativeModules)
+  const desktop = discovery.included.find((module) => module.packageName === 'nitro-ui-desktop')
+  if (desktop !== undefined) await verifyDesktopPackageVersion(desktop.directory)
   for (const skipped of discovery.skipped) {
     console.warn(`[nitro-ui-macos] Skipping native module "${skipped.packageName}" (${skipped.name}): ${skipped.reason}.`)
   }

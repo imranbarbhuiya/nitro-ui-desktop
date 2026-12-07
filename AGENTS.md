@@ -62,7 +62,7 @@ Inspect what will ship on npm before releasing:
 
 ## Release flow
 
-1. Set the same `"version"` in both `packages/nitro-ui-macos/package.json` and `packages/nitro-ui-desktop/package.json`, commit, and push to `main`.
+1. Set the same `"version"` in both `packages/nitro-ui-macos/package.json` and `packages/nitro-ui-desktop/package.json`, and set `peerDependencies["nitro-ui-macos"]` in `packages/nitro-ui-desktop/package.json` to that version (`prepare` refuses a mismatched pair; `test/desktopVersion.test.ts` checks the workspace). Commit and push to `main`.
 2. Wait for the `CI` workflow on `main` to pass.
 3. Push the tag `v<version>`. `.github/workflows/continuous-delivery.yml` checks that both `package.json` versions match the tag, runs `npm publish --access public --provenance` for each package, and creates a GitHub Release with generated notes.
 

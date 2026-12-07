@@ -47,10 +47,10 @@ bun run macos
 
 With `npm` or `pnpm`, install `nitro-ui-macos` using your package manager and run `npx nitro-ui-macos init` or `pnpm exec nitro-ui-macos init`.
 
-To add desktop APIs (multiple windows, menus, tray icon, dialogs, clipboard, notifications, global shortcuts, drag and drop, and native AppKit controls), also install `nitro-ui-desktop` and run `prepare`:
+To add desktop APIs (multiple windows, menus, tray icon, dialogs, clipboard, notifications, global shortcuts, drag and drop, and native AppKit controls), also install the `nitro-ui-desktop` release with the same version as `nitro-ui-macos` (`prepare` stops with an error on a mismatched pair) and run `prepare`:
 
 ```sh
-bun add nitro-ui-desktop
+bun add nitro-ui-desktop@<nitro-ui-macos version>
 bun run macos:prepare
 ```
 
