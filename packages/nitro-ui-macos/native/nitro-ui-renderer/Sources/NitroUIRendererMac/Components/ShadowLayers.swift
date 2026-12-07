@@ -112,7 +112,9 @@ final class NativeBoxShadow {
       hide()
       return
     }
-    layer.isHidden = false
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      layer.isHidden = false
+    }
 
     let shadowRadius = CGFloat(options.blurRadius) / 2
     let padding = ceil(4 * shadowRadius) + 1
@@ -139,19 +141,27 @@ final class NativeBoxShadow {
         shape.path = clip
         shape.frame = layer.bounds
       } else {
-        // A mask's backing store clips to its own bounds, including the penumbra.
-        shape.bounds = shadowExtent
-        shape.position = CGPoint(x: shadowExtent.midX, y: shadowExtent.midY)
-        shape.path = CGPath(rect: shadowExtent, transform: nil).subtracting(clip)
+        // A mask's backing store clips to its own bounds, including the penumbra. While the
+        // shadow animates, keep the previous extent too so the mask never clips the shadow
+        // mid-flight.
+        var extent = shadowExtent
+        if NitroAnimationContext.isAnimating, layer.mask === shape {
+          extent = extent.union(shape.frame)
+        }
+        shape.bounds = extent
+        shape.position = CGPoint(x: extent.midX, y: extent.midY)
+        shape.path = CGPath(rect: extent, transform: nil).subtracting(clip)
       }
       layer.mask = shape
     }
   }
 
   private func hide() {
-    layer.isHidden = true
-    layer.shadowPath = nil
-    layer.shadowOpacity = 0
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      layer.isHidden = true
+      layer.shadowPath = nil
+      layer.shadowOpacity = 0
+    }
   }
 
   private func applyShadow(path: CGPath, radius: CGFloat, frame: CGRect, scale: CGFloat) {
@@ -166,7 +176,7 @@ final class NativeBoxShadow {
     }
     guard NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession,
           layer.shadowOpacity > 0 else {
-      apply()
+      NitroAnimationContext.performWithoutImplicitAnimations(apply)
       return
     }
     let fromColor = session.currentPresentedValue(
