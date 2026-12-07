@@ -431,6 +431,10 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
           recycleCell(cell)
         }
       }
+      // Until every row in the new range is bound, a bounds change (the anchor or clamp scroll
+      // below) must not run `syncVisibleCells()`: it would bind cells into `activeCells` that the
+      // loop below then overwrites, leaving them mounted in `docView` but tracked nowhere.
+      isSyncingVisibleCells = true
       activeCells.removeAll(keepingCapacity: true)
 
       // Rebuild Fenwick tree: O(1) and zero allocation when all rows share one uniform extent.
@@ -473,7 +477,6 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
 
       var didChangeAnyExtent = false
       if let range {
-        isSyncingVisibleCells = true
         for index in range {
           let itemId = target.id(at: index)
           let itemType = target.type(at: index)
@@ -513,8 +516,8 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
             }
           }
         }
-        isSyncingVisibleCells = false
       }
+      isSyncingVisibleCells = false
 
       updateDocumentSize()
 
@@ -1166,6 +1169,8 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       totalItemCount: snapshot?.count ?? 0,
       activeCellCount: activeCells.count,
       pooledCellCount: pooled,
+      outgoingCellCount: outgoingCells.count,
+      mountedCellViewCount: docView.subviews.count,
       isHorizontal: isHorizontal,
       scrollOffset: contentView.bounds.origin,
       maxScrollOffset: maxScrollOffset,

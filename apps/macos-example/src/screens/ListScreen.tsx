@@ -76,6 +76,7 @@ export interface ListBridgeApi {
   setAnchor: (type: 'header' | 'card' | undefined, key: string | undefined, alignment?: number) => void
   setRefreshing: (refreshing: boolean) => void
   loadBulk: (count: number) => void
+  setEstimatedItemSize: (size: number) => void
   getItemCount: () => number
   getFirstKey: () => string
   getRefreshCount: () => number
@@ -127,6 +128,7 @@ export function ListScreen() {
     { type: 'header' | 'card'; key: string; alignment?: number } | undefined
   >(undefined)
   const [refreshing, setRefreshing] = useState(false)
+  const [estimatedItemSize, setEstimatedItemSize] = useState(56)
   const [status, setStatus] = useState('Items: 60')
   const [mutationSeq, setMutationSeq] = useState(1)
   const refreshCountRef = useRef(0)
@@ -214,6 +216,7 @@ export function ListScreen() {
         setRefreshing(next)
       },
       loadBulk: loadBulk,
+      setEstimatedItemSize: setEstimatedItemSize,
       getItemCount: () => dataSource.itemCount,
       getFirstKey: () => (dataSource.itemCount > 0 ? dataSource.getItem(0).key : ''),
       getRefreshCount: () => refreshCountRef.current,
@@ -336,7 +339,7 @@ export function ListScreen() {
         dataSource={dataSource}
         renderers={renderers}
         anchorItem={anchorItem}
-        estimatedItemSize={56}
+        estimatedItemSize={estimatedItemSize}
         contentPadding={{ top: 8, bottom: 12, left: 6, right: 6 }}
         refreshControl={refreshControl}
         showsVerticalScrollIndicator={true}

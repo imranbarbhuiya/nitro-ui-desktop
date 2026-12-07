@@ -6,6 +6,10 @@ public struct NitroListMetrics: Sendable {
   public let totalItemCount: Int
   public let activeCellCount: Int
   public let pooledCellCount: Int
+  /// Cells of deleted rows still fading out.
+  public let outgoingCellCount: Int
+  /// Cell views in the list's document view. Equals active + pooled + outgoing unless a cell leaked.
+  public let mountedCellViewCount: Int
   public var liveCellCount: Int { activeCellCount + pooledCellCount }
   public let isHorizontal: Bool
   public let scrollOffset: CGPoint
