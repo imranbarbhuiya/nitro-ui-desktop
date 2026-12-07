@@ -110,7 +110,8 @@ final class DesktopLifecycleCoordinator {
   }
 }
 
-/// Public in-process testing helpers for driving shortcuts and tray items without host input.
+/// In-process hooks the example app's self-tests use to drive shortcuts, trays, menus and
+/// notifications without host input. Not part of the supported API; they may change in any release.
 public enum DesktopDiagnostics {
   @MainActor
   public static func dispatchShortcut(id: String) -> Bool {
