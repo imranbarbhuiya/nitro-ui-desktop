@@ -10,6 +10,7 @@ extension SelfTestRunner {
     await resetListFixture(contentView: contentView)
 
     await runListCellAccountingChecks(contentView: contentView)
+    await runListShortRowFillChecks(contentView: contentView)
 
     await resetListFixture(contentView: contentView)
   }
@@ -92,5 +93,29 @@ extension SelfTestRunner {
       passed: balanced,
       detail: details.joined(separator: " | ")
     )
+  }
+
+  // MARK: - Rows shorter than the estimate still fill the viewport
+
+  private func runListShortRowFillChecks(contentView: NSView) async {
+    // Fresh rows the list has never measured, estimated at four times their real height.
+    _ = evalJS("globalThis.__nitroListBridge.loadBulk(400); 'ok'")
+    _ = evalJS("globalThis.__nitroListBridge.setEstimatedItemSize(240); 'ok'")
+    await sleepMs(150)
+    var details: [String] = []
+    var passed = true
+    for target in [24_000.0, 60_000.0] {
+      let maxY = listMetrics(in: contentView)?.maxScrollOffset.y ?? 0
+      NitroListDiagnostics.scrollList(at: 0, in: contentView, to: CGPoint(x: 0, y: min(target, maxY)))
+      await sleepMs(40)
+      let metrics = listMetrics(in: contentView)
+      let blank = metrics?.blankVisibleRowCount ?? -1
+      passed = passed && blank == 0 && cellAccounting(metrics).balanced
+      details.append("target=\(target) blank=\(blank) visible=\(String(describing: metrics?.visibleRange)) \(cellAccounting(metrics).detail)")
+    }
+    record("listFix.shortRowsFillViewport", passed: passed, detail: details.joined(separator: " | "))
+    _ = evalJS("globalThis.__nitroListBridge.setEstimatedItemSize(56); 'ok'")
+    _ = evalJS("globalThis.__nitroListBridge.loadBulk(60); 'ok'")
+    await sleepMs(120)
   }
 }

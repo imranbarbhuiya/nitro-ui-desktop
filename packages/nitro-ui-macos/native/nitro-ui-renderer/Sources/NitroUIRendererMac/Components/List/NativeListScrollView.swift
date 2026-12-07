@@ -82,6 +82,10 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
   private var pullOverscrollDistance: CGFloat = 0
   private var hasTriggeredRefreshInCurrentGesture = false
   private static let pullToRefreshThreshold: CGFloat = 120
+  /// Most bind passes per sync. Each pass binds the rows the previous pass's measurements brought
+  /// into the viewport, and stops once none are missing. After a jump, rows at the top of the
+  /// viewport that measure shorter pull later rows up, so a pass can add as little as one row.
+  private static let maxBindPasses = 16
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -525,9 +529,11 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
       var didClampScroll = false
       if anchorId != nil {
         scrollToAnchorOffsetOnly()
-        ensureVisibleCellsBoundWithoutAnimation()
       } else {
         didClampScroll = clampScrollOriginIfNeeded()
+      }
+      if bindRowsUntilViewportFilled(snapshot: target) {
+        didChangeAnyExtent = true
       }
 
       // Compute final frames and check whether any visible cell moved.
@@ -723,76 +729,30 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
     guard bounds.width > 0 && bounds.height > 0 else { return }
     guard !isSyncingVisibleCells else { return }
 
-    let range = desiredCellRange()
-    let visibleStartOrigin = mainAxisOffset(of: contentView.bounds.origin)
-    if range == lastSyncedRange {
-      let expectedCount = range?.count ?? 0
-      if activeCells.count == expectedCount {
-        lastSyncMainOffset = visibleStartOrigin - leadingPadding
-        return
-      }
+    let initialRange = desiredCellRange()
+    if initialRange == lastSyncedRange && activeCells.count == (initialRange?.count ?? 0) {
+      lastSyncMainOffset = mainAxisOffset(of: contentView.bounds.origin) - leadingPadding
+      return
     }
 
     isSyncingVisibleCells = true
     CATransaction.begin()
     CATransaction.setDisableActions(true)
 
-    var aboveViewportDelta: Double = 0
-
-    // 1. Recycle cells outside desired range.
-    if let range {
-      var indicesToRemove: [Int] = []
-      for index in activeCells.keys where !range.contains(index) {
-        indicesToRemove.append(index)
-      }
-      for index in indicesToRemove {
-        if let cell = activeCells.removeValue(forKey: index) {
-          recycleCell(cell)
-        }
-      }
-    } else {
-      for cell in activeCells.values {
-        recycleCell(cell)
-      }
-      activeCells.removeAll(keepingCapacity: true)
-    }
-
-    // 2. Bind newly entering cells and measure their actual extent.
+    // 1-2. Recycle cells outside the desired range and bind the ones entering it. Rows that measure
+    // shorter than their estimate leave the range short of the viewport's end, so repeat with the
+    // range the measured extents give.
+    var range = initialRange
     var extentChanged = false
-    if let range {
-      for index in range {
-        if activeCells[index] != nil {
-          continue
-        }
-        let oldExtent = fenwick.extent(at: index)
-        let itemOriginBefore = leadingPadding + fenwick.prefixSum(before: index)
-        let cell = dequeueCell(for: snapshot.type(at: index))
-        if cell.cellView.superview !== docView {
-          docView.addSubview(cell.cellView)
-        }
-        activeCells[index] = cell
-        let measuredDelta = bind(cell, snapshot: snapshot, index: index)
-        if abs(measuredDelta) > 0.25 {
-          extentChanged = true
-          // Preserve visual scroll position when a row strictly above the visible viewport changes size.
-          if anchorId == nil && visibleStartOrigin > 1.0 && (itemOriginBefore + oldExtent) <= visibleStartOrigin {
-            aboveViewportDelta += measuredDelta
-          }
-        }
+    recycleCells(outside: range)
+    for _ in 0 ..< Self.maxBindPasses {
+      guard let current = range,
+            bindMissingCells(in: current, snapshot: snapshot, keepingVisibleRowsInPlace: anchorId == nil) else {
+        break
       }
-    }
-
-    if extentChanged {
-      updateDocumentSize()
-      if abs(aboveViewportDelta) > 0.25 {
-        var nextOrigin = contentView.bounds.origin
-        if isHorizontal {
-          nextOrigin.x += CGFloat(aboveViewportDelta)
-        } else {
-          nextOrigin.y += CGFloat(aboveViewportDelta)
-        }
-        scrollProgrammatically(to: nextOrigin)
-      }
+      extentChanged = true
+      range = desiredCellRange()
+      recycleCells(outside: range)
     }
 
     // 3. Position all active cells accurately in O(visible).
@@ -812,31 +772,86 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
 
     CATransaction.commit()
     lastSyncedRange = extentChanged ? nil : range
-    lastSyncMainOffset = visibleStartOrigin - leadingPadding
+    lastSyncMainOffset = mainAxisOffset(of: contentView.bounds.origin) - leadingPadding
     isSyncingVisibleCells = false
   }
 
-  private func ensureVisibleCellsBoundWithoutAnimation() {
-    guard let snapshot, !snapshot.isEmpty else { return }
-    guard let range = desiredCellRange() else { return }
-    isSyncingVisibleCells = true
+  private func recycleCells(outside range: ClosedRange<Int>?) {
+    guard let range else {
+      for cell in activeCells.values {
+        recycleCell(cell)
+      }
+      activeCells.removeAll(keepingCapacity: true)
+      return
+    }
+    for index in activeCells.keys where !range.contains(index) {
+      if let cell = activeCells.removeValue(forKey: index) {
+        recycleCell(cell)
+      }
+    }
+  }
+
+  /// Binds a cell for every row in `range` that has none, and returns whether any of them measured
+  /// a different extent than the list had for it. With `keepingVisibleRowsInPlace`, rows that
+  /// change size above the viewport shift the scroll offset by the same amount, so the visible rows
+  /// don't move.
+  private func bindMissingCells(
+    in range: ClosedRange<Int>,
+    snapshot: NativeListSnapshot,
+    keepingVisibleRowsInPlace: Bool
+  ) -> Bool {
+    let visibleStart = mainAxisOffset(of: contentView.bounds.origin)
     var extentChanged = false
+    var aboveViewportDelta: Double = 0
     for index in range where activeCells[index] == nil {
+      let itemEndBefore = leadingPadding + fenwick.prefixSum(before: index) + fenwick.extent(at: index)
       let cell = dequeueCell(for: snapshot.type(at: index))
       if cell.cellView.superview !== docView {
         docView.addSubview(cell.cellView)
       }
       activeCells[index] = cell
       let delta = bind(cell, snapshot: snapshot, index: index)
-      if abs(delta) > 0.25 {
-        extentChanged = true
+      guard abs(delta) > 0.25 else { continue }
+      extentChanged = true
+      if keepingVisibleRowsInPlace && visibleStart > 1.0 && itemEndBefore <= visibleStart {
+        aboveViewportDelta += delta
+      }
+    }
+    guard extentChanged else { return false }
+    updateDocumentSize()
+    if abs(aboveViewportDelta) > 0.25 {
+      var nextOrigin = contentView.bounds.origin
+      if isHorizontal {
+        nextOrigin.x += CGFloat(aboveViewportDelta)
+      } else {
+        nextOrigin.y += CGFloat(aboveViewportDelta)
+      }
+      scrollProgrammatically(to: nextOrigin)
+    }
+    return true
+  }
+
+  /// Binds rows, without animation, until they cover the viewport, keeping an anchored row in
+  /// place. Returns whether any row measured a different extent than its estimate.
+  private func bindRowsUntilViewportFilled(snapshot: NativeListSnapshot) -> Bool {
+    guard !snapshot.isEmpty else { return false }
+    isSyncingVisibleCells = true
+    defer { isSyncingVisibleCells = false }
+    var extentChanged = false
+    for _ in 0 ..< Self.maxBindPasses {
+      guard let range = desiredCellRange(),
+            bindMissingCells(in: range, snapshot: snapshot, keepingVisibleRowsInPlace: false) else {
+        break
+      }
+      extentChanged = true
+      if anchorId != nil {
+        scrollToAnchorOffsetOnly()
       }
     }
     if extentChanged {
-      updateDocumentSize()
+      lastSyncedRange = nil
     }
-    lastSyncedRange = nil
-    isSyncingVisibleCells = false
+    return extentChanged
   }
 
   private func alignToAnchorIfNeeded(allowFollowUp: Bool) {
