@@ -29,6 +29,9 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
   private var isReloading = false
   /// The main window's frame and full-screen state, kept across a reload.
   private var windowStateToRestore: (frame: NSRect, isFullScreen: Bool)?
+  /// The main window's frame before it entered full screen, which is the frame a reload restores.
+  private var frameBeforeFullScreen: NSRect?
+  private var fullScreenObserver: NSObjectProtocol?
   private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
 
   open var windowTitle: String {
@@ -139,7 +142,9 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
     DispatchQueue.main.async {
       self.isReloading = true
       if let window = self.window {
-        self.windowStateToRestore = (window.frame, window.styleMask.contains(.fullScreen))
+        let isFullScreen = window.styleMask.contains(.fullScreen)
+        let frame = isFullScreen ? self.frameBeforeFullScreen ?? window.frame : window.frame
+        self.windowStateToRestore = (frame, isFullScreen)
       }
       self.tearDownRuntime()
       self.startRuntime()
@@ -169,7 +174,17 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
     }
   }
 
+  /// The Debug dev loader calls this when a reload could not load the app, so the app can quit again.
+  public func runtimeLoadDidFail() {
+    isReloading = false
+  }
+
   private func closeMainWindow() {
+    if let fullScreenObserver {
+      NotificationCenter.default.removeObserver(fullScreenObserver)
+    }
+    fullScreenObserver = nil
+    frameBeforeFullScreen = nil
     guard let existingWindow = window else { return }
     Self.devLoader?.unbind(from: existingWindow)
     NitroWindowTeardown.teardown(existingWindow)
@@ -202,6 +217,15 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
       fatalError("Could not mount NitroUI: \(error)")
     }
     self.window = window
+    fullScreenObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.willEnterFullScreenNotification,
+      object: window,
+      queue: .main
+    ) { [weak self, weak window] _ in
+      MainActor.assumeIsolated {
+        self?.frameBeforeFullScreen = window?.frame
+      }
+    }
     Self.devLoader?.bind(to: window)
     let restored = windowStateToRestore
     windowStateToRestore = nil
