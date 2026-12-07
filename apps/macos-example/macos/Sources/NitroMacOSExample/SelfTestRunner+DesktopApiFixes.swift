@@ -264,10 +264,11 @@ extension SelfTestRunner {
     let keys = NSApp.mainMenu?.items.first { $0.submenu?.title == "Keys" }?.submenu?.items ?? []
     func scalar(_ value: Int) -> String { String(Character(UnicodeScalar(UInt16(value))!)) }
     let actual = keys.map { "\($0.keyEquivalent)|\($0.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask).rawValue)" }
-    let expected = [
-      ("+", NSEvent.ModifierFlags.command), (scalar(NSF5FunctionKey), []), (scalar(NSHomeFunctionKey), .command),
+    let expectedKeys: [(String, NSEvent.ModifierFlags)] = [
+      ("+", .command), (scalar(NSF5FunctionKey), []), (scalar(NSHomeFunctionKey), .command),
       (scalar(NSPageUpFunctionKey), .option), (scalar(NSDeleteFunctionKey), []),
-    ].map { "\($0.0)|\($0.1.rawValue)" }
+    ]
+    let expected = expectedKeys.map { "\($0.0)|\($0.1.rawValue)" }
     _ = apiFixBridge("resetAcceleratorMenu()")
     record(
       "desktopApi.menu.acceleratorKeys",
