@@ -232,7 +232,7 @@ public enum NitroKeyEvents {
 public enum NitroWindowTeardown {
   @MainActor
   public static func teardown(_ window: NSWindow) {
-    if let sheet = window.attachedSheet {
+    for sheet in window.sheets.reversed() {
       window.endSheet(sheet, returnCode: .abort)
     }
     window.delegate = nil
