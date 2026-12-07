@@ -90,6 +90,18 @@ bun run macos
 
 Like `nitro-ui ios`, `run` (alias `nitro-ui-macos macos`) launches the app and returns to the prompt. A second `run` quits the running Debug or Release instance of the app before launching the new one.
 
+### macOS and iOS dev servers
+
+`macos:start` and upstream `nitro-ui start` both default to port `8081` and both advertise themselves over Bonjour, but each builds bundles for its own platforms. The Mac app connected to `nitro-ui start` gets the iOS bundle, so `Platform.OS` is `'ios'` and every desktop API throws; an iOS or Android app opened from the `macos:start` terminal (`i` or `a`) gets the macOS bundle. To work on both at once, run them on different ports:
+
+```sh
+bunx nitro-ui start                                     # iOS and Android, port 8081
+bunx nitro-ui-macos start --port 8082                   # macOS
+bunx nitro-ui-macos run --server http://localhost:8082
+```
+
+While it runs, `start` records its process and port in `.nitro/macos/dev-server.json`. `run` warns when the dev server it is about to use wasn't started by `nitro-ui-macos start` for this app.
+
 ### Logs
 
 - JavaScript `console` output goes to the macOS unified log (NitroUI's `Logger`, category `JavaScript`). The `macos:start` terminal prints it for the Debug app as `[JS] info ...` lines, the same way the NitroUI dev server prints iOS logs, along with the app binary's own native log messages as `[macOS] ...` lines. Messages from system frameworks and Nitro Modules' internal info messages are left out; Console.app shows them.

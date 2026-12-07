@@ -1,5 +1,6 @@
 import { join, resolve } from 'node:path'
 import { appExecutablePath, appOutputPath, followAppOutput, streamAppLogs } from './appLogs'
+import { writeDevServerMarker } from './devServerMarker'
 import { readMacOSConfig, readOptionalAppConfig, type ResolvedMacOSConfig } from './config'
 import { fileExists } from './files'
 import { packageDirectory, resolutionRoots } from './packageDirectory'
@@ -117,6 +118,10 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
     String(appConfig.reactCompiler),
   ]
 
+  console.log(
+    'This dev server builds macOS bundles. Run iOS and Android apps against `nitro-ui start` on another port; ' +
+    "pressing `i` or `a` here would give them the macOS bundle.",
+  )
   const server = Bun.spawn(spawnArgs, {
     cwd: root,
     env: env,
@@ -126,6 +131,7 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
   })
 
   const stopForwarding = forwardSignals(server)
+  const removeMarker = await writeDevServerMarker(root, effectivePort)
   const stopAppLogs = macConfig === undefined ? () => {} : await showDebugAppLogs(root, macConfig)
 
   try {
@@ -136,5 +142,6 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
   } finally {
     stopAppLogs()
     stopForwarding()
+    removeMarker()
   }
 }

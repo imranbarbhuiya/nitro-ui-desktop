@@ -3,6 +3,7 @@ import { closeSync, openSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { appExecutablePath, appOutputPath, resetAppOutput, streamAppLogs } from './appLogs'
 import { buildMacOS, type BuildArch } from './build'
+import { isMacOSDevServer } from './devServerMarker'
 import { readMacOSConfig, type ResolvedMacOSConfig } from './config'
 import { displayPath, fileExists } from './files'
 import { forwardSignals, runCapture } from './run'
@@ -178,6 +179,13 @@ export async function runMacOS(options: RunAppOptions): Promise<void> {
   const usesDevServer = release === false && noDevServer !== true
   if (usesDevServer) {
     await assertDevServerReachable(effectiveServerURL)
+    if ((await isMacOSDevServer(root, effectiveServerURL)) === false) {
+      console.warn(
+        `The dev server at ${effectiveServerURL} wasn't started by \`nitro-ui-macos start\` for this app. ` +
+        `If it is \`nitro-ui start\`, it serves the iOS bundle: \`Platform.OS\` is 'ios' and desktop APIs throw. ` +
+        `Run \`bun run macos:start\` on its own port instead (see --port and --server).`,
+      )
+    }
   }
 
   let config: ResolvedMacOSConfig

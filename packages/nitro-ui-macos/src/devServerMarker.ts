@@ -1,0 +1,69 @@
+import { readFileSync, rmSync } from 'node:fs'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { z } from 'zod'
+import { isMissingFile } from './files'
+
+const markerSchema = z.object({ pid: z.number().int().positive(), port: z.number().int().positive() })
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0'])
+
+/** Written by `start` while its dev server runs, so `run` can tell it from an upstream `nitro-ui start` server. */
+export function devServerMarkerPath(root: string): string {
+  return join(root, '.nitro/macos/dev-server.json')
+}
+
+/** Records that this process serves macOS bundles on `port`. Returns a function that removes the record. */
+export async function writeDevServerMarker(root: string, port: number): Promise<() => void> {
+  const path = devServerMarkerPath(root)
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, `${JSON.stringify({ pid: process.pid, port: port })}\n`)
+  const remove = (): void => {
+    process.off('exit', remove)
+    try {
+      // A newer `start` for the same app owns the file now.
+      if (markerSchema.parse(JSON.parse(readFileSync(path, 'utf8'))).pid !== process.pid) return
+      rmSync(path, { force: true })
+    } catch (error) {
+      if (isMissingFile(error) === false) throw error
+    }
+  }
+  process.on('exit', remove)
+  return remove
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // EPERM: the process exists but belongs to another user.
+    return error instanceof Error && 'code' in error && error.code === 'EPERM'
+  }
+}
+
+/**
+ * Whether the dev server at `serverURL` is this app's `nitro-ui-macos start`. `undefined` when the server runs on
+ * another host, where there is no record to check.
+ */
+export async function isMacOSDevServer(root: string, serverURL: string): Promise<boolean | undefined> {
+  const url = new URL(serverURL)
+  if (LOCAL_HOSTS.has(url.hostname) === false) return undefined
+  let contents: string
+  try {
+    contents = await readFile(devServerMarkerPath(root), 'utf8')
+  } catch (error) {
+    if (isMissingFile(error)) return false
+    throw error
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(contents)
+  } catch {
+    return false
+  }
+  const marker = markerSchema.safeParse(parsed)
+  if (marker.success === false) return false
+  const port = url.port === '' ? (url.protocol === 'https:' ? 443 : 80) : Number(url.port)
+  return marker.data.port === port && isRunning(marker.data.pid)
+}

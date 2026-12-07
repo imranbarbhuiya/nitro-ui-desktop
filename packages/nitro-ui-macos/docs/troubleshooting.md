@@ -50,6 +50,17 @@ In Debug mode, `nitro-ui-macos run` probes `/client.js` before building and laun
 - Pass `--server <url>` (or set `NITRO_DEV_SERVER_URL`) if the server runs on a non-default port
 - Pass `--no-dev-server` to launch with the bundled Debug JS
 
+## `The dev server at <url> wasn't started by nitro-ui-macos start`
+
+`run` found a dev server, but not this app's `nitro-ui-macos start`. It is usually upstream `nitro-ui start`, which serves the iOS bundle: in the Mac app, `Platform.OS` is `'ios'`, `isDesktopSupported()` is `false`, and every desktop API throws. Stop it, or keep it and run the macOS server on another port:
+
+```sh
+bunx nitro-ui-macos start --port 8082
+bunx nitro-ui-macos run --server http://localhost:8082
+```
+
+The reverse also happens: an iOS or Android app opened from the `macos:start` terminal with `i` or `a` gets the macOS bundle. Open them from `nitro-ui start` instead.
+
 ## `console.log` output doesn't appear
 
 `run` launches the app and returns, like `nitro-ui ios`. JavaScript `console` output goes to the macOS unified log, not to the app's stdout:
