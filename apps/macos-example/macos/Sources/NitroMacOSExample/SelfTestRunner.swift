@@ -208,6 +208,7 @@ final class SelfTestRunner {
     // 9. Part B: Native macOS Accessibility checks + nitro-ui-desktop APIs + 4 Desktop gallery screens + 20-window leak check.
     await runAccessibilityChecks(window: window, contentView: contentView)
     await runListChecks(window: window, contentView: contentView)
+    await runListFixChecks(window: window, contentView: contentView)
     await runGlassChecks(window: window, contentView: contentView)
     await runDesktopPartBChecks(window: window, contentView: contentView)
     await runDesktopPointerDndAndGalleryChecks(window: window, contentView: contentView)
@@ -216,6 +217,7 @@ final class SelfTestRunner {
     await runNavigationSplitChecks(window: window, contentView: contentView)
     await runParityChecks(window: window, contentView: contentView)
     await runAppearanceReadabilityChecks(window: window, contentView: contentView)
+    await runViewFixesChecks(window: window, contentView: contentView)
     #if DEBUG
       await runDevUILightDarkCaptures(window: window)
     #endif
