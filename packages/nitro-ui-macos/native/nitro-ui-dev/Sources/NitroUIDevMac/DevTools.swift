@@ -116,7 +116,7 @@ final class DevSurfaceView: NSView {
 }
 
 /// Debug-only hooks for capturing dev overlay panels in Light and Dark appearances.
-@_spi(NitroUITesting)
+@_spi(Testing)
 @MainActor
 public enum NitroDevUIPreview {
   public static func showLauncher(

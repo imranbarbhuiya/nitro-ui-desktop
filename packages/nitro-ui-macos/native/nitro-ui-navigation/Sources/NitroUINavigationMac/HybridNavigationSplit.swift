@@ -4,7 +4,7 @@ internal import NitroModules
 internal import NitroUIRenderer
 
 /// Diagnostics snapshot for verifying native `NSSplitViewController` state in self-tests and autopilot.
-@_spi(NitroUITesting)
+@_spi(Testing)
 public struct NitroSplitDiagnosticsSnapshot {
   public let isCollapsed: Bool
   public let sidebarCollapsed: Bool
@@ -16,7 +16,7 @@ public struct NitroSplitDiagnosticsSnapshot {
   public let isSidebarItem: Bool
 }
 
-@_spi(NitroUITesting)
+@_spi(Testing)
 public enum NitroSplitDiagnostics {
   @MainActor
   public static func inspect(in root: NSView) -> [NitroSplitDiagnosticsSnapshot] {

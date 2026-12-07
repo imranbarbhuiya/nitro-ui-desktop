@@ -2,6 +2,9 @@ import AppKit
 import Foundation
 import NitroUIApp
 import NitroUINavigation
+#if DEBUG
+  @_spi(Testing) import NitroUIDev
+#endif
 import NitroUIRenderer
 import QuartzCore
 

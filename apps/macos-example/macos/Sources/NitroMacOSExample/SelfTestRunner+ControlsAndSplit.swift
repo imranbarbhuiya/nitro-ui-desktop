@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import NitroDesktop
-import NitroUINavigation
+@_spi(Testing) import NitroUINavigation
 import NitroUIRenderer
 
 extension SelfTestRunner {

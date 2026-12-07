@@ -3,7 +3,7 @@ import CoreGraphics
 import Foundation
 import Metal
 import NitroDesktop
-import NitroUINavigation
+@_spi(Testing) import NitroUINavigation
 import NitroUIRenderer
 import NitroUIRuntime
 import QuartzCore
