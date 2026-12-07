@@ -14,9 +14,14 @@ export function toolName(command: readonly string[]): string {
   return first ?? ''
 }
 
-export function commandFailure(command: readonly string[], status: number): Error {
-  return new Error(`${toolName(command)} exited with status ${status}: ${command.join(' ')}`)
+/** A tool that ran and exited with a non-zero status, as opposed to one that couldn't be started. */
+export class CommandFailedError extends Error {
+  constructor(command: readonly string[], status: number) {
+    super(`${toolName(command)} exited with status ${status}: ${command.join(' ')}`)
+    this.name = 'CommandFailedError'
+  }
 }
+
 
 const FORWARDED_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
@@ -52,7 +57,7 @@ export async function run(command: string[], options: RunOptions): Promise<void>
     stderr: 'inherit',
   })
   const status = await child.exited
-  if (status !== 0) throw commandFailure(command, status)
+  if (status !== 0) throw new CommandFailedError(command, status)
 }
 
 async function readInterleaved(streams: ReadableStream<Uint8Array>[]): Promise<string> {
@@ -86,7 +91,7 @@ export async function runQuiet(
   const [output, status] = await Promise.all([readInterleaved([child.stdout, child.stderr]), child.exited])
   if (status !== 0) {
     if (output.trim() !== '') console.error(output.trimEnd())
-    throw commandFailure(command, status)
+    throw new CommandFailedError(command, status)
   }
   const shown = options.verbose === true ? showAll(output) : (options.filter ?? showAll)(output)
   if (shown !== '') console.log(shown)

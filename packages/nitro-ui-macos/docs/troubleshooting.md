@@ -15,9 +15,9 @@ swift --version
 
 The same command fixes `Xcode Command Line Tools (xcrun) were not found` and `Could not locate the macOS SDK`.
 
-## `nitro-ui-macos requires Bun`
+## `env: bun: No such file or directory`
 
-Even when your project uses `npm` or `pnpm`, the `nitro-ui-macos` CLI wrapper runs through `bun`. Install Bun from https://bun.com/docs/installation and make sure `bun` is on `PATH`.
+Even when your project uses `npm` or `pnpm`, the `nitro-ui-macos` CLI runs with `bun`. Install Bun from https://bun.com/docs/installation and make sure `bun` is on `PATH`.
 
 ## `Unsupported <package> version ...` or `Cannot find required package`
 

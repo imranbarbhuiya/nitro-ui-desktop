@@ -35,6 +35,9 @@
     "PARITY.md",
     "CONTRIBUTING.md"
   ],
+  "engines": {
+    "bun": ">=1.4.4"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "bun test test"
