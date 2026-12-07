@@ -35,6 +35,7 @@ final class HybridWindow: HybridWindowSpec {
     window.contentViewController = vc
     window.setContentSize(contentSize)
     window.center()
+    window.scene = macScene
     macScene.managedWindows.append(window)
     self.init(window: window)
   }

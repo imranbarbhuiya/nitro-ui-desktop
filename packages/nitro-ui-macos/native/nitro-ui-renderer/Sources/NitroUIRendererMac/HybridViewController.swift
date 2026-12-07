@@ -25,7 +25,8 @@ private final class NitroModalPresentationAnimator: NSObject, NSViewControllerPr
     of viewController: NSViewController,
     from fromViewController: NSViewController
   ) {
-    let container = fromViewController.view
+    // Cover the whole window, like a full-screen presentation on iOS.
+    let container = fromViewController.view.window?.contentView ?? fromViewController.view
     let presentedView = viewController.view
     presentedView.frame = container.bounds
     presentedView.autoresizingMask = [.width, .height]
@@ -68,8 +69,11 @@ private final class NitroModalPresentationAnimator: NSObject, NSViewControllerPr
         presentedView.animator().alphaValue = 0
       }, completionHandler: {
         DispatchQueue.main.async {
-          presentedView.removeFromSuperview()
-          presentedView.alphaValue = 1
+          // Presenting the controller again while it faded out keeps its view.
+          if viewController.presentingViewController == nil {
+            presentedView.removeFromSuperview()
+            presentedView.alphaValue = 1
+          }
           completion?()
         }
       })

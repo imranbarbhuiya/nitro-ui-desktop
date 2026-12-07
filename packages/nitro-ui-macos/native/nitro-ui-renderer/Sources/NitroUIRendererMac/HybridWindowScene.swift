@@ -5,8 +5,7 @@ final class HybridWindowScene: HybridWindowSceneSpec {
   let scene: MacWindowScene
 
   var windows: [any HybridWindowSpec] {
-    let allWindows = scene.managedWindows.isEmpty ? NSApp.windows : scene.managedWindows
-    return allWindows.map { HybridWindow(window: $0) }
+    scene.managedWindows.map { HybridWindow(window: $0) }
   }
 
   init(scene: MacWindowScene) {
