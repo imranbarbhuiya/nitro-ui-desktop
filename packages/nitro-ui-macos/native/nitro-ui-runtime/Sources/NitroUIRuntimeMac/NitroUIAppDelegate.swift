@@ -25,6 +25,8 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
   }
   public var beforeReloadHandler: (() -> Void)?
   private var pendingOpenURLs: [URL] = []
+  /// URLs opened before a handler is set are kept up to this count, oldest dropped first.
+  private static let maxPendingOpenURLs = 64
   /// Set while the window is replaced during a reload, so closing the old window does not quit the app.
   private var isReloading = false
   /// The main window's frame and full-screen state, kept across a reload.
@@ -105,6 +107,9 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
 
   open func application(_ application: NSApplication, open urls: [URL]) {
     pendingOpenURLs.append(contentsOf: urls)
+    if pendingOpenURLs.count > Self.maxPendingOpenURLs {
+      pendingOpenURLs.removeFirst(pendingOpenURLs.count - Self.maxPendingOpenURLs)
+    }
     deliverPendingOpenURLs()
   }
 
