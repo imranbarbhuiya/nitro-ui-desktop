@@ -296,3 +296,28 @@ writeFileSync(join('nitrogen', 'generated', 'hybrid-classes.json'), '{}')
     }
   })
 })
+
+describe('leftover temporary nitro.json', () => {
+  test('a copy left by a killed prepare is removed, and a real nitro.json is kept', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-leftover-test-'))
+    try {
+      await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'consumer' }))
+      const config = JSON.stringify({ environment: 'bare', cxxNamespace: ['maconly'], apple: { moduleName: 'MacOnly' } })
+      const localDir = join(dir, 'Modules/MacOnly')
+      await mkdir(localDir, { recursive: true })
+      await writeFile(join(localDir, 'Package.swift'), 'let package = Package(name: "MacOnly", platforms: [.macOS(.v13)])')
+      await writeFile(join(localDir, 'nitro-macos.json'), config)
+      await writeFile(join(localDir, 'nitro.json'), config)
+
+      expect((await discoverMacModules(dir, ['Modules/*'])).included.map((item) => item.name)).toEqual(['MacOnly'])
+      expect(await fileExists(join(localDir, 'nitro.json'))).toBe(false)
+
+      const crossPlatform = JSON.stringify({ environment: 'bare', cxxNamespace: ['maconly'], apple: { moduleName: 'MacOnlyShared' } })
+      await writeFile(join(localDir, 'nitro.json'), crossPlatform)
+      expect((await discoverMacModules(dir, ['Modules/*'])).included.map((item) => item.name)).toEqual(['MacOnlyShared'])
+      expect(await readFile(join(localDir, 'nitro.json'), 'utf8')).toBe(crossPlatform)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})

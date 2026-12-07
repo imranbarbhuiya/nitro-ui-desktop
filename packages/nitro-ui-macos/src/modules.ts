@@ -220,9 +220,19 @@ async function findDependencyManifest(name: string, searchPaths: string[]): Prom
 
 async function findNitroConfigFile(directory: string): Promise<string | undefined> {
   const standard = join(directory, 'nitro.json')
-  if (await fileExists(standard)) return standard
   const macOnly = join(directory, 'nitro-macos.json')
-  if (await fileExists(macOnly)) return macOnly
+  const [hasStandard, hasMacOnly] = await Promise.all([fileExists(standard), fileExists(macOnly)])
+  if (hasStandard && hasMacOnly) {
+    const [standardContents, macOnlyContents] = await Promise.all([readFile(standard, 'utf8'), readFile(macOnly, 'utf8')])
+    if (standardContents === macOnlyContents) {
+      // The copy generateMacModules stages for nitrogen, left behind by a prepare that was killed. Upstream
+      // `nitro-ui prepare` would autolink the macOS-only module on iOS and Android while it stays.
+      await rm(standard, { force: true })
+      return macOnly
+    }
+  }
+  if (hasStandard) return standard
+  if (hasMacOnly) return macOnly
   return undefined
 }
 
