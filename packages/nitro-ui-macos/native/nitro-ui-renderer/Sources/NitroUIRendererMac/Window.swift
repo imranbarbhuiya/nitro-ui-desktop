@@ -5,6 +5,13 @@ public protocol Window {
   var window: NSWindow { get }
 }
 
+/// A navigator controller that Escape and the window's back actions can pop.
+@MainActor
+public protocol NitroBackNavigating: AnyObject {
+  /// Goes back one screen and returns whether there was one to go back from.
+  func navigateBack() -> Bool
+}
+
 private final class SplashScreenOverlayView: FlippedView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard !isHidden else { return nil }
@@ -19,6 +26,8 @@ final class NitroWindow: NSWindow {
   override var canBecomeMain: Bool { true }
 
   private var splashOverlay: (resourceName: String, view: NSView, controller: NSViewController?)?
+  /// The scene that lists this window while it is open.
+  weak var scene: MacWindowScene?
 
   func showSplashScreen(resourceName: String) throws {
     guard splashOverlay?.resourceName != resourceName else { return }
@@ -54,6 +63,28 @@ final class NitroWindow: NSWindow {
     splashOverlay != nil
   }
 
+  override func close() {
+    super.close()
+    scene?.managedWindows.removeAll { $0 === self }
+  }
+
+  /// Content views added after the splash screen sit above it in hit-testing order, so the splash
+  /// swallows pointer events over the content itself. The title bar keeps working.
+  override func sendEvent(_ event: NSEvent) {
+    if isShowingSplashScreen, Self.pointerEvents.contains(event.type), let contentView,
+       contentView.bounds.contains(contentView.convert(event.locationInWindow, from: nil)) {
+      return
+    }
+    super.sendEvent(event)
+  }
+
+  private static let pointerEvents: Set<NSEvent.EventType> = [
+    .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+    .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+    .otherMouseDown, .otherMouseUp, .otherMouseDragged,
+    .scrollWheel, .magnify, .rotate, .swipe, .smartMagnify,
+  ]
+
   private static func makeSplashView(
     resourceName: String,
     bounds: NSRect
@@ -61,11 +92,11 @@ final class NitroWindow: NSWindow {
     let bundle = Bundle.main
     if bundle.path(forResource: resourceName, ofType: "storyboardc") != nil {
       let storyboard = NSStoryboard(name: NSStoryboard.Name(resourceName), bundle: bundle)
-      if let vc = storyboard.instantiateInitialController() as? NSViewController {
+      let initial = storyboard.instantiateInitialController()
+      if let vc = initial as? NSViewController {
         return (view: vc.view, controller: vc)
       }
-      if let wc = storyboard.instantiateInitialController() as? NSWindowController,
-         let content = wc.window?.contentView {
+      if let wc = initial as? NSWindowController, let content = wc.window?.contentView {
         return (view: content, controller: wc.contentViewController)
       }
       throw RuntimeError("Splash screen storyboard '\(resourceName)' requires an initial view controller.")
@@ -103,23 +134,15 @@ final class NitroWindow: NSWindow {
     throw RuntimeError("Splash screen resource '\(resourceName)' was not found in the app bundle.")
   }
 
-  private var isTextInputFirstResponder: Bool {
-    firstResponder is NSText
-  }
-
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if event.type == .keyDown,
-       let controller = contentViewController as? CustomViewController,
-       controller.handleKeyEvent(event, requireCommandOrControl: isTextInputFirstResponder) {
+    if let controller = contentViewController, NitroKeyEvents.dispatch(event, from: controller) {
       return true
     }
     return super.performKeyEquivalent(with: event)
   }
 
   override func keyDown(with event: NSEvent) {
-    if !isTextInputFirstResponder,
-       let controller = contentViewController as? CustomViewController,
-       controller.handleKeyEvent(event, requireCommandOrControl: false) {
+    if let controller = contentViewController, NitroKeyEvents.dispatch(event, from: controller) {
       return
     }
     if event.keyCode == 48 || event.charactersIgnoringModifiers == "\t" {
@@ -131,23 +154,45 @@ final class NitroWindow: NSWindow {
     super.keyDown(with: event)
   }
 
+  /// Escape that no responder handled goes back in the innermost visible navigator.
+  override func cancelOperation(_ sender: Any?) {
+    if let controller = contentViewController, Self.navigateBack(from: controller, in: self) {
+      return
+    }
+    super.cancelOperation(sender)
+  }
+
   override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
     if let root = contentViewController,
-       let target = Self.findResponder(in: root, forAction: action) {
+       let target = Self.findResponder(in: root, forAction: action, window: self) {
       return target
     }
     return super.supplementalTarget(forAction: action, sender: sender)
   }
 
+  private static func isShown(_ controller: NSViewController, in window: NSWindow) -> Bool {
+    controller.isViewLoaded && controller.view.window === window && !controller.view.isHiddenOrHasHiddenAncestor
+  }
+
+  private static func navigateBack(from controller: NSViewController, in window: NSWindow) -> Bool {
+    guard isShown(controller, in: window) else { return false }
+    for child in controller.children.reversed() where navigateBack(from: child, in: window) {
+      return true
+    }
+    return (controller as? NitroBackNavigating)?.navigateBack() ?? false
+  }
+
   private static func findResponder(
     in controller: NSViewController,
-    forAction action: Selector
+    forAction action: Selector,
+    window: NSWindow
   ) -> NSViewController? {
+    guard isShown(controller, in: window) else { return nil }
     if controller.responds(to: action) {
       return controller
     }
     for child in controller.children {
-      if let found = findResponder(in: child, forAction: action) {
+      if let found = findResponder(in: child, forAction: action, window: window) {
         return found
       }
     }

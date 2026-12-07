@@ -38,6 +38,7 @@ final class CustomViewController: NSViewController {
   private let keyPressedListeners = KeyPressedListeners()
   private var previousSize: CGSize?
   private var previousSafeAreaInsets: NSEdgeInsets?
+  private var contentLayoutObservation: NSKeyValueObservation?
   weak var presentationAnimator: (any NSViewControllerPresentationAnimator)?
   var onPresentationAnimatorDismissed: (() -> Void)?
   var cancelPresentationAnimator: (() -> Void)?
@@ -54,6 +55,20 @@ final class CustomViewController: NSViewController {
     super.viewDidLayout()
     emitSizeIfChanged(view.bounds.size)
     emitSafeAreaInsetsIfChanged(view.safeAreaInsets)
+  }
+
+  override func viewDidAppear() {
+    super.viewDidAppear()
+    // A toolbar or title bar change moves the safe area without laying the view out again.
+    contentLayoutObservation = view.window?.observe(\.contentLayoutRect) { [weak self] _, _ in
+      guard let self else { return }
+      self.emitSafeAreaInsetsIfChanged(self.view.safeAreaInsets)
+    }
+  }
+
+  override func viewDidDisappear() {
+    super.viewDidDisappear()
+    contentLayoutObservation = nil
   }
 
   func addOnSizeChangedListener(_ listener: @escaping (Size) -> Void) -> ListenerSubscription {
@@ -76,59 +91,23 @@ final class CustomViewController: NSViewController {
     )
   }
 
-  func handleKeyEvent(_ event: NSEvent, requireCommandOrControl: Bool) -> Bool {
-    // Check topmost presented controller first so modal shortcuts take precedence.
-    if let presented = presentedViewControllers?.last {
-      if Self.dispatchKeyEvent(event, to: presented, requireCommandOrControl: requireCommandOrControl) {
-        return true
-      }
+  fileprivate func handleOwnKeyListeners(_ event: NSEvent, requireCommandOrControl: Bool) -> Bool {
+    guard !keyPressedListeners.isEmpty else { return false }
+    let relevantModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+    let eventModifiers = event.modifierFlags.intersection(relevantModifiers)
+    guard !requireCommandOrControl || eventModifiers.contains(.command) || eventModifiers.contains(.control),
+          let eventKey = NitroKeyEvents.keyName(for: event) else {
+      return false
     }
-    if !keyPressedListeners.isEmpty {
-      let relevantModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
-      let eventModifiers = event.modifierFlags.intersection(relevantModifiers)
-      if !requireCommandOrControl || eventModifiers.contains(.command) || eventModifiers.contains(.control) {
-        let eventKey = (event.charactersIgnoringModifiers ?? "").lowercased()
-        if !eventKey.isEmpty {
-          let matching = keyPressedListeners.matching(key: eventKey, modifiers: eventModifiers)
-          if !matching.isEmpty {
-            for handler in matching {
-              handler()
-            }
-            return true
-          }
-        }
-      }
+    let matching = keyPressedListeners.matching(key: eventKey, modifiers: eventModifiers)
+    for handler in matching {
+      handler()
     }
-    for child in children.reversed() {
-      if Self.dispatchKeyEvent(event, to: child, requireCommandOrControl: requireCommandOrControl) {
-        return true
-      }
-    }
-    return false
-  }
-
-  private static func dispatchKeyEvent(
-    _ event: NSEvent,
-    to controller: NSViewController,
-    requireCommandOrControl: Bool
-  ) -> Bool {
-    if let custom = controller as? CustomViewController {
-      return custom.handleKeyEvent(event, requireCommandOrControl: requireCommandOrControl)
-    }
-    if let presented = controller.presentedViewControllers?.last {
-      if dispatchKeyEvent(event, to: presented, requireCommandOrControl: requireCommandOrControl) {
-        return true
-      }
-    }
-    for child in controller.children.reversed() {
-      if dispatchKeyEvent(event, to: child, requireCommandOrControl: requireCommandOrControl) {
-        return true
-      }
-    }
-    return false
+    return !matching.isEmpty
   }
 
   func invalidateForTeardown() {
+    contentLayoutObservation = nil
     sizeListeners.removeAll()
     safeAreaInsetsListeners.removeAll()
     keyPressedListeners.removeAll()
@@ -168,6 +147,73 @@ final class CustomViewController: NSViewController {
   }
 }
 
+/// Delivers key presses to `ViewController.addOnKeyPressedListener` listeners.
+public enum NitroKeyEvents {
+  /// Offers `event` to the listeners of `root` and every controller below it that is visible in `root`'s window,
+  /// deepest first, so the innermost screen and the topmost presented controller win.
+  @MainActor
+  public static func dispatch(_ event: NSEvent, from root: NSViewController) -> Bool {
+    guard event.type == .keyDown, root.isViewLoaded, let window = root.view.window else { return false }
+    let requireCommandOrControl = window.firstResponder is NSText
+    return dispatch(event, to: root, in: window, requireCommandOrControl: requireCommandOrControl)
+  }
+
+  @MainActor
+  private static func dispatch(
+    _ event: NSEvent,
+    to controller: NSViewController,
+    in window: NSWindow,
+    requireCommandOrControl: Bool
+  ) -> Bool {
+    guard controller.isViewLoaded,
+          controller.view.window === window,
+          !controller.view.isHiddenOrHasHiddenAncestor else {
+      return false
+    }
+    if let presented = controller.presentedViewControllers?.last,
+       dispatch(event, to: presented, in: window, requireCommandOrControl: requireCommandOrControl) {
+      return true
+    }
+    for child in controller.children.reversed()
+    where dispatch(event, to: child, in: window, requireCommandOrControl: requireCommandOrControl) {
+      return true
+    }
+    return (controller as? CustomViewController)?
+      .handleOwnKeyListeners(event, requireCommandOrControl: requireCommandOrControl) ?? false
+  }
+
+  /// The key name a listener registers for: the character, or the iOS `UIKeyInput*` name for special keys.
+  static func keyName(for event: NSEvent) -> String? {
+    guard let characters = event.charactersIgnoringModifiers, let scalar = characters.unicodeScalars.first else {
+      return nil
+    }
+    if let special = specialKeyNames[Int(scalar.value)] {
+      return special.lowercased()
+    }
+    return characters.isEmpty ? nil : characters.lowercased()
+  }
+
+  private static let specialKeyNames: [Int: String] = {
+    var names: [Int: String] = [
+      NSUpArrowFunctionKey: "UIKeyInputUpArrow",
+      NSDownArrowFunctionKey: "UIKeyInputDownArrow",
+      NSLeftArrowFunctionKey: "UIKeyInputLeftArrow",
+      NSRightArrowFunctionKey: "UIKeyInputRightArrow",
+      NSPageUpFunctionKey: "UIKeyInputPageUp",
+      NSPageDownFunctionKey: "UIKeyInputPageDown",
+      NSHomeFunctionKey: "UIKeyInputHome",
+      NSEndFunctionKey: "UIKeyInputEnd",
+      NSDeleteFunctionKey: "UIKeyInputDelete",
+      0x7F: "\u{8}",
+      0x03: "\r",
+    ]
+    for index in 0 ..< 12 {
+      names[NSF1FunctionKey + index] = "UIKeyInputF\(index + 1)"
+    }
+    return names
+  }()
+}
+
 /// Tears down an AppKit window and its Nitro view hierarchy before runtime destruction or reload,
 /// breaking listener/gesture cycles so old controllers, views, and runtimes deallocate cleanly.
 public enum NitroWindowTeardown {
@@ -201,6 +247,11 @@ public enum NitroWindowTeardown {
     }
     for child in controller.children {
       invalidateControllerTree(child)
+    }
+    // Screens that are not on screen, such as other tabs or covered stack screens, are outside the
+    // window's view tree, so each controller strips its own view.
+    if controller.isViewLoaded {
+      stripSubtree(controller.view)
     }
   }
 
