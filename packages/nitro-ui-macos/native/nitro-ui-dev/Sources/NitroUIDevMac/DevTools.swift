@@ -19,6 +19,7 @@ enum DevTools {
   /// Shows `panel` as a child of the app window so it moves with it, at the origin `origin` picks for the host frame.
   static func show(_ panel: NSWindow, origin: (NSRect) -> NSPoint) {
     guard let host = hostWindow else {
+      panel.parent?.removeChildWindow(panel)
       panel.center()
       panel.orderFront(nil)
       return
@@ -138,6 +139,11 @@ public enum NitroDevUIPreview {
 
   public static func hideLauncher() {
     Launcher.shared.hide()
+  }
+
+  /// The server URL the launcher uses for what was typed, or `nil` if it rejects it.
+  public static func serverURL(from input: String) -> String? {
+    Launcher.serverURL(from: input)
   }
 
   public static func showDevMenu(connected: Bool = true) -> NSWindow? {

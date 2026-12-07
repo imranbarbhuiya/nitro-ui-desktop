@@ -27,7 +27,7 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
   private var pendingOpenURLs: [URL] = []
   /// URLs opened before a handler is set are kept up to this count, oldest dropped first.
   private static let maxPendingOpenURLs = 64
-  /// Set while the window is replaced during a reload, so closing the old window does not quit the app.
+  /// Set while the app loads or reloads, so closing the old window or the dev launcher does not quit the app.
   private var isReloading = false
   /// The main window's frame and full-screen state, kept across a reload.
   private var windowStateToRestore: (frame: NSRect, isFullScreen: Bool)?
@@ -179,6 +179,11 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
     }
   }
 
+  /// The Debug dev loader calls this before it loads the app, while the app may have no window open.
+  public func runtimeLoadDidStart() {
+    isReloading = true
+  }
+
   /// The Debug dev loader calls this when a reload could not load the app, so the app can quit again.
   public func runtimeLoadDidFail() {
     isReloading = false
@@ -231,13 +236,14 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
         self?.frameBeforeFullScreen = window?.frame
       }
     }
-    Self.devLoader?.bind(to: window)
     let restored = windowStateToRestore
     windowStateToRestore = nil
     if let restored {
       window.setFrame(restored.frame, display: false)
     }
     window.makeKeyAndOrderFront(nil)
+    // After the window is on screen, so dev error panels attach to it and keep focus.
+    Self.devLoader?.bind(to: window)
     if restored?.isFullScreen == true, !window.styleMask.contains(.fullScreen) {
       window.toggleFullScreen(nil)
     }

@@ -51,8 +51,7 @@ final class ErrorSheet: NSObject {
       sheetRequested = true
     }
     refreshUI()
-    if needsSymbolication, let index = reports.firstIndex(where: { $0.id == id }) {
-      reports[index].isSymbolicationRequested = true
+    if needsSymbolication {
       symbolicate(id, message)
     }
   }
@@ -186,6 +185,9 @@ final class ErrorSheet: NSObject {
   private func symbolicate(_ id: UUID, _ message: String, then done: @escaping () -> Void = {}) {
     guard let serverURL else { return done() }
     guard requests[id] == nil else { return }
+    if let index = reports.firstIndex(where: { $0.id == id }) {
+      reports[index].isSymbolicationRequested = true
+    }
     requests[id] = Task { [weak self] in
       defer {
         self?.requests[id] = nil

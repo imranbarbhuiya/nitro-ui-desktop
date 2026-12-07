@@ -81,6 +81,8 @@ public final class DevSession {
     loadTask?.cancel()
     loadGeneration += 1
     let generation = loadGeneration
+    // The launcher may be the app's only window; closing it while loading must not quit the app.
+    (NSApp.delegate as? NitroUIAppDelegate)?.runtimeLoadDidStart()
     DevLauncher.hide()
     DevLauncher.showLoading()
     loadTask = Task { [weak self] in

@@ -14,7 +14,8 @@ final class HybridDevErrors: HybridDevErrorsSpec {
   static func configure(serverURL: String) throws {
     try MainActor.assumeIsolated {
       #if DEBUG
-      guard let url = URL(string: serverURL), url.scheme == "http" || url.scheme == "https", url.host != nil else {
+      guard let url = URL(string: serverURL), let scheme = url.scheme?.lowercased(),
+            scheme == "http" || scheme == "https", url.host != nil else {
         throw URLError(.badURL)
       }
       ErrorSheet.shared.serverURL = url

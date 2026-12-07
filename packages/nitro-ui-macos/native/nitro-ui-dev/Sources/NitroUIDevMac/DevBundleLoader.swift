@@ -4,8 +4,8 @@ import Foundation
 /// Downloads Debug scripts to local files so Hermes can map them without a JS string copy.
 public enum DevBundleLoader {
   public static func load(from serverURL: String, useSavedBundle: Bool) async throws -> DevBundleLoad {
-    guard let base = URL(string: serverURL),
-          (base.scheme == "http" || base.scheme == "https"), base.host != nil else {
+    guard let base = URL(string: serverURL), let scheme = base.scheme?.lowercased(),
+          scheme == "http" || scheme == "https", base.host != nil else {
       throw URLError(.badURL)
     }
     if useSavedBundle, let saved = SavedBundles.files(from: serverURL) {

@@ -167,11 +167,13 @@ final class Launcher: NSObject {
   /// An http(s) server URL for what was typed, adding `http://` when the scheme was left out.
   static func serverURL(from input: String) -> String? {
     let candidate = input.contains("://") ? input : "http://\(input)"
-    guard let url = URL(string: candidate), let scheme = url.scheme?.lowercased(),
-          scheme == "http" || scheme == "https", url.host != nil else {
+    guard var components = URLComponents(string: candidate), let scheme = components.scheme?.lowercased(),
+          scheme == "http" || scheme == "https", components.host?.isEmpty == false else {
       return nil
     }
-    return candidate
+    // The bundle loader and the dev server cache compare the scheme as written, so store it in lower case.
+    components.scheme = scheme
+    return components.string
   }
 
   private func remember(_ url: String) {
@@ -186,8 +188,7 @@ final class Launcher: NSObject {
       ?? UserDefaults.standard.string(forKey: Self.lastServerURLKey)
       ?? Self.defaultServerURL
 
-    windowController?.dismiss()
-
+    let previous = windowController
     let controller = LauncherWindowController(
       initialURL: initialURL,
       errorMessage: errorMessage,
@@ -203,6 +204,8 @@ final class Launcher: NSObject {
     controller.showWindow(nil)
     controller.window?.center()
     controller.window?.makeKeyAndOrderFront(nil)
+    // Close the old window only after the new one is up, so the app never runs out of windows here.
+    previous?.dismiss()
     ErrorSheet.shared.updateNotification()
   }
 }
