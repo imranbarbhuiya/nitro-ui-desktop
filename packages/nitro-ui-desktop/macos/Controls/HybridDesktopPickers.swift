@@ -192,7 +192,7 @@ final class HybridDesktopPopUpButton: HybridNativeDesktopPopUpButtonSpec {
 private final class ComboBoxDelegateProxy: NSObject, NSComboBoxDelegate {
   var onTextChange: (() -> Void)?
   var onSelectionChange: (() -> Void)?
-  var onSubmit: (() -> Void)?
+  var onEndEditing: (() -> Void)?
 
   func controlTextDidChange(_ obj: Notification) {
     onTextChange?()
@@ -203,7 +203,7 @@ private final class ComboBoxDelegateProxy: NSObject, NSComboBoxDelegate {
   }
 
   func controlTextDidEndEditing(_ obj: Notification) {
-    onSubmit?()
+    onEndEditing?()
   }
 }
 
@@ -222,6 +222,7 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
   private var onSubmitListener: (any Callback<String, Void>)?
   private var stateGeneration: UInt64 = 0
   private var isApplyingProgrammatically = false
+  private let textState = ControlledTextState()
 
   var items: [String] = [] {
     didSet {
@@ -310,8 +311,11 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
         self.handleProposedValue(self.items[idx])
       }
     }
-    delegateProxy.onSubmit = { [weak self] in
-      self?.handleSubmit()
+    delegateProxy.onEndEditing = { [weak self] in
+      guard let self else { return }
+      self.handleSubmit()
+      self.textState.reset()
+      self.applyValue()
     }
     actionProxy.onAction = { [weak self] _ in
       self?.handleSubmit()
@@ -338,7 +342,7 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
     onSubmitListener = nil
     delegateProxy.onTextChange = nil
     delegateProxy.onSelectionChange = nil
-    delegateProxy.onSubmit = nil
+    delegateProxy.onEndEditing = nil
     DesktopControlHelpers.onMainThread { [comboBox] in
       comboBox.delegate = nil
     }
@@ -346,23 +350,25 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
   }
 
   private func applyValue() {
+    guard textState.shouldApply(value, current: comboBox.stringValue) else { return }
     isApplyingProgrammatically = true
     defer { isApplyingProgrammatically = false }
     DesktopControlHelpers.applyWithoutAnimation {
-      if self.comboBox.stringValue != self.value {
-        self.comboBox.stringValue = self.value
-      }
-      if let idx = self.items.firstIndex(of: self.value) {
-        if self.comboBox.indexOfSelectedItem != idx {
-          self.comboBox.selectItem(at: idx)
-        }
+      self.comboBox.stringValue = self.value
+      if let idx = self.items.firstIndex(of: self.value), self.comboBox.indexOfSelectedItem != idx {
+        self.comboBox.selectItem(at: idx)
       }
     }
   }
 
   private func handleProposedValue(_ proposed: String) {
     guard !isApplyingProgrammatically, !disabled else { return }
-    guard proposed != value else { return }
+    guard proposed != value || textState.isAwaitingValue else { return }
+    // While the user types, keep their text and wait for JS to answer (see `ControlledTextState`).
+    let isEditing = comboBox.currentEditor() != nil
+    if isEditing {
+      textState.propose(proposed)
+    }
     let expectedGeneration = stateGeneration
     if let listener = onValueChangeListener {
       do {
@@ -371,20 +377,20 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
         DesktopErrorHandler.report(error)
       }
     }
-    if stateGeneration == expectedGeneration {
+    if !isEditing && stateGeneration == expectedGeneration {
       applyValue()
     }
   }
 
   private func handleSubmit() {
     guard !isApplyingProgrammatically, !disabled else { return }
-    let current = comboBox.stringValue
-    if current != value {
-      handleProposedValue(current)
+    let submitted = comboBox.stringValue
+    if submitted != value && !textState.isAwaitingValue {
+      handleProposedValue(submitted)
     }
     if let listener = onSubmitListener {
       do {
-        try listener.callSync(value)
+        try listener.callSync(submitted)
       } catch {
         DesktopErrorHandler.report(error)
       }
@@ -396,11 +402,16 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
 
 private final class SearchFieldDelegateProxy: NSObject, NSSearchFieldDelegate {
   var onTextChange: (() -> Void)?
+  var onEndEditing: (() -> Void)?
   var onSubmit: (() -> Void)?
   var onCancel: (() -> Void)?
 
   func controlTextDidChange(_ obj: Notification) {
     onTextChange?()
+  }
+
+  func controlTextDidEndEditing(_ obj: Notification) {
+    onEndEditing?()
   }
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -432,6 +443,7 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
   private var onCancelListener: (any Callback<(), Void>)?
   private var stateGeneration: UInt64 = 0
   private var isApplyingProgrammatically = false
+  private let textState = ControlledTextState()
 
   var value: String = "" {
     didSet {
@@ -492,7 +504,14 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     try super.init()
 
     delegateProxy.onTextChange = { [weak self] in
-      self?.handleTextChange()
+      // With `sendsWholeSearchString`, the value is sent on Return or when the field is cleared.
+      guard let self, !self.sendsWholeSearchString else { return }
+      self.handleTextChange()
+    }
+    delegateProxy.onEndEditing = { [weak self] in
+      guard let self else { return }
+      self.textState.reset()
+      self.applyValue()
     }
     delegateProxy.onSubmit = { [weak self] in
       self?.handleSubmit()
@@ -540,6 +559,7 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     onSubmitListener = nil
     onCancelListener = nil
     delegateProxy.onTextChange = nil
+    delegateProxy.onEndEditing = nil
     delegateProxy.onSubmit = nil
     delegateProxy.onCancel = nil
     DesktopControlHelpers.onMainThread { [searchField] in
@@ -549,19 +569,26 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
   }
 
   private func applyValue() {
+    guard textState.shouldApply(value, current: searchField.stringValue) else { return }
     isApplyingProgrammatically = true
     defer { isApplyingProgrammatically = false }
     DesktopControlHelpers.applyWithoutAnimation {
-      if self.searchField.stringValue != self.value {
-        self.searchField.stringValue = self.value
-      }
+      self.searchField.stringValue = self.value
     }
   }
 
   private func handleTextChange() {
+    proposeValue(searchField.stringValue)
+  }
+
+  private func proposeValue(_ proposed: String) {
     guard !isApplyingProgrammatically, !disabled else { return }
-    let proposed = searchField.stringValue
-    guard proposed != value else { return }
+    guard proposed != value || textState.isAwaitingValue else { return }
+    // While the user types, keep their text and wait for JS to answer (see `ControlledTextState`).
+    let isEditing = searchField.currentEditor() != nil
+    if isEditing {
+      textState.propose(proposed)
+    }
     let expectedGeneration = stateGeneration
     if let listener = onValueChangeListener {
       do {
@@ -570,13 +597,16 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
         DesktopErrorHandler.report(error)
       }
     }
-    if stateGeneration == expectedGeneration {
+    if !isEditing && stateGeneration == expectedGeneration {
       applyValue()
     }
   }
 
   private func handleSubmit() {
     guard !disabled else { return }
+    if sendsWholeSearchString {
+      handleTextChange()
+    }
     if let listener = onSubmitListener {
       do {
         try listener.callSync(searchField.stringValue)
@@ -588,19 +618,7 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
 
   private func handleCancel() {
     guard !disabled else { return }
-    if !value.isEmpty {
-      let expectedGeneration = stateGeneration
-      if let listener = onValueChangeListener {
-        do {
-          try listener.callSync("")
-        } catch {
-          DesktopErrorHandler.report(error)
-        }
-      }
-      if stateGeneration == expectedGeneration {
-        applyValue()
-      }
-    }
+    proposeValue("")
     if let listener = onCancelListener {
       do {
         try listener.callSync()

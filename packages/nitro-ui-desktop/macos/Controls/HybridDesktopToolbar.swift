@@ -5,12 +5,18 @@ internal import NitroUIRenderer
 
 private final class ToolbarSearchDelegateProxy: NSObject, NSSearchFieldDelegate {
   var onTextChange: ((String) -> Void)?
+  var onEndEditing: (() -> Void)?
   var onSubmit: ((String) -> Void)?
+  let textState = ControlledTextState()
 
   func controlTextDidChange(_ obj: Notification) {
     if let field = obj.object as? NSSearchField {
       onTextChange?(field.stringValue)
     }
+  }
+
+  func controlTextDidEndEditing(_ obj: Notification) {
+    onEndEditing?()
   }
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -43,6 +49,25 @@ private final class DesktopToolbarDelegateProxy: NSObject, NSToolbarDelegate {
   }
 }
 
+/// The window chrome a toolbar changes, saved on attach and restored on detach.
+private struct WindowChrome {
+  let title: String
+  let subtitle: String
+  let toolbarStyle: NSWindow.ToolbarStyle
+
+  init(of window: NSWindow) {
+    title = window.title
+    subtitle = window.subtitle
+    toolbarStyle = window.toolbarStyle
+  }
+
+  func restore(on window: NSWindow) {
+    window.title = title
+    window.subtitle = subtitle
+    window.toolbarStyle = toolbarStyle
+  }
+}
+
 final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
   typealias AllowedChildrenType = Never
 
@@ -55,6 +80,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
   private let toolbarDelegate = DesktopToolbarDelegateProxy()
   private var toolbar: NSToolbar?
   private weak var attachedWindow: NSWindow?
+  private var savedChrome: WindowChrome?
 
   private var actionProxies: [String: ControlActionProxy] = [:]
   private var searchDelegates: [String: ToolbarSearchDelegateProxy] = [:]
@@ -152,13 +178,16 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     clearItemCaches()
     let window = attachedWindow
     let detachedToolbar = toolbar
+    let chrome = savedChrome
     toolbar = nil
     attachedWindow = nil
+    savedChrome = nil
     DesktopControlHelpers.onMainThread { [view, toolbarDelegate] in
       withExtendedLifetime(toolbarDelegate) {
         view.onMovedToWindow = nil
         if let window, window.toolbar === detachedToolbar {
           window.toolbar = nil
+          chrome?.restore(on: window)
         }
         detachedToolbar?.delegate = nil
       }
@@ -172,6 +201,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     actionProxies.removeAll()
     for del in searchDelegates.values {
       del.onTextChange = nil
+      del.onEndEditing = nil
       del.onSubmit = nil
     }
     searchDelegates.removeAll()
@@ -186,8 +216,10 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     if attachedWindow === window { return }
     if let previous = attachedWindow, previous.toolbar === toolbar {
       previous.toolbar = nil
+      savedChrome?.restore(on: previous)
     }
     attachedWindow = window
+    savedChrome = window.map(WindowChrome.init(of:))
     guard let window else {
       toolbar?.delegate = nil
       toolbar = nil
@@ -213,8 +245,6 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       window.title = title
     }
     window.subtitle = subtitle ?? ""
-    window.titleVisibility = .visible
-    window.titlebarAppearsTransparent = false
     switch toolbarStyle {
     case .unified:
       window.toolbarStyle = .unified
@@ -291,6 +321,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
           item.image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
           item.isEnabled = !(config.disabled ?? false)
           item.toolTip = config.tooltip
+          Self.applyProminence(to: item, config: config)
         }
       case .toggle:
         if let btn = toggleButtons[config.id] {
@@ -309,7 +340,8 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
           searchItem.searchField.placeholderString = config.placeholder ?? "Search"
           searchItem.isEnabled = !(config.disabled ?? false)
           // Without `searchValue` the field is uncontrolled and keeps what the user typed.
-          if let desired = config.searchValue, searchItem.searchField.stringValue != desired {
+          if let desired = config.searchValue, let textState = searchDelegates[config.id]?.textState,
+             textState.shouldApply(desired, current: searchItem.searchField.stringValue) {
             DesktopControlHelpers.applyWithoutAnimation {
               searchItem.searchField.stringValue = desired
             }
@@ -318,6 +350,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       case .menu:
         if let menuItem = menuItemsById[config.id] {
           updateMenuItem(menuItem, with: config)
+          Self.applyProminence(to: menuItem, config: config)
         }
       case .sidebartoggle, .sidebartrackingseparator, .flexiblespace, .space:
         break
@@ -383,6 +416,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       item.isBordered = config.bordered ?? true
       item.image = DesktopControlHelpers.sfSymbol(config.symbolName, description: config.label ?? config.id)
       item.isEnabled = !(config.disabled ?? false)
+      Self.applyProminence(to: item, config: config)
       let itemId = config.id
       let proxy = ControlActionProxy()
       proxy.onAction = { [weak self] _ in
@@ -496,8 +530,14 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       searchItem.isEnabled = !(config.disabled ?? false)
       let itemId = config.id
       let del = ToolbarSearchDelegateProxy()
-      del.onTextChange = { [weak self, weak searchItem] text in
-        guard let self, !self.isApplyingProgrammatically else { return }
+      del.onTextChange = { [weak self, weak searchItem, weak del] text in
+        guard let self, let searchItem, let del, !self.isApplyingProgrammatically else { return }
+        let isControlled = self.items.first(where: { $0.id == itemId })?.searchValue != nil
+        // While the user types, keep their text and wait for JS to answer (see `ControlledTextState`).
+        let isEditing = searchItem.searchField.currentEditor() != nil
+        if isControlled && isEditing {
+          del.textState.propose(text)
+        }
         let expectedGen = self.stateGeneration
         if let listener = self.onSearchChangeListener {
           do {
@@ -506,12 +546,14 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
             DesktopErrorHandler.report(error)
           }
         }
-        if self.stateGeneration == expectedGen,
-           let controlled = self.items.first(where: { $0.id == itemId })?.searchValue {
-          DesktopControlHelpers.applyWithoutAnimation {
-            searchItem?.searchField.stringValue = controlled
-          }
+        if !isEditing && self.stateGeneration == expectedGen {
+          self.restoreSearchValue(of: searchItem, itemId: itemId)
         }
+      }
+      del.onEndEditing = { [weak self, weak searchItem, weak del] in
+        guard let self, let searchItem, let del else { return }
+        del.textState.reset()
+        self.restoreSearchValue(of: searchItem, itemId: itemId)
       }
       del.onSubmit = { [weak self] text in
         guard let self else { return }
@@ -535,11 +577,31 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       menuItem.toolTip = config.tooltip
       menuItem.showsIndicator = true
       updateMenuItem(menuItem, with: config)
+      Self.applyProminence(to: menuItem, config: config)
       menuItemsById[config.id] = menuItem
       return menuItem
 
     case .sidebartrackingseparator, .flexiblespace, .space:
       return nil
+    }
+  }
+
+  private static func applyProminence(to item: NSToolbarItem, config: ToolbarItemConfig) {
+    if #available(macOS 26.0, *) {
+      item.style = config.prominent == true ? .prominent : .plain
+    }
+  }
+
+  /// Shows the controlled `searchValue`; uncontrolled items keep their text.
+  private func restoreSearchValue(of searchItem: NSSearchToolbarItem, itemId: String) {
+    guard let controlled = items.first(where: { $0.id == itemId })?.searchValue,
+          searchItem.searchField.stringValue != controlled else {
+      return
+    }
+    isApplyingProgrammatically = true
+    defer { isApplyingProgrammatically = false }
+    DesktopControlHelpers.applyWithoutAnimation {
+      searchItem.searchField.stringValue = controlled
     }
   }
 

@@ -127,6 +127,7 @@ export type ToolbarItemConfig = {
   symbolName?: string
   disabled?: boolean
   active?: boolean
+  /** macOS 26+: tints a `'button'` or `'menu'` item's background, like a Done button. Ignored on earlier macOS. */
   prominent?: boolean
   segments?: SegmentedSegment[]
   selectedSegmentIndex?: number

@@ -48,6 +48,41 @@ final class ControlActionProxy: NSObject {
   }
 }
 
+/// Keeps an editable text control in step with a value controlled from JS while the user types.
+///
+/// React commits the new value after the change callback returns. While the field is being
+/// edited it keeps the user's text, and a value from JS is written only when it differs from
+/// every change proposed since: an echo of an older keystroke would otherwise move the caret back
+/// and break input method composition. Text that JS never accepts is reverted when editing ends.
+final class ControlledTextState {
+  private var proposals: [String] = []
+
+  /// Whether changes sent to JS during the current edit have not been answered yet.
+  var isAwaitingValue: Bool {
+    !proposals.isEmpty
+  }
+
+  /// Records a change about to be sent to JS while the field is being edited.
+  func propose(_ text: String) {
+    proposals.append(text)
+  }
+
+  /// Returns whether `value`, just set from JS, should be written into a field showing `current`.
+  func shouldApply(_ value: String, current: String) -> Bool {
+    if let index = proposals.lastIndex(of: value) {
+      proposals.removeFirst(index + 1)
+      // JS accepted one of the user's edits; newer keystrokes are still on their way.
+      return proposals.isEmpty && current != value
+    }
+    proposals.removeAll()
+    return current != value
+  }
+
+  func reset() {
+    proposals.removeAll()
+  }
+}
+
 enum DesktopControlHelpers {
   static func toNSControlSize(_ size: ControlSize) -> NSControl.ControlSize {
     switch size {
