@@ -232,6 +232,9 @@ public enum NitroKeyEvents {
 public enum NitroWindowTeardown {
   @MainActor
   public static func teardown(_ window: NSWindow) {
+    if let sheet = window.attachedSheet {
+      window.endSheet(sheet, returnCode: .abort)
+    }
     window.delegate = nil
     window.toolbar = nil
     if let controller = window.contentViewController {
