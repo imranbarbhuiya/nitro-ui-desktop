@@ -1601,15 +1601,16 @@ final class SelfTestRunner {
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
 
-    // Verify Part A.3 shadow rendering paths: opaque outset cards use CALayer.shadowPath (GPU),
-    // while inset and translucent knockout cards fall back to bitmap rasterization.
+    // Verify Part A.3 shadow rendering paths: every card casts its shadow from CALayer.shadowPath
+    // (GPU); inset and translucent knockout cards add a CAShapeLayer mask.
     let visualsLayers = collectLayers(contentView.layer)
     let gpuShadows = visualsLayers.filter { $0.shadowPath != nil && $0.contents == nil }.count
+    let maskedShadows = visualsLayers.filter { $0.shadowPath != nil && $0.mask is CAShapeLayer }.count
     let rasterShadows = visualsLayers.filter { $0.zPosition == -1 && $0.contents != nil && $0.shadowPath == nil }.count
     record(
       "partA3.shadowRenderPaths",
-      passed: gpuShadows == 3 && rasterShadows == 2,
-      detail: "gpuShadowPath=\(gpuShadows) (expected 3), rasterFallback=\(rasterShadows) (expected 2)"
+      passed: gpuShadows == 5 && maskedShadows == 2 && rasterShadows == 0,
+      detail: "gpuShadowPath=\(gpuShadows) (expected 5), masked=\(maskedShadows) (expected 2), rasterFallback=\(rasterShadows) (expected 0)"
     )
 
     // Capture shadows + MaskedView PNG via layer render so CALayer masks & shadows are exact.

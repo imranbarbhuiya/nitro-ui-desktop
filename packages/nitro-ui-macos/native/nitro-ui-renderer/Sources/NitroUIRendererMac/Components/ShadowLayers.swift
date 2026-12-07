@@ -73,9 +73,9 @@ final class NativeBoxShadow {
     }
     self.color = try resolvedShadowColor(options.color)
     self.options = options
-    // Non-flipped layer so the rasterized Retina CGImage renders upright.
+    // The host layer is already flipped (FlippedView); keeping `isGeometryFlipped = false`
+    // inherits top-down coordinates without double-flipping `shadowPath` and the mask.
     layer.isGeometryFlipped = false
-    layer.contentsGravity = .resize
   }
 
   func updateOptions(_ nextOptions: BoxShadowOptions) throws {
@@ -87,16 +87,16 @@ final class NativeBoxShadow {
     self.options = nextOptions
   }
 
+  /// Casts every shadow from `shadowPath` on the GPU, like iOS. Inset shadows cast from the area
+  /// around the silhouette and are clipped to the box edge; outset shadows behind a translucent
+  /// fill are masked out of the box interior.
   func update(_ content: BoxShadowGeometry) {
     let box = content.bounds
     let inset = options.inset
     let border = inset ? content.borderWidth : 0
     let edge = box.insetBy(dx: border, dy: border)
     guard !edge.isNull, !edge.isEmpty else {
-      layer.isHidden = true
-      layer.contents = nil
-      layer.shadowPath = nil
-      layer.shadowOpacity = 0
+      hide()
       return
     }
 
@@ -108,187 +108,120 @@ final class NativeBoxShadow {
     let radius = spreadRadius(edgeRadius, spread: spread)
     let curve = content.cornerCurve
     let silhouette = roundedPath(offset, radius: radius, corners: corners, curve: curve)
-    let isHidden = !inset && silhouette.isEmpty
-    layer.isHidden = isHidden
-    guard !isHidden else {
-      layer.contents = nil
-      layer.shadowPath = nil
-      layer.shadowOpacity = 0
+    guard inset || !silhouette.isEmpty else {
+      hide()
       return
     }
+    layer.isHidden = false
 
-    let blurRadius = CGFloat(options.blurRadius)
-    let shadowRadius = blurRadius / 2
-    let padding = ceil(2 * blurRadius) + 2
+    let shadowRadius = CGFloat(options.blurRadius) / 2
+    let padding = ceil(4 * shadowRadius) + 1
+    let shadowPath: CGPath
+    if inset {
+      let exterior = edge.insetBy(dx: -padding, dy: -padding)
+      shadowPath = CGPath(rect: exterior, transform: nil).subtracting(silhouette)
+    } else {
+      shadowPath = silhouette
+    }
+    applyShadow(path: shadowPath, radius: shadowRadius, frame: box, scale: content.displayScale)
+
     let shadowExtent = offset.insetBy(dx: -padding, dy: -padding)
-
-    // Use GPU-accelerated CALayer.shadowPath when the shadow does not require interior
-    // knockout or inset clipping (matching iOS NativeBoxShadow). Keep CPU bitmap
-    // rasterization only for inset shadows and outset shadows behind translucent fills
-    // whose penumbra overlaps the interior.
-    if !inset && (content.opaqueFill || !box.intersects(shadowExtent)) {
-      if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession, layer.shadowOpacity > 0 {
-        let fromColor = session.currentPresentedValue(
-          for: layer,
-          keyPath: "shadowColor",
-          fallback: { layer.shadowColor ?? color }
-        )
-        let fromRadius = session.currentPresentedValue(
-          for: layer,
-          keyPath: "shadowRadius",
-          fallback: { layer.shadowRadius }
-        )
-        let fromPath = session.currentPresentedValue(
-          for: layer,
-          keyPath: "shadowPath",
-          fallback: { layer.shadowPath ?? silhouette }
-        )
-        NitroAnimationContext.performApplyingModel {
-          self.layer.contents = nil
-          self.layer.mask = nil
-          self.layer.isGeometryFlipped = false
-          self.layer.contentsScale = content.displayScale
-          self.layer.frame = box
-          self.layer.shadowColor = self.color
-          self.layer.shadowOffset = .zero
-          self.layer.shadowOpacity = 1
-          self.layer.shadowRadius = shadowRadius
-          self.layer.shadowPath = silhouette
-        }
-        let targetColor = color
-        session.recordLayerChange(
-          layer: layer,
-          keyPath: "shadowColor",
-          fromValue: fromColor,
-          readToValue: { [weak layer] in layer?.shadowColor ?? targetColor },
-          syncModel: { [weak layer] value in
-            guard let layer, let value else { return }
-            let cfObject = value as AnyObject
-            if CFGetTypeID(cfObject) == CGColor.typeID {
-              layer.shadowColor = (cfObject as! CGColor)
-            }
-          }
-        )
-        session.recordLayerChange(
-          layer: layer,
-          keyPath: "shadowRadius",
-          fromValue: fromRadius,
-          readToValue: { [weak layer] in layer?.shadowRadius ?? shadowRadius },
-          syncModel: { [weak layer] value in
-            guard let layer, let number = value as? NSNumber else { return }
-            layer.shadowRadius = CGFloat(number.doubleValue)
-          }
-        )
-        session.recordLayerChange(
-          layer: layer,
-          keyPath: "shadowPath",
-          fromValue: fromPath,
-          readToValue: { [weak layer] in layer?.shadowPath ?? silhouette },
-          syncModel: { [weak layer] value in
-            guard let layer, let value else { return }
-            let cfObject = value as AnyObject
-            if CFGetTypeID(cfObject) == CGPath.typeID {
-              layer.shadowPath = (cfObject as! CGPath)
-            }
-          }
-        )
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      if !inset && (content.opaqueFill || !box.intersects(shadowExtent)) {
+        // The opaque background paints over the entire interior.
+        layer.mask = nil
         return
       }
-      layer.contents = nil
-      layer.mask = nil
-      // Host layer is already flipped (FlippedView); keeping `isGeometryFlipped = false`
-      // inherits top-down coordinates without double-flipping shadowPath.
-      layer.isGeometryFlipped = false
-      layer.contentsScale = content.displayScale
-      layer.frame = box
-      layer.shadowColor = color
-      layer.shadowOffset = .zero
-      layer.shadowOpacity = 1
-      layer.shadowRadius = shadowRadius
-      layer.shadowPath = silhouette
-      return
+      let shape = layer.mask as? CAShapeLayer ?? CAShapeLayer()
+      shape.contentsScale = content.displayScale
+      let clip = roundedPath(edge, radius: edgeRadius, corners: corners, curve: curve)
+      if inset {
+        shape.path = clip
+        shape.frame = layer.bounds
+      } else {
+        // A mask's backing store clips to its own bounds, including the penumbra.
+        shape.bounds = shadowExtent
+        shape.position = CGPoint(x: shadowExtent.midX, y: shadowExtent.midY)
+        shape.path = CGPath(rect: shadowExtent, transform: nil).subtracting(clip)
+      }
+      layer.mask = shape
     }
+  }
 
-    // Fallback to CPU rasterization for inset shadows and translucent knockout shadows.
-    layer.shadowOpacity = 0
+  private func hide() {
+    layer.isHidden = true
     layer.shadowPath = nil
-    layer.shadowColor = nil
-    layer.isGeometryFlipped = false
-    layer.contentsGravity = .resize
+    layer.shadowOpacity = 0
+  }
 
-    let canvasRect: CGRect = inset ? edge : shadowExtent
-    let scale = content.displayScale
-    let pixelWidth = Int(ceil(canvasRect.width * scale))
-    let pixelHeight = Int(ceil(canvasRect.height * scale))
-    guard pixelWidth > 0, pixelHeight > 0 else {
-      layer.isHidden = true
-      layer.contents = nil
+  private func applyShadow(path: CGPath, radius: CGFloat, frame: CGRect, scale: CGFloat) {
+    let apply = {
+      self.layer.contentsScale = scale
+      self.layer.frame = frame
+      self.layer.shadowColor = self.color
+      self.layer.shadowOffset = .zero
+      self.layer.shadowOpacity = 1
+      self.layer.shadowRadius = radius
+      self.layer.shadowPath = path
+    }
+    guard NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession,
+          layer.shadowOpacity > 0 else {
+      apply()
       return
     }
-
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-    guard let ctx = CGContext(
-      data: nil,
-      width: pixelWidth,
-      height: pixelHeight,
-      bitsPerComponent: 8,
-      bytesPerRow: pixelWidth * 4,
-      space: colorSpace,
-      bitmapInfo: bitmapInfo
-    ) else {
-      return
-    }
-
-    // Flip into top-down view coordinate space anchored at canvasRect.origin.
-    ctx.scaleBy(x: scale, y: scale)
-    ctx.translateBy(x: 0, y: canvasRect.height)
-    ctx.scaleBy(x: 1, y: -1)
-    ctx.translateBy(x: -canvasRect.minX, y: -canvasRect.minY)
-
-    let clipPath = roundedPath(edge, radius: edgeRadius, corners: corners, curve: curve)
-    let shift = max(canvasRect.width, canvasRect.height) + padding * 2 + 1024
-
-    if inset {
-      // Clip strictly inside the box edge, then cast an inward shadow from the inverted silhouette.
-      ctx.addPath(clipPath)
-      ctx.clip()
-
-      let exterior = edge.insetBy(dx: -padding - 4, dy: -padding - 4)
-      ctx.setShadow(
-        offset: CGSize(width: shift * scale, height: 0),
-        blur: blurRadius * scale,
-        color: color
-      )
-      ctx.translateBy(x: -shift, y: 0)
-      ctx.addRect(exterior)
-      if !silhouette.isEmpty {
-        ctx.addPath(silhouette)
+    let fromColor = session.currentPresentedValue(
+      for: layer,
+      keyPath: "shadowColor",
+      fallback: { layer.shadowColor ?? color }
+    )
+    let fromRadius = session.currentPresentedValue(
+      for: layer,
+      keyPath: "shadowRadius",
+      fallback: { layer.shadowRadius }
+    )
+    let fromPath = session.currentPresentedValue(
+      for: layer,
+      keyPath: "shadowPath",
+      fallback: { layer.shadowPath ?? path }
+    )
+    NitroAnimationContext.performApplyingModel(apply)
+    let targetColor = color
+    session.recordLayerChange(
+      layer: layer,
+      keyPath: "shadowColor",
+      fromValue: fromColor,
+      readToValue: { [weak layer] in layer?.shadowColor ?? targetColor },
+      syncModel: { [weak layer] value in
+        guard let layer, let value else { return }
+        let cfObject = value as AnyObject
+        if CFGetTypeID(cfObject) == CGColor.typeID {
+          layer.shadowColor = (cfObject as! CGColor)
+        }
       }
-      ctx.setFillColor(NSColor.black.cgColor)
-      ctx.fillPath(using: .evenOdd)
-    } else {
-      // Knock out the interior so translucent backgrounds do not show outset shadows through them.
-      if !content.opaqueFill {
-        ctx.addRect(canvasRect)
-        ctx.addPath(clipPath)
-        ctx.clip(using: .evenOdd)
+    )
+    session.recordLayerChange(
+      layer: layer,
+      keyPath: "shadowRadius",
+      fromValue: fromRadius,
+      readToValue: { [weak layer] in layer?.shadowRadius ?? radius },
+      syncModel: { [weak layer] value in
+        guard let layer, let number = value as? NSNumber else { return }
+        layer.shadowRadius = CGFloat(number.doubleValue)
       }
-
-      ctx.setShadow(
-        offset: CGSize(width: shift * scale, height: 0),
-        blur: blurRadius * scale,
-        color: color
-      )
-      ctx.translateBy(x: -shift, y: 0)
-      ctx.addPath(silhouette)
-      ctx.setFillColor(NSColor.black.cgColor)
-      ctx.fillPath()
-    }
-
-    layer.contentsScale = scale
-    layer.frame = canvasRect
-    layer.contents = ctx.makeImage()
+    )
+    session.recordLayerChange(
+      layer: layer,
+      keyPath: "shadowPath",
+      fromValue: fromPath,
+      readToValue: { [weak layer] in layer?.shadowPath ?? path },
+      syncModel: { [weak layer] value in
+        guard let layer, let value else { return }
+        let cfObject = value as AnyObject
+        if CFGetTypeID(cfObject) == CGPath.typeID {
+          layer.shadowPath = (cfObject as! CGPath)
+        }
+      }
+    )
   }
 
   private func roundedCorners(_ mask: CACornerMask) -> RectCornerSet {
