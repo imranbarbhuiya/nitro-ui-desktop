@@ -132,6 +132,7 @@ function SourceListFixture() {
 }
 
 let unmountChromeToolbar: (() => void) | undefined
+let sidebarToggles = 0
 
 function ChromeToolbarFixture() {
   const [mounted, setMounted] = useState(true)
@@ -150,7 +151,14 @@ function ChromeToolbarFixture() {
       ? createElement(WindowToolbar, {
           title: 'Toolbar Title',
           toolbarStyle: 'unifiedCompact',
-          items: [{ id: 'add', kind: 'button', label: 'Add', symbolName: 'plus' }],
+          items: [
+            { id: 'sidebar', kind: 'sidebarToggle' },
+            { id: 'tracking', kind: 'sidebarTrackingSeparator' },
+            { id: 'add', kind: 'button', label: 'Add', symbolName: 'plus' },
+          ],
+          onSidebarToggle: () => {
+            sidebarToggles += 1
+          },
         })
       : null,
   )
@@ -192,6 +200,7 @@ export interface DesktopApiFixBridge {
   closeSourceListWindow: () => string
   openChromeToolbarWindow: () => string
   unmountChromeToolbar: () => string
+  getSidebarToggleCount: () => string
   closeChromeToolbarWindow: () => string
   checkWindowGeometry: () => string
   checkCloseListenerOrder: () => string
@@ -299,6 +308,8 @@ export function installDesktopApiFixBridge(): void {
       unmountChromeToolbar?.()
       return String(unmountChromeToolbar !== undefined)
     },
+
+    getSidebarToggleCount: () => String(sidebarToggles),
 
     closeChromeToolbarWindow: () => {
       chromeWindow?.destroy()

@@ -5,6 +5,18 @@ import NitroDesktop
 extension SelfTestRunner {
   /// Desktop API regression checks. Runs after the first runtime reload, on the reloaded runtime.
   func runDesktopApiFixChecks() async {
+    // The reloaded app installs the bridge from an effect after its first render.
+    var bridgeReady = false
+    for _ in 0 ..< 100 where !bridgeReady {
+      bridgeReady = evalJS("String(globalThis.__nitroDesktopApiFixBridge !== undefined)") == "true"
+      if !bridgeReady {
+        await sleepMs(50)
+      }
+    }
+    guard bridgeReady else {
+      record("desktopApi.bridge", passed: false, detail: "desktop API fixture bridge not installed after reload")
+      return
+    }
     await runUncontrolledToolbarSearchCheck()
     await runControlledTextEditingCheck()
     await runSourceListChecks()
@@ -181,6 +193,17 @@ extension SelfTestRunner {
     }
     let keptStyle = window.titleVisibility == .hidden && window.titlebarAppearsTransparent
       && window.toolbarStyle == .unifiedCompact
+    // The tracking separator has no split view here, so the button must still follow the toggle.
+    let itemIds = window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []
+    if let toggle = window.toolbar?.items.first(where: { $0.itemIdentifier == .toggleSidebar }), let action = toggle.action {
+      _ = NSApp.sendAction(action, to: toggle.target, from: toggle)
+    }
+    let sidebarToggles = apiFixBridge("getSidebarToggleCount()") ?? ""
+    record(
+      "desktopApi.toolbar.sidebarToggleFires",
+      passed: sidebarToggles == "1" && itemIds.last == "NitroToolbarItem.add",
+      detail: "toggles=\(sidebarToggles) items=\(itemIds)"
+    )
     _ = apiFixBridge("unmountChromeToolbar()")
     await sleepMs(120)
     let restored = window.toolbar == nil && window.title == "Chrome Host" && window.toolbarStyle == .automatic

@@ -36,18 +36,33 @@ const DesktopToolbarHost = registerView('DesktopToolbar', () => new NativeDeskto
   items: (view, value) => { view.items = value },
 })
 
+/**
+ * Props for `WindowToolbar`. While mounted, the toolbar sets the window's title, subtitle, toolbar
+ * style and title bar separator, and restores them on unmount. It leaves the title bar style alone.
+ */
 export interface WindowToolbarProps {
+  /** Window title. Omit to keep the window's own title. */
   title?: string
   subtitle?: string
+  /** @default 'unified' */
   toolbarStyle?: ToolbarStyle
+  /** @default 'iconOnly' */
   displayMode?: ToolbarDisplayMode
+  /** Shows the separator between the title bar and the content (`NSWindow.titlebarSeparatorStyle`). @default true */
   showsBaselineSeparator?: boolean
+  /** Items in display order. Changing an item's `id` or `kind` rebuilds the toolbar; other fields update in place. */
   items: ToolbarItemConfig[]
+  /** A `'button'` or `'toggle'` item was clicked. */
   onItemPress?: (itemId: string) => void
+  /** A segment was clicked. Set `selectedSegmentIndex` to accept it; otherwise the previous segment stays selected. */
   onSegmentSelect?: (itemId: string, index: number, segmentId: string) => void
+  /** The text of a `'search'` item changed. With `searchValue`, set it to accept the text. */
   onSearchChange?: (itemId: string, text: string) => void
+  /** Return was pressed in a `'search'` item. */
   onSearchSubmit?: (itemId: string, text: string) => void
+  /** An entry of a `'menu'` item was chosen. */
   onMenuSelect?: (itemId: string, menuItemId: string) => void
+  /** The `'sidebarToggle'` item was clicked, after the window's split view toggled its sidebar. */
   onSidebarToggle?: () => void
 }
 
