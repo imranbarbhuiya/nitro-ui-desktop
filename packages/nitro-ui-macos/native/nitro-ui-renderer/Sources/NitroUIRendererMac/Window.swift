@@ -170,8 +170,15 @@ final class NitroWindow: NSWindow {
   override func cancelOperation(_ sender: Any?) {
     // Escape while typing belongs to the text field, never to navigation.
     if firstResponder is NSText { return }
-    if let controller = contentViewController, Self.navigateBack(from: controller, in: self) {
-      return
+    if let root = contentViewController {
+      // A presented controller covers the window, so Escape goes back inside it and never beneath it.
+      if let presented = Self.topmostPresented(in: root, window: self) {
+        _ = Self.navigateBack(from: presented, in: self)
+        return
+      }
+      if Self.navigateBack(from: root, in: self) {
+        return
+      }
     }
     // NSResponder has no cancelOperation(_:) of its own, so calling super would raise.
     nextResponder?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
@@ -191,14 +198,24 @@ final class NitroWindow: NSWindow {
 
   private static func navigateBack(from controller: NSViewController, in window: NSWindow) -> Bool {
     guard isShown(controller, in: window) else { return false }
-    // A presented controller covers the window, so Escape goes back inside it and never beneath it.
-    if let presented = controller.presentedViewControllers?.last, isShown(presented, in: window) {
-      return navigateBack(from: presented, in: window)
-    }
     for child in controller.children.reversed() where navigateBack(from: child, in: window) {
       return true
     }
     return (controller as? NitroBackNavigating)?.navigateBack() ?? false
+  }
+
+  /// The innermost controller presented over the window's content, if any.
+  private static func topmostPresented(in controller: NSViewController, window: NSWindow) -> NSViewController? {
+    guard isShown(controller, in: window) else { return nil }
+    if let presented = controller.presentedViewControllers?.last, isShown(presented, in: window) {
+      return topmostPresented(in: presented, window: window) ?? presented
+    }
+    for child in controller.children.reversed() {
+      if let found = topmostPresented(in: child, window: window) {
+        return found
+      }
+    }
+    return nil
   }
 
   private static func findResponder(

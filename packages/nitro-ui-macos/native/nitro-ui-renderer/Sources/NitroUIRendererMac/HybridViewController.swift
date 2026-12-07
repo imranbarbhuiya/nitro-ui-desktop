@@ -31,6 +31,11 @@ private final class NitroModalPresentationAnimator: NSObject, NSViewControllerPr
     presentedView.frame = container.bounds
     presentedView.autoresizingMask = [.width, .height]
     container.addSubview(presentedView)
+    // Keys and Escape go to the presented controller, not to a view it covers.
+    if let window = container.window, let focused = window.firstResponder as? NSView,
+       !focused.isDescendant(of: presentedView) {
+      window.makeFirstResponder(nil)
+    }
 
     let completion = onPresentFinished
     onPresentFinished = nil
@@ -190,10 +195,13 @@ public final class HybridViewController: HybridViewControllerSpec {
     if let presenting = viewController.presentingViewController {
       if let animator = controller.presentationAnimator as? NitroModalPresentationAnimator {
         animator.dismissAnimated = animated
+        // The presenter that owns this animator forgets it when the fade-out ends, even if another presenter
+        // shows the controller again meanwhile; that presenter's `forgetAnimator` only drops this animator.
+        let presenterForgetsAnimator = controller.onPresentationAnimatorDismissed
         animator.onDismissFinished = { [weak controller, weak animator] in
+          presenterForgetsAnimator?()
           // A presentation that started during the fade-out has its own animator; leave it alone.
           if let controller, let animator, controller.presentationAnimator === animator {
-            controller.onPresentationAnimatorDismissed?()
             controller.onPresentationAnimatorDismissed = nil
             controller.presentationAnimator = nil
           }
