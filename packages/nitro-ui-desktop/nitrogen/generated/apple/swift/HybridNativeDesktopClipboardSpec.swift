@@ -26,6 +26,7 @@ public protocol HybridNativeDesktopClipboardSpec_protocol: HybridNativeDesktopCl
   func getFiles() throws -> [String]
   func setFiles(paths: [String]) throws -> Void
   func clear() throws -> Void
+  func release() throws -> Void
 
   // Static Properties
 

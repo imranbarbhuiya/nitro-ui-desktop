@@ -67,6 +67,7 @@ namespace margelo::nitro::desktop {
     swift::Array<swift::String> getFiles();
     void setFiles(const swift::Array<swift::String>& paths);
     void clear();
+    void release();
     // Constructor
     static ::NitroDesktop::HybridNativeDesktopClipboardSpec_cxx constructor(const swift::Optional<swift::String>& pasteboardName);
 

@@ -18,4 +18,5 @@ export declare class NativeDesktopClipboard extends HybridObject {
   getFiles(): string[]
   setFiles(paths: string[]): void
   clear(): void
+  release(): void
 }

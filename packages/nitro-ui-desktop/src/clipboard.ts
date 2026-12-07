@@ -49,6 +49,14 @@ export class DesktopClipboard {
   clear(): void {
     this.nativeClipboard.clear()
   }
+
+  /**
+   * Releases a named pasteboard for every app that uses the same name; don't use this object
+   * afterwards. Throws for the general pasteboard and other system pasteboards.
+   */
+  release(): void {
+    this.nativeClipboard.release()
+  }
 }
 
 let sharedClipboard: DesktopClipboard | undefined

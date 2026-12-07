@@ -99,6 +99,13 @@ namespace margelo::nitro::desktop {
     }
   }
 
+  void HybridNativeDesktopClipboardSpecSwift::release() {
+    auto __result = _swiftPart.release();
+    if (__result.hasError()) [[unlikely]] {
+      std::rethrow_exception(__result.error());
+    }
+  }
+
   // Constructor
 
   ::NitroDesktop::HybridNativeDesktopClipboardSpec_cxx HybridNativeDesktopClipboardSpecSwift::constructor(const swift::Optional<swift::String>& pasteboardName) {
@@ -121,6 +128,7 @@ namespace margelo::nitro::desktop {
       clazz.registerHybridMethod("getFiles", &HybridNativeDesktopClipboardSpecSwift::getFiles);
       clazz.registerHybridMethod("setFiles", &HybridNativeDesktopClipboardSpecSwift::setFiles);
       clazz.registerHybridMethod("clear", &HybridNativeDesktopClipboardSpecSwift::clear);
+      clazz.registerHybridMethod("release", &HybridNativeDesktopClipboardSpecSwift::release);
       clazz.registerHybridConstructor(&HybridNativeDesktopClipboardSpecSwift::constructor);
     });
     return hybridClass;

@@ -4,24 +4,18 @@ internal import NitroModules
 internal import NitroUIRenderer
 
 final class HybridDesktopClipboard: HybridNativeDesktopClipboardSpec {
+  /// Pasteboards shared with the system and other apps, which must never be released.
+  private static let systemPasteboards: Set<NSPasteboard.Name> = [.general, .find, .font, .ruler, .drag]
+
   private let pasteboard: NSPasteboard
-  private let isPrivate: Bool
 
   init(pasteboardName: String?) throws {
     if let pasteboardName, !pasteboardName.isEmpty {
       self.pasteboard = NSPasteboard(name: NSPasteboard.Name(pasteboardName))
-      self.isPrivate = true
     } else {
       self.pasteboard = .general
-      self.isPrivate = false
     }
     try super.init()
-  }
-
-  deinit {
-    if isPrivate {
-      pasteboard.releaseGlobally()
-    }
   }
 
   var changeCount: Double {
@@ -103,5 +97,12 @@ final class HybridDesktopClipboard: HybridNativeDesktopClipboardSpec {
 
   func clear() throws {
     pasteboard.clearContents()
+  }
+
+  func release() throws {
+    guard !Self.systemPasteboards.contains(pasteboard.name) else {
+      throw RuntimeError("'\(pasteboard.name.rawValue)' is a system pasteboard and cannot be released.")
+    }
+    pasteboard.releaseGlobally()
   }
 }

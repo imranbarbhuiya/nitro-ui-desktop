@@ -229,6 +229,15 @@ public final class HybridNativeDesktopClipboardSpec_cxx {
     }
   }
 
+  public final func release() -> bridge.Result_void {
+    do {
+      try __implementation.release()
+      return bridge.Result_void.withValue()
+    } catch {
+      return bridge.Result_void.withError(error.toCpp())
+    }
+  }
+
   // Constructor
 
   public class func constructor(pasteboardName: String?) -> bridge.Result_void_ {
