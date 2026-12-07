@@ -6,8 +6,17 @@ extension SelfTestRunner {
   /// Desktop API regression checks. Runs after the first runtime reload, on the reloaded runtime.
   func runDesktopApiFixChecks() async {
     await runUncontrolledToolbarSearchCheck()
+    await runControlledTextEditingCheck()
+    await runSourceListChecks()
+    await runToolbarChromeCheck()
+    runWindowGeometryCheck()
+    runCloseListenerOrderCheck()
+    runNamedPasteboardCheck()
+    runAcceleratorCheck()
+    await runPopUpSelectionCheck()
     await runOpenEventsBeforeListenerCheck()
     await runNonFiniteNumbersCheck()
+    await runShellRejectionCheck()
     // Reloads the runtime again, so it runs last.
     await runSecondReloadCleanupCheck()
   }
@@ -62,6 +71,212 @@ extension SelfTestRunner {
     await sleepMs(60)
   }
 
+  /// Controlled text fields keep the caret and marked text while JS accepts each keystroke, and
+  /// fall back to the JS value when editing ends after a rejected change.
+  private func runControlledTextEditingCheck() async {
+    _ = apiFixBridge("openControlledTextWindow()")
+    guard let window = await waitForWindow(titled: "Controlled Text"),
+          let contentView = window.contentView,
+          let field = allSubviews(of: contentView).compactMap({ $0 as? NSSearchField }).first,
+          let toolbarField = window.toolbar?.items.compactMap({ ($0 as? NSSearchToolbarItem)?.searchField }).first else {
+      record("desktopApi.controls.controlledTextKeepsCaret", passed: false, detail: "fixture window missing")
+      _ = apiFixBridge("closeControlledTextWindow()")
+      return
+    }
+
+    func typeMidString(into target: NSSearchField) async -> (text: String, caret: Int, marked: Bool) {
+      guard window.makeFirstResponder(target), let editor = target.currentEditor() as? NSTextView else {
+        return ("<no editor>", -1, false)
+      }
+      editor.insertText("abc", replacementRange: editor.selectedRange())
+      await sleepMs(80)
+      editor.setSelectedRange(NSRange(location: 1, length: 0))
+      editor.insertText("X", replacementRange: editor.selectedRange())
+      await sleepMs(80)
+      let caret = editor.selectedRange().location
+      editor.setMarkedText("k", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+      await sleepMs(80)
+      let marked = editor.hasMarkedText()
+      editor.unmarkText()
+      await sleepMs(80)
+      return (target.stringValue, caret, marked)
+    }
+
+    let fieldResult = await typeMidString(into: field)
+    let toolbarResult = await typeMidString(into: toolbarField)
+    let accepted = apiFixJSON("getControlledText()") as? [String: String] ?? [:]
+    record(
+      "desktopApi.controls.controlledTextKeepsCaret",
+      passed: fieldResult == ("aXkbc", 2, true) && toolbarResult == ("aXkbc", 2, true)
+        && accepted["field"] == "aXkbc" && accepted["toolbar"] == "aXkbc",
+      detail: "field=\(fieldResult) toolbar=\(toolbarResult) js=\(accepted)"
+    )
+
+    _ = apiFixBridge("setControlledTextReject(true)")
+    var whileEditing = ""
+    if window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView {
+      editor.insertText("!", replacementRange: NSRange(location: field.stringValue.utf16.count, length: 0))
+      await sleepMs(80)
+      whileEditing = field.stringValue
+    }
+    _ = window.makeFirstResponder(nil)
+    await sleepMs(80)
+    record(
+      "desktopApi.controls.controlledTextRevertsRejectedEdit",
+      passed: whileEditing == "aXkbc!" && field.stringValue == "aXkbc",
+      detail: "whileEditing='\(whileEditing)' afterEditing='\(field.stringValue)'"
+    )
+    _ = apiFixBridge("closeControlledTextWindow()")
+    await sleepMs(60)
+  }
+
+  /// A group the user expanded stays open when `items` changes, and disabled context-menu items stay disabled.
+  private func runSourceListChecks() async {
+    _ = apiFixBridge("openSourceListWindow()")
+    guard let window = await waitForWindow(titled: "Source List"),
+          let contentView = window.contentView,
+          let outline = allSubviews(of: contentView).compactMap({ $0 as? NSOutlineView }).first,
+          outline.numberOfRows >= 2, let group = outline.item(atRow: 1) else {
+      record("desktopApi.sourceList.keepsUserExpansion", passed: false, detail: "fixture window missing")
+      _ = apiFixBridge("closeSourceListWindow()")
+      return
+    }
+    let collapsedAtStart = !outline.isItemExpanded(group)
+    outline.expandItem(group)
+    _ = apiFixBridge("addSourceListItem()")
+    await sleepMs(120)
+    let newGroup = outline.numberOfRows > 1 ? outline.item(atRow: 1) : nil
+    let expandedAfterUpdate = newGroup.map { outline.isItemExpanded($0) } ?? false
+    record(
+      "desktopApi.sourceList.keepsUserExpansion",
+      passed: collapsedAtStart && expandedAfterUpdate && outline.numberOfRows == 5,
+      detail: "collapsedAtStart=\(collapsedAtStart) expandedAfterUpdate=\(expandedAfterUpdate) rows=\(outline.numberOfRows)"
+    )
+
+    let rowRect = outline.rect(ofRow: 1)
+    let location = outline.convert(NSPoint(x: rowRect.midX, y: rowRect.midY), to: nil)
+    let event = NSEvent.mouseEvent(
+      with: .rightMouseDown, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+    )
+    let menu = event.flatMap { outline.menu(for: $0) }
+    menu?.update()
+    let states = menu?.items.map { "\($0.title)=\($0.isEnabled)" } ?? []
+    record(
+      "desktopApi.sourceList.contextMenuHonorsDisabled",
+      passed: states == ["Open=true", "Delete=false"],
+      detail: "items=\(states)"
+    )
+    _ = apiFixBridge("closeSourceListWindow()")
+    await sleepMs(60)
+  }
+
+  /// A toolbar keeps the window's title-bar style and restores title and toolbar style when removed.
+  private func runToolbarChromeCheck() async {
+    _ = apiFixBridge("openChromeToolbarWindow()")
+    guard let window = await waitForWindow(titled: "Toolbar Title") else {
+      record("desktopApi.toolbar.restoresWindowChrome", passed: false, detail: "fixture window missing")
+      _ = apiFixBridge("closeChromeToolbarWindow()")
+      return
+    }
+    let keptStyle = window.titleVisibility == .hidden && window.titlebarAppearsTransparent
+      && window.toolbarStyle == .unifiedCompact
+    _ = apiFixBridge("unmountChromeToolbar()")
+    await sleepMs(120)
+    let restored = window.toolbar == nil && window.title == "Chrome Host" && window.toolbarStyle == .automatic
+    record(
+      "desktopApi.toolbar.restoresWindowChrome",
+      passed: keptStyle && restored,
+      detail: "keptStyle=\(keptStyle) restored=\(restored) title='\(window.title)' style=\(window.toolbarStyle.rawValue) visibility=\(window.titleVisibility.rawValue)"
+    )
+    _ = apiFixBridge("closeChromeToolbarWindow()")
+    await sleepMs(60)
+  }
+
+  /// Window sizes are content sizes everywhere, `x` alone keeps the centered `y`, and Infinity clears the max size.
+  private func runWindowGeometryCheck() {
+    let result = apiFixJSON("checkWindowGeometry()") as? [String: Any] ?? [:]
+    func frame(_ key: String) -> [String: Double] { result[key] as? [String: Double] ?? [:] }
+    let created = frame("created")
+    let afterSetSize = frame("afterSetSize")
+    let afterSetFrame = frame("afterSetFrame")
+    let resized = frame("resized")
+    let passed = created["width"] == 320 && created["height"] == 300 && created["x"] == 40
+      && (created["y"] ?? 0) > 0
+      && afterSetSize["width"] == 400 && afterSetSize["height"] == 250
+      && afterSetFrame == ["x": 60, "y": 120, "width": 380, "height": 240]
+      && resized == ["width": 380, "height": 240]
+      && result["maxSizeCleared"] as? Bool == true
+    record("desktopApi.window.contentSizesEverywhere", passed: passed, detail: "result=\(result)")
+  }
+
+  /// Close listeners run once each, in the order they were added, even when one calls `destroy()`.
+  private func runCloseListenerOrderCheck() {
+    let calls = apiFixJSON("checkCloseListenerOrder()") as? [String] ?? []
+    record("desktopApi.window.closeListenersOrderedOnce", passed: calls == ["a", "b", "c", "d", "e"], detail: "calls=\(calls)")
+  }
+
+  /// Named pasteboards are released only on request, and system pasteboards never.
+  private func runNamedPasteboardCheck() {
+    let result = apiFixJSON("checkNamedPasteboard()") as? [String: Any] ?? [:]
+    record(
+      "desktopApi.clipboard.namedPasteboardRelease",
+      passed: result["sharedText"] as? String == "shared" && result["generalReleaseThrew"] as? Bool == true,
+      detail: "result=\(result)"
+    )
+  }
+
+  /// Clearing or changing `selectedId` to an unknown id clears the pop-up and pull-down selection.
+  private func runPopUpSelectionCheck() async {
+    _ = apiFixBridge("openPopUpSelectionWindow()")
+    guard let window = await waitForWindow(titled: "Pop-up Selection"), let contentView = window.contentView else {
+      record("desktopApi.popUp.clearsStaleSelection", passed: false, detail: "fixture window missing")
+      _ = apiFixBridge("closePopUpSelectionWindow()")
+      return
+    }
+    await sleepMs(60)
+    let popUps = allSubviews(of: contentView).compactMap { $0 as? NSPopUpButton }
+    let popUp = popUps.first { !$0.pullsDown }
+    let pullDown = popUps.first { $0.pullsDown }
+    func checked() -> [String] {
+      pullDown?.itemArray.filter { $0.state == .on }.compactMap { $0.representedObject as? String } ?? []
+    }
+    let initial = (popUp?.selectedItem?.representedObject as? String, checked())
+    _ = apiFixBridge("setPopUpSelection('missing')")
+    await sleepMs(80)
+    let unknown = (popUp?.selectedItem?.representedObject as? String, checked())
+    _ = apiFixBridge("setPopUpSelection(null)")
+    await sleepMs(80)
+    let cleared = (popUp?.selectedItem?.representedObject as? String, checked())
+    record(
+      "desktopApi.popUp.clearsStaleSelection",
+      passed: initial.0 == "two" && initial.1 == ["two"] && unknown.0 == nil && unknown.1.isEmpty
+        && cleared.0 == nil && cleared.1.isEmpty,
+      detail: "initial=\(initial) unknown=\(unknown) cleared=\(cleared)"
+    )
+    _ = apiFixBridge("closePopUpSelectionWindow()")
+    await sleepMs(60)
+  }
+
+  /// Menu shortcuts support `Cmd++`, function and navigation keys, and unknown keys throw.
+  private func runAcceleratorCheck() {
+    let errors = apiFixJSON("installAcceleratorMenu()") as? [String: String] ?? [:]
+    let keys = NSApp.mainMenu?.items.first { $0.submenu?.title == "Keys" }?.submenu?.items ?? []
+    func scalar(_ value: Int) -> String { String(Character(UnicodeScalar(UInt16(value))!)) }
+    let actual = keys.map { "\($0.keyEquivalent)|\($0.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask).rawValue)" }
+    let expected = [
+      ("+", NSEvent.ModifierFlags.command), (scalar(NSF5FunctionKey), []), (scalar(NSHomeFunctionKey), .command),
+      (scalar(NSPageUpFunctionKey), .option), (scalar(NSDeleteFunctionKey), []),
+    ].map { "\($0.0)|\($0.1.rawValue)" }
+    _ = apiFixBridge("resetAcceleratorMenu()")
+    record(
+      "desktopApi.menu.acceleratorKeys",
+      passed: actual == expected && errors["unknownMenuKey"]?.contains("Cmd+Foo") == true
+        && errors["plusGlobal"] != nil && errors["f13Global"] == nil,
+      detail: "keys=\(actual.count) match=\(actual == expected) errors=\(errors)"
+    )
+  }
+
   /// Files and URLs opened before the first listener (as at cold launch) reach the first listener.
   private func runOpenEventsBeforeListenerCheck() async {
     let fileURL = URL(fileURLWithPath: "/tmp/nitro-early-open.txt")
@@ -100,6 +315,25 @@ extension SelfTestRunner {
     )
     _ = apiFixBridge("closeNonFiniteNumbersWindow()")
     await sleepMs(60)
+  }
+
+  /// Shell promises reject instead of throwing, and `openUrl` refuses `file:` and scheme-less strings.
+  private func runShellRejectionCheck() async {
+    _ = apiFixBridge("startShellRejectionChecks()")
+    var results: [String: String] = [:]
+    for _ in 0 ..< 40 {
+      await sleepMs(25)
+      results = apiFixJSON("getShellRejectionResults()") as? [String: String] ?? [:]
+      if results.count == 4 { break }
+    }
+    let fileUrl = results["fileUrl"] ?? ""
+    let noScheme = results["noScheme"] ?? ""
+    let allRejected = results.count == 4 && results.values.allSatisfy { $0.hasPrefix("rejected:") }
+    record(
+      "desktopApi.shell.rejectsUnsafeUrlsAsPromises",
+      passed: allRejected && fileUrl.contains("openPath") && noScheme.contains("scheme"),
+      detail: "results=\(results)"
+    )
   }
 
   private func allSubviews(of view: NSView) -> [NSView] {

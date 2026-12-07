@@ -2,12 +2,19 @@ import { createElement, useEffect, useState } from 'react'
 import {
   createDesktopWindow,
   DesktopApp,
+  DesktopClipboard,
+  DesktopMenu,
+  DesktopShell,
   DesktopShortcuts,
   DesktopWindowManager,
+  PopUpButton,
+  SearchField,
   SegmentedControl,
   Slider,
+  SourceList,
   WindowToolbar,
   type DesktopSubscription,
+  type SourceListItem,
   type DesktopWindow,
   type ToolbarItemConfig,
 } from 'nitro-ui-desktop'
@@ -70,13 +77,134 @@ function NonFiniteNumbersFixture() {
   )
 }
 
+const controlledText = { reject: false, field: '', toolbar: '' }
+
+function ControlledTextFixture() {
+  const [field, setField] = useState('')
+  const [toolbar, setToolbar] = useState('')
+  controlledText.field = field
+  controlledText.toolbar = toolbar
+  return createElement(
+    View,
+    { layout: { flex: 1, padding: 12 } },
+    createElement(WindowToolbar, {
+      items: [{ id: 'search', kind: 'search', placeholder: 'Toolbar', searchValue: toolbar }],
+      onSearchChange: (_id: string, text: string) => {
+        if (!controlledText.reject) setToolbar(text)
+      },
+    }),
+    createElement(SearchField, {
+      value: field,
+      placeholder: 'Field',
+      onValueChange: (text: string) => {
+        if (!controlledText.reject) setField(text)
+      },
+    }),
+  )
+}
+
+const sourceListBaseItems: SourceListItem[] = [
+  { id: 'sec', label: 'Library', isSection: true },
+  { id: 'proj', parentId: 'sec', label: 'Projects' },
+  { id: 'p1', parentId: 'proj', label: 'Alpha' },
+  { id: 'p2', parentId: 'proj', label: 'Beta' },
+]
+let addSourceListItem: (() => void) | undefined
+
+function SourceListFixture() {
+  const [items, setItems] = useState(sourceListBaseItems)
+  useEffect(() => {
+    addSourceListItem = () => {
+      setItems((current) => [...current, { id: `p${current.length}`, parentId: 'proj', label: 'Added' }])
+    }
+    return () => {
+      addSourceListItem = undefined
+    }
+  }, [])
+  return createElement(SourceList, {
+    items,
+    layout: { flex: 1 },
+    contextMenuItems: [
+      { id: 'open', type: 'normal', label: 'Open' },
+      { id: 'delete', type: 'normal', label: 'Delete', enabled: false },
+    ],
+  })
+}
+
+let unmountChromeToolbar: (() => void) | undefined
+
+function ChromeToolbarFixture() {
+  const [mounted, setMounted] = useState(true)
+  useEffect(() => {
+    unmountChromeToolbar = () => {
+      setMounted(false)
+    }
+    return () => {
+      unmountChromeToolbar = undefined
+    }
+  }, [])
+  return createElement(
+    View,
+    { layout: { flex: 1 } },
+    mounted
+      ? createElement(WindowToolbar, {
+          title: 'Toolbar Title',
+          toolbarStyle: 'unifiedCompact',
+          items: [{ id: 'add', kind: 'button', label: 'Add', symbolName: 'plus' }],
+        })
+      : null,
+  )
+}
+
+const popUpOptions = [
+  { id: 'one', label: 'One' },
+  { id: 'two', label: 'Two' },
+]
+let setPopUpSelection: ((id: string | undefined) => void) | undefined
+
+function PopUpSelectionFixture() {
+  const [selectedId, setSelectedId] = useState<string | undefined>('two')
+  useEffect(() => {
+    setPopUpSelection = setSelectedId
+    return () => {
+      setPopUpSelection = undefined
+    }
+  }, [])
+  return createElement(
+    View,
+    { layout: { flex: 1, padding: 12, gap: 8 } },
+    createElement(PopUpButton, { options: popUpOptions, selectedId, accessibilityLabel: 'Pop-up' }),
+    createElement(PopUpButton, { options: popUpOptions, selectedId, pullsDown: true, accessibilityLabel: 'Pull-down' }),
+  )
+}
+
 export interface DesktopApiFixBridge {
   openUncontrolledToolbarWindow: () => string
   rerenderUncontrolledToolbar: () => string
   getToolbarSearchEvents: () => string
   closeUncontrolledToolbarWindow: () => string
+  openControlledTextWindow: () => string
+  setControlledTextReject: (reject: boolean) => string
+  getControlledText: () => string
+  closeControlledTextWindow: () => string
+  openSourceListWindow: () => string
+  addSourceListItem: () => string
+  closeSourceListWindow: () => string
+  openChromeToolbarWindow: () => string
+  unmountChromeToolbar: () => string
+  closeChromeToolbarWindow: () => string
+  checkWindowGeometry: () => string
+  checkCloseListenerOrder: () => string
+  checkNamedPasteboard: () => string
+  installAcceleratorMenu: () => string
+  resetAcceleratorMenu: () => string
+  openPopUpSelectionWindow: () => string
+  setPopUpSelection: (id: string | null) => string
+  closePopUpSelectionWindow: () => string
   openNonFiniteNumbersWindow: () => string
   closeNonFiniteNumbersWindow: () => string
+  startShellRejectionChecks: () => string
+  getShellRejectionResults: () => string
   listenForOpenEvents: () => string
   getOpenEvents: () => string
   prepareReloadCleanup: () => string
@@ -90,6 +218,11 @@ declare global {
 export function installDesktopApiFixBridge(): void {
   let toolbarWindow: DesktopWindow | undefined
   let nonFiniteWindow: DesktopWindow | undefined
+  let controlledTextWindow: DesktopWindow | undefined
+  let sourceListWindow: DesktopWindow | undefined
+  let chromeWindow: DesktopWindow | undefined
+  let popUpWindow: DesktopWindow | undefined
+  let shellResults: Record<string, string> = {}
   let openSubscriptions: DesktopSubscription[] = []
   const openEvents: { files: string[]; urls: string[] } = { files: [], urls: [] }
 
@@ -115,6 +248,169 @@ export function installDesktopApiFixBridge(): void {
       return 'ok'
     },
 
+    openControlledTextWindow: () => {
+      controlledText.reject = false
+      controlledTextWindow = createDesktopWindow({ title: 'Controlled Text', width: 420, height: 160 }, () =>
+        createElement(ControlledTextFixture),
+      )
+      return 'ok'
+    },
+
+    setControlledTextReject: (reject) => {
+      controlledText.reject = reject
+      return 'ok'
+    },
+
+    getControlledText: () => JSON.stringify({ field: controlledText.field, toolbar: controlledText.toolbar }),
+
+    closeControlledTextWindow: () => {
+      controlledTextWindow?.destroy()
+      controlledTextWindow = undefined
+      return 'ok'
+    },
+
+    openSourceListWindow: () => {
+      sourceListWindow = createDesktopWindow({ title: 'Source List', width: 260, height: 240 }, () =>
+        createElement(SourceListFixture),
+      )
+      return 'ok'
+    },
+
+    addSourceListItem: () => {
+      addSourceListItem?.()
+      return String(addSourceListItem !== undefined)
+    },
+
+    closeSourceListWindow: () => {
+      sourceListWindow?.destroy()
+      sourceListWindow = undefined
+      return 'ok'
+    },
+
+    openChromeToolbarWindow: () => {
+      chromeWindow = createDesktopWindow(
+        { title: 'Chrome Host', width: 360, height: 180, titleBarStyle: 'hiddenInset' },
+        () => createElement(ChromeToolbarFixture),
+      )
+      return 'ok'
+    },
+
+    unmountChromeToolbar: () => {
+      unmountChromeToolbar?.()
+      return String(unmountChromeToolbar !== undefined)
+    },
+
+    closeChromeToolbarWindow: () => {
+      chromeWindow?.destroy()
+      chromeWindow = undefined
+      return 'ok'
+    },
+
+    checkWindowGeometry: () => {
+      const win = createDesktopWindow({ title: 'Geometry', width: 320, height: 300, x: 40 }, () =>
+        createElement(View, { layout: { flex: 1 } }),
+      )
+      const created = win.getFrame()
+      let resized = { width: 0, height: 0 }
+      const subscription = win.onResize((size) => {
+        resized = size
+      })
+      win.setSize(400, 250)
+      const afterSetSize = win.getFrame()
+      win.setFrame({ x: 60, y: 120, width: 380, height: 240 })
+      const afterSetFrame = win.getFrame()
+      let maxSizeCleared = true
+      try {
+        win.setMaxSize(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY)
+      } catch {
+        maxSizeCleared = false
+      }
+      subscription.remove()
+      win.destroy()
+      return JSON.stringify({ created, afterSetSize, afterSetFrame, resized, maxSizeCleared })
+    },
+
+    checkCloseListenerOrder: () => {
+      const calls: string[] = []
+      const win = createDesktopWindow({ title: 'Close Order', width: 200, height: 120 }, () =>
+        createElement(View, { layout: { flex: 1 } }),
+      )
+      for (const name of ['a', 'b', 'c', 'd', 'e']) {
+        win.onClose(() => {
+          calls.push(name)
+          if (name === 'b') win.getNativeWindow().destroy()
+        })
+      }
+      win.close()
+      return JSON.stringify(calls)
+    },
+
+    checkNamedPasteboard: () => {
+      const name = 'dev.nitro.selftest.scratch'
+      const first = new DesktopClipboard(name)
+      const second = new DesktopClipboard(name)
+      first.setText('shared')
+      const sharedText = second.getText()
+      second.release()
+      let generalReleaseThrew = false
+      try {
+        new DesktopClipboard().release()
+      } catch {
+        generalReleaseThrew = true
+      }
+      return JSON.stringify({ sharedText, generalReleaseThrew })
+    },
+
+    openPopUpSelectionWindow: () => {
+      popUpWindow = createDesktopWindow({ title: 'Pop-up Selection', width: 260, height: 140 }, () =>
+        createElement(PopUpSelectionFixture),
+      )
+      return 'ok'
+    },
+
+    setPopUpSelection: (id) => {
+      setPopUpSelection?.(id ?? undefined)
+      return String(setPopUpSelection !== undefined)
+    },
+
+    closePopUpSelectionWindow: () => {
+      popUpWindow?.destroy()
+      popUpWindow = undefined
+      return 'ok'
+    },
+
+    installAcceleratorMenu: () => {
+      const errors: Record<string, string> = {}
+      const attempt = (name: string, run: () => unknown) => {
+        try {
+          run()
+        } catch (error) {
+          errors[name] = String(error)
+        }
+      }
+      attempt('unknownMenuKey', () => DesktopMenu.setApplicationMenu([{ label: 'Bad', submenu: [{ label: 'X', shortcut: 'Cmd+Foo' }] }]))
+      attempt('plusGlobal', () => DesktopShortcuts.register('Cmd+Plus', () => {}))
+      attempt('f13Global', () => DesktopShortcuts.unregister(DesktopShortcuts.register('Cmd+Alt+F13', () => {})))
+      DesktopMenu.setApplicationMenu([
+        {
+          label: 'Keys',
+          submenu: [
+            { label: 'Zoom In', shortcut: 'Cmd++' },
+            { label: 'Refresh', shortcut: 'F5' },
+            { label: 'Top', shortcut: 'Cmd+Home' },
+            { label: 'Page', shortcut: 'Alt+PageUp' },
+            { label: 'Forward Delete', shortcut: 'Delete' },
+          ],
+        },
+      ])
+      return JSON.stringify(errors)
+    },
+
+    resetAcceleratorMenu: () => {
+      DesktopMenu.resetApplicationMenu()
+      return 'ok'
+    },
+
     openNonFiniteNumbersWindow: () => {
       nonFiniteWindow = createDesktopWindow({ title: 'Non-finite Numbers', width: 360, height: 200 }, () =>
         createElement(NonFiniteNumbersFixture),
@@ -133,6 +429,34 @@ export function installDesktopApiFixBridge(): void {
       nonFiniteWindow = undefined
       return 'ok'
     },
+
+    startShellRejectionChecks: () => {
+      shellResults = {}
+      const missing = '/tmp/nitro-definitely-missing-shell-path'
+      const cases: Record<string, () => Promise<unknown>> = {
+        fileUrl: () => DesktopShell.openUrl('file:///Applications/Calculator.app'),
+        noScheme: () => DesktopShell.openUrl('example.com/page'),
+        missingPath: () => DesktopShell.openPath(missing),
+        missingTrash: () => DesktopShell.moveToTrash(missing),
+      }
+      for (const [name, run] of Object.entries(cases)) {
+        try {
+          run().then(
+            () => {
+              shellResults[name] = 'resolved'
+            },
+            (error: unknown) => {
+              shellResults[name] = `rejected: ${String(error)}`
+            },
+          )
+        } catch (error) {
+          shellResults[name] = `threw: ${String(error)}`
+        }
+      }
+      return 'ok'
+    },
+
+    getShellRejectionResults: () => JSON.stringify(shellResults),
 
     listenForOpenEvents: () => {
       openEvents.files = []
