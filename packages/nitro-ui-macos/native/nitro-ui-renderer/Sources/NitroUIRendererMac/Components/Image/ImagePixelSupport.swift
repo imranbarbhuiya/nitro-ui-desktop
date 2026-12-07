@@ -4,7 +4,6 @@ internal import Foundation
 internal import ImageIO
 internal import NitroModules
 internal import NitroModulesCxx
-internal import UniformTypeIdentifiers
 
 extension String {
   var normalizedFilePath: String {
@@ -225,103 +224,6 @@ extension NSImage {
       )
     }
     self.init(cgImage: cg, size: NSSize(width: width, height: height))
-  }
-
-  func toRawPixelData() throws -> RawPixelData {
-    guard let cg = nitroCGImage else {
-      throw RuntimeError("Failed to get Image's underlying cgImage!")
-    }
-    let width = cg.width
-    let height = cg.height
-    let bytesPerPixel = 4
-    let bytesPerRow = bytesPerPixel * width
-    let bitsPerComponent = 8
-    let totalBytesSize = width * height * bytesPerPixel
-
-    let is32Bit = cg.bitsPerComponent == 8 && cg.bitsPerPixel == 32
-    let isTight = cg.bytesPerRow == width * bytesPerPixel
-    if is32Bit, isTight,
-       let cfData = cg.dataProvider?.data,
-       CFDataGetLength(cfData) == totalBytesSize,
-       let sourceData = CFDataGetBytePtr(cfData) {
-      let arrayBuffer = ArrayBuffer.allocate(totalBytesSize)
-      memcpy(arrayBuffer.data, sourceData, totalBytesSize)
-      return RawPixelData(
-        buffer: arrayBuffer,
-        width: Double(width),
-        height: Double(height),
-        pixelFormat: cg.pixelFormat
-      )
-    }
-
-    let arrayBuffer = ArrayBuffer.allocate(totalBytesSize)
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-    guard let ctx = CGContext(
-      data: arrayBuffer.data,
-      width: width,
-      height: height,
-      bitsPerComponent: bitsPerComponent,
-      bytesPerRow: bytesPerRow,
-      space: colorSpace,
-      bitmapInfo: bitmapInfo
-    ) else {
-      throw RuntimeError("Failed to create CGContext for \(width)x\(height) RGBA Image!")
-    }
-    ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
-    return RawPixelData(
-      buffer: arrayBuffer,
-      width: Double(width),
-      height: Double(height),
-      pixelFormat: .bgra
-    )
-  }
-
-  func getData(in format: ImageFormat, quality: CGFloat) throws -> Data {
-    guard quality.isFinite, quality >= 0, quality <= 100 else {
-      throw RuntimeError("Image quality has to be between 0 and 100! (Received: \(quality))")
-    }
-    guard let cg = nitroCGImage else {
-      throw RuntimeError("Failed to get Image's underlying cgImage!")
-    }
-    let typeIdentifier: CFString
-    switch format {
-    case .png:
-      typeIdentifier = UTType.png.identifier as CFString
-    case .jpg:
-      typeIdentifier = UTType.jpeg.identifier as CFString
-    case .heic:
-      typeIdentifier = UTType.heic.identifier as CFString
-    }
-    let mutableData = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(mutableData, typeIdentifier, 1, nil) else {
-      throw RuntimeError("Failed to create image encoder for format \(format.stringValue)!")
-    }
-    var options: [CFString: Any] = [:]
-    if format == .jpg || format == .heic {
-      options[kCGImageDestinationLossyCompressionQuality] = quality.rounded() / 100.0
-    }
-    CGImageDestinationAddImage(destination, cg, options as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else {
-      throw RuntimeError("Failed to encode \(size.width)x\(size.height) Image as \(format.stringValue)!")
-    }
-    return mutableData as Data
-  }
-
-  func toEncodedImageData(format: ImageFormat, quality: Double) throws -> EncodedImageData {
-    let data = try getData(in: format, quality: CGFloat(quality))
-    let arrayBuffer = try ArrayBuffer.copy(data: data)
-    return EncodedImageData(
-      buffer: arrayBuffer,
-      width: Double(size.width),
-      height: Double(size.height),
-      imageFormat: format
-    )
-  }
-
-  func toBase64(format: ImageFormat, quality: Double) throws -> String {
-    let data = try getData(in: format, quality: CGFloat(quality))
-    return data.base64EncodedString()
   }
 
   func tintedCGImage(with color: NSColor) -> CGImage? {
