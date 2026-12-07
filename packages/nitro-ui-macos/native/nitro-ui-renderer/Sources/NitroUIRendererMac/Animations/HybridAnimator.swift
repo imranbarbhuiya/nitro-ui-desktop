@@ -197,12 +197,26 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
 
   deinit {
     pendingStartWorkItem?.cancel()
-    for entry in activeEntries {
-      // A paused animator holds its layers with fill-forward animations; release them with it.
-      if isPaused {
-        entry.layer?.removeAnimation(forKey: entry.animationKey)
+    let entries = activeEntries
+    guard !entries.isEmpty else { return }
+    // A paused animator holds its layers with fill-forward animations; release them with it.
+    let releaseHolds = isPaused
+    let cleanup = {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      for entry in entries {
+        if releaseHolds {
+          entry.layer?.removeAnimation(forKey: entry.animationKey)
+        }
+        NitroAnimationRegistry.unregister(entry)
       }
-      NitroAnimationRegistry.unregister(entry)
+      CATransaction.commit()
+    }
+    // JS may finalize the animator off the main thread; layers and the registry are main-only.
+    if Thread.isMainThread {
+      cleanup()
+    } else {
+      DispatchQueue.main.async(execute: cleanup)
     }
   }
 
@@ -267,8 +281,8 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
         throw RuntimeError("Animation delay must be a finite number.")
       }
       pendingStartWorkItem?.cancel()
-      // Like a started animator, a scheduled one stays alive until it runs or is stopped,
-      // even when JS drops its reference.
+      // The work item keeps the animator alive until it runs or is stopped, so JS may drop a
+      // delayed animator before it starts.
       let item = DispatchWorkItem { [self] in
         pendingStartWorkItem = nil
         executeAndStart()
@@ -408,6 +422,9 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
   }
 
   private func executeAndStart() {
+    // Releases a scheduled start that `startAnimation()` overtook.
+    pendingStartWorkItem?.cancel()
+    pendingStartWorkItem = nil
     guard !isStopped, !isStarted, let animationsBlock else { return }
     isStarted = true
     self.animationsBlock = nil
