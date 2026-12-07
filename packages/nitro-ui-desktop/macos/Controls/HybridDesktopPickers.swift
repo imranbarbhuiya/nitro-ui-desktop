@@ -511,7 +511,7 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     actionProxy.onAction = { [weak self] _ in
       guard let self else { return }
       if self.searchField.stringValue.isEmpty && !self.value.isEmpty {
-        self.handleTextChange()
+        // The clear button: `handleCancel` proposes the empty value once.
         self.handleCancel()
       } else {
         self.handleTextChange()
