@@ -332,9 +332,11 @@ extension NSImage {
     return ctx.makeImage()
   }
 
-  static func decoded(from data: Data, scale: CGFloat = 1) -> NSImage? {
+  /// Decodes the first frame of `data` upright, applying its EXIF orientation. With `prepare`, the pixels are
+  /// decoded now instead of when the image is first drawn.
+  static func decoded(from data: Data, scale: CGFloat = 1, prepare: Bool = false) -> NSImage? {
     if let source = CGImageSourceCreateWithData(data as CFData, nil),
-       let cg = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+       let cg = uprightImage(from: source, prepare: prepare) {
       let pointSize = NSSize(
         width: CGFloat(cg.width) / max(1, scale),
         height: CGFloat(cg.height) / max(1, scale)
@@ -343,12 +345,37 @@ extension NSImage {
     }
     return NSImage(data: data)
   }
+
+  private static func uprightImage(from source: CGImageSource, prepare: Bool) -> CGImage? {
+    guard CGImageSourceGetCount(source) > 0 else { return nil }
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    let orientation = properties?[kCGImagePropertyOrientation] as? Int ?? 1
+    if orientation != 1,
+       let width = properties?[kCGImagePropertyPixelWidth] as? CGFloat,
+       let height = properties?[kCGImagePropertyPixelHeight] as? CGFloat {
+      // Image I/O applies the orientation only when it creates a thumbnail; ask for one at full size.
+      let options: [CFString: Any] = [
+        kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceShouldCacheImmediately: prepare,
+      ]
+      return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+    let options = [kCGImageSourceShouldCacheImmediately: prepare] as CFDictionary
+    return CGImageSourceCreateImageAtIndex(source, 0, options)
+  }
 }
 
 enum BundledImage {
-  static func load(named name: String, displayScale: CGFloat) -> NSImage? {
+  /// Whether `name` refers to encoded bytes in a data asset rather than an image AppKit looks up by name.
+  static func isDataAsset(_ name: String) -> Bool {
+    return name.hasPrefix("nitro_webp_")
+  }
+
+  static func load(named name: String, displayScale: CGFloat, prepare: Bool = false) -> NSImage? {
     let resolvedScale = displayScale > 0 ? displayScale : (NSScreen.main?.backingScaleFactor ?? 2)
-    guard name.hasPrefix("nitro_webp_") else {
+    guard isDataAsset(name) else {
       if let image = Bundle.main.image(forResource: NSImage.Name(name)) {
         return image
       }
@@ -364,7 +391,7 @@ enum BundledImage {
     for scale in scales {
       let assetName = "\(name)_\(scale)x"
       if let asset = NSDataAsset(name: assetName) {
-        return NSImage.decoded(from: asset.data, scale: CGFloat(scale))
+        return NSImage.decoded(from: asset.data, scale: CGFloat(scale), prepare: prepare)
       }
     }
     return nil
@@ -382,7 +409,8 @@ struct ImageDecodeTarget: Equatable {
     return contain ? min(horizontal, vertical) : max(horizontal, vertical)
   }
 
-  static func decode(_ data: Data, target: Self?, prepare: Bool) throws -> NSImage {
+  @concurrent
+  static func decode(_ data: Data, target: Self?, prepare: Bool) async throws -> NSImage {
     if let target {
       let options = [kCGImageSourceShouldCache: false] as CFDictionary
       if let source = CGImageSourceCreateWithData(data as CFData, options),
@@ -410,7 +438,7 @@ struct ImageDecodeTarget: Equatable {
         }
       }
     }
-    guard let image = NSImage.decoded(from: data) else {
+    guard let image = NSImage.decoded(from: data, prepare: prepare) else {
       throw RuntimeError("The given ArrayBuffer could not be converted to an NSImage!")
     }
     return image

@@ -227,6 +227,17 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
     super.setFrameSize(newSize)
     shadowChain?.root.frame = bounds
     updateImageLayerFrame()
+    // A window live resize changes the size on every drag step; decode for the final size once it ends.
+    guard !inLiveResize else { return }
+    notifyLayoutSizeChangeIfNeeded()
+  }
+
+  public override func viewDidEndLiveResize() {
+    super.viewDidEndLiveResize()
+    notifyLayoutSizeChangeIfNeeded()
+  }
+
+  private func notifyLayoutSizeChangeIfNeeded() {
     guard window != nil, bounds.size != attachedSize else { return }
     attachedSize = bounds.size
     do {

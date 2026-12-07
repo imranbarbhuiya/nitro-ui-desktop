@@ -93,10 +93,13 @@ final class HybridImageLoader: HybridImageLoaderSpec {
           if self?.cacheToken === token { self?.sourceTask = nil }
           return image
         case .encoded(let data):
-          let decoded = try ImageDecodeTarget.decode(data, target: target, prepare: prepare)
+          let decoded = try await ImageDecodeTarget.decode(data, target: target, prepare: prepare)
           return try HybridImage(nsImage: decoded)
         case .resource(let name):
-          guard let loaded = BundledImage.load(named: name, displayScale: displayScale) else {
+          let loaded = BundledImage.isDataAsset(name)
+            ? await Self.decodedResource(named: name, displayScale: displayScale, prepare: prepare)
+            : BundledImage.load(named: name, displayScale: displayScale)
+          guard let loaded else {
             throw RuntimeError("Failed to load image resource \(name).")
           }
           return try HybridImage(nsImage: loaded)
@@ -111,6 +114,11 @@ final class HybridImageLoader: HybridImageLoaderSpec {
     }
     if allowCaching { cached = (target, displayScale, result) }
     return result
+  }
+
+  @concurrent
+  private static func decodedResource(named name: String, displayScale: CGFloat, prepare: Bool) async -> NSImage? {
+    return BundledImage.load(named: name, displayScale: displayScale, prepare: prepare)
   }
 
   func requestImage(forView view: any HybridImageViewSpec) throws {
