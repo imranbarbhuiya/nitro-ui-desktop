@@ -211,11 +211,6 @@ public enum DesktopDiagnostics {
   }
 
   @MainActor
-  public static func clearActiveContextMenuForTesting() {
-    DesktopMenuBuilder.activeContextMenuForTesting = nil
-  }
-
-  @MainActor
   public static func inspectDragSource(in view: NSView) -> (itemCount: Int, hasText: Bool, hasFile: Bool) {
     guard let interaction = findInteractionView(in: view) as? DesktopInteractionView,
           let payload = interaction.owner?.dragSourcePayload else {
