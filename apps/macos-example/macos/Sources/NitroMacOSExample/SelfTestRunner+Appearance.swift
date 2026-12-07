@@ -181,6 +181,7 @@ extension SelfTestRunner {
       report.lines.append("\(formatted)\t\(type(of: target.view))\t\(NSStringFromRect(rect))\t\(target.label)")
       if ratio < Self.minimumContrastRatio {
         report.unreadable.append("\(target.label)=\(formatted)")
+        report.lines.append("  covered by: " + Self.viewsDrawnAbove(target.view, in: root).joined(separator: "; "))
       }
     }
     let listing = report.lines.joined(separator: "\n")
@@ -190,6 +191,28 @@ extension SelfTestRunner {
 
   /// NitroUI labels, native labels (outline rows), button titles, and segments that are on screen.
   /// Liquid Glass is skipped: `cacheDisplay` cannot render it, so text on glass has no real backdrop here.
+  /// Views later in drawing order than `view` whose frames overlap it, so a failing capture says what covers a label.
+  private static func viewsDrawnAbove(_ view: NSView, in root: NSView) -> [String] {
+    let target = view.convert(view.bounds, to: root)
+    var found: [String] = []
+    var passedTarget = false
+    func visit(_ current: NSView) {
+      if current === view {
+        passedTarget = true
+        return
+      }
+      if current.isHidden { return }
+      let frame = current.convert(current.bounds, to: root)
+      if passedTarget, frame.intersects(target), current !== root, !current.isDescendant(of: view),
+         !view.isDescendant(of: current) {
+        found.append("\(type(of: current)) \(NSStringFromRect(frame)) opaque=\(current.isOpaque)")
+      }
+      for subview in current.subviews { visit(subview) }
+    }
+    visit(root)
+    return found.isEmpty ? ["nothing"] : Array(found.prefix(12))
+  }
+
   private func readabilityTargets(in root: NSView) -> [ReadabilityTarget] {
     var targets: [ReadabilityTarget] = []
     func visit(_ view: NSView) {
