@@ -722,4 +722,6 @@ export function AppToolbar({ onSearch }: { onSearch: (text: string) => void }) {
 }
 ```
 
+A `search` item without `searchValue` keeps whatever the user types, as in this example. Pass `searchValue` to control it: the field then shows only the values your `onSearchChange` accepts.
+
 Supported `ToolbarItemKind` values: `'button'`, `'toggle'`, `'segmented'`, `'search'`, `'menu'`, `'sidebarToggle'`, `'sidebarTrackingSeparator'`, `'flexibleSpace'`, `'space'`. Additional callbacks: `onSegmentSelect`, `onSearchSubmit`, `onMenuSelect`, `onSidebarToggle`.

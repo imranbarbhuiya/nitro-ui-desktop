@@ -17,6 +17,7 @@ import {
 import { Text, View } from 'nitro-ui-renderer'
 import type { ImageLoader } from 'nitro-ui-renderer/hybrids'
 import { resetPersistedMenusScreenStateForTest } from '../screens/DesktopMenusTrayScreen'
+import { installDesktopApiFixBridge } from './desktopApiFixChecks'
 import type { CheckOutcome } from './partAChecks'
 
 function delay(ms: number): Promise<void> {
@@ -92,6 +93,7 @@ declare global {
 }
 
 export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
+  installDesktopApiFixBridge()
   let coreChecksJson = ''
   let batchWindows: DesktopWindow[] = []
   let batchMounts = 0

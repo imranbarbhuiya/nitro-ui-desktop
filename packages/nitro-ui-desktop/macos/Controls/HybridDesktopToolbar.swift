@@ -302,8 +302,8 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         if let searchItem = searchItems[config.id] {
           searchItem.searchField.placeholderString = config.placeholder ?? "Search"
           searchItem.isEnabled = !(config.disabled ?? false)
-          let desired = config.searchValue ?? ""
-          if searchItem.searchField.stringValue != desired {
+          // Without `searchValue` the field is uncontrolled and keeps what the user typed.
+          if let desired = config.searchValue, searchItem.searchField.stringValue != desired {
             DesktopControlHelpers.applyWithoutAnimation {
               searchItem.searchField.stringValue = desired
             }
@@ -501,8 +501,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
           }
         }
         if self.stateGeneration == expectedGen,
-           let latestCfg = self.items.first(where: { $0.id == itemId }) {
-          let controlled = latestCfg.searchValue ?? ""
+           let controlled = self.items.first(where: { $0.id == itemId })?.searchValue {
           DesktopControlHelpers.applyWithoutAnimation {
             searchItem?.searchField.stringValue = controlled
           }

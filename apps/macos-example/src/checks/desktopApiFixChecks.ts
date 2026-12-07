@@ -1,0 +1,74 @@
+import { createElement, useEffect, useState } from 'react'
+import { createDesktopWindow, WindowToolbar, type DesktopWindow, type ToolbarItemConfig } from 'nitro-ui-desktop'
+import { View } from 'nitro-ui-renderer'
+
+// Module constant with no `searchValue`, as in the WindowToolbar docs example.
+const uncontrolledToolbarItems: ToolbarItemConfig[] = [
+  { id: 'space', kind: 'flexibleSpace' },
+  { id: 'search', kind: 'search', placeholder: 'Search' },
+]
+
+const toolbarSearchEvents: string[] = []
+let rerenderToolbar: (() => void) | undefined
+
+function UncontrolledToolbarFixture() {
+  const [renders, setRenders] = useState(0)
+  useEffect(() => {
+    rerenderToolbar = () => {
+      setRenders((count) => count + 1)
+    }
+    return () => {
+      rerenderToolbar = undefined
+    }
+  }, [])
+  return createElement(
+    View,
+    { layout: { flex: 1 } },
+    createElement(WindowToolbar, {
+      title: 'Uncontrolled Toolbar',
+      subtitle: `Renders: ${renders}`,
+      items: renders === 0 ? uncontrolledToolbarItems : [...uncontrolledToolbarItems],
+      onSearchChange: (_id: string, text: string) => {
+        toolbarSearchEvents.push(text)
+      },
+    }),
+  )
+}
+
+export interface DesktopApiFixBridge {
+  openUncontrolledToolbarWindow: () => string
+  rerenderUncontrolledToolbar: () => string
+  getToolbarSearchEvents: () => string
+  closeUncontrolledToolbarWindow: () => string
+}
+
+declare global {
+  var __nitroDesktopApiFixBridge: DesktopApiFixBridge | undefined
+}
+
+export function installDesktopApiFixBridge(): void {
+  let toolbarWindow: DesktopWindow | undefined
+
+  globalThis.__nitroDesktopApiFixBridge = {
+    openUncontrolledToolbarWindow: () => {
+      toolbarSearchEvents.length = 0
+      toolbarWindow = createDesktopWindow({ title: 'Uncontrolled Toolbar', width: 420, height: 200 }, () =>
+        createElement(UncontrolledToolbarFixture),
+      )
+      return toolbarWindow.id
+    },
+
+    rerenderUncontrolledToolbar: () => {
+      rerenderToolbar?.()
+      return String(rerenderToolbar !== undefined)
+    },
+
+    getToolbarSearchEvents: () => JSON.stringify(toolbarSearchEvents),
+
+    closeUncontrolledToolbarWindow: () => {
+      toolbarWindow?.destroy()
+      toolbarWindow = undefined
+      return 'ok'
+    },
+  }
+}
