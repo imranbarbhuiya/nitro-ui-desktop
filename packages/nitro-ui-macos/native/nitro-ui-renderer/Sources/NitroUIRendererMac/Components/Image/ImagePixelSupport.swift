@@ -272,11 +272,13 @@ extension NSImage {
   }
 
   private static func uprightImage(from data: Data, prepare: Bool) -> CGImage? {
-    // The orientation is read through a source of its own: once a source has returned an image's properties,
-    // Image I/O ignores kCGImageSourceShouldCacheImmediately for that image and decodes it on first draw instead.
     guard let propertiesSource = CGImageSourceCreateWithData(data as CFData, nil),
-          CGImageSourceGetCount(propertiesSource) > 0,
-          let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+          CGImageSourceGetCount(propertiesSource) > 0 else { return nil }
+    // With `prepare`, the image comes from a second source: once a source has returned an image's properties,
+    // Image I/O ignores kCGImageSourceShouldCacheImmediately for that image and decodes it on first draw instead.
+    guard let source = prepare ? CGImageSourceCreateWithData(data as CFData, nil) : propertiesSource else {
+      return nil
+    }
     let properties = CGImageSourceCopyPropertiesAtIndex(propertiesSource, 0, nil) as? [CFString: Any]
     let orientation = properties?[kCGImagePropertyOrientation] as? Int ?? 1
     if orientation != 1,

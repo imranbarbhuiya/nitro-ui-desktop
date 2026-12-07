@@ -48,7 +48,10 @@ struct ImageDecodeTarget: Equatable {
           guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else {
             throw RuntimeError("Could not decode the image at the requested size.")
           }
-          let pointSize = NSSize(width: CGFloat(thumbnail.width) / scale, height: CGFloat(thumbnail.height) / scale)
+          let pointSize = NSSize(
+            width: CGFloat(thumbnail.width) / max(1, scale),
+            height: CGFloat(thumbnail.height) / max(1, scale)
+          )
           return NSImage(cgImage: thumbnail, size: pointSize)
         }
       }
