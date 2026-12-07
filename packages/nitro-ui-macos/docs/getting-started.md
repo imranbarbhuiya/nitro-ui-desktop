@@ -147,7 +147,7 @@ See [Building and distributing](building-and-distributing.md) for icons, signing
 
 ## Configuration (`macos/config.json`)
 
-`macos/config.json` accepts JSON or JSONC and is validated with Zod:
+`macos/config.json` accepts JSON or JSONC. Every command checks it and lists each problem with the field it is in; unknown fields are errors, so a misspelled field is caught instead of ignored:
 
 ```json
 {

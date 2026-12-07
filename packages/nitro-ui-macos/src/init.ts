@@ -6,6 +6,7 @@ import {
   deriveProductName,
   escapeSwiftString,
   escapeXml,
+  formatIssues,
   macOSConfigSchema,
   macOSPlatformClause,
   readOptionalAppConfig,
@@ -168,8 +169,17 @@ export async function initMacOS(options: InitOptions): Promise<InitResult> {
     icon: 'macos/AppIcon.icns',
   })
   if (validated.success === false) {
-    const details = validated.error.issues.map((issue) => `${issue.path.join('.') || 'config'}: ${issue.message}`).join('; ')
-    throw new Error(`Invalid macOS app configuration (${details}).`)
+    const source = options.name !== undefined
+      ? '--name'
+      : appConfig.name !== undefined
+        ? 'the app.json name'
+        : fallbackName === basename(root)
+          ? 'the directory name'
+          : 'the package.json name'
+    throw new Error(
+      `Cannot create a macOS app named "${rawName}" (from ${source}):\n${formatIssues(validated.error)}\n` +
+      'Pass --name <Name> to choose the app name, and --bundle-id <id> for the bundle ID.',
+    )
   }
   const appName = validated.data.name
   const bundleId = validated.data.bundleId

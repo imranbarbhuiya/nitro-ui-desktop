@@ -3,6 +3,7 @@ import { copyFile, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, relative } from 'node:path'
 import { z } from 'zod'
+import { parseConfigContents } from './config'
 import { fileExists, isMissingFile, writeChanged } from './files'
 import { packageDirectory, readPackageManifest, tryPackageDirectory } from './packageDirectory'
 import { run } from './run'
@@ -306,12 +307,12 @@ export async function discoverMacModules(
     if (entry === undefined) continue
     const configPath = await findNitroConfigFile(directory)
     if (configPath === undefined) continue
-    const contents: unknown = await Bun.file(configPath).json()
+    const contents = await readFile(configPath, 'utf8')
     if (entry.source === 'dependency') {
-      const bare = bareModuleSchema.safeParse(contents)
+      const bare = bareModuleSchema.safeParse(parseConfigContents(configPath, contents, z.unknown()))
       if (bare.success === false) continue
     }
-    const config = moduleSchema.parse(contents)
+    const config = parseConfigContents(configPath, contents, moduleSchema)
     const name = config.apple.moduleName
     const namespace = config.cxxNamespace.join('::')
     const wrapper = `app-${name.toLowerCase()}`

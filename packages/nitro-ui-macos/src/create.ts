@@ -7,11 +7,6 @@ import { prepareMacOS } from './prepare'
 import { run } from './run'
 import { SUPPORTED_NITRO_UI_VERSION } from './versions'
 
-const appNameSchema = z.string().regex(
-  /^[A-Za-z][A-Za-z0-9]*$/,
-  'Use an app name containing letters and numbers, starting with a letter.',
-)
-
 const selfManifestSchema = z.object({
   version: z.string(),
 })
@@ -30,7 +25,9 @@ export async function createMacOSApp(options: CreateOptions): Promise<void> {
   const { destination, noInstall, macosPackageSpec } = options
   const directory = resolve(destination)
   const name = basename(directory)
-  appNameSchema.parse(name)
+  if (/^[A-Za-z][A-Za-z0-9]*$/.test(name) === false) {
+    throw new Error(`Cannot create an app named "${name}". Use a name containing only letters and numbers, starting with a letter.`)
+  }
 
   await run(
     ['bunx', `create-nitro-ui@${SUPPORTED_NITRO_UI_VERSION}`, directory, '--no-install'],

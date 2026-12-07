@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { isMissingFile } from './files'
+import { displayPath, isMissingFile } from './files'
 
 export function escapeSwiftString(value: string): string {
   return value
@@ -94,7 +94,29 @@ export function extractPackageMacOSVersion(manifestContents: string): string | u
   return undefined
 }
 
-export const macOSConfigSchema = z.object({
+/** One line per problem, such as `  bundleId: bundleId must be a reverse-DNS identifier`. */
+export function formatIssues(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => (issue.path.length === 0 ? `  ${issue.message}` : `  ${issue.path.join('.')}: ${issue.message}`))
+    .join('\n')
+}
+
+/** Parses JSON or JSONC file contents against a schema, naming the file and each problem when they don't match. */
+export function parseConfigContents<T extends z.ZodType>(path: string, contents: string, schema: T): z.output<T> {
+  let parsed: unknown
+  try {
+    parsed = Bun.JSONC.parse(contents)
+  } catch (error) {
+    throw new Error(`Could not parse ${displayPath(path)}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  const result = schema.safeParse(parsed)
+  if (result.success === false) {
+    throw new Error(`Invalid ${displayPath(path)}:\n${formatIssues(result.error)}`)
+  }
+  return result.data
+}
+
+export const macOSConfigSchema = z.strictObject({
   /** Display name of the macOS application (also used for the .app bundle name). */
   name: z.string().superRefine((value, ctx) => {
     const issue = validateAppName(value)
@@ -121,7 +143,7 @@ export const macOSConfigSchema = z.object({
     })
     .default('13.0'),
   /** Native modules to link or leave out by package name, overriding detection. */
-  nativeModules: z.object({
+  nativeModules: z.strictObject({
     include: z.array(z.string().min(1)).default([]),
     exclude: z.array(z.string().min(1)).default([]),
   }).prefault({}),
@@ -179,16 +201,16 @@ export function deriveBundleId(appName: string): string {
 
 export async function readOptionalAppConfig(root: string): Promise<OptionalAppConfig> {
   const path = join(root, 'app.json')
+  let raw: string
   try {
-    const raw = await readFile(path, 'utf8')
-    const parsed: unknown = Bun.JSONC.parse(raw)
-    return optionalAppConfigSchema.parse(parsed)
+    raw = await readFile(path, 'utf8')
   } catch (error) {
     if (isMissingFile(error)) {
       return optionalAppConfigSchema.parse({})
     }
     throw error
   }
+  return parseConfigContents(path, raw, optionalAppConfigSchema)
 }
 
 export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig> {
@@ -202,8 +224,7 @@ export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig
     }
     throw error
   }
-  const parsed: unknown = Bun.JSONC.parse(raw)
-  const macConfig = macOSConfigSchema.parse(parsed)
+  const macConfig = parseConfigContents(configPath, raw, macOSConfigSchema)
   const appConfig = await readOptionalAppConfig(root)
 
   const product = macConfig.product ?? deriveProductName(macConfig.name)
