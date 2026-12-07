@@ -2,10 +2,10 @@
 
 `nitro-ui-desktop` provides desktop APIs and native AppKit controls on macOS.
 
-Install it alongside `nitro-ui-macos` and run `prepare`:
+Install the `nitro-ui-desktop` release with the same version as `nitro-ui-macos` (`prepare` stops with an error on a mismatched pair) and run `prepare`:
 
 ```sh
-bun add nitro-ui-desktop
+bun add nitro-ui-desktop@<nitro-ui-macos version>
 bun run macos:prepare
 ```
 

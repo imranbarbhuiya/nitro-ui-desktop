@@ -15,6 +15,8 @@ bun add nitro-ui-macos nitro-ui-desktop
 bun run macos:prepare
 ```
 
+Both packages are released together with the same version; `prepare` stops with an error on a mismatched pair.
+
 `nitro-ui-desktop` ships `nitro-macos.json` instead of `nitro.json`, so `nitro-ui-macos prepare` autolinks it on macOS while upstream `nitro-ui prepare` ignores it on iOS and Android.
 
 Importing `nitro-ui-desktop` in shared iOS, Android, and macOS code is safe: module initialization does not look up native HybridObjects. Guard desktop calls and controls with `isDesktopSupported()` or `isMacOS()`.
