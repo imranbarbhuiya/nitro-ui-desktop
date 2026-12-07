@@ -130,7 +130,9 @@ final class DemoAppDelegate: NitroUIAppDelegate {
 
   private func installAboutMenuItem() {
     guard let appMenu = NSApp.mainMenu?.items.first?.submenu else { return }
-    if appMenu.items.contains(where: { $0.title.hasPrefix("About ") }) {
+    if let existing = appMenu.items.first(where: { $0.title.hasPrefix("About ") }) {
+      existing.action = #selector(showAboutDialog(_:))
+      existing.target = self
       return
     }
     let aboutItem = NSMenuItem(
