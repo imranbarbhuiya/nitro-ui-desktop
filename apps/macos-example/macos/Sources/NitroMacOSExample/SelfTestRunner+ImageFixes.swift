@@ -324,9 +324,12 @@ extension SelfTestRunner {
   }
 
   /// How long a full-size `loadImage()` takes with and without `decodeOnLoad`, and the longest main-thread stall
-  /// while both run. Loads the prepared bytes, or the `Image` loaded from `imagePath`.
+  /// while both run. Loads the prepared bytes, or an `Image` loaded from `imagePath` before timing starts.
   private func timeFullSizeLoads(imagePath: String?) async -> (decodeOnLoadMs: Int, lazyMs: Int, longestStallMs: Double) {
-    let pathArgument = imagePath.map { "'\($0)'" } ?? "undefined"
+    if let imagePath {
+      _ = evalJS("globalThis.__nitroImageBridge.prepareImages('\(imagePath)'); 'ok'")
+    }
+    let fromImage = imagePath != nil
     var before = CACurrentMediaTime()
     let started = evalJS(
       """
@@ -334,8 +337,8 @@ extension SelfTestRunner {
         const bridge = globalThis.__nitroImageBridge
         const state = {}
         globalThis.__nitroLoadTimes = state
-        bridge.timeLoad(true, \(pathArgument))
-          .then((prepared) => { state.prepared = prepared; return bridge.timeLoad(false, \(pathArgument)) })
+        bridge.timeLoad(true, \(fromImage))
+          .then((prepared) => { state.prepared = prepared; return bridge.timeLoad(false, \(fromImage)) })
           .then((lazy) => { state.lazy = lazy }, (error) => { state.error = String(error) })
         return 'ok'
       })()

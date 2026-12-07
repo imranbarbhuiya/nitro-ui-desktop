@@ -35,11 +35,13 @@ interface ImageTestBridge {
   /** Shows the prepared JPEG through a new `ImageLoader`. */
   show: (decodeSize: DecodeSize, decodeOnLoad: boolean) => void
   hide: () => void
+  /** Loads the image file at `path` once per `timeLoad` pass, so reading the file stays out of the timing. */
+  prepareImages: (path: string) => void
   /**
-   * Milliseconds a full-size `loadImage()` takes for the prepared JPEG bytes, or for the `Image` loaded from
-   * `imagePath` when given.
+   * Milliseconds a full-size `loadImage()` takes for the prepared JPEG bytes, or for the `Image` that
+   * `prepareImages` loaded for this pass when `fromImage` is set.
    */
-  timeLoad: (decodeOnLoad: boolean, imagePath?: string) => Promise<number>
+  timeLoad: (decodeOnLoad: boolean, fromImage: boolean) => Promise<number>
 }
 
 declare global {
@@ -53,6 +55,7 @@ export function ImageFontsScreen() {
 
   useEffect(() => {
     let prepared: ArrayBuffer | undefined
+    let preparedImages: Map<boolean, ReturnType<typeof ImageFactory.loadFromFile>> | undefined
     globalThis.__nitroImageBridge = {
       prepare: (path) => {
         prepared = ImageFactory.loadFromFile(path).toEncodedImageData('jpg', 90).buffer
@@ -68,13 +71,19 @@ export function ImageFontsScreen() {
       hide: () => {
         setTimedLoader(undefined)
       },
-      timeLoad: async (decodeOnLoad, imagePath) => {
+      prepareImages: (path) => {
+        preparedImages = new Map([
+          [true, ImageFactory.loadFromFile(path)],
+          [false, ImageFactory.loadFromFile(path)],
+        ])
+      },
+      timeLoad: async (decodeOnLoad, fromImage) => {
         const bytes = prepared
-        if (bytes === undefined) {
+        const image = preparedImages?.get(decodeOnLoad)
+        if (bytes === undefined || (fromImage && image === undefined)) {
           return -1
         }
-        const load =
-          imagePath === undefined ? async () => bytes : async () => ImageFactory.loadFromFile(imagePath)
+        const load = fromImage && image !== undefined ? async () => image : async () => bytes
         const start = Date.now()
         await new ImageLoader(load, { decodeOnLoad, allowCaching: false }).loadImage()
         return Date.now() - start
