@@ -1,6 +1,6 @@
 {
   "name": "nitro-ui-macos",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "macOS (AppKit) target, bundler platform plugin, and CLI for NitroUI.",
   "license": "MIT",
   "homepage": "https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-macos#readme",
