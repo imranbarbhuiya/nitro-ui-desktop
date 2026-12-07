@@ -169,10 +169,10 @@ See [Building and distributing](building-and-distributing.md) for icons, signing
 | `version` | No | `"1.0.0"` | Written to `CFBundleShortVersionString`. |
 | `buildNumber` | No | `"1"` | Written to `CFBundleVersion`. |
 | `minimumMacOS` | No | `"13.0"` | Must be `13.0` or newer and must match `.macOS(...)` in `macos/Package.swift`. |
-| `icon` | No | `macos/AppIcon.icns` if present | Path relative to app root: `.icns`, `.iconset` directory, or `.png`. |
+| `icon` | No | `macos/AppIcon.icns` if present | Path relative to app root: `.icns`, `.iconset` directory, or `.png`. Must exist when set. |
 | `entry` | No | `app.json` `entry`, then `src/index.tsx` | JS/TS entry file relative to app root. |
-| `infoPlist` | No | `"macos/Info.plist"` | Custom `Info.plist` template relative to app root. |
-| `entitlements` | No | `macos/Entitlements.plist` if present | Custom entitlements plist relative to app root. |
+| `infoPlist` | No | `macos/Info.plist` if present | Custom `Info.plist` template relative to app root. Must exist when set. |
+| `entitlements` | No | `macos/Entitlements.plist` if present | Custom entitlements plist relative to app root. Must exist when set. |
 | `nativeModules` | No | `{ "include": [], "exclude": [] }` | Override native module autolinking by package name. |
 
 `prepare` also reads `app.json` when present (`name`, `entry`, `layoutEngine` defaulting to `nitro-ui-layout-starlight`, `reactCompiler` defaulting to `true`, `modules` defaulting to `["Modules/*"]`, and `ios.project` / `ios.scheme` forwarded to `nitro-ui-bundler`).

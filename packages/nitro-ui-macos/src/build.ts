@@ -144,26 +144,52 @@ async function compileAssetCatalogIfNonEmpty(options: {
   )
 }
 
+/** Files from macos/config.json copied into or signed with the app; each falls back to its default path when that exists. */
+interface BundleInputs {
+  icon?: string
+  infoPlist?: string
+  entitlements?: string
+}
+
+/**
+ * Resolves a path set in macos/config.json, or the default path when the field is not set.
+ * A configured path that doesn't exist is an error, so a typo can't silently ship an app without its entitlements.
+ */
+async function resolveConfiguredFile(
+  root: string,
+  field: keyof BundleInputs,
+  configured: string | undefined,
+  defaultPath: string,
+): Promise<string | undefined> {
+  if (configured === undefined) {
+    const path = join(root, defaultPath)
+    return (await fileExists(path)) ? path : undefined
+  }
+  const path = resolve(root, configured)
+  // An icon can also be an .iconset directory.
+  const exists = (await fileExists(path)) || (field === 'icon' && (await directoryExists(path)))
+  if (exists === false) {
+    throw new Error(`macos/config.json sets ${field} to "${configured}", but ${displayPath(path)} does not exist.`)
+  }
+  return path
+}
+
+export async function resolveBundleInputs(root: string, config: ResolvedMacOSConfig): Promise<BundleInputs> {
+  const [icon, infoPlist, entitlements] = await Promise.all([
+    resolveConfiguredFile(root, 'icon', config.icon, 'macos/AppIcon.icns'),
+    resolveConfiguredFile(root, 'infoPlist', config.infoPlist, 'macos/Info.plist'),
+    resolveConfiguredFile(root, 'entitlements', config.entitlements, 'macos/Entitlements.plist'),
+  ])
+  return { icon: icon, infoPlist: infoPlist, entitlements: entitlements }
+}
+
 async function installAppIcon(options: {
   root: string
-  config: ResolvedMacOSConfig
+  iconSource: string | undefined
   resourcesDir: string
   verbose?: boolean
 }): Promise<boolean> {
-  const { root, config, resourcesDir, verbose } = options
-  let iconSource: string | undefined
-  if (config.icon !== undefined) {
-    iconSource = resolve(root, config.icon)
-    if ((await fileExists(iconSource)) === false && (await directoryExists(iconSource)) === false) {
-      throw new Error(`Configured macOS icon does not exist: ${iconSource}`)
-    }
-  } else {
-    const defaultIcon = join(root, 'macos/AppIcon.icns')
-    if (await fileExists(defaultIcon)) {
-      iconSource = defaultIcon
-    }
-  }
-
+  const { root, iconSource, resourcesDir, verbose } = options
   if (iconSource === undefined) return false
 
   const icnsDestination = join(resourcesDir, 'AppIcon.icns')
@@ -222,12 +248,12 @@ async function setPlistString(plistPath: string, key: string, value: string, cwd
 async function syncInfoPlist(options: {
   root: string
   config: ResolvedMacOSConfig
+  sourcePlist: string | undefined
   plistDestination: string
   hasIcon: boolean
 }): Promise<void> {
-  const { root, config, plistDestination, hasIcon } = options
-  const sourcePlist = resolve(root, config.infoPlist)
-  if (await fileExists(sourcePlist)) {
+  const { root, config, sourcePlist, plistDestination, hasIcon } = options
+  if (sourcePlist !== undefined) {
     await copyFile(sourcePlist, plistDestination)
   } else {
     const generated = `<?xml version="1.0" encoding="UTF-8"?>
@@ -289,7 +315,7 @@ async function signAppBundle(options: {
   if (identity !== undefined) {
     args.push('--options', 'runtime', '--timestamp')
   }
-  if (entitlementsPath !== undefined && (await fileExists(entitlementsPath))) {
+  if (entitlementsPath !== undefined) {
     args.push('--entitlements', entitlementsPath)
   }
   args.push('--sign', identity ?? '-', appBundlePath)
@@ -356,6 +382,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   const toolchain = await verifyMacOSToolchain(root)
   const prepared = await prepareMacOS(root, { clean: options.clean, includeDev: release === false })
   const { config, nativeDirectory } = prepared
+  const bundleInputs = await resolveBundleInputs(root, config)
 
   const macosDir = join(root, 'macos')
   const stageDir = join(root, '.nitro/macos')
@@ -483,10 +510,11 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   await chmod(executablePath, 0o755)
 
   await copyFile(bundleFile, join(resourcesDir, bundleResourceName))
-  const hasIcon = await installAppIcon({ root: root, config: config, resourcesDir: resourcesDir, verbose: verbose })
+  const hasIcon = await installAppIcon({ root: root, iconSource: bundleInputs.icon, resourcesDir: resourcesDir, verbose: verbose })
   await syncInfoPlist({
     root: root,
     config: config,
+    sourcePlist: bundleInputs.infoPlist,
     plistDestination: join(contentsDir, 'Info.plist'),
     hasIcon: hasIcon,
   })
@@ -498,20 +526,11 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     verbose: verbose,
   })
 
-  let entitlementsPath: string | undefined
-  if (config.entitlements !== undefined) {
-    entitlementsPath = resolve(root, config.entitlements)
-  } else {
-    const defaultEntitlements = join(root, 'macos/Entitlements.plist')
-    if (await fileExists(defaultEntitlements)) {
-      entitlementsPath = defaultEntitlements
-    }
-  }
   await signAppBundle({
     root: root,
     appBundlePath: appBundlePath,
     identity: options.signIdentity,
-    entitlementsPath: entitlementsPath,
+    entitlementsPath: bundleInputs.entitlements,
     verbose: verbose,
   })
 

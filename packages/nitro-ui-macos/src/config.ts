@@ -129,7 +129,7 @@ export const macOSConfigSchema = z.object({
   entry: z.string().min(1).optional(),
   /** Optional icon path (.icns, .iconset, or .png) relative to app root. */
   icon: z.string().min(1).optional(),
-  /** Optional Info.plist path relative to app root (defaults to macos/Info.plist). */
+  /** Optional Info.plist path relative to app root (defaults to macos/Info.plist if present). */
   infoPlist: z.string().min(1).optional(),
   /** Optional entitlements plist path relative to app root (defaults to macos/Entitlements.plist if present). */
   entitlements: z.string().min(1).optional(),
@@ -140,7 +140,6 @@ type MacOSConfig = z.infer<typeof macOSConfigSchema>
 export interface ResolvedMacOSConfig extends MacOSConfig {
   product: string
   entry: string
-  infoPlist: string
   layoutEngine: string
   reactCompiler: boolean
   modules: string[]
@@ -209,7 +208,6 @@ export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig
 
   const product = macConfig.product ?? deriveProductName(macConfig.name)
   const entry = macConfig.entry ?? appConfig.entry
-  const infoPlist = macConfig.infoPlist ?? 'macos/Info.plist'
 
   return {
     name: macConfig.name,
@@ -220,7 +218,7 @@ export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig
     minimumMacOS: macConfig.minimumMacOS,
     entry: entry,
     icon: macConfig.icon,
-    infoPlist: infoPlist,
+    infoPlist: macConfig.infoPlist,
     entitlements: macConfig.entitlements,
     layoutEngine: appConfig.layoutEngine,
     reactCompiler: appConfig.reactCompiler,

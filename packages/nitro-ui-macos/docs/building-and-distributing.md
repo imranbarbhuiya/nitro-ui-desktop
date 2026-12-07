@@ -54,7 +54,9 @@ During every build, `build` copies `macos/Info.plist` (or `config.infoPlist`) in
 
 Edit version, bundle ID, display name, and `minimumMacOS` in `macos/config.json` (and keep `macos/Package.swift`'s `.macOS(...)` matching `minimumMacOS`). Add custom keys (such as URL schemes, usage descriptions, or document types) directly to `macos/Info.plist`.
 
-If `macos/Entitlements.plist` (or `config.entitlements`) exists, `codesign` embeds it when signing. The scaffolded file grants only `com.apple.security.network.client`.
+If `macos/Entitlements.plist` exists, `codesign` embeds it when signing. The scaffolded file grants only `com.apple.security.network.client`.
+
+When `macos/config.json` sets `infoPlist`, `entitlements`, or `icon`, that file must exist: the build stops with an error instead of falling back to the default, so a mistyped path can't ship an app without its entitlements. Without `macos/Info.plist` or `infoPlist`, `build` writes a minimal `Info.plist`.
 
 ## Packaging a `.dmg`
 
