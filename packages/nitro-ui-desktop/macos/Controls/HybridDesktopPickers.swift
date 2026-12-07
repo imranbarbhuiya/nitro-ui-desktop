@@ -143,22 +143,18 @@ final class HybridDesktopPopUpButton: HybridNativeDesktopPopUpButtonSpec {
   }
 
   private func applySelection() {
+    let selectedId = self.selectedId
     DesktopControlHelpers.applyWithoutAnimation {
       if self.pullsDown {
-        if let selectedId = self.selectedId {
-          for item in self.popUp.itemArray {
-            let itemId = item.representedObject as? String
-            item.state = (itemId == selectedId) ? .on : .off
-          }
+        // A pull-down menu marks the selected item with a checkmark; nil or an unknown id clears it.
+        for item in self.popUp.itemArray {
+          let itemId = item.representedObject as? String
+          item.state = selectedId != nil && itemId == selectedId ? .on : .off
         }
         return
       }
-      if let selectedId = self.selectedId,
-         let match = self.popUp.itemArray.first(where: { ($0.representedObject as? String) == selectedId }) {
-        self.popUp.select(match)
-      } else if self.popUp.numberOfItems > 0, self.selectedId == nil {
-        self.popUp.select(nil)
-      }
+      let match = self.popUp.itemArray.first { ($0.representedObject as? String) == selectedId }
+      self.popUp.select(selectedId == nil ? nil : match)
     }
   }
 
