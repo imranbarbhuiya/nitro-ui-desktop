@@ -1,8 +1,242 @@
 import AppKit
 import Foundation
+@_spi(Testing) import NitroUIRenderer
+import QuartzCore
 
 /// Core renderer views, text, gestures, animation, shadows and the animation frame scheduler.
+/// Fixtures live in `src/checks/viewFixesFixture.tsx`.
 extension SelfTestRunner {
   func runViewFixesChecks(window: NSWindow, contentView: NSView) async {
+    await runShadowVariantResizeChecks(window: window, contentView: contentView)
+
+    guard evalJS("globalThis.__nitroMountViewFixes(true); 'ok'") == "ok" else {
+      record("viewFixes.mount", passed: false, detail: "Could not mount the view fix fixtures")
+      return
+    }
+    await sleepMs(400)
+    contentView.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+
+    await runTapInsidePanChecks(window: window, contentView: contentView)
+    await runMaskTextChecks(window: window, contentView: contentView)
+    await runGestureCountChecks()
+    await runDroppedAnimatorChecks(contentView: contentView)
+    await runAnimationFrameOverrunCheck()
+
+    _ = evalJS("globalThis.__nitroMountViewFixes(false); 'ok'")
+    await sleepMs(300)
+  }
+
+  // MARK: - Box shadows
+
+  /// Mounts 100 cards per shadow variant and resizes the window 30 times. Every variant must draw
+  /// with `shadowPath` on the GPU instead of a CPU bitmap rebuilt on each geometry change.
+  private func runShadowVariantResizeChecks(window: NSWindow, contentView: NSView) async {
+    let originalFrame = window.frame
+    for variant in ["outset", "inset", "translucent"] {
+      guard evalJS("globalThis.__nitroMountShadowBench(100, '\(variant)'); 'ok'") == "ok" else {
+        record("viewFixes.shadowResize.\(variant)", passed: false, detail: "Could not mount the shadow bench")
+        continue
+      }
+      await sleepMs(300)
+      window.setContentSize(NSSize(width: 620, height: 480))
+      contentView.layoutSubtreeIfNeeded()
+      window.displayIfNeeded()
+
+      let shadowLayers = collectLayers(contentView.layer).filter { $0.zPosition == -1 }
+      let gpuLayers = shadowLayers.filter { $0.shadowPath != nil && $0.contents == nil }.count
+      let rasterLayers = shadowLayers.filter { $0.contents != nil }.count
+
+      let steps = 30
+      let start = CACurrentMediaTime()
+      for i in 0 ..< steps {
+        window.setContentSize(NSSize(width: CGFloat(620 + i * 10), height: CGFloat(480 + i * 5)))
+        contentView.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+      }
+      let avgMs = (CACurrentMediaTime() - start) * 1000 / Double(steps)
+      record(
+        "viewFixes.shadowResize.\(variant)",
+        passed: gpuLayers >= 100 && rasterLayers == 0,
+        detail: String(format: "avgMs=%.2f gpuLayers=%d rasterLayers=%d", avgMs, gpuLayers, rasterLayers)
+      )
+    }
+    _ = evalJS("globalThis.__nitroMountShadowBench(0); 'ok'")
+    window.setFrame(originalFrame, display: true)
+    await sleepMs(300)
+  }
+
+  // MARK: - Gestures
+
+  /// A click that wobbles a few points still reaches a tappable child of a pannable view, and the
+  /// JS `gestureRecognizerShouldBegin` callback runs once per click.
+  private func runTapInsidePanChecks(window: NSWindow, contentView: NSView) async {
+    guard let tapLabel = findTextView(in: contentView, prefix: "VF Tap:"), let button = tapLabel.superview else {
+      record("viewFixes.tapInsidePan", passed: false, detail: "Missing tap fixture")
+      return
+    }
+    let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+    sendDrag(in: window, from: center, through: [NSPoint(x: center.x + 2, y: center.y), NSPoint(x: center.x + 4, y: center.y + 1)])
+    await sleepMs(120)
+    let tapText = findText(in: contentView, prefix: "VF Tap:") ?? "<missing>"
+    let panText = findText(in: contentView, prefix: "VF Pan:") ?? "<missing>"
+    record(
+      "viewFixes.tapInsidePan.wobbleStillTaps",
+      passed: tapText.hasPrefix("VF Tap: 1 ") && panText == "VF Pan: idle",
+      detail: "\(tapText), \(panText)"
+    )
+    record(
+      "viewFixes.tapInsidePan.shouldBeginOncePerClick",
+      passed: tapText.hasSuffix("SB: 1"),
+      detail: tapText
+    )
+
+    // A real drag on the pannable area still begins the pan.
+    guard let panLabel = findTextView(in: contentView, prefix: "VF Pan:") else { return }
+    let start = panLabel.convert(NSPoint(x: panLabel.bounds.midX, y: panLabel.bounds.midY), to: nil)
+    let path = (1 ... 6).map { NSPoint(x: start.x + CGFloat($0 * 6), y: start.y) }
+    sendDrag(in: window, from: start, through: path)
+    await sleepMs(120)
+    let dragged = findText(in: contentView, prefix: "VF Pan:") ?? "<missing>"
+    record("viewFixes.panBeginsPastThreshold", passed: dragged == "VF Pan: ended", detail: dragged)
+  }
+
+  /// Gesture count setters reject NaN with an error instead of trapping, and keep the last value.
+  private func runGestureCountChecks() async {
+    var reported: [String] = []
+    let previousObserver = UIErrorHandler.observer
+    UIErrorHandler.observer = { error in
+      reported.append(String(describing: error))
+      previousObserver?(error)
+    }
+    let result = evalJS("globalThis.__nitroViewFixes.setNaNCounts()") ?? "<nil>"
+    UIErrorHandler.observer = previousObserver
+    let nanErrors = reported.filter { $0.contains("NaN") }.count
+    record(
+      "viewFixes.gestureCountsRejectNaN",
+      passed: result == "taps=2" && nanErrors == 4,
+      detail: "result=\(result) nanErrors=\(nanErrors)"
+    )
+  }
+
+  private func sendDrag(in window: NSWindow, from start: NSPoint, through points: [NSPoint]) {
+    let base = ProcessInfo.processInfo.systemUptime
+    func event(_ type: NSEvent.EventType, _ point: NSPoint, _ step: Int) -> NSEvent? {
+      NSEvent.mouseEvent(
+        with: type,
+        location: point,
+        modifierFlags: [],
+        timestamp: base + 0.015 * Double(step),
+        windowNumber: window.windowNumber,
+        context: nil,
+        eventNumber: 0,
+        clickCount: 1,
+        pressure: type == .leftMouseUp ? 0 : 1
+      )
+    }
+    if let down = event(.leftMouseDown, start, 0) { window.sendEvent(down) }
+    for (index, point) in points.enumerated() {
+      if let drag = event(.leftMouseDragged, point, index + 1) { window.sendEvent(drag) }
+    }
+    if let up = event(.leftMouseUp, points.last ?? start, points.count + 1) { window.sendEvent(up) }
+  }
+
+  // MARK: - MaskedView
+
+  /// Changing the text of a label inside a mask element redraws the mask.
+  private func runMaskTextChecks(window: NSWindow, contentView: NSView) async {
+    guard let masked = allSubviews(in: contentView).first(where: { String(describing: type(of: $0)) == "NitroMaskedView" }) else {
+      record("viewFixes.maskTextUpdates", passed: false, detail: "Missing MaskedView fixture")
+      return
+    }
+    func maskBitmaps() -> [ObjectIdentifier] {
+      collectLayers(masked.layer?.mask).compactMap { layer in
+        layer.contents.map { ObjectIdentifier($0 as AnyObject) }
+      }
+    }
+    let before = maskBitmaps()
+    _ = evalJS("globalThis.__nitroViewFixes.setMaskText('MASK BBB'); 'ok'")
+    // No forced layout: the window's own update cycle must rebuild the mask.
+    await sleepMs(250)
+    let after = maskBitmaps()
+    record(
+      "viewFixes.maskTextUpdates",
+      passed: !before.isEmpty && !after.isEmpty && Set(before).isDisjoint(with: after),
+      detail: "bitmapsBefore=\(before.count) bitmapsAfter=\(after.count) reused=\(Set(before).intersection(after).count)"
+    )
+  }
+
+  // MARK: - Animator
+
+  /// A delayed animator that JS drops still runs, and a paused animator that JS drops releases
+  /// the layer it held. Both need a JS garbage collection to drop the native animator.
+  private func runDroppedAnimatorChecks(contentView: NSView) async {
+    guard let delayedBox = findTextView(in: contentView, prefix: "VF Delayed")?.superview,
+          let pausedBox = findTextView(in: contentView, prefix: "VF Paused")?.superview else {
+      record("viewFixes.droppedAnimators", passed: false, detail: "Missing animator fixtures")
+      return
+    }
+    _ = evalJS("globalThis.__nitroViewFixes.startDropped(0.3); globalThis.__nitroViewFixes.pauseAndDrop(); 'ok'")
+    let collected = evalJS("String(globalThis.__nitroViewFixes.collectGarbage())") == "true"
+    await sleepMs(600)
+    let alpha = delayedBox.alphaValue
+    record(
+      "viewFixes.droppedDelayedAnimatorRuns",
+      passed: abs(alpha - 0.25) < 0.01,
+      detail: "alpha=\(alpha) gc=\(collected)"
+    )
+    let holds = (pausedBox.layer?.animationKeys() ?? []).filter { $0.hasPrefix("nitro.anim.") }
+    record(
+      "viewFixes.droppedPausedAnimatorReleasesLayer",
+      passed: !collected || holds.isEmpty,
+      detail: "holds=\(holds) gc=\(collected)"
+    )
+  }
+
+  // MARK: - Animation frames
+
+  /// Frames that overrun the display refresh get the newest timestamp, not a growing backlog.
+  private func runAnimationFrameOverrunCheck() async {
+    let script = """
+    (function() {
+      if (typeof requestAnimationFrame !== 'function') return 'no-raf';
+      const state = { stamps: [], walls: [], done: false };
+      globalThis.__vfRaf = state;
+      const tick = (timestamp) => {
+        state.stamps.push(timestamp);
+        state.walls.push(Date.now());
+        const until = Date.now() + 40;
+        while (Date.now() < until) {}
+        if (state.stamps.length < 15) requestAnimationFrame(tick);
+        else state.done = true;
+      };
+      requestAnimationFrame(tick);
+      return 'ok';
+    })();
+    """
+    guard evalJS(script) == "ok" else {
+      record("viewFixes.animationFrameOverrun", passed: false, detail: "requestAnimationFrame is missing")
+      return
+    }
+    var waits = 0
+    while evalJS("String(globalThis.__vfRaf.done)") != "true", waits < 60 {
+      waits += 1
+      await sleepMs(50)
+    }
+    let maxLag = evalJS("""
+    (function() {
+      const s = globalThis.__vfRaf;
+      let lag = 0;
+      for (let i = 1; i < s.stamps.length; i++) {
+        lag = Math.max(lag, (s.walls[i] - s.walls[0]) - (s.stamps[i] - s.stamps[0]));
+      }
+      return String(Math.round(lag));
+    })();
+    """).flatMap(Double.init) ?? .infinity
+    record(
+      "viewFixes.animationFrameOverrun",
+      passed: maxLag < 60,
+      detail: "maxTimestampLagMs=\(maxLag)"
+    )
   }
 }

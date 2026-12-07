@@ -20,7 +20,9 @@ import { TextInputScreen } from './screens/TextInputScreen'
 import { TransformsTextScreen } from './screens/TransformsTextScreen'
 import { VisualsAnimScreen } from './screens/VisualsAnimScreen'
 import { installDesktopTestBridge } from './checks/desktopChecks'
+import { NavigationFixesFixture } from './checks/navigationFixesFixture'
 import { installParityTestBridge } from './checks/parityChecks'
+import { ViewFixesFixture } from './checks/viewFixesFixture'
 import { useExampleTheme } from './theme'
 
 type ScreenId =
@@ -94,11 +96,29 @@ function TabButton({
   )
 }
 
+type ShadowBenchVariant = 'outset' | 'inset' | 'translucent'
+
 declare global {
-  var __nitroMountShadowBench: ((count: number) => void) | undefined
+  var __nitroMountShadowBench: ((count: number, variant?: ShadowBenchVariant) => void) | undefined
+  var __nitroMountViewFixes: ((mounted: boolean) => void) | undefined
 }
 
-function ShadowBenchGrid({ count }: { count: number }) {
+const shadowBenchStyles = {
+  outset: {
+    background: '#ffffff',
+    boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 14, spreadDistance: 0, color: '#1e3a8a44' }],
+  },
+  inset: {
+    background: '#f1f5f9',
+    boxShadow: [{ offsetX: 0, offsetY: 3, blurRadius: 8, spreadDistance: 0, color: '#0f172a55', inset: true }],
+  },
+  translucent: {
+    background: '#ffffff99',
+    boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 12, spreadDistance: 2, color: '#0f172a44' }],
+  },
+} as const
+
+function ShadowBenchGrid({ count, variant }: { count: number; variant: ShadowBenchVariant }) {
   const rows = 10
   const cols = Math.max(1, Math.ceil(count / rows))
   const rowIndices = Array.from({ length: rows }, (_, r) => r)
@@ -110,11 +130,7 @@ function ShadowBenchGrid({ count }: { count: number }) {
           {colIndices.map((c) => (
             <View
               key={c}
-              style={{
-                background: '#ffffff',
-                cornerRadius: 8,
-                boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 14, spreadDistance: 0, color: '#1e3a8a44' }],
-              }}
+              style={{ ...shadowBenchStyles[variant], cornerRadius: 8 }}
               layout={{ flex: 1 }}
             />
           ))}
@@ -129,21 +145,30 @@ export function App() {
   const controller = useRootContext()
   const [activeTab, setActiveTab] = useState<ScreenId>('counter')
   const [checksReport, setChecksReport] = useState<string>('')
-  const [shadowBenchCount, setShadowBenchCount] = useState<number>(0)
+  const [shadowBench, setShadowBench] = useState<{ count: number; variant: ShadowBenchVariant }>({
+    count: 0,
+    variant: 'outset',
+  })
   const [listBenchCount, setListBenchCount] = useState<number>(0)
+  const [navigationFixesMounted, setNavigationFixesMounted] = useState(false)
+  const [viewFixesMounted, setViewFixesMounted] = useState(false)
 
   useEffect(() => {
     installDesktopTestBridge(landscape)
     installParityTestBridge()
-    globalThis.__nitroMountShadowBench = (count: number) => {
-      setShadowBenchCount(count)
+    globalThis.__nitroMountShadowBench = (count: number, variant: ShadowBenchVariant = 'outset') => {
+      setShadowBench({ count, variant })
     }
     globalThis.__nitroMountListBench = (count: number) => {
       setListBenchCount(count)
     }
+    globalThis.__nitroMountNavigationFixes = setNavigationFixesMounted
+    globalThis.__nitroMountViewFixes = setViewFixesMounted
     return () => {
       globalThis.__nitroMountShadowBench = undefined
       globalThis.__nitroMountListBench = undefined
+      globalThis.__nitroMountNavigationFixes = undefined
+      globalThis.__nitroMountViewFixes = undefined
       globalThis.__nitroDesktopBridge = undefined
       globalThis.__nitroParityBridge = undefined
     }
@@ -220,10 +245,14 @@ export function App() {
       </View>
 
       <View layout={{ flex: 1 }}>
-        {shadowBenchCount > 0 ? (
-          <ShadowBenchGrid count={shadowBenchCount} />
+        {shadowBench.count > 0 ? (
+          <ShadowBenchGrid count={shadowBench.count} variant={shadowBench.variant} />
         ) : listBenchCount > 0 ? (
           <ListBenchScreen count={listBenchCount} />
+        ) : navigationFixesMounted ? (
+          <NavigationFixesFixture />
+        ) : viewFixesMounted ? (
+          <ViewFixesFixture />
         ) : (
           <>
             {activeTab === 'counter' ? <CounterScreen /> : null}
