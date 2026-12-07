@@ -211,18 +211,14 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
   var controlSize: ControlSize = .regular {
     didSet {
       guard controlSize != oldValue else { return }
-      outlineView.reloadData()
-      applyExpandedState()
-      applySelection()
+      reloadRows()
       layoutNode.markDirty()
     }
   }
 
   var tintColor: Double? = nil {
     didSet {
-      outlineView.reloadData()
-      applyExpandedState()
-      applySelection()
+      reloadRows()
     }
   }
 
@@ -346,12 +342,32 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
       }
     }
 
+    // Groups the user opened or closed keep that state; `expandedIds` applies to new groups.
+    let previousExpansion = currentExpansion()
     rootNodes = roots
     nodesById = map
     outlineView.reloadData()
-    applyExpandedStateInternal()
+    applyExpandedStateInternal(keeping: previousExpansion)
     applySelectionInternal()
     layoutNode.markDirty()
+  }
+
+  /// Redraws every row without changing which groups are open.
+  private func reloadRows() {
+    isApplyingProgrammatically = true
+    defer { isApplyingProgrammatically = false }
+    let expansion = currentExpansion()
+    outlineView.reloadData()
+    applyExpandedStateInternal(keeping: expansion)
+    applySelectionInternal()
+  }
+
+  private func currentExpansion() -> [String: Bool] {
+    var expansion: [String: Bool] = [:]
+    for (id, node) in nodesById where !node.children.isEmpty {
+      expansion[id] = outlineView.isItemExpanded(node)
+    }
+    return expansion
   }
 
   private func applyExpandedState() {
@@ -360,24 +376,25 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
     applyExpandedStateInternal()
   }
 
-  private func applyExpandedStateInternal() {
+  /// Expands sections and the groups in `expandedIds`, except groups listed in `kept`, which
+  /// keep the expansion they had.
+  private func applyExpandedStateInternal(keeping kept: [String: Bool] = [:]) {
     let expandedSet = Set(expandedIds)
-    // Expand section headers by default and any explicitly expanded parent nodes.
     for node in rootNodes {
-      applyExpandRecursive(node, expandedSet: expandedSet)
+      applyExpandRecursive(node, expandedSet: expandedSet, kept: kept)
     }
   }
 
-  private func applyExpandRecursive(_ node: SourceListNode, expandedSet: Set<String>) {
+  private func applyExpandRecursive(_ node: SourceListNode, expandedSet: Set<String>, kept: [String: Bool]) {
     guard !node.children.isEmpty else { return }
-    let shouldExpand = (node.item.isSection == true) || expandedSet.contains(node.item.id)
+    let shouldExpand = node.item.isSection == true || (kept[node.item.id] ?? expandedSet.contains(node.item.id))
     if shouldExpand {
       outlineView.expandItem(node)
     } else {
       outlineView.collapseItem(node)
     }
     for child in node.children {
-      applyExpandRecursive(child, expandedSet: expandedSet)
+      applyExpandRecursive(child, expandedSet: expandedSet, kept: kept)
     }
   }
 
@@ -564,7 +581,6 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
       }
     }
     activeContextMenuTarget = built.target
-    DesktopMenuBuilder.activeContextMenuForTesting = built.menu
     return built.menu
   }
 }
