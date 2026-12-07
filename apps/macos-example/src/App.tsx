@@ -20,7 +20,6 @@ import { TextInputScreen } from './screens/TextInputScreen'
 import { TransformsTextScreen } from './screens/TransformsTextScreen'
 import { VisualsAnimScreen } from './screens/VisualsAnimScreen'
 import { installDesktopTestBridge } from './checks/desktopChecks'
-import { NavigationFixesFixture } from './checks/navigationFixesFixture'
 import { installParityTestBridge } from './checks/parityChecks'
 import { ViewFixesFixture } from './checks/viewFixesFixture'
 import { useExampleTheme } from './theme'
@@ -150,7 +149,6 @@ export function App() {
     variant: 'outset',
   })
   const [listBenchCount, setListBenchCount] = useState<number>(0)
-  const [navigationFixesMounted, setNavigationFixesMounted] = useState(false)
   const [viewFixesMounted, setViewFixesMounted] = useState(false)
 
   useEffect(() => {
@@ -162,12 +160,10 @@ export function App() {
     globalThis.__nitroMountListBench = (count: number) => {
       setListBenchCount(count)
     }
-    globalThis.__nitroMountNavigationFixes = setNavigationFixesMounted
     globalThis.__nitroMountViewFixes = setViewFixesMounted
     return () => {
       globalThis.__nitroMountShadowBench = undefined
       globalThis.__nitroMountListBench = undefined
-      globalThis.__nitroMountNavigationFixes = undefined
       globalThis.__nitroMountViewFixes = undefined
       globalThis.__nitroDesktopBridge = undefined
       globalThis.__nitroParityBridge = undefined
@@ -249,8 +245,6 @@ export function App() {
           <ShadowBenchGrid count={shadowBench.count} variant={shadowBench.variant} />
         ) : listBenchCount > 0 ? (
           <ListBenchScreen count={listBenchCount} />
-        ) : navigationFixesMounted ? (
-          <NavigationFixesFixture />
         ) : viewFixesMounted ? (
           <ViewFixesFixture />
         ) : (
