@@ -15,7 +15,7 @@ Status legend:
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
 | `AnimationFrameScheduler` | `constructor` | `works` | CoreVideo display link with main-display and timer fallbacks |
-| `AnimationFrameScheduler` | `requestAnimationFrame()` | `works` | Falls back to `CGMainDisplayID()` when display is asleep and 60 Hz timer on headless hosts; resets link state on start failure |
+| `AnimationFrameScheduler` | `requestAnimationFrame()` | `works` | Falls back to `CGMainDisplayID()` when display is asleep and 60 Hz timer on headless hosts; a frame that overruns gets the newest timestamp instead of a backlog; pauses while the app is hidden |
 | `AnimationFrameScheduler` | `cancelAnimationFrame()` | `works` | Cancels pending callback and stops display link when idle |
 | `Linking` | `static openURL()` | `works` | Opens URLs through `NSWorkspace.shared.open(_:configuration:)` without blocking the main thread; throws for `file:` URLs (use `DesktopShell.openPath`) and scheme-less strings |
 | `Logger` | `static debug()` | `works` | Shared Apple `os.Logger` implementation |
@@ -199,8 +199,8 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `Animator` | `startAnimation()` | `works` | Starts curve or spring Core Animation session with optional delay and completion |
-| `Animator` | `pauseAnimation()` | `works` | Freezes layer presentation timing |
+| `Animator` | `startAnimation()` | `works` | Starts curve or spring Core Animation session with optional delay and completion; a delayed animator stays alive until it starts or is stopped |
+| `Animator` | `pauseAnimation()` | `works` | Freezes layer presentation timing; releasing a paused animator lets its layers go to their final values |
 | `Animator` | `stopAnimation()` | `works` | Stops animation either syncing model to presented values or snapping to target |
 | `Appearance` | `constructor` | `works` | Observes `NSApp.effectiveAppearance` |
 | `Appearance` | `getColorScheme()` | `works` | Returns `'light'` or `'dark'` |
@@ -213,7 +213,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `Application` | `static reloadRuntime()` | `works` | Triggers `NitroUIAppDelegate.reloadRuntime()`, keeping the window's frame and full-screen state |
 | `ContainerView` | `constructor` | `works` | `NativeContainerView` supporting solid fills, gradients, shadows, corners, borders |
 | `ContainerView` | `setBackgroundGradient()` | `works` | `CAGradientLayer` with animated color, location, startPoint, endPoint, frame, and corner transitions |
-| `ContainerView` | `setBoxShadows()` | `works` | GPU `shadowPath` for outset opaque shadows and Retina raster fallback for inset/translucent shadows; animates GPU shadow color, radius, and path |
+| `ContainerView` | `setBoxShadows()` | `works` | GPU `shadowPath` for every shadow, with a `CAShapeLayer` mask clipping inset shadows and knocking outset shadows out of translucent fills; animates shadow color, radius, and path |
 | `Fonts` | `static registerFont()` | `works` | Registers bundled/file fonts via CoreText (`CTFontManagerRegisterFontsForURL`) |
 | `GestureRecognizer` | `numberOfTouches` | `Mac equivalent` | Reports active mouse pointer count (`0` or `1`) |
 | `GestureRecognizer` | `isEnabled` | `works` | Enables or disables recognition |
@@ -221,21 +221,21 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `LongPressGestureRecognizer` | `constructor` | `Mac equivalent` | Mouse press-and-hold recognizer |
 | `LongPressGestureRecognizer` | `minimumPressDuration` | `works` | Configures hold duration |
 | `LongPressGestureRecognizer` | `allowableMovement` | `works` | Configures movement tolerance in points |
-| `LongPressGestureRecognizer` | `numberOfTapsRequired` | `works` | Configures required clicks |
-| `LongPressGestureRecognizer` | `numberOfTouchesRequired` | `Mac equivalent` | Enforced; values > 1 never trigger on 1-pointer mouse input |
-| `LongPressGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate before beginning |
+| `LongPressGestureRecognizer` | `numberOfTapsRequired` | `works` | Configures required clicks; NaN reports an error and keeps the previous value |
+| `LongPressGestureRecognizer` | `numberOfTouchesRequired` | `Mac equivalent` | Enforced; values > 1 never trigger on 1-pointer mouse input; NaN reports an error and keeps the previous value |
+| `LongPressGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once per mouse-down before tracking it |
 | `LongPressGestureRecognizer` | `onLongPress` | `works` | Fires state transitions |
-| `PanGestureRecognizer` | `constructor` | `Mac equivalent` | Mouse drag pan recognizer |
-| `PanGestureRecognizer` | `maximumNumberOfTouches` | `Mac equivalent` | Enforced against single-pointer mouse input |
-| `PanGestureRecognizer` | `minimumNumberOfTouches` | `Mac equivalent` | Enforced against single-pointer mouse input |
+| `PanGestureRecognizer` | `constructor` | `Mac equivalent` | Mouse drag pan recognizer; begins after 10 pt of movement so small wobbles still reach tappable children |
+| `PanGestureRecognizer` | `maximumNumberOfTouches` | `Mac equivalent` | Enforced against single-pointer mouse input; NaN reports an error and keeps the previous value |
+| `PanGestureRecognizer` | `minimumNumberOfTouches` | `Mac equivalent` | Enforced against single-pointer mouse input; NaN reports an error and keeps the previous value |
 | `PanGestureRecognizer` | `translation()` | `works` | Returns pan delta in points |
 | `PanGestureRecognizer` | `velocity()` | `works` | Returns pan velocity in points/second |
-| `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate before beginning |
+| `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once per mouse-down before tracking it |
 | `PanGestureRecognizer` | `onPan` | `works` | Fires state transitions |
 | `TapGestureRecognizer` | `constructor` | `Mac equivalent` | Click recognizer with transform-aware hit testing, AXPress, and Space/Return keyboard activation |
-| `TapGestureRecognizer` | `numberOfTapsRequired` | `works` | Configures single/multi-click count |
-| `TapGestureRecognizer` | `numberOfTouchesRequired` | `Mac equivalent` | Enforced; values > 1 never trigger on 1-pointer mouse click |
-| `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate before beginning |
+| `TapGestureRecognizer` | `numberOfTapsRequired` | `works` | Configures single/multi-click count; NaN reports an error and keeps the previous value |
+| `TapGestureRecognizer` | `numberOfTouchesRequired` | `Mac equivalent` | Enforced; values > 1 never trigger on 1-pointer mouse click; NaN reports an error and keeps the previous value |
+| `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once per mouse-down before tracking it |
 | `TapGestureRecognizer` | `onTap` | `works` | Fires on click, AXPress, or focused Space/Return |
 | `Image` | `width` | `works` | Image width in points |
 | `Image` | `height` | `works` | Image height in points |
@@ -301,7 +301,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ListView` | `showsHorizontalScrollIndicator` | `works` | Toggles horizontal scroller |
 | `ListView` | `applySnapshot()` | `works` | Diffs items, recycles cells, and animates updates |
 | `ListView` | `clearDataSource()` | `works` | Clears all items and disconnects cell renderer |
-| `MaskedView` | `constructor` | `works` | Masks child view layer with mask child's alpha channel |
+| `MaskedView` | `constructor` | `works` | Masks child view layer with mask child's alpha channel; text and layout changes inside the mask redraw it once per layout pass |
 | `Screen` | `size` | `works` | Reports `NSScreen.frame.size` |
 | `Screen` | `displayScale` | `works` | Reports `NSScreen.backingScaleFactor` |
 | `Screen` | `brightness` | `no-op by design` | Returns `NaN`; AppKit exposes no public display brightness API |
@@ -311,7 +311,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ScrollView` | `contentInsetAdjustmentBehavior` | `works` | Applies safe-area insets for `automatic`, `scrollableAxes`, `always`, `never` |
 | `ScrollView` | `isNestedScrollingEnabled` | `no-op by design` | Android-only nested scroll flag (same as iOS) |
 | `ScrollViewContent` | `constructor` | `works` | Document view inside `ScrollView` |
-| `TextInput` | `multiline` | `works` | Single-line or multiline `NSTextView` with `.textField`/`.textArea` accessibility roles |
+| `TextInput` | `multiline` | `works` | Single-line or multiline `NSTextView` with `.textField`/`.textArea` accessibility roles; multiline follows the system scroll bar setting |
 | `TextInput` | `text` | `works` | Current text string |
 | `TextInput` | `selectedTextRange` | `works` | Gets and sets UTF-16 selection range |
 | `TextInput` | `markedTextRange` | `works` | Reports active IME marked text range |
