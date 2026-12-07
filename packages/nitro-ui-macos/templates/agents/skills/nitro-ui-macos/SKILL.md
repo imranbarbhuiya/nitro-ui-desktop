@@ -38,11 +38,12 @@ Read `docs/` and `PARITY.md` next to that `package.json`.
 
 - Create a new app: `bunx nitro-ui-macos create MyApp`
 - Add macOS to an existing app: `bun add nitro-ui-macos && bunx nitro-ui-macos init` (never overwrites existing files or scripts)
-- Add desktop APIs and native AppKit controls: `bun add nitro-ui-desktop && bun run macos:prepare`
+- Add desktop APIs and native AppKit controls: `bun add nitro-ui-desktop@<installed nitro-ui-macos version> && bun run macos:prepare` (`prepare` rejects a mismatched pair)
 - Stage native overlays and run local module codegen: `bun run macos:prepare` (pass `--clean` to clear `.nitro/macos/build` and force codegen)
 - Start dev server (terminal 1): `bun run macos:start` (default port `8081`; override with `--port <port>` or `NITRO_DEV_SERVER_URL`)
+- `macos:start` and `nitro-ui start` both default to `8081` but serve different platforms' bundles. To run iOS and macOS at once, give the macOS server its own port (`bunx nitro-ui-macos start --port 8082`, then `bunx nitro-ui-macos run --server http://localhost:8082`). If `run` warns that the dev server wasn't started by `nitro-ui-macos start`, the Mac app is about to load the iOS bundle.
 - Build and launch Debug app (terminal 2): `bun run macos` (supports `--server <url>`, `--no-dev-server`, `--skip-build`, `--build-only`, `--attach`, `--arch arm64|x86_64`, `--jobs <n>`, `--scratch-path <dir>`, and `-- <app args...>`). It launches the app and returns, like `nitro-ui ios`; a second run replaces the running app.
-- Read logs: JS `console` output and the app's own native log messages print in the `macos:start` terminal for Debug builds. For Release, scripts, or checks that need the app's exit code, use `bunx nitro-ui-macos run --release --attach`, which streams stdout, stderr, and JS logs until the app quits and exits with its code. stdout and stderr are also in `.nitro/macos/logs/<debug|release>.log`.
+- Read logs: JS `console` output and the app's own native log messages print in the `macos:start` terminal for Debug builds. For Release, scripts, or checks that need the app's exit code, use `bunx nitro-ui-macos run --release --attach`, which streams stdout, stderr, and JS logs until the app quits and exits with its code (Ctrl+C and `SIGTERM` go to the app). stdout and stderr are also in `.nitro/macos/logs/<debug|release>.log`.
 - Build Debug or Release `.app`: `bun run macos:build` or `bunx nitro-ui-macos build --release` (add `--verbose` to see every tool command and its full output)
 - Package `.dmg` (and optional Developer ID signing/notarization): `bun run macos:package` (supports `--sign <identity>`, `--notarize <keychain-profile>`, `--output <path.dmg>`, `--no-dmg`)
 
