@@ -186,6 +186,8 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
 
   var expandedIds: [String] = [] {
     didSet {
+      // A re-render passes a new array with the same ids; only a real change re-applies it.
+      guard expandedIds != oldValue else { return }
       applyExpandedState()
     }
   }
