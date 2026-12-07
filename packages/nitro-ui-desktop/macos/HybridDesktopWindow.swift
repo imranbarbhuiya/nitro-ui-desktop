@@ -132,6 +132,7 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
   private var closeListeners = OrderedListeners<any Callback<(), Void>>()
   private var fullscreenListeners = OrderedListeners<any Callback<Bool, Void>>()
   private var closeEmitted = false
+  private let endedSheets = NSHashTable<NSWindow>.weakObjects()
   private var dragRecognizers: [UUID: (view: NSView, recognizer: DesktopWindowDragRecognizer)] = [:]
 
   /// Exposes the underlying `NSWindow` internally for sheet-attached dialogs.
@@ -387,15 +388,18 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     if !handleWindowShouldClose() {
       return
     }
-    Self.endAttachedSheet(of: window)
+    endSheets(of: window)
     bypassingShouldClose = true
     window.close()
     bypassingShouldClose = false
   }
 
-  /// Ends an open sheet so the dialog promise waiting on it settles as cancelled.
-  private static func endAttachedSheet(of window: NSWindow) {
-    if let sheet = window.attachedSheet {
+  /// Ends every sheet on the window, newest first, so the dialog promises waiting on them settle as
+  /// cancelled. `endSheet` finishes asynchronously and the sheet stays listed meanwhile, so each
+  /// sheet is ended once.
+  private func endSheets(of window: NSWindow) {
+    for sheet in window.sheets.reversed() where !endedSheets.contains(sheet) {
+      endedSheets.add(sheet)
       window.endSheet(sheet, returnCode: .abort)
     }
   }
@@ -517,7 +521,7 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
   fileprivate func handleWindowWillClose() {
     guard !isDestroyed else { return }
     if let window = nsWindow {
-      Self.endAttachedSheet(of: window)
+      endSheets(of: window)
     }
     emitCloseOnce()
     // Defer teardown to the next runloop turn so JS close listeners can flush React unmount first.
@@ -596,7 +600,7 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     if let window = nsWindow {
       delegateProxy.owner = nil
       MainActor.assumeIsolated {
-        Self.endAttachedSheet(of: window)
+        endSheets(of: window)
         NitroWindowTeardown.teardown(window)
       }
     }

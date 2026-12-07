@@ -4,6 +4,21 @@ internal import NitroModules
 internal import NitroUIRenderer
 internal import UniformTypeIdentifiers
 
+/// Resumes a continuation at most once: AppKit can report the end of a sheet again when its
+/// window closes while the sheet is ending.
+private final class ResumeOnce<Value> {
+  private var continuation: CheckedContinuation<Value, Never>?
+
+  init(_ continuation: CheckedContinuation<Value, Never>) {
+    self.continuation = continuation
+  }
+
+  func resume(returning value: Value) {
+    continuation?.resume(returning: value)
+    continuation = nil
+  }
+}
+
 final class HybridDesktopDialog: HybridNativeDesktopDialogSpec {
   private static func contentTypes(from filters: [FileFilter]?) -> [UTType] {
     guard let filters else { return [] }
@@ -35,7 +50,8 @@ final class HybridDesktopDialog: HybridNativeDesktopDialogSpec {
   ) throws -> any Promise<OpenDialogResult> {
     let hostWindow = hostWindow(parentWindow: parentWindow, parentView: parentView)
     return .async {
-      await withCheckedContinuation { continuation in
+      await withCheckedContinuation { checkedContinuation in
+        let continuation = ResumeOnce(checkedContinuation)
         DispatchQueue.main.async {
           let panel = NSOpenPanel()
           if let title = options.title { panel.title = title }
@@ -76,7 +92,8 @@ final class HybridDesktopDialog: HybridNativeDesktopDialogSpec {
   ) throws -> any Promise<SaveDialogResult> {
     let hostWindow = hostWindow(parentWindow: parentWindow, parentView: parentView)
     return .async {
-      await withCheckedContinuation { continuation in
+      await withCheckedContinuation { checkedContinuation in
+        let continuation = ResumeOnce(checkedContinuation)
         DispatchQueue.main.async {
           let panel = NSSavePanel()
           if let title = options.title { panel.title = title }
@@ -117,7 +134,8 @@ final class HybridDesktopDialog: HybridNativeDesktopDialogSpec {
   ) throws -> any Promise<MessageBoxResult> {
     let hostWindow = hostWindow(parentWindow: parentWindow, parentView: parentView)
     return .async {
-      await withCheckedContinuation { continuation in
+      await withCheckedContinuation { checkedContinuation in
+        let continuation = ResumeOnce(checkedContinuation)
         DispatchQueue.main.async {
           let alert = NSAlert()
           alert.messageText = options.title
