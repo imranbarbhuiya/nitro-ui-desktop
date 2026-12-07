@@ -43,9 +43,14 @@ extension SelfTestRunner {
   }
 
   private func waitForWindow(titled title: String) async -> NSWindow? {
-    for _ in 0 ..< 40 {
-      if let window = NSApp.windows.first(where: { $0.title == title && $0.isVisible }) {
-        return window
+    return await waitFor { NSApp.windows.first { $0.title == title && $0.isVisible } }
+  }
+
+  /// Polls until `probe` returns a value (React renders a new window's content after it opens).
+  private func waitFor<T>(_ probe: () -> T?) async -> T? {
+    for _ in 0 ..< 80 {
+      if let value = probe() {
+        return value
       }
       await sleepMs(25)
     }
@@ -57,7 +62,7 @@ extension SelfTestRunner {
     let name = "desktopApi.toolbar.uncontrolledSearchKeepsText"
     _ = apiFixBridge("openUncontrolledToolbarWindow()")
     guard let window = await waitForWindow(titled: "Uncontrolled Toolbar"),
-          let searchItem = window.toolbar?.items.compactMap({ $0 as? NSSearchToolbarItem }).first else {
+          let searchItem = await waitFor({ window.toolbar?.items.compactMap { $0 as? NSSearchToolbarItem }.first }) else {
       record(name, passed: false, detail: "toolbar window or search item missing")
       _ = apiFixBridge("closeUncontrolledToolbarWindow()")
       return
@@ -89,8 +94,8 @@ extension SelfTestRunner {
     _ = apiFixBridge("openControlledTextWindow()")
     guard let window = await waitForWindow(titled: "Controlled Text"),
           let contentView = window.contentView,
-          let field = allSubviews(of: contentView).compactMap({ $0 as? NSSearchField }).first,
-          let toolbarField = window.toolbar?.items.compactMap({ ($0 as? NSSearchToolbarItem)?.searchField }).first else {
+          let field = await waitFor({ self.allSubviews(of: contentView).compactMap { $0 as? NSSearchField }.first }),
+          let toolbarField = await waitFor({ window.toolbar?.items.compactMap { ($0 as? NSSearchToolbarItem)?.searchField }.first }) else {
       record("desktopApi.controls.controlledTextKeepsCaret", passed: false, detail: "fixture window missing")
       _ = apiFixBridge("closeControlledTextWindow()")
       return
@@ -147,8 +152,10 @@ extension SelfTestRunner {
     _ = apiFixBridge("openSourceListWindow()")
     guard let window = await waitForWindow(titled: "Source List"),
           let contentView = window.contentView,
-          let outline = allSubviews(of: contentView).compactMap({ $0 as? NSOutlineView }).first,
-          outline.numberOfRows >= 2, let group = outline.item(atRow: 1) else {
+          let outline = await waitFor({
+            self.allSubviews(of: contentView).compactMap { $0 as? NSOutlineView }.first { $0.numberOfRows >= 2 }
+          }),
+          let group = outline.item(atRow: 1) else {
       record("desktopApi.sourceList.keepsUserExpansion", passed: false, detail: "fixture window missing")
       _ = apiFixBridge("closeSourceListWindow()")
       return
@@ -195,7 +202,8 @@ extension SelfTestRunner {
       && window.toolbarStyle == .unifiedCompact
     // The tracking separator has no split view here, so the button must still follow the toggle.
     let itemIds = window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []
-    if let toggle = window.toolbar?.items.first(where: { $0.itemIdentifier == .toggleSidebar }), let action = toggle.action {
+    if let toggle = window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "NitroToolbarItem.sidebar" }),
+       let action = toggle.action {
       _ = NSApp.sendAction(action, to: toggle.target, from: toggle)
     }
     let sidebarToggles = apiFixBridge("getSidebarToggleCount()") ?? ""

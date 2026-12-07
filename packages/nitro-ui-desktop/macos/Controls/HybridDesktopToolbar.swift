@@ -285,15 +285,15 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
   private func identifier(for config: ToolbarItemConfig) -> NSToolbarItem.Identifier {
     switch config.kind {
-    case .sidebartoggle:
-      return .toggleSidebar
     case .sidebartrackingseparator:
       return .sidebarTrackingSeparator
     case .flexiblespace:
       return .flexibleSpace
     case .space:
       return .space
-    case .button, .toggle, .segmented, .search, .menu:
+    case .button, .toggle, .segmented, .search, .menu, .sidebartoggle:
+      // The system `.toggleSidebar` item is created by AppKit without asking the delegate, so it
+      // could not report `onSidebarToggle`; this item sends the same action and then reports it.
       return NSToolbarItem.Identifier("NitroToolbarItem.\(config.id)")
     }
   }
@@ -404,7 +404,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
     switch config.kind {
     case .sidebartoggle:
-      let item = NSToolbarItem(itemIdentifier: .toggleSidebar)
+      let item = NSToolbarItem(itemIdentifier: identifier)
       item.label = config.label ?? "Sidebar"
       item.paletteLabel = config.label ?? "Toggle Sidebar"
       item.toolTip = config.tooltip ?? "Toggle Sidebar"
