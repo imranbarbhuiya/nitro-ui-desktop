@@ -133,12 +133,12 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `LiquidGlass` | `static isSupported` | `works` | True on macOS 26+ when `NSGlassEffectView` is available |
 | `NativeLiquidGlassContainerView` | `constructor` | `works` | Backed by `NSGlassEffectContainerView` on macOS 26+ (fallback container on 13-15) |
 | `NativeLiquidGlassContainerView` | `spacing` | `works` | Configures container spacing |
-| `NativeLiquidGlassView` | `constructor` | `works` | Backed by `NSGlassEffectView` on macOS 26+ (fallback view on 13-15) |
+| `NativeLiquidGlassView` | `constructor` | `works` | Backed by `NSGlassEffectView` on macOS 26+ (fallback view on 13-15); the glass takes one uniform `cornerRadius` because `NSGlassEffectView` has no per-corner radii or corner curve |
 | `NativeLiquidGlassView` | `effect` | `works` | Supports `regular`, `clear`, and `none` |
 | `NativeLiquidGlassView` | `interactive` | `works` | Configures interactive glass effect (`effectIsInteractive` on macOS 27+) |
 | `NativeLiquidGlassView` | `tintColor` | `works` | Applies RGBA tint color |
 | `NativeLiquidGlassView` | `colorScheme` | `works` | Overrides appearance (`light`, `dark`, `system`) |
-| `NativeLiquidGlassView` | `animated` | `works` | Animates effect transitions |
+| `NativeLiquidGlassView` | `animated` | `works` | Animates effect transitions, and fades the glass in and out when switching to or from `none` |
 | `NativeLiquidGlassView` | `animationDuration` | `works` | Controls transition duration |
 
 ## nitro-ui-navigation
@@ -246,35 +246,35 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `Image` | `toBase64Async()` | `works` | Async base64 encoding |
 | `Image` | `resize()` | `works` | CoreGraphics resize |
 | `Image` | `resizeAsync()` | `works` | Async CoreGraphics resize |
-| `Image` | `rotate()` | `works` | CoreGraphics rotation |
+| `Image` | `rotate()` | `works` | CoreGraphics rotation; the result's size is in points, at the source's pixel density |
 | `Image` | `rotateAsync()` | `works` | Async CoreGraphics rotation |
 | `Image` | `crop()` | `works` | CoreGraphics crop |
 | `Image` | `cropAsync()` | `works` | Async CoreGraphics crop |
-| `Image` | `mirrorHorizontally()` | `works` | CoreGraphics horizontal flip |
+| `Image` | `mirrorHorizontally()` | `works` | CoreGraphics horizontal flip that keeps the point size |
 | `Image` | `mirrorHorizontallyAsync()` | `works` | Async horizontal flip |
 | `Image` | `saveToFileAsync()` | `works` | Writes encoded image to disk |
 | `Image` | `saveToTemporaryFileAsync()` | `works` | Writes encoded image to temporary file |
-| `Image` | `renderInto()` | `works` | Renders image into a new canvas |
+| `Image` | `renderInto()` | `works` | Renders image into a new canvas; position and size are in points |
 | `Image` | `renderIntoAsync()` | `works` | Async renderInto |
 | `ImageFactory` | `static createBlankImage()` | `works` | Creates blank solid/transparent image |
 | `ImageFactory` | `static createBlankImageAsync()` | `works` | Async blank image creation |
-| `ImageFactory` | `static loadFromFile()` | `works` | Loads image from file path |
+| `ImageFactory` | `static loadFromFile()` | `works` | Loads image from a file path or `file://` URL, applying EXIF orientation |
 | `ImageFactory` | `static loadFromFileAsync()` | `works` | Async file load |
 | `ImageFactory` | `static loadFromResources()` | `works` | Loads bundled image / asset catalog resource |
 | `ImageFactory` | `static loadFromResourcesAsync()` | `works` | Async bundled resource load |
 | `ImageFactory` | `static hasResource()` | `works` | Checks whether resource exists in bundle / Assets.car |
-| `ImageFactory` | `static loadFromSymbol()` | `works` | Loads macOS SF Symbol |
+| `ImageFactory` | `static loadFromSymbol()` | `works` | Loads macOS SF Symbol as a template image without an accessibility description; untinted, it draws in the label color for the view's appearance |
 | `ImageFactory` | `static loadFromRawPixelData()` | `works` | Creates image from raw pixels |
 | `ImageFactory` | `static loadFromRawPixelDataAsync()` | `works` | Async raw pixel load |
-| `ImageFactory` | `static loadFromEncodedImageData()` | `works` | Decodes PNG/JPG/WebP/HEIC buffer |
+| `ImageFactory` | `static loadFromEncodedImageData()` | `works` | Decodes a copy of a PNG/JPG/WebP/HEIC buffer, applying EXIF orientation |
 | `ImageFactory` | `static loadFromEncodedImageDataAsync()` | `works` | Async encoded buffer decode |
-| `ImageLoader` | `constructor` | `works` | Async image loader with view lifecycle binding |
+| `ImageLoader` | `constructor` | `works` | Async image loader with view lifecycle binding; decodes encoded and bundled bytes off the main thread, up front when `decodeOnLoad` is `true` |
 | `ImageLoader` | `loadImage()` | `works` | Loads image asynchronously |
-| `ImageLoader` | `requestImage()` | `works` | Requests decode sized for an `ImageView` |
+| `ImageLoader` | `requestImage()` | `works` | Requests decode sized for an `ImageView`; during a window live resize it waits for the resize to end |
 | `ImageLoader` | `dropImage()` | `works` | Cancels/detaches image request for an `ImageView` |
-| `ImageView` | `constructor` | `works` | `NitroImageView` with `.image` accessibility role |
+| `ImageView` | `constructor` | `works` | `NitroImageView` with `.image` accessibility role; like `UIImageView`, it is an accessibility element only when labelled or tappable |
 | `ImageView` | `setDropShadows()` | `works` | Multi-stage drop shadow chain with animated color, radius, and offset changes |
-| `ImageView` | `setTintColor()` | `works` | Alpha-masked tint rendering with Core Animation support during `View.animate` |
+| `ImageView` | `setTintColor()` | `works` | Alpha-masked tint rendering with Core Animation support during `View.animate`; without a tint, template images draw in the label color and follow Light and Dark Mode |
 | `ImageView` | `image` | `works` | Accepts `Image` or `ImageLoader` |
 | `ImageView` | `resizeMode` | `works` | Supports `cover`, `contain`, `center`, `stretch` |
 | `ImageView` | `decodeSize` | `works` | Honors `original` vs view-sized downsampling |
