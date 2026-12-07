@@ -41,8 +41,10 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     didSet {
       guard nitroBorderColor != nil || hasAppliedLayerColors else { return }
       hasAppliedLayerColors = layerBackgroundColor != nil || nitroBorderColor != nil
-      NitroAnimationContext.performWithoutImplicitAnimations {
-        self.ensureLayer().borderColor = self.nitroBorderColor?.cgColor
+      effectiveAppearance.performAsCurrentDrawingAppearance {
+        NitroAnimationContext.performWithoutImplicitAnimations {
+          self.ensureLayer().borderColor = self.nitroBorderColor?.cgColor
+        }
       }
     }
   }
