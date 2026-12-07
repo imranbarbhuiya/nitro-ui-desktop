@@ -140,6 +140,15 @@ final class NativeListView: FlippedView {
     return scrollView.visibleAccessibilityRowViews()
   }
 
+  override func accessibilityRows() -> [Any]? {
+    return scrollView.visibleAccessibilityRowViews()
+  }
+
+  /// Every row in the data source, not only the bound ones, so VoiceOver reads "row 12 of 60".
+  override func accessibilityRowCount() -> Int {
+    return scrollView.itemCount
+  }
+
   override var isUserInteractionEnabled: Bool {
     didSet {
       scrollView.isUserInteractionEnabled = isUserInteractionEnabled

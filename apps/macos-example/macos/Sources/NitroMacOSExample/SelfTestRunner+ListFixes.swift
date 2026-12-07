@@ -11,6 +11,7 @@ extension SelfTestRunner {
 
     await runListCellAccountingChecks(contentView: contentView)
     await runListShortRowFillChecks(contentView: contentView)
+    await runListAccessibilityRowChecks(contentView: contentView)
     runOverlayScrollerChecks(contentView: contentView)
     await runRefreshableListFitsChecks(window: window, contentView: contentView)
     await runTrackpadRestKeepsAnchorChecks(window: window, contentView: contentView)
@@ -120,6 +121,32 @@ extension SelfTestRunner {
     _ = evalJS("globalThis.__nitroListBridge.setEstimatedItemSize(56); 'ok'")
     _ = evalJS("globalThis.__nitroListBridge.loadBulk(60); 'ok'")
     await sleepMs(120)
+  }
+
+  // MARK: - Accessibility rows
+
+  private func runListAccessibilityRowChecks(contentView: NSView) async {
+    guard let list = allSubviews(in: contentView).first(where: { $0.accessibilityRole() == .list }) else {
+      record("listFix.accessibilityRows", passed: false, detail: "No view with the list role")
+      return
+    }
+    NitroListDiagnostics.scrollList(at: 0, in: contentView, to: CGPoint(x: 0, y: 900))
+    await sleepMs(60)
+    let rows = (list.accessibilityRows() ?? []).compactMap { $0 as? NSView }
+    let indices = rows.map { $0.accessibilityIndex() }
+    let consecutive = zip(indices, indices.dropFirst()).allSatisfy { $1 == $0 + 1 }
+    let visible = listMetrics(in: contentView)?.visibleRange
+    let coversVisible = visible.map { range in
+      indices.first.map { $0 <= range.lowerBound } == true && indices.last.map { $0 >= range.upperBound } == true
+    } ?? false
+    let rowCount = list.accessibilityRowCount()
+    record(
+      "listFix.accessibilityRows",
+      passed: rowCount == 60 && !indices.isEmpty && consecutive && coversVisible && (indices.first ?? 0) > 0,
+      detail: "rowCount=\(rowCount) indices=\(indices) visible=\(String(describing: visible))"
+    )
+    NitroListDiagnostics.scrollList(at: 0, in: contentView, to: .zero)
+    await sleepMs(40)
   }
 
   // MARK: - Overlay scrollers

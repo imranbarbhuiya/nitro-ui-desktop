@@ -994,7 +994,9 @@ final class NativeListScrollView: NitroScrollViewBase {
     }
   }
 
-  // MARK: - Diagnostics
+  // MARK: - Accessibility & Diagnostics
+
+  var itemCount: Int { snapshot?.count ?? 0 }
 
   func visibleAccessibilityRowViews() -> [NSView] {
     activeCells
@@ -1020,7 +1022,7 @@ final class NativeListScrollView: NitroScrollViewBase {
       }
     }
     return NitroListMetrics(
-      totalItemCount: snapshot?.count ?? 0,
+      totalItemCount: itemCount,
       activeCellCount: activeCells.count,
       pooledCellCount: pooled,
       outgoingCellCount: outgoingCells.count,

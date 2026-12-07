@@ -2,6 +2,8 @@ internal import AppKit
 internal import NitroLayout
 
 final class NativeListCellView: FlippedView {
+  /// The bound row's index in the data source.
+  var rowIndex = 0
   override func isAccessibilityElement() -> Bool {
     return !isHidden
   }
@@ -13,6 +15,10 @@ final class NativeListCellView: FlippedView {
   override func accessibilityChildren() -> [Any]? {
     return NSAccessibility.unignoredChildren(from: subviews)
   }
+
+  override func accessibilityIndex() -> Int {
+    return rowIndex
+  }
 }
 
 final class NativeListCell {
@@ -23,7 +29,13 @@ final class NativeListCell {
   let contentHost: NativeListContentView
 
   var itemId: String?
-  var boundIndex: Int?
+  var boundIndex: Int? {
+    didSet {
+      if let boundIndex {
+        cellView.rowIndex = boundIndex
+      }
+    }
+  }
   var boundVersion: Double?
   var boundCrossAxisSize: CGFloat = -1
   var boundExplicitWidth: Double?
