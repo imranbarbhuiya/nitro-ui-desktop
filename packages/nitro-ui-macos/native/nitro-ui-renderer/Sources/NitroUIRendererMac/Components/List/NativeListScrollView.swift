@@ -47,6 +47,8 @@ final class NativeListScrollView: NSScrollView, InteractionControllableView, Tra
   private var animationGeneration = 0
 
   private weak var bindingCell: NativeListCell?
+  /// Whether a row's renderer is running, which can call back into the list.
+  var isBindingRow: Bool { bindingCell != nil }
   private var isSyncingVisibleCells = false
   private var isProgrammaticScroll = false
   private var didSyncDuringProgrammaticScroll = false

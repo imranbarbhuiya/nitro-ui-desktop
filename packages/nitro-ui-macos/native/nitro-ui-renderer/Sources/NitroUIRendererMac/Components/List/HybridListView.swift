@@ -164,8 +164,16 @@ final class HybridListView: HybridListViewSpec {
   }
 
   private func applyPendingUpdates() {
-    isApplyScheduled = false
     let scrollView = view.scrollView
+    // A row render that changes the data source or the list's props schedules this while the list
+    // is still binding that row. Applying now would rebuild the rows the bind loop is walking.
+    guard !scrollView.isBindingRow else {
+      DispatchQueue.main.async { [weak self] in
+        self?.applyPendingUpdates()
+      }
+      return
+    }
+    isApplyScheduled = false
     let crossAxisChanged = scrollView.updateFrame(
       view.bounds,
       estimatedItemSize: estimatedItemSize,
