@@ -180,6 +180,11 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     onMenuSelectListener = nil
     onSidebarToggleListener = nil
     toolbarDelegate.owner = nil
+    // The caches hold AppKit items and views; the main-thread block below keeps them alive so
+    // they are released there, not on the thread running `deinit`.
+    let searchItemList = Array(searchItems.values)
+    let retainedItems: [AnyObject] = Array(segmentedControls.values) + Array(buttonItems.values)
+      + Array(toggleButtons.values) + Array(menuItemsById.values) + Array(searchDelegates.values)
     clearItemCaches()
     let window = attachedWindow
     let detachedToolbar = toolbar
@@ -188,7 +193,10 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     attachedWindow = nil
     savedChrome = nil
     DesktopControlHelpers.onMainThread { [view, toolbarDelegate] in
-      withExtendedLifetime(toolbarDelegate) {
+      withExtendedLifetime((toolbarDelegate, retainedItems)) {
+        for searchItem in searchItemList {
+          searchItem.searchField.delegate = nil
+        }
         view.onMovedToWindow = nil
         if let window, window.toolbar === detachedToolbar {
           window.toolbar = nil
@@ -387,7 +395,13 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       item.label = config.label ?? "Search"
       item.paletteLabel = config.label ?? "Search"
       item.toolTip = config.tooltip ?? "Search"
-    case .sidebartoggle, .sidebartrackingseparator, .flexiblespace, .space:
+    case .sidebartoggle:
+      item.label = config.label ?? "Sidebar"
+      item.paletteLabel = config.label ?? "Toggle Sidebar"
+      item.toolTip = config.tooltip ?? "Toggle Sidebar"
+      item.image = DesktopControlHelpers.sfSymbol(config.symbolName ?? "sidebar.leading", description: item.label)
+      item.isNavigational = true
+    case .sidebartrackingseparator, .flexiblespace, .space:
       break
     }
   }
@@ -413,14 +427,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     switch config.kind {
     case .sidebartoggle:
       let item = NSToolbarItem(itemIdentifier: identifier)
-      item.label = config.label ?? "Sidebar"
-      item.paletteLabel = config.label ?? "Toggle Sidebar"
-      item.toolTip = config.tooltip ?? "Toggle Sidebar"
-      item.image = DesktopControlHelpers.sfSymbol(
-        config.symbolName ?? "sidebar.leading",
-        description: item.label
-      )
-      item.isNavigational = true
+      Self.applyCommonProperties(to: item, config: config)
       let proxy = ControlActionProxy()
       proxy.onAction = { [weak self] sender in
         guard let self else { return }
@@ -637,6 +644,9 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     let menu = NSMenu(title: config.label ?? "")
     menu.autoenablesItems = false
     let toolbarItemId = config.id
+    // Drop the proxies of the previous entries; entry ids may have changed.
+    let proxyPrefix = "\(toolbarItemId)::"
+    actionProxies = actionProxies.filter { !$0.key.hasPrefix(proxyPrefix) }
     for opt in config.menuItems ?? [] {
       if opt.isSeparator == true {
         menu.addItem(.separator())
