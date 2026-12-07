@@ -287,9 +287,11 @@ final class NativeListScrollView: NitroScrollViewBase {
           recycleCell(cell)
         }
       }
-      // Until every row in the new range is bound, a bounds change (the anchor or clamp scroll
-      // below) must not run `syncVisibleCells()`: it would bind cells into `activeCells` that the
-      // loop below then overwrites, leaving them mounted in `docView` but tracked nowhere.
+      // Until the rows are bound and positioned, a bounds change (the anchor or clamp scrolls
+      // below) must not run `syncVisibleCells()`. Before the bind loop it would bind cells into
+      // `activeCells` that the loop then overwrites, leaving them mounted in `docView` but tracked
+      // nowhere; after it, it could recycle an inserted cell and rebind it to another row that
+      // would then fade in.
       isSyncingVisibleCells = true
       activeCells.removeAll(keepingCapacity: true)
 
@@ -373,7 +375,6 @@ final class NativeListScrollView: NitroScrollViewBase {
           }
         }
       }
-      isSyncingVisibleCells = false
 
       updateDocumentSize()
 
@@ -387,6 +388,9 @@ final class NativeListScrollView: NitroScrollViewBase {
       if bindRowsUntilViewportFilled(snapshot: target) {
         didChangeAnyExtent = true
       }
+      // The anchor and clamp scrolls may have moved the range off some of the rows bound above.
+      recycleCells(outside: desiredCellRange())
+      insertedCells.removeAll { cell in cell.boundIndex.map { activeCells[$0] !== cell } ?? true }
 
       // Compute final frames and check whether any visible cell moved.
       for (index, cell) in activeCells {
@@ -402,6 +406,7 @@ final class NativeListScrollView: NitroScrollViewBase {
       for cell in insertedCells {
         cell.cellView.alphaValue = 0
       }
+      isSyncingVisibleCells = false
 
       CATransaction.commit()
       if anchorId == nil && !didChangeAnyExtent && !didClampScroll {
@@ -683,8 +688,9 @@ final class NativeListScrollView: NitroScrollViewBase {
   /// place. Returns whether any row measured a different extent than its estimate.
   private func bindRowsUntilViewportFilled(snapshot: NativeListSnapshot) -> Bool {
     guard !snapshot.isEmpty else { return false }
+    let wasSyncingVisibleCells = isSyncingVisibleCells
     isSyncingVisibleCells = true
-    defer { isSyncingVisibleCells = false }
+    defer { isSyncingVisibleCells = wasSyncingVisibleCells }
     var extentChanged = false
     for _ in 0 ..< Self.maxBindPasses {
       guard let range = desiredCellRange(),

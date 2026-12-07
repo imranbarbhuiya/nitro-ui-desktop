@@ -24,6 +24,12 @@ extension SelfTestRunner {
     return NitroListDiagnostics.inspect(in: contentView).first
   }
 
+  /// The first list's bound rows, through the list's accessibility rows.
+  private func listRowViews(in contentView: NSView) -> [NSView] {
+    let list = allSubviews(in: contentView).first { $0.accessibilityRole() == .list }
+    return (list?.accessibilityRows() ?? []).compactMap { $0 as? NSView }
+  }
+
   private func resetListFixture(contentView: NSView) async {
     _ = evalJS("globalThis.__nitroListBridge.setAnchor(undefined, undefined); 'ok'")
     _ = evalJS("globalThis.__nitroListBridge.setEstimatedItemSize(56); 'ok'")
@@ -46,30 +52,44 @@ extension SelfTestRunner {
   // MARK: - Snapshot apply keeps every cell tracked
 
   private func runListCellAccountingChecks(contentView: NSView) async {
-    // Anchored inserts move the anchor's offset while the snapshot applies, both for an anchor in
-    // the middle and for one stuck to the bottom like a chat.
-    for (key, alignment) in [("r-30", 0.5), ("r-59", 1.0)] {
-      _ = evalJS("globalThis.__nitroListBridge.setAnchor('card', '\(key)', \(alignment)); 'ok'")
+    // Animated inserts above the anchor move its offset while the snapshot applies: in the middle,
+    // stuck to the bottom like a chat (the offset clamps to the end), and with no anchor at the
+    // top, where the inserted row is in view.
+    for (key, alignment) in [("r-30", 0.5), ("r-59", 1.0), (nil, 0.0)] as [(String?, Double)] {
+      let name = key ?? "unanchored"
+      if let key {
+        _ = evalJS("globalThis.__nitroListBridge.setAnchor('card', '\(key)', \(alignment)); 'ok'")
+      }
       await sleepMs(150)
       var details: [String] = []
       var balanced = true
+      var fadesOnlyInserted = true
+      var fadingRows = 0
       for _ in 0 ..< 3 {
         _ = evalJS("globalThis.__nitroListBridge.insertFirst(); 'ok'")
+        // Early in the 0.2 s fade, only rows new in this snapshot are still mostly transparent.
+        await sleepMs(30)
+        for row in listRowViews(in: contentView) where (row.layer?.presentation()?.opacity ?? 1) < 0.5 {
+          fadingRows += 1
+          fadesOnlyInserted = fadesOnlyInserted && findText(in: row, prefix: "Inserted") != nil
+        }
         // Animated applies recycle fading-out rows 0.2 s later.
-        await sleepMs(350)
+        await sleepMs(320)
         let accounting = cellAccounting(listMetrics(in: contentView))
         balanced = balanced && accounting.balanced
         details.append(accounting.detail)
       }
       let blank = listMetrics(in: contentView)?.blankVisibleRowCount ?? -1
       record(
-        "listFix.anchoredInsertKeepsCellsTracked.\(key)",
-        passed: balanced && blank == 0,
-        detail: details.joined(separator: " | ")
+        "listFix.anchoredInsertKeepsCellsTracked.\(name)",
+        passed: balanced && blank == 0 && fadesOnlyInserted && (key != nil || fadingRows > 0),
+        detail: "fadingRows=\(fadingRows) onlyInserted=\(fadesOnlyInserted) " + details.joined(separator: " | ")
       )
       _ = evalJS("globalThis.__nitroListBridge.setAnchor(undefined, undefined); 'ok'")
       _ = evalJS("globalThis.__nitroListBridge.loadBulk(60); 'ok'")
       await sleepMs(120)
+      NitroListDiagnostics.scrollList(at: 0, in: contentView, to: .zero)
+      await sleepMs(60)
     }
 
     // Removing rows while scrolled to the end clamps the offset during the apply.
