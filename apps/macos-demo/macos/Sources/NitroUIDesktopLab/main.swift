@@ -4,7 +4,7 @@ import NitroDemoHost
 import NitroDesktop
 import NitroUIApp
 import NitroUINavigation
-import NitroUIRenderer
+@_spi(Testing) import NitroUIRenderer
 
 @MainActor
 private weak var activeDemoDelegate: DemoAppDelegate?

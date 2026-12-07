@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import NitroUIRenderer
+@_spi(Testing) import NitroUIRenderer
 
 /// List cell bookkeeping across snapshot applies, viewport filling, and scroll edge cases on the
 /// List tab.

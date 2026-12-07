@@ -3,7 +3,7 @@ internal import CoreImage
 internal import QuartzCore
 
 /// Read-only runtime metrics exposed for AppKit list diagnostics, benchmarks, and live counters.
-public struct NitroListMetrics: Sendable {
+@_spi(Testing) public struct NitroListMetrics: Sendable {
   public let totalItemCount: Int
   public let activeCellCount: Int
   public let pooledCellCount: Int
@@ -24,7 +24,7 @@ public struct NitroListMetrics: Sendable {
 }
 
 /// Inspects mounted `ListView` instances inside an AppKit view hierarchy.
-@MainActor
+@_spi(Testing) @MainActor
 public enum NitroListDiagnostics {
   public static func inspect(in rootView: NSView) -> [NitroListMetrics] {
     var result: [NitroListMetrics] = []

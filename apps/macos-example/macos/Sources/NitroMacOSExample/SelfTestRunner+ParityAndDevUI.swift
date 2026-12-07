@@ -5,7 +5,7 @@ import NitroUINavigation
 #if DEBUG
   @_spi(Testing) import NitroUIDev
 #endif
-import NitroUIRenderer
+@_spi(Testing) import NitroUIRenderer
 import QuartzCore
 
 extension SelfTestRunner {
