@@ -161,8 +161,8 @@ public final class HybridViewController: HybridViewControllerSpec {
         animator?.cancelForTeardown()
         self?.presentationAnimators.removeValue(forKey: key)
       }
-      customTarget.onPresentationAnimatorDismissed = { [weak self] in
-        self?.presentationAnimators.removeValue(forKey: key)
+      customTarget.onPresentationAnimatorDismissed = { [weak self, weak animator] in
+        self?.forgetAnimator(animator, forKey: key)
       }
     }
     viewController.present(target, animator: animator)
@@ -173,8 +173,8 @@ public final class HybridViewController: HybridViewControllerSpec {
       let key = ObjectIdentifier(presented)
       if let animator = presentationAnimators[key] {
         animator.dismissAnimated = animated
-        animator.onDismissFinished = { [weak self] in
-          self?.presentationAnimators.removeValue(forKey: key)
+        animator.onDismissFinished = { [weak self, weak animator] in
+          self?.forgetAnimator(animator, forKey: key)
           Self.invokeCompletion(completion)
         }
         viewController.dismiss(presented)
@@ -190,10 +190,13 @@ public final class HybridViewController: HybridViewControllerSpec {
     if let presenting = viewController.presentingViewController {
       if let animator = controller.presentationAnimator as? NitroModalPresentationAnimator {
         animator.dismissAnimated = animated
-        animator.onDismissFinished = { [weak controller] in
-          controller?.onPresentationAnimatorDismissed?()
-          controller?.onPresentationAnimatorDismissed = nil
-          controller?.presentationAnimator = nil
+        animator.onDismissFinished = { [weak controller, weak animator] in
+          // A presentation that started during the fade-out has its own animator; leave it alone.
+          if let controller, let animator, controller.presentationAnimator === animator {
+            controller.onPresentationAnimatorDismissed?()
+            controller.onPresentationAnimatorDismissed = nil
+            controller.presentationAnimator = nil
+          }
           Self.invokeCompletion(completion)
         }
         presenting.dismiss(viewController)
@@ -223,6 +226,13 @@ public final class HybridViewController: HybridViewControllerSpec {
       } catch {
         UIErrorHandler.report(error)
       }
+    }
+  }
+
+  /// Forgets `animator` unless the controller was presented again and `key` now has a newer animator.
+  private func forgetAnimator(_ animator: NitroModalPresentationAnimator?, forKey key: ObjectIdentifier) {
+    if let animator, presentationAnimators[key] === animator {
+      presentationAnimators.removeValue(forKey: key)
     }
   }
 

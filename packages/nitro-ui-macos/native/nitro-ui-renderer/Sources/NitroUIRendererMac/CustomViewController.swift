@@ -215,7 +215,8 @@ public enum NitroKeyEvents {
       NSPageDownFunctionKey: "UIKeyInputPageDown",
       NSHomeFunctionKey: "UIKeyInputHome",
       NSEndFunctionKey: "UIKeyInputEnd",
-      NSDeleteFunctionKey: "UIKeyInputDelete",
+      0x1B: "UIKeyInputEscape",
+      // UIKeyCommand.inputDelete is the backspace character.
       0x7F: "\u{8}",
       0x03: "\r",
     ]
