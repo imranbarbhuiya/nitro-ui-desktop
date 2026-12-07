@@ -63,12 +63,19 @@ async function stagePassthroughPackage(
   await pruneUnexpectedEntries(stageRoot, destinationDir, expected)
 }
 
+/** Mac replacements for directories of upstream native modules, by package name and top-level entry. */
+const MODULE_ENTRY_OVERLAYS: Record<string, Record<string, string>> = {
+  'nitro-mmkv': { ios: 'nitro-mmkv/ios' },
+}
+
 async function stageSwiftPackage(
   stageRoot: string,
   destinationDir: string,
   sourceDir: string,
   includeTopLevelFiles: boolean,
   addedPlatform?: string,
+  /** Top-level entries linked to another directory instead of the one in `sourceDir`. */
+  replacedEntries: Record<string, string> = {},
 ): Promise<void> {
   await mkdir(destinationDir, { recursive: true })
   const manifest = await readFile(join(sourceDir, 'Package.swift'), 'utf8')
@@ -80,7 +87,7 @@ async function stageSwiftPackage(
     if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'Package.swift') continue
     if (entry.isDirectory() === false && entry.isSymbolicLink() === false && includeTopLevelFiles === false) continue
     expected.add(entry.name)
-    await linkPath(join(destinationDir, entry.name), join(sourceDir, entry.name), stageRoot)
+    await linkPath(join(destinationDir, entry.name), replacedEntries[entry.name] ?? join(sourceDir, entry.name), stageRoot)
   }
   await pruneUnexpectedEntries(stageRoot, destinationDir, expected)
 }
@@ -424,10 +431,15 @@ export async function prepareMacOS(
         macSourceRelative: 'macos',
       })
     } else {
-      await stageSwiftPackage(macosStageRoot, destination, module.directory, false, module.forced ? macOSPlatformClause(config.minimumMacOS) : undefined)
-      if (module.packageName === 'nitro-mmkv') {
-        await linkPath(join(destination, 'ios'), join(overlayRoot, 'nitro-mmkv/ios'), macosStageRoot)
-      }
+      const overlays = Object.entries(MODULE_ENTRY_OVERLAYS[module.packageName] ?? {})
+      await stageSwiftPackage(
+        macosStageRoot,
+        destination,
+        module.directory,
+        false,
+        module.forced ? macOSPlatformClause(config.minimumMacOS) : undefined,
+        Object.fromEntries(overlays.map(([entry, overlay]) => [entry, join(overlayRoot, overlay)])),
+      )
     }
   }
 
