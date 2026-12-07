@@ -14,10 +14,20 @@ final class NitroMaskedView: FlippedView {
 
   private var maskView: NSView?
 
+  deinit {
+    if let maskView {
+      Self.hostsByMaskRoot.removeObject(forKey: maskView)
+    }
+  }
+
   func setMaskView(_ view: NSView?) {
     guard maskView !== view else { return }
     if let maskView {
       Self.hostsByMaskRoot.removeObject(forKey: maskView)
+    }
+    // The old mask element's layer may become a sublayer again, so stop using it as the mask now.
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      ensureLayer().mask = nil
     }
     maskView = view
     if let view {
@@ -192,13 +202,10 @@ final class HybridMaskedView: HybridMaskedViewSpec {
   }
 
   private func updateMask() {
-    for (index, child) in children.enumerated() {
-      if index == 0 {
-        child.removeFromSuperview()
-      } else if child.superview !== view {
-        view.addSubview(child)
-      }
-    }
+    children.first?.removeFromSuperview()
     view.setMaskView(children.first)
+    for child in children.dropFirst() where child.superview !== view {
+      view.addSubview(child)
+    }
   }
 }

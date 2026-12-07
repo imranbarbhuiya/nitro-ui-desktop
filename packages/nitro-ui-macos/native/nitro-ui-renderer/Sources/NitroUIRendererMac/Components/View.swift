@@ -133,6 +133,7 @@ public extension View {
         NitroAnimationContext.performApplyingModel {
           self.view.alphaValue = alpha
         }
+        NitroMaskedView.invalidateMask(containing: view)
         session.recordLayerChange(
           layer: layer,
           keyPath: "opacity",
@@ -150,11 +151,13 @@ public extension View {
       NitroAnimationContext.performWithoutImplicitAnimations {
         self.view.alphaValue = alpha
       }
+      NitroMaskedView.invalidateMask(containing: view)
     }
   }
 
   func setHidden(hidden: Bool) {
     view.isHidden = hidden
+    NitroMaskedView.invalidateMask(containing: view)
   }
 
   var borderWidth: Double? {
@@ -651,6 +654,7 @@ public extension View where Self: HybridViewSpec {
     let childView = try getAllowedChildView(child: child)
     styledContent.addSubview(childView)
     child.parentReference = self
+    NitroMaskedView.invalidateMask(containing: view)
   }
 
   func insertBefore(child: any HybridViewSpec, beforeChild: any HybridViewSpec) throws {
@@ -661,12 +665,14 @@ public extension View where Self: HybridViewSpec {
     }
     styledContent.addSubview(childView, positioned: .below, relativeTo: beforeChildView)
     child.parentReference = self
+    NitroMaskedView.invalidateMask(containing: view)
   }
 
   func removeChild(child: any HybridViewSpec) throws {
     let childView = try getAllowedChildView(child: child)
     childView.removeFromSuperview()
     child.parentReference = nil
+    NitroMaskedView.invalidateMask(containing: view)
   }
 
   private func getAllowedChildView(child: any HybridViewSpec) throws -> NSView {
