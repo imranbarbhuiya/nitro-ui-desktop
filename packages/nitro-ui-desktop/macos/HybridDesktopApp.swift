@@ -15,8 +15,8 @@ private final class DesktopAppState {
   var screenListeners: [UUID: any Callback<[DisplayInfo], Void>] = [:]
   var powerListeners: [UUID: any Callback<PowerEventType, Void>] = [:]
   /// Opened files and URLs that arrived while no listener of that kind was registered.
-  private var pendingOpenFiles: [[String]] = []
-  private var pendingOpenUrls: [String] = []
+  private var pendingOpenFiles = PendingEvents<[String]>()
+  private var pendingOpenUrls = PendingEvents<String>()
 
   private var lockFD: Int32 = -1
   private var secondInstanceObserver: NSObjectProtocol?
@@ -51,6 +51,8 @@ private final class DesktopAppState {
     secondInstanceListeners.removeAll()
     screenListeners.removeAll()
     powerListeners.removeAll()
+    pendingOpenFiles.removeAll()
+    pendingOpenUrls.removeAll()
     releaseSingleInstanceLock()
     removeScreenObserver()
     removePowerObservers()
@@ -96,14 +98,14 @@ private final class DesktopAppState {
       }
     }
     if !files.isEmpty {
-      if openFilesListeners.isEmpty {
+      if openFilesListeners.isEmpty || !pendingOpenFiles.isEmpty {
         pendingOpenFiles.append(files)
       } else {
         emitOpenFiles(files)
       }
     }
     for urlString in nonFileURLs {
-      if openUrlListeners.isEmpty {
+      if openUrlListeners.isEmpty || !pendingOpenUrls.isEmpty {
         pendingOpenUrls.append(urlString)
       } else {
         emitOpenUrl(urlString)
@@ -129,9 +131,7 @@ private final class DesktopAppState {
     guard !pendingOpenFiles.isEmpty else { return }
     DispatchQueue.main.async { [weak self] in
       guard let self, !self.openFilesListeners.isEmpty else { return }
-      let pending = self.pendingOpenFiles
-      self.pendingOpenFiles.removeAll()
-      for files in pending {
+      for files in self.pendingOpenFiles.takeAll() {
         self.emitOpenFiles(files)
       }
     }
@@ -142,9 +142,7 @@ private final class DesktopAppState {
     guard !pendingOpenUrls.isEmpty else { return }
     DispatchQueue.main.async { [weak self] in
       guard let self, !self.openUrlListeners.isEmpty else { return }
-      let pending = self.pendingOpenUrls
-      self.pendingOpenUrls.removeAll()
-      for url in pending {
+      for url in self.pendingOpenUrls.takeAll() {
         self.emitOpenUrl(url)
       }
     }

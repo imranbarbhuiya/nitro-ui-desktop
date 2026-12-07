@@ -45,6 +45,34 @@ struct OrderedListeners<Listener> {
   }
 }
 
+/// Events that arrived while nobody listened, such as the files an app was launched with. They
+/// are delivered in order to the first listener, and later events wait behind them until then.
+/// Holds at most `capacity` events, dropping the oldest, and is cleared on reload.
+struct PendingEvents<Event> {
+  private static var capacity: Int { 64 }
+  private var events: [Event] = []
+
+  var isEmpty: Bool {
+    events.isEmpty
+  }
+
+  mutating func append(_ event: Event) {
+    events.append(event)
+    if events.count > Self.capacity {
+      events.removeFirst(events.count - Self.capacity)
+    }
+  }
+
+  mutating func takeAll() -> [Event] {
+    defer { events.removeAll() }
+    return events
+  }
+
+  mutating func removeAll() {
+    events.removeAll()
+  }
+}
+
 /// Coordinates runtime-reload teardown across all desktop subsystems (windows, trays,
 /// shortcuts, app listeners) via `NitroDesktopHostDelegate.beforeReloadHandler`.
 ///
