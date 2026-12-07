@@ -145,6 +145,10 @@ final class NitroWindow: NSWindow {
     if let controller = contentViewController, NitroKeyEvents.dispatch(event, from: controller) {
       return
     }
+    if NitroKeyEvents.isEscape(event) {
+      NitroKeyEvents.cancel(in: self)
+      return
+    }
     if event.keyCode == 48 || event.charactersIgnoringModifiers == "\t" {
       let forward = !event.modifierFlags.contains(.shift)
       if NitroKeyboardFocusRing.focusFirst(in: self, forward: forward) {

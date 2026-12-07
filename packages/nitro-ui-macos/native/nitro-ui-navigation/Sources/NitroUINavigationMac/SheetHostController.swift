@@ -18,6 +18,10 @@ private final class SheetHostView: NSView {
     if let controller, NitroKeyEvents.dispatch(event, from: controller) {
       return
     }
+    if NitroKeyEvents.isEscape(event), let window {
+      NitroKeyEvents.cancel(in: window)
+      return
+    }
     super.keyDown(with: event)
   }
 

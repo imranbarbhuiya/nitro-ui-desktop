@@ -182,6 +182,18 @@ public enum NitroKeyEvents {
       .handleOwnKeyListeners(event, requireCommandOrControl: requireCommandOrControl) ?? false
   }
 
+  public static func isEscape(_ event: NSEvent) -> Bool {
+    event.keyCode == 53 && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+  }
+
+  /// Sends `cancelOperation(_:)` up the responder chain from the window's first responder, which is what
+  /// Escape means. Key events that reach a window's `keyDown(with:)` do not get that mapping on their own.
+  @MainActor
+  public static func cancel(in window: NSWindow) {
+    let responder = window.firstResponder ?? window
+    responder.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+  }
+
   /// The key name a listener registers for: the character, or the iOS `UIKeyInput*` name for special keys.
   static func keyName(for event: NSEvent) -> String? {
     guard let characters = event.charactersIgnoringModifiers, let scalar = characters.unicodeScalars.first else {
