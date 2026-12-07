@@ -1,0 +1,62 @@
+import { describe, expect, test } from 'bun:test'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { syncInfoPlist } from '../src/build'
+import { runCapture } from '../src/run'
+
+const config = { name: 'My App', product: 'MyApp', bundleId: 'com.example.app', version: '1.2.3', buildNumber: '7', minimumMacOS: '13.0' }
+
+async function readPlist(path: string): Promise<Record<string, unknown>> {
+  const result = await runCapture(['plutil', '-convert', 'json', '-o', '-', path], { cwd: tmpdir() })
+  return JSON.parse(result.stdout) as Record<string, unknown>
+}
+
+async function synced(release: boolean, source?: string): Promise<Record<string, unknown>> {
+  const root = await mkdtemp(join(tmpdir(), 'nitro-macos-plist-'))
+  try {
+    let sourcePlist: string | undefined
+    if (source !== undefined) {
+      sourcePlist = join(root, 'Info.plist')
+      await writeFile(sourcePlist, source)
+    }
+    const destination = join(root, 'Built.plist')
+    await syncInfoPlist({ root: root, config: config, sourcePlist: sourcePlist, plistDestination: destination, hasIcon: true, release: release })
+    return await readPlist(destination)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+const customPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>NSAppTransportSecurity</key><dict><key>NSExceptionDomains</key><dict/></dict>
+  <key>NSBonjourServices</key><array><string>_mine._tcp</string></array>
+  <key>NSLocalNetworkUsageDescription</key><string>Mine.</string>
+</dict></plist>
+`
+
+describe('Info.plist', () => {
+  test('Release gets the app keys and no dev server access', async () => {
+    const plist = await synced(true)
+    expect(plist).toMatchObject({ CFBundleName: 'My App', CFBundleExecutable: 'MyApp', CFBundleShortVersionString: '1.2.3', CFBundleIconFile: 'AppIcon' })
+    expect(plist.NSAppTransportSecurity).toBeUndefined()
+    expect(plist.NSBonjourServices).toBeUndefined()
+    expect(plist.NSLocalNetworkUsageDescription).toBeUndefined()
+  })
+
+  test('Debug may reach and discover dev servers on the local network', async () => {
+    const plist = await synced(false)
+    expect(plist.NSAppTransportSecurity).toEqual({ NSAllowsLocalNetworking: true })
+    expect(plist.NSBonjourServices).toEqual(['_nitroui._tcp'])
+    expect(plist.NSLocalNetworkUsageDescription).toBe('Find NitroUI dev servers on your network.')
+  })
+
+  test('Debug keeps what the app already declares', async () => {
+    const plist = await synced(false, customPlist)
+    expect(plist.NSAppTransportSecurity).toEqual({ NSExceptionDomains: {}, NSAllowsLocalNetworking: true })
+    expect(plist.NSBonjourServices).toEqual(['_mine._tcp', '_nitroui._tcp'])
+    expect(plist.NSLocalNetworkUsageDescription).toBe('Mine.')
+  })
+})

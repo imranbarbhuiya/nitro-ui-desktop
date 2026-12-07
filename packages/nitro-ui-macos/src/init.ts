@@ -294,11 +294,6 @@ struct ${product}Main {
   <string>1</string>
   <key>LSMinimumSystemVersion</key>
   <string>${xmlMinMacOS}</string>
-  <key>NSAppTransportSecurity</key>
-  <dict>
-    <key>NSAllowsLocalNetworking</key>
-    <true/>
-  </dict>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSPrincipalClass</key>

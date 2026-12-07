@@ -52,6 +52,8 @@ During every build, `build` copies `macos/Info.plist` (or `config.infoPlist`) in
 - `LSMinimumSystemVersion` → `minimumMacOS`
 - `CFBundleIconFile` → `"AppIcon"` (when an icon is installed)
 
+Debug builds also get what the dev tools need to reach a dev server, keeping any value `macos/Info.plist` already sets: `NSAppTransportSecurity` → `NSAllowsLocalNetworking` (plain HTTP to `localhost` and the local network), `_nitroui._tcp` in `NSBonjourServices`, and an `NSLocalNetworkUsageDescription`. Release builds don't connect to a dev server and get none of these; add them to `macos/Info.plist` yourself if the app itself talks to local network services.
+
 Edit version, bundle ID, display name, and `minimumMacOS` in `macos/config.json` (and keep `macos/Package.swift`'s `.macOS(...)` matching `minimumMacOS`). Add custom keys (such as URL schemes, usage descriptions, or document types) directly to `macos/Info.plist`.
 
 If `macos/Entitlements.plist` exists, `codesign` embeds it when signing. The scaffolded file grants only `com.apple.security.network.client`.

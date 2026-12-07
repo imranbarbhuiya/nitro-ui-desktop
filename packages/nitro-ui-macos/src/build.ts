@@ -261,20 +261,62 @@ async function installAppIcon(options: {
   throw new Error(`Unsupported icon format "${iconSource}". Provide a .icns, .iconset directory, or .png file.`)
 }
 
-async function setPlistString(plistPath: string, key: string, value: string, cwd: string): Promise<void> {
-  const result = await runCapture(['plutil', '-replace', key, '-string', value, plistPath], { cwd: cwd })
+/** Runs `plutil <action> <keyPath> ...value <plistPath>`, throwing with plutil's message when it fails. */
+async function editPlist(plistPath: string, action: '-replace' | '-insert', keyPath: string, value: string[], cwd: string): Promise<void> {
+  const result = await runCapture(['plutil', action, keyPath, ...value, plistPath], { cwd: cwd })
   if (result.exitCode !== 0) {
     const details = result.stderr.trim() || result.stdout.trim()
-    throw new Error(`plutil failed setting ${key}: ${details}`)
+    throw new Error(`plutil failed setting ${keyPath}: ${details}`)
   }
 }
 
-async function syncInfoPlist(options: {
+async function setPlistString(plistPath: string, key: string, value: string, cwd: string): Promise<void> {
+  await editPlist(plistPath, '-replace', key, ['-string', value], cwd)
+}
+
+async function hasPlistValue(plistPath: string, keyPath: string, cwd: string): Promise<boolean> {
+  const result = await runCapture(['plutil', '-extract', keyPath, 'xml1', '-o', '-', plistPath], { cwd: cwd })
+  return result.exitCode === 0
+}
+
+/** The array or dictionary at `keyPath`, or `undefined` when the plist doesn't have it. */
+async function readPlistCollection(plistPath: string, keyPath: string, cwd: string): Promise<unknown> {
+  const result = await runCapture(['plutil', '-extract', keyPath, 'json', '-o', '-', plistPath], { cwd: cwd })
+  if (result.exitCode !== 0) return undefined
+  const value: unknown = JSON.parse(result.stdout)
+  return value
+}
+
+const DEV_SERVER_BONJOUR_SERVICE = '_nitroui._tcp'
+
+/**
+ * Lets the Debug app reach a dev server over plain HTTP on the local network and find dev servers with Bonjour, like
+ * the NitroUI iOS template. Release builds never connect to a dev server, so their Info.plist gets none of this.
+ * Values already in the app's Info.plist are kept.
+ */
+async function addDevServerAccess(plistPath: string, cwd: string): Promise<void> {
+  if ((await hasPlistValue(plistPath, 'NSAppTransportSecurity', cwd)) === false) {
+    await editPlist(plistPath, '-insert', 'NSAppTransportSecurity', ['-dictionary'], cwd)
+  }
+  await editPlist(plistPath, '-replace', 'NSAppTransportSecurity.NSAllowsLocalNetworking', ['-bool', 'YES'], cwd)
+  const services = await readPlistCollection(plistPath, 'NSBonjourServices', cwd)
+  if (services === undefined) {
+    await editPlist(plistPath, '-insert', 'NSBonjourServices', ['-json', JSON.stringify([DEV_SERVER_BONJOUR_SERVICE])], cwd)
+  } else if (Array.isArray(services) && services.includes(DEV_SERVER_BONJOUR_SERVICE) === false) {
+    await editPlist(plistPath, '-insert', 'NSBonjourServices', ['-string', DEV_SERVER_BONJOUR_SERVICE, '-append'], cwd)
+  }
+  if ((await hasPlistValue(plistPath, 'NSLocalNetworkUsageDescription', cwd)) === false) {
+    await editPlist(plistPath, '-insert', 'NSLocalNetworkUsageDescription', ['-string', 'Find NitroUI dev servers on your network.'], cwd)
+  }
+}
+
+export async function syncInfoPlist(options: {
   root: string
-  config: ResolvedMacOSConfig
+  config: Pick<ResolvedMacOSConfig, 'name' | 'product' | 'bundleId' | 'version' | 'buildNumber' | 'minimumMacOS'>
   sourcePlist: string | undefined
   plistDestination: string
   hasIcon: boolean
+  release: boolean
 }): Promise<void> {
   const { root, config, sourcePlist, plistDestination, hasIcon } = options
   if (sourcePlist !== undefined) {
@@ -310,6 +352,7 @@ async function syncInfoPlist(options: {
   if (hasIcon) {
     await setPlistString(plistDestination, 'CFBundleIconFile', 'AppIcon', root)
   }
+  if (options.release === false) await addDevServerAccess(plistDestination, root)
 }
 
 /** Stamps the active macOS SDK version onto the binary so AppKit uses its current appearance (e.g. Liquid Glass). */
@@ -545,6 +588,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     sourcePlist: bundleInputs.infoPlist,
     plistDestination: join(contentsDir, 'Info.plist'),
     hasIcon: hasIcon,
+    release: release,
   })
   await compileAssetCatalogIfNonEmpty({
     root: root,
