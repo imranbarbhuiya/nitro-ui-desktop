@@ -45,31 +45,44 @@ struct OrderedListeners<Listener> {
   }
 }
 
-/// Events that arrived while nobody listened, such as the files an app was launched with. They
-/// are delivered in order to the first listener, and later events wait behind them until then.
-/// Holds at most `capacity` events, dropping the oldest, and is cleared on reload.
-struct PendingEvents<Event> {
+/// Delivers events in arrival order, queueing those that arrive while nobody listens (such as
+/// the files an app was launched with) until a listener registers. While queued events exist or
+/// are being delivered, new events wait behind them, so a listener that runs a nested run loop
+/// (a modal alert) or removes itself never sees events out of order or loses one. Holds at most
+/// `capacity` queued events, dropping the oldest.
+final class EventQueue<Event> {
   private static var capacity: Int { 64 }
-  private var events: [Event] = []
+  private var queue: [Event] = []
+  private var isFlushing = false
 
   var isEmpty: Bool {
-    events.isEmpty
+    queue.isEmpty
   }
 
-  mutating func append(_ event: Event) {
-    events.append(event)
-    if events.count > Self.capacity {
-      events.removeFirst(events.count - Self.capacity)
+  /// Emits `event` now, or queues it when nobody listens or earlier events are still waiting.
+  func send(_ event: Event, hasListeners: Bool, emit: (Event) -> Void) {
+    guard hasListeners, queue.isEmpty, !isFlushing else {
+      queue.append(event)
+      if queue.count > Self.capacity {
+        queue.removeFirst(queue.count - Self.capacity)
+      }
+      return
+    }
+    emit(event)
+  }
+
+  /// Emits queued events one at a time while `hasListeners()` stays true.
+  func flush(hasListeners: () -> Bool, emit: (Event) -> Void) {
+    guard !isFlushing else { return }
+    isFlushing = true
+    defer { isFlushing = false }
+    while hasListeners(), !queue.isEmpty {
+      emit(queue.removeFirst())
     }
   }
 
-  mutating func takeAll() -> [Event] {
-    defer { events.removeAll() }
-    return events
-  }
-
-  mutating func removeAll() {
-    events.removeAll()
+  func removeAll() {
+    queue.removeAll()
   }
 }
 

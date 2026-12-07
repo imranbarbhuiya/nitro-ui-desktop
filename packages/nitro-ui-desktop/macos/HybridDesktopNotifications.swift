@@ -23,13 +23,13 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
 
   private var listeners: [UUID: any Callback<NotificationClickEvent, Void>] = [:]
   /// Clicks that arrived while no listener was registered, such as the click that launched the app.
-  private var pendingClicks = PendingEvents<NotificationClickEvent>()
+  private let clickEvents = EventQueue<NotificationClickEvent>()
 
   private override init() {
     super.init()
     DesktopLifecycleCoordinator.shared.addReloadHook { [weak self] in
       self?.listeners.removeAll()
-      self?.pendingClicks.removeAll()
+      self?.clickEvents.removeAll()
     }
   }
 
@@ -55,13 +55,11 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
     ensureInstalled()
     let token = UUID()
     listeners[token] = listener
-    if !pendingClicks.isEmpty {
+    if !clickEvents.isEmpty {
       // Deliver after `onClick` returns, like a click that arrives later.
       DispatchQueue.main.async { [weak self] in
-        guard let self, !self.listeners.isEmpty else { return }
-        for event in self.pendingClicks.takeAll() {
-          self.emit(event)
-        }
+        guard let self else { return }
+        self.clickEvents.flush(hasListeners: { !self.listeners.isEmpty }, emit: self.emit)
       }
     }
     return DesktopSubscription(remove: .native { [weak self] in
@@ -71,11 +69,7 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
 
   @MainActor
   func dispatchClickEvent(_ event: NotificationClickEvent) {
-    guard !listeners.isEmpty, pendingClicks.isEmpty else {
-      pendingClicks.append(event)
-      return
-    }
-    emit(event)
+    clickEvents.send(event, hasListeners: !listeners.isEmpty, emit: emit)
   }
 
   @MainActor
@@ -148,6 +142,10 @@ private actor NotificationCategoryStore {
   private static let identifierPrefix = "nitro.desktop.category."
 
   private var lastUpdate: Task<Void, Never>?
+  /// Categories this process added recently. A request shown right away is briefly neither pending
+  /// nor delivered after `add` returns, so these are kept even when the system does not list them.
+  private static let recentCapacity = 32
+  private var recentCategoryIDs: [String] = []
 
   static func category(for actions: [NotificationAction]) -> UNNotificationCategory {
     let unActions = actions.map { action in
@@ -164,10 +162,18 @@ private actor NotificationCategoryStore {
 
   func add(_ request: UNNotificationRequest, category: UNNotificationCategory?) async throws {
     let previous = lastUpdate
+    if let category {
+      recentCategoryIDs.removeAll { $0 == category.identifier }
+      recentCategoryIDs.append(category.identifier)
+      if recentCategoryIDs.count > Self.recentCapacity {
+        recentCategoryIDs.removeFirst(recentCategoryIDs.count - Self.recentCapacity)
+      }
+    }
+    let keep = Set(recentCategoryIDs)
     let step = Task { () -> Result<Void, any Error> in
       await previous?.value
       if let category {
-        await Self.replaceUnusedCategories(adding: category)
+        await Self.replaceUnusedCategories(adding: category, keeping: keep)
       }
       do {
         try await UNUserNotificationCenter.current().add(request)
@@ -180,10 +186,11 @@ private actor NotificationCategoryStore {
     try await step.value.get()
   }
 
-  private static func replaceUnusedCategories(adding category: UNNotificationCategory) async {
+  private static func replaceUnusedCategories(adding category: UNNotificationCategory, keeping recent: Set<String>) async {
     let center = UNUserNotificationCenter.current()
     let existing = await center.notificationCategories()
-    var inUse = Set(await center.deliveredNotifications().map(\.request.content.categoryIdentifier))
+    var inUse = recent
+    inUse.formUnion(await center.deliveredNotifications().map(\.request.content.categoryIdentifier))
     inUse.formUnion(await center.pendingNotificationRequests().map(\.content.categoryIdentifier))
     var updated = existing.filter { !$0.identifier.hasPrefix(identifierPrefix) || inUse.contains($0.identifier) }
     updated.update(with: category)

@@ -15,8 +15,8 @@ private final class DesktopAppState {
   var screenListeners: [UUID: any Callback<[DisplayInfo], Void>] = [:]
   var powerListeners: [UUID: any Callback<PowerEventType, Void>] = [:]
   /// Opened files and URLs that arrived while no listener of that kind was registered.
-  private var pendingOpenFiles = PendingEvents<[String]>()
-  private var pendingOpenUrls = PendingEvents<String>()
+  private let openFilesEvents = EventQueue<[String]>()
+  private let openUrlEvents = EventQueue<String>()
 
   private var lockFD: Int32 = -1
   private var secondInstanceObserver: NSObjectProtocol?
@@ -51,8 +51,8 @@ private final class DesktopAppState {
     secondInstanceListeners.removeAll()
     screenListeners.removeAll()
     powerListeners.removeAll()
-    pendingOpenFiles.removeAll()
-    pendingOpenUrls.removeAll()
+    openFilesEvents.removeAll()
+    openUrlEvents.removeAll()
     releaseSingleInstanceLock()
     removeScreenObserver()
     removePowerObservers()
@@ -98,18 +98,10 @@ private final class DesktopAppState {
       }
     }
     if !files.isEmpty {
-      if openFilesListeners.isEmpty || !pendingOpenFiles.isEmpty {
-        pendingOpenFiles.append(files)
-      } else {
-        emitOpenFiles(files)
-      }
+      openFilesEvents.send(files, hasListeners: !openFilesListeners.isEmpty, emit: emitOpenFiles)
     }
     for urlString in nonFileURLs {
-      if openUrlListeners.isEmpty || !pendingOpenUrls.isEmpty {
-        pendingOpenUrls.append(urlString)
-      } else {
-        emitOpenUrl(urlString)
-      }
+      openUrlEvents.send(urlString, hasListeners: !openUrlListeners.isEmpty, emit: emitOpenUrl)
     }
   }
 
@@ -128,23 +120,19 @@ private final class DesktopAppState {
   /// Delivers files opened before the first `onOpenFiles` listener (for example at launch),
   /// on the next main-loop turn so the listener is called after `onOpenFiles` returns.
   func flushPendingOpenFiles() {
-    guard !pendingOpenFiles.isEmpty else { return }
+    guard !openFilesEvents.isEmpty else { return }
     DispatchQueue.main.async { [weak self] in
-      guard let self, !self.openFilesListeners.isEmpty else { return }
-      for files in self.pendingOpenFiles.takeAll() {
-        self.emitOpenFiles(files)
-      }
+      guard let self else { return }
+      self.openFilesEvents.flush(hasListeners: { !self.openFilesListeners.isEmpty }, emit: self.emitOpenFiles)
     }
   }
 
   /// Delivers URLs opened before the first `onOpenUrl` listener, like `flushPendingOpenFiles`.
   func flushPendingOpenUrls() {
-    guard !pendingOpenUrls.isEmpty else { return }
+    guard !openUrlEvents.isEmpty else { return }
     DispatchQueue.main.async { [weak self] in
-      guard let self, !self.openUrlListeners.isEmpty else { return }
-      for url in self.pendingOpenUrls.takeAll() {
-        self.emitOpenUrl(url)
-      }
+      guard let self else { return }
+      self.openUrlEvents.flush(hasListeners: { !self.openUrlListeners.isEmpty }, emit: self.emitOpenUrl)
     }
   }
 
