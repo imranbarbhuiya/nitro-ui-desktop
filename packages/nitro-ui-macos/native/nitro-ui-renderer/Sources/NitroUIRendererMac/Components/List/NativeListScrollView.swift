@@ -125,8 +125,11 @@ final class NativeListScrollView: NitroScrollViewBase {
 
   override func canScroll(vertical: Bool, towardStart: Bool) -> Bool {
     guard vertical != isHorizontal else { return false }
-    // A refreshable list overscrolls vertically even when its rows fit.
-    return super.canScroll(vertical: vertical, towardStart: towardStart) || (vertical && isRefreshControlEnabled)
+    if super.canScroll(vertical: vertical, towardStart: towardStart) {
+      return true
+    }
+    // A refreshable list that fits its viewport still takes a pull down from the top.
+    return vertical && isRefreshControlEnabled && towardStart && contentView.bounds.origin.y <= 0.5
   }
 
   override func willScroll(with event: NSEvent) {

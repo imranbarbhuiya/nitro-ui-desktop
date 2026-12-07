@@ -12,6 +12,7 @@ extension SelfTestRunner {
     await runListCellAccountingChecks(contentView: contentView)
     await runListShortRowFillChecks(contentView: contentView)
     runOverlayScrollerChecks(contentView: contentView)
+    await runRefreshableListFitsChecks(window: window, contentView: contentView)
 
     await resetListFixture(contentView: contentView)
   }
@@ -140,5 +141,101 @@ extension SelfTestRunner {
       scrollView.scrollerStyle = .overlay
     }
     record("listFix.overlayScrollersKept", passed: passed, detail: details.joined(separator: " | "))
+  }
+
+  // MARK: - Refreshable list that fits its viewport
+
+  /// A swipe up over a refreshable list whose rows fit belongs to the enclosing view, while a pull
+  /// down from the top still refreshes it.
+  private func runRefreshableListFitsChecks(window: NSWindow, contentView: NSView) async {
+    _ = evalJS("globalThis.__nitroListBridge.loadBulk(2); 'ok'")
+    _ = evalJS("globalThis.__nitroListBridge.resetRefreshCount(); 'ok'")
+    await sleepMs(120)
+    guard let list = allSubviews(in: contentView).compactMap({ $0 as? NSScrollView }).first else {
+      record("listFix.refreshableFits.found", passed: false, detail: "No list scroll view")
+      return
+    }
+    let point = list.convert(NSPoint(x: list.bounds.midX, y: list.bounds.midY), to: nil)
+    let fits = (listMetrics(in: contentView)?.maxScrollOffset.y ?? 1) == 0
+
+    var swipeTrace: [CGFloat] = []
+    await sendListTrackpad(in: window, at: point, deltas: [.zero], phase: .mayBegin)
+    for (index, step) in ([-4] + Array(repeating: -12, count: 8) as [CGFloat]).enumerated() {
+      await sendListTrackpad(in: window, at: point, deltas: [CGSize(width: 0, height: step)], phase: index == 0 ? .began : .changed)
+      swipeTrace.append(list.contentView.bounds.origin.y)
+    }
+    await sendListTrackpad(in: window, at: point, deltas: [.zero], phase: .ended)
+    await sleepMs(400)
+    let swipeIgnored = swipeTrace.allSatisfy { abs($0) <= 0.5 }
+
+    var pullTrace: [CGFloat] = []
+    await sendListTrackpad(in: window, at: point, deltas: [.zero], phase: .mayBegin)
+    for (index, step) in ([4] + Array(repeating: 24, count: 8) as [CGFloat]).enumerated() {
+      await sendListTrackpad(in: window, at: point, deltas: [CGSize(width: 0, height: step)], phase: index == 0 ? .began : .changed)
+      pullTrace.append(list.contentView.bounds.origin.y)
+    }
+    await sendListTrackpad(in: window, at: point, deltas: [.zero], phase: .ended)
+    await sleepMs(500)
+    let refreshCount = Int(evalJS("String(globalThis.__nitroListBridge.getRefreshCount())") ?? "0") ?? 0
+
+    recordListFixUnlessDisplayAsleep(
+      "listFix.refreshableFitsYieldsSwipe",
+      passed: fits && swipeIgnored && refreshCount == 1,
+      detail: "fits=\(fits) swipeTrace=\(swipeTrace) pullTrace=\(pullTrace) refreshCount=\(refreshCount)"
+    )
+    _ = evalJS("globalThis.__nitroListBridge.setRefreshing(false); 'ok'")
+    _ = evalJS("globalThis.__nitroListBridge.loadBulk(60); 'ok'")
+    await sleepMs(120)
+  }
+
+  // MARK: - Helpers
+
+  private func recordListFixUnlessDisplayAsleep(_ name: String, passed: Bool, detail: String) {
+    let sleepState = DisplaySleepState.current()
+    if !passed && sleepState.isDisplayAsleepOrLocked {
+      recordSkipped(name, detail: "\(sleepState.description); \(detail)")
+    } else {
+      record(name, passed: passed, detail: detail)
+    }
+  }
+
+  /// Sends trackpad scroll events through the window, one display frame apart.
+  private func sendListTrackpad(in window: NSWindow, at windowPoint: NSPoint, deltas: [CGSize], phase: NSEvent.Phase) async {
+    let cgPhase: CGScrollPhase
+    switch phase {
+    case .mayBegin: cgPhase = .mayBegin
+    case .began: cgPhase = .began
+    case .ended: cgPhase = .ended
+    case .cancelled: cgPhase = .cancelled
+    default: cgPhase = .changed
+    }
+    for delta in deltas {
+      // A CGEvent copied from a window mouse event keeps that window for hit testing.
+      guard let base = NSEvent.mouseEvent(
+        with: .mouseMoved,
+        location: windowPoint,
+        modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber,
+        context: nil,
+        eventNumber: 0,
+        clickCount: 0,
+        pressure: 0
+      ), let cgEvent = base.cgEvent?.copy() else {
+        record("listFix.trackpad.makeEvent", passed: false, detail: "Failed to create a trackpad scroll event")
+        return
+      }
+      cgEvent.type = .scrollWheel
+      cgEvent.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+      cgEvent.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta.height))
+      cgEvent.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(delta.width))
+      cgEvent.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: Double(delta.height))
+      cgEvent.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: Double(delta.width))
+      cgEvent.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(cgPhase.rawValue))
+      if let event = NSEvent(cgEvent: cgEvent) {
+        window.sendEvent(event)
+      }
+      await sleepMs(8)
+    }
   }
 }
