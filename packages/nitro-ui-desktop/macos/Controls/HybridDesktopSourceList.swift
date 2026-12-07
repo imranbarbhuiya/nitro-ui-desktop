@@ -307,16 +307,20 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
     onReorderListener = nil
     onContextMenuActionListener = nil
     activeContextMenuTarget = nil
-    outlineView.contextMenuProvider = nil
-    outlineView.unregisterDraggedTypes()
-    outlineView.dataSource = nil
-    outlineView.delegate = nil
     delegateProxy.owner = nil
     rootNodes.removeAll()
     nodesById.removeAll()
-    outlineView.reloadData()
-    outlineView.removeFromSuperview()
-    scrollView.documentView = nil
+    DesktopControlHelpers.onMainThread { [view, scrollView, outlineView, delegateProxy] in
+      withExtendedLifetime((view, delegateProxy)) {
+        outlineView.contextMenuProvider = nil
+        outlineView.unregisterDraggedTypes()
+        outlineView.dataSource = nil
+        outlineView.delegate = nil
+        outlineView.reloadData()
+        outlineView.removeFromSuperview()
+        scrollView.documentView = nil
+      }
+    }
   }
 
   // MARK: - Tree & Rendering

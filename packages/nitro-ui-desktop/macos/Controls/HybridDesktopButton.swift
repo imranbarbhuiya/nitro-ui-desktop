@@ -118,9 +118,7 @@ final class HybridDesktopButton: HybridNativeDesktopButtonSpec {
   func dispose() {
     onPressListener = nil
     onPressedChangeListener = nil
-    actionProxy.onAction = nil
-    button.target = nil
-    button.action = nil
+    DesktopControlHelpers.detachAction(of: button, proxy: actionProxy, host: view)
   }
 
   private func applyButtonStyle() {

@@ -180,6 +180,8 @@ tray.setOnClick((button) => {
 // Call tray.clearMenu() to remove the menu, and tray.remove() when unmounting.
 ```
 
+A tray stays in the menu bar until you call `remove()` or the runtime reloads, even if you drop your `DesktopTray` reference.
+
 ## Dialogs
 
 Export: `DesktopDialog`. Pass `parentWindow` (a `DesktopWindow`) to attach the panel as a sheet; omit it for a standalone modal panel.

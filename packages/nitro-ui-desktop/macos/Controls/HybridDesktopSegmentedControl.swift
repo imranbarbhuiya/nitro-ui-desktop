@@ -113,9 +113,7 @@ final class HybridDesktopSegmentedControl: HybridNativeDesktopSegmentedControlSp
   func dispose() {
     onSelectListener = nil
     onSelectedIndicesChangeListener = nil
-    actionProxy.onAction = nil
-    segmented.target = nil
-    segmented.action = nil
+    DesktopControlHelpers.detachAction(of: segmented, proxy: actionProxy, host: view)
   }
 
   private func applyTrackingMode() {

@@ -111,6 +111,28 @@ enum DesktopControlHelpers {
     }
   }
 
+  /// Runs AppKit teardown on the main thread. `deinit` can run on the JS garbage collector's
+  /// thread; teardown that starts there moves to the next main-loop turn, and the closure keeps
+  /// the AppKit objects it captures alive until then so they are also released on the main thread.
+  static func onMainThread(_ body: @escaping () -> Void) {
+    if Thread.isMainThread {
+      body()
+    } else {
+      DispatchQueue.main.async(execute: body)
+    }
+  }
+
+  /// Detaches a control from its action proxy on the main thread. Safe to call from `deinit`.
+  static func detachAction(of control: NSControl, proxy: ControlActionProxy, host: NSView) {
+    onMainThread {
+      withExtendedLifetime(host) {
+        proxy.onAction = nil
+        control.target = nil
+        control.action = nil
+      }
+    }
+  }
+
   static func applyWithoutAnimation(_ body: () -> Void) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)

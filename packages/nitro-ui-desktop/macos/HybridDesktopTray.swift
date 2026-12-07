@@ -24,23 +24,14 @@ private final class TrayMenuDelegate: NSObject, NSMenuDelegate {
 }
 
 final class HybridDesktopTray: HybridNativeDesktopTraySpec {
-  nonisolated(unsafe) private static var activeTrays: [ObjectIdentifier: WeakTrayBox] = [:]
+  /// Trays stay in the menu bar until `remove()` or a runtime reload, even when JS drops its
+  /// reference, so this registry holds them strongly.
+  nonisolated(unsafe) private static var activeTrays: [ObjectIdentifier: HybridDesktopTray] = [:]
   nonisolated(unsafe) static var activeTrayMenuForTesting: NSMenu?
   nonisolated(unsafe) private static var testingButtonOverride: TrayClickButton?
 
-  private final class WeakTrayBox {
-    weak var tray: HybridDesktopTray?
-    init(_ tray: HybridDesktopTray) { self.tray = tray }
-  }
-
   private static func findActiveTray(title: String) -> HybridDesktopTray? {
-    activeTrays = activeTrays.filter { $0.value.tray != nil }
-    for box in activeTrays.values {
-      if let tray = box.tray, !tray.isRemoved, tray.title == title {
-        return tray
-      }
-    }
-    return nil
+    return activeTrays.values.first { $0.title == title }
   }
 
   public static func simulateLeftClickForTesting(title: String) -> Bool {
@@ -79,7 +70,6 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
   }
 
   public static var activeTrayCountForTesting: Int {
-    activeTrays = activeTrays.filter { $0.value.tray != nil && $0.value.tray?.isRemoved == false }
     return activeTrays.count
   }
 
@@ -109,25 +99,21 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
     }
 
     let isTemplate = options.isTemplate ?? true
-    if let iconPath = options.iconPath, !iconPath.isEmpty {
-      try setIconFromFile(path: iconPath, isTemplate: isTemplate)
-    } else if let symbolName = options.symbolName, !symbolName.isEmpty {
-      try setIconFromSymbol(symbolName: symbolName, isTemplate: isTemplate)
+    do {
+      if let iconPath = options.iconPath, !iconPath.isEmpty {
+        try setIconFromFile(path: iconPath, isTemplate: isTemplate)
+      } else if let symbolName = options.symbolName, !symbolName.isEmpty {
+        try setIconFromSymbol(symbolName: symbolName, isTemplate: isTemplate)
+      }
+    } catch {
+      removeInternal()
+      throw error
     }
 
     reloadCleanupID = DesktopLifecycleCoordinator.shared.registerCleanup { [weak self] in
-      try? self?.remove()
+      self?.removeInternal()
     }
-    Self.activeTrays[ObjectIdentifier(self)] = WeakTrayBox(self)
-  }
-
-  deinit {
-    if let cleanupID = reloadCleanupID {
-      DesktopLifecycleCoordinator.shared.unregisterCleanup(cleanupID)
-    }
-    if !isRemoved {
-      removeInternal()
-    }
+    Self.activeTrays[ObjectIdentifier(self)] = self
   }
 
   var title: String {

@@ -109,9 +109,7 @@ final class HybridDesktopPopUpButton: HybridNativeDesktopPopUpButtonSpec {
 
   func dispose() {
     onSelectListener = nil
-    actionProxy.onAction = nil
-    popUp.target = nil
-    popUp.action = nil
+    DesktopControlHelpers.detachAction(of: popUp, proxy: actionProxy, host: view)
   }
 
   private func rebuildMenu() {
@@ -341,10 +339,10 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
     delegateProxy.onTextChange = nil
     delegateProxy.onSelectionChange = nil
     delegateProxy.onSubmit = nil
-    actionProxy.onAction = nil
-    comboBox.delegate = nil
-    comboBox.target = nil
-    comboBox.action = nil
+    DesktopControlHelpers.onMainThread { [comboBox] in
+      comboBox.delegate = nil
+    }
+    DesktopControlHelpers.detachAction(of: comboBox, proxy: actionProxy, host: view)
   }
 
   private func applyValue() {
@@ -544,10 +542,10 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     delegateProxy.onTextChange = nil
     delegateProxy.onSubmit = nil
     delegateProxy.onCancel = nil
-    actionProxy.onAction = nil
-    searchField.delegate = nil
-    searchField.target = nil
-    searchField.action = nil
+    DesktopControlHelpers.onMainThread { [searchField] in
+      searchField.delegate = nil
+    }
+    DesktopControlHelpers.detachAction(of: searchField, proxy: actionProxy, host: view)
   }
 
   private func applyValue() {
@@ -728,9 +726,7 @@ final class HybridDesktopDatePicker: HybridNativeDesktopDatePickerSpec {
 
   func dispose() {
     onValueChangeListener = nil
-    actionProxy.onAction = nil
-    picker.target = nil
-    picker.action = nil
+    DesktopControlHelpers.detachAction(of: picker, proxy: actionProxy, host: view)
   }
 
   private func applyStyle() {
@@ -872,12 +868,12 @@ final class HybridDesktopColorWell: HybridNativeDesktopColorWellSpec {
 
   func dispose() {
     onColorChangeListener = nil
-    actionProxy.onAction = nil
-    colorWell.target = nil
-    colorWell.action = nil
-    if colorWell.isActive {
-      colorWell.deactivate()
+    DesktopControlHelpers.onMainThread { [colorWell] in
+      if colorWell.isActive {
+        colorWell.deactivate()
+      }
     }
+    DesktopControlHelpers.detachAction(of: colorWell, proxy: actionProxy, host: view)
   }
 
   private func applyStyle() {

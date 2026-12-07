@@ -86,9 +86,7 @@ final class HybridDesktopSwitch: HybridNativeDesktopSwitchSpec {
 
   func dispose() {
     onValueChangeListener = nil
-    actionProxy.onAction = nil
-    switchControl.target = nil
-    switchControl.action = nil
+    DesktopControlHelpers.detachAction(of: switchControl, proxy: actionProxy, host: view)
   }
 
   private func applyValue() {
@@ -216,9 +214,7 @@ final class HybridDesktopCheckbox: HybridNativeDesktopCheckboxSpec {
 
   func dispose() {
     onChangeListener = nil
-    actionProxy.onAction = nil
-    checkbox.target = nil
-    checkbox.action = nil
+    DesktopControlHelpers.detachAction(of: checkbox, proxy: actionProxy, host: view)
   }
 
   private func applyState() {
@@ -362,10 +358,8 @@ final class HybridDesktopRadioGroup: HybridNativeDesktopRadioGroupSpec {
 
   func dispose() {
     onSelectListener = nil
-    actionProxy.onAction = nil
     for entry in buttons {
-      entry.button.target = nil
-      entry.button.action = nil
+      DesktopControlHelpers.detachAction(of: entry.button, proxy: actionProxy, host: view)
     }
   }
 

@@ -592,25 +592,31 @@ final class HybridDesktopViewAttachment: HybridNativeDesktopViewAttachmentSpec {
     onDragEnd = nil
     dragSourcePayload = nil
 
-    if let rightRec = secondaryClickRecognizer {
-      rightRec.onClick = nil
-      targetView?.removeGestureRecognizer(rightRec)
-      secondaryClickRecognizer = nil
-    }
-    if let middleRec = middleClickRecognizer {
-      middleRec.onClick = nil
-      targetView?.removeGestureRecognizer(middleRec)
-      middleClickRecognizer = nil
-    }
-    if let overlay = interactionView {
-      if overlay.window?.firstResponder === overlay {
-        _ = overlay.window?.makeFirstResponder(nil)
-      }
-      overlay.cleanup()
-      overlay.removeFromSuperview()
-      interactionView = nil
-    }
-    targetView?.toolTip = nil
+    let target = targetView
+    let rightRec = secondaryClickRecognizer
+    let middleRec = middleClickRecognizer
+    let overlay = interactionView
+    secondaryClickRecognizer = nil
+    middleClickRecognizer = nil
+    interactionView = nil
     targetView = nil
+    DesktopControlHelpers.onMainThread {
+      if let rightRec {
+        rightRec.onClick = nil
+        target?.removeGestureRecognizer(rightRec)
+      }
+      if let middleRec {
+        middleRec.onClick = nil
+        target?.removeGestureRecognizer(middleRec)
+      }
+      if let overlay {
+        if overlay.window?.firstResponder === overlay {
+          _ = overlay.window?.makeFirstResponder(nil)
+        }
+        overlay.cleanup()
+        overlay.removeFromSuperview()
+      }
+      target?.toolTip = nil
+    }
   }
 }

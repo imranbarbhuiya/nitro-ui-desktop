@@ -118,9 +118,7 @@ final class HybridDesktopSlider: HybridNativeDesktopSliderSpec {
 
   func dispose() {
     onValueChangeListener = nil
-    actionProxy.onAction = nil
-    slider.target = nil
-    slider.action = nil
+    DesktopControlHelpers.detachAction(of: slider, proxy: actionProxy, host: view)
   }
 
   private func applyValue() {
@@ -261,9 +259,7 @@ final class HybridDesktopStepper: HybridNativeDesktopStepperSpec {
 
   func dispose() {
     onValueChangeListener = nil
-    actionProxy.onAction = nil
-    stepper.target = nil
-    stepper.action = nil
+    DesktopControlHelpers.detachAction(of: stepper, proxy: actionProxy, host: view)
   }
 
   private func applyValue() {
@@ -397,10 +393,13 @@ final class HybridDesktopProgressIndicator: HybridNativeDesktopProgressIndicator
   }
 
   func dispose() {
-    view.onMovedToWindow = nil
-    if isAnimating {
-      indicator.stopAnimation(nil)
-      isAnimating = false
+    let wasAnimating = isAnimating
+    isAnimating = false
+    DesktopControlHelpers.onMainThread { [view, indicator] in
+      view.onMovedToWindow = nil
+      if wasAnimating {
+        indicator.stopAnimation(nil)
+      }
     }
   }
 

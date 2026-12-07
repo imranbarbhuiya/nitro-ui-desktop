@@ -148,15 +148,21 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     onSearchSubmitListener = nil
     onMenuSelectListener = nil
     onSidebarToggleListener = nil
-    view.onMovedToWindow = nil
-    if let window = attachedWindow, window.toolbar === toolbar {
-      window.toolbar = nil
-    }
-    toolbar?.delegate = nil
-    toolbar = nil
-    attachedWindow = nil
     toolbarDelegate.owner = nil
     clearItemCaches()
+    let window = attachedWindow
+    let detachedToolbar = toolbar
+    toolbar = nil
+    attachedWindow = nil
+    DesktopControlHelpers.onMainThread { [view, toolbarDelegate] in
+      withExtendedLifetime(toolbarDelegate) {
+        view.onMovedToWindow = nil
+        if let window, window.toolbar === detachedToolbar {
+          window.toolbar = nil
+        }
+        detachedToolbar?.delegate = nil
+      }
+    }
   }
 
   private func clearItemCaches() {
