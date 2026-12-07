@@ -1,9 +1,11 @@
 import { createElement, useEffect, useState } from 'react'
 import {
   createDesktopWindow,
+  DesktopApp,
   DesktopShortcuts,
   DesktopWindowManager,
   WindowToolbar,
+  type DesktopSubscription,
   type DesktopWindow,
   type ToolbarItemConfig,
 } from 'nitro-ui-desktop'
@@ -49,6 +51,8 @@ export interface DesktopApiFixBridge {
   rerenderUncontrolledToolbar: () => string
   getToolbarSearchEvents: () => string
   closeUncontrolledToolbarWindow: () => string
+  listenForOpenEvents: () => string
+  getOpenEvents: () => string
   prepareReloadCleanup: () => string
   getReloadCleanupState: () => string
 }
@@ -59,6 +63,8 @@ declare global {
 
 export function installDesktopApiFixBridge(): void {
   let toolbarWindow: DesktopWindow | undefined
+  let openSubscriptions: DesktopSubscription[] = []
+  const openEvents: { files: string[]; urls: string[] } = { files: [], urls: [] }
 
   globalThis.__nitroDesktopApiFixBridge = {
     openUncontrolledToolbarWindow: () => {
@@ -80,6 +86,28 @@ export function installDesktopApiFixBridge(): void {
       toolbarWindow?.destroy()
       toolbarWindow = undefined
       return 'ok'
+    },
+
+    listenForOpenEvents: () => {
+      openEvents.files = []
+      openEvents.urls = []
+      openSubscriptions = [
+        DesktopApp.onOpenFiles((files) => {
+          openEvents.files.push(...files)
+        }),
+        DesktopApp.onOpenUrl((url) => {
+          openEvents.urls.push(url)
+        }),
+      ]
+      return 'ok'
+    },
+
+    getOpenEvents: () => {
+      for (const subscription of openSubscriptions) {
+        subscription.remove()
+      }
+      openSubscriptions = []
+      return JSON.stringify(openEvents)
     },
 
     prepareReloadCleanup: () => {

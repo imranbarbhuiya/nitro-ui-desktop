@@ -22,6 +22,8 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
   nonisolated(unsafe) static let shared = DesktopNotificationCenterDelegate()
 
   private var listeners: [UUID: any Callback<NotificationClickEvent, Void>] = [:]
+  /// Clicks that arrived while no listener was registered, such as the click that launched the app.
+  private var pendingClicks: [NotificationClickEvent] = []
 
   private override init() {
     super.init()
@@ -52,6 +54,17 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
     ensureInstalled()
     let token = UUID()
     listeners[token] = listener
+    if !pendingClicks.isEmpty {
+      // Deliver after `onClick` returns, like a click that arrives later.
+      DispatchQueue.main.async { [weak self] in
+        guard let self, !self.listeners.isEmpty else { return }
+        let pending = self.pendingClicks
+        self.pendingClicks.removeAll()
+        for event in pending {
+          self.dispatchClickEvent(event)
+        }
+      }
+    }
     return DesktopSubscription(remove: .native { [weak self] in
       self?.listeners.removeValue(forKey: token)
     })
@@ -59,6 +72,10 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
 
   @MainActor
   func dispatchClickEvent(_ event: NotificationClickEvent) {
+    guard !listeners.isEmpty else {
+      pendingClicks.append(event)
+      return
+    }
     for listener in listeners.values {
       do {
         try listener.callSync(event)

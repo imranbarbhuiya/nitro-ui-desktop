@@ -6,6 +6,7 @@ extension SelfTestRunner {
   /// Desktop API regression checks. Runs after the first runtime reload, on the reloaded runtime.
   func runDesktopApiFixChecks() async {
     await runUncontrolledToolbarSearchCheck()
+    await runOpenEventsBeforeListenerCheck()
     // Reloads the runtime again, so it runs last.
     await runSecondReloadCleanupCheck()
   }
@@ -58,6 +59,23 @@ extension SelfTestRunner {
     )
     _ = apiFixBridge("closeUncontrolledToolbarWindow()")
     await sleepMs(60)
+  }
+
+  /// Files and URLs opened before the first listener (as at cold launch) reach the first listener.
+  private func runOpenEventsBeforeListenerCheck() async {
+    let fileURL = URL(fileURLWithPath: "/tmp/nitro-early-open.txt")
+    guard let deepLink = URL(string: "nitrodemo://early/1") else { return }
+    delegate.application(NSApp, open: [fileURL, deepLink])
+    _ = apiFixBridge("listenForOpenEvents()")
+    let receivedSynchronously = (apiFixJSON("getOpenEvents()") as? [String: [String]])?["urls"]?.isEmpty == false
+    _ = apiFixBridge("listenForOpenEvents()")
+    await sleepMs(80)
+    let events = apiFixJSON("getOpenEvents()") as? [String: [String]] ?? [:]
+    record(
+      "desktopApi.app.openEventsBufferedUntilListener",
+      passed: !receivedSynchronously && events["files"] == [fileURL.path] && events["urls"] == [deepLink.absoluteString],
+      detail: "receivedSynchronously=\(receivedSynchronously) events=\(events)"
+    )
   }
 
   /// Shortcuts and the last-window policy are reset on every reload, not only the first one.

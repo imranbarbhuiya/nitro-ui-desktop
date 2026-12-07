@@ -14,6 +14,9 @@ private final class DesktopAppState {
   var secondInstanceListeners: [UUID: any Callback<[String], Void>] = [:]
   var screenListeners: [UUID: any Callback<[DisplayInfo], Void>] = [:]
   var powerListeners: [UUID: any Callback<PowerEventType, Void>] = [:]
+  /// Opened files and URLs that arrived while no listener of that kind was registered.
+  private var pendingOpenFiles: [[String]] = []
+  private var pendingOpenUrls: [String] = []
 
   private var lockFD: Int32 = -1
   private var lockFilePath: String?
@@ -71,13 +74,56 @@ private final class DesktopAppState {
       }
     }
     if !files.isEmpty {
-      for listener in openFilesListeners.values {
-        do { try listener.callSync(files) } catch { DesktopErrorHandler.report(error) }
+      if openFilesListeners.isEmpty {
+        pendingOpenFiles.append(files)
+      } else {
+        emitOpenFiles(files)
       }
     }
     for urlString in nonFileURLs {
-      for listener in openUrlListeners.values {
-        do { try listener.callSync(urlString) } catch { DesktopErrorHandler.report(error) }
+      if openUrlListeners.isEmpty {
+        pendingOpenUrls.append(urlString)
+      } else {
+        emitOpenUrl(urlString)
+      }
+    }
+  }
+
+  private func emitOpenFiles(_ files: [String]) {
+    for listener in openFilesListeners.values {
+      do { try listener.callSync(files) } catch { DesktopErrorHandler.report(error) }
+    }
+  }
+
+  private func emitOpenUrl(_ url: String) {
+    for listener in openUrlListeners.values {
+      do { try listener.callSync(url) } catch { DesktopErrorHandler.report(error) }
+    }
+  }
+
+  /// Delivers files opened before the first `onOpenFiles` listener (for example at launch),
+  /// on the next main-loop turn so the listener is called after `onOpenFiles` returns.
+  func flushPendingOpenFiles() {
+    guard !pendingOpenFiles.isEmpty else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.openFilesListeners.isEmpty else { return }
+      let pending = self.pendingOpenFiles
+      self.pendingOpenFiles.removeAll()
+      for files in pending {
+        self.emitOpenFiles(files)
+      }
+    }
+  }
+
+  /// Delivers URLs opened before the first `onOpenUrl` listener, like `flushPendingOpenFiles`.
+  func flushPendingOpenUrls() {
+    guard !pendingOpenUrls.isEmpty else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.openUrlListeners.isEmpty else { return }
+      let pending = self.pendingOpenUrls
+      self.pendingOpenUrls.removeAll()
+      for url in pending {
+        self.emitOpenUrl(url)
       }
     }
   }
@@ -320,6 +366,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
     DesktopAppState.shared.ensureHooksInstalled()
     let token = UUID()
     DesktopAppState.shared.openFilesListeners[token] = listener
+    DesktopAppState.shared.flushPendingOpenFiles()
     return DesktopSubscription(remove: .native {
       DesktopAppState.shared.openFilesListeners.removeValue(forKey: token)
     })
@@ -329,6 +376,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
     DesktopAppState.shared.ensureHooksInstalled()
     let token = UUID()
     DesktopAppState.shared.openUrlListeners[token] = listener
+    DesktopAppState.shared.flushPendingOpenUrls()
     return DesktopSubscription(remove: .native {
       DesktopAppState.shared.openUrlListeners.removeValue(forKey: token)
     })

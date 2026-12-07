@@ -270,6 +270,8 @@ if (status === 'authorized' || status === 'provisional') {
 clickSub.remove()
 ```
 
+A click that arrives while no `onClick` listener is registered is queued and delivered to the next listener. To receive the click that launched the app, register `onClick` while the bundle first runs (at module scope), so the notification delegate is installed before launching finishes.
+
 ## Shell
 
 Export: `DesktopShell`.
@@ -336,6 +338,8 @@ urlSub.remove()
 screenSub.remove()
 powerSub.remove()
 ```
+
+Files and URLs that arrive before the first `onOpenFiles` or `onOpenUrl` listener, such as the ones the app was launched with, are queued and delivered to the first listener after it is registered.
 
 ## Global shortcuts
 
