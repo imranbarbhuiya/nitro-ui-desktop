@@ -34,9 +34,9 @@ if (isMacOS()) {
 
 ## Windows
 
-Exports: `createDesktopWindow`, `DesktopWindow`, `DesktopWindowManager`.
+Exports: `createDesktopWindow`, `DesktopWindow`, `DesktopWindowManager`, `addWindowDragRegion`.
 
-`createDesktopWindow` opens an `NSWindow` with its own React root sharing the same JS runtime.
+`createDesktopWindow` opens an `NSWindow` with its own React root sharing the same JS runtime. The window stays open until it is closed or the runtime reloads, even if you drop the `DesktopWindow`. To make a view drag the main window (or any window), use `addWindowDragRegion(view)`.
 
 ```tsx
 import { useEffect, useRef } from 'react'
@@ -438,7 +438,9 @@ Outside React hooks, use `attachDesktopInteraction(view, options)` (or `new Desk
 
 ## Native AppKit controls
 
-All controls except `WindowToolbar` accept `SharedViewProps` and `size?: 'mini' | 'small' | 'regular' | 'large'`, `tooltip`, `accessibilityLabel`, and `disabled` (except `ProgressIndicator`, which has no `disabled` prop).
+All controls except `WindowToolbar` accept `SharedViewProps` (without `children`) and `size?: 'mini' | 'small' | 'regular' | 'large'`, `tooltip`, `accessibilityLabel`, and `disabled` (except `ProgressIndicator`, which has no `disabled` prop). `tintColor` is supported by `Button`, `SegmentedControl`, `Checkbox`, `RadioGroup`, `Slider`, `PopUpButton`, `DatePicker` (text color) and `SourceList` (icon color); `Switch` and `ProgressIndicator` always use the system accent color.
+
+Controlled values: when the user changes a control, its callback receives the proposed value, and the control keeps showing the prop value unless you update it. Text fields (`ComboBox`, `SearchField`, and toolbar `search` items with `searchValue`) keep what the user types while they edit, so the caret and input-method composition are not disturbed; a value you never accept is reverted when editing ends.
 
 ### `Button` (`NSButton`)
 
@@ -646,6 +648,8 @@ export function SearchExample() {
 }
 ```
 
+With `sendsWholeSearchString`, `onValueChange` fires when the user presses Return or clears the field instead of on every keystroke. A ref exposes `focus()` (`SearchFieldHandle`), which returns `false` when the field is not in a window.
+
 ### `DatePicker` (`NSDatePicker`)
 
 `timestampMs`, `minTimestampMs`, and `maxTimestampMs` use Unix epoch milliseconds.
@@ -715,7 +719,7 @@ export function Sidebar() {
 }
 ```
 
-Also supports `expandedIds`, `onToggleExpand`, `reorderable`, `onReorder`, `contextMenuItems` (`FlatMenuItem[]`), and `onContextMenuAction`.
+Also supports `expandedIds`, `onToggleExpand`, `reorderable`, `onReorder`, `contextMenuItems` (`FlatMenuItem[]`), and `onContextMenuAction`. `expandedIds` sets which groups are open when it changes and for groups added later; otherwise the list keeps the groups the user opened or closed, including when `items` changes.
 
 ### `WindowToolbar` (`NSToolbar`)
 
