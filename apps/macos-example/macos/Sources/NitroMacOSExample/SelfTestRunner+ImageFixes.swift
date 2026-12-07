@@ -259,38 +259,58 @@ extension SelfTestRunner {
       return
     }
     defer { try? FileManager.default.removeItem(atPath: path) }
+    // Core Animation copies an original-size bitmap on the main thread when it commits the layer, decoded or not,
+    // so the display stall cannot show `decodeOnLoad`. The load itself can: it pays for the decode, off main.
+    let decodesUpFront = { (timing: (decodeOnLoadMs: Int, lazyMs: Int, longestStallMs: Double)) -> Bool in
+      timing.lazyMs >= 0 && timing.decodeOnLoadMs - timing.lazyMs > 30 && timing.longestStallMs < 40
+    }
+    // Timings are wall-clock on a possibly busy machine: each measurement gets up to three attempts. Load from other
+    // processes varies between attempts, while decoding on the main thread adds over 100 ms to every one.
+    let attempts = 3
     let prepared = evalJS("globalThis.__nitroImageBridge.prepare('\(path)')") ?? "nil"
-    let loads = await timeFullSizeLoads(imagePath: nil)
-    let imageLoads = await timeFullSizeLoads(imagePath: path)
+    var loads = await timeFullSizeLoads(imagePath: nil)
+    for _ in 1 ..< attempts where !decodesUpFront(loads) {
+      loads = await timeFullSizeLoads(imagePath: nil)
+    }
+    var imageLoads = await timeFullSizeLoads(imagePath: path)
+    for _ in 1 ..< attempts where !decodesUpFront(imageLoads) {
+      imageLoads = await timeFullSizeLoads(imagePath: path)
+    }
     var lines: [String] = ["prepare=\(prepared)"]
     var stalls: [String: Double] = [:]
     var shown: [String: Bool] = [:]
     for (name, decodeSize) in [("view", "view"), ("original", "original")] {
-      _ = evalJS("globalThis.__nitroImageBridge.hide(); 'ok'")
-      await sleepMs(200)
-      // The first gap includes `show()` itself; later gaps exclude the view lookup below.
-      let start = CACurrentMediaTime()
-      var before = start
-      _ = evalJS("globalThis.__nitroImageBridge.show('\(decodeSize)', true); 'ok'")
-      var longestStall = 0.0
-      var shownAt: Double?
-      var settleUntil = start + 8
-      while CACurrentMediaTime() < settleUntil {
-        await sleepMs(1)
-        longestStall = max(longestStall, CACurrentMediaTime() - before - 0.001)
-        defer { before = CACurrentMediaTime() }
-        if shownAt == nil,
-           let view = imageView(captioned: "timed JPEG", in: contentView),
-           collectLayers(view.layer).contains(where: { $0.contents != nil }) {
-          shownAt = CACurrentMediaTime()
-          // Keep sampling: Core Animation decodes lazy images when it commits the frame.
-          settleUntil = CACurrentMediaTime() + 0.5
+      for attempt in 1 ... (name == "view" ? attempts : 1) {
+        _ = evalJS("globalThis.__nitroImageBridge.hide(); 'ok'")
+        await sleepMs(200)
+        // The first gap includes `show()` itself; later gaps exclude the view lookup below.
+        let start = CACurrentMediaTime()
+        var before = start
+        _ = evalJS("globalThis.__nitroImageBridge.show('\(decodeSize)', true); 'ok'")
+        var longestStall = 0.0
+        var shownAt: Double?
+        var settleUntil = start + 8
+        while CACurrentMediaTime() < settleUntil {
+          await sleepMs(1)
+          longestStall = max(longestStall, CACurrentMediaTime() - before - 0.001)
+          defer { before = CACurrentMediaTime() }
+          if shownAt == nil,
+             let view = imageView(captioned: "timed JPEG", in: contentView),
+             collectLayers(view.layer).contains(where: { $0.contents != nil }) {
+            shownAt = CACurrentMediaTime()
+            // Keep sampling: Core Animation decodes lazy images when it commits the frame.
+            settleUntil = CACurrentMediaTime() + 0.5
+          }
         }
+        stalls[name] = longestStall * 1000
+        shown[name] = shownAt != nil
+        let shownMs = shownAt.map { String(format: "%.0f", ($0 - start) * 1000) } ?? "never"
+        lines.append(String(
+          format: "%@ (attempt %d): shown after %@ ms, longest main-thread stall %.1f ms",
+          name, attempt, shownMs, longestStall * 1000
+        ))
+        if shownAt != nil && longestStall * 1000 < 40 { break }
       }
-      stalls[name] = longestStall * 1000
-      shown[name] = shownAt != nil
-      let shownMs = shownAt.map { String(format: "%.0f", ($0 - start) * 1000) } ?? "never"
-      lines.append(String(format: "%@: shown after %@ ms, longest main-thread stall %.1f ms", name, shownMs, longestStall * 1000))
     }
     _ = evalJS("globalThis.__nitroImageBridge.hide(); 'ok'")
     for (name, timing) in [("bytes", loads), ("Image", imageLoads)] {
@@ -306,11 +326,6 @@ extension SelfTestRunner {
       passed: shown["view"] == true && (stalls["view"] ?? .infinity) < 40,
       detail: detail
     )
-    // Core Animation copies an original-size bitmap on the main thread when it commits the layer, decoded or not,
-    // so the display stall cannot show `decodeOnLoad`. The load itself can: it pays for the decode, off main.
-    let decodesUpFront = { (timing: (decodeOnLoadMs: Int, lazyMs: Int, longestStallMs: Double)) -> Bool in
-      timing.lazyMs >= 0 && timing.decodeOnLoadMs - timing.lazyMs > 30 && timing.longestStallMs < 40
-    }
     record(
       "imageFixes.decodeTiming.originalDecodeOnLoad",
       passed: shown["original"] == true && decodesUpFront(loads),
