@@ -64,6 +64,7 @@ final class SheetHostController: NSViewController {
     action: #selector(closeClicked(_:))
   )
   private weak var contentChildView: NSView?
+  private var firstResponderObservation: NSKeyValueObservation?
 
   override func loadView() {
     let host = SheetHostView(frame: NSRect(origin: .zero, size: preferredSheetSize))
@@ -95,10 +96,24 @@ final class SheetHostController: NSViewController {
 
   override func viewDidAppear() {
     super.viewDidAppear()
-    // Give the sheet key focus so Escape reaches `cancelOperation(_:)` and key listeners fire.
-    if let window = view.window, window.firstResponder === window {
-      window.makeFirstResponder(view)
+    // Keep key focus in the sheet so Escape reaches `cancelOperation(_:)` and key listeners fire, also after
+    // a focused view resigns or goes away and leaves the sheet window as its own first responder.
+    takeKeyFocusIfUnclaimed()
+    firstResponderObservation = view.window?.observe(\.firstResponder) { [weak self] _, _ in
+      DispatchQueue.main.async {
+        self?.takeKeyFocusIfUnclaimed()
+      }
     }
+  }
+
+  override func viewDidDisappear() {
+    super.viewDidDisappear()
+    firstResponderObservation = nil
+  }
+
+  private func takeKeyFocusIfUnclaimed() {
+    guard isViewLoaded, let window = view.window, window.firstResponder === window else { return }
+    window.makeFirstResponder(view)
   }
 
   func attachContentView(_ childView: NSView) {
@@ -134,6 +149,8 @@ final class SheetHostController: NSViewController {
   }
 
   override func cancelOperation(_ sender: Any?) {
+    // Escape while typing belongs to the text field; it does not close the sheet.
+    guard !(view.window?.firstResponder is NSText) else { return }
     onUserDismiss?()
   }
 
