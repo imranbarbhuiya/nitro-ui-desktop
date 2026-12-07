@@ -219,23 +219,23 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `GestureRecognizer` | `isEnabled` | `works` | Enables or disables recognition |
 | `GestureRecognizer` | `state` | `works` | Maps `NSGestureRecognizer.State` to Nitro gesture state |
 | `LongPressGestureRecognizer` | `constructor` | `Mac equivalent` | Mouse press-and-hold recognizer |
-| `LongPressGestureRecognizer` | `minimumPressDuration` | `works` | Configures hold duration |
-| `LongPressGestureRecognizer` | `allowableMovement` | `works` | Configures movement tolerance in points |
+| `LongPressGestureRecognizer` | `minimumPressDuration` | `works` | Configures hold duration; NaN reports an error and keeps the previous value |
+| `LongPressGestureRecognizer` | `allowableMovement` | `works` | Configures movement tolerance in points; NaN reports an error and keeps the previous value |
 | `LongPressGestureRecognizer` | `numberOfTapsRequired` | `works` | Configures required clicks; NaN reports an error and keeps the previous value |
 | `LongPressGestureRecognizer` | `numberOfTouchesRequired` | `Mac equivalent` | Enforced; values > 1 never trigger on 1-pointer mouse input; NaN reports an error and keeps the previous value |
-| `LongPressGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once per mouse-down before tracking it |
+| `LongPressGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once, when the press delay ends and the recognizer is about to begin |
 | `LongPressGestureRecognizer` | `onLongPress` | `works` | Fires state transitions |
 | `PanGestureRecognizer` | `constructor` | `Mac equivalent` | Mouse drag pan recognizer; begins after 10 pt of movement so small wobbles still reach tappable children |
 | `PanGestureRecognizer` | `maximumNumberOfTouches` | `Mac equivalent` | Enforced against single-pointer mouse input; NaN reports an error and keeps the previous value |
 | `PanGestureRecognizer` | `minimumNumberOfTouches` | `Mac equivalent` | Enforced against single-pointer mouse input; NaN reports an error and keeps the previous value |
 | `PanGestureRecognizer` | `translation()` | `works` | Returns pan delta in points |
 | `PanGestureRecognizer` | `velocity()` | `works` | Returns pan velocity in points/second |
-| `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once per mouse-down before tracking it |
+| `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once, when the drag passes 10 pt, with `translation()` and `velocity()` already set; the deepest pan that agrees begins |
 | `PanGestureRecognizer` | `onPan` | `works` | Fires state transitions |
 | `TapGestureRecognizer` | `constructor` | `Mac equivalent` | Click recognizer with transform-aware hit testing, AXPress, and Space/Return keyboard activation |
 | `TapGestureRecognizer` | `numberOfTapsRequired` | `works` | Configures single/multi-click count; NaN reports an error and keeps the previous value |
 | `TapGestureRecognizer` | `numberOfTouchesRequired` | `Mac equivalent` | Enforced; values > 1 never trigger on 1-pointer mouse click; NaN reports an error and keeps the previous value |
-| `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once per mouse-down before tracking it |
+| `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Calls JS predicate once, on release; the deepest tap that agrees fires and an ancestor gets the click when it declines |
 | `TapGestureRecognizer` | `onTap` | `works` | Fires on click, AXPress, or focused Space/Return |
 | `Image` | `width` | `works` | Image width in points |
 | `Image` | `height` | `works` | Image height in points |
