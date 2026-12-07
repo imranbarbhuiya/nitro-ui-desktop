@@ -16,11 +16,11 @@ final class HybridDesktopSlider: HybridNativeDesktopSliderSpec {
   private let slider: NSSlider
   private let actionProxy = ControlActionProxy()
   private var onValueChangeListener: (any Callback<Double, Void>)?
-  private var stateGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
 
   var value: Double = 0 {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applyValue()
     }
   }
@@ -134,16 +134,8 @@ final class HybridDesktopSlider: HybridNativeDesktopSliderSpec {
       return
     }
     let proposed = slider.doubleValue
-    let expectedGeneration = stateGeneration
-    if let listener = onValueChangeListener {
-      do {
-        try listener.callSync(proposed)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
-    if stateGeneration == expectedGeneration {
-      applyValue()
+    controlled.propose(restore: applyValue) {
+      try onValueChangeListener?.callSync(proposed)
     }
   }
 }
@@ -161,11 +153,11 @@ final class HybridDesktopStepper: HybridNativeDesktopStepperSpec {
   private let stepper: NSStepper
   private let actionProxy = ControlActionProxy()
   private var onValueChangeListener: (any Callback<Double, Void>)?
-  private var stateGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
 
   var value: Double = 0 {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applyValue()
     }
   }
@@ -275,16 +267,8 @@ final class HybridDesktopStepper: HybridNativeDesktopStepperSpec {
       return
     }
     let proposed = stepper.doubleValue
-    let expectedGeneration = stateGeneration
-    if let listener = onValueChangeListener {
-      do {
-        try listener.callSync(proposed)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
-    if stateGeneration == expectedGeneration {
-      applyValue()
+    controlled.propose(restore: applyValue) {
+      try onValueChangeListener?.callSync(proposed)
     }
   }
 }

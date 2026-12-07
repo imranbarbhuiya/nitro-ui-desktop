@@ -15,7 +15,7 @@ final class HybridDesktopButton: HybridNativeDesktopButtonSpec {
   private let actionProxy = ControlActionProxy()
   private var onPressListener: (any Callback<(), Void>)?
   private var onPressedChangeListener: (any Callback<Bool, Void>)?
-  private var stateGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
 
   var title: String = "" {
     didSet {
@@ -47,7 +47,7 @@ final class HybridDesktopButton: HybridNativeDesktopButtonSpec {
 
   var pressed: Bool = false {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applyPressedState()
     }
   }
@@ -203,18 +203,8 @@ final class HybridDesktopButton: HybridNativeDesktopButtonSpec {
 
     if role == .toggle {
       let proposed = button.state == .on
-      let expectedGeneration = stateGeneration
-      if let listener = onPressedChangeListener {
-        do {
-          try listener.callSync(proposed)
-        } catch {
-          DesktopErrorHandler.report(error)
-        }
-      }
-      if stateGeneration == expectedGeneration {
-        // React did not synchronously accept the new state; snap back without flicker.
-        // If React accepts asynchronously in the microtask, its setter will update `pressed`.
-        applyPressedState()
+      controlled.propose(restore: applyPressedState) {
+        try onPressedChangeListener?.callSync(proposed)
       }
     }
 

@@ -48,6 +48,30 @@ final class ControlActionProxy: NSObject {
   }
 }
 
+/// Tracks the values JS sets on a controlled control. A user change is proposed to JS; when JS
+/// does not set a new value while handling it, `restore` shows the value JS last set again, so the
+/// control never keeps a state JS rejected.
+final class ControlledValue {
+  private var generation: UInt64 = 0
+
+  /// Call whenever JS sets the controlled value.
+  func valueDidChange() {
+    generation &+= 1
+  }
+
+  func propose(restore: () -> Void, _ send: () throws -> Void) {
+    let expected = generation
+    do {
+      try send()
+    } catch {
+      DesktopErrorHandler.report(error)
+    }
+    if generation == expected {
+      restore()
+    }
+  }
+}
+
 /// Keeps an editable text control in step with a value controlled from JS while the user types.
 ///
 /// React commits the new value after the change callback returns. While the field is being

@@ -16,7 +16,7 @@ final class HybridDesktopPopUpButton: HybridNativeDesktopPopUpButtonSpec {
   private let popUp: NSPopUpButton
   private let actionProxy = ControlActionProxy()
   private var onSelectListener: (any Callback<(String, Double), Void>)?
-  private var stateGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
 
   var options: [SelectOption] = [] {
     didSet {
@@ -26,7 +26,7 @@ final class HybridDesktopPopUpButton: HybridNativeDesktopPopUpButtonSpec {
 
   var selectedId: String? = nil {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applySelection()
     }
   }
@@ -169,16 +169,8 @@ final class HybridDesktopPopUpButton: HybridNativeDesktopPopUpButtonSpec {
       return
     }
     let chosenIndex = chosen.tag
-    let expectedGeneration = stateGeneration
-    if let listener = onSelectListener {
-      do {
-        try listener.callSync(chosenId, Double(chosenIndex))
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
-    if stateGeneration == expectedGeneration {
-      applySelection()
+    controlled.propose(restore: applySelection) {
+      try onSelectListener?.callSync(chosenId, Double(chosenIndex))
     }
   }
 }
@@ -216,7 +208,7 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
   private let actionProxy = ControlActionProxy()
   private var onValueChangeListener: (any Callback<String, Void>)?
   private var onSubmitListener: (any Callback<String, Void>)?
-  private var stateGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
   private var isApplyingProgrammatically = false
   private let textState = ControlledTextState()
 
@@ -234,7 +226,7 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
 
   var value: String = "" {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applyValue()
     }
   }
@@ -365,16 +357,8 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
     if isEditing {
       textState.propose(proposed)
     }
-    let expectedGeneration = stateGeneration
-    if let listener = onValueChangeListener {
-      do {
-        try listener.callSync(proposed)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
-    if !isEditing && stateGeneration == expectedGeneration {
-      applyValue()
+    controlled.propose(restore: { if !isEditing { applyValue() } }) {
+      try onValueChangeListener?.callSync(proposed)
     }
   }
 
@@ -437,13 +421,13 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
   private var onValueChangeListener: (any Callback<String, Void>)?
   private var onSubmitListener: (any Callback<String, Void>)?
   private var onCancelListener: (any Callback<(), Void>)?
-  private var stateGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
   private var isApplyingProgrammatically = false
   private let textState = ControlledTextState()
 
   var value: String = "" {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applyValue()
     }
   }
@@ -585,16 +569,8 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     if isEditing {
       textState.propose(proposed)
     }
-    let expectedGeneration = stateGeneration
-    if let listener = onValueChangeListener {
-      do {
-        try listener.callSync(proposed)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
-    if !isEditing && stateGeneration == expectedGeneration {
-      applyValue()
+    controlled.propose(restore: { if !isEditing { applyValue() } }) {
+      try onValueChangeListener?.callSync(proposed)
     }
   }
 
@@ -638,11 +614,11 @@ final class HybridDesktopDatePicker: HybridNativeDesktopDatePickerSpec {
   private let picker: NSDatePicker
   private let actionProxy = ControlActionProxy()
   private var onValueChangeListener: (any Callback<Double, Void>)?
-  private var stateGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
 
   var timestampMs: Double = 0 {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applyDate()
     }
   }
@@ -774,16 +750,8 @@ final class HybridDesktopDatePicker: HybridNativeDesktopDatePickerSpec {
       return
     }
     let proposedMs = (picker.dateValue.timeIntervalSince1970 * 1000.0).rounded()
-    let expectedGeneration = stateGeneration
-    if let listener = onValueChangeListener {
-      do {
-        try listener.callSync(proposedMs)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
-    if stateGeneration == expectedGeneration {
-      applyDate()
+    controlled.propose(restore: applyDate) {
+      try onValueChangeListener?.callSync(proposedMs)
     }
   }
 }
@@ -801,11 +769,11 @@ final class HybridDesktopColorWell: HybridNativeDesktopColorWellSpec {
   private let colorWell: NSColorWell
   private let actionProxy = ControlActionProxy()
   private var onColorChangeListener: (any Callback<Double, Void>)?
-  private var stateGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
 
   var color: Double = 0x007affff {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applyColor()
     }
   }
@@ -915,16 +883,8 @@ final class HybridDesktopColorWell: HybridNativeDesktopColorWellSpec {
       return
     }
     let packed = colorWell.color.rgba ?? 0x000000ff
-    let expectedGeneration = stateGeneration
-    if let listener = onColorChangeListener {
-      do {
-        try listener.callSync(Double(packed))
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
-    if stateGeneration == expectedGeneration {
-      applyColor()
+    controlled.propose(restore: applyColor) {
+      try onColorChangeListener?.callSync(Double(packed))
     }
   }
 }

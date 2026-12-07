@@ -15,7 +15,7 @@ final class HybridDesktopSegmentedControl: HybridNativeDesktopSegmentedControlSp
   private let actionProxy = ControlActionProxy()
   private var onSelectListener: (any Callback<(Double, String), Void>)?
   private var onSelectedIndicesChangeListener: (any Callback<[Double], Void>)?
-  private var stateGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
 
   var segments: [SegmentedSegment] = [] {
     didSet {
@@ -25,14 +25,14 @@ final class HybridDesktopSegmentedControl: HybridNativeDesktopSegmentedControlSp
 
   var selectedIndex: Double = -1 {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applySelection()
     }
   }
 
   var selectedIndices: [Double] = [] {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applySelection()
     }
   }
@@ -169,23 +169,15 @@ final class HybridDesktopSegmentedControl: HybridNativeDesktopSegmentedControlSp
       nextIndices.append(Double(i))
     }
 
-    let expectedGeneration = stateGeneration
-    if let onSelectListener {
+    controlled.propose(restore: applySelection) {
       do {
-        try onSelectListener.callSync(Double(clickedIndex), segmentId)
+        try onSelectListener?.callSync(Double(clickedIndex), segmentId)
       } catch {
         DesktopErrorHandler.report(error)
       }
-    }
-    if trackingMode == .selectany, let onSelectedIndicesChangeListener {
-      do {
-        try onSelectedIndicesChangeListener.callSync(nextIndices)
-      } catch {
-        DesktopErrorHandler.report(error)
+      if trackingMode == .selectany {
+        try onSelectedIndicesChangeListener?.callSync(nextIndices)
       }
-    }
-    if stateGeneration == expectedGeneration {
-      applySelection()
     }
   }
 }

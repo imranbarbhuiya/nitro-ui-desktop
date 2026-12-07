@@ -16,11 +16,11 @@ final class HybridDesktopSwitch: HybridNativeDesktopSwitchSpec {
   private let switchControl: NSSwitch
   private let actionProxy = ControlActionProxy()
   private var onValueChangeListener: (any Callback<Bool, Void>)?
-  private var stateGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
 
   var value: Bool = false {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applyValue()
     }
   }
@@ -93,16 +93,8 @@ final class HybridDesktopSwitch: HybridNativeDesktopSwitchSpec {
       return
     }
     let proposed = switchControl.state == .on
-    let expectedGeneration = stateGeneration
-    if let listener = onValueChangeListener {
-      do {
-        try listener.callSync(proposed)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
-    if stateGeneration == expectedGeneration {
-      applyValue()
+    controlled.propose(restore: applyValue) {
+      try onValueChangeListener?.callSync(proposed)
     }
   }
 }
@@ -120,7 +112,7 @@ final class HybridDesktopCheckbox: HybridNativeDesktopCheckboxSpec {
   private let checkbox: NSButton
   private let actionProxy = ControlActionProxy()
   private var onChangeListener: (any Callback<Bool, Void>)?
-  private var stateGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
 
   var label: String = "" {
     didSet {
@@ -132,14 +124,14 @@ final class HybridDesktopCheckbox: HybridNativeDesktopCheckboxSpec {
 
   var checked: Bool = false {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applyState()
     }
   }
 
   var mixed: Bool = false {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       checkbox.allowsMixedState = mixed
       applyState()
     }
@@ -225,16 +217,8 @@ final class HybridDesktopCheckbox: HybridNativeDesktopCheckboxSpec {
       return
     }
     let proposed = checkbox.state == .on
-    let expectedGeneration = stateGeneration
-    if let listener = onChangeListener {
-      do {
-        try listener.callSync(proposed)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
-    if stateGeneration == expectedGeneration {
-      applyState()
+    controlled.propose(restore: applyState) {
+      try onChangeListener?.callSync(proposed)
     }
   }
 }
@@ -253,7 +237,7 @@ final class HybridDesktopRadioGroup: HybridNativeDesktopRadioGroupSpec {
   private var buttons: [(id: String, button: NSButton)] = []
   private let actionProxy = ControlActionProxy()
   private var onSelectListener: (any Callback<String, Void>)?
-  private var stateGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
 
   var options: [RadioOption] = [] {
     didSet {
@@ -263,7 +247,7 @@ final class HybridDesktopRadioGroup: HybridNativeDesktopRadioGroupSpec {
 
   var selectedId: String? = nil {
     didSet {
-      stateGeneration &+= 1
+      controlled.valueDidChange()
       applySelection()
     }
   }
@@ -421,16 +405,8 @@ final class HybridDesktopRadioGroup: HybridNativeDesktopRadioGroupSpec {
       return
     }
     let chosenId = buttons[idx].id
-    let expectedGeneration = stateGeneration
-    if let listener = onSelectListener {
-      do {
-        try listener.callSync(chosenId)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
-    if stateGeneration == expectedGeneration {
-      applySelection()
+    controlled.propose(restore: applySelection) {
+      try onSelectListener?.callSync(chosenId)
     }
   }
 }

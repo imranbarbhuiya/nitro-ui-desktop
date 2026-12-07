@@ -169,7 +169,7 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
   private var activeContextMenuTarget: DesktopMenuTarget?
 
   private var isApplyingProgrammatically = false
-  private var selectionGeneration: UInt64 = 0
+  private let controlled = ControlledValue()
 
   var items: [SourceListItem] = [] {
     didSet {
@@ -179,7 +179,7 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
 
   var selectedId: String? = nil {
     didSet {
-      selectionGeneration &+= 1
+      controlled.valueDidChange()
       applySelection()
     }
   }
@@ -529,16 +529,8 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
     }
     let chosenId = node.item.id
     if chosenId == selectedId { return }
-    let expectedGeneration = selectionGeneration
-    if let listener = onSelectListener {
-      do {
-        try listener.callSync(chosenId)
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
-    if selectionGeneration == expectedGeneration {
-      applySelection()
+    controlled.propose(restore: applySelection) {
+      try onSelectListener?.callSync(chosenId)
     }
   }
 
