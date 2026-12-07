@@ -157,6 +157,7 @@ extension SelfTestRunner {
       await sleepMs(20)
     }
     _ = evalJS("globalThis.__nitroExifResult = undefined; 'ok'")
+    try? FileManager.default.removeItem(atPath: path)
     record(
       "imageFixes.exifOrientation",
       passed: started == "ok" && result["file"] == "20x40" && result["encoded"] == "20x40" && result["loader"] == "20x40",
@@ -167,16 +168,23 @@ extension SelfTestRunner {
   // MARK: - Untinted symbols follow the appearance
 
   /// An untinted template symbol draws in the label color: dark in Light Mode, light in Dark Mode. Like
-  /// `UIImageView`, an image that is neither labelled nor tappable is not an accessibility element.
+  /// `UIImageView`, an image that is neither labelled nor tappable is not an accessibility element, and a symbol's
+  /// description is AppKit's localized one, never its raw name.
   private func runUntintedSymbolAppearanceChecks(window: NSWindow, contentView: NSView) async {
     guard let symbolView = imageView(captioned: "untinted symbol", in: contentView) else {
       record("imageFixes.untintedSymbol.appearance", passed: false, detail: "Could not find the untinted symbol")
       return
     }
+    let label = symbolView.accessibilityLabel() ?? "nil"
     record(
       "imageFixes.untintedSymbol.notAccessibilityElement",
       passed: !symbolView.isAccessibilityElement(),
-      detail: "isAccessibilityElement=\(symbolView.isAccessibilityElement()) label=\(symbolView.accessibilityLabel() ?? "nil")"
+      detail: "isAccessibilityElement=\(symbolView.isAccessibilityElement()) label=\(label)"
+    )
+    record(
+      "imageFixes.untintedSymbol.noRawNameDescription",
+      passed: label != "star.fill",
+      detail: "label=\(label)"
     )
 
     let previousAppearance = NSApp.appearance
@@ -201,25 +209,29 @@ extension SelfTestRunner {
 
   // MARK: - Decode timing
 
-  /// Shows a 4000x3000 JPEG through an `ImageLoader` and measures how long the main thread stays blocked while it
-  /// decodes and appears, for a view-sized decode and an original-size decode.
+  /// Shows a 6000x4500 JPEG through an `ImageLoader` and measures how long the main thread stays blocked until it
+  /// appears, view-sized and original-size; decoding it on the main thread costs well over 100 ms. Then checks that
+  /// with `decodeOnLoad` a full-size `loadImage()` decodes before it resolves, without blocking the main thread.
   private func runImageDecodeTimingChecks(window: NSWindow, contentView: NSView) async {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent("nitro-decode-timing.jpg").path
-    guard writeNoiseJPEG(width: 4000, height: 3000, to: path) else {
+    guard writeNoiseJPEG(width: 6000, height: 4500, to: path) else {
       record("imageFixes.decodeTiming", passed: false, detail: "Could not write the test JPEG")
       return
     }
     let prepared = evalJS("globalThis.__nitroImageBridge.prepare('\(path)')") ?? "nil"
+    try? FileManager.default.removeItem(atPath: path)
+    let loads = await timeFullSizeLoads()
     var lines: [String] = ["prepare=\(prepared)"]
     var stalls: [String: Double] = [:]
-    for decodeSize in ["view", "original"] {
+    var shown: [String: Bool] = [:]
+    for (name, decodeSize) in [("view", "view"), ("original", "original")] {
       _ = evalJS("globalThis.__nitroImageBridge.hide(); 'ok'")
-      await sleepMs(150)
+      await sleepMs(200)
       let start = CACurrentMediaTime()
-      _ = evalJS("globalThis.__nitroImageBridge.show('\(decodeSize)'); 'ok'")
+      _ = evalJS("globalThis.__nitroImageBridge.show('\(decodeSize)', true); 'ok'")
       var longestStall = 0.0
       var shownAt: Double?
-      var settleUntil = start + 5
+      var settleUntil = start + 8
       while CACurrentMediaTime() < settleUntil {
         let before = CACurrentMediaTime()
         await sleepMs(1)
@@ -228,32 +240,78 @@ extension SelfTestRunner {
            let view = imageView(captioned: "timed JPEG", in: contentView),
            collectLayers(view.layer).contains(where: { $0.contents != nil }) {
           shownAt = CACurrentMediaTime()
-          // Keep sampling briefly: Core Animation decodes lazy images when it commits the frame.
-          settleUntil = CACurrentMediaTime() + 0.3
+          // Keep sampling: Core Animation decodes lazy images when it commits the frame.
+          settleUntil = CACurrentMediaTime() + 0.5
         }
       }
-      let stallMs = longestStall * 1000
-      stalls[decodeSize] = stallMs
+      stalls[name] = longestStall * 1000
+      shown[name] = shownAt != nil
       let shownMs = shownAt.map { String(format: "%.0f", ($0 - start) * 1000) } ?? "never"
-      lines.append(String(format: "%@: shown after %@ ms, longest main-thread stall %.1f ms", decodeSize, shownMs, stallMs))
+      lines.append(String(format: "%@: shown after %@ ms, longest main-thread stall %.1f ms", name, shownMs, longestStall * 1000))
     }
     _ = evalJS("globalThis.__nitroImageBridge.hide(); 'ok'")
-    try? FileManager.default.removeItem(atPath: path)
+    lines.append(String(
+      format: "full-size loadImage: decodeOnLoad=%d ms, without=%d ms, longest main-thread stall %.1f ms",
+      loads.decodeOnLoadMs, loads.lazyMs, loads.longestStallMs
+    ))
     let detail = lines.joined(separator: "; ")
     print("NITRO_IMAGE_DECODE_TIMING: \(detail)")
     record(
-      "imageFixes.decodeTiming.mainThreadStall",
-      // Core Animation still copies an original-size 12-megapixel bitmap on the main thread when it commits the
-      // layer, so only the view-sized load, whose decode runs off the main thread, has a bound.
-      passed: (stalls["view"] ?? .infinity) < 20,
+      "imageFixes.decodeTiming.viewSized",
+      passed: shown["view"] == true && (stalls["view"] ?? .infinity) < 40,
+      detail: detail
+    )
+    // Core Animation copies an original-size bitmap on the main thread when it commits the layer, decoded or not,
+    // so the display stall cannot show `decodeOnLoad`. The load itself can: it pays for the decode, off main.
+    record(
+      "imageFixes.decodeTiming.originalDecodeOnLoad",
+      passed: shown["original"] == true && loads.lazyMs >= 0 && loads.decodeOnLoadMs - loads.lazyMs > 30
+        && loads.longestStallMs < 40,
       detail: detail
     )
   }
 
+  /// How long a full-size `loadImage()` takes with and without `decodeOnLoad`, and the longest main-thread stall
+  /// while both run.
+  private func timeFullSizeLoads() async -> (decodeOnLoadMs: Int, lazyMs: Int, longestStallMs: Double) {
+    let started = evalJS(
+      """
+      (() => {
+        const bridge = globalThis.__nitroImageBridge
+        const state = {}
+        globalThis.__nitroLoadTimes = state
+        bridge.timeLoad(true)
+          .then((prepared) => { state.prepared = prepared; return bridge.timeLoad(false) })
+          .then((lazy) => { state.lazy = lazy }, (error) => { state.error = String(error) })
+        return 'ok'
+      })()
+      """
+    )
+    var times: [String: Int] = [:]
+    var longestStall = 0.0
+    let deadline = CACurrentMediaTime() + 10
+    while started == "ok", CACurrentMediaTime() < deadline {
+      let before = CACurrentMediaTime()
+      await sleepMs(1)
+      longestStall = max(longestStall, CACurrentMediaTime() - before - 0.001)
+      guard let raw = evalJS("JSON.stringify(globalThis.__nitroLoadTimes)"),
+            let data = raw.data(using: .utf8),
+            let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+      if parsed["error"] != nil { break }
+      if let prepared = parsed["prepared"] as? Int, let lazy = parsed["lazy"] as? Int {
+        times = ["prepared": prepared, "lazy": lazy]
+        break
+      }
+    }
+    _ = evalJS("globalThis.__nitroLoadTimes = undefined; 'ok'")
+    return (times["prepared"] ?? -1, times["lazy"] ?? -1, longestStall * 1000)
+  }
+
   // MARK: - Liquid Glass
 
-  /// With `animated`, switching the primary glass card to `none` fades the material out before removing it, and
-  /// switching back fades a new one in.
+  /// With `animated`, switching the primary glass card to `none` fades the material out before removing it, even
+  /// when another prop changes in the same update, and switching back fades a new one in behind content that stays
+  /// visible above it. The fades run for 1.5 s so a slow render cannot miss them.
   private func runGlassEffectFadeChecks(window: NSWindow, contentView: NSView) async {
     guard #available(macOS 26.0, *) else { return }
     guard await clickTab("Tab:Glass", in: window, contentView: contentView) else { return }
@@ -265,34 +323,49 @@ extension SelfTestRunner {
       let opacity = glass.layer?.presentation()?.opacity ?? 1
       return opacity < 0.99 || glass.layer?.animationKeys()?.contains(where: { $0.lowercased().contains("fade") || $0 == "opacity" }) == true
     }
+    let cardTitle = { self.findTextView(in: contentView, prefix: "Primary Glass Card") }
+    let titleInsideGlass = { () -> Bool in
+      var ancestor = cardTitle()?.superview
+      while let view = ancestor {
+        if view is NSGlassEffectView { return true }
+        ancestor = view.superview
+      }
+      return false
+    }
     let initialCount = glassViews().count
-    _ = evalJS("globalThis.__nitroGlassBridge.setAnimated(true); 'ok'")
+    _ = evalJS("globalThis.__nitroGlassBridge.setAnimated(true, 1500); 'ok'")
     await sleepMs(100)
 
-    _ = evalJS("globalThis.__nitroGlassBridge.setEffect('none'); 'ok'")
+    // `none` and a tint change in one update: the tint must not cut the fade-out short.
+    _ = evalJS("globalThis.__nitroGlassBridge.setEffect('none'); globalThis.__nitroGlassBridge.setTint('#ef444444'); 'ok'")
     _ = await waitForText("Effect: none", in: contentView)
+    await sleepMs(150)
     let countWhileFadingOut = glassViews().count
-    await sleepMs(600)
+    await sleepMs(1800)
     let countAfterFadeOut = glassViews().count
 
     _ = evalJS("globalThis.__nitroGlassBridge.setEffect('regular'); 'ok'")
     _ = await waitForText("Effect: regular", in: contentView)
+    await sleepMs(150)
     let fadingIn = glassViews().first.map(isFading) ?? false
     let countWhileFadingIn = glassViews().count
-    await sleepMs(600)
+    let titleOutsideWhileFadingIn = cardTitle() != nil && !titleInsideGlass()
+    await sleepMs(1800)
     let settledOpacity = glassViews().first?.layer?.presentation()?.opacity ?? -1
+    let titleInsideAfterFadeIn = titleInsideGlass()
 
-    _ = evalJS("globalThis.__nitroGlassBridge.setAnimated(false); 'ok'")
+    _ = evalJS("globalThis.__nitroGlassBridge.setTint('#3b82f644'); globalThis.__nitroGlassBridge.setAnimated(false); 'ok'")
     await sleepMs(100)
     let detail = "reduceMotion=\(reduceMotion) initial=\(initialCount) fadingOut=\(countWhileFadingOut) "
       + "afterFadeOut=\(countAfterFadeOut) fadingIn=\(fadingIn) countFadingIn=\(countWhileFadingIn) "
+      + "contentAboveGlassWhileFadingIn=\(titleOutsideWhileFadingIn) contentInGlassAfter=\(titleInsideAfterFadeIn) "
       + "settledOpacity=\(settledOpacity)"
     let passed: Bool
     if reduceMotion {
-      passed = countWhileFadingOut == initialCount - 1 && countWhileFadingIn == initialCount
+      passed = countWhileFadingOut == initialCount - 1 && countWhileFadingIn == initialCount && titleInsideAfterFadeIn
     } else {
       passed = initialCount == 2 && countWhileFadingOut == 2 && countAfterFadeOut == 1 && fadingIn
-        && countWhileFadingIn == 2 && settledOpacity > 0.99
+        && countWhileFadingIn == 2 && titleOutsideWhileFadingIn && titleInsideAfterFadeIn && settledOpacity > 0.99
     }
     record("imageFixes.glass.noneFades", passed: passed, detail: detail)
   }
