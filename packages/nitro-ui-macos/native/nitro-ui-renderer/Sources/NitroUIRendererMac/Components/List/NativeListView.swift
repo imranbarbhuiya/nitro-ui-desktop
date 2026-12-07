@@ -1,4 +1,5 @@
 public import AppKit
+internal import CoreImage
 internal import QuartzCore
 
 /// Read-only runtime metrics exposed for AppKit list diagnostics, benchmarks, and live counters.
@@ -113,6 +114,7 @@ final class NativeListView: FlippedView {
   private var refreshIndicator: NSProgressIndicator?
   private var refreshOffset: CGFloat = 0
   private var refreshTint: NSColor?
+  private var appliedRefreshTint: NSColor?
   private var pullProgress: CGFloat = 0
   private(set) var hasRefreshControl = false
   private(set) var isRefreshing = false
@@ -219,6 +221,8 @@ final class NativeListView: FlippedView {
       createdIndicator.style = .spinning
       createdIndicator.controlSize = .small
       createdIndicator.isDisplayedWhenStopped = true
+      createdIndicator.wantsLayer = true
+      createdIndicator.layerUsesCoreImageFilters = true
       createdPill.addSubview(createdIndicator)
       addSubview(createdPill)
 
@@ -228,12 +232,9 @@ final class NativeListView: FlippedView {
       indicator = createdIndicator
     }
 
-    if let tint = refreshTint {
-      pill.layer?.borderWidth = 1.5
-      pill.layer?.borderColor = tint.withAlphaComponent(0.65).cgColor
-    } else {
-      pill.layer?.borderWidth = 0
-      pill.layer?.borderColor = nil
+    if appliedRefreshTint != refreshTint {
+      appliedRefreshTint = refreshTint
+      indicator.contentFilters = refreshTint.map { [Self.tintFilter($0)] } ?? []
     }
     pill.isHidden = false
     pill.alphaValue = isRefreshing ? 1 : max(0.25, pullProgress)
@@ -250,6 +251,16 @@ final class NativeListView: FlippedView {
     }
   }
 
+  /// Paints the spinner in one color and keeps its alpha, like `UIRefreshControl.tintColor`.
+  /// `NSProgressIndicator` has no tint of its own.
+  private static func tintFilter(_ tint: NSColor) -> CIFilter {
+    let color = CIColor(cgColor: tint.cgColor)
+    let filter = CIFilter(name: "CIFalseColor")!
+    filter.setValue(color, forKey: "inputColor0")
+    filter.setValue(color, forKey: "inputColor1")
+    return filter
+  }
+
   func clearRefreshIndicator() {
     hasRefreshControl = false
     isRefreshing = false
@@ -261,6 +272,7 @@ final class NativeListView: FlippedView {
     refreshPill?.removeFromSuperview()
     refreshPill = nil
     refreshIndicator = nil
+    appliedRefreshTint = nil
   }
 
   private func layoutRefreshIndicator() {
