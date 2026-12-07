@@ -14,7 +14,7 @@ internal import QuartzCore
 ///
 /// At most one frame waits on the main queue: when a frame overruns, the next one carries the
 /// newest timestamp instead of a backlog of stale ones. Frames pause while the app is hidden.
-/// The owner calls `start()` and `stop()` on the main thread.
+/// `start()` and `stop()` apply on the main thread; calls from other threads hop to it.
 final class AnimationFrameDisplayLink: NSObject, @unchecked Sendable {
   private let callback: (Double) -> Void
   /// Written on the Core Video thread, read on main.
@@ -48,13 +48,25 @@ final class AnimationFrameDisplayLink: NSObject, @unchecked Sendable {
   }
 
   func start() {
-    isRequested = true
-    updateOutput()
+    onMain {
+      self.isRequested = true
+      self.updateOutput()
+    }
   }
 
   func stop() {
-    isRequested = false
-    updateOutput()
+    onMain {
+      self.isRequested = false
+      self.updateOutput()
+    }
+  }
+
+  private func onMain(_ body: @escaping () -> Void) {
+    if Thread.isMainThread {
+      body()
+    } else {
+      DispatchQueue.main.async(execute: body)
+    }
   }
 
   private func setAppHidden(_ hidden: Bool) {
@@ -95,6 +107,7 @@ final class AnimationFrameDisplayLink: NSObject, @unchecked Sendable {
     }
     fallbackTimer?.cancel()
     fallbackTimer = nil
+    pendingTimestamp.withLock { $0 = nil }
   }
 
   /// Creates a link for the active displays when `display` is nil.
@@ -131,9 +144,9 @@ final class AnimationFrameDisplayLink: NSObject, @unchecked Sendable {
       defer { pending = nil }
       return pending
     }
-    if let timestamp {
-      callback(timestamp)
-    }
+    // A frame queued just before `stop()` or the app hiding is dropped.
+    guard let timestamp, isRequested, !isAppHidden else { return }
+    callback(timestamp)
   }
 
   private func startFallbackTimer() {
