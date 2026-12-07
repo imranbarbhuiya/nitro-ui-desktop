@@ -131,7 +131,7 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
       throw RuntimeError("Failed to load tray icon image from '\(path)'.")
     }
     image.isTemplate = isTemplate
-    image.size = NSSize(width: 18, height: 18)
+    image.size = Self.menuBarIconSize(for: image.size)
     statusItem?.button?.image = image
   }
 
@@ -140,8 +140,15 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
       throw RuntimeError("Failed to copy image for tray icon.")
     }
     copied.isTemplate = isTemplate
-    copied.size = NSSize(width: 18, height: 18)
+    copied.size = Self.menuBarIconSize(for: copied.size)
     statusItem?.button?.image = copied
+  }
+
+  /// Scales an icon to the menu bar's 18-point icon height, keeping its aspect ratio.
+  private static func menuBarIconSize(for size: NSSize) -> NSSize {
+    let height: CGFloat = 18
+    guard size.width > 0, size.height > 0 else { return NSSize(width: height, height: height) }
+    return NSSize(width: (size.width * height / size.height).rounded(), height: height)
   }
 
   func setIconFromSymbol(symbolName: String, isTemplate: Bool) throws {
