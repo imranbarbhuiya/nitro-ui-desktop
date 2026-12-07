@@ -112,3 +112,12 @@ export function Panel() {
 ```
 
 `isLiquidGlassSupported` is `true` on macOS 26 and newer (unless `UIDesignRequiresCompatibility` is `true` in `Info.plist` on macOS 26; macOS 27 ignores that key). On macOS 13–15 it is `false` and `LiquidGlassView` / `LiquidGlassContainerView` render as plain views. The `interactive` prop applies `effectIsInteractive` on macOS 27 and newer.
+
+## Opening links with `Linking.openURL`
+
+On macOS, `Linking.openURL` from `nitro-ui-core` hands the URL to the app registered for its scheme, the same as on iOS: `https:` opens the default browser, `mailto:` the mail app, and custom schemes the app that claims them. Two kinds of input throw instead:
+
+- `file:` URLs. Open files with `DesktopShell.openPath` from `nitro-ui-desktop`.
+- Strings without a scheme, such as `example.com` or `/tmp/notes.txt`.
+
+macOS apps built with `nitro-ui-macos` are not sandboxed, so schemes like `ssh:`, `smb:` or `vnc:` start their handler apps with full user privileges. Validate links that come from users, the network or other untrusted sources (for example, allow only `https:`) before passing them to `Linking.openURL`.

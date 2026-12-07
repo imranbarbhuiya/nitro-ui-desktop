@@ -17,7 +17,7 @@ Status legend:
 | `AnimationFrameScheduler` | `constructor` | `works` | CoreVideo display link with main-display and timer fallbacks |
 | `AnimationFrameScheduler` | `requestAnimationFrame()` | `works` | Falls back to `CGMainDisplayID()` when display is asleep and 60 Hz timer on headless hosts; resets link state on start failure |
 | `AnimationFrameScheduler` | `cancelAnimationFrame()` | `works` | Cancels pending callback and stops display link when idle |
-| `Linking` | `static openURL()` | `works` | Opens URLs through `NSWorkspace.shared.open` |
+| `Linking` | `static openURL()` | `works` | Opens URLs through `NSWorkspace.shared.open(_:configuration:)` without blocking the main thread; throws for `file:` URLs (use `DesktopShell.openPath`) and scheme-less strings |
 | `Logger` | `static debug()` | `works` | Shared Apple `os.Logger` implementation |
 | `Logger` | `static info()` | `works` | Shared Apple `os.Logger` implementation |
 | `Logger` | `static warn()` | `works` | Shared Apple `os.Logger` implementation |
