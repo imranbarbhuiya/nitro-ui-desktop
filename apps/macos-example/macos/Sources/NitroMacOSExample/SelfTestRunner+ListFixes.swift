@@ -67,14 +67,20 @@ extension SelfTestRunner {
       var fadingRows = 0
       for _ in 0 ..< 3 {
         _ = evalJS("globalThis.__nitroListBridge.insertFirst(); 'ok'")
-        // Early in the 0.2 s fade, only rows new in this snapshot are still mostly transparent.
-        await sleepMs(30)
-        for row in listRowViews(in: contentView) where (row.layer?.presentation()?.opacity ?? 1) < 0.5 {
-          fadingRows += 1
-          fadesOnlyInserted = fadesOnlyInserted && findText(in: row, prefix: "Inserted") != nil
+        // During the first half of the 0.2 s fade, only rows new in this snapshot are mostly transparent.
+        // Sample repeatedly, since a slow machine may start the fade a few frames late.
+        var fadingThisInsert = Set<ObjectIdentifier>()
+        let sampleEnd = CACurrentMediaTime() + 0.15
+        while CACurrentMediaTime() < sampleEnd {
+          for row in listRowViews(in: contentView) where (row.layer?.presentation()?.opacity ?? 1) < 0.5 {
+            guard fadingThisInsert.insert(ObjectIdentifier(row)).inserted else { continue }
+            fadesOnlyInserted = fadesOnlyInserted && findText(in: row, prefix: "Inserted") != nil
+          }
+          await sleepMs(8)
         }
+        fadingRows += fadingThisInsert.count
         // Animated applies recycle fading-out rows 0.2 s later.
-        await sleepMs(320)
+        await sleepMs(200)
         let accounting = cellAccounting(listMetrics(in: contentView))
         balanced = balanced && accounting.balanced
         details.append(accounting.detail)
