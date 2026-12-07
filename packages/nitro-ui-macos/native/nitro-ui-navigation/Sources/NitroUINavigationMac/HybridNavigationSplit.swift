@@ -312,13 +312,18 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
   private func installObserversIfNeeded() {
     if sidebarCollapsedObserver == nil {
       sidebarCollapsedObserver = sidebarItem.observe(\.isCollapsed) { [weak self] _, _ in
-        guard let self, !self.isUpdatingCollapseProgrammatically else { return }
+        guard let self else { return }
+        // A navigator in a collapsed column is hidden, so the toolbar may change hands.
+        self.syncWindowTitleAndToolbar()
+        guard !self.isUpdatingCollapseProgrammatically else { return }
         self.reportDisplayModeSoon()
       }
     }
     if inspectorCollapsedObserver == nil {
       inspectorCollapsedObserver = inspectorItem.observe(\.isCollapsed, options: [.old, .new]) { [weak self] item, change in
-        guard let self, !self.isUpdatingInspectorProgrammatically else { return }
+        guard let self else { return }
+        self.syncWindowTitleAndToolbar()
+        guard !self.isUpdatingInspectorProgrammatically else { return }
         if change.oldValue == false, item.isCollapsed == true, self.inspectorVisible {
           self.didCloseInspectorFromUser()
         }
@@ -415,8 +420,11 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
       NSAnimationContext.runAnimationGroup({ _ in
         sidebarItem.animator().isCollapsed = collapsed
       }, completionHandler: { [weak self] in
-        guard let self, !collapsed else { return }
-        self.applyPreferredSidebarWidthIfPossible()
+        guard let self else { return }
+        if !collapsed {
+          self.applyPreferredSidebarWidthIfPossible()
+        }
+        self.syncWindowTitleAndToolbar()
       })
     } else {
       sidebarItem.isCollapsed = collapsed
@@ -424,6 +432,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
         applyPreferredSidebarWidthIfPossible()
       }
     }
+    syncWindowTitleAndToolbar()
     reportDisplayModeSoon()
   }
 
@@ -548,9 +557,14 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     }
   }
 
+  /// Like the stack, a detail screen with its header hidden shows no Back button.
+  private var canGoBack: Bool {
+    secondary.viewControllers.count > 1 && (topDetailScreen?.headerShown ?? true)
+  }
+
   private var toolbarDemand: NavigatorWindowToolbar.Demand {
     guard isAttached else { return .none }
-    return showsSidebarToggle || secondary.viewControllers.count > 1 ? .buttons : .title
+    return showsSidebarToggle || canGoBack ? .buttons : .title
   }
 
   private func syncWindowTitleAndToolbar() {
@@ -562,7 +576,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     let delegate = windowToolbar.delegate
     delegate.showsSidebarToggle = showsSidebarToggle
     delegate.isSidebarToggleEnabled = !isCollapsed
-    delegate.showsBackButton = secondary.viewControllers.count > 1
+    delegate.showsBackButton = canGoBack
     delegate.headerTint = topScreen?.headerTint
     windowToolbar.reloadItems()
     if let topScreen, !topScreen.headerShown {
@@ -628,6 +642,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
       sidebarItem.isCollapsed = false
       applyPreferredSidebarWidthIfPossible()
     }
+    syncWindowTitleAndToolbar()
     reportDisplayModeSoon()
   }
 
@@ -724,7 +739,10 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
 
   private func updateInspector() {
     isUpdatingInspectorProgrammatically = true
-    defer { isUpdatingInspectorProgrammatically = false }
+    defer {
+      isUpdatingInspectorProgrammatically = false
+      syncWindowTitleAndToolbar()
+    }
 
     if !inspectorVisible {
       dismissInspectorSheetIfNeeded()

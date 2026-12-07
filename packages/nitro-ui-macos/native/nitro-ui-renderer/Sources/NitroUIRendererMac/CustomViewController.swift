@@ -236,7 +236,6 @@ public enum NitroWindowTeardown {
       window.endSheet(sheet, returnCode: .abort)
     }
     window.delegate = nil
-    window.toolbar = nil
     if let controller = window.contentViewController {
       invalidateControllerTree(controller)
     }
@@ -245,6 +244,9 @@ public enum NitroWindowTeardown {
     }
     window.contentViewController = nil
     window.contentView = nil
+    // After the content is gone, so navigators leaving the window hand the toolbar back instead of
+    // installing another one in it.
+    window.toolbar = nil
     window.orderOut(nil)
     window.close()
     NSApp?.removeWindowsItem(window)

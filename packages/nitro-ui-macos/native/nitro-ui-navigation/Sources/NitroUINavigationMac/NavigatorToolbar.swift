@@ -128,9 +128,14 @@ final class NavigatorWindowToolbar {
     static func < (lhs: Demand, rhs: Demand) -> Bool { lhs.rawValue < rhs.rawValue }
   }
 
-  private struct WindowChrome {
+  private final class WindowChrome {
     let title: String
     let style: NSWindow.ToolbarStyle
+
+    init(title: String, style: NSWindow.ToolbarStyle) {
+      self.title = title
+      self.style = style
+    }
   }
 
   private final class WeakToolbar {
@@ -140,7 +145,8 @@ final class NavigatorWindowToolbar {
 
   private static var all: [WeakToolbar] = []
   /// The title and toolbar style each window had before a navigator installed a toolbar in it.
-  private static var savedChrome: [ObjectIdentifier: WindowChrome] = [:]
+  /// Keyed weakly, so a window that goes away takes its entry with it.
+  private static let savedChrome = NSMapTable<NSWindow, WindowChrome>.weakToStrongObjects()
 
   let delegate: NavigatorToolbarDelegate
   /// The navigator's root view, which decides its window and how deep it is.
@@ -164,12 +170,13 @@ final class NavigatorWindowToolbar {
   }
 
   deinit {
-    // The window still holds the toolbar; let the next navigator, or the window's own chrome, take over.
-    if let window = lastWindow, window.toolbar === toolbar {
-      window.toolbar = nil
-      DispatchQueue.main.async {
-        Self.elect(in: window)
-      }
+    // The window may still show this toolbar; let the next navigator, or the window's own chrome, take over.
+    // A navigator can be released off the main thread, so the window is only touched on main.
+    guard let window = lastWindow else { return }
+    let toolbar = self.toolbar
+    DispatchQueue.main.async { [weak window] in
+      guard let window, window.toolbar === toolbar else { return }
+      Self.elect(in: window, releasing: toolbar)
     }
   }
 
@@ -200,8 +207,8 @@ final class NavigatorWindowToolbar {
       while !toolbar.items.isEmpty {
         toolbar.removeItem(at: 0)
       }
-      for (index, identifier) in desired.enumerated() {
-        toolbar.insertItem(withItemIdentifier: identifier, at: index)
+      for identifier in desired {
+        toolbar.insertItem(withItemIdentifier: identifier, at: toolbar.items.count)
       }
     }
     toolbar.validateVisibleItems()
@@ -210,7 +217,7 @@ final class NavigatorWindowToolbar {
   /// Sets the window title while this toolbar is shown. `nil` shows the window's own title.
   func setTitle(_ title: String?) {
     guard let window = installedWindow else { return }
-    window.title = title ?? Self.savedChrome[ObjectIdentifier(window)]?.title ?? window.title
+    window.title = title ?? Self.savedChrome.object(forKey: window)?.title ?? window.title
   }
 
   private var depth: Int {
@@ -228,30 +235,38 @@ final class NavigatorWindowToolbar {
     return demand() != .none
   }
 
-  private static func elect(in window: NSWindow) {
+  /// Picks the navigator whose toolbar `window` shows. `releasing` is the toolbar of a navigator that went away
+  /// while its toolbar was still installed.
+  private static func elect(in window: NSWindow, releasing: NSToolbar? = nil) {
+    // A sheet has its own title bar; a navigator inside it doesn't get a toolbar.
+    guard window.sheetParent == nil else { return }
     all.removeAll { $0.value == nil }
     let toolbars = all.compactMap(\.value)
-    let current = toolbars.first { window.toolbar === $0.toolbar }
+    let showsNavigatorToolbar = window.toolbar.map { installed in
+      installed === releasing || toolbars.contains { $0.toolbar === installed }
+    } ?? false
     // Never replace a toolbar the app installed itself.
-    if window.toolbar != nil, current == nil { return }
+    if window.toolbar != nil, !showsNavigatorToolbar { return }
 
     let elected = toolbars
       .filter { $0.isCandidate(in: window) }
       .max { ($0.demand(), $0.depth) < ($1.demand(), $1.depth) }
-    let key = ObjectIdentifier(window)
     if let elected {
-      if current !== elected {
-        if current == nil {
-          savedChrome[key] = WindowChrome(title: window.title, style: window.toolbarStyle)
+      if window.toolbar !== elected.toolbar {
+        if !showsNavigatorToolbar {
+          savedChrome.setObject(WindowChrome(title: window.title, style: window.toolbarStyle), forKey: window)
         }
         elected.lastWindow = window
+        // Set the items' state first, so AppKit builds the right items once when the toolbar goes in.
+        elected.applyChrome?()
         window.toolbar = elected.toolbar
         window.toolbarStyle = .unified
       }
       elected.applyChrome?()
-    } else if current != nil {
+    } else if showsNavigatorToolbar {
       window.toolbar = nil
-      if let saved = savedChrome.removeValue(forKey: key) {
+      if let saved = savedChrome.object(forKey: window) {
+        savedChrome.removeObject(forKey: window)
         window.toolbarStyle = saved.style
         window.title = saved.title
       }
