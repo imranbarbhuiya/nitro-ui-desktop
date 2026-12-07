@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useCallback, useImperativeHandle, useLayoutEffect, useRef, type RefAttributes } from 'react'
 import {
   processColor,
   registerView,
@@ -19,7 +19,7 @@ import { NativeDesktopDatePicker } from '../specs/NativeDesktopDatePicker.nitro'
 import { NativeDesktopPopUpButton } from '../specs/NativeDesktopPopUpButton.nitro'
 import { NativeDesktopSearchField } from '../specs/NativeDesktopSearchField.nitro'
 
-interface NativeDesktopPopUpButtonHostProps extends SharedViewProps {
+interface NativeDesktopPopUpButtonHostProps extends Omit<SharedViewProps, 'children'> {
   options: SelectOption[]
   selectedId: string | undefined
   placeholder: string | undefined
@@ -31,7 +31,7 @@ interface NativeDesktopPopUpButtonHostProps extends SharedViewProps {
   accessibilityLabel: string | undefined
 }
 
-interface NativeDesktopComboBoxHostProps extends SharedViewProps {
+interface NativeDesktopComboBoxHostProps extends Omit<SharedViewProps, 'children'> {
   items: string[]
   value: string
   placeholder: string | undefined
@@ -43,7 +43,7 @@ interface NativeDesktopComboBoxHostProps extends SharedViewProps {
   accessibilityLabel: string | undefined
 }
 
-interface NativeDesktopSearchFieldHostProps extends SharedViewProps {
+interface NativeDesktopSearchFieldHostProps extends Omit<SharedViewProps, 'children'> {
   value: string
   placeholder: string | undefined
   sendsWholeSearchString: boolean
@@ -53,7 +53,7 @@ interface NativeDesktopSearchFieldHostProps extends SharedViewProps {
   accessibilityLabel: string | undefined
 }
 
-interface NativeDesktopDatePickerHostProps extends SharedViewProps {
+interface NativeDesktopDatePickerHostProps extends Omit<SharedViewProps, 'children'> {
   timestampMs: number
   minTimestampMs: number | undefined
   maxTimestampMs: number | undefined
@@ -66,7 +66,7 @@ interface NativeDesktopDatePickerHostProps extends SharedViewProps {
   accessibilityLabel: string | undefined
 }
 
-interface NativeDesktopColorWellHostProps extends SharedViewProps {
+interface NativeDesktopColorWellHostProps extends Omit<SharedViewProps, 'children'> {
   color: ColorValue
   supportsAlpha: boolean
   wellStyle: ColorWellStyle
@@ -105,7 +105,7 @@ const DesktopPopUpButtonHost = registerView(
   },
 )
 
-export interface PopUpButtonProps extends SharedViewProps {
+export interface PopUpButtonProps extends Omit<SharedViewProps, 'children'> {
   options: SelectOption[]
   selectedId?: string
   placeholder?: string
@@ -183,7 +183,7 @@ const DesktopComboBoxHost = registerView('DesktopComboBox', () => new NativeDesk
   accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
-export interface ComboBoxProps extends SharedViewProps {
+export interface ComboBoxProps extends Omit<SharedViewProps, 'children'> {
   items: string[]
   value: string
   placeholder?: string
@@ -269,7 +269,13 @@ const DesktopSearchFieldHost = registerView(
   },
 )
 
-export interface SearchFieldProps extends SharedViewProps {
+/** Imperative handle exposed through a `SearchField` ref. */
+export interface SearchFieldHandle {
+  /** Makes the field first responder. Returns `false` when it is not in a window or refuses focus. */
+  focus(): boolean
+}
+
+export interface SearchFieldProps extends Omit<SharedViewProps, 'children'>, RefAttributes<SearchFieldHandle> {
   value: string
   placeholder?: string
   sendsWholeSearchString?: boolean
@@ -295,6 +301,7 @@ export function SearchField(props: SearchFieldProps) {
     onValueChange,
     onSubmit,
     onCancel,
+    ref,
     ...viewProps
   } = props
 
@@ -303,7 +310,13 @@ export function SearchField(props: SearchFieldProps) {
     latestProps.current = props
   })
 
+  const nativeRef = useRef<NativeDesktopSearchField | null>(null)
+  useImperativeHandle(ref, () => ({
+    focus: () => nativeRef.current?.focus() ?? false,
+  }), [])
+
   const attachRef = useCallback((nativeView: NativeDesktopSearchField | null) => {
+    nativeRef.current = nativeView
     if (nativeView === null) {
       return
     }
@@ -317,6 +330,7 @@ export function SearchField(props: SearchFieldProps) {
       latestProps.current.onCancel?.()
     })
     return () => {
+      nativeRef.current = null
       nativeView.setOnValueChange(undefined)
       nativeView.setOnSubmit(undefined)
       nativeView.setOnCancel(undefined)
@@ -358,7 +372,7 @@ const DesktopDatePickerHost = registerView(
   },
 )
 
-export interface DatePickerProps extends SharedViewProps {
+export interface DatePickerProps extends Omit<SharedViewProps, 'children'> {
   /** Controlled date/time value as Unix epoch milliseconds. */
   timestampMs: number
   minTimestampMs?: number
@@ -442,7 +456,7 @@ const DesktopColorWellHost = registerView(
   },
 )
 
-export interface ColorWellProps extends SharedViewProps {
+export interface ColorWellProps extends Omit<SharedViewProps, 'children'> {
   /** Controlled color value (`ColorValue`). */
   color: ColorValue
   supportsAlpha?: boolean

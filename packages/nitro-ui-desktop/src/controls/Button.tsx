@@ -13,7 +13,7 @@ import type {
 } from '../specs/DesktopControlTypes'
 import { NativeDesktopButton } from '../specs/NativeDesktopButton.nitro'
 
-interface NativeDesktopButtonHostProps extends SharedViewProps {
+interface NativeDesktopButtonHostProps extends Omit<SharedViewProps, 'children'> {
   title: string
   symbolName: string | undefined
   variant: DesktopButtonVariant
@@ -46,7 +46,7 @@ const DesktopButtonHost = registerView('DesktopButton', () => new NativeDesktopB
   accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
-export interface ButtonProps extends SharedViewProps {
+export interface ButtonProps extends Omit<SharedViewProps, 'children'> {
   title?: string
   /** macOS-only SF Symbol name (e.g. `'plus'`, `'sidebar.leading'`). */
   symbolName?: string

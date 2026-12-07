@@ -11,7 +11,7 @@ import type {
 } from '../specs/DesktopControlTypes'
 import { NativeDesktopToolbar } from '../specs/NativeDesktopToolbar.nitro'
 
-interface NativeDesktopToolbarHostProps extends SharedViewProps {
+interface NativeDesktopToolbarHostProps extends Omit<SharedViewProps, 'children'> {
   title: string | undefined
   subtitle: string | undefined
   toolbarStyle: ToolbarStyle

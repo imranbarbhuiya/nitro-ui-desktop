@@ -11,7 +11,7 @@ import { NativeDesktopProgressIndicator } from '../specs/NativeDesktopProgressIn
 import { NativeDesktopSlider } from '../specs/NativeDesktopSlider.nitro'
 import { NativeDesktopStepper } from '../specs/NativeDesktopStepper.nitro'
 
-interface NativeDesktopSliderHostProps extends SharedViewProps {
+interface NativeDesktopSliderHostProps extends Omit<SharedViewProps, 'children'> {
   value: number
   min: number
   max: number
@@ -25,7 +25,7 @@ interface NativeDesktopSliderHostProps extends SharedViewProps {
   accessibilityLabel: string | undefined
 }
 
-interface NativeDesktopStepperHostProps extends SharedViewProps {
+interface NativeDesktopStepperHostProps extends Omit<SharedViewProps, 'children'> {
   value: number
   min: number
   max: number
@@ -38,14 +38,13 @@ interface NativeDesktopStepperHostProps extends SharedViewProps {
   accessibilityLabel: string | undefined
 }
 
-interface NativeDesktopProgressIndicatorHostProps extends SharedViewProps {
+interface NativeDesktopProgressIndicatorHostProps extends Omit<SharedViewProps, 'children'> {
   variant: ProgressVariant
   indeterminate: boolean
   value: number
   min: number
   max: number
   controlSize: ControlSize
-  tintColor: ColorValue | undefined
   tooltip: string | undefined
   accessibilityLabel: string | undefined
 }
@@ -78,7 +77,7 @@ const DesktopSliderHost = registerView('DesktopSlider', () => new NativeDesktopS
   accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
-export interface SliderProps extends SharedViewProps {
+export interface SliderProps extends Omit<SharedViewProps, 'children'> {
   value: number
   min?: number
   max?: number
@@ -163,7 +162,7 @@ const DesktopStepperHost = registerView('DesktopStepper', () => new NativeDeskto
   accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
-export interface StepperProps extends SharedViewProps {
+export interface StepperProps extends Omit<SharedViewProps, 'children'> {
   value: number
   min?: number
   max?: number
@@ -242,20 +241,18 @@ const DesktopProgressIndicatorHost = registerView(
     min: (view, value) => { view.min = value },
     max: (view, value) => { view.max = value },
     controlSize: (view, value) => { view.controlSize = value },
-    tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
     tooltip: (view, value) => { view.tooltip = value },
     accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
   },
 )
 
-export interface ProgressIndicatorProps extends SharedViewProps {
+export interface ProgressIndicatorProps extends Omit<SharedViewProps, 'children'> {
   variant?: ProgressVariant
   indeterminate?: boolean
   value?: number
   min?: number
   max?: number
   size?: ControlSize
-  tintColor?: ColorValue
   tooltip?: string
   accessibilityLabel?: string
 }
@@ -269,7 +266,6 @@ export function ProgressIndicator(props: ProgressIndicatorProps) {
     min = 0,
     max = 100,
     size = 'regular',
-    tintColor,
     tooltip,
     accessibilityLabel,
     ...viewProps
@@ -284,7 +280,6 @@ export function ProgressIndicator(props: ProgressIndicatorProps) {
       min={min}
       max={max}
       controlSize={size}
-      tintColor={tintColor}
       tooltip={tooltip}
       accessibilityLabel={accessibilityLabel}
     />

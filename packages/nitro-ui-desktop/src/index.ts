@@ -50,6 +50,7 @@ export {
   ComboBox,
   type ComboBoxProps,
   SearchField,
+  type SearchFieldHandle,
   type SearchFieldProps,
   DatePicker,
   type DatePickerProps,

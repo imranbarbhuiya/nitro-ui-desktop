@@ -13,7 +13,7 @@ import type {
 } from '../specs/DesktopControlTypes'
 import { NativeDesktopSegmentedControl } from '../specs/NativeDesktopSegmentedControl.nitro'
 
-interface NativeDesktopSegmentedControlHostProps extends SharedViewProps {
+interface NativeDesktopSegmentedControlHostProps extends Omit<SharedViewProps, 'children'> {
   segments: SegmentedSegment[]
   selectedIndex: number
   selectedIndices: number[]
@@ -51,7 +51,7 @@ const DesktopSegmentedControlHost = registerView(
   },
 )
 
-export interface SegmentedControlProps extends SharedViewProps {
+export interface SegmentedControlProps extends Omit<SharedViewProps, 'children'> {
   segments: SegmentedSegment[]
   selectedIndex?: number
   selectedIndices?: number[]

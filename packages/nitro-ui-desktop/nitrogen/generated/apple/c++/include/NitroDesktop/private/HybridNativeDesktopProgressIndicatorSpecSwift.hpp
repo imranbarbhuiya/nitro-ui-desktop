@@ -68,8 +68,6 @@ namespace margelo::nitro::desktop {
     void setMax(double max);
     ::NitroDesktop::ControlSize getControlSize();
     void setControlSize(::NitroDesktop::ControlSize controlSize);
-    swift::Optional<double> getTintColor();
-    void setTintColor(const swift::Optional<double>& tintColor);
     swift::Optional<swift::String> getTooltip();
     void setTooltip(const swift::Optional<swift::String>& tooltip);
     swift::Optional<swift::String> getAccessibilityLabel();

@@ -15,7 +15,7 @@ import type {
 } from '../specs/DesktopControlTypes'
 import { NativeDesktopSourceList } from '../specs/NativeDesktopSourceList.nitro'
 
-interface NativeDesktopSourceListHostProps extends SharedViewProps {
+interface NativeDesktopSourceListHostProps extends Omit<SharedViewProps, 'children'> {
   items: SourceListItem[]
   selectedId: string | undefined
   expandedIds: string[]
@@ -55,7 +55,7 @@ const DesktopSourceListHost = registerView(
 const emptyStrings: string[] = []
 const emptyMenuItems: FlatMenuItem[] = []
 
-export interface SourceListProps extends SharedViewProps {
+export interface SourceListProps extends Omit<SharedViewProps, 'children'> {
   items: SourceListItem[]
   selectedId?: string
   expandedIds?: string[]

@@ -11,7 +11,6 @@ export declare class NativeDesktopSwitch extends View {
   value: boolean
   disabled: boolean
   controlSize: ControlSize
-  tintColor?: number
   tooltip?: string
   accessibilityLabel?: string
 

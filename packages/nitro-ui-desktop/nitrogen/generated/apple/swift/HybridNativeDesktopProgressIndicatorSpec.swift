@@ -20,7 +20,6 @@ public protocol HybridNativeDesktopProgressIndicatorSpec_protocol: HybridNativeD
   var min: Double { get set }
   var max: Double { get set }
   var controlSize: ControlSize { get set }
-  var tintColor: Double? { get set }
   var tooltip: String? { get set }
   var accessibilityLabel: String? { get set }
 

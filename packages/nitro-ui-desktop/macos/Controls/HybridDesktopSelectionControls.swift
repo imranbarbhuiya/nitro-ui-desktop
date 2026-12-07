@@ -39,14 +39,6 @@ final class HybridDesktopSwitch: HybridNativeDesktopSwitchSpec {
     }
   }
 
-  var tintColor: Double? = nil {
-    didSet {
-      // NSSwitch uses the system accent color on macOS; apply subtle layer tint filter only if unset?
-      // Keep native AppKit rendering authentic (no fake overlay).
-      _ = tintColor
-    }
-  }
-
   var tooltip: String? = nil {
     didSet {
       switchControl.toolTip = tooltip

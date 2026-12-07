@@ -66,14 +66,6 @@ namespace margelo::nitro::desktop {
     return _swiftPart.setControlSize(controlSize);
   }
 
-  swift::Optional<double> HybridNativeDesktopProgressIndicatorSpecSwift::getTintColor() {
-    return _swiftPart.getTintColor();
-  }
-
-  void HybridNativeDesktopProgressIndicatorSpecSwift::setTintColor(const swift::Optional<double>& tintColor) {
-    return _swiftPart.setTintColor(tintColor);
-  }
-
   swift::Optional<swift::String> HybridNativeDesktopProgressIndicatorSpecSwift::getTooltip() {
     return _swiftPart.getTooltip();
   }
@@ -110,7 +102,6 @@ namespace margelo::nitro::desktop {
       clazz.registerHybridProperty("min", &HybridNativeDesktopProgressIndicatorSpecSwift::getMin, &HybridNativeDesktopProgressIndicatorSpecSwift::setMin);
       clazz.registerHybridProperty("max", &HybridNativeDesktopProgressIndicatorSpecSwift::getMax, &HybridNativeDesktopProgressIndicatorSpecSwift::setMax);
       clazz.registerHybridProperty("controlSize", &HybridNativeDesktopProgressIndicatorSpecSwift::getControlSize, &HybridNativeDesktopProgressIndicatorSpecSwift::setControlSize);
-      clazz.registerHybridProperty("tintColor", &HybridNativeDesktopProgressIndicatorSpecSwift::getTintColor, &HybridNativeDesktopProgressIndicatorSpecSwift::setTintColor);
       clazz.registerHybridProperty("tooltip", &HybridNativeDesktopProgressIndicatorSpecSwift::getTooltip, &HybridNativeDesktopProgressIndicatorSpecSwift::setTooltip);
       clazz.registerHybridProperty("accessibilityLabel", &HybridNativeDesktopProgressIndicatorSpecSwift::getAccessibilityLabel, &HybridNativeDesktopProgressIndicatorSpecSwift::setAccessibilityLabel);
       clazz.registerHybridConstructor(&HybridNativeDesktopProgressIndicatorSpecSwift::constructor);

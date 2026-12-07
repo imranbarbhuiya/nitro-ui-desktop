@@ -42,14 +42,6 @@ namespace margelo::nitro::desktop {
     return _swiftPart.setControlSize(controlSize);
   }
 
-  swift::Optional<double> HybridNativeDesktopSwitchSpecSwift::getTintColor() {
-    return _swiftPart.getTintColor();
-  }
-
-  void HybridNativeDesktopSwitchSpecSwift::setTintColor(const swift::Optional<double>& tintColor) {
-    return _swiftPart.setTintColor(tintColor);
-  }
-
   swift::Optional<swift::String> HybridNativeDesktopSwitchSpecSwift::getTooltip() {
     return _swiftPart.getTooltip();
   }
@@ -90,7 +82,6 @@ namespace margelo::nitro::desktop {
       clazz.registerHybridProperty("value", &HybridNativeDesktopSwitchSpecSwift::getValue, &HybridNativeDesktopSwitchSpecSwift::setValue);
       clazz.registerHybridProperty("disabled", &HybridNativeDesktopSwitchSpecSwift::getDisabled, &HybridNativeDesktopSwitchSpecSwift::setDisabled);
       clazz.registerHybridProperty("controlSize", &HybridNativeDesktopSwitchSpecSwift::getControlSize, &HybridNativeDesktopSwitchSpecSwift::setControlSize);
-      clazz.registerHybridProperty("tintColor", &HybridNativeDesktopSwitchSpecSwift::getTintColor, &HybridNativeDesktopSwitchSpecSwift::setTintColor);
       clazz.registerHybridProperty("tooltip", &HybridNativeDesktopSwitchSpecSwift::getTooltip, &HybridNativeDesktopSwitchSpecSwift::setTooltip);
       clazz.registerHybridProperty("accessibilityLabel", &HybridNativeDesktopSwitchSpecSwift::getAccessibilityLabel, &HybridNativeDesktopSwitchSpecSwift::setAccessibilityLabel);
       clazz.registerHybridMethod("setOnValueChange", &HybridNativeDesktopSwitchSpecSwift::setOnValueChange);

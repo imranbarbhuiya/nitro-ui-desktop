@@ -14,7 +14,6 @@ export declare class NativeDesktopProgressIndicator extends View {
   min: number
   max: number
   controlSize: ControlSize
-  tintColor?: number
   tooltip?: string
   accessibilityLabel?: string
 

@@ -343,13 +343,6 @@ final class HybridDesktopProgressIndicator: HybridNativeDesktopProgressIndicator
     }
   }
 
-  var tintColor: Double? = nil {
-    didSet {
-      // NSProgressIndicator uses system accent; avoid fake wrappers.
-      _ = tintColor
-    }
-  }
-
   var tooltip: String? = nil {
     didSet {
       indicator.toolTip = tooltip

@@ -188,15 +188,6 @@ public final class HybridNativeDesktopProgressIndicatorSpec_cxx: HybridViewSpec_
     __implementation.controlSize = controlSize
   }
 
-  public final func getTintColor() -> Double? {
-    let value = __implementation.tintColor
-    return value
-  }
-
-  public final func setTintColor(tintColor: Double?) -> Void {
-    __implementation.tintColor = tintColor
-  }
-
   public final func getTooltip() -> String? {
     let value = __implementation.tooltip
     return value

@@ -17,16 +17,15 @@ import { NativeDesktopSwitch } from '../specs/NativeDesktopSwitch.nitro'
 
 // MARK: - Switch
 
-interface NativeDesktopSwitchHostProps extends SharedViewProps {
+interface NativeDesktopSwitchHostProps extends Omit<SharedViewProps, 'children'> {
   value: boolean
   disabled: boolean
   controlSize: ControlSize
-  tintColor: ColorValue | undefined
   tooltip: string | undefined
   accessibilityLabel: string | undefined
 }
 
-interface NativeDesktopCheckboxHostProps extends SharedViewProps {
+interface NativeDesktopCheckboxHostProps extends Omit<SharedViewProps, 'children'> {
   label: string
   checked: boolean
   mixed: boolean
@@ -37,7 +36,7 @@ interface NativeDesktopCheckboxHostProps extends SharedViewProps {
   accessibilityLabel: string | undefined
 }
 
-interface NativeDesktopRadioGroupHostProps extends SharedViewProps {
+interface NativeDesktopRadioGroupHostProps extends Omit<SharedViewProps, 'children'> {
   options: RadioOption[]
   selectedId: string | undefined
   orientation: RadioOrientation
@@ -62,16 +61,14 @@ const DesktopSwitchHost = registerView('DesktopSwitch', () => new NativeDesktopS
   value: (view, value) => { view.value = value },
   disabled: (view, value) => { view.disabled = value },
   controlSize: (view, value) => { view.controlSize = value },
-  tintColor: (view, value) => { view.tintColor = value === undefined ? undefined : processColor(value) },
   tooltip: (view, value) => { view.tooltip = value },
   accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
-export interface SwitchProps extends SharedViewProps {
+export interface SwitchProps extends Omit<SharedViewProps, 'children'> {
   value: boolean
   disabled?: boolean
   size?: ControlSize
-  tintColor?: ColorValue
   tooltip?: string
   accessibilityLabel?: string
   onValueChange?: (value: boolean) => void
@@ -83,7 +80,6 @@ export function Switch(props: SwitchProps) {
     value,
     disabled = false,
     size = 'regular',
-    tintColor,
     tooltip,
     accessibilityLabel,
     onValueChange,
@@ -114,7 +110,6 @@ export function Switch(props: SwitchProps) {
       value={value}
       disabled={disabled}
       controlSize={size}
-      tintColor={tintColor}
       tooltip={tooltip}
       accessibilityLabel={accessibilityLabel}
     />
@@ -135,7 +130,7 @@ const DesktopCheckboxHost = registerView('DesktopCheckbox', () => new NativeDesk
   accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
-export interface CheckboxProps extends SharedViewProps {
+export interface CheckboxProps extends Omit<SharedViewProps, 'children'> {
   label: string
   checked: boolean
   mixed?: boolean
@@ -210,7 +205,7 @@ const DesktopRadioGroupHost = registerView('DesktopRadioGroup', () => new Native
   accessibilityLabel: (view, value) => { view.accessibilityLabel = value },
 })
 
-export interface RadioGroupProps extends SharedViewProps {
+export interface RadioGroupProps extends Omit<SharedViewProps, 'children'> {
   options: RadioOption[]
   selectedId?: string
   orientation?: RadioOrientation
