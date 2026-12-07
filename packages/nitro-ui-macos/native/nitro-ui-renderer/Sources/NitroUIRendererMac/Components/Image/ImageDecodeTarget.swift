@@ -15,8 +15,16 @@ struct ImageDecodeTarget: Equatable {
     return contain ? min(horizontal, vertical) : max(horizontal, vertical)
   }
 
+  /// The factor that shrinks an image of `pixelSize` to this target, or `nil` when it is already small enough.
+  func downsampleFactor(forPixelSize pixelSize: CGSize) -> CGFloat? {
+    guard pixelSize.width > 0, pixelSize.height > 0 else { return nil }
+    let factor = scale(for: pixelSize)
+    return factor < 1 ? factor : nil
+  }
+
+  /// Decodes `data`, exported at `scale` pixels per point, downsampled to `target` when it is smaller.
   @concurrent
-  static func decode(_ data: Data, target: Self?, prepare: Bool) async throws -> NSImage {
+  static func decode(_ data: Data, target: Self?, prepare: Bool, scale: CGFloat = 1) async throws -> NSImage {
     if let target {
       let options = [kCGImageSourceShouldCache: false] as CFDictionary
       if let source = CGImageSourceCreateWithData(data as CFData, options),
@@ -40,11 +48,12 @@ struct ImageDecodeTarget: Equatable {
           guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else {
             throw RuntimeError("Could not decode the image at the requested size.")
           }
-          return NSImage(cgImage: thumbnail, size: NSSize(width: thumbnail.width, height: thumbnail.height))
+          let pointSize = NSSize(width: CGFloat(thumbnail.width) / scale, height: CGFloat(thumbnail.height) / scale)
+          return NSImage(cgImage: thumbnail, size: pointSize)
         }
       }
     }
-    guard let image = NSImage.decoded(from: data, prepare: prepare) else {
+    guard let image = NSImage.decoded(from: data, scale: scale, prepare: prepare) else {
       throw RuntimeError("The given ArrayBuffer could not be converted to an NSImage!")
     }
     return image

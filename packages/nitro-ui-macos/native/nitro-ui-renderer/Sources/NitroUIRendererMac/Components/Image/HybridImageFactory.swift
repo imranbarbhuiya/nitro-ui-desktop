@@ -68,20 +68,30 @@ final class HybridImageFactory: HybridImageFactorySpec {
   }
 
   static func loadFromResources(name: String) throws -> any HybridImageSpec {
-    guard let nsImage = BundledImage.load(named: name, displayScale: 0) else {
+    return try loadResource(named: name, displayScale: NSScreen.main?.backingScaleFactor ?? 2)
+  }
+
+  static func loadFromResourcesAsync(name: String) throws -> any Promise<any HybridImageSpec> {
+    let displayScale = NSScreen.main?.backingScaleFactor ?? 2
+    // AppKit looks named images up on the main thread; only data-asset bytes decode in the background.
+    guard BundledImage.isDataAsset(name) else {
+      let image = try loadResource(named: name, displayScale: displayScale)
+      return .async { image }
+    }
+    return .async {
+      return try Self.loadResource(named: name, displayScale: displayScale)
+    }
+  }
+
+  private static func loadResource(named name: String, displayScale: CGFloat) throws -> any HybridImageSpec {
+    guard let nsImage = BundledImage.load(named: name, displayScale: displayScale) else {
       throw RuntimeError("Image \"\(name)\" cannot be found in main resource bundle!")
     }
     return try HybridImage(nsImage: nsImage)
   }
 
-  static func loadFromResourcesAsync(name: String) throws -> any Promise<any HybridImageSpec> {
-    return .async {
-      return try Self.loadFromResources(name: name)
-    }
-  }
-
   static func hasResource(name: String) throws -> Bool {
-    return BundledImage.load(named: name, displayScale: 0) != nil
+    return BundledImage.load(named: name, displayScale: NSScreen.main?.backingScaleFactor ?? 2) != nil
   }
 
   static func loadFromSymbol(symbolName: String) throws -> any HybridImageSpec {

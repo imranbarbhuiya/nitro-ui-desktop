@@ -96,13 +96,28 @@ final class HybridImageLoader: HybridImageLoaderSpec {
           let decoded = try await ImageDecodeTarget.decode(data, target: target, prepare: prepare)
           return try HybridImage(nsImage: decoded)
         case .resource(let name):
-          let loaded = BundledImage.isDataAsset(name)
-            ? await Self.decodedResource(named: name, displayScale: displayScale, prepare: prepare)
-            : BundledImage.load(named: name, displayScale: displayScale)
-          guard let loaded else {
+          if BundledImage.isDataAsset(name) {
+            let decoded = try await Self.decodedResource(
+              named: name,
+              displayScale: displayScale,
+              target: target,
+              prepare: prepare
+            )
+            return try HybridImage(nsImage: decoded)
+          }
+          guard let named = BundledImage.load(named: name, displayScale: displayScale) else {
             throw RuntimeError("Failed to load image resource \(name).")
           }
-          return try HybridImage(nsImage: loaded)
+          // A plain bitmap can be scaled and decoded in the background. Asset-catalog images with appearance
+          // variants, vector images and symbols stay as they are, so the view resolves them for its appearance.
+          guard target != nil || prepare,
+                named.representations.count == 1,
+                named.representations.first is NSBitmapImageRep else {
+            return try HybridImage(nsImage: named)
+          }
+          let prepared = try await Self.prepared(ImageSnapshot(named), downsamplingTo: target)
+          prepared.isTemplate = named.isTemplate
+          return try HybridImage(nsImage: prepared)
         }
       } catch {
         if self?.cacheToken === token {
@@ -117,8 +132,21 @@ final class HybridImageLoader: HybridImageLoaderSpec {
   }
 
   @concurrent
-  private static func decodedResource(named name: String, displayScale: CGFloat, prepare: Bool) async -> NSImage? {
-    return BundledImage.load(named: name, displayScale: displayScale, prepare: prepare)
+  private static func decodedResource(
+    named name: String,
+    displayScale: CGFloat,
+    target: ImageDecodeTarget?,
+    prepare: Bool
+  ) async throws -> NSImage {
+    guard let asset = BundledImage.dataAsset(named: name, displayScale: displayScale) else {
+      throw RuntimeError("Failed to load image resource \(name).")
+    }
+    return try await ImageDecodeTarget.decode(asset.data, target: target, prepare: prepare, scale: asset.scale)
+  }
+
+  @concurrent
+  private static func prepared(_ snapshot: ImageSnapshot, downsamplingTo target: ImageDecodeTarget?) async throws -> NSImage {
+    return try snapshot.preparedForDisplay(downsamplingTo: target)
   }
 
   func requestImage(forView view: any HybridImageViewSpec) throws {
