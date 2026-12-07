@@ -1,0 +1,88 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { assertInsideStage, linkPath } from '../src/files'
+import { prepareMacOS } from '../src/prepare'
+
+let root: string
+
+beforeAll(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), 'nitro-macos-staging-')))
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'staging-app' }))
+  await mkdir(join(root, 'macos'))
+  await writeFile(join(root, 'macos/config.json'), JSON.stringify({ name: 'Staging', bundleId: 'com.example.staging' }))
+  await writeFile(join(root, 'macos/Package.swift'), 'let package = Package(name: "Staging", platforms: [.macOS(.v13)])\n')
+})
+
+afterAll(async () => {
+  await rm(root, { recursive: true, force: true })
+})
+
+describe('prepare staging', () => {
+  test('stages every framework package and prunes entries it no longer stages', async () => {
+    const native = join(root, '.nitro/macos/native')
+    await mkdir(join(native, 'nitro-ui-core/Sources/NitroUICore'), { recursive: true })
+    await writeFile(join(native, 'stale-package'), '')
+    await writeFile(join(native, 'nitro-ui-core/Sources/NitroUICore/Removed.swift'), '')
+
+    const result = await prepareMacOS(root, { quiet: true })
+    expect(result.nativeDirectory).toBe(native)
+    expect((await readdir(native)).sort()).toEqual([
+      'layout-provider',
+      'nitro-core',
+      'nitro-hermes',
+      'nitro-networking',
+      'nitro-ui-core',
+      'nitro-ui-dev',
+      'nitro-ui-layout',
+      'nitro-ui-navigation',
+      'nitro-ui-renderer',
+      'nitro-ui-runtime',
+    ])
+    const coreFiles = await readdir(join(native, 'nitro-ui-core/Sources/NitroUICore'))
+    expect(coreFiles).not.toContain('Removed.swift')
+    // Mac replacements point into this package's native overlays, everything else into the installed upstream package.
+    const linking = await readlink(join(native, 'nitro-ui-core/Sources/NitroUICore/HybridLinking.swift'))
+    expect(linking).toBe(resolve(import.meta.dir, '../native/nitro-ui-core/Sources/NitroUICoreMac/HybridLinking.swift'))
+    const manifest = await readFile(join(root, '.nitro/macos/NitroUIApp/Package.swift'), 'utf8')
+    expect(manifest).toContain('.package(path: "../native/nitro-ui-dev")')
+  }, 60_000)
+
+  test('a Release prepare leaves the dev tools out of the app package', async () => {
+    await prepareMacOS(root, { quiet: true, includeDev: false })
+    const manifest = await readFile(join(root, '.nitro/macos/NitroUIApp/Package.swift'), 'utf8')
+    expect(manifest).not.toContain('nitro-ui-dev')
+  }, 60_000)
+})
+
+describe('linkPath', () => {
+  test('creates, keeps, and repoints links, replacing a real directory', async () => {
+    const stage = join(root, '.nitro/macos/link-test')
+    await mkdir(join(stage, 'replaced'), { recursive: true })
+    await writeFile(join(stage, 'replaced/file'), '')
+    const first = join(root, 'macos')
+    const second = join(root, '.nitro')
+
+    await linkPath(join(stage, 'nested/link'), first, stage)
+    expect(await readlink(join(stage, 'nested/link'))).toBe(first)
+    await linkPath(join(stage, 'nested/link'), first, stage)
+    await linkPath(join(stage, 'nested/link'), second, stage)
+    expect(await readlink(join(stage, 'nested/link'))).toBe(second)
+    await linkPath(join(stage, 'replaced'), first, stage)
+    expect((await lstat(join(stage, 'replaced'))).isSymbolicLink()).toBe(true)
+  })
+
+  test('refuses to replace anything through a symlinked parent that leaves the stage', async () => {
+    const stage = join(root, '.nitro/macos/escape-test')
+    const outside = join(root, 'outside-package')
+    await mkdir(join(outside, 'generated'), { recursive: true })
+    await writeFile(join(outside, 'generated/keep.txt'), 'keep')
+    await mkdir(stage, { recursive: true })
+    await symlink(outside, join(stage, 'nitrogen'))
+
+    await expect(linkPath(join(stage, 'nitrogen/generated'), join(root, 'macos'), stage)).rejects.toThrow('outside')
+    await expect(assertInsideStage(join(stage, 'nitrogen'), stage)).rejects.toThrow('outside')
+    expect(await readFile(join(outside, 'generated/keep.txt'), 'utf8')).toBe('keep')
+  })
+})
