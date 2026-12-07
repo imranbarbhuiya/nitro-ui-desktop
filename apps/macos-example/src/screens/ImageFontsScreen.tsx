@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Image, Text, View } from 'nitro-ui-renderer'
 import { ImageFactory, ImageLoader } from 'nitro-ui-renderer/hybrids'
 import abelFont from '../assets/Abel-Regular.ttf'
@@ -27,9 +27,47 @@ function createCheckerboardImage() {
   })
 }
 
+type DecodeSize = 'view' | 'original'
+
+interface ImageTestBridge {
+  /** Re-encodes the image file at `path` as JPEG and keeps the bytes for `show`. */
+  prepare: (path: string) => string
+  /** Shows the prepared JPEG through a new `ImageLoader`. */
+  show: (decodeSize: DecodeSize) => void
+  hide: () => void
+}
+
+declare global {
+  var __nitroImageBridge: ImageTestBridge | undefined
+}
+
 export function ImageFontsScreen() {
   const theme = useExampleTheme()
   const symbolImage = useMemo(() => ImageFactory.loadFromSymbol('star.fill'), [])
+  const [timedLoader, setTimedLoader] = useState<{ loader: ImageLoader; decodeSize: DecodeSize }>()
+
+  useEffect(() => {
+    let prepared: ArrayBuffer | undefined
+    globalThis.__nitroImageBridge = {
+      prepare: (path) => {
+        prepared = ImageFactory.loadFromFile(path).toEncodedImageData('jpg', 90).buffer
+        return `bytes=${prepared.byteLength}`
+      },
+      show: (decodeSize) => {
+        const bytes = prepared
+        if (bytes === undefined) {
+          return
+        }
+        setTimedLoader({ loader: new ImageLoader(async () => bytes), decodeSize })
+      },
+      hide: () => {
+        setTimedLoader(undefined)
+      },
+    }
+    return () => {
+      globalThis.__nitroImageBridge = undefined
+    }
+  }, [])
   const asyncEncodedLoader = useMemo(() => {
     return new ImageLoader(async () => {
       const checker = createCheckerboardImage()
@@ -117,6 +155,27 @@ export function ImageFontsScreen() {
               loader PNG
             </Text>
           </View>
+        </View>
+        <View layout={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+          <View layout={{ alignItems: 'center', gap: 4 }}>
+            <Image image={symbolImage} resizeMode="contain" layout={{ width: 52, height: 52 }} />
+            <Text fontSize={11} color={theme.textMuted}>
+              untinted symbol
+            </Text>
+          </View>
+          {timedLoader !== undefined && (
+            <View layout={{ alignItems: 'center', gap: 4 }}>
+              <Image
+                image={timedLoader.loader}
+                decodeSize={timedLoader.decodeSize}
+                resizeMode="cover"
+                layout={{ width: 96, height: 64 }}
+              />
+              <Text fontSize={11} color={theme.textMuted}>
+                timed JPEG
+              </Text>
+            </View>
+          )}
         </View>
       </View>
 

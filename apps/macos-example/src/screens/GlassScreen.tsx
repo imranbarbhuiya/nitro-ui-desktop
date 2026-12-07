@@ -17,6 +17,7 @@ export interface GlassBridgeApi {
   setColorScheme: (scheme: LiquidGlassColorScheme) => void
   setSpacing: (spacing: number) => void
   setCornerRadius: (radius: number) => void
+  setAnimated: (animated: boolean) => void
   getChildTaps: () => number
 }
 
@@ -32,6 +33,7 @@ export function GlassScreen() {
   const [colorScheme, setColorScheme] = useState<LiquidGlassColorScheme>('system')
   const [spacing, setSpacing] = useState(28)
   const [cornerRadius, setCornerRadius] = useState(22)
+  const [animated, setAnimated] = useState(false)
   const [childTaps, setChildTaps] = useState(0)
 
   useEffect(() => {
@@ -54,6 +56,9 @@ export function GlassScreen() {
       },
       setCornerRadius: (next) => {
         setCornerRadius(next)
+      },
+      setAnimated: (next) => {
+        setAnimated(next)
       },
       getChildTaps: () => childTaps,
     }
@@ -141,7 +146,7 @@ export function GlassScreen() {
             interactive={interactive}
             tintColor={tint}
             colorScheme={colorScheme}
-            animated={false}
+            animated={animated}
             style={{
               cornerRadius: cornerRadius,
               background: isLiquidGlassSupported ? undefined : '#ffffffcc',
