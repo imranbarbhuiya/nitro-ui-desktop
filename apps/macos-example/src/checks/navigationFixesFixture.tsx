@@ -7,7 +7,7 @@ import {
   type StackNavigationProp,
   type TabNavigationProp,
 } from 'nitro-ui-navigation'
-import { Text, TextInput, useRootContext, View } from 'nitro-ui-renderer'
+import { Text, TextInput, useRootContext, View, ViewController } from 'nitro-ui-renderer'
 
 type FirstParams = { FirstHome: undefined; FirstDetail: undefined; FirstSheet: undefined }
 type SecondParams = { SecondHome: undefined; SecondDetail: undefined }
@@ -105,6 +105,24 @@ function FieldScreen({ label }: { label: string }) {
 }
 
 function FirstDetail() {
+  const controller = useRootContext()
+  useEffect(() => {
+    let modal: ViewController | undefined
+    actions.firstPresentModal = () => {
+      modal = new ViewController()
+      controller.present(modal, false, () => {})
+    }
+    actions.firstDismissModal = () => {
+      controller.dismiss(false, () => {})
+    }
+    // Presents the modal again while its dismissal still fades out.
+    actions.firstRepresentDuringFade = () => {
+      if (modal === undefined) return
+      const target = modal
+      controller.dismiss(true, () => {})
+      controller.present(target, false, () => {})
+    }
+  }, [controller])
   return <FieldScreen label="NavFix First Detail" />
 }
 
@@ -114,6 +132,7 @@ function FirstSheet() {
 }
 
 function SecondHome({ navigation }: { navigation: StackNavigationProp<SecondParams, 'SecondHome'> }) {
+  useKeyCounter('secondHomeEscape', 'UIKeyInputEscape')
   useEffect(() => {
     stacks.second = navigation
     actions.secondPush = () => navigation.push('SecondDetail')

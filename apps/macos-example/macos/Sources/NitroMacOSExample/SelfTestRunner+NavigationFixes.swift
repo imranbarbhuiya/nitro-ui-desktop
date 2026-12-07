@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import NitroUIApp
 @_spi(Testing) import NitroUINavigation
+@_spi(Testing) import NitroUIRenderer
 #if DEBUG
   @_spi(Testing) import NitroUIDev
 #endif
@@ -10,11 +11,13 @@ extension SelfTestRunner {
   func runNavigationFixChecks(window: NSWindow, contentView: NSView) async {
     #if DEBUG
       await runLauncherCloseCheck()
+      await runServerURLCheck()
     #endif
     runMainMenuCheck()
     runOpenURLBufferCheck()
     await runSplitToolbarChecks(window: window, contentView: contentView)
     await runStackFixtureChecks(window: window, contentView: contentView)
+    await runReopenedWindowRejoinsSceneCheck()
     // Replaces the main window, so it runs last.
     await runReloadKeepsWindowCheck()
   }
@@ -293,6 +296,31 @@ extension SelfTestRunner {
       detail: "field=\(detailField != nil) routes=\(navFixSnapshot().routes["first"] ?? [])"
     )
 
+    // Escape under a full-window modal stays inside the modal and never pops the stack beneath it.
+    await navFixRun("firstPresentModal")
+    let modalShown = presentedModalViews(in: window).count == 1
+    window.makeFirstResponder(nil)
+    sendKeyDown(in: window, characters: "\u{1b}", keyCode: 53)
+    await sleepMs(300)
+    let routesUnderModal = navFixSnapshot().routes["first"] ?? []
+    let modalStillShown = presentedModalViews(in: window).count == 1
+    record(
+      "navFix.escapeUnderModalKeepsStack",
+      passed: modalShown && modalStillShown && routesUnderModal == ["FirstHome", "FirstDetail"],
+      detail: "shown=\(modalShown) stillShown=\(modalStillShown) routes=\(routesUnderModal)"
+    )
+
+    // Presenting the modal again while it fades out keeps it on screen.
+    await navFixRun("firstRepresentDuringFade")
+    await sleepMs(400)
+    let modalsAfterFade = presentedModalViews(in: window)
+    record(
+      "navFix.representDuringFadeKeepsModal",
+      passed: modalsAfterFade.count == 1 && modalsAfterFade.first?.alphaValue == 1,
+      detail: "modals=\(modalsAfterFade.count) alpha=\(String(describing: modalsAfterFade.first?.alphaValue))"
+    )
+    await navFixRun("firstDismissModal")
+
     // A covered screen gets no key presses; Escape with nothing focused goes back.
     window.makeFirstResponder(nil)
     sendKeyDown(in: window, characters: "k", keyCode: 40)
@@ -360,6 +388,17 @@ extension SelfTestRunner {
       detail: "first=\(firstBack) \(afterFirstBack) second=\(secondBack) \(afterSecondBack)"
     )
 
+    // A listener for "UIKeyInputEscape" gets Escape, as on iOS, instead of the stack going back.
+    window.makeFirstResponder(nil)
+    sendKeyDown(in: window, characters: "\u{1b}", keyCode: 53)
+    await sleepMs(150)
+    let escapePresses = navFixSnapshot().presses["secondHomeEscape"] ?? 0
+    record(
+      "navFix.escapeListenerByUIKitName",
+      passed: escapePresses == 1 && navFixSnapshot().routes["second"] == ["SecondHome"],
+      detail: "presses=\(escapePresses) routes=\(navFixSnapshot().routes["second"] ?? [])"
+    )
+
     // A one-screen stack wrapping a split leaves the toolbar to the split.
     await navFixRun("showThirdTab")
     await sleepMs(200)
@@ -377,6 +416,62 @@ extension SelfTestRunner {
       "navFix.stackRestoresWindowChrome",
       passed: window.toolbar === originalToolbar && window.title == originalTitle,
       detail: "toolbar=\(String(describing: window.toolbar?.identifier)) title=\(window.title) original=\(originalTitle)"
+    )
+  }
+
+  /// Views of controllers presented with `ViewController.present` that are on screen in `window`.
+  private func presentedModalViews(in window: NSWindow) -> [NSView] {
+    var views: [NSView] = []
+    func visit(_ controller: NSViewController) {
+      for presented in controller.presentedViewControllers ?? [] where presented.isViewLoaded {
+        if presented.view.window === window { views.append(presented.view) }
+        visit(presented)
+      }
+      controller.children.forEach(visit)
+    }
+    window.contentViewController.map(visit)
+    return views
+  }
+
+  #if DEBUG
+    /// The launcher stores what was typed in the form the bundle loader accepts.
+    private func runServerURLCheck() async {
+      let normalized = NitroDevUIPreview.serverURL(from: "HTTP://127.0.0.1:1") ?? "nil"
+      let bare = NitroDevUIPreview.serverURL(from: "localhost:8081") ?? "nil"
+      var loadError = "none"
+      do {
+        _ = try await DevBundleLoader.load(from: normalized, useSavedBundle: false)
+      } catch let error as URLError {
+        loadError = "\(error.code.rawValue)"
+      } catch {
+        loadError = "\(error)"
+      }
+      record(
+        "navFix.devServerURLScheme",
+        passed: normalized == "http://127.0.0.1:1" && bare == "http://localhost:8081"
+          && loadError != "\(URLError.Code.badURL.rawValue)",
+        detail: "normalized=\(normalized) bare=\(bare) loadError=\(loadError)"
+      )
+    }
+  #endif
+
+  /// The main window, closed and shown again from the Dock, is listed in its scene again.
+  private func runReopenedWindowRejoinsSceneCheck() async {
+    guard let window = delegate.window else { return }
+    let quitPolicy = delegate.shouldTerminateAfterLastWindowClosedHandler
+    delegate.shouldTerminateAfterLastWindowClosedHandler = { false }
+    let listedBefore = NitroWindowSceneDiagnostics.sceneWindows(of: window)?.contains { $0 === window } == true
+    window.close()
+    await sleepMs(150)
+    let listedWhileClosed = NitroWindowSceneDiagnostics.sceneWindows(of: window)?.contains { $0 === window } == true
+    delegate.reopenMainWindow()
+    await sleepMs(200)
+    let listedAfterReopen = NitroWindowSceneDiagnostics.sceneWindows(of: window)?.contains { $0 === window } == true
+    delegate.shouldTerminateAfterLastWindowClosedHandler = quitPolicy
+    record(
+      "navFix.reopenedWindowRejoinsScene",
+      passed: listedBefore && !listedWhileClosed && listedAfterReopen && window.isVisible,
+      detail: "before=\(listedBefore) whileClosed=\(listedWhileClosed) afterReopen=\(listedAfterReopen) visible=\(window.isVisible)"
     )
   }
 
