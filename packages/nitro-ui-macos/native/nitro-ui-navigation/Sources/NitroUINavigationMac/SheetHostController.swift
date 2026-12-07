@@ -98,12 +98,12 @@ final class SheetHostController: NSViewController {
     super.viewDidAppear()
     // Keep key focus in the sheet so Escape reaches `cancelOperation(_:)` and key listeners fire, also after
     // a focused view resigns or goes away and leaves the sheet window as its own first responder.
-    takeKeyFocusIfUnclaimed()
     firstResponderObservation = view.window?.observe(\.firstResponder) { [weak self] _, _ in
       DispatchQueue.main.async {
         self?.takeKeyFocusIfUnclaimed()
       }
     }
+    takeKeyFocusIfUnclaimed()
   }
 
   override func viewDidDisappear() {
@@ -112,7 +112,9 @@ final class SheetHostController: NSViewController {
   }
 
   private func takeKeyFocusIfUnclaimed() {
-    guard isViewLoaded, let window = view.window, window.firstResponder === window else { return }
+    // A focus change queued before the sheet closed must not act after it.
+    guard firstResponderObservation != nil, isViewLoaded, let window = view.window,
+          window.firstResponder === window else { return }
     window.makeFirstResponder(view)
   }
 
