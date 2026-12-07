@@ -10,7 +10,8 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
   private let savedStack = NSStackView()
   private let browser = DevServerBrowser()
   private let onConnect: (String, Bool) -> Void
-  private let onClose: (() -> Void)?
+  private var onClose: (() -> Void)?
+  private var isClosing = false
   private let savedBundles: [SavedBundles.Entry]
   private var discoveredServers: [DevServerBrowser.Server] = []
 
@@ -35,7 +36,6 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
     window.title = "\(DevTools.appName) — Dev Server"
     window.backgroundColor = .windowBackgroundColor
     window.isReleasedWhenClosed = false
-    window.level = .floating
     let surface = DevSurfaceView(
       frame: NSRect(x: 0, y: 0, width: 460, height: 340),
       fillColor: .windowBackgroundColor
@@ -57,13 +57,20 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
     fatalError("init(coder:) is not supported")
   }
 
-  func stopBrowsing() {
+  /// Closes the window without reporting it as a user cancel.
+  func dismiss() {
+    onClose = nil
     browser.stop()
+    guard isClosing == false else { return }
+    close()
   }
 
   func windowWillClose(_ notification: Notification) {
+    isClosing = true
     browser.stop()
-    onClose?()
+    let handler = onClose
+    onClose = nil
+    handler?()
   }
 
   private func buildUI(initialURL: String, errorMessage: String?) {
@@ -153,12 +160,13 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
       reloadSavedList()
     }
 
-    if onClose != nil {
-      let cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancelClicked))
-      cancelButton.bezelStyle = .rounded
-      cancelButton.keyEquivalent = "\u{1b}"
-      root.addArrangedSubview(cancelButton)
-    }
+    // Without a cancel handler there is no app to go back to, so the way out is quitting.
+    let exitButton = onClose != nil
+      ? NSButton(title: "Cancel", target: self, action: #selector(cancelClicked))
+      : NSButton(title: "Quit \(DevTools.appName)", target: NSApp, action: #selector(NSApplication.terminate(_:)))
+    exitButton.bezelStyle = .rounded
+    exitButton.keyEquivalent = "\u{1b}"
+    root.addArrangedSubview(exitButton)
   }
 
   private func reloadServersList() {
@@ -211,7 +219,7 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
   }
 
   @objc private func cancelClicked() {
-    onClose?()
+    close()
   }
 }
 #endif

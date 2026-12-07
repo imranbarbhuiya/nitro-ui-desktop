@@ -116,21 +116,23 @@ final class Launcher: NSObject {
   func showWithError(
     _ message: String,
     attemptedURL: String,
-    onOpen: @escaping (String, Bool) -> Void
+    onOpen: @escaping (String, Bool) -> Void,
+    onClose: (() -> Void)? = nil
   ) {
     self.errorMessage = message
     self.attemptedURL = attemptedURL
     self.onOpen = onOpen
-    self.onClose = nil
+    self.onClose = onClose
     present()
   }
 
   func hide() {
     onOpen = nil
     onClose = nil
-    windowController?.stopBrowsing()
-    windowController?.close()
+    // Clear the property first: a user close reaches `close()`, which calls `hide()` again.
+    let controller = windowController
     windowController = nil
+    controller?.dismiss()
     ErrorSheet.shared.updateNotification()
   }
 
@@ -151,9 +153,24 @@ final class Launcher: NSObject {
   private func select(_ url: String, useSavedBundle: Bool) {
     let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed.isEmpty == false else { return }
-    attemptedURL = trimmed
-    if Self.testServerURL == nil { remember(trimmed) }
-    onOpen?(trimmed, useSavedBundle)
+    guard let serverURL = Self.serverURL(from: trimmed) else {
+      attemptedURL = trimmed
+      errorMessage = "\(trimmed) is not a server address. Enter one like http://localhost:8081."
+      present()
+      return
+    }
+    attemptedURL = serverURL
+    if Self.testServerURL == nil { remember(serverURL) }
+    onOpen?(serverURL, useSavedBundle)
+  }
+
+  /// An http(s) server URL for what was typed, adding `http://` when the scheme was left out.
+  static func serverURL(from input: String) -> String? {
+    let candidate = input.contains("://") ? input : "http://\(input)"
+    guard let url = URL(string: candidate), url.scheme == "http" || url.scheme == "https", url.host != nil else {
+      return nil
+    }
+    return candidate
   }
 
   private func remember(_ url: String) {
@@ -168,8 +185,7 @@ final class Launcher: NSObject {
       ?? UserDefaults.standard.string(forKey: Self.lastServerURLKey)
       ?? Self.defaultServerURL
 
-    windowController?.stopBrowsing()
-    windowController?.close()
+    windowController?.dismiss()
 
     let controller = LauncherWindowController(
       initialURL: initialURL,
