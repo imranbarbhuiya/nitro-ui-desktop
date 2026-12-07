@@ -22,6 +22,7 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
   weak var delegate: (any ImageViewLifecycleDelegate)?
   private var attachedSize: CGSize = .zero
   private var attachedScale: CGFloat = 0
+  private var displayedAppearance: NSAppearance.Name?
 
   var image: NSImage? {
     didSet { updateDisplayedImage() }
@@ -118,8 +119,10 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
     super.setFrameSize(newSize)
     shadowChain?.root.frame = bounds
     updateImageLayerFrame()
-    // A window live resize changes the size on every drag step; decode for the final size once it ends.
-    guard !inLiveResize else { return }
+    // A window live resize changes the size on every drag step; decode for the final size once it ends. An image
+    // that has had no size yet still loads right away, so it does not stay blank until the resize ends.
+    let hadSize = attachedSize.width > 0 && attachedSize.height > 0
+    guard !inLiveResize || !hadSize else { return }
     notifyLayoutSizeChangeIfNeeded()
   }
 
@@ -178,6 +181,8 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
+    // Attaching to a window redraws the image anyway; redraw here only for a real appearance change.
+    guard image != nil, window != nil, effectiveAppearance.name != displayedAppearance else { return }
     updateDisplayedImage(keepTintAnimationLayer: !tintAnimationLayer.isHidden)
   }
 
@@ -340,6 +345,7 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
   private func updateDisplayedImage(keepTintAnimationLayer: Bool = false) {
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     var cgImage: CGImage?
+    displayedAppearance = effectiveAppearance.name
     if let image {
       // Resolve appearance-dependent representations and colors for this view, not the current thread's
       // drawing appearance. Untinted template images (SF Symbols) draw in the label color, like NSImageView.
