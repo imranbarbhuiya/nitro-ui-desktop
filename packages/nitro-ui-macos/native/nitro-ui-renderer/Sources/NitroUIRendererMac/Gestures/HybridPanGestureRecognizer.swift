@@ -26,7 +26,7 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
   private var velocityWindowPointsPerSecond: CGPoint = .zero
   private var trackingPan = false
 
-  private static weak var claimedMouseDownEvent: NSEvent?
+  private static weak var claimedDragEvent: NSEvent?
   /// Movement before the pan begins, like UIKit's pan hysteresis. It stays below the tap's
   /// 12 pt tolerance, so a click that wobbles a little still reaches a tappable child.
   private static let beginDistance: CGFloat = 10
@@ -45,15 +45,6 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
       state = .failed
       return
     }
-    if Self.claimedMouseDownEvent === event {
-      state = .failed
-      return
-    }
-    if let shouldBegin, !shouldBegin() {
-      state = .failed
-      return
-    }
-    Self.claimedMouseDownEvent = event
     startWindowPoint = event.locationInWindow
     currentWindowPoint = event.locationInWindow
     previousWindowPoint = event.locationInWindow
@@ -84,6 +75,19 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
             hypot(location.x - start.x, location.y - start.y) >= Self.beginDistance else {
         return
       }
+      // AppKit sends the drag to the deepest view's recognizers first, so the deepest pan that
+      // agrees to begin claims it. Translation and velocity are valid inside `shouldBegin`.
+      if Self.claimedDragEvent === event {
+        trackingPan = false
+        state = .failed
+        return
+      }
+      if let shouldBegin, !shouldBegin() {
+        trackingPan = false
+        state = .failed
+        return
+      }
+      Self.claimedDragEvent = event
       state = .began
     } else if state == .began || state == .changed {
       state = .changed

@@ -48,18 +48,13 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
       state = .failed
       return
     }
-    if let shouldBegin, !shouldBegin() {
-      state = .failed
-      return
-    }
-
     startWindowPoint = event.locationInWindow
     trackingPress = true
     state = .possible
 
     let delay = max(0, minimumPressDuration)
     if delay == 0 {
-      state = .began
+      begin()
       return
     }
     let workItem = DispatchWorkItem { [weak self] in
@@ -67,10 +62,19 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeg
         return
       }
       self.timerWorkItem = nil
-      self.state = .began
+      self.begin()
     }
     timerWorkItem = workItem
     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+  }
+
+  private func begin() {
+    if let shouldBegin, !shouldBegin() {
+      trackingPress = false
+      state = .failed
+      return
+    }
+    state = .began
   }
 
   override func mouseDragged(with event: NSEvent) {
@@ -144,12 +148,24 @@ final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSp
 
   var minimumPressDuration: Double {
     get { gestureRecognizer.minimumPressDuration }
-    set { gestureRecognizer.minimumPressDuration = max(0, newValue) }
+    set {
+      do {
+        gestureRecognizer.minimumPressDuration = try gestureLength(newValue, name: "minimumPressDuration")
+      } catch {
+        UIErrorHandler.report(error)
+      }
+    }
   }
 
   var allowableMovement: Double {
     get { Double(gestureRecognizer.allowableMovement) }
-    set { gestureRecognizer.allowableMovement = CGFloat(max(0, newValue)) }
+    set {
+      do {
+        gestureRecognizer.allowableMovement = CGFloat(try gestureLength(newValue, name: "allowableMovement"))
+      } catch {
+        UIErrorHandler.report(error)
+      }
+    }
   }
 
   var numberOfTapsRequired: Double {

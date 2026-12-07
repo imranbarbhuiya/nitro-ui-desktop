@@ -1,8 +1,9 @@
 internal import AppKit
 internal import NitroModules
 
-/// A recognizer asks this before it claims a mouse-down. The Nitro recognizers call it themselves
-/// and set no `NSGestureRecognizerDelegate`, so AppKit never asks the JS callback a second time.
+/// A recognizer asks this as it leaves `.possible`, like UIKit: a pan once it moves past its
+/// threshold, a long press when its delay ends, a tap on release. The Nitro recognizers call it
+/// themselves and set no `NSGestureRecognizerDelegate`, so AppKit never asks a second time.
 protocol NitroShouldBeginRecognizer: NSGestureRecognizer {
   var shouldBegin: (() -> Bool)? { get set }
 }
@@ -20,6 +21,14 @@ extension HybridGestureRecognizer where Recognizer: NitroShouldBeginRecognizer {
       }
     }
   }
+}
+
+/// Rejects NaN from JS for a gesture length or duration.
+func gestureLength(_ value: Double, name: String) throws -> Double {
+  guard !value.isNaN else {
+    throw RuntimeError("\(name) must be a number, got NaN.")
+  }
+  return max(0, value)
 }
 
 /// Converts a JS count to an `Int` without trapping on NaN or values outside `Int`'s range.

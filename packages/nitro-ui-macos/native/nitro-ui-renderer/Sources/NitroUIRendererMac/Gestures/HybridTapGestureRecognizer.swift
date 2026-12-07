@@ -16,7 +16,8 @@ private final class TapActionTarget: NSObject {
 /// Custom AppKit tap recognizer matching UIKit's `UITapGestureRecognizer` semantics:
 /// - Transform-aware hit testing via `NitroViewGeometry`
 /// - Honors `numberOfTapsRequired` and `numberOfTouchesRequired` (> 1 never fires for a 1-pointer mouse click)
-/// - Deepest enabled recognizer claims the click; ancestors do not fire simultaneously
+/// - Deepest recognizer that agrees to begin claims the click on release; ancestors do not fire
+///   simultaneously, but get the click when the deeper one declines
 /// - Fails when the pointer drags outside bounds or beyond movement tolerance before mouse-up
 final class NitroTapGestureRecognizer: NSGestureRecognizer, NitroShouldBeginRecognizer {
   var numberOfTapsRequired: Int = 1
@@ -26,7 +27,7 @@ final class NitroTapGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
 
   private var downWindowPoint: NSPoint?
   private var trackingClick = false
-  private static weak var claimedMouseDownEvent: NSEvent?
+  private static weak var claimedMouseUpEvent: NSEvent?
 
   private static let maxDragDistance: CGFloat = 12
 
@@ -44,15 +45,6 @@ final class NitroTapGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
       state = .failed
       return
     }
-    if Self.claimedMouseDownEvent === event {
-      state = .failed
-      return
-    }
-    if let shouldBegin, !shouldBegin() {
-      state = .failed
-      return
-    }
-    Self.claimedMouseDownEvent = event
     downWindowPoint = event.locationInWindow
     trackingClick = true
     state = .possible
@@ -95,9 +87,18 @@ final class NitroTapGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
       state = .failed
       return
     }
-    if event.clickCount >= max(1, numberOfTapsRequired) {
-      state = .ended
+    guard event.clickCount >= max(1, numberOfTapsRequired) else { return }
+    // AppKit sends the mouse-up to the deepest view's recognizers first.
+    if Self.claimedMouseUpEvent === event {
+      state = .failed
+      return
     }
+    if let shouldBegin, !shouldBegin() {
+      state = .failed
+      return
+    }
+    Self.claimedMouseUpEvent = event
+    state = .ended
   }
 
   override func reset() {
