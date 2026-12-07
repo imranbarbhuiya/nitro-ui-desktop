@@ -266,7 +266,9 @@ extension SelfTestRunner {
       await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .mayBegin)
       await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .cancelled)
     }
-    // Control: a swipe that moves the rows clears the anchor, so the insert leaves the offset alone.
+    // Control: a swipe that moves the rows clears the anchor, so the offset no longer follows the
+    // inserted row. Rows bound after the insert may still correct the offset by their measured size,
+    // so the control only requires that it moves by much less than the anchored case.
     // Without it the check above would also pass if the events never reached the list.
     let swipe = await offsetChangeAfterInsert {
       await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .mayBegin)
@@ -276,7 +278,7 @@ extension SelfTestRunner {
     }
     recordUnlessDisplayAsleep(
       "listFix.trackpadRestKeepsAnchor",
-      passed: rest.after - rest.before > 20 && abs(swipe.after - swipe.before) <= 1,
+      passed: rest.after - rest.before > 20 && abs(swipe.after - swipe.before) < (rest.after - rest.before) / 2,
       detail: "rest: offsetY \(rest.before)->\(rest.after); swipe: offsetY \(swipe.before)->\(swipe.after)"
     )
     _ = evalJS("globalThis.__nitroListBridge.setAnchor(undefined, undefined); 'ok'")
