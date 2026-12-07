@@ -150,6 +150,14 @@ extension CGDataProvider {
 }
 
 extension NSImage {
+  /// Whether the image is one raster bitmap with nothing AppKit resolves at draw time (appearance or scale
+  /// variants, vectors, symbols, template tinting), so it can be redrawn into a new bitmap off the main thread.
+  /// `NSImage(cgImage:size:)` wraps its bitmap in AppKit's private CGImage snapshot representation.
+  var isPlainBitmap: Bool {
+    guard !isTemplate, representations.count == 1, let representation = representations.first else { return false }
+    return representation is NSBitmapImageRep || NSStringFromClass(type(of: representation)) == "NSCGImageSnapshotRep"
+  }
+
   var nitroCGImage: CGImage? {
     var rect = NSRect(origin: .zero, size: size)
     if let cg = cgImage(forProposedRect: &rect, context: nil, hints: nil) {

@@ -90,8 +90,10 @@ final class HybridImageLoader: HybridImageLoaderSpec {
         let resolved = try await input.value
         switch resolved {
         case .image(let image):
+          // Keep the selected representation of a caller-supplied image; only decode a plain bitmap up front.
           if self?.cacheToken === token { self?.sourceTask = nil }
-          return image
+          guard prepare, image.nsImage.isPlainBitmap else { return image }
+          return try await Self.prepared(image.nsImage, downsamplingTo: nil)
         case .encoded(let data):
           let decoded = try await ImageDecodeTarget.decode(data, target: target, prepare: prepare)
           return try HybridImage(nsImage: decoded)
@@ -109,15 +111,11 @@ final class HybridImageLoader: HybridImageLoaderSpec {
             throw RuntimeError("Failed to load image resource \(name).")
           }
           // A plain bitmap can be scaled and decoded in the background. Asset-catalog images with appearance
-          // variants, vector images and symbols stay as they are, so the view resolves them for its appearance.
-          guard target != nil || prepare,
-                named.representations.count == 1,
-                named.representations.first is NSBitmapImageRep else {
+          // variants, vector images, symbols and template images stay as they are, so the view resolves them.
+          guard target != nil || prepare, named.isPlainBitmap else {
             return try HybridImage(nsImage: named)
           }
-          let prepared = try await Self.prepared(ImageSnapshot(named), downsamplingTo: target)
-          prepared.isTemplate = named.isTemplate
-          return try HybridImage(nsImage: prepared)
+          return try await Self.prepared(named, downsamplingTo: target)
         }
       } catch {
         if self?.cacheToken === token {
@@ -144,8 +142,17 @@ final class HybridImageLoader: HybridImageLoaderSpec {
     return try await ImageDecodeTarget.decode(asset.data, target: target, prepare: prepare, scale: asset.scale)
   }
 
+  /// Redraws a plain bitmap in the background, keeping its accessibility description.
+  @MainActor
+  private static func prepared(_ image: NSImage, downsamplingTo target: ImageDecodeTarget?) async throws -> HybridImage {
+    let snapshot = try ImageSnapshot(image)
+    let prepared = try await redraw(snapshot, downsamplingTo: target)
+    prepared.accessibilityDescription = image.accessibilityDescription
+    return try HybridImage(nsImage: prepared)
+  }
+
   @concurrent
-  private static func prepared(_ snapshot: ImageSnapshot, downsamplingTo target: ImageDecodeTarget?) async throws -> NSImage {
+  private static func redraw(_ snapshot: ImageSnapshot, downsamplingTo target: ImageDecodeTarget?) async throws -> NSImage {
     return try snapshot.preparedForDisplay(downsamplingTo: target)
   }
 
