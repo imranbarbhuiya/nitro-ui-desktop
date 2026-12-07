@@ -99,6 +99,9 @@ enum NitroAnimationRegistry {
     if let current = activeByTarget[key], current === entry {
       activeByTarget.removeValue(forKey: key)
     }
+    // A layer freed mid-animation never reports `animationDidStop`, so drop its entry here.
+    // Otherwise `hasAnyActiveAnimations` stays true and every view keeps re-applying transforms.
+    pruneDeallocated()
   }
 
   static func currentPresentedValue(
@@ -122,6 +125,7 @@ enum NitroAnimationRegistry {
   }
 
   private static func pruneDeallocated() {
+    guard activeByTarget.values.contains(where: { $0.layer == nil || $0.animator == nil }) else { return }
     activeByTarget = activeByTarget.filter { _, entry in
       entry.layer != nil && entry.animator != nil
     }
@@ -173,6 +177,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
   private let timing: NitroAnimatorTiming
   private var animationsBlock: (any Callback<(), Void>)?
   private var recorded: [RecordedLayerAnimation] = []
+  private var recordedIndex: [AnimationTargetKey: Int] = [:]
   private var activeEntries: [ActiveLayerAnimation] = []
   private var pendingStartWorkItem: DispatchWorkItem?
   private var isStarted = false
@@ -193,6 +198,10 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
   deinit {
     pendingStartWorkItem?.cancel()
     for entry in activeEntries {
+      // A paused animator holds its layers with fill-forward animations; release them with it.
+      if isPaused {
+        entry.layer?.removeAnimation(forKey: entry.animationKey)
+      }
       NitroAnimationRegistry.unregister(entry)
     }
   }
@@ -204,8 +213,8 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
   ) -> Any? {
     // If this same (layer, keyPath) was already recorded earlier in this block,
     // keep the original starting presentation value.
-    if let existing = recorded.first(where: { $0.layer === layer && $0.keyPath == keyPath }) {
-      return existing.fromValue
+    if let index = recordedIndex[AnimationTargetKey(layerID: ObjectIdentifier(layer), keyPath: keyPath)] {
+      return recorded[index].fromValue
     }
     return NitroAnimationRegistry.currentPresentedValue(for: layer, keyPath: keyPath, fallback: fallback)
   }
@@ -219,7 +228,8 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
   ) {
     // Coalesce multiple updates to the same (layer, keyPath) inside one animations block,
     // keeping the original fromValue and latest readToValue/syncModel.
-    if let existingIndex = recorded.firstIndex(where: { $0.layer === layer && $0.keyPath == keyPath }) {
+    let key = AnimationTargetKey(layerID: ObjectIdentifier(layer), keyPath: keyPath)
+    if let existingIndex = recordedIndex[key] {
       let originalFrom = recorded[existingIndex].fromValue
       recorded[existingIndex] = RecordedLayerAnimation(
         layer: layer,
@@ -230,6 +240,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
       )
       return
     }
+    recordedIndex[key] = recorded.count
     recorded.append(
       RecordedLayerAnimation(
         layer: layer,
@@ -256,9 +267,11 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
         throw RuntimeError("Animation delay must be a finite number.")
       }
       pendingStartWorkItem?.cancel()
-      let item = DispatchWorkItem { [weak self] in
-        self?.pendingStartWorkItem = nil
-        self?.executeAndStart()
+      // Like a started animator, a scheduled one stays alive until it runs or is stopped,
+      // even when JS drops its reference.
+      let item = DispatchWorkItem { [self] in
+        pendingStartWorkItem = nil
+        executeAndStart()
       }
       pendingStartWorkItem = item
       DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
@@ -312,7 +325,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
 
     let entries = activeEntries
     activeEntries.removeAll()
-    recorded.removeAll()
+    clearRecorded()
     animationsBlock = nil
 
     // Snapshot presentation values BEFORE removing any animations so related keyPaths
@@ -398,7 +411,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     guard !isStopped, !isStarted, let animationsBlock else { return }
     isStarted = true
     self.animationsBlock = nil
-    recorded.removeAll()
+    clearRecorded()
 
     let previousSession = NitroAnimationContext.activeSession
     NitroAnimationContext.activeSession = self
@@ -414,7 +427,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     guard !recorded.isEmpty else { return }
 
     let items = recorded
-    recorded.removeAll()
+    clearRecorded()
 
     let duration = timing.requestedDuration
     runToken &+= 1
@@ -455,6 +468,11 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
       activeEntries.append(entry)
     }
     CATransaction.commit()
+  }
+
+  private func clearRecorded() {
+    recorded.removeAll()
+    recordedIndex.removeAll()
   }
 
   fileprivate func detachSupersededEntry(_ superseded: ActiveLayerAnimation) {
