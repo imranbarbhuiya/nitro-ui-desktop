@@ -64,7 +64,8 @@ struct ImageSnapshot: Sendable {
     let factor = target?.downsampleFactor(forPixelSize: pixelSize) ?? 1
     let outputWidth = max(1, Int(ceil(pixelSize.width * factor)))
     let outputHeight = max(1, Int(ceil(pixelSize.height * factor)))
-    let ownColorSpace = cgImage.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+    // Keep the image's own RGB space when a bitmap can be drawn into it; input-only profiles cannot.
+    let ownColorSpace = cgImage.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil }
     let ctx = try makeBitmapContext(
       width: outputWidth,
       height: outputHeight,
