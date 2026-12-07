@@ -243,12 +243,11 @@ private final class StackContainerView: NSView {
   }
 
   override func cancelOperation(_ sender: Any?) {
-    if window?.firstResponder is NSText {
-      super.cancelOperation(sender)
-      return
-    }
+    // Escape while typing belongs to the text field.
+    if window?.firstResponder is NSText { return }
     if onBackShortcut?() != true {
-      super.cancelOperation(sender)
+      // NSResponder has no cancelOperation(_:) of its own, so pass it on explicitly to an outer stack or the window.
+      nextResponder?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     }
   }
 }

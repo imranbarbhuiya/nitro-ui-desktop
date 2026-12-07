@@ -68,6 +68,14 @@ final class NitroWindow: NSWindow {
     scene?.managedWindows.removeAll { $0 === self }
   }
 
+  /// A closed window that is shown again, such as the main window reopened from the Dock, rejoins its scene.
+  override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+    super.order(place, relativeTo: otherWin)
+    if place != .out, let scene, !scene.managedWindows.contains(where: { $0 === self }) {
+      scene.managedWindows.append(self)
+    }
+  }
+
   /// Content views added after the splash screen sit above it in hit-testing order, so the splash
   /// swallows pointer events over the content itself. The title bar keeps working.
   override func sendEvent(_ event: NSEvent) {
@@ -160,10 +168,13 @@ final class NitroWindow: NSWindow {
 
   /// Escape that no responder handled goes back in the innermost visible navigator.
   override func cancelOperation(_ sender: Any?) {
+    // Escape while typing belongs to the text field, never to navigation.
+    if firstResponder is NSText { return }
     if let controller = contentViewController, Self.navigateBack(from: controller, in: self) {
       return
     }
-    super.cancelOperation(sender)
+    // NSResponder has no cancelOperation(_:) of its own, so calling super would raise.
+    nextResponder?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
   }
 
   override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
@@ -180,6 +191,10 @@ final class NitroWindow: NSWindow {
 
   private static func navigateBack(from controller: NSViewController, in window: NSWindow) -> Bool {
     guard isShown(controller, in: window) else { return false }
+    // A presented controller covers the window, so Escape goes back inside it and never beneath it.
+    if let presented = controller.presentedViewControllers?.last, isShown(presented, in: window) {
+      return navigateBack(from: presented, in: window)
+    }
     for child in controller.children.reversed() where navigateBack(from: child, in: window) {
       return true
     }
