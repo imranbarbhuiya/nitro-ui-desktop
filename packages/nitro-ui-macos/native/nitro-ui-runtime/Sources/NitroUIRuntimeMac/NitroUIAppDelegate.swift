@@ -9,7 +9,7 @@ public import NitroUIRenderer
 
 /// Runs the app's JavaScript in a native AppKit host and manages its main window.
 @MainActor
-open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, @MainActor RuntimeReloadableAppDelegate, @MainActor NitroDesktopHostDelegate {
+open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor RuntimeReloadableAppDelegate, @MainActor NitroDesktopHostDelegate {
   public static var devLoader: (any DevLoader)?
   private var runtime: JSRuntime?
   public var activeRuntime: JSRuntime? { runtime }
@@ -18,8 +18,18 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   public var shouldTerminateAfterLastWindowClosedHandler: (() -> Bool)?
   public var shouldTerminateHandler: (() -> Bool)?
   public var dockMenuProvider: (() -> NSMenu?)?
-  public var openURLsHandler: (([URL]) -> Void)?
+  /// Receives URLs and files the app is asked to open. URLs that arrive before it is set, such as the ones
+  /// that launched the app, are kept and delivered as soon as it is set.
+  public var openURLsHandler: (([URL]) -> Void)? {
+    didSet { deliverPendingOpenURLs() }
+  }
   public var beforeReloadHandler: (() -> Void)?
+  private var pendingOpenURLs: [URL] = []
+  /// Set while the window is replaced during a reload, so closing the old window does not quit the app.
+  private var isReloading = false
+  /// The main window's frame and full-screen state, kept across a reload.
+  private var windowStateToRestore: (frame: NSRect, isFullScreen: Bool)?
+  private var memoryPressureSource: (any DispatchSourceMemoryPressure)?
 
   open var windowTitle: String {
     Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
@@ -32,21 +42,43 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   }
 
   /// Override in an app subclass to register app-level Nitro modules before JS evaluates.
+  /// App modules that are not registered here are missing when the JavaScript bundle runs.
   open func registerAppModules() {}
 
   open func applicationDidFinishLaunching(_ notification: Notification) {
     setupMainMenu()
+    watchMemoryPressure()
+    startRuntime()
+  }
+
+  /// Lets Hermes free memory when the system runs low, like the iOS host does on a memory warning.
+  open func handleMemoryPressure() {
     if let devLoader = Self.devLoader {
-      startWithDevLoader(devLoader)
+      devLoader.handleMemoryPressure()
     } else {
-      runtime = JSRuntime()
-      registerAppModules()
-      runJavaScript()
-      mountRoot()
+      runtime?.handleMemoryPressure()
     }
   }
 
+  private func watchMemoryPressure() {
+    let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+    source.setEventHandler { [weak self] in
+      MainActor.assumeIsolated {
+        self?.handleMemoryPressure()
+      }
+    }
+    source.resume()
+    memoryPressureSource = source
+  }
+
+  open func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+    true
+  }
+
   open func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    if isReloading {
+      return false
+    }
     if let handler = shouldTerminateAfterLastWindowClosedHandler {
       return handler()
     }
@@ -61,19 +93,7 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   }
 
   open func applicationWillTerminate(_ notification: Notification) {
-    autoreleasepool {
-      beforeReloadHandler?()
-      RegisterRootCallback.clear()
-      if let existingWindow = window {
-        Self.devLoader?.unbind(from: existingWindow)
-        NitroWindowTeardown.teardown(existingWindow)
-      }
-      window = nil
-      activeScene?.clearManagedWindows()
-      activeScene = nil
-      Self.devLoader?.beforeReload()
-      runtime = nil
-    }
+    tearDownRuntime()
   }
 
   open func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
@@ -81,7 +101,15 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   }
 
   open func application(_ application: NSApplication, open urls: [URL]) {
-    openURLsHandler?(urls)
+    pendingOpenURLs.append(contentsOf: urls)
+    deliverPendingOpenURLs()
+  }
+
+  private func deliverPendingOpenURLs() {
+    guard let openURLsHandler, !pendingOpenURLs.isEmpty else { return }
+    let urls = pendingOpenURLs
+    pendingOpenURLs.removeAll()
+    openURLsHandler(urls)
   }
 
   open func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -95,7 +123,11 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     if let window {
       window.makeKeyAndOrderFront(nil)
       if NSApp.activationPolicy() == .regular {
-        NSApp.activate(ignoringOtherApps: true)
+        if #available(macOS 14.0, *) {
+          NSApp.activate()
+        } else {
+          NSApp.activate(ignoringOtherApps: true)
+        }
       }
     } else if Self.devLoader == nil || runtime != nil {
       mountRoot()
@@ -105,36 +137,50 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   public func reloadRuntime() {
     // JavaScript calls this, so the old runtime is replaced after the call returns.
     DispatchQueue.main.async {
-      autoreleasepool {
-        self.beforeReloadHandler?()
-        RegisterRootCallback.clear()
-        if let existingWindow = self.window {
-          Self.devLoader?.unbind(from: existingWindow)
-          NitroWindowTeardown.teardown(existingWindow)
-        }
-        self.window = nil
-        self.activeScene?.clearManagedWindows()
-        self.activeScene = nil
-        Self.devLoader?.beforeReload()
-        self.runtime = nil
+      self.isReloading = true
+      if let window = self.window {
+        self.windowStateToRestore = (window.frame, window.styleMask.contains(.fullScreen))
       }
-      if let devLoader = Self.devLoader {
-        self.startWithDevLoader(devLoader)
-      } else {
-        self.runtime = JSRuntime()
-        self.registerAppModules()
-        self.runJavaScript()
-        self.mountRoot()
-      }
+      self.tearDownRuntime()
+      self.startRuntime()
     }
   }
 
+  private func startRuntime() {
+    if let devLoader = Self.devLoader {
+      startWithDevLoader(devLoader)
+    } else {
+      runtime = JSRuntime()
+      registerAppModules()
+      runJavaScript()
+      mountRoot()
+    }
+  }
+
+  private func tearDownRuntime() {
+    autoreleasepool {
+      beforeReloadHandler?()
+      RegisterRootCallback.clear()
+      closeMainWindow()
+      activeScene?.clearManagedWindows()
+      activeScene = nil
+      Self.devLoader?.beforeReload()
+      runtime = nil
+    }
+  }
+
+  private func closeMainWindow() {
+    guard let existingWindow = window else { return }
+    Self.devLoader?.unbind(from: existingWindow)
+    NitroWindowTeardown.teardown(existingWindow)
+    window = nil
+  }
+
   open func resolveBundleURL() -> URL {
+    let name = "main"
     #if DEBUG
-      let name = "main"
       let ext = "js"
     #else
-      let name = "main"
       let ext = "hbc"
     #endif
     if let resourceURL = Bundle.main.url(forResource: name, withExtension: ext) {
@@ -144,24 +190,29 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
   }
 
   open func mountRoot() {
-    if let existingWindow = window {
-      Self.devLoader?.unbind(from: existingWindow)
-      NitroWindowTeardown.teardown(existingWindow)
-      window = nil
-    }
+    closeMainWindow()
     activeScene?.clearManagedWindows()
 
     let scene = MacWindowScene(title: windowTitle, defaultContentSize: defaultContentSize)
     activeScene = scene
+    let window: NSWindow
     do {
-      let window = try RegisterRootCallback.onSceneCreated(scene)
-      window.delegate = self
-      self.window = window
-      Self.devLoader?.bind(to: window)
-      window.makeKeyAndOrderFront(nil)
+      window = try RegisterRootCallback.onSceneCreated(scene)
     } catch {
       fatalError("Could not mount NitroUI: \(error)")
     }
+    self.window = window
+    Self.devLoader?.bind(to: window)
+    let restored = windowStateToRestore
+    windowStateToRestore = nil
+    if let restored {
+      window.setFrame(restored.frame, display: false)
+    }
+    window.makeKeyAndOrderFront(nil)
+    if restored?.isFullScreen == true, !window.styleMask.contains(.fullScreen) {
+      window.toggleFullScreen(nil)
+    }
+    isReloading = false
   }
 
   private func startWithDevLoader(_ devLoader: any DevLoader) {
@@ -199,12 +250,32 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     let appMenuItem = NSMenuItem()
     let appMenu = NSMenu(title: appName)
-    let quitItem = NSMenuItem(
-      title: "Quit \(appName)",
-      action: #selector(NSApplication.terminate(_:)),
-      keyEquivalent: "q"
+    appMenu.addItem(
+      NSMenuItem(
+        title: "About \(appName)",
+        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+        keyEquivalent: ""
+      )
     )
-    appMenu.addItem(quitItem)
+    appMenu.addItem(.separator())
+    let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
+    let servicesMenu = NSMenu(title: "Services")
+    servicesItem.submenu = servicesMenu
+    appMenu.addItem(servicesItem)
+    appMenu.addItem(.separator())
+    appMenu.addItem(NSMenuItem(title: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+    let hideOthersItem = NSMenuItem(
+      title: "Hide Others",
+      action: #selector(NSApplication.hideOtherApplications(_:)),
+      keyEquivalent: "h"
+    )
+    hideOthersItem.keyEquivalentModifierMask = [.command, .option]
+    appMenu.addItem(hideOthersItem)
+    appMenu.addItem(
+      NSMenuItem(title: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+    )
+    appMenu.addItem(.separator())
+    appMenu.addItem(NSMenuItem(title: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     appMenuItem.submenu = appMenu
     mainMenu.addItem(appMenuItem)
 
@@ -223,6 +294,18 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     let windowMenuItem = NSMenuItem()
     let windowMenu = NSMenu(title: "Window")
+    windowMenu.addItem(
+      NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    )
+    windowMenu.addItem(NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: ""))
+    let fullScreenItem = NSMenuItem(
+      title: "Enter Full Screen",
+      action: #selector(NSWindow.toggleFullScreen(_:)),
+      keyEquivalent: "f"
+    )
+    fullScreenItem.keyEquivalentModifierMask = [.command, .control]
+    windowMenu.addItem(fullScreenItem)
+    windowMenu.addItem(.separator())
     let reopenItem = NSMenuItem(
       title: "Show Window",
       action: #selector(handleReopenMenuItem(_:)),
@@ -230,24 +313,16 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     )
     reopenItem.target = self
     windowMenu.addItem(reopenItem)
+    windowMenu.addItem(NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+    windowMenu.addItem(.separator())
     windowMenu.addItem(
-      NSMenuItem(
-        title: "Close",
-        action: #selector(NSWindow.performClose(_:)),
-        keyEquivalent: "w"
-      )
-    )
-    windowMenu.addItem(
-      NSMenuItem(
-        title: "Minimize",
-        action: #selector(NSWindow.performMiniaturize(_:)),
-        keyEquivalent: "m"
-      )
+      NSMenuItem(title: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
     )
     windowMenuItem.submenu = windowMenu
     mainMenu.addItem(windowMenuItem)
 
     NSApp.mainMenu = mainMenu
+    NSApp.servicesMenu = servicesMenu
     NSApp.windowsMenu = windowMenu
   }
 }
