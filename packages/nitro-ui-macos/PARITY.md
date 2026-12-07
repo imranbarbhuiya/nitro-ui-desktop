@@ -65,7 +65,7 @@ Status legend:
 | Component | Status | Notes |
 | --- | --- | --- |
 | `JSRuntime` / `PreparedJavaScript` / `NitroUIRuntimeCxx` | `works` | Linked directly from upstream `nitro-ui-runtime@0.3.0` |
-| `NitroUIAppDelegate` | `Mac equivalent` | AppKit `NSApplicationDelegate` lifecycle, main menu, reopen, runtime reload, and Debug `DevLoader` hook |
+| `NitroUIAppDelegate` | `Mac equivalent` | AppKit `NSApplicationDelegate` lifecycle, standard main menu (About, Services, Hide, Zoom, Full Screen, Bring All to Front), reopen, opened URLs kept until a handler is set, memory pressure, runtime reload that keeps the window frame, and Debug `DevLoader` hook |
 | JS globals (`console`, `URL`, `fetch`, `WebSocket`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed identically via upstream `nitro-ui-runtime` JS entry |
 
 ## nitro-networking
@@ -107,7 +107,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `DevBundles` | `static getServerURL()` | `Mac equivalent` | Reads `-NitroUIDevServerURL`, Bonjour selection, or cached server URL |
 | `DevBundles` | `static isSavedBundle()` | `Mac equivalent` | Reports whether the active bundle came from local Debug cache |
 | `DevBundles` | `static hasAppBundle()` | `Mac equivalent` | Reports whether `app.js` evaluated in the current session |
-| `DevBundles` | `static showLauncher()` | `Mac equivalent` | Shows AppKit Dev Server launcher window with Bonjour discovery, cached bundles, and Retry |
+| `DevBundles` | `static showLauncher()` | `Mac equivalent` | Shows AppKit Dev Server launcher window with Bonjour discovery, cached bundles, Retry, and Cancel (or Quit when there is no app to return to) |
 | `DevBundles` | `static openAfterRestart()` | `Mac equivalent` | Stores pending server URL and triggers full runtime reload |
 | `DevBundles` | `static hideLauncher()` | `Mac equivalent` | Closes the AppKit Dev Server launcher window |
 | `DevErrors` | `static setOnReload()` | `Mac equivalent` | Registers reload callback invoked by `Cmd+R` and Error Overlay Reload button |
@@ -147,12 +147,12 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | --- | --- | --- | --- |
 | `NavigationScreen` | `constructor` | `works` | Owns a `HybridViewController` with adaptive `.windowBackgroundColor` |
 | `NavigationScreen` | `viewController` | `works` | Returns the screen's `HybridViewController` |
-| `NavigationScreen` | `headerShown` | `Mac equivalent` | Controls stack toolbar back button and window title visibility |
-| `NavigationScreen` | `presentation` | `Mac equivalent` | Supports `card` (stack push) and `modal` (AppKit sheet) |
+| `NavigationScreen` | `headerShown` | `Mac equivalent` | Controls the stack toolbar Back button, window title, and a modal sheet's title bar |
+| `NavigationScreen` | `presentation` | `Mac equivalent` | Supports `card` (stack push) and `modal` (AppKit sheet with a title bar and close button; `Esc` closes it) |
 | `NavigationScreen` | `onAndroidBackPress` | `no-op by design` | Android-only back press handler (same as iOS) |
 | `NavigationScreen` | `androidBackTransition` | `no-op by design` | Android-only predictive back transition (same as iOS) |
-| `NavigationScreen` | `title` | `works` | Updates window title and tab label |
-| `NavigationScreen` | `headerTintColor` | `Mac equivalent` | Tints the stack toolbar Back button |
+| `NavigationScreen` | `title` | `works` | Updates window title, tab label, and modal sheet title |
+| `NavigationScreen` | `headerTintColor` | `Mac equivalent` | Tints the stack and split toolbar Back buttons and a sheet's close button |
 | `NavigationScreen` | `sharedElementId` | `Mac equivalent` | Drives AppKit zoom snapshot transitions between matching `NavigationSharedElement` views in `NavigationStack` |
 | `NavigationScreen` | `tabBarImage` | `Mac equivalent` | Sets `NSTabViewItem.image` from `Image` or `ImageLoader` |
 | `NavigationScreen` | `tabBarSFSymbol` | `Mac equivalent` | Sets `NSTabViewItem.image` from macOS SF Symbols |
@@ -164,8 +164,8 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `NavigationSharedElement` | `constructor` | `Mac equivalent` | Backed by `NavigationSharedElementView` (`FlippedView` marker) |
 | `NavigationSharedElement` | `sharedElementId` | `Mac equivalent` | Identifies source and destination views for `NavigationStack` shared-element transitions |
 | `NavigationSplit` | `constructor` | `Mac equivalent` | Native `NSSplitViewController` with sidebar, detail, and inspector columns |
-| `NavigationSplit` | `attachTo()` | `Mac equivalent` | Attaches split controller and window toolbar |
-| `NavigationSplit` | `removeFromParent()` | `Mac equivalent` | Detaches split controller and cleans up toolbar/observers |
+| `NavigationSplit` | `attachTo()` | `Mac equivalent` | Attaches split controller; owns the window toolbar while on screen |
+| `NavigationSplit` | `removeFromParent()` | `Mac equivalent` | Detaches split controller, restores the window toolbar and title, and removes observers |
 | `NavigationSplit` | `isCollapsed` | `works` | Reports collapsed narrow-width state |
 | `NavigationSplit` | `addOnCollapsedChangedListener()` | `works` | Emits collapse state changes on window resize |
 | `NavigationSplit` | `addOnPopListener()` | `works` | Emits stack pops in split columns |
@@ -174,21 +174,21 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `NavigationSplit` | `preferredDisplayMode` | `Mac equivalent` | Maps `detailOnly` / `sidebarBesideDetail` / `automatic` to sidebar collapse |
 | `NavigationSplit` | `displayMode` | `Mac equivalent` | Reports active split display mode |
 | `NavigationSplit` | `addOnDisplayModeChangedListener()` | `works` | Emits display mode changes when sidebar toggles |
-| `NavigationSplit` | `showSidebar()` | `works` | Expands the sidebar column |
-| `NavigationSplit` | `hideSidebar()` | `works` | Collapses the sidebar column |
+| `NavigationSplit` | `showSidebar()` | `works` | Expands the sidebar column with animation |
+| `NavigationSplit` | `hideSidebar()` | `works` | Collapses the sidebar column with animation |
 | `NavigationSplit` | `preferredSplitBehavior` | `no-op by design` | macOS `NSSplitViewController` always tiles sidebar beside detail; property is stored without throwing |
-| `NavigationSplit` | `showsSidebarToggle` | `works` | Shows or hides the toolbar sidebar toggle button |
+| `NavigationSplit` | `showsSidebarToggle` | `works` | Shows or hides the toolbar sidebar toggle button (disabled while collapsed); the Back button shows either way |
 | `NavigationSplit` | `preferredSidebarWidth` | `works` | Sets target sidebar width within bounds |
 | `NavigationSplit` | `minimumSidebarWidth` | `works` | Sets `NSSplitViewItem.minimumThickness` |
 | `NavigationSplit` | `maximumSidebarWidth` | `works` | Sets `NSSplitViewItem.maximumThickness` |
-| `NavigationSplit` | `inspectorVisible` | `works` | Shows or hides the trailing inspector column |
-| `NavigationSplit` | `addOnInspectorHiddenListener()` | `works` | Fires when the inspector column closes |
+| `NavigationSplit` | `inspectorVisible` | `works` | Shows or hides the trailing inspector column; a collapsed split shows it as a sheet with a close button |
+| `NavigationSplit` | `addOnInspectorHiddenListener()` | `works` | Fires when the user closes the inspector column or sheet |
 | `NavigationSplit` | `preferredInspectorWidth` | `works` | Configures inspector column width |
 | `NavigationSplit` | `minimumDetailWidth` | `works` | Sets detail column minimum thickness and collapse threshold |
-| `NavigationStack` | `constructor` | `Mac equivalent` | Native `MacStackContainerController` supporting push/pop, `Cmd+[`, `Esc`, modal sheets, and shared-element transitions |
-| `NavigationStack` | `attachTo()` | `Mac equivalent` | Attaches stack container and manages unified window toolbar |
-| `NavigationStack` | `removeFromParent()` | `Mac equivalent` | Dismisses sheets, clears owned toolbar, and detaches |
-| `NavigationStack` | `addOnPopListener()` | `works` | Emits pop count on back button, shortcut, or sheet dismissal |
+| `NavigationStack` | `constructor` | `Mac equivalent` | Native `MacStackContainerController` supporting push/pop, `Cmd+[` and `Esc` (innermost visible stack first), modal sheets, and shared-element transitions |
+| `NavigationStack` | `attachTo()` | `Mac equivalent` | Attaches stack container; owns the unified window toolbar while on screen and hands it on when hidden |
+| `NavigationStack` | `removeFromParent()` | `Mac equivalent` | Dismisses sheets, restores the window toolbar and title, and detaches |
+| `NavigationStack` | `addOnPopListener()` | `works` | Emits pop count on Back button, `Cmd+[`, `Esc`, or when the user closes a sheet with `Esc` or its close button |
 | `NavigationTabs` | `constructor` | `Mac equivalent` | Native `NSTabViewController` (`.segmentedControlOnTop`) with adaptive background |
 | `NavigationTabs` | `attachTo()` | `Mac equivalent` | Attaches tab view controller to parent |
 | `NavigationTabs` | `removeFromParent()` | `Mac equivalent` | Detaches tab view controller |
@@ -210,7 +210,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `Application` | `static createView()` | `works` | Creates a `HybridContainerView` |
 | `Application` | `static createTextInput()` | `works` | Creates single-line or multiline `HybridTextInput` |
 | `Application` | `static registerRoot()` | `works` | Registers root scene factory callback |
-| `Application` | `static reloadRuntime()` | `works` | Triggers `NitroUIAppDelegate.reloadRuntime()` |
+| `Application` | `static reloadRuntime()` | `works` | Triggers `NitroUIAppDelegate.reloadRuntime()`, keeping the window's frame and full-screen state |
 | `ContainerView` | `constructor` | `works` | `NativeContainerView` supporting solid fills, gradients, shadows, corners, borders |
 | `ContainerView` | `setBackgroundGradient()` | `works` | `CAGradientLayer` with animated color, location, startPoint, endPoint, frame, and corner transitions |
 | `ContainerView` | `setBoxShadows()` | `works` | GPU `shadowPath` for outset opaque shadows and Retina raster fallback for inset/translucent shadows; animates GPU shadow color, radius, and path |
@@ -364,10 +364,10 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ViewController` | `addOnSizeChangedListener()` | `works` | Emits root view size changes |
 | `ViewController` | `present()` | `works` | Presents modal child controller with optional fade animation |
 | `ViewController` | `dismiss()` | `works` | Dismisses presented controller with completion callback |
-| `ViewController` | `addOnKeyPressedListener()` | `works` | Handles key + modifier shortcuts across the controller hierarchy |
+| `ViewController` | `addOnKeyPressedListener()` | `works` | Handles key + modifier shortcuts in visible controllers, innermost first, including modal sheets; special keys use the iOS `UIKeyInput*` names |
 | `Window` | `constructor` | `works` | Creates a `NitroWindow` (`NSWindow`) |
 | `Window` | `screen` | `works` | Returns the window's `HybridScreen` |
 | `Window` | `makeKeyAndVisible()` | `works` | Calls `makeKeyAndOrderFront(nil)` |
 | `Window` | `showSplashScreen()` | `Mac equivalent` | Overlays a macOS `.storyboardc`, `.nib`, or bundled image resource over the window; throws if missing |
 | `Window` | `hideSplashScreen()` | `Mac equivalent` | Lays out committed views and removes the splash overlay |
-| `WindowScene` | `windows` | `works` | Returns managed windows for the scene |
+| `WindowScene` | `windows` | `works` | Returns the scene's open windows |
