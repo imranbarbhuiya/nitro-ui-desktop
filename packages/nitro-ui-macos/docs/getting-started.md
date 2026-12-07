@@ -5,7 +5,7 @@
 ## Requirements
 
 - macOS with Xcode 27 or newer (Swift 6.4+)
-- [Bun](https://bun.com/docs/installation) on `PATH` (your app may be installed with `bun`, `npm`, or `pnpm`; the CLI wrapper delegates to `bun`)
+- [Bun](https://bun.com/docs/installation) on `PATH` (your app may be installed with `bun`, `npm`, or `pnpm`; the CLI itself runs with `bun`)
 - Exact NitroUI and `nitro-core` versions matching the installed `nitro-ui-macos` release (check `dependencies` in `node_modules/nitro-ui-macos/package.json`; `prepare` checks every required package and exits with an error on mismatch)
 - Deployment target: macOS 13.0 or newer (configurable via `minimumMacOS` in `macos/config.json`)
 
@@ -206,7 +206,7 @@ Each command accepts only its own options below; any other option is an error ra
 | `init` | `[--name <Name>] [--bundle-id <id>]` | Creates `macos/`, `.agents/skills/nitro-ui-macos/SKILL.md`, and updates `.gitignore`, `package.json`, and `AGENTS.md` without overwriting existing files or scripts. |
 | `prepare` | `[--clean]` | Checks NitroUI and `nitro-core` versions and `minimumMacOS`, autolinks macOS Nitro modules, runs Nitrogen for local modules when needed, stages `.nitro/macos/native/`, and generates `.nitro/macos/NitroUIApp/`. `--clean` forces codegen and removes `.nitro/macos/build/`. |
 | `start` | `[--port <port>]` | Verifies the port is free (default `8081`, or port from `NITRO_DEV_SERVER_URL`), starts `nitro-ui-bundler` with the macOS platform plugin preloaded, and prints the Debug app's JS logs, native log messages, stdout, and stderr. |
-| `build` | `[--release] [--arch arm64\|x86_64] [--jobs <n>\|-j <n>] [--scratch-path <dir>] [--clean]` | Verifies the Swift toolchain, runs `prepare`, bundles JS and assets, compiles Static Hermes framework code in Release, builds with `swift build`, stamps the SDK version with `vtool`, strips the Release `.app` binary, compiles asset catalogs with `actool`, copies the icon, syncs `Info.plist`, and signs the `.app`. |
+| `build` | `[--release] [--arch arm64\|x86_64] [--jobs <n>\|-j <n>] [--scratch-path <dir>] [--clean]` | Verifies the Swift toolchain, runs `prepare`, bundles JS and assets, compiles Static Hermes framework code in Release, builds with `swift build`, stamps the SDK version with `vtool`, strips the Release `.app` binary, compiles asset catalogs with `actool`, copies the icon, syncs `Info.plist`, and signs the `.app`. `--clean` forces codegen and deletes the SwiftPM build directory first: `.nitro/macos/build/`, or the `--scratch-path` directory when it is one. |
 | `run` (alias `macos`) | `[--release] [--attach] [--build-only] [--skip-build\|--launch-only] [--arch arm64\|x86_64] [--jobs <n>\|-j <n>] [--scratch-path <dir>] [--server <url>] [--no-dev-server] [-- <args...>]` | Checks that the dev server is reachable in Debug (unless `--no-dev-server`), builds (unless `--skip-build`), quits a running instance of the app, launches `macos/build/<config>/<Name>.app`, and returns. `--attach` streams the app's output and JS logs until it quits and exits with its exit code. `--build-only` builds without launching. |
 | `package` | `[--arch arm64\|x86_64] [--jobs <n>\|-j <n>] [--scratch-path <dir>] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]` | Builds a Release `.app` and packages a `.dmg` via `hdiutil`. See [Building and distributing](building-and-distributing.md). |
 

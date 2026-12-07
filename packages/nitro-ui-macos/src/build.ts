@@ -1,12 +1,12 @@
 import { realpathSync } from 'node:fs'
-import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ResolvedMacOSConfig } from './config'
 import { directoryExists, displayPath, fileExists, isMissingFile, writeChanged } from './files'
 import { packageDirectory, resolutionRoots } from './packageDirectory'
 import { prepareMacOS } from './prepare'
-import { commandFailure, run, runCapture, runLines, runQuiet } from './run'
+import { CommandFailedError, run, runCapture, runLines, runQuiet } from './run'
 import { verifyMacOSToolchain } from './toolchain'
 import { actoolOutput, binaryEditOutput, codesignOutput, compilerDiagnostics, showNothing, stripAnsi } from './toolOutput'
 
@@ -434,13 +434,27 @@ async function runSwiftBuild(command: string[], root: string, configuration: Bui
     const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error')
     console.error(errors.length === 0 ? stripAnsi(output).trimEnd() : errors.map((error) => error.text).join('\n\n'))
     console.error(`\nFull compiler output: ${displayPath(logPath)}`)
-    throw commandFailure(command, status)
+    throw new CommandFailedError(command, status)
   }
   console.log(`Compiled native code (${configuration}) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
   const warnings = diagnostics.filter(
     (diagnostic) => diagnostic.severity === 'warning' && diagnostic.file !== undefined && isAppSource(diagnostic.file, root),
   )
   if (warnings.length > 0) console.warn(warnings.map((warning) => warning.text).join('\n\n'))
+}
+
+/**
+ * Deletes a custom `--scratch-path` for `--clean`. It must be a SwiftPM build directory, so a mistyped path such as
+ * `--scratch-path .` can't delete the app.
+ */
+export async function cleanScratchDirectory(scratchDir: string, root: string): Promise<void> {
+  if ((await directoryExists(scratchDir)) === false) return
+  const fromScratch = relative(await realpath(scratchDir), await realpath(root))
+  const containsApp = fromScratch === '' || (fromScratch.startsWith('..') === false && isAbsolute(fromScratch) === false)
+  if (containsApp || (await fileExists(join(scratchDir, 'workspace-state.json'))) === false) {
+    throw new Error(`Not cleaning ${displayPath(scratchDir)}: it isn't a SwiftPM build directory. Delete it yourself or pass another --scratch-path.`)
+  }
+  await rm(scratchDir, { recursive: true, force: true })
 }
 
 export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
@@ -456,6 +470,8 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   const macosDir = join(root, 'macos')
   const stageDir = join(root, '.nitro/macos')
   const scratchDir = options.scratchPath !== undefined ? resolve(root, options.scratchPath) : join(stageDir, 'build')
+  // prepare's clean covers the default scratch directory.
+  if (options.clean === true && options.scratchPath !== undefined) await cleanScratchDirectory(scratchDir, root)
   const bundleDir = join(stageDir, 'bundle', configuration)
   await mkdir(bundleDir, { recursive: true })
 
@@ -541,10 +557,11 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     } else {
       await runSwiftBuild(swiftBuildArgs, root, configuration)
     }
-  } catch {
+  } catch (error) {
+    if ((error instanceof CommandFailedError) === false) throw error
     const thirdParty = prepared.includedModules.filter((module) => module.overlay === false && module.packageName !== 'nitro-ui-desktop')
     const hint = thirdParty.length === 0 ? '' : ` If they are in a native module that doesn't support macOS, add its package to nativeModules.exclude in macos/config.json (linked: ${thirdParty.map((module) => module.packageName).join(', ')}).`
-    throw new Error(`macOS native build failed. See the Swift compiler diagnostics above.${hint}`)
+    throw new Error(`macOS native build failed. See the Swift compiler diagnostics above.${hint}`, { cause: error })
   }
 
   if (binPathResult.exitCode !== 0 || binPathResult.stdout.trim() === '') {
