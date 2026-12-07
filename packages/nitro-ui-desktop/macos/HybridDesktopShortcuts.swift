@@ -22,9 +22,12 @@ private final class DesktopShortcutsManager {
   private var byNumericID: [UInt32: RegisteredHotKey] = [:]
   private var byStringID: [String: UInt32] = [:]
   private var eventHandlerRef: EventHandlerRef?
-  private var cleanupInstalled = false
 
-  private init() {}
+  private init() {
+    DesktopLifecycleCoordinator.shared.addReloadHook { [weak self] in
+      self?.unregisterAll()
+    }
+  }
 
   func register(accelerator: String, onTrigger: any Callback<(), Void>) throws -> String {
     let parsed = try Self.parseAccelerator(accelerator)
@@ -104,12 +107,7 @@ private final class DesktopShortcutsManager {
   }
 
   private func ensureEventHandlerInstalled() throws {
-    if !cleanupInstalled {
-      cleanupInstalled = true
-      _ = DesktopLifecycleCoordinator.shared.registerCleanup { [weak self] in
-        self?.unregisterAll()
-      }
-    }
+    DesktopLifecycleCoordinator.shared.ensureInstalled()
     guard eventHandlerRef == nil else { return }
     var eventSpec = EventTypeSpec(
       eventClass: OSType(kEventClassKeyboard),

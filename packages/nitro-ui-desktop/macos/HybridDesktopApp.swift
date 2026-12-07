@@ -21,26 +21,23 @@ private final class DesktopAppState {
   private var secondInstanceObserver: NSObjectProtocol?
   private var screenObserver: NSObjectProtocol?
   private var powerObservers: [NSObjectProtocol] = []
-  private var hooksInstalled = false
+  private var hostHandlersInstalled = false
 
-  private init() {}
+  private init() {
+    DesktopLifecycleCoordinator.shared.addReloadHook { [weak self] in
+      self?.resetForReload()
+    }
+  }
 
   func ensureHooksInstalled() {
-    guard !hooksInstalled else { return }
-    hooksInstalled = true
     DesktopLifecycleCoordinator.shared.ensureInstalled()
-
-    if let host = NSApp?.delegate as? any NitroDesktopHostDelegate {
-      host.openURLsHandler = { [weak self] urls in
-        self?.handleOpenURLs(urls)
-      }
-      host.shouldTerminateHandler = { [weak self] in
-        return self?.handleShouldTerminate() ?? true
-      }
+    guard !hostHandlersInstalled, let host = NSApp?.delegate as? any NitroDesktopHostDelegate else { return }
+    hostHandlersInstalled = true
+    host.openURLsHandler = { [weak self] urls in
+      self?.handleOpenURLs(urls)
     }
-
-    _ = DesktopLifecycleCoordinator.shared.registerCleanup { [weak self] in
-      self?.resetForReload()
+    host.shouldTerminateHandler = { [weak self] in
+      return self?.handleShouldTerminate() ?? true
     }
   }
 

@@ -12,10 +12,14 @@ enum DesktopErrorHandler {
 
 /// Coordinates runtime-reload teardown across all desktop subsystems (windows, trays,
 /// shortcuts, app listeners) via `NitroDesktopHostDelegate.beforeReloadHandler`.
+///
+/// Per-object cleanups (`registerCleanup`) run once, on the next reload. Process-wide subsystems
+/// use `addReloadHook`, which runs on every reload.
 final class DesktopLifecycleCoordinator {
   nonisolated(unsafe) static let shared = DesktopLifecycleCoordinator()
 
   private var cleanupHandlers: [UUID: () -> Void] = [:]
+  private var reloadHooks: [() -> Void] = []
   private var installed = false
 
   private init() {}
@@ -43,11 +47,20 @@ final class DesktopLifecycleCoordinator {
     cleanupHandlers.removeValue(forKey: id)
   }
 
+  /// Runs `hook` before every runtime reload, after the per-object cleanups.
+  func addReloadHook(_ hook: @escaping () -> Void) {
+    ensureInstalled()
+    reloadHooks.append(hook)
+  }
+
   private func runAllCleanups() {
     let handlers = Array(cleanupHandlers.values)
     cleanupHandlers.removeAll()
     for handler in handlers {
       handler()
+    }
+    for hook in reloadHooks {
+      hook()
     }
   }
 }

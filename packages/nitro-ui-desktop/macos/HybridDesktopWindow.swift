@@ -70,7 +70,11 @@ private final class DesktopWindowRegistry {
   private var trackedWeakWindows: [WeakNSWindowBox] = []
   var lastWindowClosePolicy: LastWindowClosePolicy = .keeprunning
 
-  private init() {}
+  private init() {
+    DesktopLifecycleCoordinator.shared.addReloadHook { [weak self] in
+      self?.lastWindowClosePolicy = .keeprunning
+    }
+  }
 
   func register(_ window: HybridDesktopWindow, nativeWindow: NSWindow) {
     DesktopLifecycleCoordinator.shared.ensureInstalled()

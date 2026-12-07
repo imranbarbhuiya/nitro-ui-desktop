@@ -22,10 +22,12 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
   nonisolated(unsafe) static let shared = DesktopNotificationCenterDelegate()
 
   private var listeners: [UUID: any Callback<NotificationClickEvent, Void>] = [:]
-  private var hasReloadCleanup = false
 
   private override init() {
     super.init()
+    DesktopLifecycleCoordinator.shared.addReloadHook { [weak self] in
+      self?.listeners.removeAll()
+    }
   }
 
   static var isCenterAvailable: Bool {
@@ -42,13 +44,7 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
     if center.delegate !== self {
       center.delegate = self
     }
-    if !hasReloadCleanup {
-      hasReloadCleanup = true
-      _ = DesktopLifecycleCoordinator.shared.registerCleanup { [weak self] in
-        self?.hasReloadCleanup = false
-        self?.listeners.removeAll()
-      }
-    }
+    DesktopLifecycleCoordinator.shared.ensureInstalled()
   }
 
   @MainActor

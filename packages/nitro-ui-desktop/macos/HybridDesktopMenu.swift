@@ -30,20 +30,18 @@ enum DesktopMenuBuilder {
   nonisolated(unsafe) private static var defaultAppMenu: NSMenu?
   nonisolated(unsafe) private static var defaultWindowsMenu: NSMenu?
   nonisolated(unsafe) private static var hasSavedDefaultAppMenu = false
-  nonisolated(unsafe) private static var hasReloadCleanup = false
   nonisolated(unsafe) private static var dockMenuTarget: DesktopMenuTarget?
   nonisolated(unsafe) private static var dockMenu: NSMenu?
   nonisolated(unsafe) private static var activeContextTarget: DesktopMenuTarget?
   nonisolated(unsafe) static var activeContextMenuForTesting: NSMenu?
 
+  private static let reloadHook: Void = DesktopLifecycleCoordinator.shared.addReloadHook {
+    DesktopMenuBuilder.resetApplicationMenu()
+    DesktopMenuBuilder.clearDockMenu()
+  }
+
   private static func ensureReloadCleanup() {
-    guard !hasReloadCleanup else { return }
-    hasReloadCleanup = true
-    _ = DesktopLifecycleCoordinator.shared.registerCleanup {
-      hasReloadCleanup = false
-      resetApplicationMenu()
-      clearDockMenu()
-    }
+    _ = reloadHook
   }
 
   static func buildMenu(
@@ -246,7 +244,6 @@ enum DesktopMenuBuilder {
   }
 
   static func setDockMenu(items: [FlatMenuItem], onClick: @escaping (String) -> Void) {
-    DesktopLifecycleCoordinator.shared.ensureInstalled()
     ensureReloadCleanup()
     let built = buildMenu(title: "DockMenu", items: items, onClick: onClick, trackForUpdates: false)
     configureAutoEnable(menu: built.menu)

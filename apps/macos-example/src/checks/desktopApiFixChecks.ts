@@ -1,5 +1,12 @@
 import { createElement, useEffect, useState } from 'react'
-import { createDesktopWindow, WindowToolbar, type DesktopWindow, type ToolbarItemConfig } from 'nitro-ui-desktop'
+import {
+  createDesktopWindow,
+  DesktopShortcuts,
+  DesktopWindowManager,
+  WindowToolbar,
+  type DesktopWindow,
+  type ToolbarItemConfig,
+} from 'nitro-ui-desktop'
 import { View } from 'nitro-ui-renderer'
 
 // Module constant with no `searchValue`, as in the WindowToolbar docs example.
@@ -7,6 +14,8 @@ const uncontrolledToolbarItems: ToolbarItemConfig[] = [
   { id: 'space', kind: 'flexibleSpace' },
   { id: 'search', kind: 'search', placeholder: 'Search' },
 ]
+
+const reloadShortcut = 'Cmd+Alt+Shift+F8'
 
 const toolbarSearchEvents: string[] = []
 let rerenderToolbar: (() => void) | undefined
@@ -40,6 +49,8 @@ export interface DesktopApiFixBridge {
   rerenderUncontrolledToolbar: () => string
   getToolbarSearchEvents: () => string
   closeUncontrolledToolbarWindow: () => string
+  prepareReloadCleanup: () => string
+  getReloadCleanupState: () => string
 }
 
 declare global {
@@ -69,6 +80,25 @@ export function installDesktopApiFixBridge(): void {
       toolbarWindow?.destroy()
       toolbarWindow = undefined
       return 'ok'
+    },
+
+    prepareReloadCleanup: () => {
+      DesktopShortcuts.register(reloadShortcut, () => {})
+      DesktopWindowManager.setLastWindowClosePolicy('quit')
+      return JSON.stringify({ registered: DesktopShortcuts.isRegistered(reloadShortcut) })
+    },
+
+    getReloadCleanupState: () => {
+      const registeredAfterReload = DesktopShortcuts.isRegistered(reloadShortcut)
+      const policy = DesktopWindowManager.getLastWindowClosePolicy()
+      let reRegistered = false
+      try {
+        DesktopShortcuts.unregister(DesktopShortcuts.register(reloadShortcut, () => {}))
+        reRegistered = true
+      } catch {
+        reRegistered = false
+      }
+      return JSON.stringify({ registeredAfterReload, policy, reRegistered })
     },
   }
 }

@@ -6,6 +6,8 @@ extension SelfTestRunner {
   /// Desktop API regression checks. Runs after the first runtime reload, on the reloaded runtime.
   func runDesktopApiFixChecks() async {
     await runUncontrolledToolbarSearchCheck()
+    // Reloads the runtime again, so it runs last.
+    await runSecondReloadCleanupCheck()
   }
 
   private func apiFixBridge(_ call: String) -> String? {
@@ -56,5 +58,32 @@ extension SelfTestRunner {
     )
     _ = apiFixBridge("closeUncontrolledToolbarWindow()")
     await sleepMs(60)
+  }
+
+  /// Shortcuts and the last-window policy are reset on every reload, not only the first one.
+  private func runSecondReloadCleanupCheck() async {
+    let name = "desktopApi.reload.cleanupRunsOnEveryReload"
+    let prepared = apiFixJSON("prepareReloadCleanup()") as? [String: Any] ?? [:]
+    let oldWindow = delegate.window
+    delegate.reloadRuntime()
+    var reloaded = false
+    for _ in 0 ..< 80 {
+      await sleepMs(50)
+      if delegate.window != nil, delegate.window !== oldWindow,
+         evalJS("String(globalThis.__nitroDesktopApiFixBridge !== undefined)") == "true" {
+        reloaded = true
+        break
+      }
+    }
+    let state = reloaded ? apiFixJSON("getReloadCleanupState()") as? [String: Any] ?? [:] : [:]
+    let registeredBefore = prepared["registered"] as? Bool ?? false
+    let registeredAfter = state["registeredAfterReload"] as? Bool ?? true
+    let policy = state["policy"] as? String ?? ""
+    let reRegistered = state["reRegistered"] as? Bool ?? false
+    record(
+      name,
+      passed: registeredBefore && reloaded && !registeredAfter && policy == "keepRunning" && reRegistered,
+      detail: "registeredBefore=\(registeredBefore) reloaded=\(reloaded) registeredAfter=\(registeredAfter) policy=\(policy) reRegistered=\(reRegistered)"
+    )
   }
 }
