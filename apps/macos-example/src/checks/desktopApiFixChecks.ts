@@ -4,7 +4,9 @@ import {
   createDesktopWindow,
   DesktopApp,
   DesktopClipboard,
+  DesktopDialog,
   DesktopMenu,
+  DesktopNotifications,
   DesktopShell,
   DesktopShortcuts,
   DesktopWindowManager,
@@ -141,19 +143,25 @@ const sourceListBaseItems: SourceListItem[] = [
   { id: 'p2', parentId: 'proj', label: 'Beta' },
 ]
 let addSourceListItem: (() => void) | undefined
+let rerenderSourceList: (() => void) | undefined
 
 function SourceListFixture() {
   const [items, setItems] = useState(sourceListBaseItems)
+  const [, setRenders] = useState(0)
   useEffect(() => {
     addSourceListItem = () => {
       setItems((current) => [...current, { id: `p${current.length}`, parentId: 'proj', label: 'Added' }])
     }
+    rerenderSourceList = () => setRenders((count) => count + 1)
     return () => {
       addSourceListItem = undefined
+      rerenderSourceList = undefined
     }
   }, [])
   return createElement(SourceList, {
     items,
+    // A new array on every render, with the same ids.
+    expandedIds: ['sec'],
     layout: { flex: 1 },
     contextMenuItems: [
       { id: 'open', type: 'normal', label: 'Open' },
@@ -230,12 +238,16 @@ export interface DesktopApiFixBridge {
   closeControlledTextWindow: () => string
   openSourceListWindow: () => string
   addSourceListItem: () => string
+  rerenderSourceList: () => string
   closeSourceListWindow: () => string
   openChromeToolbarWindow: () => string
   unmountChromeToolbar: () => string
   getSidebarToggleCount: () => string
   closeChromeToolbarWindow: () => string
   checkWindowGeometry: () => string
+  openSheetsToClose: () => string
+  closeSheetWindows: () => string
+  getSheetResults: () => string
   checkCloseListenerOrder: () => string
   checkNamedPasteboard: () => string
   installAcceleratorMenu: () => string
@@ -265,8 +277,10 @@ export function installDesktopApiFixBridge(): void {
   let chromeWindow: DesktopWindow | undefined
   let popUpWindow: DesktopWindow | undefined
   let shellResults: Record<string, string> = {}
+  let sheetWindows: DesktopWindow[] = []
+  let sheetResults: Record<string, string> = {}
   let openSubscriptions: DesktopSubscription[] = []
-  const openEvents: { files: string[]; urls: string[] } = { files: [], urls: [] }
+  const openEvents: { files: string[]; urls: string[]; clicks: string[] } = { files: [], urls: [], clicks: [] }
 
   globalThis.__nitroDesktopApiFixBridge = {
     openUncontrolledToolbarWindow: () => {
@@ -334,6 +348,11 @@ export function installDesktopApiFixBridge(): void {
       return String(addSourceListItem !== undefined)
     },
 
+    rerenderSourceList: () => {
+      rerenderSourceList?.()
+      return String(rerenderSourceList !== undefined)
+    },
+
     closeSourceListWindow: () => {
       sourceListWindow?.destroy()
       sourceListWindow = undefined
@@ -361,6 +380,44 @@ export function installDesktopApiFixBridge(): void {
       return 'ok'
     },
 
+    openSheetsToClose: () => {
+      sheetResults = {}
+      const panelHost = createDesktopWindow({ title: 'Sheet Host Panel', width: 480, height: 360 }, () =>
+        createElement(View, { layout: { flex: 1 } }),
+      )
+      const alertHost = createDesktopWindow({ title: 'Sheet Host Alert', width: 480, height: 360 }, () =>
+        createElement(View, { layout: { flex: 1 } }),
+      )
+      sheetWindows = [panelHost, alertHost]
+      DesktopDialog.showOpenDialog({ parentWindow: panelHost }).then(
+        (result) => {
+          sheetResults.open = `canceled=${result.canceled}`
+        },
+        (error: unknown) => {
+          sheetResults.open = `rejected: ${String(error)}`
+        },
+      )
+      DesktopDialog.showMessageBox({ title: 'Closing', buttons: ['OK', 'Cancel'], parentWindow: alertHost }).then(
+        (result) => {
+          sheetResults.message = `buttonIndex=${result.buttonIndex}`
+        },
+        (error: unknown) => {
+          sheetResults.message = `rejected: ${String(error)}`
+        },
+      )
+      return 'ok'
+    },
+
+    closeSheetWindows: () => {
+      for (const win of sheetWindows) {
+        win.close()
+      }
+      sheetWindows = []
+      return 'ok'
+    },
+
+    getSheetResults: () => JSON.stringify(sheetResults),
+
     checkWindowGeometry: () => {
       const win = createDesktopWindow({ title: 'Geometry', width: 320, height: 300, x: 40 }, () =>
         createElement(View, { layout: { flex: 1 } }),
@@ -382,7 +439,13 @@ export function installDesktopApiFixBridge(): void {
       }
       subscription.remove()
       win.destroy()
-      return JSON.stringify({ created, afterSetSize, afterSetFrame, resized, maxSizeCleared })
+      const inset = createDesktopWindow(
+        { title: 'Geometry Inset', width: 420, height: 300, titleBarStyle: 'hiddenInset' },
+        () => createElement(View, { layout: { flex: 1 } }),
+      )
+      const insetCreated = inset.getFrame()
+      inset.destroy()
+      return JSON.stringify({ created, afterSetSize, afterSetFrame, resized, maxSizeCleared, insetCreated })
     },
 
     checkCloseListenerOrder: () => {
@@ -406,14 +469,23 @@ export function installDesktopApiFixBridge(): void {
       const second = new DesktopClipboard(name)
       first.setText('shared')
       const sharedText = second.getText()
+      // Releasing through one object clears the pasteboard for every object using the name.
       second.release()
-      let generalReleaseThrew = false
-      try {
-        new DesktopClipboard().release()
-      } catch {
-        generalReleaseThrew = true
+      const afterRelease = first.getText() ?? null
+      const releaseThrows = (clipboard: DesktopClipboard): boolean => {
+        try {
+          clipboard.release()
+          return false
+        } catch {
+          return true
+        }
       }
-      return JSON.stringify({ sharedText, generalReleaseThrew })
+      return JSON.stringify({
+        sharedText,
+        afterRelease,
+        generalReleaseThrew: releaseThrows(new DesktopClipboard()),
+        findReleaseThrew: releaseThrows(new DesktopClipboard('Apple CFPasteboard find')),
+      })
     },
 
     openPopUpSelectionWindow: () => {
@@ -445,6 +517,7 @@ export function installDesktopApiFixBridge(): void {
       }
       attempt('unknownMenuKey', () => DesktopMenu.setApplicationMenu([{ label: 'Bad', submenu: [{ label: 'X', shortcut: 'Cmd+Foo' }] }]))
       attempt('plusGlobal', () => DesktopShortcuts.register('Cmd+Plus', () => {}))
+      attempt('doublePlusGlobal', () => DesktopShortcuts.register('++', () => {}))
       attempt('f13Global', () => DesktopShortcuts.unregister(DesktopShortcuts.register('Cmd+Alt+F13', () => {})))
       DesktopMenu.setApplicationMenu([
         {
@@ -455,6 +528,8 @@ export function installDesktopApiFixBridge(): void {
             { label: 'Top', shortcut: 'Cmd+Home' },
             { label: 'Page', shortcut: 'Alt+PageUp' },
             { label: 'Forward Delete', shortcut: 'Delete' },
+            { label: 'Spaced Plus', shortcut: 'Cmd + +' },
+            { label: 'No Shortcut', shortcut: '' },
           ],
         },
       ])
@@ -516,7 +591,11 @@ export function installDesktopApiFixBridge(): void {
     listenForOpenEvents: () => {
       openEvents.files = []
       openEvents.urls = []
+      openEvents.clicks = []
       openSubscriptions = [
+        DesktopNotifications.onClick((event) => {
+          openEvents.clicks.push(`${event.id}:${event.actionId}`)
+        }),
         DesktopApp.onOpenFiles((files) => {
           openEvents.files.push(...files)
         }),

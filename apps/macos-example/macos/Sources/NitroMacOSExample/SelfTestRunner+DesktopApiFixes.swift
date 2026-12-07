@@ -23,6 +23,7 @@ extension SelfTestRunner {
     await runToolbarChromeCheck()
     runWindowGeometryCheck()
     runCloseListenerOrderCheck()
+    await runSheetsEndOnCloseCheck()
     runNamedPasteboardCheck()
     runAcceleratorCheck()
     await runPopUpSelectionCheck()
@@ -198,10 +199,15 @@ extension SelfTestRunner {
     await sleepMs(120)
     let newGroup = outline.numberOfRows > 1 ? outline.item(atRow: 1) : nil
     let expandedAfterUpdate = newGroup.map { outline.isItemExpanded($0) } ?? false
+    let rowsAfterUpdate = outline.numberOfRows
+    // A re-render passes an equal `expandedIds` array, which must not collapse the group.
+    _ = apiFixBridge("rerenderSourceList()")
+    await sleepMs(120)
+    let expandedAfterRerender = outline.numberOfRows > 1 && outline.item(atRow: 1).map { outline.isItemExpanded($0) } == true
     record(
       "desktopApi.sourceList.keepsUserExpansion",
-      passed: collapsedAtStart && expandedAfterUpdate && outline.numberOfRows == 5,
-      detail: "collapsedAtStart=\(collapsedAtStart) expandedAfterUpdate=\(expandedAfterUpdate) rows=\(outline.numberOfRows)"
+      passed: collapsedAtStart && expandedAfterUpdate && rowsAfterUpdate == 5 && expandedAfterRerender,
+      detail: "collapsedAtStart=\(collapsedAtStart) expandedAfterUpdate=\(expandedAfterUpdate) rows=\(rowsAfterUpdate) expandedAfterRerender=\(expandedAfterRerender)"
     )
 
     let rowRect = outline.rect(ofRow: 1)
@@ -264,13 +270,33 @@ extension SelfTestRunner {
     let afterSetSize = frame("afterSetSize")
     let afterSetFrame = frame("afterSetFrame")
     let resized = frame("resized")
-    let passed = created["width"] == 320 && created["height"] == 300 && created["x"] == 40
+    let insetCreated = frame("insetCreated")
+    let passed = insetCreated["width"] == 420 && insetCreated["height"] == 300
+      && created["width"] == 320 && created["height"] == 300 && created["x"] == 40
       && (created["y"] ?? 0) > 0
       && afterSetSize["width"] == 400 && afterSetSize["height"] == 250
       && afterSetFrame == ["x": 60, "y": 120, "width": 380, "height": 240]
       && resized == ["width": 380, "height": 240]
       && result["maxSizeCleared"] as? Bool == true
     record("desktopApi.window.contentSizesEverywhere", passed: passed, detail: "result=\(result)")
+  }
+
+  /// Closing a window ends its sheet: an open panel resolves as cancelled and a message box with -1.
+  private func runSheetsEndOnCloseCheck() async {
+    _ = apiFixBridge("openSheetsToClose()")
+    let panelHost = await waitForWindow(titled: "Sheet Host Panel")
+    let alertHost = await waitForWindow(titled: "Sheet Host Alert")
+    let sheetsShown = await waitFor { panelHost?.attachedSheet != nil && alertHost?.attachedSheet != nil ? true : nil } ?? false
+    _ = apiFixBridge("closeSheetWindows()")
+    let results = await waitFor { () -> [String: String]? in
+      let current = self.apiFixJSON("getSheetResults()") as? [String: String] ?? [:]
+      return current.count == 2 ? current : nil
+    } ?? (apiFixJSON("getSheetResults()") as? [String: String] ?? [:])
+    record(
+      "desktopApi.dialog.sheetsEndWhenWindowCloses",
+      passed: sheetsShown && results == ["open": "canceled=true", "message": "buttonIndex=-1"],
+      detail: "sheetsShown=\(sheetsShown) results=\(results)"
+    )
   }
 
   /// Close listeners run once each, in the order they were added, even when one calls `destroy()`.
@@ -284,7 +310,8 @@ extension SelfTestRunner {
     let result = apiFixJSON("checkNamedPasteboard()") as? [String: Any] ?? [:]
     record(
       "desktopApi.clipboard.namedPasteboardRelease",
-      passed: result["sharedText"] as? String == "shared" && result["generalReleaseThrew"] as? Bool == true,
+      passed: result["sharedText"] as? String == "shared" && result["afterRelease"] is NSNull
+        && result["generalReleaseThrew"] as? Bool == true && result["findReleaseThrew"] as? Bool == true,
       detail: "result=\(result)"
     )
   }
@@ -297,8 +324,10 @@ extension SelfTestRunner {
       _ = apiFixBridge("closePopUpSelectionWindow()")
       return
     }
-    await sleepMs(60)
-    let popUps = allSubviews(of: contentView).compactMap { $0 as? NSPopUpButton }
+    let popUps = await waitFor { () -> [NSPopUpButton]? in
+      let found = self.allSubviews(of: contentView).compactMap { $0 as? NSPopUpButton }
+      return found.count == 2 ? found : nil
+    } ?? []
     let popUp = popUps.first { !$0.pullsDown }
     let pullDown = popUps.first { $0.pullsDown }
     func checked() -> [String] {
@@ -324,19 +353,22 @@ extension SelfTestRunner {
   /// Menu shortcuts support `Cmd++`, function and navigation keys, and unknown keys throw.
   private func runAcceleratorCheck() {
     let errors = apiFixJSON("installAcceleratorMenu()") as? [String: String] ?? [:]
-    let keys = NSApp.mainMenu?.items.first { $0.submenu?.title == "Keys" }?.submenu?.items ?? []
+    let allKeys = NSApp.mainMenu?.items.first { $0.submenu?.title == "Keys" }?.submenu?.items ?? []
+    let noShortcut = allKeys.first { $0.title == "No Shortcut" }?.keyEquivalent
+    let keys = allKeys.filter { $0.title != "No Shortcut" }
     func scalar(_ value: Int) -> String { String(Character(UnicodeScalar(UInt16(value))!)) }
     let actual = keys.map { "\($0.keyEquivalent)|\($0.keyEquivalentModifierMask.intersection(.deviceIndependentFlagsMask).rawValue)" }
     let expectedKeys: [(String, NSEvent.ModifierFlags)] = [
       ("+", .command), (scalar(NSF5FunctionKey), []), (scalar(NSHomeFunctionKey), .command),
-      (scalar(NSPageUpFunctionKey), .option), (scalar(NSDeleteFunctionKey), []),
+      (scalar(NSPageUpFunctionKey), .option), (scalar(NSDeleteFunctionKey), []), ("+", .command),
     ]
     let expected = expectedKeys.map { "\($0.0)|\($0.1.rawValue)" }
     _ = apiFixBridge("resetAcceleratorMenu()")
     record(
       "desktopApi.menu.acceleratorKeys",
-      passed: actual == expected && errors["unknownMenuKey"]?.contains("Cmd+Foo") == true
-        && errors["plusGlobal"] != nil && errors["f13Global"] == nil,
+      passed: actual == expected && noShortcut == "" && errors["unknownMenuKey"]?.contains("Cmd+Foo") == true
+        && errors["plusGlobal"] != nil && errors["doublePlusGlobal"]?.contains("Invalid accelerator") == true
+        && errors["f13Global"] == nil,
       detail: "keys=\(actual.count) match=\(actual == expected) errors=\(errors)"
     )
   }
@@ -344,16 +376,22 @@ extension SelfTestRunner {
   /// Files and URLs opened before the first listener (as at cold launch) reach the first listener.
   private func runOpenEventsBeforeListenerCheck() async {
     let fileURL = URL(fileURLWithPath: "/tmp/nitro-early-open.txt")
-    guard let deepLink = URL(string: "nitrodemo://early/1") else { return }
+    guard let deepLink = URL(string: "nitrodemo://early/1"), let liveLink = URL(string: "nitrodemo://live/2") else { return }
     delegate.application(NSApp, open: [fileURL, deepLink])
+    DesktopDiagnostics.dispatchNotificationClick(id: "early-click")
     _ = apiFixBridge("listenForOpenEvents()")
     let receivedSynchronously = (apiFixJSON("getOpenEvents()") as? [String: [String]])?["urls"]?.isEmpty == false
     _ = apiFixBridge("listenForOpenEvents()")
+    // A URL arriving before the queued ones are delivered must wait behind them.
+    delegate.application(NSApp, open: [liveLink])
+    DesktopDiagnostics.dispatchNotificationClick(id: "live-click")
     await sleepMs(80)
     let events = apiFixJSON("getOpenEvents()") as? [String: [String]] ?? [:]
     record(
       "desktopApi.app.openEventsBufferedUntilListener",
-      passed: !receivedSynchronously && events["files"] == [fileURL.path] && events["urls"] == [deepLink.absoluteString],
+      passed: !receivedSynchronously && events["files"] == [fileURL.path]
+        && events["urls"] == [deepLink.absoluteString, liveLink.absoluteString]
+        && events["clicks"] == ["early-click:default", "live-click:default"],
       detail: "receivedSynchronously=\(receivedSynchronously) events=\(events)"
     )
   }
@@ -362,7 +400,12 @@ extension SelfTestRunner {
   private func runNonFiniteNumbersCheck() async {
     let result = apiFixJSON("openNonFiniteNumbersWindow()") as? [String: Bool] ?? [:]
     let window = await waitForWindow(titled: "Non-finite Numbers")
-    await sleepMs(80)
+    _ = await waitFor { () -> Bool? in
+      guard let contentView = window?.contentView else { return nil }
+      let ready = window?.toolbar?.items.isEmpty == false
+        && self.allSubviews(of: contentView).contains { $0 is NSSlider }
+      return ready ? true : nil
+    }
     let segmentedControls = window?.contentView.map { allSubviews(of: $0).compactMap { $0 as? NSSegmentedControl } } ?? []
     let toolbarSegmented = window?.toolbar?.items.compactMap { $0.view as? NSSegmentedControl }.first
     let single = segmentedControls.first { $0.trackingMode == .selectOne }
@@ -408,6 +451,11 @@ extension SelfTestRunner {
   private func runSecondReloadCleanupCheck() async {
     let name = "desktopApi.reload.cleanupRunsOnEveryReload"
     let prepared = apiFixJSON("prepareReloadCleanup()") as? [String: Any] ?? [:]
+    // Queued with no listener before the reload; the reloaded app must not receive it.
+    if let staleLink = URL(string: "nitrodemo://stale/3") {
+      delegate.application(NSApp, open: [staleLink])
+    }
+    DesktopDiagnostics.dispatchNotificationClick(id: "stale-click")
     let oldWindow = delegate.window
     delegate.reloadRuntime()
     var reloaded = false
@@ -420,14 +468,18 @@ extension SelfTestRunner {
       }
     }
     let state = reloaded ? apiFixJSON("getReloadCleanupState()") as? [String: Any] ?? [:] : [:]
+    _ = apiFixBridge("listenForOpenEvents()")
+    await sleepMs(80)
+    let staleEvents = apiFixJSON("getOpenEvents()") as? [String: [String]] ?? [:]
+    let noStaleEvents = staleEvents["urls"] == [] && staleEvents["clicks"] == []
     let registeredBefore = prepared["registered"] as? Bool ?? false
     let registeredAfter = state["registeredAfterReload"] as? Bool ?? true
     let policy = state["policy"] as? String ?? ""
     let reRegistered = state["reRegistered"] as? Bool ?? false
     record(
       name,
-      passed: registeredBefore && reloaded && !registeredAfter && policy == "keepRunning" && reRegistered,
-      detail: "registeredBefore=\(registeredBefore) reloaded=\(reloaded) registeredAfter=\(registeredAfter) policy=\(policy) reRegistered=\(reRegistered)"
+      passed: registeredBefore && reloaded && !registeredAfter && policy == "keepRunning" && reRegistered && noStaleEvents,
+      detail: "registeredBefore=\(registeredBefore) reloaded=\(reloaded) registeredAfter=\(registeredAfter) policy=\(policy) reRegistered=\(reRegistered) staleEvents=\(staleEvents)"
     )
   }
 }
