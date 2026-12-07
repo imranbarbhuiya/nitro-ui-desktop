@@ -23,12 +23,13 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
 
   private var listeners: [UUID: any Callback<NotificationClickEvent, Void>] = [:]
   /// Clicks that arrived while no listener was registered, such as the click that launched the app.
-  private var pendingClicks: [NotificationClickEvent] = []
+  private var pendingClicks = PendingEvents<NotificationClickEvent>()
 
   private override init() {
     super.init()
     DesktopLifecycleCoordinator.shared.addReloadHook { [weak self] in
       self?.listeners.removeAll()
+      self?.pendingClicks.removeAll()
     }
   }
 
@@ -58,10 +59,8 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
       // Deliver after `onClick` returns, like a click that arrives later.
       DispatchQueue.main.async { [weak self] in
         guard let self, !self.listeners.isEmpty else { return }
-        let pending = self.pendingClicks
-        self.pendingClicks.removeAll()
-        for event in pending {
-          self.dispatchClickEvent(event)
+        for event in self.pendingClicks.takeAll() {
+          self.emit(event)
         }
       }
     }
@@ -72,10 +71,15 @@ private final class DesktopNotificationCenterDelegate: DesktopNotificationCenter
 
   @MainActor
   func dispatchClickEvent(_ event: NotificationClickEvent) {
-    guard !listeners.isEmpty else {
+    guard !listeners.isEmpty, pendingClicks.isEmpty else {
       pendingClicks.append(event)
       return
     }
+    emit(event)
+  }
+
+  @MainActor
+  private func emit(_ event: NotificationClickEvent) {
     for listener in listeners.values {
       do {
         try listener.callSync(event)
@@ -134,9 +138,11 @@ extension DesktopNotificationCenterDelegate: UNUserNotificationCenterDelegate {
   }
 }
 
-/// Registers notification categories for action buttons. Notifications with the same actions share
-/// one category, and categories no pending or delivered notification uses are removed, so the
-/// set the system persists for the app stays small. Updates run one at a time.
+/// Registers notification categories for action buttons and adds the requests that use them.
+/// Notifications with the same actions share one category, and categories no pending or delivered
+/// notification uses are removed, so the set the system persists for the app stays small. Each
+/// category update and the request that uses it run as one step, one step at a time, so pruning
+/// for a later notification never removes a category an earlier request is about to use.
 private actor NotificationCategoryStore {
   static let shared = NotificationCategoryStore()
   private static let identifierPrefix = "nitro.desktop.category."
@@ -156,14 +162,22 @@ private actor NotificationCategoryStore {
     )
   }
 
-  func register(_ category: UNNotificationCategory) async {
+  func add(_ request: UNNotificationRequest, category: UNNotificationCategory?) async throws {
     let previous = lastUpdate
-    let update = Task {
+    let step = Task { () -> Result<Void, any Error> in
       await previous?.value
-      await Self.replaceUnusedCategories(adding: category)
+      if let category {
+        await Self.replaceUnusedCategories(adding: category)
+      }
+      do {
+        try await UNUserNotificationCenter.current().add(request)
+        return .success(())
+      } catch {
+        return .failure(error)
+      }
     }
-    lastUpdate = update
-    await update.value
+    lastUpdate = Task { _ = await step.value }
+    try await step.value.get()
   }
 
   private static func replaceUnusedCategories(adding category: UNNotificationCategory) async {
@@ -281,12 +295,13 @@ final class HybridDesktopNotifications: HybridNativeDesktopNotificationsSpec {
       content.title = options.title
       if let subtitle = options.subtitle { content.subtitle = subtitle }
       if let body = options.body { content.body = body }
+      var category: UNNotificationCategory?
       if let actions = options.actions, !actions.isEmpty {
-        let category = NotificationCategoryStore.category(for: actions)
-        await NotificationCategoryStore.shared.register(category)
-        content.categoryIdentifier = category.identifier
+        category = NotificationCategoryStore.category(for: actions)
+        content.categoryIdentifier = category?.identifier ?? ""
       }
-      try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+      let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+      try await NotificationCategoryStore.shared.add(request, category: category)
       return id
     }
   }
