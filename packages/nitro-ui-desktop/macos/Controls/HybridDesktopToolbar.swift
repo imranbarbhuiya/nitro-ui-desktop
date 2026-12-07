@@ -4,14 +4,14 @@ internal import NitroModules
 internal import NitroUIRenderer
 
 private final class ToolbarSearchDelegateProxy: NSObject, NSSearchFieldDelegate {
-  var onTextChange: ((String) -> Void)?
+  var onTextChange: ((NSSearchField) -> Void)?
   var onEndEditing: (() -> Void)?
   var onSubmit: ((String) -> Void)?
   let textState = ControlledTextState()
 
   func controlTextDidChange(_ obj: Notification) {
     if let field = obj.object as? NSSearchField {
-      onTextChange?(field.stringValue)
+      onTextChange?(field)
     }
   }
 
@@ -86,6 +86,8 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
   private var savedChrome: WindowChrome?
 
   private var actionProxies: [String: ControlActionProxy] = [:]
+  /// The proxies behind each menu item's entries, keyed by toolbar item id.
+  private var menuProxies: [String: [ControlActionProxy]] = [:]
   private var searchDelegates: [String: ToolbarSearchDelegateProxy] = [:]
   private var segmentedControls: [String: NSSegmentedControl] = [:]
   private var searchItems: [String: NSSearchToolbarItem] = [:]
@@ -180,12 +182,9 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     onMenuSelectListener = nil
     onSidebarToggleListener = nil
     toolbarDelegate.owner = nil
-    // The caches hold AppKit items and views; the main-thread block below keeps them alive so
-    // they are released there, not on the thread running `deinit`.
-    let searchItemList = Array(searchItems.values)
-    let retainedItems: [AnyObject] = Array(segmentedControls.values) + Array(buttonItems.values)
-      + Array(toggleButtons.values) + Array(menuItemsById.values) + Array(searchDelegates.values)
-    clearItemCaches()
+    // The caches hold AppKit items and the proxies their targets point at; they are detached and
+    // released in the main-thread block, never on the thread running `deinit`.
+    let caches = takeItemCaches()
     let window = attachedWindow
     let detachedToolbar = toolbar
     let chrome = savedChrome
@@ -193,10 +192,8 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     attachedWindow = nil
     savedChrome = nil
     DesktopControlHelpers.onMainThread { [view, toolbarDelegate] in
-      withExtendedLifetime((toolbarDelegate, retainedItems)) {
-        for searchItem in searchItemList {
-          searchItem.searchField.delegate = nil
-        }
+      withExtendedLifetime(toolbarDelegate) {
+        Self.detach(caches)
         view.onMovedToWindow = nil
         if let window, window.toolbar === detachedToolbar {
           window.toolbar = nil
@@ -207,16 +204,24 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     }
   }
 
-  private func clearItemCaches() {
-    for proxy in actionProxies.values {
-      proxy.onAction = nil
-    }
+  /// Per-item objects taken out of the caches, to detach on the main thread.
+  private struct ItemCaches {
+    let proxies: [ControlActionProxy]
+    let searchDelegates: [ToolbarSearchDelegateProxy]
+    let searchItems: [NSSearchToolbarItem]
+    let otherItems: [AnyObject]
+  }
+
+  private func takeItemCaches() -> ItemCaches {
+    let caches = ItemCaches(
+      proxies: Array(actionProxies.values) + menuProxies.values.flatMap { $0 },
+      searchDelegates: Array(searchDelegates.values),
+      searchItems: Array(searchItems.values),
+      otherItems: Array(segmentedControls.values) + Array(buttonItems.values) + Array(toggleButtons.values)
+        + Array(menuItemsById.values)
+    )
     actionProxies.removeAll()
-    for del in searchDelegates.values {
-      del.onTextChange = nil
-      del.onEndEditing = nil
-      del.onSubmit = nil
-    }
+    menuProxies.removeAll()
     searchDelegates.removeAll()
     segmentedControls.removeAll()
     searchItems.removeAll()
@@ -224,6 +229,27 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     toggleButtons.removeAll()
     menuItemsById.removeAll()
     menuConfigs.removeAll()
+    return caches
+  }
+
+  private static func detach(_ caches: ItemCaches) {
+    for proxy in caches.proxies {
+      proxy.onAction = nil
+    }
+    for searchItem in caches.searchItems {
+      searchItem.searchField.delegate = nil
+    }
+    for del in caches.searchDelegates {
+      del.onTextChange = nil
+      del.onEndEditing = nil
+      del.onSubmit = nil
+    }
+    withExtendedLifetime(caches.otherItems) {}
+  }
+
+  /// Drops every per-item object. Main thread only; `dispose()` defers the same work there.
+  private func clearItemCaches() {
+    Self.detach(takeItemCaches())
   }
 
   private func handleWindowChanged(_ window: NSWindow?) {
@@ -362,9 +388,11 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
           if let textState = searchDelegates[config.id]?.textState {
             let previousValue = previous.first { $0.id == config.id }?.searchValue
             if let desired = config.searchValue {
-              if desired != previousValue && textState.shouldApply(desired, to: searchItem.searchField) {
-                DesktopControlHelpers.applyWithoutAnimation {
-                  searchItem.searchField.stringValue = desired
+              if desired != previousValue {
+                textState.valueDidChange(desired, in: searchItem.searchField) {
+                  DesktopControlHelpers.applyWithoutAnimation {
+                    searchItem.searchField.stringValue = desired
+                  }
                 }
               }
             } else {
@@ -401,6 +429,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       item.toolTip = config.tooltip ?? "Toggle Sidebar"
       item.image = DesktopControlHelpers.sfSymbol(config.symbolName ?? "sidebar.leading", description: item.label)
       item.isNavigational = true
+      item.isEnabled = !(config.disabled ?? false)
     case .sidebartrackingseparator, .flexiblespace, .space:
       break
     }
@@ -557,14 +586,15 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       searchItem.isEnabled = !(config.disabled ?? false)
       let itemId = config.id
       let del = ToolbarSearchDelegateProxy()
-      del.onTextChange = { [weak self, weak searchItem, weak del] text in
-        guard let self, let searchItem, let del, !self.isApplyingProgrammatically else { return }
-        let isControlled = self.items.first(where: { $0.id == itemId })?.searchValue != nil
-        // While the user types, keep their text and wait for JS to answer (see `ControlledTextState`).
-        let isEditing = searchItem.searchField.currentEditor() != nil
-        if isControlled && isEditing {
-          del.textState.propose(text)
+      del.onTextChange = { [weak self, weak searchItem, weak del] field in
+        guard let self, let searchItem, let del, !self.isApplyingProgrammatically,
+              let text = del.textState.textDidChange(in: field, write: {
+                self.restoreSearchValue(of: searchItem, itemId: itemId)
+              }) else {
+          return
         }
+        // While the user types, a rejected edit stays until editing ends (see `ControlledTextState`).
+        let isEditing = field.currentEditor() != nil
         self.controlled.propose(restore: {
           if !isEditing {
             self.restoreSearchValue(of: searchItem, itemId: itemId)
@@ -644,15 +674,12 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     let menu = NSMenu(title: config.label ?? "")
     menu.autoenablesItems = false
     let toolbarItemId = config.id
-    // Drop the proxies of the previous entries; entry ids may have changed.
-    let proxyPrefix = "\(toolbarItemId)::"
-    actionProxies = actionProxies.filter { !$0.key.hasPrefix(proxyPrefix) }
+    var proxies: [ControlActionProxy] = []
     for opt in config.menuItems ?? [] {
       if opt.isSeparator == true {
         menu.addItem(.separator())
         continue
       }
-      let proxyKey = "\(toolbarItemId)::\(opt.id)"
       let proxy = ControlActionProxy()
       let optionId = opt.id
       proxy.onAction = { [weak self] _ in
@@ -663,7 +690,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
           DesktopErrorHandler.report(error)
         }
       }
-      actionProxies[proxyKey] = proxy
+      proxies.append(proxy)
       let entry = NSMenuItem(
         title: opt.label,
         action: #selector(ControlActionProxy.handleAction(_:)),
@@ -677,6 +704,8 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
       }
       menu.addItem(entry)
     }
+    // Replaces the previous entries' proxies; their ids may have changed.
+    menuProxies[toolbarItemId] = proxies
     item.menu = menu
   }
 
