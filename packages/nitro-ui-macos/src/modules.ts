@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { copyFile, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { basename, dirname, extname, join, relative } from 'node:path'
+import { basename, dirname, extname, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { parseConfigContents } from './config'
 import { fileExists, isMissingFile, writeChanged } from './files'
@@ -224,7 +224,8 @@ async function findNitroConfigFile(directory: string): Promise<string | undefine
   const [hasStandard, hasMacOnly] = await Promise.all([fileExists(standard), fileExists(macOnly)])
   if (hasStandard && hasMacOnly) {
     const [standardContents, macOnlyContents] = await Promise.all([readFile(standard, 'utf8'), readFile(macOnly, 'utf8')])
-    if (standardContents === macOnlyContents) {
+    // Only local modules get the temporary copy; never touch installed packages.
+    if (directory.split(sep).includes('node_modules') === false && standardContents === macOnlyContents) {
       // The copy generateMacModules stages for nitrogen, left behind by a prepare that was killed. Upstream
       // `nitro-ui prepare` would autolink the macOS-only module on iOS and Android while it stays.
       await rm(standard, { force: true })

@@ -84,6 +84,17 @@ export async function linkPath(path: string, target: string, stageRoot: string):
     if (isMissingFile(error) === false) throw error
   }
   const parent = dirname(path)
+  await assertInsideStage(await nearestExistingDirectory(parent), stageRoot)
   await mkdir(parent, { recursive: true })
   await symlink(absoluteTarget, path)
+}
+
+async function nearestExistingDirectory(directory: string): Promise<string> {
+  let current = directory
+  while ((await directoryExists(current)) === false) {
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  return current
 }

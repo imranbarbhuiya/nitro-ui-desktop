@@ -119,8 +119,8 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
   ]
 
   console.log(
-    'This dev server builds macOS bundles. Run iOS and Android apps against `nitro-ui start` on another port; ' +
-    "pressing `i` or `a` here would give them the macOS bundle.",
+    'This dev server builds macOS bundles. Run iOS apps against `nitro-ui start` on another port; ' +
+    'pressing `i` here would give the iOS app the macOS bundle.',
   )
   const server = Bun.spawn(spawnArgs, {
     cwd: root,

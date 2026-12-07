@@ -147,12 +147,14 @@ export async function initMacOS(options: InitOptions): Promise<InitResult> {
   const appConfig = await readOptionalAppConfig(root)
 
   let fallbackName = basename(root)
+  let nameFromPackage = false
   const pkgPath = join(root, 'package.json')
   if (await fileExists(pkgPath)) {
     const raw = await readPackageManifest(pkgPath)
     const parsed = packageManifestSchema.safeParse(raw)
     if (parsed.success && parsed.data.name !== undefined && parsed.data.name !== '') {
       fallbackName = parsed.data.name
+      nameFromPackage = true
     }
   }
 
@@ -173,9 +175,9 @@ export async function initMacOS(options: InitOptions): Promise<InitResult> {
       ? '--name'
       : appConfig.name !== undefined
         ? 'the app.json name'
-        : fallbackName === basename(root)
-          ? 'the directory name'
-          : 'the package.json name'
+        : nameFromPackage
+          ? 'the package.json name'
+          : 'the directory name'
     throw new Error(
       `Cannot create a macOS app named "${rawName}" (from ${source}):\n${formatIssues(validated.error)}\n` +
       'Pass --name <Name> to choose the app name, and --bundle-id <id> for the bundle ID.',

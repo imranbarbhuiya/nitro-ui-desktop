@@ -117,6 +117,8 @@ export function parseConfigContents<T extends z.ZodType>(path: string, contents:
 }
 
 export const macOSConfigSchema = z.strictObject({
+  /** Editor schema reference; ignored. */
+  $schema: z.string().optional(),
   /** Display name of the macOS application (also used for the .app bundle name). */
   name: z.string().superRefine((value, ctx) => {
     const issue = validateAppName(value)

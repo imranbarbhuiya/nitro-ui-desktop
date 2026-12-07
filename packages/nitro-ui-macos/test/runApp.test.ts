@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCapture } from '../src/run'
-import { findAppProcesses, launchEnvironment, stopRunningApp } from '../src/runApp'
+import { findAppProcesses, launchEnvironment, sendSignal, stopRunningApp } from '../src/runApp'
 
 const binPath = resolve(import.meta.dir, '../src/bin.js')
 
@@ -128,6 +128,15 @@ describe('replacing a running instance', () => {
       await rm(root, { recursive: true, force: true })
     }
   }, 20_000)
+
+  test('skips a process that already exited or belongs to another user', async () => {
+    const exited = Bun.spawn(['true'])
+    await exited.exited
+    expect(sendSignal(exited.pid, 0)).toBe(false)
+    // launchd runs as root, so signalling it fails with EPERM.
+    expect(sendSignal(1, 0)).toBe(false)
+    expect(sendSignal(process.pid, 0)).toBe(true)
+  })
 
   test('does nothing when no instance runs', async () => {
     await stopRunningApp(tmpdir(), { name: 'Missing', product: 'Missing' })

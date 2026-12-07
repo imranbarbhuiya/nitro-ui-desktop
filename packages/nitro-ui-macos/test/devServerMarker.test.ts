@@ -48,6 +48,15 @@ describe('dev server marker', () => {
     })
   })
 
+  test('leaves a malformed record alone when the server stops', async () => {
+    await withApp(async (root) => {
+      const remove = await writeDevServerMarker(root, 8081)
+      await writeFile(devServerMarkerPath(root), 'not json')
+      expect(() => remove()).not.toThrow()
+      expect(await readFile(devServerMarkerPath(root), 'utf8')).toBe('not json')
+    })
+  })
+
   test('cannot check a server on another host', async () => {
     await withApp(async (root) => {
       expect(await isMacOSDevServer(root, 'http://192.168.1.20:8081')).toBeUndefined()

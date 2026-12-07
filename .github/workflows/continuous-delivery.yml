@@ -45,7 +45,7 @@ jobs:
           fi
           PASSED=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success" --jq '.total_count')
           if [ "$PASSED" = "0" ]; then
-            echo "::error::No passing CI run on main for $GITHUB_SHA. Wait for CI to pass, then push the tag again."
+            echo "::error::No passing CI run on main for $GITHUB_SHA. Wait for CI to pass, then re-run this workflow."
             exit 1
           fi
 
@@ -53,7 +53,6 @@ jobs:
     name: Publish
     needs: Verify
     runs-on: ubuntu-24.04
-    environment: release
     permissions:
       id-token: write
       contents: read

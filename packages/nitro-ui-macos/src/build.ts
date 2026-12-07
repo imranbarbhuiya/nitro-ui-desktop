@@ -450,7 +450,7 @@ async function runSwiftBuild(command: string[], root: string, configuration: Bui
 export async function cleanScratchDirectory(scratchDir: string, root: string): Promise<void> {
   if ((await directoryExists(scratchDir)) === false) return
   const fromScratch = relative(await realpath(scratchDir), await realpath(root))
-  const containsApp = fromScratch === '' || (fromScratch.startsWith('..') === false && isAbsolute(fromScratch) === false)
+  const containsApp = fromScratch === '' || (fromScratch !== '..' && fromScratch.startsWith(`..${sep}`) === false && isAbsolute(fromScratch) === false)
   if (containsApp || (await fileExists(join(scratchDir, 'workspace-state.json'))) === false) {
     throw new Error(`Not cleaning ${displayPath(scratchDir)}: it isn't a SwiftPM build directory. Delete it yourself or pass another --scratch-path.`)
   }
@@ -522,14 +522,19 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   // SwiftPM reports where the executable goes while the JS bundles, instead of after the native build.
   const binPath = runCapture([...swiftBaseArgs, '--show-bin-path'], { cwd: root })
 
-  await run(workerArgs, {
-    cwd: root,
-    verbose: verbose,
-    env: {
-      ...process.env,
-      NITRO_UI_MACOS_BUNDLER_INLINE_PLATFORM: join(bundlerDir, 'src/inlinePlatform.ts'),
-    },
-  })
+  try {
+    await run(workerArgs, {
+      cwd: root,
+      verbose: verbose,
+      env: {
+        ...process.env,
+        NITRO_UI_MACOS_BUNDLER_INLINE_PLATFORM: join(bundlerDir, 'src/inlinePlatform.ts'),
+      },
+    })
+  } catch (error) {
+    await binPath.catch(() => undefined)
+    throw error
+  }
   const binPathResult = await binPath
 
   const swiftBuildArgs = [...swiftBaseArgs]

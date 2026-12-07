@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process'
 import { closeSync, openSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { constants } from 'node:os'
 import { appExecutablePath, appOutputPath, resetAppOutput, streamAppLogs } from './appLogs'
 import { buildMacOS, type BuildArch } from './build'
 import { isMacOSDevServer } from './devServerMarker'
 import { readMacOSConfig, type ResolvedMacOSConfig } from './config'
 import { displayPath, fileExists } from './files'
-import { forwardSignals, runCapture } from './run'
+import { FORWARDED_SIGNALS, forwardSignals, runCapture } from './run'
 
 interface RunAppOptions {
   root: string
@@ -99,7 +100,7 @@ function errorCode(error: unknown): unknown {
 }
 
 /** Sends `signal`, and returns whether the process could receive it: it may have exited, or belong to another user. */
-function sendSignal(pid: number, signal: NodeJS.Signals | 0): boolean {
+export function sendSignal(pid: number, signal: NodeJS.Signals | 0): boolean {
   try {
     process.kill(pid, signal)
     return true
@@ -171,20 +172,28 @@ async function launchAttached(args: string[], root: string, executablePath: stri
   } catch (error) {
     console.warn(`JS logs won't stream here: ${error instanceof Error ? error.message : String(error)}`)
   }
-  const child = Bun.spawn(args, {
-    cwd: root,
-    env: launchEnvironment(process.env),
-    stdin: 'inherit',
-    stdout: 'inherit',
-    stderr: 'inherit',
-  })
-  const stopForwarding = forwardSignals(child)
+  let stopForwarding: () => void = () => {}
   try {
+    const child = Bun.spawn(args, {
+      cwd: root,
+      env: launchEnvironment(process.env),
+      stdin: 'inherit',
+      stdout: 'inherit',
+      stderr: 'inherit',
+    })
+    stopForwarding = forwardSignals(child)
     return await child.exited
   } finally {
     stopForwarding()
-    // `log stream` delivers entries shortly after they are written.
+    // `log stream` delivers entries shortly after they are written. A signal while waiting still stops it: Bun
+    // doesn't run exit listeners when a signal kills the process.
+    const exitNow = (signal: NodeJS.Signals): void => {
+      stopLogs()
+      process.exit(128 + (constants.signals[signal] ?? 0))
+    }
+    for (const signal of FORWARDED_SIGNALS) process.once(signal, exitNow)
     await Bun.sleep(500)
+    for (const signal of FORWARDED_SIGNALS) process.off(signal, exitNow)
     stopLogs()
   }
 }

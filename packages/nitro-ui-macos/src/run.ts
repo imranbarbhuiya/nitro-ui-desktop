@@ -23,7 +23,7 @@ export class CommandFailedError extends Error {
 }
 
 
-const FORWARDED_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+export const FORWARDED_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
 /**
  * Sends the signals that would stop the CLI to `child` instead, so the child shuts down on its own terms and the CLI

@@ -30,7 +30,7 @@ Read [packages/nitro-ui-macos/CONTRIBUTING.md](packages/nitro-ui-macos/CONTRIBUT
 2. Wait for the `CI` workflow to pass.
 3. Push the tag `v<version>`. GitHub Actions checks the versions, that the tagged commit is on `main`, and that `CI` passed for it, then publishes both packages with provenance.
 
-The publish job runs in the `release` environment. Maintainers set it up once in the repository's Settings → Environments: create `release`, add required reviewers, and limit deployment branches and tags to the `v*` tag pattern. If npm trusted publishing names an environment, it must be `release` too.
+If the tag was pushed before `CI` passed, re-run the failed release workflow once it has.
 
 ## Pull requests from forks
 

@@ -59,7 +59,7 @@ bunx nitro-ui-macos start --port 8082
 bunx nitro-ui-macos run --server http://localhost:8082
 ```
 
-The reverse also happens: an iOS or Android app opened from the `macos:start` terminal with `i` or `a` gets the macOS bundle. Open them from `nitro-ui start` instead.
+The reverse also happens: an iOS app opened from the `macos:start` terminal with `i` gets the macOS bundle. Open it from `nitro-ui start` instead.
 
 ## `console.log` output doesn't appear
 

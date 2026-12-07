@@ -20,16 +20,30 @@ export async function writeDevServerMarker(root: string, port: number): Promise<
   await writeFile(path, `${JSON.stringify({ pid: process.pid, port: port })}\n`)
   const remove = (): void => {
     process.off('exit', remove)
+    let contents: string
     try {
-      // A newer `start` for the same app owns the file now.
-      if (markerSchema.parse(JSON.parse(readFileSync(path, 'utf8'))).pid !== process.pid) return
-      rmSync(path, { force: true })
+      contents = readFileSync(path, 'utf8')
     } catch (error) {
-      if (isMissingFile(error) === false) throw error
+      if (isMissingFile(error)) return
+      throw error
     }
+    // A newer `start` for the same app owns the file now; leave a record that isn't ours, even a malformed one.
+    if (parseMarker(contents)?.pid !== process.pid) return
+    rmSync(path, { force: true })
   }
   process.on('exit', remove)
   return remove
+}
+
+function parseMarker(contents: string): z.infer<typeof markerSchema> | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(contents)
+  } catch {
+    return undefined
+  }
+  const marker = markerSchema.safeParse(parsed)
+  return marker.success ? marker.data : undefined
 }
 
 function isRunning(pid: number): boolean {
@@ -56,14 +70,8 @@ export async function isMacOSDevServer(root: string, serverURL: string): Promise
     if (isMissingFile(error)) return false
     throw error
   }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(contents)
-  } catch {
-    return false
-  }
-  const marker = markerSchema.safeParse(parsed)
-  if (marker.success === false) return false
+  const marker = parseMarker(contents)
+  if (marker === undefined) return false
   const port = url.port === '' ? (url.protocol === 'https:' ? 443 : 80) : Number(url.port)
-  return marker.data.port === port && isRunning(marker.data.pid)
+  return marker.port === port && isRunning(marker.pid)
 }

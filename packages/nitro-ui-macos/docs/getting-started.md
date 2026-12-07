@@ -92,7 +92,7 @@ Like `nitro-ui ios`, `run` (alias `nitro-ui-macos macos`) launches the app and r
 
 ### macOS and iOS dev servers
 
-`macos:start` and upstream `nitro-ui start` both default to port `8081` and both advertise themselves over Bonjour, but each builds bundles for its own platforms. The Mac app connected to `nitro-ui start` gets the iOS bundle, so `Platform.OS` is `'ios'` and every desktop API throws; an iOS or Android app opened from the `macos:start` terminal (`i` or `a`) gets the macOS bundle. To work on both at once, run them on different ports:
+`macos:start` and upstream `nitro-ui start` both default to port `8081` and both advertise themselves over Bonjour, but each builds bundles for its own platforms. The Mac app connected to `nitro-ui start` gets the iOS bundle, so `Platform.OS` is `'ios'` and every desktop API throws; an iOS app opened from the `macos:start` terminal (`i`) gets the macOS bundle. To work on both at once, run them on different ports:
 
 ```sh
 bunx nitro-ui start                                     # iOS and Android, port 8081

@@ -85,4 +85,15 @@ describe('linkPath', () => {
     await expect(assertInsideStage(join(stage, 'nitrogen'), stage)).rejects.toThrow('outside')
     expect(await readFile(join(outside, 'generated/keep.txt'), 'utf8')).toBe('keep')
   })
+
+  test('refuses to create a link through a symlinked parent that leaves the stage', async () => {
+    const stage = join(root, '.nitro/macos/escape-create-test')
+    const outside = join(root, 'outside-create')
+    await mkdir(outside, { recursive: true })
+    await mkdir(stage, { recursive: true })
+    await symlink(outside, join(stage, 'native'))
+
+    await expect(linkPath(join(stage, 'native/pkg/link'), join(root, 'macos'), stage)).rejects.toThrow('outside')
+    expect(await readdir(outside)).toEqual([])
+  })
 })

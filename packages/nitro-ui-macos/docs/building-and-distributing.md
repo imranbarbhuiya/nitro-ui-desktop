@@ -24,7 +24,7 @@ What a Release build does differently from Debug:
 - `--arch arm64|x86_64` — defaults to the host architecture (`x86_64` on Intel, `arm64` on Apple Silicon).
 - `--jobs <n>` / `-j <n>` — caps `swift build` parallel jobs.
 - `--scratch-path <dir>` — stores SwiftPM build artifacts outside `.nitro/macos/build` so you can share a cache across builds.
-- `--clean` — cleans `.nitro/macos/build` and re-runs Nitrogen codegen for local modules.
+- `--clean` — cleans the SwiftPM build directory (`.nitro/macos/build`, or `--scratch-path` when it is a SwiftPM build directory) and re-runs Nitrogen codegen for local modules.
 
 The CLI builds one architecture at a time. To ship a universal binary, build both slices separately (`--arch arm64` and `--arch x86_64`), combine the two `Contents/MacOS/<Product>` executables with `lipo -create`, then re-sign and notarize the `.app` (and `.dmg`) by hand.
 
