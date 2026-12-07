@@ -35,8 +35,11 @@ interface ImageTestBridge {
   /** Shows the prepared JPEG through a new `ImageLoader`. */
   show: (decodeSize: DecodeSize, decodeOnLoad: boolean) => void
   hide: () => void
-  /** Milliseconds a full-size `loadImage()` of the prepared JPEG takes. */
-  timeLoad: (decodeOnLoad: boolean) => Promise<number>
+  /**
+   * Milliseconds a full-size `loadImage()` takes for the prepared JPEG bytes, or for the `Image` loaded from
+   * `imagePath` when given.
+   */
+  timeLoad: (decodeOnLoad: boolean, imagePath?: string) => Promise<number>
 }
 
 declare global {
@@ -65,13 +68,15 @@ export function ImageFontsScreen() {
       hide: () => {
         setTimedLoader(undefined)
       },
-      timeLoad: async (decodeOnLoad) => {
+      timeLoad: async (decodeOnLoad, imagePath) => {
         const bytes = prepared
         if (bytes === undefined) {
           return -1
         }
+        const load =
+          imagePath === undefined ? async () => bytes : async () => ImageFactory.loadFromFile(imagePath)
         const start = Date.now()
-        await new ImageLoader(async () => bytes, { decodeOnLoad, allowCaching: false }).loadImage()
+        await new ImageLoader(load, { decodeOnLoad, allowCaching: false }).loadImage()
         return Date.now() - start
       },
     }
