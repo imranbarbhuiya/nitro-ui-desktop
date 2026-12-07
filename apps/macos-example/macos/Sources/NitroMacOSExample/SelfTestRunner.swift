@@ -221,6 +221,7 @@ final class SelfTestRunner {
     #if DEBUG
       await runDevUILightDarkCaptures(window: window)
     #endif
+    await runNavigationFixChecks(window: window, contentView: contentView)
   }
 
   // MARK: - Part A.3: Shadow Resize Benchmark (100 shadowed views)
