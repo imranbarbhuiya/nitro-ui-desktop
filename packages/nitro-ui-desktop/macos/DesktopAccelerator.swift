@@ -60,23 +60,20 @@ struct DesktopAccelerator {
   }
 
   static func parse(_ accelerator: String) throws -> DesktopAccelerator {
-    var body = accelerator.trimmingCharacters(in: .whitespaces)
-    var tokens: [String] = []
-    // A trailing `+` after a separator, or the whole string `+`, is the plus key.
-    if body == "+" || body.hasSuffix("++") {
-      body.removeLast(body == "+" ? 1 : 2)
+    var tokens = accelerator.split(separator: "+", omittingEmptySubsequences: false)
+      .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+    // The plus key is a `+` after a separator (`Cmd++`, `Cmd + +`), or the whole string `+`.
+    if tokens == ["", ""] {
+      tokens = ["+"]
+    } else if tokens.count >= 3, tokens.suffix(2).allSatisfy(\.isEmpty) {
+      tokens.removeLast(2)
       tokens.append("+")
     }
-    if !body.isEmpty {
-      let parts = body.split(separator: "+", omittingEmptySubsequences: false)
-        .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-      guard !parts.contains(where: \.isEmpty) else {
-        throw RuntimeError("Invalid accelerator '\(accelerator)': expected keys separated by '+', such as 'CmdOrCtrl+S'.")
-      }
-      tokens.insert(contentsOf: parts, at: 0)
-    }
-    guard !tokens.isEmpty else {
+    guard tokens != [""] else {
       throw RuntimeError("Accelerator must not be empty.")
+    }
+    guard !tokens.contains(where: \.isEmpty) else {
+      throw RuntimeError("Invalid accelerator '\(accelerator)': expected keys separated by '+', such as 'CmdOrCtrl+S'.")
     }
 
     var modifiers: Modifiers = []

@@ -119,7 +119,9 @@ enum DesktopMenuBuilder {
 
   private static func makeMenuItem(item: FlatMenuItem, target: DesktopMenuTarget) throws -> NSMenuItem {
     let role = item.role ?? .none
-    let parsedShortcut = try item.shortcut.map { try DesktopAccelerator.parse($0) }
+    // An empty or blank shortcut means no shortcut.
+    let shortcut = item.shortcut.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+    let parsedShortcut = try shortcut.map { try DesktopAccelerator.parse($0) }
     let defaultShortcut = defaultShortcutForRole(role)
     let keyEquivalent = parsedShortcut?.menuKeyEquivalent ?? defaultShortcut?.key ?? ""
     let modifiers = parsedShortcut?.menuModifierFlags ?? defaultShortcut?.modifiers ?? []
