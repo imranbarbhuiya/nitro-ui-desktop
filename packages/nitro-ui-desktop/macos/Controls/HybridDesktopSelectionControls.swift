@@ -334,8 +334,15 @@ final class HybridDesktopRadioGroup: HybridNativeDesktopRadioGroupSpec {
 
   func dispose() {
     onSelectListener = nil
-    for entry in buttons {
-      DesktopControlHelpers.detachAction(of: entry.button, proxy: actionProxy, host: view)
+    let radioButtons = buttons.map(\.button)
+    DesktopControlHelpers.onMainThread { [view, actionProxy] in
+      withExtendedLifetime(view) {
+        actionProxy.onAction = nil
+        for button in radioButtons {
+          button.target = nil
+          button.action = nil
+        }
+      }
     }
   }
 
