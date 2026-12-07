@@ -134,6 +134,61 @@ extension DesktopNotificationCenterDelegate: UNUserNotificationCenterDelegate {
   }
 }
 
+/// Registers notification categories for action buttons. Notifications with the same actions share
+/// one category, and categories no pending or delivered notification uses are removed, so the
+/// set the system persists for the app stays small. Updates run one at a time.
+private actor NotificationCategoryStore {
+  static let shared = NotificationCategoryStore()
+  private static let identifierPrefix = "nitro.desktop.category."
+
+  private var lastUpdate: Task<Void, Never>?
+
+  static func category(for actions: [NotificationAction]) -> UNNotificationCategory {
+    let unActions = actions.map { action in
+      let options: UNNotificationActionOptions = action.destructive == true ? [.destructive, .foreground] : [.foreground]
+      return UNNotificationAction(identifier: action.id, title: action.title, options: options)
+    }
+    return UNNotificationCategory(
+      identifier: identifierPrefix + "actions-" + stableDigest(of: actions),
+      actions: unActions,
+      intentIdentifiers: [],
+      options: []
+    )
+  }
+
+  func register(_ category: UNNotificationCategory) async {
+    let previous = lastUpdate
+    let update = Task {
+      await previous?.value
+      await Self.replaceUnusedCategories(adding: category)
+    }
+    lastUpdate = update
+    await update.value
+  }
+
+  private static func replaceUnusedCategories(adding category: UNNotificationCategory) async {
+    let center = UNUserNotificationCenter.current()
+    let existing = await center.notificationCategories()
+    var inUse = Set(await center.deliveredNotifications().map(\.request.content.categoryIdentifier))
+    inUse.formUnion(await center.pendingNotificationRequests().map(\.content.categoryIdentifier))
+    var updated = existing.filter { !$0.identifier.hasPrefix(identifierPrefix) || inUse.contains($0.identifier) }
+    updated.update(with: category)
+    center.setNotificationCategories(updated)
+  }
+
+  /// FNV-1a over the action fields, stable across launches (unlike `Hasher`).
+  private static func stableDigest(of actions: [NotificationAction]) -> String {
+    var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+    for action in actions {
+      let fields = [action.id, action.title, action.destructive == true ? "1" : "0"]
+      for byte in (fields.joined(separator: "\u{1F}") + "\u{1E}").utf8 {
+        hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3
+      }
+    }
+    return String(hash, radix: 16)
+  }
+}
+
 final class HybridDesktopNotifications: HybridNativeDesktopNotificationsSpec {
   private static func mapStatus(_ status: UNAuthorizationStatus) -> NotificationPermission {
     switch status {
@@ -213,62 +268,26 @@ final class HybridDesktopNotifications: HybridNativeDesktopNotificationsSpec {
         DesktopNotificationCenterDelegate.shared.ensureInstalled()
       }
       let center = UNUserNotificationCenter.current()
-      return try await withCheckedThrowingContinuation { continuation in
-        center.getNotificationSettings { settings in
-          guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
-            continuation.resume(
-              throwing: RuntimeError(
-                "Notification delivery blocked: authorizationStatus=\(settings.authorizationStatus.rawValue). "
-                  + "Grant notification permission first (ad-hoc signed .app bundles require explicit user authorization)."
-              )
-            )
-            return
-          }
-
-          let id = (options.id?.isEmpty == false ? options.id : nil) ?? UUID().uuidString
-          let content = UNMutableNotificationContent()
-          content.title = options.title
-          if let subtitle = options.subtitle { content.subtitle = subtitle }
-          if let body = options.body { content.body = body }
-
-          if let actions = options.actions, !actions.isEmpty {
-            let categoryID = "nitro.desktop.category.\(id)"
-            let unActions = actions.map { action in
-              let opts: UNNotificationActionOptions = action.destructive == true ? [.destructive, .foreground] : [.foreground]
-              return UNNotificationAction(identifier: action.id, title: action.title, options: opts)
-            }
-            let category = UNNotificationCategory(
-              identifier: categoryID,
-              actions: unActions,
-              intentIdentifiers: [],
-              options: []
-            )
-            center.getNotificationCategories { existing in
-              var updated = existing
-              updated.update(with: category)
-              center.setNotificationCategories(updated)
-              content.categoryIdentifier = categoryID
-              let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
-              center.add(request) { error in
-                if let error {
-                  continuation.resume(throwing: error)
-                } else {
-                  continuation.resume(returning: id)
-                }
-              }
-            }
-          } else {
-            let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
-            center.add(request) { error in
-              if let error {
-                continuation.resume(throwing: error)
-              } else {
-                continuation.resume(returning: id)
-              }
-            }
-          }
-        }
+      let settings = await center.notificationSettings()
+      guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+        throw RuntimeError(
+          "Notification delivery blocked: authorizationStatus=\(settings.authorizationStatus.rawValue). "
+            + "Grant notification permission first (ad-hoc signed .app bundles require explicit user authorization)."
+        )
       }
+
+      let id = (options.id?.isEmpty == false ? options.id : nil) ?? UUID().uuidString
+      let content = UNMutableNotificationContent()
+      content.title = options.title
+      if let subtitle = options.subtitle { content.subtitle = subtitle }
+      if let body = options.body { content.body = body }
+      if let actions = options.actions, !actions.isEmpty {
+        let category = NotificationCategoryStore.category(for: actions)
+        await NotificationCategoryStore.shared.register(category)
+        content.categoryIdentifier = category.identifier
+      }
+      try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+      return id
     }
   }
 
