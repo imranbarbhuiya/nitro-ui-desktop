@@ -3,21 +3,42 @@ internal import CoreGraphics
 internal import NitroModules
 internal import QuartzCore
 
+/// Masks its content with a layer tree built from the mask element.
+///
+/// The mask element stays out of the window, so its labels never draw themselves; the mask holds
+/// bitmaps of them instead. Changes inside the mask element call `invalidateMask(containing:)`, and
+/// the host rebuilds the mask once in its next layout pass.
 final class NitroMaskedView: FlippedView {
+  /// Mask element root view to the masked view that uses it.
+  private static let hostsByMaskRoot = NSMapTable<NSView, NitroMaskedView>.weakToWeakObjects()
+
   private var maskView: NSView?
 
   func setMaskView(_ view: NSView?) {
-    if maskView === view {
-      refreshMask()
-      return
+    guard maskView !== view else { return }
+    if let maskView {
+      Self.hostsByMaskRoot.removeObject(forKey: maskView)
     }
     maskView = view
-    refreshMask()
+    if let view {
+      Self.hostsByMaskRoot.setObject(self, forKey: view)
+    }
+    needsLayout = true
+  }
+
+  /// Schedules a mask rebuild when `view` belongs to a mask element.
+  static func invalidateMask(containing view: NSView) {
+    guard view.window == nil, hostsByMaskRoot.count > 0 else { return }
+    var root = view
+    while let superview = root.superview {
+      root = superview
+    }
+    hostsByMaskRoot.object(forKey: root)?.needsLayout = true
   }
 
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
-    refreshMask()
+    needsLayout = true
   }
 
   override func layout() {
@@ -27,15 +48,15 @@ final class NitroMaskedView: FlippedView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    refreshMask()
+    needsLayout = true
   }
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    refreshMask()
+    needsLayout = true
   }
 
-  func refreshMask() {
+  private func refreshMask() {
     let hostLayer = ensureLayer()
     guard let maskView else {
       NitroAnimationContext.performWithoutImplicitAnimations {
@@ -167,19 +188,17 @@ final class HybridMaskedView: HybridMaskedViewSpec {
   }
 
   func afterUpdate() {
-    view.refreshMask()
+    view.needsLayout = true
   }
 
   private func updateMask() {
-    view.setMaskView(nil)
     for (index, child) in children.enumerated() {
       if index == 0 {
         child.removeFromSuperview()
-        view.setMaskView(child)
       } else if child.superview !== view {
         view.addSubview(child)
       }
     }
-    view.refreshMask()
+    view.setMaskView(children.first)
   }
 }

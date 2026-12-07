@@ -202,7 +202,8 @@ private final class LabelMeasureState {
   }
 }
 
-private func clampMeasured(_ value: Float, constraint: Float, mode: NLConstraintMode) -> Float {
+/// Applies a Starlight measure constraint to a measured length.
+func clampMeasured(_ value: Float, constraint: Float, mode: NLConstraintMode) -> Float {
   if mode == NLMeasureExactly {
     return constraint
   }
@@ -389,6 +390,7 @@ final class HybridLabel: HybridLabelSpec {
       lineBreakMode: containerBreakMode
     )
     needsTextUpdate = false
+    NitroMaskedView.invalidateMask(containing: view)
 
     // When only single-line text changed and the measured size under every constraint cached
     // since the last `NLMarkDirty` is identical (for example a fixed-width counter or stretched

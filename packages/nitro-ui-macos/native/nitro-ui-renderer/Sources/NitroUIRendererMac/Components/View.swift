@@ -122,7 +122,7 @@ public extension View {
   var opacity: Double {
     get { Double(view.alphaValue) }
     set {
-      let clamped = CGFloat(newValue)
+      let alpha = CGFloat(newValue)
       if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
         let layer = backingLayer(of: view)
         let fromValue = session.currentPresentedValue(
@@ -131,13 +131,13 @@ public extension View {
           fallback: { layer.opacity }
         )
         NitroAnimationContext.performApplyingModel {
-          self.view.alphaValue = clamped
+          self.view.alphaValue = alpha
         }
         session.recordLayerChange(
           layer: layer,
           keyPath: "opacity",
           fromValue: fromValue,
-          readToValue: { [weak layer] in layer?.opacity ?? Float(clamped) },
+          readToValue: { [weak layer] in layer?.opacity ?? Float(alpha) },
           syncModel: { [weak view = self.view, weak layer] value in
             guard let number = value as? NSNumber else { return }
             let frozen = CGFloat(number.doubleValue)
@@ -148,7 +148,7 @@ public extension View {
         return
       }
       NitroAnimationContext.performWithoutImplicitAnimations {
-        self.view.alphaValue = clamped
+        self.view.alphaValue = alpha
       }
     }
   }
@@ -471,6 +471,9 @@ public extension View {
   }
 
   internal func applyAnimatedFrame(_ rect: NSRect) {
+    if view.frame != rect {
+      NitroMaskedView.invalidateMask(containing: view)
+    }
     if NitroAnimationContext.isAnimating, let session = NitroAnimationContext.activeSession {
       let layer = backingLayer(of: view)
       let fromPositionValue = session.currentPresentedValue(
