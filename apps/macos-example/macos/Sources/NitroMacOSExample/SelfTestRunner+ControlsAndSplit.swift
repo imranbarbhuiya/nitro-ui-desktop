@@ -260,7 +260,6 @@ extension SelfTestRunner {
       let menu = outlineView.menu(for: rightEv),
       !menu.items.isEmpty {
         menu.performActionForItem(at: 0)
-        DesktopDiagnostics.clearActiveContextMenuForTesting()
         await sleepMs(80)
         let afterCtx = evalJSON("globalThis.__nitroControlsBridge.getSnapshot()")
         ctxOK = (afterCtx?["sourceContextEvent"] as? String) == "sl-flagged:ctx-open"

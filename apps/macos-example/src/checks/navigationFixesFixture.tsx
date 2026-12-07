@@ -1,22 +1,27 @@
 import { useEffect } from 'react'
 import {
   createBottomTabNavigator,
+  createSplitNavigator,
   createStackNavigator,
   NavigationContainer,
   type StackNavigationProp,
   type TabNavigationProp,
 } from 'nitro-ui-navigation'
-import { Text, useRootContext, View } from 'nitro-ui-renderer'
+import { Text, TextInput, useRootContext, View } from 'nitro-ui-renderer'
 
 type FirstParams = { FirstHome: undefined; FirstDetail: undefined; FirstSheet: undefined }
 type SecondParams = { SecondHome: undefined; SecondDetail: undefined }
 type InnerParams = { InnerHome: undefined; InnerDetail: undefined }
-type TabParams = { First: undefined; Second: undefined }
+type ThirdParams = { ThirdHome: undefined }
+type SplitParams = { SplitSidebar: undefined; SplitDetail: undefined }
+type TabParams = { First: undefined; Second: undefined; Third: undefined }
 
 const Tabs = createBottomTabNavigator<TabParams>()
 const FirstStack = createStackNavigator<FirstParams>()
 const SecondStack = createStackNavigator<SecondParams>()
 const InnerStack = createStackNavigator<InnerParams>()
+const ThirdStack = createStackNavigator<ThirdParams>()
+const Split = createSplitNavigator<SplitParams>()
 
 /** Key presses each screen's listener received, by screen. */
 const keyPresses: Record<string, number> = {}
@@ -84,17 +89,28 @@ function FirstHome({ navigation }: { navigation: StackNavigationProp<FirstParams
     const tabs = navigation.getParent<TabNavigationProp<TabParams>>()
     actions.showFirstTab = () => tabs?.jumpTo('First')
     actions.showSecondTab = () => tabs?.jumpTo('Second')
+    actions.showThirdTab = () => tabs?.jumpTo('Third')
   }, [navigation])
   return <Screen label="NavFix First Home" />
 }
 
+/** A screen with a text field, for checking that Escape while typing stays in the field. */
+function FieldScreen({ label }: { label: string }) {
+  return (
+    <View layout={{ flex: 1, padding: 16, gap: 8 }}>
+      <Text fontSize={14}>{label}</Text>
+      <TextInput placeholder={`${label} field`} layout={{ height: 28 }} />
+    </View>
+  )
+}
+
 function FirstDetail() {
-  return <Screen label="NavFix First Detail" />
+  return <FieldScreen label="NavFix First Detail" />
 }
 
 function FirstSheet() {
   useKeyCounter('firstSheet', 'u')
-  return <Screen label="NavFix First Sheet" />
+  return <FieldScreen label="NavFix First Sheet" />
 }
 
 function SecondHome({ navigation }: { navigation: StackNavigationProp<SecondParams, 'SecondHome'> }) {
@@ -156,7 +172,29 @@ function SecondTab() {
   )
 }
 
-/** Two tabs, each with its own stack, and a stack nested in the second one. */
+/** A one-screen stack wrapping a split; the split's toolbar must win. */
+function ThirdTab() {
+  return (
+    <ThirdStack.Navigator initialRouteName="ThirdHome">
+      <ThirdStack.Screen name="ThirdHome" component={ThirdHome} options={{ title: 'Third Home' }} />
+    </ThirdStack.Navigator>
+  )
+}
+
+function ThirdHome() {
+  return (
+    <Split.Navigator initialRouteName="SplitDetail" placeholder={<Screen label="NavFix Split Placeholder" />}>
+      <Split.Screen name="SplitSidebar" options={{ title: 'NavFix Split Sidebar' }}>
+        {() => <Screen label="NavFix Split Sidebar" />}
+      </Split.Screen>
+      <Split.Screen name="SplitDetail" options={{ title: 'NavFix Split Detail' }}>
+        {() => <Screen label="NavFix Split Detail" />}
+      </Split.Screen>
+    </Split.Navigator>
+  )
+}
+
+/** Tabs, each with its own stack: a stack nested in the second one and a split inside the third one. */
 export function NavigationFixesFixture() {
   // The fixture's parent listens for the same key as the nested screen; the nested screen must win.
   useKeyCounter('fixtureRoot', 'j')
@@ -166,6 +204,7 @@ export function NavigationFixesFixture() {
         <Tabs.Navigator initialRouteName="First">
           <Tabs.Screen name="First" component={FirstTab} options={{ title: 'NavFix First', lazy: false }} />
           <Tabs.Screen name="Second" component={SecondTab} options={{ title: 'NavFix Second', lazy: false }} />
+          <Tabs.Screen name="Third" component={ThirdTab} options={{ title: 'NavFix Third', lazy: false }} />
         </Tabs.Navigator>
       </NavigationContainer>
     </View>

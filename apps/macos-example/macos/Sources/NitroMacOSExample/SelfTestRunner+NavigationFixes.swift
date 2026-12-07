@@ -96,7 +96,7 @@ extension SelfTestRunner {
     await sleepMs(300)
 
     // The gallery split hides the sidebar toggle, but its detail column still needs a Back button.
-    let toolbarInstalled = window.toolbar?.identifier == "NitroNavigationSplitToolbar"
+    let toolbarInstalled = window.toolbar?.identifier.hasPrefix("NitroNavigationSplitToolbar.") == true
     let noToggle = !toolbarItemIDs(window).contains(NSToolbarItem.Identifier.toggleSidebar.rawValue)
     _ = evalJS("globalThis.__nitroSplitBridge.pushSubDetail('NavFix'); 'ok'")
     await sleepMs(250)
@@ -195,17 +195,20 @@ extension SelfTestRunner {
       detail: "noSheetWhileHidden=\(noSheetWhileHidden) sheetAfterReturn=\(sheetAfterReturn) routes=\(navFixSnapshot().routes["first"] ?? [])"
     )
 
-    // Hiding the app orders the sheet out; that is not the user closing it.
-    NSApp.hide(nil)
+    // Hiding the app (Cmd+H) orders the window and its sheet out; that is not the user closing the sheet.
+    // The self-test app is an accessory app, where `NSApp.hide` may do nothing, so order the window out directly.
+    let sheetBeforeHide = window.attachedSheet
+    window.orderOut(nil)
     await sleepMs(400)
-    NSApp.unhide(nil)
+    let hiddenWhileOut = sheetBeforeHide?.isVisible == false && !window.isVisible
+    window.orderFront(nil)
     await sleepMs(400)
     let sheet = window.attachedSheet
     let routesAfterHide = navFixSnapshot().routes["first"] ?? []
     record(
       "navFix.sheetSurvivesAppHide",
-      passed: sheet != nil && routesAfterHide.last == "FirstSheet",
-      detail: "sheet=\(sheet != nil) routes=\(routesAfterHide)"
+      passed: hiddenWhileOut && sheet != nil && sheet?.isVisible == true && routesAfterHide.last == "FirstSheet",
+      detail: "hiddenWhileOut=\(hiddenWhileOut) sheet=\(sheet != nil) visible=\(sheet?.isVisible == true) routes=\(routesAfterHide)"
     )
 
     // The sheet shows its title and a close button, and its screen gets key presses.
@@ -227,6 +230,27 @@ extension SelfTestRunner {
       passed: header?.isHidden == false && hasTitle && closeButton != nil
         && sheetPresses["firstSheet"] == 1 && sheetPresses["firstHome"] == nil,
       detail: "header=\(header != nil) title=\(hasTitle) close=\(closeButton != nil) presses=\(sheetPresses)"
+    )
+
+    // Escape while typing in the sheet's field stays in the field. When focus leaves the field and the sheet
+    // window is left as its own first responder, the sheet takes key focus back, so keys and Escape still work.
+    var sheetKeepsFocus = false
+    var fieldEscapeKeptSheet = false
+    if let sheet, let field = sheet.contentView.flatMap({ allSubviews(in: $0).first { $0 is NSTextView } }) {
+      sheet.makeFirstResponder(field)
+      sendKeyDown(in: sheet, characters: "\u{1b}", keyCode: 53)
+      await sleepMs(300)
+      fieldEscapeKeptSheet = window.attachedSheet === sheet
+      sheet.makeFirstResponder(nil)
+      await sleepMs(150)
+      sendKeyDown(in: sheet, characters: "u", keyCode: 32)
+      await sleepMs(80)
+      sheetKeepsFocus = sheet.firstResponder !== sheet && navFixSnapshot().presses["firstSheet"] == 2
+    }
+    record(
+      "navFix.sheetFocusAndFieldEscape",
+      passed: fieldEscapeKeptSheet && sheetKeepsFocus,
+      detail: "fieldEscapeKeptSheet=\(fieldEscapeKeptSheet) keepsFocus=\(sheetKeepsFocus) presses=\(navFixSnapshot().presses)"
     )
 
     // Escape closes the sheet and pops its route.
@@ -254,7 +278,23 @@ extension SelfTestRunner {
       detail: "escape=\(escapeClosed) \(routesAfterEscape) closeButton=\(closeButtonClosed) \(routesAfterClose)"
     )
 
+    // Escape while typing in a field stays in the field and does not go back.
+    let detailField = allSubviews(in: contentView).first { $0 is NSTextView && !$0.isHiddenOrHasHiddenAncestor }
+    var fieldEscapeStayed = false
+    if let detailField {
+      window.makeFirstResponder(detailField)
+      sendKeyDown(in: window, characters: "\u{1b}", keyCode: 53)
+      await sleepMs(300)
+      fieldEscapeStayed = navFixSnapshot().routes["first"] == ["FirstHome", "FirstDetail"]
+    }
+    record(
+      "navFix.escapeInTextFieldDoesNotGoBack",
+      passed: detailField != nil && fieldEscapeStayed,
+      detail: "field=\(detailField != nil) routes=\(navFixSnapshot().routes["first"] ?? [])"
+    )
+
     // A covered screen gets no key presses; Escape with nothing focused goes back.
+    window.makeFirstResponder(nil)
     sendKeyDown(in: window, characters: "k", keyCode: 40)
     await sleepMs(60)
     let coveredPresses = navFixSnapshot().presses["firstHome"] ?? 0
@@ -269,6 +309,17 @@ extension SelfTestRunner {
       "navFix.keysSkipCoveredScreensAndEscapeGoesBack",
       passed: coveredPresses == 0 && routesAfterWindowEscape == ["FirstHome"] && visiblePresses == 1,
       detail: "covered=\(coveredPresses) routes=\(routesAfterWindowEscape) visible=\(visiblePresses)"
+    )
+
+    // Removing a sheet's route from JavaScript closes the sheet.
+    await navFixRun("firstOpenSheet")
+    let openedForRemoval = window.attachedSheet != nil
+    await navFixRun("firstPopToTop")
+    await sleepMs(200)
+    record(
+      "navFix.sheetClosesWhenRouteRemoved",
+      passed: openedForRemoval && window.attachedSheet == nil && navFixSnapshot().routes["first"] == ["FirstHome"],
+      detail: "opened=\(openedForRemoval) sheet=\(window.attachedSheet != nil) routes=\(navFixSnapshot().routes["first"] ?? [])"
     )
 
     // In nested stacks the innermost screen gets keys first, and Cmd+[ pops the inner stack.
@@ -286,6 +337,38 @@ extension SelfTestRunner {
       passed: nestedPresses["innerDetail"] == 1 && nestedPresses["fixtureRoot"] == nil
         && nestedRoutes["inner"] == ["InnerHome"] && nestedRoutes["second"] == ["SecondHome", "SecondDetail"],
       detail: "presses=\(nestedPresses) routes=\(nestedRoutes)"
+    )
+
+    // The toolbar Back button belongs to the innermost stack that can go back.
+    await navFixRun("innerPush")
+    let pressBack = { [self] () -> Bool in
+      guard let item = window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == backID }),
+            let button = item.view as? NSButton else { return false }
+      button.performClick(nil)
+      return true
+    }
+    let firstBack = pressBack()
+    await sleepMs(400)
+    let afterFirstBack = navFixSnapshot().routes
+    let secondBack = pressBack()
+    await sleepMs(400)
+    let afterSecondBack = navFixSnapshot().routes
+    record(
+      "navFix.toolbarBackPopsInnermostStack",
+      passed: firstBack && afterFirstBack["inner"] == ["InnerHome"] && afterFirstBack["second"] == ["SecondHome", "SecondDetail"]
+        && secondBack && afterSecondBack["second"] == ["SecondHome"],
+      detail: "first=\(firstBack) \(afterFirstBack) second=\(secondBack) \(afterSecondBack)"
+    )
+
+    // A one-screen stack wrapping a split leaves the toolbar to the split.
+    await navFixRun("showThirdTab")
+    await sleepMs(200)
+    let splitToolbar = window.toolbar?.identifier.hasPrefix("NitroNavigationSplitToolbar.") == true
+    let splitToggle = toolbarItemIDs(window).contains(NSToolbarItem.Identifier.toggleSidebar.rawValue)
+    record(
+      "navFix.splitInsideStackOwnsToolbar",
+      passed: splitToolbar && splitToggle && window.title == "NavFix Split Detail",
+      detail: "toolbar=\(String(describing: window.toolbar?.identifier)) items=\(toolbarItemIDs(window)) title=\(window.title)"
     )
 
     _ = evalJS("globalThis.__nitroMountNavigationFixes(false); 'ok'")
