@@ -10,6 +10,41 @@ enum DesktopErrorHandler {
   }
 }
 
+/// Listeners called in the order they were added. `forEach` walks a copy, so a listener may add
+/// or remove listeners while it runs.
+struct OrderedListeners<Listener> {
+  private var entries: [(id: UUID, listener: Listener)] = []
+
+  var isEmpty: Bool {
+    entries.isEmpty
+  }
+
+  mutating func add(_ listener: Listener) -> UUID {
+    let id = UUID()
+    entries.append((id, listener))
+    return id
+  }
+
+  mutating func remove(_ id: UUID) {
+    entries.removeAll { $0.id == id }
+  }
+
+  mutating func removeAll() {
+    entries.removeAll()
+  }
+
+  /// Calls `body` for each listener and reports errors it throws.
+  func forEach(_ body: (Listener) throws -> Void) {
+    for entry in entries {
+      do {
+        try body(entry.listener)
+      } catch {
+        DesktopErrorHandler.report(error)
+      }
+    }
+  }
+}
+
 /// Coordinates runtime-reload teardown across all desktop subsystems (windows, trays,
 /// shortcuts, app listeners) via `NitroDesktopHostDelegate.beforeReloadHandler`.
 ///
@@ -34,6 +69,16 @@ final class DesktopLifecycleCoordinator {
       self?.runAllCleanups()
       previous?()
     }
+  }
+
+  /// Returns the app delegate's host hooks, or throws when the delegate does not provide them.
+  static func requireHost(for feature: String) throws -> any NitroDesktopHostDelegate {
+    guard let host = NSApp?.delegate as? any NitroDesktopHostDelegate else {
+      throw RuntimeError(
+        "\(feature) needs an app delegate that adopts NitroDesktopHostDelegate, such as NitroUIAppDelegate."
+      )
+    }
+    return host
   }
 
   func registerCleanup(_ handler: @escaping () -> Void) -> UUID {

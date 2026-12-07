@@ -483,4 +483,16 @@ public final class HybridNativeDesktopWindowSpec_cxx {
       return bridge.Result_double.withError(error.toCpp())
     }
   }
+
+  public class func addWindowDragRegion(view: HybridViewSpec_cxx, __onResult: UnsafeRawPointer) -> bridge.Result_void {
+    do {
+      let value = try HybridDesktopWindow.addWindowDragRegion(view: view.getHybridViewSpec())
+      withUnsafePointer(to: value) { pointer in
+        margelo.nitro.SwiftResultConsumer.consume(__onResult, UnsafeRawPointer(pointer))
+      }
+      return bridge.Result_void.withValue()
+    } catch {
+      return bridge.Result_void.withError(error.toCpp())
+    }
+  }
 }

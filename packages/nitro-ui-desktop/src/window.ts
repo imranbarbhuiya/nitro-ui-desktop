@@ -268,6 +268,16 @@ export function createDesktopWindow(
   return desktopWindow
 }
 
+/**
+ * Lets the user drag the window that shows `view` by dragging the view, in any window including
+ * the main one. For windows from {@linkcode createDesktopWindow}, `DesktopWindow.addDragRegion`
+ * also removes the region when the window closes.
+ */
+export function addWindowDragRegion(view: ViewSpec): DesktopSubscription {
+  assertDesktopSupported('addWindowDragRegion')
+  return NativeDesktopWindow.addWindowDragRegion(view)
+}
+
 export const DesktopWindowManager = {
   setLastWindowClosePolicy(policy: LastWindowClosePolicy): void {
     assertDesktopSupported('DesktopWindowManager.setLastWindowClosePolicy')
@@ -284,6 +294,7 @@ export const DesktopWindowManager = {
     return NativeDesktopWindow.getOpenWindowCount()
   },
 
+  /** @internal Counts native windows not yet deallocated; used by leak checks. */
   getLiveNativeWindowCount(): number {
     assertDesktopSupported('DesktopWindowManager.getLiveNativeWindowCount')
     return NativeDesktopWindow.getLiveNativeWindowCount()

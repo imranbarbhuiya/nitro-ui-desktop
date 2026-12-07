@@ -58,6 +58,7 @@ public protocol HybridNativeDesktopWindowSpec_protocol: HybridNativeDesktopWindo
   static func getLastWindowClosePolicy() throws -> LastWindowClosePolicy
   static func getOpenWindowCount() throws -> Double
   static func getLiveNativeWindowCount() throws -> Double
+  static func addWindowDragRegion(view: (any HybridViewSpec)) throws -> DesktopSubscription
 }
 
 public extension HybridNativeDesktopWindowSpec_protocol {

@@ -1,3 +1,4 @@
+import type { ViewSpec } from 'nitro-ui-renderer'
 import { assertDesktopSupported } from './platform'
 import type {
   MessageBoxOptions,
@@ -10,17 +11,19 @@ import type {
 import { NativeDesktopDialog } from './specs/NativeDesktopDialog.nitro'
 import type { DesktopWindow } from './window'
 
-export interface OpenDialogParams extends OpenDialogOptions {
+/** Where a dialog attaches as a sheet. Without either, it opens on its own. */
+export interface DialogParent {
+  /** Attaches the dialog as a sheet to this window. */
   parentWindow?: DesktopWindow
+  /** Attaches the dialog as a sheet to the window showing this view, such as the main window. */
+  parentView?: ViewSpec
 }
 
-export interface SaveDialogParams extends SaveDialogOptions {
-  parentWindow?: DesktopWindow
-}
+export interface OpenDialogParams extends OpenDialogOptions, DialogParent {}
 
-export interface MessageBoxParams extends MessageBoxOptions {
-  parentWindow?: DesktopWindow
-}
+export interface SaveDialogParams extends SaveDialogOptions, DialogParent {}
+
+export interface MessageBoxParams extends MessageBoxOptions, DialogParent {}
 
 export const DesktopDialog = {
   showOpenDialog(params: OpenDialogParams = {}): Promise<OpenDialogResult> {
@@ -35,7 +38,7 @@ export const DesktopDialog = {
       allowsMultipleSelection: params.allowsMultipleSelection,
       filters: params.filters,
     }
-    return NativeDesktopDialog.showOpenDialog(options, nativeParent)
+    return NativeDesktopDialog.showOpenDialog(options, nativeParent, params.parentView)
   },
 
   showSaveDialog(params: SaveDialogParams = {}): Promise<SaveDialogResult> {
@@ -48,7 +51,7 @@ export const DesktopDialog = {
       defaultFileName: params.defaultFileName,
       filters: params.filters,
     }
-    return NativeDesktopDialog.showSaveDialog(options, nativeParent)
+    return NativeDesktopDialog.showSaveDialog(options, nativeParent, params.parentView)
   },
 
   showMessageBox(params: MessageBoxParams): Promise<MessageBoxResult> {
@@ -60,6 +63,6 @@ export const DesktopDialog = {
       style: params.style,
       buttons: params.buttons,
     }
-    return NativeDesktopDialog.showMessageBox(options, nativeParent)
+    return NativeDesktopDialog.showMessageBox(options, nativeParent, params.parentView)
   },
 }

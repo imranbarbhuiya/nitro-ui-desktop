@@ -7,6 +7,7 @@
 internal import NitroModules
 internal import CxxStdlib
 internal import NitroDesktopAppleCxx
+public import NitroUIRenderer
 
 /**
  * A class implementation that bridges HybridNativeDesktopDialogSpec over to C++.
@@ -131,9 +132,9 @@ public final class HybridNativeDesktopDialogSpec_cxx {
 
   // Static methods
 
-  public class func showOpenDialog(options: OpenDialogOptions, parentWindow: HybridNativeDesktopWindowSpec_cxx?, __outResult: UnsafeMutableRawPointer) -> bridge.Result_void {
+  public class func showOpenDialog(options: OpenDialogOptions, parentWindow: HybridNativeDesktopWindowSpec_cxx?, parentView: HybridViewSpec_cxx?, __outResult: UnsafeMutableRawPointer) -> bridge.Result_void {
     do {
-      let value = try HybridDesktopDialog.showOpenDialog(options: options, parentWindow: parentWindow.map { $0.getHybridNativeDesktopWindowSpec() })
+      let value = try HybridDesktopDialog.showOpenDialog(options: options, parentWindow: parentWindow.map { $0.getHybridNativeDesktopWindowSpec() }, parentView: parentView.map { $0.getHybridViewSpec() })
       __outResult.initializeMemory(as: margelo.nitro.desktop.swift_bridge.Promise___NitroDesktop__OpenDialogResult.self, repeating: value.toCpp(), count: 1)
       return bridge.Result_void.withValue()
     } catch {
@@ -141,9 +142,9 @@ public final class HybridNativeDesktopDialogSpec_cxx {
     }
   }
 
-  public class func showSaveDialog(options: SaveDialogOptions, parentWindow: HybridNativeDesktopWindowSpec_cxx?, __outResult: UnsafeMutableRawPointer) -> bridge.Result_void {
+  public class func showSaveDialog(options: SaveDialogOptions, parentWindow: HybridNativeDesktopWindowSpec_cxx?, parentView: HybridViewSpec_cxx?, __outResult: UnsafeMutableRawPointer) -> bridge.Result_void {
     do {
-      let value = try HybridDesktopDialog.showSaveDialog(options: options, parentWindow: parentWindow.map { $0.getHybridNativeDesktopWindowSpec() })
+      let value = try HybridDesktopDialog.showSaveDialog(options: options, parentWindow: parentWindow.map { $0.getHybridNativeDesktopWindowSpec() }, parentView: parentView.map { $0.getHybridViewSpec() })
       __outResult.initializeMemory(as: margelo.nitro.desktop.swift_bridge.Promise___NitroDesktop__SaveDialogResult.self, repeating: value.toCpp(), count: 1)
       return bridge.Result_void.withValue()
     } catch {
@@ -151,9 +152,9 @@ public final class HybridNativeDesktopDialogSpec_cxx {
     }
   }
 
-  public class func showMessageBox(options: MessageBoxOptions, parentWindow: HybridNativeDesktopWindowSpec_cxx?, __outResult: UnsafeMutableRawPointer) -> bridge.Result_void {
+  public class func showMessageBox(options: MessageBoxOptions, parentWindow: HybridNativeDesktopWindowSpec_cxx?, parentView: HybridViewSpec_cxx?, __outResult: UnsafeMutableRawPointer) -> bridge.Result_void {
     do {
-      let value = try HybridDesktopDialog.showMessageBox(options: options, parentWindow: parentWindow.map { $0.getHybridNativeDesktopWindowSpec() })
+      let value = try HybridDesktopDialog.showMessageBox(options: options, parentWindow: parentWindow.map { $0.getHybridNativeDesktopWindowSpec() }, parentView: parentView.map { $0.getHybridViewSpec() })
       __outResult.initializeMemory(as: margelo.nitro.desktop.swift_bridge.Promise___NitroDesktop__MessageBoxResult.self, repeating: value.toCpp(), count: 1)
       return bridge.Result_void.withValue()
     } catch {

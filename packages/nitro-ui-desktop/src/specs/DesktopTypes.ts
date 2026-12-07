@@ -2,6 +2,11 @@ export type DesktopSubscription = {
   remove: () => void
 }
 
+/**
+ * A window's position and size. `x` and `y` are the window's top-left corner (title bar included),
+ * in points from the top-left of the primary display. `width` and `height` are the content size,
+ * excluding the title bar.
+ */
 export type WindowFrame = {
   x: number
   y: number
@@ -9,11 +14,13 @@ export type WindowFrame = {
   height: number
 }
 
+/** A window's content size in points, excluding the title bar. */
 export type WindowSize = {
   width: number
   height: number
 }
 
+/** A window's top-left corner in points from the top-left of the primary display. */
 export type WindowPosition = {
   x: number
   y: number
@@ -38,24 +45,38 @@ export type WindowVibrancy =
 
 export type LastWindowClosePolicy = 'keepRunning' | 'quit'
 
+/** Options for `createDesktopWindow`. Sizes are content sizes, excluding the title bar. */
 export type DesktopWindowOptions = {
   title?: string
+  /** Content width. @default 640 */
   width?: number
+  /** Content height. @default 480 */
   height?: number
+  /** Left edge from the primary display's left edge. A missing coordinate keeps the centered value. */
   x?: number
+  /** Top edge from the primary display's top edge. A missing coordinate keeps the centered value. */
   y?: number
   minWidth?: number
   minHeight?: number
   maxWidth?: number
   maxHeight?: number
+  /** @default true */
   resizable?: boolean
+  /** @default true */
   closable?: boolean
+  /** @default true */
   minimizable?: boolean
+  /** Enters full screen after the window is shown. */
   fullscreen?: boolean
+  /** Floats the window above normal windows. */
   alwaysOnTop?: boolean
+  /** @default 'default' */
   titleBarStyle?: TitleBarStyle
+  /** @default 'none' */
   vibrancy?: WindowVibrancy
+  /** Saves the window frame under this name and restores it the next time a window uses it. */
   frameAutosaveName?: string
+  /** Shows the window without making it key. @default true */
   show?: boolean
 }
 

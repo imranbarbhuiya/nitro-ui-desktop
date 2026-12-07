@@ -63,6 +63,8 @@ private final class DesktopWindowDelegateProxy: NSObject, NSWindowDelegate {
   }
 }
 
+/// Holds every open window strongly until it closes or the runtime reloads, so a window stays
+/// open when JS drops its `DesktopWindow`.
 private final class DesktopWindowRegistry {
   nonisolated(unsafe) static let shared = DesktopWindowRegistry()
 
@@ -88,15 +90,6 @@ private final class DesktopWindowRegistry {
     pruneWeak()
   }
 
-  func closeAllForReload() {
-    let all = Array(openWindows.values)
-    openWindows.removeAll()
-    for win in all {
-      win.teardownNativeWindow(emitClose: false)
-    }
-    pruneWeak()
-  }
-
   var openCount: Int {
     openWindows.count
   }
@@ -106,12 +99,11 @@ private final class DesktopWindowRegistry {
     return trackedWeakWindows.count
   }
 
-  func applyLastWindowClosePolicy(_ policy: LastWindowClosePolicy) {
+  func applyLastWindowClosePolicy(_ policy: LastWindowClosePolicy) throws {
+    let host = try DesktopLifecycleCoordinator.requireHost(for: "DesktopWindowManager.setLastWindowClosePolicy")
     lastWindowClosePolicy = policy
-    if let host = NSApp?.delegate as? any NitroDesktopHostDelegate {
-      host.shouldTerminateAfterLastWindowClosedHandler = { [weak self] in
-        return self?.lastWindowClosePolicy == .quit
-      }
+    host.shouldTerminateAfterLastWindowClosedHandler = { [weak self] in
+      return self?.lastWindowClosePolicy == .quit
     }
   }
 
@@ -133,12 +125,13 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
   private var reloadCleanupID: UUID?
 
   private var shouldCloseHandler: (any Callback<(), Bool>)?
-  private var focusListeners: [UUID: any Callback<(), Void>] = [:]
-  private var blurListeners: [UUID: any Callback<(), Void>] = [:]
-  private var moveListeners: [UUID: any Callback<WindowPosition, Void>] = [:]
-  private var resizeListeners: [UUID: any Callback<WindowSize, Void>] = [:]
-  private var closeListeners: [UUID: any Callback<(), Void>] = [:]
-  private var fullscreenListeners: [UUID: any Callback<Bool, Void>] = [:]
+  private var focusListeners = OrderedListeners<any Callback<(), Void>>()
+  private var blurListeners = OrderedListeners<any Callback<(), Void>>()
+  private var moveListeners = OrderedListeners<any Callback<WindowPosition, Void>>()
+  private var resizeListeners = OrderedListeners<any Callback<WindowSize, Void>>()
+  private var closeListeners = OrderedListeners<any Callback<(), Void>>()
+  private var fullscreenListeners = OrderedListeners<any Callback<Bool, Void>>()
+  private var closeEmitted = false
   private var dragRecognizers: [UUID: (view: NSView, recognizer: DesktopWindowDragRecognizer)] = [:]
 
   /// Exposes the underlying `NSWindow` internally for sheet-attached dialogs.
@@ -169,20 +162,18 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     window.isReleasedWhenClosed = false
     window.title = options.title ?? ""
 
-    if let minW = options.minWidth, let minH = options.minHeight, minW.isFinite, minH.isFinite {
-      window.minSize = NSSize(width: max(1, minW), height: max(1, minH))
-    } else if let minW = options.minWidth, minW.isFinite {
-      window.minSize = NSSize(width: max(1, minW), height: window.minSize.height)
-    } else if let minH = options.minHeight, minH.isFinite {
-      window.minSize = NSSize(width: window.minSize.width, height: max(1, minH))
+    // Sizes are content sizes (excluding the title bar), like `width` and `height`.
+    if let minW = options.minWidth, minW.isFinite {
+      window.contentMinSize.width = max(1, minW)
     }
-
-    if let maxW = options.maxWidth, let maxH = options.maxHeight, maxW.isFinite, maxH.isFinite {
-      window.maxSize = NSSize(width: max(1, maxW), height: max(1, maxH))
-    } else if let maxW = options.maxWidth, maxW.isFinite {
-      window.maxSize = NSSize(width: max(1, maxW), height: window.maxSize.height)
-    } else if let maxH = options.maxHeight, maxH.isFinite {
-      window.maxSize = NSSize(width: window.maxSize.width, height: max(1, maxH))
+    if let minH = options.minHeight, minH.isFinite {
+      window.contentMinSize.height = max(1, minH)
+    }
+    if let maxW = options.maxWidth, maxW.isFinite {
+      window.contentMaxSize.width = max(1, maxW)
+    }
+    if let maxH = options.maxHeight, maxH.isFinite {
+      window.contentMaxSize.height = max(1, maxH)
     }
 
     let vc = rootViewController.viewController
@@ -190,10 +181,19 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     window.contentViewController = vc
     window.setContentSize(contentSize)
 
-    if let x = options.x, let y = options.y, x.isFinite, y.isFinite {
-      window.setFrameOrigin(Self.appKitOrigin(fromTopLeftX: x, y: y, windowHeight: window.frame.height))
-    } else {
-      window.center()
+    window.center()
+    let x = options.x.flatMap { $0.isFinite ? $0 : nil }
+    let y = options.y.flatMap { $0.isFinite ? $0 : nil }
+    if x != nil || y != nil {
+      // A missing coordinate keeps its centered value.
+      let centered = Self.topLeftOrigin(fromAppKitFrame: window.frame)
+      window.setFrameOrigin(
+        Self.appKitOrigin(
+          fromTopLeftX: x ?? Double(centered.x),
+          y: y ?? Double(centered.y),
+          windowHeight: window.frame.height
+        )
+      )
     }
 
     if let autosave = options.frameAutosaveName, !autosave.isEmpty {
@@ -221,15 +221,6 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     }
     if options.fullscreen == true {
       window.toggleFullScreen(nil)
-    }
-  }
-
-  deinit {
-    if let cleanupID = reloadCleanupID {
-      DesktopLifecycleCoordinator.shared.unregisterCleanup(cleanupID)
-    }
-    if !isDestroyed {
-      teardownNativeWindow(emitClose: false)
     }
   }
 
@@ -289,17 +280,20 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
 
   // MARK: - Geometry
 
+  // Geometry: `x`/`y` are the window's top-left corner (title bar included) with the origin at the
+  // top-left of the primary display; widths and heights are content sizes, excluding the title bar.
+
   func getFrame() throws -> WindowFrame {
     guard let window = nsWindow else {
       return WindowFrame(x: 0, y: 0, width: 0, height: 0)
     }
-    let frame = window.frame
-    let topLeft = Self.topLeftOrigin(fromAppKitFrame: frame)
+    let topLeft = Self.topLeftOrigin(fromAppKitFrame: window.frame)
+    let contentSize = window.contentRect(forFrameRect: window.frame).size
     return WindowFrame(
       x: Double(topLeft.x),
       y: Double(topLeft.y),
-      width: Double(frame.width),
-      height: Double(frame.height)
+      width: Double(contentSize.width),
+      height: Double(contentSize.height)
     )
   }
 
@@ -309,9 +303,7 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
           frame.width > 0, frame.height > 0 else {
       throw RuntimeError("Window frame must have finite coordinates and positive dimensions.")
     }
-    let origin = Self.appKitOrigin(fromTopLeftX: frame.x, y: frame.y, windowHeight: CGFloat(frame.height))
-    let rect = NSRect(origin: origin, size: NSSize(width: frame.width, height: frame.height))
-    window.setFrame(rect, display: true)
+    setContentSize(width: frame.width, height: frame.height, topLeftX: frame.x, topLeftY: frame.y)
   }
 
   func setSize(width: Double, height: Double) throws {
@@ -319,14 +311,15 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     guard width.isFinite, height.isFinite, width > 0, height > 0 else {
       throw RuntimeError("Window size must have positive finite dimensions.")
     }
-    let currentTopLeft = Self.topLeftOrigin(fromAppKitFrame: window.frame)
-    let origin = Self.appKitOrigin(
-      fromTopLeftX: Double(currentTopLeft.x),
-      y: Double(currentTopLeft.y),
-      windowHeight: CGFloat(height)
-    )
-    let rect = NSRect(origin: origin, size: NSSize(width: width, height: height))
-    window.setFrame(rect, display: true)
+    let topLeft = Self.topLeftOrigin(fromAppKitFrame: window.frame)
+    setContentSize(width: width, height: height, topLeftX: Double(topLeft.x), topLeftY: Double(topLeft.y))
+  }
+
+  private func setContentSize(width: Double, height: Double, topLeftX: Double, topLeftY: Double) {
+    guard let window = nsWindow else { return }
+    let frameSize = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: width, height: height)).size
+    let origin = Self.appKitOrigin(fromTopLeftX: topLeftX, y: topLeftY, windowHeight: frameSize.height)
+    window.setFrame(NSRect(origin: origin, size: frameSize), display: true)
   }
 
   func setPosition(x: Double, y: Double) throws {
@@ -343,15 +336,19 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     guard width.isFinite, height.isFinite, width >= 0, height >= 0 else {
       throw RuntimeError("Window minSize must have nonnegative finite dimensions.")
     }
-    window.minSize = NSSize(width: width, height: height)
+    window.contentMinSize = NSSize(width: width, height: height)
   }
 
+  /// Pass `Infinity` for a dimension to remove its limit.
   func setMaxSize(width: Double, height: Double) throws {
     guard let window = nsWindow else { return }
-    guard width.isFinite, height.isFinite, width > 0, height > 0 else {
-      throw RuntimeError("Window maxSize must have positive finite dimensions.")
+    guard width > 0, height > 0 else {
+      throw RuntimeError("Window maxSize must have positive dimensions (Infinity removes the limit).")
     }
-    window.maxSize = NSSize(width: width, height: height)
+    window.contentMaxSize = NSSize(
+      width: width.isFinite ? width : CGFloat.greatestFiniteMagnitude,
+      height: height.isFinite ? height : CGFloat.greatestFiniteMagnitude
+    )
   }
 
   // MARK: - Actions
@@ -412,6 +409,19 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     })
   }
 
+  /// Makes `view` drag whichever window shows it, including windows not created by `createDesktopWindow`.
+  static func addWindowDragRegion(view: any HybridViewSpec) throws -> DesktopSubscription {
+    let targetView = view.view
+    let recognizer = DesktopWindowDragRecognizer()
+    targetView.addGestureRecognizer(recognizer)
+    return DesktopSubscription(remove: .native { [weak targetView, weak recognizer] in
+      guard let targetView, let recognizer else { return }
+      MainActor.assumeIsolated {
+        targetView.removeGestureRecognizer(recognizer)
+      }
+    })
+  }
+
   // MARK: - Handlers & Listeners
 
   func setShouldCloseHandler(handler: (any Callback<(), Bool>)?) throws {
@@ -419,57 +429,51 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
   }
 
   func addOnFocusListener(listener: any Callback<(), Void>) throws -> DesktopSubscription {
-    let token = UUID()
-    focusListeners[token] = listener
+    let token = focusListeners.add(listener)
     return DesktopSubscription(remove: .native { [weak self] in
-      self?.focusListeners.removeValue(forKey: token)
+      self?.focusListeners.remove(token)
     })
   }
 
   func addOnBlurListener(listener: any Callback<(), Void>) throws -> DesktopSubscription {
-    let token = UUID()
-    blurListeners[token] = listener
+    let token = blurListeners.add(listener)
     return DesktopSubscription(remove: .native { [weak self] in
-      self?.blurListeners.removeValue(forKey: token)
+      self?.blurListeners.remove(token)
     })
   }
 
   func addOnMoveListener(listener: any Callback<WindowPosition, Void>) throws -> DesktopSubscription {
-    let token = UUID()
-    moveListeners[token] = listener
+    let token = moveListeners.add(listener)
     return DesktopSubscription(remove: .native { [weak self] in
-      self?.moveListeners.removeValue(forKey: token)
+      self?.moveListeners.remove(token)
     })
   }
 
   func addOnResizeListener(listener: any Callback<WindowSize, Void>) throws -> DesktopSubscription {
-    let token = UUID()
-    resizeListeners[token] = listener
+    let token = resizeListeners.add(listener)
     return DesktopSubscription(remove: .native { [weak self] in
-      self?.resizeListeners.removeValue(forKey: token)
+      self?.resizeListeners.remove(token)
     })
   }
 
   func addOnCloseListener(listener: any Callback<(), Void>) throws -> DesktopSubscription {
-    let token = UUID()
-    closeListeners[token] = listener
+    let token = closeListeners.add(listener)
     return DesktopSubscription(remove: .native { [weak self] in
-      self?.closeListeners.removeValue(forKey: token)
+      self?.closeListeners.remove(token)
     })
   }
 
   func addOnFullscreenChangeListener(listener: any Callback<Bool, Void>) throws -> DesktopSubscription {
-    let token = UUID()
-    fullscreenListeners[token] = listener
+    let token = fullscreenListeners.add(listener)
     return DesktopSubscription(remove: .native { [weak self] in
-      self?.fullscreenListeners.removeValue(forKey: token)
+      self?.fullscreenListeners.remove(token)
     })
   }
 
   // MARK: - Static Policy & Diagnostics
 
   static func setLastWindowClosePolicy(policy: LastWindowClosePolicy) throws {
-    DesktopWindowRegistry.shared.applyLastWindowClosePolicy(policy)
+    try DesktopWindowRegistry.shared.applyLastWindowClosePolicy(policy)
   }
 
   static func getLastWindowClosePolicy() throws -> LastWindowClosePolicy {
@@ -501,69 +505,57 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
 
   fileprivate func handleWindowWillClose() {
     guard !isDestroyed else { return }
-    let listeners = Array(closeListeners.values)
-    for listener in listeners {
-      do {
-        try listener.callSync()
-      } catch {
-        DesktopErrorHandler.report(error)
-      }
-    }
+    emitCloseOnce()
     // Defer teardown to the next runloop turn so JS close listeners can flush React unmount first.
     DispatchQueue.main.async { [weak self] in
       self?.teardownNativeWindow(emitClose: false)
     }
   }
 
+  /// Close listeners run once per window, even when one of them calls `destroy()`.
+  private func emitCloseOnce() {
+    guard !closeEmitted else { return }
+    closeEmitted = true
+    closeListeners.forEach { try $0.callSync() }
+  }
+
   fileprivate func emitFocus() {
-    for listener in focusListeners.values {
-      do { try listener.callSync() } catch { DesktopErrorHandler.report(error) }
-    }
+    focusListeners.forEach { try $0.callSync() }
   }
 
   fileprivate func emitBlur() {
-    for listener in blurListeners.values {
-      do { try listener.callSync() } catch { DesktopErrorHandler.report(error) }
-    }
+    blurListeners.forEach { try $0.callSync() }
   }
 
   fileprivate func emitMove() {
     guard let window = nsWindow else { return }
     let origin = Self.topLeftOrigin(fromAppKitFrame: window.frame)
     let pos = WindowPosition(x: Double(origin.x), y: Double(origin.y))
-    for listener in moveListeners.values {
-      do { try listener.callSync(pos) } catch { DesktopErrorHandler.report(error) }
-    }
+    moveListeners.forEach { try $0.callSync(pos) }
   }
 
   fileprivate func emitResize() {
     guard let window = nsWindow else { return }
+    let contentSize = window.contentRect(forFrameRect: window.frame).size
     let size = WindowSize(
-      width: Double(window.frame.width),
-      height: Double(window.frame.height)
+      width: Double(contentSize.width),
+      height: Double(contentSize.height)
     )
-    for listener in resizeListeners.values {
-      do { try listener.callSync(size) } catch { DesktopErrorHandler.report(error) }
-    }
+    resizeListeners.forEach { try $0.callSync(size) }
   }
 
   fileprivate func emitFullscreen(_ full: Bool) {
-    for listener in fullscreenListeners.values {
-      do { try listener.callSync(full) } catch { DesktopErrorHandler.report(error) }
-    }
+    fullscreenListeners.forEach { try $0.callSync(full) }
   }
 
   // MARK: - Teardown & Styling Helpers
 
-  fileprivate func teardownNativeWindow(emitClose: Bool) {
+  private func teardownNativeWindow(emitClose: Bool) {
     guard !isDestroyed else { return }
     isDestroyed = true
 
     if emitClose {
-      let listeners = Array(closeListeners.values)
-      for listener in listeners {
-        do { try listener.callSync() } catch { DesktopErrorHandler.report(error) }
-      }
+      emitCloseOnce()
     }
 
     if let cleanupID = reloadCleanupID {
@@ -590,6 +582,10 @@ final class HybridDesktopWindow: HybridNativeDesktopWindowSpec {
     if let window = nsWindow {
       delegateProxy.owner = nil
       MainActor.assumeIsolated {
+        // Ending an open sheet settles the dialog promise waiting on it.
+        if let sheet = window.attachedSheet {
+          window.endSheet(sheet, returnCode: .abort)
+        }
         NitroWindowTeardown.teardown(window)
       }
     }

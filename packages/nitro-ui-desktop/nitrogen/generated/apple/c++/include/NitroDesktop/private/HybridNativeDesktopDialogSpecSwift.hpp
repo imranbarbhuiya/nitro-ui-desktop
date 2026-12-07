@@ -58,9 +58,9 @@ namespace margelo::nitro::desktop {
     // Properties
     // Methods
     // Static methods
-    static Promise<::NitroDesktop::OpenDialogResult> showOpenDialog(const ::NitroDesktop::OpenDialogOptions& options, const swift::Optional<::NitroDesktop::HybridNativeDesktopWindowSpec_cxx>& parentWindow);
-    static Promise<::NitroDesktop::SaveDialogResult> showSaveDialog(const ::NitroDesktop::SaveDialogOptions& options, const swift::Optional<::NitroDesktop::HybridNativeDesktopWindowSpec_cxx>& parentWindow);
-    static Promise<::NitroDesktop::MessageBoxResult> showMessageBox(const ::NitroDesktop::MessageBoxOptions& options, const swift::Optional<::NitroDesktop::HybridNativeDesktopWindowSpec_cxx>& parentWindow);
+    static Promise<::NitroDesktop::OpenDialogResult> showOpenDialog(const ::NitroDesktop::OpenDialogOptions& options, const swift::Optional<::NitroDesktop::HybridNativeDesktopWindowSpec_cxx>& parentWindow, const swift::Optional<::NitroUIRenderer::HybridViewSpec_cxx>& parentView);
+    static Promise<::NitroDesktop::SaveDialogResult> showSaveDialog(const ::NitroDesktop::SaveDialogOptions& options, const swift::Optional<::NitroDesktop::HybridNativeDesktopWindowSpec_cxx>& parentWindow, const swift::Optional<::NitroUIRenderer::HybridViewSpec_cxx>& parentView);
+    static Promise<::NitroDesktop::MessageBoxResult> showMessageBox(const ::NitroDesktop::MessageBoxOptions& options, const swift::Optional<::NitroDesktop::HybridNativeDesktopWindowSpec_cxx>& parentWindow, const swift::Optional<::NitroUIRenderer::HybridViewSpec_cxx>& parentView);
 
   protected:
     const std::shared_ptr<const HybridClass>& getHybridClass() override {

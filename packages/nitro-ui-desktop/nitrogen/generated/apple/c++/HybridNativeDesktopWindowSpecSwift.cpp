@@ -324,6 +324,16 @@ namespace margelo::nitro::desktop {
     return std::move(__result.value());
   }
 
+  ::NitroDesktop::DesktopSubscription HybridNativeDesktopWindowSpecSwift::addWindowDragRegion(const ::NitroUIRenderer::HybridViewSpec_cxx& view) {
+    auto __result = receiveSwiftResult<::NitroDesktop::DesktopSubscription>([&](const void* __onResult) {
+      return ::NitroDesktop::HybridNativeDesktopWindowSpec_cxx::addWindowDragRegion(view, __onResult);
+    });
+    if (__result.hasError()) [[unlikely]] {
+      std::rethrow_exception(__result.error());
+    }
+    return std::move(__result.value());
+  }
+
   const std::shared_ptr<const HybridClass>& HybridNativeDesktopWindowSpecSwift::Class::get() {
     static const auto hybridClass = HybridClass::create<Class>([](HybridClass& clazz) {
       clazz.registerHybridProperty("id", &HybridNativeDesktopWindowSpecSwift::getId);
@@ -364,6 +374,7 @@ namespace margelo::nitro::desktop {
       clazz.registerStaticHybridMethod("getLastWindowClosePolicy", &HybridNativeDesktopWindowSpecSwift::getLastWindowClosePolicy);
       clazz.registerStaticHybridMethod("getOpenWindowCount", &HybridNativeDesktopWindowSpecSwift::getOpenWindowCount);
       clazz.registerStaticHybridMethod("getLiveNativeWindowCount", &HybridNativeDesktopWindowSpecSwift::getLiveNativeWindowCount);
+      clazz.registerStaticHybridMethod("addWindowDragRegion", &HybridNativeDesktopWindowSpecSwift::addWindowDragRegion);
     });
     return hybridClass;
   }

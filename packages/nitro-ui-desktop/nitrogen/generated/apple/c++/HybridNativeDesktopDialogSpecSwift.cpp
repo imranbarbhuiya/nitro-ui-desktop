@@ -22,9 +22,9 @@ namespace margelo::nitro::desktop {
 
   // Static methods
 
-  Promise<::NitroDesktop::OpenDialogResult> HybridNativeDesktopDialogSpecSwift::showOpenDialog(const ::NitroDesktop::OpenDialogOptions& options, const swift::Optional<::NitroDesktop::HybridNativeDesktopWindowSpec_cxx>& parentWindow) {
+  Promise<::NitroDesktop::OpenDialogResult> HybridNativeDesktopDialogSpecSwift::showOpenDialog(const ::NitroDesktop::OpenDialogOptions& options, const swift::Optional<::NitroDesktop::HybridNativeDesktopWindowSpec_cxx>& parentWindow, const swift::Optional<::NitroUIRenderer::HybridViewSpec_cxx>& parentView) {
     auto __result = withCxxResult<Promise<::NitroDesktop::OpenDialogResult>>([&](void* __outResult) {
-      return ::NitroDesktop::HybridNativeDesktopDialogSpec_cxx::showOpenDialog(options, parentWindow, __outResult);
+      return ::NitroDesktop::HybridNativeDesktopDialogSpec_cxx::showOpenDialog(options, parentWindow, parentView, __outResult);
     });
     if (__result.hasError()) [[unlikely]] {
       std::rethrow_exception(__result.error());
@@ -32,9 +32,9 @@ namespace margelo::nitro::desktop {
     return std::move(__result.value());
   }
 
-  Promise<::NitroDesktop::SaveDialogResult> HybridNativeDesktopDialogSpecSwift::showSaveDialog(const ::NitroDesktop::SaveDialogOptions& options, const swift::Optional<::NitroDesktop::HybridNativeDesktopWindowSpec_cxx>& parentWindow) {
+  Promise<::NitroDesktop::SaveDialogResult> HybridNativeDesktopDialogSpecSwift::showSaveDialog(const ::NitroDesktop::SaveDialogOptions& options, const swift::Optional<::NitroDesktop::HybridNativeDesktopWindowSpec_cxx>& parentWindow, const swift::Optional<::NitroUIRenderer::HybridViewSpec_cxx>& parentView) {
     auto __result = withCxxResult<Promise<::NitroDesktop::SaveDialogResult>>([&](void* __outResult) {
-      return ::NitroDesktop::HybridNativeDesktopDialogSpec_cxx::showSaveDialog(options, parentWindow, __outResult);
+      return ::NitroDesktop::HybridNativeDesktopDialogSpec_cxx::showSaveDialog(options, parentWindow, parentView, __outResult);
     });
     if (__result.hasError()) [[unlikely]] {
       std::rethrow_exception(__result.error());
@@ -42,9 +42,9 @@ namespace margelo::nitro::desktop {
     return std::move(__result.value());
   }
 
-  Promise<::NitroDesktop::MessageBoxResult> HybridNativeDesktopDialogSpecSwift::showMessageBox(const ::NitroDesktop::MessageBoxOptions& options, const swift::Optional<::NitroDesktop::HybridNativeDesktopWindowSpec_cxx>& parentWindow) {
+  Promise<::NitroDesktop::MessageBoxResult> HybridNativeDesktopDialogSpecSwift::showMessageBox(const ::NitroDesktop::MessageBoxOptions& options, const swift::Optional<::NitroDesktop::HybridNativeDesktopWindowSpec_cxx>& parentWindow, const swift::Optional<::NitroUIRenderer::HybridViewSpec_cxx>& parentView) {
     auto __result = withCxxResult<Promise<::NitroDesktop::MessageBoxResult>>([&](void* __outResult) {
-      return ::NitroDesktop::HybridNativeDesktopDialogSpec_cxx::showMessageBox(options, parentWindow, __outResult);
+      return ::NitroDesktop::HybridNativeDesktopDialogSpec_cxx::showMessageBox(options, parentWindow, parentView, __outResult);
     });
     if (__result.hasError()) [[unlikely]] {
       std::rethrow_exception(__result.error());

@@ -7,12 +7,14 @@ export {
 export {
   DesktopWindow,
   DesktopWindowManager,
+  addWindowDragRegion,
   createDesktopWindow,
 } from './window'
 export { DesktopMenu, type MenuItem, type SetApplicationMenuOptions } from './menu'
 export { DesktopTray } from './tray'
 export {
   DesktopDialog,
+  type DialogParent,
   type OpenDialogParams,
   type SaveDialogParams,
   type MessageBoxParams,

@@ -32,9 +32,11 @@ private final class DesktopAppState {
     }
   }
 
-  func ensureHooksInstalled() {
+  /// Routes open-URL and quit events from the app delegate here; throws without a host delegate.
+  func installHostHandlers(for feature: String) throws {
+    let host = try DesktopLifecycleCoordinator.requireHost(for: feature)
     DesktopLifecycleCoordinator.shared.ensureInstalled()
-    guard !hostHandlersInstalled, let host = NSApp?.delegate as? any NitroDesktopHostDelegate else { return }
+    guard !hostHandlersInstalled else { return }
     hostHandlersInstalled = true
     host.openURLsHandler = { [weak self] urls in
       self?.handleOpenURLs(urls)
@@ -348,7 +350,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func requestSingleInstanceLock(lockName: String) throws -> Bool {
-    DesktopAppState.shared.ensureHooksInstalled()
+    DesktopLifecycleCoordinator.shared.ensureInstalled()
     return try DesktopAppState.shared.requestSingleInstanceLock(lockName: lockName)
   }
 
@@ -357,7 +359,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func addOnSecondInstanceListener(listener: any Callback<[String], Void>) throws -> DesktopSubscription {
-    DesktopAppState.shared.ensureHooksInstalled()
+    DesktopLifecycleCoordinator.shared.ensureInstalled()
     let token = UUID()
     DesktopAppState.shared.secondInstanceListeners[token] = listener
     return DesktopSubscription(remove: .native {
@@ -366,7 +368,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func addOnOpenFilesListener(listener: any Callback<[String], Void>) throws -> DesktopSubscription {
-    DesktopAppState.shared.ensureHooksInstalled()
+    try DesktopAppState.shared.installHostHandlers(for: "DesktopApp.onOpenFiles")
     let token = UUID()
     DesktopAppState.shared.openFilesListeners[token] = listener
     DesktopAppState.shared.flushPendingOpenFiles()
@@ -376,7 +378,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func addOnOpenUrlListener(listener: any Callback<String, Void>) throws -> DesktopSubscription {
-    DesktopAppState.shared.ensureHooksInstalled()
+    try DesktopAppState.shared.installHostHandlers(for: "DesktopApp.onOpenUrl")
     let token = UUID()
     DesktopAppState.shared.openUrlListeners[token] = listener
     DesktopAppState.shared.flushPendingOpenUrls()
@@ -386,7 +388,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func setShouldQuitHandler(handler: (any Callback<(), Bool>)?) throws {
-    DesktopAppState.shared.ensureHooksInstalled()
+    try DesktopAppState.shared.installHostHandlers(for: "DesktopApp.setShouldQuitHandler")
     DesktopAppState.shared.shouldQuitHandler = handler
   }
 
@@ -459,7 +461,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func addOnScreensChangedListener(listener: any Callback<[DisplayInfo], Void>) throws -> DesktopSubscription {
-    DesktopAppState.shared.ensureHooksInstalled()
+    DesktopLifecycleCoordinator.shared.ensureInstalled()
     DesktopAppState.shared.ensureScreenObserver()
     let token = UUID()
     DesktopAppState.shared.screenListeners[token] = listener
@@ -469,7 +471,7 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func addOnPowerEventListener(listener: any Callback<PowerEventType, Void>) throws -> DesktopSubscription {
-    DesktopAppState.shared.ensureHooksInstalled()
+    DesktopLifecycleCoordinator.shared.ensureInstalled()
     DesktopAppState.shared.ensurePowerObservers()
     let token = UUID()
     DesktopAppState.shared.powerListeners[token] = listener

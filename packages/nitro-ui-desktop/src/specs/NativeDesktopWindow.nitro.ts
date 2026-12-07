@@ -59,4 +59,5 @@ export declare class NativeDesktopWindow extends HybridObject {
   static getLastWindowClosePolicy(): LastWindowClosePolicy
   static getOpenWindowCount(): number
   static getLiveNativeWindowCount(): number
+  static addWindowDragRegion(view: View): DesktopSubscription
 }

@@ -104,6 +104,7 @@ namespace margelo::nitro::desktop {
     static ::NitroDesktop::LastWindowClosePolicy getLastWindowClosePolicy();
     static double getOpenWindowCount();
     static double getLiveNativeWindowCount();
+    static ::NitroDesktop::DesktopSubscription addWindowDragRegion(const ::NitroUIRenderer::HybridViewSpec_cxx& view);
 
   protected:
     const std::shared_ptr<const HybridClass>& getHybridClass() override {

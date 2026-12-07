@@ -6,6 +6,7 @@
 ///
 
 public import NitroModules
+public import NitroUIRenderer
 
 /// See ``HybridNativeDesktopDialogSpec``
 public protocol HybridNativeDesktopDialogSpec_protocol: HybridNativeDesktopDialogSpec_base, HybridObject {
@@ -22,9 +23,9 @@ public protocol HybridNativeDesktopDialogSpec_protocol: HybridNativeDesktopDialo
 
 
   // Static Methods
-  static func showOpenDialog(options: OpenDialogOptions, parentWindow: (any HybridNativeDesktopWindowSpec)?) throws -> any Promise<OpenDialogResult>
-  static func showSaveDialog(options: SaveDialogOptions, parentWindow: (any HybridNativeDesktopWindowSpec)?) throws -> any Promise<SaveDialogResult>
-  static func showMessageBox(options: MessageBoxOptions, parentWindow: (any HybridNativeDesktopWindowSpec)?) throws -> any Promise<MessageBoxResult>
+  static func showOpenDialog(options: OpenDialogOptions, parentWindow: (any HybridNativeDesktopWindowSpec)?, parentView: (any HybridViewSpec)?) throws -> any Promise<OpenDialogResult>
+  static func showSaveDialog(options: SaveDialogOptions, parentWindow: (any HybridNativeDesktopWindowSpec)?, parentView: (any HybridViewSpec)?) throws -> any Promise<SaveDialogResult>
+  static func showMessageBox(options: MessageBoxOptions, parentWindow: (any HybridNativeDesktopWindowSpec)?, parentView: (any HybridViewSpec)?) throws -> any Promise<MessageBoxResult>
 }
 
 public extension HybridNativeDesktopDialogSpec_protocol {

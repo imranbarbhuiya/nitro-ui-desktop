@@ -1,6 +1,7 @@
 internal import AppKit
 internal import Foundation
 internal import NitroModules
+internal import NitroUIRenderer
 internal import UniformTypeIdentifiers
 
 final class HybridDesktopDialog: HybridNativeDesktopDialogSpec {
@@ -19,15 +20,20 @@ final class HybridDesktopDialog: HybridNativeDesktopDialogSpec {
     return types
   }
 
-  private static func parentNSWindow(from parentWindow: (any HybridNativeDesktopWindowSpec)?) -> NSWindow? {
-    return (parentWindow as? HybridDesktopWindow)?.nativeWindow
+  /// The window a dialog attaches to as a sheet: `parentWindow`, else the window showing `parentView`.
+  private static func hostWindow(
+    parentWindow: (any HybridNativeDesktopWindowSpec)?,
+    parentView: (any HybridViewSpec)?
+  ) -> NSWindow? {
+    return (parentWindow as? HybridDesktopWindow)?.nativeWindow ?? parentView?.view.window
   }
 
   static func showOpenDialog(
     options: OpenDialogOptions,
-    parentWindow: (any HybridNativeDesktopWindowSpec)?
+    parentWindow: (any HybridNativeDesktopWindowSpec)?,
+    parentView: (any HybridViewSpec)?
   ) throws -> any Promise<OpenDialogResult> {
-    let hostWindow = parentNSWindow(from: parentWindow)
+    let hostWindow = hostWindow(parentWindow: parentWindow, parentView: parentView)
     return .async {
       await withCheckedContinuation { continuation in
         DispatchQueue.main.async {
@@ -65,9 +71,10 @@ final class HybridDesktopDialog: HybridNativeDesktopDialogSpec {
 
   static func showSaveDialog(
     options: SaveDialogOptions,
-    parentWindow: (any HybridNativeDesktopWindowSpec)?
+    parentWindow: (any HybridNativeDesktopWindowSpec)?,
+    parentView: (any HybridViewSpec)?
   ) throws -> any Promise<SaveDialogResult> {
-    let hostWindow = parentNSWindow(from: parentWindow)
+    let hostWindow = hostWindow(parentWindow: parentWindow, parentView: parentView)
     return .async {
       await withCheckedContinuation { continuation in
         DispatchQueue.main.async {
@@ -105,9 +112,10 @@ final class HybridDesktopDialog: HybridNativeDesktopDialogSpec {
 
   static func showMessageBox(
     options: MessageBoxOptions,
-    parentWindow: (any HybridNativeDesktopWindowSpec)?
+    parentWindow: (any HybridNativeDesktopWindowSpec)?,
+    parentView: (any HybridViewSpec)?
   ) throws -> any Promise<MessageBoxResult> {
-    let hostWindow = parentNSWindow(from: parentWindow)
+    let hostWindow = hostWindow(parentWindow: parentWindow, parentView: parentView)
     return .async {
       await withCheckedContinuation { continuation in
         DispatchQueue.main.async {
@@ -129,10 +137,10 @@ final class HybridDesktopDialog: HybridNativeDesktopDialogSpec {
             }
           }
 
+          // -1 when the alert ends without a button, for example because its window closed.
           let buttonIndexFromResponse: (NSApplication.ModalResponse) -> Double = { response in
-            let base = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-            let index = response.rawValue - base
-            return Double(max(0, index))
+            let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            return index >= 0 && index < alert.buttons.count ? Double(index) : -1
           }
 
           if let hostWindow {

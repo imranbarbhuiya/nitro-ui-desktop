@@ -87,7 +87,7 @@ export function openInspector(): DesktopWindow {
   )
   const sub = win.onClose(() => {
     sub.remove()
-    console.log('Open windows:', DesktopWindowManager.getOpenWindowCount())
+    console.log('Inspector closed')
   })
   return win
 }
@@ -98,7 +98,9 @@ export function openInspector(): DesktopWindow {
 - Methods: `getFrame()`, `setFrame(frame)`, `setSize(w, h)`, `setPosition(x, y)`, `setMinSize(w, h)`, `setMaxSize(w, h)`, `show()`, `hide()`, `focus()`, `minimize()`, `setFullscreen(bool)`, `close()` (honors `setShouldCloseHandler`), `destroy()` (unmounts and closes immediately), `addDragRegion(view)`, `setShouldCloseHandler(handler?)`
 - Events (return `DesktopSubscription` with `remove()`): `onFocus`, `onBlur`, `onMove`, `onResize`, `onClose`, `onFullscreenChange`
 
-`DesktopWindowManager` methods: `setLastWindowClosePolicy(policy)`, `getLastWindowClosePolicy()`, `getOpenWindowCount()`, `getLiveNativeWindowCount()`.
+Geometry: `x` and `y` (in options, `getFrame`, `setFrame`, `setPosition` and `onMove`) are the window's top-left corner, title bar included, in points from the top-left of the primary display. Widths and heights (`width`, `height`, the min and max sizes, `getFrame`, `setFrame`, `setSize` and `onResize`) are content sizes, excluding the title bar. Pass `Infinity` to `setMaxSize` to remove a limit. When only one of `x` and `y` is given, the other keeps the centered position.
+
+`DesktopWindowManager` methods: `setLastWindowClosePolicy(policy)`, `getLastWindowClosePolicy()`, `getOpenWindowCount()`. The close policy returns to `'keepRunning'` when the runtime reloads.
 
 ## Menus
 
@@ -237,7 +239,10 @@ console.log(clipboard.getFiles())
 // Also supports clipboard.getImage() / clipboard.setImage(image) and clipboard.clear().
 // For a named macOS pasteboard:
 const custom = new DesktopClipboard('com.example.myapp.scratch')
-custom.clear()
+custom.setText('draft')
+// Named pasteboards are shared by every DesktopClipboard (and app) using the name.
+// Release one when you no longer need it; the general and other system pasteboards cannot be released.
+custom.release()
 ```
 
 ## Notifications
