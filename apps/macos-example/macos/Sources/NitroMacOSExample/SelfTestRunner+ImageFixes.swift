@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 extension SelfTestRunner {
   /// Image pipeline, Liquid Glass and `Linking` regressions.
   func runImageFixesChecks(window: NSWindow, contentView: NSView) async {
-    runLinkingSchemeChecks()
+    await runLinkingSchemeChecks()
     runImageTransformPointSizeChecks()
     runNonFiniteImageSizeChecks()
     await runMissingResourceRejectionCheck()
@@ -22,38 +22,47 @@ extension SelfTestRunner {
 
   // MARK: - Linking
 
-  /// `Linking.openURL` refuses `file:` URLs and scheme-less strings before anything is handed to Launch Services.
-  private func runLinkingSchemeChecks() {
+  /// `Linking.openURL` refuses `file:` URLs and scheme-less strings before anything is handed to Launch Services,
+  /// by rejecting its promise as iOS does rather than throwing.
+  private func runLinkingSchemeChecks() async {
     let script = """
       (() => {
         const Linking = NitroModulesProxy.getHybridClass('core.Linking')
-        const attempt = (url) => {
+        const results = {}
+        globalThis.__nitroLinkingResults = results
+        const attempt = (key, url) => {
           try {
-            Linking.openURL(url).catch(() => {})
-            return 'opened'
+            Linking.openURL(url).then(
+              () => { results[key] = 'opened' },
+              (error) => { results[key] = 'rejected: ' + String(error && error.message ? error.message : error) },
+            )
           } catch (error) {
-            return String(error && error.message ? error.message : error)
+            results[key] = 'threw: ' + String(error && error.message ? error.message : error)
           }
         }
-        return JSON.stringify({
-          file: attempt('file:///nitro-missing/run.command'),
-          upperFile: attempt('FILE:///nitro-missing/run.command'),
-          relative: attempt('example.com/path'),
-          absolutePath: attempt('/tmp/notes.txt'),
-        })
+        attempt('file', 'file:///nitro-missing/run.command')
+        attempt('upperFile', 'FILE:///nitro-missing/run.command')
+        attempt('relative', 'example.com/path')
+        attempt('absolutePath', '/tmp/notes.txt')
+        return 'ok'
       })()
       """
-    guard let result = evalJSONStrings(script) else {
-      record("imageFixes.linking.rejectsUnsafeInput", passed: false, detail: "evalJS returned no result")
-      return
+    _ = evalJS(script)
+    var result: [String: String] = [:]
+    for _ in 0 ..< 50 {
+      await sleepMs(10)
+      result = evalJSONStrings("JSON.stringify(globalThis.__nitroLinkingResults ?? {})") ?? [:]
+      if result.count == 4 { break }
     }
+    _ = evalJS("globalThis.__nitroLinkingResults = undefined; 'ok'")
     let file = result["file"] ?? ""
     let upperFile = result["upperFile"] ?? ""
     let relative = result["relative"] ?? ""
     let absolutePath = result["absolutePath"] ?? ""
     record(
       "imageFixes.linking.rejectsUnsafeInput",
-      passed: file.contains("DesktopShell.openPath") && upperFile.contains("DesktopShell.openPath")
+      passed: [file, upperFile, relative, absolutePath].allSatisfy { $0.hasPrefix("rejected: ") }
+        && file.contains("DesktopShell.openPath") && upperFile.contains("DesktopShell.openPath")
         && relative.contains("no scheme") && absolutePath.contains("no scheme"),
       detail: "file=\(file) | FILE=\(upperFile) | relative=\(relative) | path=\(absolutePath)"
     )

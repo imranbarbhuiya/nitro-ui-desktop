@@ -7,15 +7,18 @@ final class HybridLinking: HybridLinkingSpec {
     guard let target = URL(string: url) else {
       throw RuntimeError("\(url) is not a valid URL.")
     }
+    let promise: any Promise<Void> = .pending()
+    // Like iOS, where `UIApplication.open` fails for these, a URL that parses but can't be opened rejects the promise.
     guard let scheme = target.scheme, !scheme.isEmpty else {
-      throw RuntimeError("\(url) has no scheme. Pass an absolute URL such as https://example.com.")
+      promise.reject(error: RuntimeError("\(url) has no scheme. Pass an absolute URL such as https://example.com."))
+      return promise
     }
     guard scheme.lowercased() != "file" else {
-      throw RuntimeError(
+      promise.reject(error: RuntimeError(
         "Linking.openURL does not open file URLs (\(url)). Use DesktopShell.openPath from nitro-ui-desktop to open files."
-      )
+      ))
+      return promise
     }
-    let promise: any Promise<Void> = .pending()
     NSWorkspace.shared.open(target, configuration: NSWorkspace.OpenConfiguration()) { _, error in
       if let error {
         promise.reject(error: RuntimeError("No app could open \(url): \(error.localizedDescription)"))

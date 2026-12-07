@@ -187,7 +187,7 @@ Every build stamps the macOS SDK version onto the app executable. macOS 26 and n
 
 ## Open links with `Linking.openURL`
 
-On macOS, `Linking.openURL` from `nitro-ui-core` hands the URL to the app registered for its scheme, the same as on iOS: `https:` opens the default browser, `mailto:` the mail app, and custom schemes the app that claims them. Two kinds of input throw instead:
+On macOS, `Linking.openURL` from `nitro-ui-core` hands the URL to the app registered for its scheme, the same as on iOS: `https:` opens the default browser, `mailto:` the mail app, and custom schemes the app that claims them. Its promise rejects for two kinds of input, before anything is opened:
 
 - `file:` URLs. Open files with [`DesktopShell.openPath`](desktop-apis/shell.md) from `nitro-ui-desktop`.
 - Strings without a scheme, such as `example.com` or `/tmp/notes.txt`.
