@@ -85,7 +85,7 @@ final class HybridImageFactory: HybridImageFactorySpec {
   }
 
   static func loadFromSymbol(symbolName: String) throws -> any HybridImageSpec {
-    guard let nsImage = NSImage(systemSymbolName: symbolName, accessibilityDescription: symbolName) else {
+    guard let nsImage = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) else {
       throw RuntimeError("No Image with the symbol name \"\(symbolName)\" found!")
     }
     return try HybridImage(nsImage: nsImage)

@@ -164,10 +164,6 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
     updateContentGravity()
   }
 
-  public override func isAccessibilityElement() -> Bool {
-    return !isHidden
-  }
-
   public override func accessibilityRole() -> NSAccessibility.Role? {
     if let explicit = nitroAccessibilityRole {
       return explicit
@@ -283,6 +279,11 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
     } catch {
       UIErrorHandler.report(error)
     }
+  }
+
+  public override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    updateDisplayedImage(keepTintAnimationLayer: !tintAnimationLayer.isHidden)
   }
 
   func updateImageCornerRadius() {
@@ -443,15 +444,19 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
 
   private func updateDisplayedImage(keepTintAnimationLayer: Bool = false) {
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-    let cgImage: CGImage?
+    var cgImage: CGImage?
     if let image {
-      if let tint {
-        cgImage = image.tintedCGImage(with: tint)
-      } else {
-        cgImage = image.nitroCGImage
+      // Resolve appearance-dependent representations and colors for this view, not the current thread's
+      // drawing appearance. Untinted template images (SF Symbols) draw in the label color, like NSImageView.
+      effectiveAppearance.performAsCurrentDrawingAppearance {
+        if let tint {
+          cgImage = image.tintedCGImage(with: tint)
+        } else if image.isTemplate {
+          cgImage = image.tintedCGImage(with: .labelColor)
+        } else {
+          cgImage = image.nitroCGImage
+        }
       }
-    } else {
-      cgImage = nil
     }
     let resolvedScale: CGFloat
     if let image, let cgImage, image.size.width > 0 {
