@@ -290,12 +290,12 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `Label` | `textAlign` | `works` | Supports `start`, `center`, `end`, `justify` with RTL awareness |
 | `Label` | `numberOfLines` | `works` | Caps displayed line count |
 | `Label` | `ellipsizeMode` | `works` | Supports `head`, `middle`, `tail`, `clip` |
-| `ListView` | `constructor` | `works` | Virtualized Fenwick-tree AppKit list with `.list` and `.row` accessibility roles |
-| `ListView` | `setHorizontal()` | `works` | Switches between vertical and horizontal scrolling |
-| `ListView` | `setRefreshControl()` | `Mac equivalent` | Supports macOS trackpad overscroll pull-to-refresh firing `onRefresh` and displays a native `NSProgressIndicator` pill |
+| `ListView` | `constructor` | `works` | Virtualized Fenwick-tree AppKit list with `.list` and `.row` accessibility roles; the list reports its total row count and each row its index; scrollers always overlay the content |
+| `ListView` | `setHorizontal()` | `works` | Switches between vertical and horizontal scrolling; horizontal rows lay out left to right in every layout direction |
+| `ListView` | `setRefreshControl()` | `Mac equivalent` | Supports macOS trackpad overscroll pull-to-refresh firing `onRefresh` and displays a native `NSProgressIndicator` pill tinted with `tintColor`; a mouse wheel never refreshes; a list whose rows fit takes only a pull down from the top, and other swipes go to the enclosing scroll view |
 | `ListView` | `clearRefreshControl()` | `works` | Removes pull-to-refresh handler and indicator |
-| `ListView` | `setEstimatedItemSize()` | `works` | Sets estimated extent for unmeasured rows |
-| `ListView` | `setAnchorItemId()` | `works` | Keeps scroll position anchored to a specific item ID |
+| `ListView` | `setEstimatedItemSize()` | `works` | Sets estimated extent for unmeasured rows; rows shorter than the estimate still fill the viewport |
+| `ListView` | `setAnchorItemId()` | `works` | Keeps scroll position anchored to a specific item ID until the user scrolls; resting fingers on the trackpad without moving keep it |
 | `ListView` | `setContentPadding()` | `works` | Applies edge padding around list content |
 | `ListView` | `showsVerticalScrollIndicator` | `works` | Toggles vertical scroller |
 | `ListView` | `showsHorizontalScrollIndicator` | `works` | Toggles horizontal scroller |
@@ -305,7 +305,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `Screen` | `size` | `works` | Reports `NSScreen.frame.size` |
 | `Screen` | `displayScale` | `works` | Reports `NSScreen.backingScaleFactor` |
 | `Screen` | `brightness` | `no-op by design` | Returns `NaN`; AppKit exposes no public display brightness API |
-| `ScrollView` | `constructor` | `works` | Flipped `NSScrollView` with nested scroll chaining |
+| `ScrollView` | `constructor` | `works` | Flipped `NSScrollView` with nested scroll chaining; scrollers always overlay the content, as on iOS |
 | `ScrollView` | `showsVerticalScrollIndicator` | `works` | Toggles vertical scroller |
 | `ScrollView` | `showsHorizontalScrollIndicator` | `works` | Toggles horizontal scroller |
 | `ScrollView` | `contentInsetAdjustmentBehavior` | `works` | Applies safe-area insets for `automatic`, `scrollableAxes`, `always`, `never` |
