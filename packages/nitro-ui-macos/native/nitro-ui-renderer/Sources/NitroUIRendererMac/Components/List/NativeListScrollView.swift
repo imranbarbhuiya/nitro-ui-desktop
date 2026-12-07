@@ -730,11 +730,8 @@ final class NativeListScrollView: NitroScrollViewBase {
     if isHorizontal {
       let viewport = bounds.width - contentPadding.left - contentPadding.right
       let shift = (viewport - CGFloat(itemExtent)) * anchorAlignment
-      if userInterfaceLayoutDirection == .rightToLeft {
-        desired = CGFloat(itemOrigin + itemExtent) + contentPadding.right - bounds.width + shift
-      } else {
-        desired = CGFloat(itemOrigin) - contentPadding.left - shift
-      }
+      // Horizontal rows lay out left to right in every layout direction.
+      desired = CGFloat(itemOrigin) - contentPadding.left - shift
       maxExtent = max(0, docView.frame.width - bounds.width)
     } else {
       let viewport = bounds.height - contentPadding.top - contentPadding.bottom
