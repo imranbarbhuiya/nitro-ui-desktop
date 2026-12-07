@@ -346,7 +346,9 @@ async function runSwiftBuild(command: string[], root: string, configuration: Bui
   const label = `Compiling native code (${configuration})`
   const interactive = process.stdout.isTTY === true
   const started = performance.now()
+  // Without a terminal, a progress line can't be redrawn, so CI logs get one line up front instead.
   if (interactive) process.stdout.write(`${label}...`)
+  else console.log(`${label}...`)
   const { status, output } = await runLines(command, {
     cwd: root,
     onLine: (line) => {

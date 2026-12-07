@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCapture } from '../src/run'
-import { findAppProcesses, launchEnvironment } from '../src/runApp'
+import { findAppProcesses, launchEnvironment, stopRunningApp } from '../src/runApp'
 
 const binPath = resolve(import.meta.dir, '../src/bin.js')
 
@@ -87,5 +87,49 @@ describe('run flags', () => {
     const result = await runCapture([process.execPath, binPath, 'bogus'], { cwd: tmpdir() })
     expect(result.exitCode).toBe(1)
     expect(result.stderr.trim()).toBe('Unknown command: bogus. Run `nitro-ui-macos --help` for available commands.')
+  })
+})
+
+describe('replacing a running instance', () => {
+  const executable = (root: string): string => join(root, 'macos/build/debug/Fake.app/Contents/MacOS/Fake')
+
+  /** A process that `ps` lists as the app's executable, optionally ignoring SIGTERM like an app that won't quit. */
+  const startFakeApp = async (root: string, ignoreTerm: boolean): Promise<Bun.Subprocess> => {
+    const trap = ignoreTerm ? "trap '' TERM; " : ''
+    const app = Bun.spawn(['/bin/bash', '-c', `${trap}exec -a "$0" /bin/sleep 30`, executable(root)])
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const ps = await runCapture(['ps', '-o', 'args=', '-p', String(app.pid)], { cwd: root })
+      if (ps.stdout.startsWith(executable(root))) return app
+      await Bun.sleep(20)
+    }
+    app.kill('SIGKILL')
+    throw new Error('The fake app did not start.')
+  }
+
+  test('quits the app, and kills it when it ignores SIGTERM', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'nitro-macos-stop-')))
+    const apps: Bun.Subprocess[] = []
+    try {
+      const polite = await startFakeApp(root, false)
+      apps.push(polite)
+      await stopRunningApp(root, { name: 'Fake', product: 'Fake' })
+      await polite.exited
+      expect(polite.signalCode).toBe('SIGTERM')
+
+      const stubborn = await startFakeApp(root, true)
+      apps.push(stubborn)
+      const started = Date.now()
+      await stopRunningApp(root, { name: 'Fake', product: 'Fake' })
+      await stubborn.exited
+      expect(stubborn.signalCode).toBe('SIGKILL')
+      expect(Date.now() - started).toBeGreaterThanOrEqual(4500)
+    } finally {
+      for (const app of apps) if (app.exitCode === null && app.signalCode === null) app.kill('SIGKILL')
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 20_000)
+
+  test('does nothing when no instance runs', async () => {
+    await stopRunningApp(tmpdir(), { name: 'Missing', product: 'Missing' })
   })
 })

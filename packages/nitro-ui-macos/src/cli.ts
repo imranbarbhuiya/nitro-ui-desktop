@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
+import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parseArch, parseJobs } from './build'
+import { isMissingFile } from './files'
 import { SUPPORTED_NITRO_UI_VERSION } from './versions'
 
 const usage = `Usage: nitro-ui-macos <command> [options]
@@ -26,10 +28,37 @@ Commands:
       Build a Release .app and .dmg (ad-hoc signed by default; hardened runtime with --sign).
 
 Global options:
-  --root <directory>  Run against a specific app directory instead of the current directory.
+  --root <directory>  Run against a specific app directory instead of the current directory (all but create).
   --verbose           Print each tool command and all of its output.
+  --version, -v       Print the nitro-ui-macos version.
   --help, -h          Show this help message.
 `
+
+const GLOBAL_OPTIONS = ['verbose', 'help', 'version']
+const BUILD_OPTIONS = ['root', 'arch', 'jobs', 'scratch-path']
+const RUN_OPTIONS = ['release', 'attach', 'build-only', 'skip-build', 'launch-only', 'server', 'no-dev-server', ...BUILD_OPTIONS]
+
+/** The options each command takes, besides the global ones. */
+const COMMAND_OPTIONS: Record<string, readonly string[]> = {
+  create: ['no-install', 'package'],
+  init: ['root', 'name', 'bundle-id'],
+  prepare: ['root', 'clean'],
+  start: ['root', 'port'],
+  build: ['release', 'clean', ...BUILD_OPTIONS],
+  run: RUN_OPTIONS,
+  macos: RUN_OPTIONS,
+  package: ['sign', 'notarize', 'output', 'no-dmg', ...BUILD_OPTIONS],
+}
+
+/** The app directory with symlinks resolved, so paths match the ones macOS reports for the running app. */
+function appRoot(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch (error) {
+    if (isMissingFile(error)) throw new Error(`Directory not found: ${path}`)
+    throw error
+  }
+}
 
 try {
   const rawArgs = process.argv.slice(2)
@@ -37,9 +66,10 @@ try {
   const cliArgs = separatorIndex === -1 ? rawArgs : rawArgs.slice(0, separatorIndex)
   const passthroughArgs = separatorIndex === -1 ? [] : rawArgs.slice(separatorIndex + 1)
 
-  const { values, positionals } = parseArgs({
+  const { values, positionals, tokens } = parseArgs({
     args: cliArgs,
     allowPositionals: true,
+    tokens: true,
     options: {
       root: { type: 'string' },
       name: { type: 'string' },
@@ -64,16 +94,33 @@ try {
       package: { type: 'string' },
       verbose: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
+      version: { type: 'boolean', short: 'v', default: false },
     },
   })
 
-  const root = resolve(values.root ?? process.cwd())
-  const [command, target] = positionals
+  const [command, target, ...extra] = positionals
   const verbose = values.verbose
+  const commandOptions = command === undefined ? undefined : COMMAND_OPTIONS[command]
+  if (commandOptions !== undefined && values.help === false) {
+    for (const token of tokens) {
+      if (token.kind === 'option' && GLOBAL_OPTIONS.includes(token.name) === false && commandOptions.includes(token.name) === false) {
+        throw new Error(`${command} doesn't take ${token.rawName}. Run \`nitro-ui-macos --help\` for each command's options.`)
+      }
+    }
+    const unexpected = command === 'create' ? extra : [target, ...extra].filter((value) => value !== undefined)
+    if (unexpected.length > 0) throw new Error(`Unexpected argument for ${command}: ${unexpected.join(' ')}`)
+    if (passthroughArgs.length > 0 && command !== 'run' && command !== 'macos') {
+      throw new Error('Only run takes app arguments after --.')
+    }
+  }
 
-  if (values.help || command === undefined) {
+  if (values.version) {
+    const { version } = await import('../package.json')
+    console.log(version)
+  } else if (values.help || command === undefined) {
     console.log(usage)
   } else {
+    const root = command === 'create' ? '' : appRoot(resolve(values.root ?? process.cwd()))
     switch (command) {
       case 'init': {
         const { initMacOS } = await import('./init')

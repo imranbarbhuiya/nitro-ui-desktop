@@ -57,7 +57,7 @@ Shipped in `docs/` inside this package (`node_modules/nitro-ui-macos/docs/`):
 | `nitro-ui-macos run [--release] [--attach] [--build-only] [--skip-build] [--arch arm64\|x86_64] [--jobs <n>] [--scratch-path <dir>] [--server <url>] [--no-dev-server] [-- <args...>]` | Checks dev server reachability (in Debug unless `--no-dev-server`), builds (unless `--skip-build`), replaces a running instance, launches `macos/build/<config>/<Name>.app`, and returns like `nitro-ui ios` (alias `macos`). `--attach` streams the app's output and JS logs until it quits. |
 | `nitro-ui-macos package [--arch arm64\|x86_64] [--jobs <n>] [--scratch-path <dir>] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]` | Builds a Release `.app` and creates a `.dmg` via `hdiutil`, with optional Developer ID signing and notarization. |
 
-Global options: `--root <directory>`, `--verbose`, `--help` / `-h`. See [Getting started](docs/getting-started.md) for full details.
+Global options: `--root <directory>`, `--verbose`, `--version` / `-v`, `--help` / `-h`. See [Getting started](docs/getting-started.md) for full details.
 
 ## What works
 

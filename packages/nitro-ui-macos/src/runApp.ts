@@ -23,8 +23,21 @@ interface RunAppOptions {
   verbose?: boolean
 }
 
+function parseServerURL(serverURL: string): URL {
+  let url: URL | undefined
+  try {
+    url = new URL(serverURL)
+  } catch {
+    url = undefined
+  }
+  if (url === undefined || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
+    throw new Error(`Invalid dev server URL "${serverURL}". Pass an http URL such as --server http://localhost:8081.`)
+  }
+  return url
+}
+
 export async function assertDevServerReachable(serverURL: string): Promise<void> {
-  const probeURL = new URL('/client.js', serverURL.endsWith('/') ? serverURL : `${serverURL}/`)
+  const probeURL = new URL('/client.js', parseServerURL(serverURL))
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 1500)
   try {
@@ -81,25 +94,34 @@ export function findAppProcesses(psOutput: string, executablePaths: readonly str
   return pids
 }
 
-function isRunning(pid: number): boolean {
+function errorCode(error: unknown): unknown {
+  return error instanceof Error && 'code' in error ? error.code : undefined
+}
+
+/** Sends `signal`, and returns whether the process could receive it: it may have exited, or belong to another user. */
+function sendSignal(pid: number, signal: NodeJS.Signals | 0): boolean {
   try {
-    process.kill(pid, 0)
+    process.kill(pid, signal)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    const code = errorCode(error)
+    if (code === 'ESRCH' || code === 'EPERM') return false
+    throw error
   }
 }
 
 /** Quits any Debug or Release instance of the app, so the new launch replaces it like `simctl launch --terminate-running-process`. */
-async function stopRunningApp(root: string, config: ResolvedMacOSConfig): Promise<void> {
+export async function stopRunningApp(root: string, config: Pick<ResolvedMacOSConfig, 'name' | 'product'>): Promise<void> {
   const ps = await runCapture(['ps', '-axww', '-o', 'pid=,args='], { cwd: root })
   if (ps.exitCode !== 0) return
   const executables = [appExecutablePath(root, config, false), appExecutablePath(root, config, true)]
-  const pids = findAppProcesses(ps.stdout, executables).filter((pid) => pid !== process.pid)
-  for (const pid of pids) process.kill(pid, 'SIGTERM')
+  const found = findAppProcesses(ps.stdout, executables).filter((pid) => pid !== process.pid)
+  // An instance another user runs can't be quit from here; it doesn't stop this launch.
+  const pids = found.filter((pid) => sendSignal(pid, 'SIGTERM'))
+  const isRunning = (pid: number): boolean => sendSignal(pid, 0)
   const deadline = Date.now() + 5000
   while (pids.some(isRunning) && Date.now() < deadline) await Bun.sleep(100)
-  for (const pid of pids.filter(isRunning)) process.kill(pid, 'SIGKILL')
+  for (const pid of pids.filter(isRunning)) sendSignal(pid, 'SIGKILL')
 }
 
 /**

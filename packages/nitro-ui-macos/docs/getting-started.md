@@ -193,9 +193,12 @@ See [Building and distributing](building-and-distributing.md) for icons, signing
 
 Global options:
 
-- `--root <directory>` — run against a specific app directory instead of the current directory
+- `--root <directory>` — run against a specific app directory instead of the current directory (every command but `create`; symlinks are resolved)
 - `--verbose` — print every tool command `build`, `run`, and `package` run, and all of its output
+- `--version`, `-v` — print the `nitro-ui-macos` version
 - `--help`, `-h` — print usage help
+
+Each command accepts only its own options below; any other option is an error rather than being ignored.
 
 | Command | Options | What it does |
 | --- | --- | --- |
