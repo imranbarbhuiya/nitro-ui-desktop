@@ -104,8 +104,9 @@ bunx nitro-ui-macos package \
 What the CLI runs when `--sign` and `--notarize` are provided:
 
 - Signs the `.app` with `codesign --force --deep --options runtime --timestamp` (plus `--entitlements` if present) and checks it with `codesign --verify --deep --strict`.
-- With `.dmg` (default): signs the `.dmg`, runs `xcrun notarytool submit <dmg> --keychain-profile <profile> --wait`, and staples both the `.dmg` and the `.app` with `xcrun stapler staple`.
-- With `--no-dmg`: archives the `.app` into a temporary `.zip` via `ditto -c -k --keepParent`, submits the `.zip` to `notarytool --wait`, and staples the `.app`.
+- Archives the signed `.app` into a temporary `.zip` via `ditto -c -k --keepParent`, submits the `.zip` with `xcrun notarytool submit <zip> --keychain-profile <profile> --wait`, and staples the `.app` with `xcrun stapler staple`.
+- With `.dmg` (default): then creates the `.dmg` from the stapled `.app`, signs it, submits it to `notarytool --wait`, and staples it. The `.app` keeps its ticket after users copy it out of the disk image, so Gatekeeper accepts it offline.
+- With `--no-dmg`: stops after stapling the `.app`.
 
 `--notarize` requires `--sign`.
 

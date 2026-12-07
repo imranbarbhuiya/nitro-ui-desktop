@@ -23,11 +23,89 @@ interface PackageResult {
   dmgPath?: string
 }
 
+interface DistributeOptions {
+  root: string
+  appBundlePath: string
+  name: string
+  product: string
+  version: string
+  signIdentity?: string
+  notarizeProfile?: string
+  output?: string
+  noDmg?: boolean
+  verbose?: boolean
+}
+
+async function notarize(path: string, profile: string, root: string, verbose: boolean | undefined): Promise<void> {
+  await run(['xcrun', 'notarytool', 'submit', path, '--keychain-profile', profile, '--wait'], { cwd: root, verbose: verbose })
+}
+
+async function staple(path: string, root: string, verbose: boolean | undefined): Promise<void> {
+  await runQuiet(['xcrun', 'stapler', 'staple', path], { cwd: root, verbose: verbose, filter: staplerOutput })
+}
+
+/**
+ * Notarizes and staples a built, signed `.app`, then packages it into a `.dmg` that is signed, notarized, and stapled
+ * in turn, so the app keeps its ticket after it is copied out of the disk image.
+ */
+export async function distributeApp(options: DistributeOptions): Promise<string | undefined> {
+  const { root, appBundlePath, signIdentity, notarizeProfile, output, noDmg, verbose } = options
+
+  if (notarizeProfile !== undefined) {
+    const zipTemp = await mkdtemp(join(tmpdir(), 'nitro-macos-notarize-'))
+    try {
+      const zipPath = join(zipTemp, `${options.product}.zip`)
+      await runQuiet(['ditto', '-c', '-k', '--keepParent', appBundlePath, zipPath], { cwd: root, verbose: verbose })
+      await notarize(zipPath, notarizeProfile, root, verbose)
+    } finally {
+      await rm(zipTemp, { recursive: true, force: true })
+    }
+    await staple(appBundlePath, root, verbose)
+  }
+
+  if (noDmg === true) return undefined
+
+  const safeName = options.name.replace(/[/\\:*?"<>|]/g, '-')
+  const dmgPath = output !== undefined
+    ? resolve(root, output)
+    : join(root, 'macos/build/release', `${safeName}-${options.version}.dmg`)
+  await mkdir(dirname(dmgPath), { recursive: true })
+  await rm(dmgPath, { force: true })
+
+  const staging = await mkdtemp(join(tmpdir(), 'nitro-macos-dmg-'))
+  try {
+    await cp(appBundlePath, join(staging, basename(appBundlePath)), { recursive: true, verbatimSymlinks: true })
+    await symlink('/Applications', join(staging, 'Applications'))
+    await runQuiet(
+      ['hdiutil', 'create', '-volname', options.name, '-srcfolder', staging, '-ov', '-format', 'UDZO', dmgPath],
+      { cwd: root, verbose: verbose, filter: hdiutilOutput },
+    )
+  } finally {
+    await rm(staging, { recursive: true, force: true })
+  }
+
+  if (signIdentity !== undefined) {
+    await runQuiet(['codesign', '--force', '--timestamp', '--sign', signIdentity, dmgPath], {
+      cwd: root,
+      verbose: verbose,
+      filter: codesignOutput,
+    })
+  }
+  if (notarizeProfile !== undefined) {
+    await notarize(dmgPath, notarizeProfile, root, verbose)
+    await staple(dmgPath, root, verbose)
+  }
+  return dmgPath
+}
+
 export async function packageMacOS(options: PackageOptions): Promise<PackageResult> {
   const { root, arch, jobs, scratchPath, signIdentity, notarizeProfile, output, noDmg, verbose } = options
 
   if (notarizeProfile !== undefined && signIdentity === undefined) {
     throw new Error('--notarize requires --sign <Developer ID Application identity>.')
+  }
+  if (output !== undefined && noDmg === true) {
+    throw new Error('--output names the .dmg, so it can\'t be used with --no-dmg.')
   }
 
   const built = await buildMacOS({
@@ -40,72 +118,18 @@ export async function packageMacOS(options: PackageOptions): Promise<PackageResu
     verbose: verbose,
   })
 
-  let dmgPath: string | undefined
-  if (noDmg !== true) {
-    const safeName = built.config.name.replace(/[/\\:*?"<>|]/g, '-')
-    dmgPath = output !== undefined
-      ? resolve(root, output)
-      : join(root, 'macos/build/release', `${safeName}-${built.config.version}.dmg`)
-    await mkdir(dirname(dmgPath), { recursive: true })
-    await rm(dmgPath, { force: true })
-
-    const staging = await mkdtemp(join(tmpdir(), 'nitro-macos-dmg-'))
-    try {
-      const stagedApp = join(staging, basename(built.appBundlePath))
-      await cp(built.appBundlePath, stagedApp, { recursive: true, verbatimSymlinks: true })
-      await symlink('/Applications', join(staging, 'Applications'))
-
-      await runQuiet(
-        [
-          'hdiutil',
-          'create',
-          '-volname',
-          built.config.name,
-          '-srcfolder',
-          staging,
-          '-ov',
-          '-format',
-          'UDZO',
-          dmgPath,
-        ],
-        { cwd: root, verbose: verbose, filter: hdiutilOutput },
-      )
-    } finally {
-      await rm(staging, { recursive: true, force: true })
-    }
-
-    if (signIdentity !== undefined) {
-      await runQuiet(['codesign', '--force', '--timestamp', '--sign', signIdentity, dmgPath], {
-        cwd: root,
-        verbose: verbose,
-        filter: codesignOutput,
-      })
-    }
-
-    if (notarizeProfile !== undefined) {
-      await run(
-        ['xcrun', 'notarytool', 'submit', dmgPath, '--keychain-profile', notarizeProfile, '--wait'],
-        { cwd: root, verbose: verbose },
-      )
-      await runQuiet(['xcrun', 'stapler', 'staple', dmgPath], { cwd: root, verbose: verbose, filter: staplerOutput })
-      await runQuiet(['xcrun', 'stapler', 'staple', built.appBundlePath], { cwd: root, verbose: verbose, filter: staplerOutput })
-    }
-
-    console.log(`Packaged DMG: ${displayPath(dmgPath)}`)
-  } else if (notarizeProfile !== undefined) {
-    const zipTemp = await mkdtemp(join(tmpdir(), 'nitro-macos-notarize-'))
-    try {
-      const zipPath = join(zipTemp, `${built.config.product}.zip`)
-      await runQuiet(['ditto', '-c', '-k', '--keepParent', built.appBundlePath, zipPath], { cwd: root, verbose: verbose })
-      await run(
-        ['xcrun', 'notarytool', 'submit', zipPath, '--keychain-profile', notarizeProfile, '--wait'],
-        { cwd: root, verbose: verbose },
-      )
-      await runQuiet(['xcrun', 'stapler', 'staple', built.appBundlePath], { cwd: root, verbose: verbose, filter: staplerOutput })
-    } finally {
-      await rm(zipTemp, { recursive: true, force: true })
-    }
-  }
-
+  const dmgPath = await distributeApp({
+    root: root,
+    appBundlePath: built.appBundlePath,
+    name: built.config.name,
+    product: built.config.product,
+    version: built.config.version,
+    signIdentity: signIdentity,
+    notarizeProfile: notarizeProfile,
+    output: output,
+    noDmg: noDmg,
+    verbose: verbose,
+  })
+  if (dmgPath !== undefined) console.log(`Packaged DMG: ${displayPath(dmgPath)}`)
   return { appBundlePath: built.appBundlePath, dmgPath: dmgPath }
 }
