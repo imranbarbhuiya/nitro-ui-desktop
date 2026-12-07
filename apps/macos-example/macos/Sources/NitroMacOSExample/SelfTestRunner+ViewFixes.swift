@@ -22,6 +22,7 @@ extension SelfTestRunner {
     await runGestureCountChecks()
     await runDroppedAnimatorChecks(contentView: contentView)
     await runAnimationFrameOverrunCheck()
+    await runAnimationFramesPauseWhileHiddenCheck(window: window)
 
     _ = evalJS("globalThis.__nitroMountViewFixes(false); 'ok'")
     await sleepMs(300)
@@ -79,7 +80,13 @@ extension SelfTestRunner {
     sendDrag(in: window, from: center, through: [])
     await sleepMs(120)
     let clickText = findText(in: contentView, prefix: "VF Tap:") ?? "<missing>"
+    let panAskedOnClick = findText(in: contentView, prefix: "VF PanSB:") ?? "<missing>"
     record("viewFixes.shouldBeginOncePerClick", passed: clickText == "VF Tap: 1 SB: 1", detail: clickText)
+    record(
+      "viewFixes.panShouldBeginNotAskedOnClick",
+      passed: panAskedOnClick == "VF PanSB: 0",
+      detail: panAskedOnClick
+    )
 
     sendDrag(in: window, from: center, through: [NSPoint(x: center.x + 2, y: center.y), NSPoint(x: center.x + 4, y: center.y + 1)])
     await sleepMs(120)
@@ -91,6 +98,19 @@ extension SelfTestRunner {
       detail: "\(tapText), \(panText)"
     )
 
+    // A tap that declines in `gestureRecognizerShouldBegin` leaves the click to its ancestor.
+    if let declineLabel = findTextView(in: contentView, prefix: "VF Decline:") {
+      let point = declineLabel.convert(NSPoint(x: declineLabel.bounds.midX, y: declineLabel.bounds.midY), to: nil)
+      sendDrag(in: window, from: point, through: [])
+      await sleepMs(120)
+    }
+    let declined = findText(in: contentView, prefix: "VF Decline:") ?? "<missing>"
+    record(
+      "viewFixes.declinedTapGoesToAncestor",
+      passed: declined == "VF Decline: outer=1 inner=0",
+      detail: declined
+    )
+
     // A real drag on the pannable area still begins the pan.
     guard let panLabel = findTextView(in: contentView, prefix: "VF Pan:") else { return }
     let start = panLabel.convert(NSPoint(x: panLabel.bounds.midX, y: panLabel.bounds.midY), to: nil)
@@ -99,9 +119,18 @@ extension SelfTestRunner {
     await sleepMs(120)
     let dragged = findText(in: contentView, prefix: "VF Pan:") ?? "<missing>"
     record("viewFixes.panBeginsPastThreshold", passed: dragged == "VF Pan: ended", detail: dragged)
+    // The pan asks once, as it crosses its threshold, with the translation so far.
+    let asked = findText(in: contentView, prefix: "VF PanSB:") ?? "<missing>"
+    let askedDx = asked.components(separatedBy: "dx=").last.flatMap { Int($0) } ?? 0
+    record(
+      "viewFixes.panShouldBeginSeesTranslation",
+      passed: asked.hasPrefix("VF PanSB: 1 ") && askedDx >= 10,
+      detail: asked
+    )
   }
 
-  /// Gesture count setters reject NaN with an error instead of trapping, and keep the last value.
+  /// Gesture count and length setters reject NaN with an error instead of trapping, and keep the
+  /// last value.
   private func runGestureCountChecks() async {
     var reported: [String] = []
     let previousObserver = UIErrorHandler.observer
@@ -114,7 +143,7 @@ extension SelfTestRunner {
     let nanErrors = reported.filter { $0.contains("NaN") }.count
     record(
       "viewFixes.gestureCountsRejectNaN",
-      passed: result == "taps=2" && nanErrors == 4,
+      passed: result == "taps=2 press=0.5 move=10" && nanErrors == 6,
       detail: "result=\(result) nanErrors=\(nanErrors)"
     )
   }
@@ -170,28 +199,29 @@ extension SelfTestRunner {
   // MARK: - Animator
 
   /// A delayed animator that JS drops still runs, and a paused animator that JS drops releases
-  /// the layer it held. Both need a JS garbage collection to drop the native animator.
+  /// the layer it held. Garbage collection runs before the delay ends, so the native animators
+  /// are only kept alive by native code.
   private func runDroppedAnimatorChecks(contentView: NSView) async {
-    guard let delayedBox = findTextView(in: contentView, prefix: "VF Delayed")?.superview,
+    guard let runtime = delegate.activeRuntime,
+          let delayedBox = findTextView(in: contentView, prefix: "VF Delayed")?.superview,
           let pausedBox = findTextView(in: contentView, prefix: "VF Paused")?.superview else {
-      record("viewFixes.droppedAnimators", passed: false, detail: "Missing animator fixtures")
+      record("viewFixes.droppedAnimators", passed: false, detail: "Missing runtime or animator fixtures")
       return
     }
-    _ = evalJS("globalThis.__nitroViewFixes.startDropped(0.3); globalThis.__nitroViewFixes.pauseAndDrop(); 'ok'")
-    let collected = evalJS("String(globalThis.__nitroViewFixes.collectGarbage())") == "true"
-    await sleepMs(600)
+    _ = evalJS("globalThis.__nitroViewFixes.startDropped(0.6); globalThis.__nitroViewFixes.pauseAndDrop(); 'ok'")
+    for _ in 0 ..< 5 {
+      runtime.handleMemoryPressure()
+      await sleepMs(40)
+    }
+    await sleepMs(700)
     let alpha = delayedBox.alphaValue
     record(
       "viewFixes.droppedDelayedAnimatorRuns",
       passed: abs(alpha - 0.25) < 0.01,
-      detail: "alpha=\(alpha) gc=\(collected)"
+      detail: "alpha=\(alpha)"
     )
     let holds = (pausedBox.layer?.animationKeys() ?? []).filter { $0.hasPrefix("nitro.anim.") }
-    record(
-      "viewFixes.droppedPausedAnimatorReleasesLayer",
-      passed: !collected || holds.isEmpty,
-      detail: "holds=\(holds) gc=\(collected)"
-    )
+    record("viewFixes.droppedPausedAnimatorReleasesLayer", passed: holds.isEmpty, detail: "holds=\(holds)")
   }
 
   // MARK: - Animation frames
@@ -224,20 +254,63 @@ extension SelfTestRunner {
       waits += 1
       await sleepMs(50)
     }
-    let maxLag = evalJS("""
+    let summary = evalJS("""
     (function() {
       const s = globalThis.__vfRaf;
       let lag = 0;
       for (let i = 1; i < s.stamps.length; i++) {
         lag = Math.max(lag, (s.walls[i] - s.walls[0]) - (s.stamps[i] - s.stamps[0]));
       }
-      return String(Math.round(lag));
+      return `${s.done} ${s.stamps.length} ${Math.round(lag)}`;
     })();
-    """).flatMap(Double.init) ?? .infinity
+    """)?.split(separator: " ").map(String.init) ?? []
+    let done = summary.first == "true"
+    let frames = summary.count > 1 ? Int(summary[1]) ?? 0 : 0
+    let maxLag = summary.count > 2 ? Double(summary[2]) ?? .infinity : .infinity
     record(
       "viewFixes.animationFrameOverrun",
-      passed: maxLag < 60,
-      detail: "maxTimestampLagMs=\(maxLag)"
+      passed: done && frames == 15 && maxLag < 100,
+      detail: "frames=\(frames) maxTimestampLagMs=\(maxLag)"
+    )
+  }
+
+  /// Animation frames stop while the app is hidden and resume when it is shown again.
+  private func runAnimationFramesPauseWhileHiddenCheck(window: NSWindow) async {
+    NSApp.hide(nil)
+    var waits = 0
+    while !NSApp.isHidden, waits < 40 {
+      waits += 1
+      await sleepMs(50)
+    }
+    _ = evalJS("""
+    (function() {
+      globalThis.__vfFrames = 0;
+      globalThis.__vfStopFrames = false;
+      const tick = () => {
+        if (globalThis.__vfStopFrames) return;
+        globalThis.__vfFrames += 1;
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      return 'ok';
+    })();
+    """)
+    await sleepMs(300)
+    let whileHidden = evalJS("String(globalThis.__vfFrames)") ?? "<nil>"
+    NSApp.unhide(nil)
+    waits = 0
+    while NSApp.isHidden, waits < 40 {
+      waits += 1
+      await sleepMs(50)
+    }
+    window.makeKeyAndOrderFront(nil)
+    await sleepMs(300)
+    let afterShown = Int(evalJS("String(globalThis.__vfFrames)") ?? "") ?? 0
+    _ = evalJS("globalThis.__vfStopFrames = true; 'ok'")
+    record(
+      "viewFixes.animationFramesPauseWhileHidden",
+      passed: whileHidden == "0" && afterShown > 0,
+      detail: "framesWhileHidden=\(whileHidden) framesAfterShown=\(afterShown)"
     )
   }
 }

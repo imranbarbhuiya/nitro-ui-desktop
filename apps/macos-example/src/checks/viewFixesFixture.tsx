@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AnimationCurve,
   GestureRecognizerState,
+  LongPressGestureRecognizer,
   MaskedView,
   PanGestureRecognizer,
   TapGestureRecognizer,
@@ -16,14 +17,12 @@ type ViewFixesBridge = {
   startDropped(delaySeconds: number): void
   /** Starts and pauses an animator, then drops it. */
   pauseAndDrop(): void
-  collectGarbage(): boolean
-  /** Sets NaN gesture counts; the setters report an error instead of trapping. */
+  /** Sets NaN gesture counts and lengths; the setters report an error instead of trapping. */
   setNaNCounts(): string
 }
 
 declare global {
   var __nitroViewFixes: ViewFixesBridge | undefined
-  var gc: (() => void) | undefined
 }
 
 let setMaskLabelText: ((text: string) => void) | undefined
@@ -52,6 +51,9 @@ export function ViewFixesFixture() {
   const [tapCount, setTapCount] = useState(0)
   const [shouldBeginCount, setShouldBeginCount] = useState(0)
   const [panState, setPanState] = useState('idle')
+  const [panShouldBegin, setPanShouldBegin] = useState('0')
+  const [outerTaps, setOuterTaps] = useState(0)
+  const [decliningTaps, setDecliningTaps] = useState(0)
   const delayedBoxRef = useRef<ViewRef | null>(null)
   const pausedBoxRef = useRef<ViewRef | null>(null)
 
@@ -65,8 +67,27 @@ export function ViewFixesFixture() {
     return [gesture]
   }, [])
 
+  const outerTapGesture = useMemo(() => {
+    const gesture = new TapGestureRecognizer()
+    gesture.onTap = () => setOuterTaps((value) => value + 1)
+    return [gesture]
+  }, [])
+
+  const decliningTapGesture = useMemo(() => {
+    const gesture = new TapGestureRecognizer()
+    gesture.gestureRecognizerShouldBegin = () => false
+    gesture.onTap = () => setDecliningTaps((value) => value + 1)
+    return [gesture]
+  }, [])
+
   const panGesture = useMemo(() => {
     const gesture = new PanGestureRecognizer()
+    let asked = 0
+    gesture.gestureRecognizerShouldBegin = (recognizer, view) => {
+      asked += 1
+      setPanShouldBegin(`${asked} dx=${Math.round(recognizer.translation(view).x)}`)
+      return true
+    }
     gesture.onPan = (recognizer) => {
       if (recognizer.state === GestureRecognizerState.Began) setPanState('began')
       else if (recognizer.state === GestureRecognizerState.Ended) setPanState('ended')
@@ -95,11 +116,6 @@ export function ViewFixesFixture() {
         animator.startAnimation()
         animator.pauseAnimation()
       },
-      collectGarbage() {
-        if (typeof globalThis.gc !== 'function') return false
-        globalThis.gc()
-        return true
-      },
       setNaNCounts() {
         const tap = new TapGestureRecognizer()
         tap.numberOfTapsRequired = 2
@@ -108,7 +124,10 @@ export function ViewFixesFixture() {
         const pan = new PanGestureRecognizer()
         pan.minimumNumberOfTouches = Number.NaN
         pan.maximumNumberOfTouches = Number.NaN
-        return `taps=${tap.numberOfTapsRequired}`
+        const press = new LongPressGestureRecognizer()
+        press.minimumPressDuration = Number.NaN
+        press.allowableMovement = Number.NaN
+        return `taps=${tap.numberOfTapsRequired} press=${press.minimumPressDuration} move=${press.allowableMovement}`
       },
     }
     return () => {
@@ -124,12 +143,22 @@ export function ViewFixesFixture() {
         gestureRecognizers={panGesture}
       >
         <Text fontSize={12} color="#0f172a">{`VF Pan: ${panState}`}</Text>
+        <Text fontSize={12} color="#0f172a">{`VF PanSB: ${panShouldBegin}`}</Text>
         <View
           style={{ background: '#2563eb', cornerRadius: 8 }}
           layout={{ width: 140, height: 44, justifyContent: 'center', alignItems: 'center' }}
           gestureRecognizers={tapGesture}
         >
           <Text fontSize={12} color="#ffffff">{`VF Tap: ${tapCount} SB: ${shouldBeginCount}`}</Text>
+        </View>
+      </View>
+      <View
+        style={{ background: '#fde68a', cornerRadius: 8 }}
+        layout={{ width: 320, padding: 8 }}
+        gestureRecognizers={outerTapGesture}
+      >
+        <View style={{ background: '#f59e0b', cornerRadius: 6 }} layout={{ padding: 8 }} gestureRecognizers={decliningTapGesture}>
+          <Text fontSize={12} color="#0f172a">{`VF Decline: outer=${outerTaps} inner=${decliningTaps}`}</Text>
         </View>
       </View>
       <MaskedView
