@@ -30,7 +30,9 @@ final class NativeListScrollView: NitroScrollViewBase {
   private weak var bindingCell: NativeListCell?
   /// Whether a row's renderer is running, which can call back into the list.
   var isBindingRow: Bool { bindingCell != nil }
-  private var isSyncingVisibleCells = false
+  /// Whether the list is binding, recycling, or positioning rows, when bounds changes must not
+  /// start another sync.
+  private(set) var isSyncingVisibleCells = false
   private var isProgrammaticScroll = false
   private var didSyncDuringProgrammaticScroll = false
   private var hasScheduledSizeReposition = false
@@ -67,7 +69,7 @@ final class NativeListScrollView: NitroScrollViewBase {
   /// Most bind passes per sync. Each pass binds the rows the previous pass's measurements brought
   /// into the viewport, and stops once none are missing. After a jump, rows at the top of the
   /// viewport that measure shorter pull later rows up, so a pass can add as little as one row.
-  private static let maxBindPasses = 16
+  private static let maxBindPasses = 48
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)

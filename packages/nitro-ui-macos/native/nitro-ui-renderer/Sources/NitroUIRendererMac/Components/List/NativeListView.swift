@@ -222,7 +222,6 @@ final class NativeListView: FlippedView {
       createdIndicator.controlSize = .small
       createdIndicator.isDisplayedWhenStopped = true
       createdIndicator.wantsLayer = true
-      createdIndicator.layerUsesCoreImageFilters = true
       createdPill.addSubview(createdIndicator)
       addSubview(createdPill)
 
@@ -234,7 +233,13 @@ final class NativeListView: FlippedView {
 
     if appliedRefreshTint != refreshTint {
       appliedRefreshTint = refreshTint
-      indicator.contentFilters = refreshTint.map { [Self.tintFilter($0)] } ?? []
+      if let filter = refreshTint.flatMap(Self.tintFilter) {
+        indicator.layerUsesCoreImageFilters = true
+        indicator.contentFilters = [filter]
+      } else {
+        indicator.contentFilters = []
+        indicator.layerUsesCoreImageFilters = false
+      }
     }
     pill.isHidden = false
     pill.alphaValue = isRefreshing ? 1 : max(0.25, pullProgress)
@@ -253,9 +258,9 @@ final class NativeListView: FlippedView {
 
   /// Paints the spinner in one color and keeps its alpha, like `UIRefreshControl.tintColor`.
   /// `NSProgressIndicator` has no tint of its own.
-  private static func tintFilter(_ tint: NSColor) -> CIFilter {
+  private static func tintFilter(_ tint: NSColor) -> CIFilter? {
     let color = CIColor(cgColor: tint.cgColor)
-    let filter = CIFilter(name: "CIFalseColor")!
+    guard let filter = CIFilter(name: "CIFalseColor") else { return nil }
     filter.setValue(color, forKey: "inputColor0")
     filter.setValue(color, forKey: "inputColor1")
     return filter
