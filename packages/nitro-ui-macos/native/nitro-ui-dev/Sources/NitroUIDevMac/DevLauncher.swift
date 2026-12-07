@@ -167,7 +167,8 @@ final class Launcher: NSObject {
   /// An http(s) server URL for what was typed, adding `http://` when the scheme was left out.
   static func serverURL(from input: String) -> String? {
     let candidate = input.contains("://") ? input : "http://\(input)"
-    guard let url = URL(string: candidate), url.scheme == "http" || url.scheme == "https", url.host != nil else {
+    guard let url = URL(string: candidate), let scheme = url.scheme?.lowercased(),
+          scheme == "http" || scheme == "https", url.host != nil else {
       return nil
     }
     return candidate

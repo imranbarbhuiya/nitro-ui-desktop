@@ -37,7 +37,7 @@ final class ErrorSheet: NSObject {
       reports[existing].occurrences += 1
       selectedIndex = existing
       id = reports[existing].id
-      needsSymbolication = reports[existing].frames.isEmpty
+      needsSymbolication = !reports[existing].isSymbolicationRequested
     } else {
       let report = ErrorReport(message: message, title: title)
       id = report.id
@@ -51,7 +51,8 @@ final class ErrorSheet: NSObject {
       sheetRequested = true
     }
     refreshUI()
-    if needsSymbolication {
+    if needsSymbolication, let index = reports.firstIndex(where: { $0.id == id }) {
+      reports[index].isSymbolicationRequested = true
       symbolicate(id, message)
     }
   }

@@ -8,7 +8,10 @@ enum DevTools {
 
   /// The app window the dev tools sit on. Never one of the dev tools' own panels or the launcher.
   static var hostWindow: NSWindow? {
-    appWindow ?? NSApp.windows.first { window in
+    if let appWindow, appWindow.isVisible {
+      return appWindow
+    }
+    return NSApp.windows.first { window in
       window.isVisible && !(window is NSPanel) && !(window.windowController is LauncherWindowController)
     }
   }

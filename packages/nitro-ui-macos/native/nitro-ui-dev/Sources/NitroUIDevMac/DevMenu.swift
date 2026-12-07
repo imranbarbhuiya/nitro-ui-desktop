@@ -182,7 +182,10 @@ final class DevMenu: NSObject, NSWindowDelegate {
     NSPasteboard.general.setString(serverURL, forType: .string)
     hide()
     Toast.shared.show("Copied \(serverURL)", symbol: "doc.on.doc", onPress: nil)
+    let panel = Toast.shared.activePanel
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+      // Hide only this toast, not one shown since.
+      guard let panel, Toast.shared.activePanel === panel else { return }
       Toast.shared.hide()
     }
   }

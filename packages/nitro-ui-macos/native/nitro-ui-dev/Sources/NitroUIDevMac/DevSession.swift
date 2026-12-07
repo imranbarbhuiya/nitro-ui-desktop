@@ -45,6 +45,11 @@ public final class DevSession {
     }
   }
 
+  /// Tells the app delegate the app did not load, so it stops treating its window as mid-reload.
+  private static func reportLoadFailure() {
+    (NSApp.delegate as? NitroUIAppDelegate)?.runtimeLoadDidFail()
+  }
+
   public func triggerReload() {
     if let onReload = ErrorSheet.shared.onReload {
       onReload()
@@ -106,6 +111,7 @@ public final class DevSession {
         } catch {
           DevBundleLoader.discard(load)
           DevLauncher.hideLoading()
+          Self.reportLoadFailure()
           Launcher.shared.showWithError(
             "Dev client failed to start: \(error.localizedDescription). If it names a missing module, "
               + "register the app's modules in your NitroUIAppDelegate's registerAppModules().",
@@ -129,6 +135,7 @@ public final class DevSession {
           } catch {
             DevBundleLoader.discard(load)
             DevLauncher.hideLoading()
+            Self.reportLoadFailure()
             ErrorSheet.shared.showLoadError(error.localizedDescription, title: "Bundle Error")
             return
           }
@@ -144,11 +151,13 @@ public final class DevSession {
         case .buildError(_, let title, let message):
           DevBundleLoader.discard(load)
           DevLauncher.hideLoading()
+          Self.reportLoadFailure()
           DevLauncher.showBuildError(message, title: title)
         }
       } catch {
         guard Task.isCancelled == false, generation == self.loadGeneration else { return }
         DevLauncher.hideLoading()
+        Self.reportLoadFailure()
         Launcher.shared.showWithError(
           "Could not connect to \(serverURL): \(error.localizedDescription)",
           attemptedURL: serverURL,

@@ -54,6 +54,8 @@ struct ErrorReport {
   var symbolicatedMessage: String?
   var occurrences = 1
   var frames: [ErrorStackFrame] = []
+  /// Whether the server was already asked to symbolicate this report.
+  var isSymbolicationRequested = false
 
   var displayMessage: String { symbolicatedMessage ?? message }
   var isWarning: Bool { title.hasSuffix("Warning") }
