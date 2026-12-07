@@ -75,8 +75,8 @@ final class HybridImageFactory: HybridImageFactorySpec {
     let displayScale = NSScreen.main?.backingScaleFactor ?? 2
     // AppKit looks named images up on the main thread; only data-asset bytes decode in the background.
     guard BundledImage.isDataAsset(name) else {
-      let image = try loadResource(named: name, displayScale: displayScale)
-      return .async { image }
+      let image = Result { try loadResource(named: name, displayScale: displayScale) }
+      return .async { try image.get() }
     }
     return .async {
       return try Self.loadResource(named: name, displayScale: displayScale)
@@ -91,7 +91,11 @@ final class HybridImageFactory: HybridImageFactorySpec {
   }
 
   static func hasResource(name: String) throws -> Bool {
-    return BundledImage.load(named: name, displayScale: NSScreen.main?.backingScaleFactor ?? 2) != nil
+    let displayScale = NSScreen.main?.backingScaleFactor ?? 2
+    if BundledImage.isDataAsset(name) {
+      return BundledImage.dataAsset(named: name, displayScale: displayScale) != nil
+    }
+    return BundledImage.load(named: name, displayScale: displayScale) != nil
   }
 
   static func loadFromSymbol(symbolName: String) throws -> any HybridImageSpec {
