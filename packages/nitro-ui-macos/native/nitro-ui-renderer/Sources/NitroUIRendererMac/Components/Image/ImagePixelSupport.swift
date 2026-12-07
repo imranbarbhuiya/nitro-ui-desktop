@@ -8,11 +8,26 @@ internal import UniformTypeIdentifiers
 
 extension String {
   var normalizedFilePath: String {
-    if hasPrefix("file://"), let url = URL(string: self) {
+    guard hasPrefix("file://") else {
+      return self
+    }
+    if let url = URL(string: self), url.isFileURL, !url.path.isEmpty {
       return url.path
     }
-    return self
+    return String(dropFirst("file://".count))
   }
+}
+
+/// The largest width or height, in pixels or points, accepted from JS for a new bitmap.
+private let maxImageDimension: Double = 16_777_216
+
+/// Converts a width or height passed from JS into a pixel count, rejecting values that are not finite, not
+/// positive, or too large to allocate.
+func imagePixelDimension(_ value: Double, name: String) throws -> Int {
+  guard value.isFinite, value > 0, value <= maxImageDimension else {
+    throw RuntimeError("\(name) must be a finite number between 0 and \(Int(maxImageDimension))! (\(name): \(value))")
+  }
+  return max(1, Int(ceil(value)))
 }
 
 extension Color {
@@ -173,11 +188,12 @@ extension NSImage {
   }
 
   convenience init(fromRawPixelData data: RawPixelData) throws {
-    let width = Int(data.width)
-    let height = Int(data.height)
-    guard width > 0, height > 0 else {
+    guard data.width.isFinite, data.height.isFinite, data.width >= 1, data.height >= 1,
+          data.width <= maxImageDimension, data.height <= maxImageDimension else {
       throw RuntimeError("RawPixelData width and height must be positive! (\(data.width)x\(data.height))")
     }
+    let width = Int(data.width)
+    let height = Int(data.height)
     let bitsPerComponent = 8
     var buffer = data.buffer.asOwning()
     var pixelFormat = data.pixelFormat

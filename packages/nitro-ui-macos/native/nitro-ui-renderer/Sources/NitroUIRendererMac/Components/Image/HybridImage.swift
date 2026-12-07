@@ -57,17 +57,11 @@ public extension NativeImage {
   }
 
   func resize(width: Double, height: Double) throws -> any HybridImageSpec {
-    guard width > 0 else {
-      throw RuntimeError("Width cannot be less than 0! (width: \(width))")
-    }
-    guard height > 0 else {
-      throw RuntimeError("Height cannot be less than 0! (height: \(height))")
-    }
+    let targetWidth = try imagePixelDimension(width, name: "Width")
+    let targetHeight = try imagePixelDimension(height, name: "Height")
     guard let cg = nsImage.nitroCGImage else {
       throw RuntimeError("This image does not have an underlying CGImage!")
     }
-    let targetWidth = max(1, Int(ceil(width)))
-    let targetHeight = max(1, Int(ceil(height)))
     let colorSpace = CGColorSpaceCreateDeviceRGB()
     let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
     guard let ctx = CGContext(
@@ -96,15 +90,24 @@ public extension NativeImage {
   }
 
   func rotate(degrees: Double, allowFastFlagRotation _: Bool?) throws -> any HybridImageSpec {
+    guard degrees.isFinite else {
+      throw RuntimeError("Rotation degrees must be a finite number! (degrees: \(degrees))")
+    }
     guard let cg = nsImage.nitroCGImage else {
       throw RuntimeError("This image does not have an underlying CGImage!")
     }
+    let pointSize = nsImage.size
+    let scale = pixelScale(of: cg)
     let sourceSize = CGSize(width: CGFloat(cg.width), height: CGFloat(cg.height))
     let angleInRadians = CGFloat(degrees * .pi / 180)
-    let rotatedBounds = CGRect(origin: .zero, size: sourceSize)
+    let rotatedBounds = CGRect(origin: .zero, size: pointSize)
       .applying(CGAffineTransform(rotationAngle: angleInRadians))
-    let outputWidth = max(1, Int(ceilPixelDimension(rotatedBounds.width)))
-    let outputHeight = max(1, Int(ceilPixelDimension(rotatedBounds.height)))
+    let outputPointSize = CGSize(
+      width: max(1, ceilPixelDimension(rotatedBounds.width)),
+      height: max(1, ceilPixelDimension(rotatedBounds.height))
+    )
+    let outputWidth = max(1, Int(ceilPixelDimension(outputPointSize.width * scale)))
+    let outputHeight = max(1, Int(ceilPixelDimension(outputPointSize.height * scale)))
     let colorSpace = CGColorSpaceCreateDeviceRGB()
     let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
     guard let ctx = CGContext(
@@ -131,7 +134,7 @@ public extension NativeImage {
     guard let rotated = ctx.makeImage() else {
       throw RuntimeError("Failed to materialize rotated CGImage!")
     }
-    return try HybridImage(nsImage: NSImage(cgImage: rotated, size: NSSize(width: outputWidth, height: outputHeight)))
+    return try HybridImage(nsImage: NSImage(cgImage: rotated, size: outputPointSize))
   }
 
   func rotateAsync(degrees: Double, allowFastFlagRotation: Bool?) -> any Promise<any HybridImageSpec> {
@@ -190,13 +193,20 @@ public extension NativeImage {
     guard let mirrored = ctx.makeImage() else {
       throw RuntimeError("Failed to materialize mirrored CGImage!")
     }
-    return try HybridImage(nsImage: NSImage(cgImage: mirrored, size: NSSize(width: width, height: height)))
+    return try HybridImage(nsImage: NSImage(cgImage: mirrored, size: nsImage.size))
   }
 
   func mirrorHorizontallyAsync() -> any Promise<any HybridImageSpec> {
     return .async {
       return try self.mirrorHorizontally()
     }
+  }
+
+  /// Pixels per point of `cg`, the bitmap behind `nsImage`.
+  private func pixelScale(of cg: CGImage) -> CGFloat {
+    let pointWidth = nsImage.size.width
+    guard pointWidth > 0 else { return 1 }
+    return CGFloat(cg.width) / pointWidth
   }
 
   private func saveImage(to path: String, format: ImageFormat, quality: Double) throws {
@@ -230,11 +240,16 @@ public extension NativeImage {
     width: Double,
     height: Double
   ) throws -> any HybridImageSpec {
+    guard x.isFinite, y.isFinite, width.isFinite, height.isFinite else {
+      throw RuntimeError("renderInto needs a finite position and size! (x: \(x), y: \(y), width: \(width), height: \(height))")
+    }
     guard let baseCG = nsImage.nitroCGImage, let overlayCG = newImage.nsImage.nitroCGImage else {
       throw RuntimeError("Both images must have an underlying CGImage for renderInto!")
     }
     let outW = baseCG.width
     let outH = baseCG.height
+    let pointSize = nsImage.size
+    let scale = pixelScale(of: baseCG)
     let colorSpace = CGColorSpaceCreateDeviceRGB()
     let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
     guard let ctx = CGContext(
@@ -249,13 +264,14 @@ public extension NativeImage {
       throw RuntimeError("Failed to create CGContext for renderInto!")
     }
     ctx.draw(baseCG, in: CGRect(x: 0, y: 0, width: outW, height: outH))
-    // Convert top-left y into CGContext bottom-left coordinates.
-    let flippedY = CGFloat(outH) - CGFloat(y) - CGFloat(height)
+    // `x`, `y`, `width` and `height` are in points from the top-left; CGContext draws in pixels from the bottom-left.
+    ctx.scaleBy(x: scale, y: scale)
+    let flippedY = pointSize.height - CGFloat(y) - CGFloat(height)
     ctx.draw(overlayCG, in: CGRect(x: CGFloat(x), y: flippedY, width: CGFloat(width), height: CGFloat(height)))
     guard let result = ctx.makeImage() else {
       throw RuntimeError("Failed to materialize rendered CGImage!")
     }
-    return try HybridImage(nsImage: NSImage(cgImage: result, size: NSSize(width: outW, height: outH)))
+    return try HybridImage(nsImage: NSImage(cgImage: result, size: pointSize))
   }
 
   func renderIntoAsync(

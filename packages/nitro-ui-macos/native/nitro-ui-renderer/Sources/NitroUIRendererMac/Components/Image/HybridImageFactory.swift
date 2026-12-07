@@ -11,8 +11,8 @@ final class HybridImageFactory: HybridImageFactorySpec {
     enableAlpha: Bool,
     fill: Color?
   ) throws -> any HybridImageSpec {
-    let pixelWidth = max(1, Int(ceil(width)))
-    let pixelHeight = max(1, Int(ceil(height)))
+    let pixelWidth = try imagePixelDimension(width, name: "Width")
+    let pixelHeight = try imagePixelDimension(height, name: "Height")
     let colorSpace = CGColorSpaceCreateDeviceRGB()
     let alphaInfo: CGImageAlphaInfo = enableAlpha ? .premultipliedFirst : .noneSkipFirst
     let bitmapInfo = alphaInfo.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
@@ -113,17 +113,18 @@ final class HybridImageFactory: HybridImageFactorySpec {
   }
 
   static func loadFromEncodedImageData(data: ArrayBuffer) throws -> any HybridImageSpec {
-    let copiedData = data.toData(copyIfNeeded: false)
-    guard let nsImage = NSImage.decoded(from: copiedData) else {
+    // The image decodes lazily, after this call returns, so a buffer owned by JS is copied first.
+    let encoded = data.toData(copyIfNeeded: true)
+    guard let nsImage = NSImage.decoded(from: encoded) else {
       throw RuntimeError("The given ArrayBuffer could not be converted to an NSImage!")
     }
     return try HybridImage(nsImage: nsImage)
   }
 
   static func loadFromEncodedImageDataAsync(data: ArrayBuffer) throws -> any Promise<any HybridImageSpec> {
-    let copiedData = data.toData(copyIfNeeded: true)
+    let encoded = data.toData(copyIfNeeded: true)
     return .async {
-      guard let nsImage = NSImage.decoded(from: copiedData) else {
+      guard let nsImage = NSImage.decoded(from: encoded) else {
         throw RuntimeError("The given ArrayBuffer could not be converted to an NSImage!")
       }
       return try HybridImage(nsImage: nsImage)
