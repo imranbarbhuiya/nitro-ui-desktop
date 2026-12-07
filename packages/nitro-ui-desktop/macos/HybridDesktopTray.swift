@@ -154,7 +154,7 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
 
   func setMenu(items: [FlatMenuItem], onClick: any Callback<String, Void>) throws {
     guard !isRemoved else { return }
-    let built = DesktopMenuBuilder.buildMenu(title: "TrayMenu", items: items) { id in
+    let built = try DesktopMenuBuilder.buildMenu(title: "TrayMenu", items: items) { id in
       do {
         try onClick.callSync(id)
       } catch {

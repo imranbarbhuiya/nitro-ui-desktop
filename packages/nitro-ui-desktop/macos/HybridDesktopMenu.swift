@@ -49,7 +49,7 @@ enum DesktopMenuBuilder {
     items: [FlatMenuItem],
     onClick: @escaping (String) -> Void,
     trackForUpdates: Bool = false
-  ) -> (menu: NSMenu, target: DesktopMenuTarget) {
+  ) throws -> (menu: NSMenu, target: DesktopMenuTarget) {
     let target = DesktopMenuTarget(onTrigger: onClick)
     var childrenByParent: [String: [FlatMenuItem]] = [:]
     var roots: [FlatMenuItem] = []
@@ -62,20 +62,20 @@ enum DesktopMenuBuilder {
       }
     }
 
-    if trackForUpdates {
-      appMenuItemsByID.removeAll()
-    }
-
     let rootMenu = NSMenu(title: title)
     rootMenu.autoenablesItems = true
-    populate(
+    var trackedItems: [String: NSMenuItem]? = trackForUpdates ? [:] : nil
+    try populate(
       menu: rootMenu,
       items: roots,
       childrenByParent: childrenByParent,
       target: target,
-      trackForUpdates: trackForUpdates
+      trackedItems: &trackedItems
     )
     configureAutoEnable(menu: rootMenu)
+    if let trackedItems {
+      appMenuItemsByID = trackedItems
+    }
     return (rootMenu, target)
   }
 
@@ -84,24 +84,24 @@ enum DesktopMenuBuilder {
     items: [FlatMenuItem],
     childrenByParent: [String: [FlatMenuItem]],
     target: DesktopMenuTarget,
-    trackForUpdates: Bool
-  ) {
+    trackedItems: inout [String: NSMenuItem]?
+  ) throws {
     for item in items {
       if item.type == .separator {
         menu.addItem(.separator())
         continue
       }
 
-      let nsItem = makeMenuItem(item: item, target: target)
+      let nsItem = try makeMenuItem(item: item, target: target)
       if let children = childrenByParent[item.id], !children.isEmpty {
         let submenu = NSMenu(title: item.label ?? "")
         submenu.autoenablesItems = true
-        populate(
+        try populate(
           menu: submenu,
           items: children,
           childrenByParent: childrenByParent,
           target: target,
-          trackForUpdates: trackForUpdates
+          trackedItems: &trackedItems
         )
         nsItem.submenu = submenu
         nsItem.action = nil
@@ -112,19 +112,17 @@ enum DesktopMenuBuilder {
         nsItem.target = nil
       }
 
-      if trackForUpdates {
-        appMenuItemsByID[item.id] = nsItem
-      }
+      trackedItems?[item.id] = nsItem
       menu.addItem(nsItem)
     }
   }
 
-  private static func makeMenuItem(item: FlatMenuItem, target: DesktopMenuTarget) -> NSMenuItem {
+  private static func makeMenuItem(item: FlatMenuItem, target: DesktopMenuTarget) throws -> NSMenuItem {
     let role = item.role ?? .none
-    let parsedShortcut = item.shortcut.flatMap(parseShortcut)
+    let parsedShortcut = try item.shortcut.map { try DesktopAccelerator.parse($0) }
     let defaultShortcut = defaultShortcutForRole(role)
-    let keyEquivalent = parsedShortcut?.key ?? defaultShortcut?.key ?? ""
-    let modifiers = parsedShortcut?.modifiers ?? defaultShortcut?.modifiers ?? []
+    let keyEquivalent = parsedShortcut?.menuKeyEquivalent ?? defaultShortcut?.key ?? ""
+    let modifiers = parsedShortcut?.menuModifierFlags ?? defaultShortcut?.modifiers ?? []
 
     let title = item.label ?? defaultTitleForRole(role)
     let nsItem = NSMenuItem(title: title, action: nil, keyEquivalent: keyEquivalent)
@@ -154,15 +152,14 @@ enum DesktopMenuBuilder {
     items: [FlatMenuItem],
     mergeDefaultEditMenu: Bool,
     onClick: @escaping (String) -> Void
-  ) {
+  ) throws {
+    let built = try buildMenu(title: "MainMenu", items: items, onClick: onClick, trackForUpdates: true)
     if !hasSavedDefaultAppMenu {
       defaultAppMenu = NSApp.mainMenu
       defaultWindowsMenu = NSApp.windowsMenu
       hasSavedDefaultAppMenu = true
     }
     ensureReloadCleanup()
-
-    let built = buildMenu(title: "MainMenu", items: items, onClick: onClick, trackForUpdates: true)
     appMenuTarget = built.target
 
     if mergeDefaultEditMenu && !hasEditMenu(items: items) {
@@ -216,8 +213,8 @@ enum DesktopMenuBuilder {
     y: Double,
     view: NSView?,
     onClick: @escaping (String) -> Void
-  ) {
-    let built = buildMenu(title: "ContextMenu", items: items, onClick: onClick, trackForUpdates: false)
+  ) throws {
+    let built = try buildMenu(title: "ContextMenu", items: items, onClick: onClick)
     activeContextTarget = built.target
     activeContextMenuForTesting = built.menu
     defer {
@@ -235,15 +232,14 @@ enum DesktopMenuBuilder {
     }
   }
 
-  static func setDockMenu(items: [FlatMenuItem], onClick: @escaping (String) -> Void) {
+  static func setDockMenu(items: [FlatMenuItem], onClick: @escaping (String) -> Void) throws {
+    let host = try DesktopLifecycleCoordinator.requireHost(for: "DesktopMenu.setDockMenu")
+    let built = try buildMenu(title: "DockMenu", items: items, onClick: onClick)
     ensureReloadCleanup()
-    let built = buildMenu(title: "DockMenu", items: items, onClick: onClick, trackForUpdates: false)
     dockMenu = built.menu
     dockMenuTarget = built.target
-    if let host = NSApp?.delegate as? any NitroDesktopHostDelegate {
-      host.dockMenuProvider = {
-        return dockMenu
-      }
+    host.dockMenuProvider = {
+      return dockMenu
     }
   }
 
@@ -380,43 +376,6 @@ enum DesktopMenuBuilder {
     default: return nil
     }
   }
-
-  static func parseShortcut(_ shortcut: String) -> (key: String, modifiers: NSEvent.ModifierFlags)? {
-    let tokens = shortcut.split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
-    guard !tokens.isEmpty else { return nil }
-    var modifiers: NSEvent.ModifierFlags = []
-    var keyToken: String?
-    for token in tokens {
-      switch token.lowercased() {
-      case "cmd", "command", "meta", "super", "cmdorctrl", "commandorcontrol":
-        modifiers.insert(.command)
-      case "ctrl", "control":
-        modifiers.insert(.control)
-      case "alt", "option", "opt":
-        modifiers.insert(.option)
-      case "shift":
-        modifiers.insert(.shift)
-      default:
-        keyToken = token
-      }
-    }
-    guard let key = keyToken, !key.isEmpty else { return nil }
-    let mappedKey: String
-    switch key.lowercased() {
-    case "return", "enter": mappedKey = "\r"
-    case "tab": mappedKey = "\t"
-    case "escape", "esc": mappedKey = "\u{1B}"
-    case "backspace": mappedKey = "\u{08}"
-    case "delete": mappedKey = String(UnicodeScalar(NSDeleteCharacter)!)
-    case "space": mappedKey = " "
-    case "up": mappedKey = String(UnicodeScalar(NSUpArrowFunctionKey)!)
-    case "down": mappedKey = String(UnicodeScalar(NSDownArrowFunctionKey)!)
-    case "left": mappedKey = String(UnicodeScalar(NSLeftArrowFunctionKey)!)
-    case "right": mappedKey = String(UnicodeScalar(NSRightArrowFunctionKey)!)
-    default: mappedKey = key.lowercased()
-    }
-    return (mappedKey, modifiers)
-  }
 }
 
 final class HybridDesktopMenu: HybridNativeDesktopMenuSpec {
@@ -425,7 +384,7 @@ final class HybridDesktopMenu: HybridNativeDesktopMenuSpec {
     mergeDefaultEditMenu: Bool,
     onClick: any Callback<String, Void>
   ) throws {
-    DesktopMenuBuilder.setApplicationMenu(
+    try DesktopMenuBuilder.setApplicationMenu(
       items: items,
       mergeDefaultEditMenu: mergeDefaultEditMenu
     ) { id in
@@ -457,7 +416,7 @@ final class HybridDesktopMenu: HybridNativeDesktopMenuSpec {
     view: (any HybridViewSpec)?,
     onClick: any Callback<String, Void>
   ) throws {
-    DesktopMenuBuilder.showContextMenu(items: items, x: x, y: y, view: view?.view) { id in
+    try DesktopMenuBuilder.showContextMenu(items: items, x: x, y: y, view: view?.view) { id in
       do {
         try onClick.callSync(id)
       } catch {
@@ -467,7 +426,7 @@ final class HybridDesktopMenu: HybridNativeDesktopMenuSpec {
   }
 
   static func setDockMenu(items: [FlatMenuItem], onClick: any Callback<String, Void>) throws {
-    DesktopMenuBuilder.setDockMenu(items: items) { id in
+    try DesktopMenuBuilder.setDockMenu(items: items) { id in
       do {
         try onClick.callSync(id)
       } catch {

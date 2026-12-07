@@ -572,15 +572,20 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
       return nil
     }
     let itemId = node.item.id
-    let built = DesktopMenuBuilder.buildMenu(title: node.item.label, items: contextMenuItems) { [weak self] menuItemId in
-      guard let self, let listener = self.onContextMenuActionListener else { return }
-      do {
-        try listener.callSync(SourceListContextMenuEvent(itemId: itemId, menuItemId: menuItemId))
-      } catch {
-        DesktopErrorHandler.report(error)
+    do {
+      let built = try DesktopMenuBuilder.buildMenu(title: node.item.label, items: contextMenuItems) { [weak self] menuItemId in
+        guard let self, let listener = self.onContextMenuActionListener else { return }
+        do {
+          try listener.callSync(SourceListContextMenuEvent(itemId: itemId, menuItemId: menuItemId))
+        } catch {
+          DesktopErrorHandler.report(error)
+        }
       }
+      activeContextMenuTarget = built.target
+      return built.menu
+    } catch {
+      DesktopErrorHandler.report(error)
+      return nil
     }
-    activeContextMenuTarget = built.target
-    return built.menu
   }
 }
