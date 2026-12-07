@@ -263,12 +263,12 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ImageFactory` | `static loadFromResources()` | `works` | Loads bundled image / asset catalog resource |
 | `ImageFactory` | `static loadFromResourcesAsync()` | `works` | Async bundled resource load |
 | `ImageFactory` | `static hasResource()` | `works` | Checks whether resource exists in bundle / Assets.car |
-| `ImageFactory` | `static loadFromSymbol()` | `works` | Loads macOS SF Symbol as a template image without an accessibility description; untinted, it draws in the label color for the view's appearance |
+| `ImageFactory` | `static loadFromSymbol()` | `works` | Loads macOS SF Symbol as a template image; AppKit supplies its localized accessibility description (for example "favorite" for `star.fill`), not the symbol name; untinted, it draws in the label color for the view's appearance |
 | `ImageFactory` | `static loadFromRawPixelData()` | `works` | Creates image from raw pixels |
 | `ImageFactory` | `static loadFromRawPixelDataAsync()` | `works` | Async raw pixel load |
 | `ImageFactory` | `static loadFromEncodedImageData()` | `works` | Decodes a copy of a PNG/JPG/WebP/HEIC buffer, applying EXIF orientation |
 | `ImageFactory` | `static loadFromEncodedImageDataAsync()` | `works` | Async encoded buffer decode |
-| `ImageLoader` | `constructor` | `works` | Async image loader with view lifecycle binding; decodes encoded and bundled bytes off the main thread, up front when `decodeOnLoad` is `true` |
+| `ImageLoader` | `constructor` | `works` | Async image loader with view lifecycle binding; decodes encoded bytes, bundled data assets and plain bundled bitmaps off the main thread, up front when `decodeOnLoad` is `true`; asset-catalog, vector and symbol images load as they are |
 | `ImageLoader` | `loadImage()` | `works` | Loads image asynchronously |
 | `ImageLoader` | `requestImage()` | `works` | Requests decode sized for an `ImageView`; during a window live resize it waits for the resize to end |
 | `ImageLoader` | `dropImage()` | `works` | Cancels/detaches image request for an `ImageView` |
