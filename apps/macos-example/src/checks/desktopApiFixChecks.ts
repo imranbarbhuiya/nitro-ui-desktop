@@ -1,5 +1,6 @@
 import { createElement, useEffect, useState } from 'react'
 import {
+  ComboBox,
   createDesktopWindow,
   DesktopApp,
   DesktopClipboard,
@@ -77,17 +78,38 @@ function NonFiniteNumbersFixture() {
   )
 }
 
-const controlledText = { reject: false, field: '', toolbar: '' }
+const controlledText = {
+  reject: false,
+  field: '',
+  toolbar: '',
+  combo: '',
+  setField: undefined as ((text: string) => void) | undefined,
+  rerender: undefined as (() => void) | undefined,
+}
+const comboSuggestions = ['aXbc', 'abc', 'apple', 'banana']
 
 function ControlledTextFixture() {
   const [field, setField] = useState('')
   const [toolbar, setToolbar] = useState('')
+  const [combo, setCombo] = useState('')
+  const [renders, setRenders] = useState(0)
   controlledText.field = field
   controlledText.toolbar = toolbar
+  controlledText.combo = combo
+  useEffect(() => {
+    controlledText.setField = setField
+    controlledText.rerender = () => setRenders((count) => count + 1)
+    return () => {
+      controlledText.setField = undefined
+      controlledText.rerender = undefined
+    }
+  }, [])
   return createElement(
     View,
-    { layout: { flex: 1, padding: 12 } },
+    { layout: { flex: 1, padding: 12, gap: 8 } },
+    // A new items array on every render, as in an unmemoized toolbar.
     createElement(WindowToolbar, {
+      subtitle: `Renders: ${renders}`,
       items: [{ id: 'search', kind: 'search', placeholder: 'Toolbar', searchValue: toolbar }],
       onSearchChange: (_id: string, text: string) => {
         if (!controlledText.reject) setToolbar(text)
@@ -98,6 +120,15 @@ function ControlledTextFixture() {
       placeholder: 'Field',
       onValueChange: (text: string) => {
         if (!controlledText.reject) setField(text)
+      },
+    }),
+    // Typeahead: the suggestions change with every accepted keystroke.
+    createElement(ComboBox, {
+      value: combo,
+      items: comboSuggestions.filter((item) => item.startsWith(combo.slice(0, 1))),
+      completes: false,
+      onValueChange: (text: string) => {
+        if (!controlledText.reject) setCombo(text)
       },
     }),
   )
@@ -194,6 +225,8 @@ export interface DesktopApiFixBridge {
   openControlledTextWindow: () => string
   setControlledTextReject: (reject: boolean) => string
   getControlledText: () => string
+  setControlledField: (text: string) => string
+  rerenderControlledText: () => string
   closeControlledTextWindow: () => string
   openSourceListWindow: () => string
   addSourceListItem: () => string
@@ -270,7 +303,18 @@ export function installDesktopApiFixBridge(): void {
       return 'ok'
     },
 
-    getControlledText: () => JSON.stringify({ field: controlledText.field, toolbar: controlledText.toolbar }),
+    getControlledText: () =>
+      JSON.stringify({ field: controlledText.field, toolbar: controlledText.toolbar, combo: controlledText.combo }),
+
+    setControlledField: (text) => {
+      controlledText.setField?.(text)
+      return String(controlledText.setField !== undefined)
+    },
+
+    rerenderControlledText: () => {
+      controlledText.rerender?.()
+      return String(controlledText.rerender !== undefined)
+    },
 
     closeControlledTextWindow: () => {
       controlledTextWindow?.destroy()

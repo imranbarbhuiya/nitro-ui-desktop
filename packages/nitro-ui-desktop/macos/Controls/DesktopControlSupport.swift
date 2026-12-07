@@ -74,36 +74,57 @@ final class ControlledValue {
 
 /// Keeps an editable text control in step with a value controlled from JS while the user types.
 ///
-/// React commits the new value after the change callback returns. While the field is being
-/// edited it keeps the user's text, and a value from JS is written only when it differs from
-/// every change proposed since: an echo of an older keystroke would otherwise move the caret back
-/// and break input method composition. Text that JS never accepts is reverted when editing ends.
+/// React commits a new value after the change callback returns. While the field is being edited
+/// it keeps the user's text, and a new value from JS is written only when it is not an echo of an
+/// older keystroke (which would move the caret back) and no input-method composition is in
+/// progress (the composed text is proposed again when it is committed). Callers pass only values
+/// that changed. Text that JS never accepts is reverted when editing ends.
 final class ControlledTextState {
-  private var proposals: [String] = []
+  private struct Proposal {
+    let text: String
+    let time: TimeInterval
+  }
 
-  /// Whether changes sent to JS during the current edit have not been answered yet.
+  /// React answers a change within a few run-loop turns, so an older unanswered change was
+  /// rejected and a matching value from JS is a new value, not an echo.
+  private static let echoWindow: TimeInterval = 0.5
+
+  private var proposals: [Proposal] = []
+
+  /// Whether changes sent to JS during the current edit may still be answered.
   var isAwaitingValue: Bool {
-    !proposals.isEmpty
+    removeExpired()
+    return !proposals.isEmpty
   }
 
   /// Records a change about to be sent to JS while the field is being edited.
   func propose(_ text: String) {
-    proposals.append(text)
+    removeExpired()
+    proposals.append(Proposal(text: text, time: ProcessInfo.processInfo.systemUptime))
   }
 
-  /// Returns whether `value`, just set from JS, should be written into a field showing `current`.
-  func shouldApply(_ value: String, current: String) -> Bool {
-    if let index = proposals.lastIndex(of: value) {
+  /// Returns whether `value`, newly set from JS, should be written into `field`.
+  func shouldApply(_ value: String, to field: NSTextField) -> Bool {
+    removeExpired()
+    if let editor = field.currentEditor() as? NSTextView, editor.hasMarkedText() {
+      return false
+    }
+    if let index = proposals.lastIndex(where: { $0.text == value }) {
       proposals.removeFirst(index + 1)
       // JS accepted one of the user's edits; newer keystrokes are still on their way.
-      return proposals.isEmpty && current != value
+      return proposals.isEmpty && field.stringValue != value
     }
     proposals.removeAll()
-    return current != value
+    return field.stringValue != value
   }
 
   func reset() {
     proposals.removeAll()
+  }
+
+  private func removeExpired() {
+    let cutoff = ProcessInfo.processInfo.systemUptime - Self.echoWindow
+    proposals.removeAll { $0.time < cutoff }
   }
 }
 

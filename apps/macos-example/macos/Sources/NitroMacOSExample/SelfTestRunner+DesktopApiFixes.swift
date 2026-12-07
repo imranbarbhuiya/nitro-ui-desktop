@@ -95,16 +95,20 @@ extension SelfTestRunner {
     guard let window = await waitForWindow(titled: "Controlled Text"),
           let contentView = window.contentView,
           let field = await waitFor({ self.allSubviews(of: contentView).compactMap { $0 as? NSSearchField }.first }),
+          let combo = await waitFor({ self.allSubviews(of: contentView).compactMap { $0 as? NSComboBox }.first }),
           let toolbarField = await waitFor({ window.toolbar?.items.compactMap { ($0 as? NSSearchToolbarItem)?.searchField }.first }) else {
       record("desktopApi.controls.controlledTextKeepsCaret", passed: false, detail: "fixture window missing")
       _ = apiFixBridge("closeControlledTextWindow()")
       return
     }
 
-    func typeMidString(into target: NSSearchField) async -> (text: String, caret: Int, marked: Bool) {
-      guard window.makeFirstResponder(target), let editor = target.currentEditor() as? NSTextView else {
-        return ("<no editor>", -1, false)
-      }
+    func editor(of target: NSTextField) -> NSTextView? {
+      guard window.makeFirstResponder(target) else { return nil }
+      return target.currentEditor() as? NSTextView
+    }
+
+    func typeMidString(into target: NSTextField) async -> (text: String, caret: Int, marked: Bool) {
+      guard let editor = editor(of: target) else { return ("<no editor>", -1, false) }
       editor.insertText("abc", replacementRange: editor.selectedRange())
       await sleepMs(80)
       editor.setSelectedRange(NSRange(location: 1, length: 0))
@@ -121,27 +125,55 @@ extension SelfTestRunner {
 
     let fieldResult = await typeMidString(into: field)
     let toolbarResult = await typeMidString(into: toolbarField)
+    // The combo box's suggestions change with each keystroke and are applied before its value.
+    let comboResult = await typeMidString(into: combo)
     let accepted = apiFixJSON("getControlledText()") as? [String: String] ?? [:]
     record(
       "desktopApi.controls.controlledTextKeepsCaret",
-      passed: fieldResult == ("aXkbc", 2, true) && toolbarResult == ("aXkbc", 2, true)
-        && accepted["field"] == "aXkbc" && accepted["toolbar"] == "aXkbc",
-      detail: "field=\(fieldResult) toolbar=\(toolbarResult) js=\(accepted)"
+      passed: fieldResult == ("aXkbc", 2, true) && toolbarResult == ("aXkbc", 2, true) && comboResult == ("aXkbc", 2, true)
+        && accepted == ["field": "aXkbc", "toolbar": "aXkbc", "combo": "aXkbc"],
+      detail: "field=\(fieldResult) toolbar=\(toolbarResult) combo=\(comboResult) js=\(accepted)"
     )
 
+    // An unrelated re-render with a new items array leaves the toolbar text being typed alone.
     _ = apiFixBridge("setControlledTextReject(true)")
+    var toolbarAfterRerender = ""
+    if let toolbarEditor = editor(of: toolbarField) {
+      toolbarEditor.insertText("!", replacementRange: NSRange(location: toolbarField.stringValue.utf16.count, length: 0))
+      _ = apiFixBridge("rerenderControlledText()")
+      await sleepMs(120)
+      toolbarAfterRerender = toolbarField.stringValue
+    }
+    record(
+      "desktopApi.toolbar.searchKeepsTypingAcrossRerenders",
+      passed: toolbarAfterRerender == "aXkbc!" && window.subtitle.hasPrefix("Renders: ") && window.subtitle != "Renders: 0",
+      detail: "text='\(toolbarAfterRerender)' subtitle='\(window.subtitle)'"
+    )
+
     var whileEditing = ""
-    if window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView {
-      editor.insertText("!", replacementRange: NSRange(location: field.stringValue.utf16.count, length: 0))
+    var afterLaterValue = ""
+    if let fieldEditor = editor(of: field) {
+      fieldEditor.insertText("!", replacementRange: NSRange(location: field.stringValue.utf16.count, length: 0))
       await sleepMs(80)
       whileEditing = field.stringValue
+      // Delete the rejected character again, then let JS set that text a moment later.
+      fieldEditor.setSelectedRange(NSRange(location: field.stringValue.utf16.count - 1, length: 1))
+      fieldEditor.insertText("", replacementRange: fieldEditor.selectedRange())
+      await sleepMs(700)
+      _ = apiFixBridge("setControlledField('aXkbc!')")
+      await sleepMs(120)
+      afterLaterValue = field.stringValue
+      _ = apiFixBridge("setControlledField('aXkbc')")
+      await sleepMs(80)
+      fieldEditor.insertText("?", replacementRange: NSRange(location: field.stringValue.utf16.count, length: 0))
+      await sleepMs(80)
     }
     _ = window.makeFirstResponder(nil)
     await sleepMs(80)
     record(
       "desktopApi.controls.controlledTextRevertsRejectedEdit",
-      passed: whileEditing == "aXkbc!" && field.stringValue == "aXkbc",
-      detail: "whileEditing='\(whileEditing)' afterEditing='\(field.stringValue)'"
+      passed: whileEditing == "aXkbc!" && afterLaterValue == "aXkbc!" && field.stringValue == "aXkbc",
+      detail: "whileEditing='\(whileEditing)' laterJsValue='\(afterLaterValue)' afterEditing='\(field.stringValue)'"
     )
     _ = apiFixBridge("closeControlledTextWindow()")
     await sleepMs(60)

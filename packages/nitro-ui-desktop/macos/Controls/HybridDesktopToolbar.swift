@@ -128,7 +128,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
   var items: [ToolbarItemConfig] = [] {
     didSet {
       controlled.valueDidChange()
-      syncItems()
+      syncItems(previous: oldValue)
     }
   }
 
@@ -298,7 +298,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     }
   }
 
-  private func syncItems() {
+  private func syncItems(previous: [ToolbarItemConfig]) {
     guard let toolbar else { return }
     let nextSig = structureSignature()
     if nextSig != lastStructureSignature {
@@ -348,11 +348,19 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         if let searchItem = searchItems[config.id] {
           searchItem.searchField.placeholderString = config.placeholder ?? "Search"
           searchItem.isEnabled = !(config.disabled ?? false)
-          // Without `searchValue` the field is uncontrolled and keeps what the user typed.
-          if let desired = config.searchValue, let textState = searchDelegates[config.id]?.textState,
-             textState.shouldApply(desired, current: searchItem.searchField.stringValue) {
-            DesktopControlHelpers.applyWithoutAnimation {
-              searchItem.searchField.stringValue = desired
+          // Without `searchValue` the field is uncontrolled and keeps what the user typed. A
+          // controlled value is written only when it changed, so unrelated item updates never
+          // touch the text being typed.
+          if let textState = searchDelegates[config.id]?.textState {
+            let previousValue = previous.first { $0.id == config.id }?.searchValue
+            if let desired = config.searchValue {
+              if desired != previousValue && textState.shouldApply(desired, to: searchItem.searchField) {
+                DesktopControlHelpers.applyWithoutAnimation {
+                  searchItem.searchField.stringValue = desired
+                }
+              }
+            } else {
+              textState.reset()
             }
           }
         }

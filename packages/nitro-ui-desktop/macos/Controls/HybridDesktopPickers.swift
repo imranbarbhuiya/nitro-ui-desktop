@@ -219,7 +219,10 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
       comboBox.removeAllItems()
       comboBox.addItems(withObjectValues: items)
       isApplyingProgrammatically = false
-      applyValue()
+      // While the user types, the field keeps their text; `value` arrives separately.
+      if comboBox.currentEditor() == nil {
+        showValue()
+      }
       layoutNode.markDirty()
     }
   }
@@ -227,7 +230,9 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
   var value: String = "" {
     didSet {
       controlled.valueDidChange()
-      applyValue()
+      if value != oldValue && textState.shouldApply(value, to: comboBox) {
+        showValue()
+      }
     }
   }
 
@@ -303,7 +308,7 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
       guard let self else { return }
       self.handleSubmit()
       self.textState.reset()
-      self.applyValue()
+      self.showValue()
     }
     actionProxy.onAction = { [weak self] _ in
       self?.handleSubmit()
@@ -337,12 +342,14 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
     DesktopControlHelpers.detachAction(of: comboBox, proxy: actionProxy, host: view)
   }
 
-  private func applyValue() {
-    guard textState.shouldApply(value, current: comboBox.stringValue) else { return }
+  /// Shows `value` and selects the matching item.
+  private func showValue() {
     isApplyingProgrammatically = true
     defer { isApplyingProgrammatically = false }
     DesktopControlHelpers.applyWithoutAnimation {
-      self.comboBox.stringValue = self.value
+      if self.comboBox.stringValue != self.value {
+        self.comboBox.stringValue = self.value
+      }
       if let idx = self.items.firstIndex(of: self.value), self.comboBox.indexOfSelectedItem != idx {
         self.comboBox.selectItem(at: idx)
       }
@@ -357,7 +364,7 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
     if isEditing {
       textState.propose(proposed)
     }
-    controlled.propose(restore: { if !isEditing { applyValue() } }) {
+    controlled.propose(restore: { if !isEditing { showValue() } }) {
       try onValueChangeListener?.callSync(proposed)
     }
   }
@@ -428,7 +435,9 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
   var value: String = "" {
     didSet {
       controlled.valueDidChange()
-      applyValue()
+      if value != oldValue && textState.shouldApply(value, to: searchField) {
+        showValue()
+      }
     }
   }
 
@@ -491,7 +500,7 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     delegateProxy.onEndEditing = { [weak self] in
       guard let self else { return }
       self.textState.reset()
-      self.applyValue()
+      self.showValue()
     }
     delegateProxy.onSubmit = { [weak self] in
       self?.handleSubmit()
@@ -548,8 +557,8 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     DesktopControlHelpers.detachAction(of: searchField, proxy: actionProxy, host: view)
   }
 
-  private func applyValue() {
-    guard textState.shouldApply(value, current: searchField.stringValue) else { return }
+  private func showValue() {
+    guard searchField.stringValue != value else { return }
     isApplyingProgrammatically = true
     defer { isApplyingProgrammatically = false }
     DesktopControlHelpers.applyWithoutAnimation {
@@ -569,7 +578,7 @@ final class HybridDesktopSearchField: HybridNativeDesktopSearchFieldSpec {
     if isEditing {
       textState.propose(proposed)
     }
-    controlled.propose(restore: { if !isEditing { applyValue() } }) {
+    controlled.propose(restore: { if !isEditing { showValue() } }) {
       try onValueChangeListener?.callSync(proposed)
     }
   }
