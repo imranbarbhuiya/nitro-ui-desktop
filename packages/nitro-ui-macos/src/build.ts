@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ResolvedMacOSConfig } from './config'
 import { directoryExists, displayPath, fileExists, isMissingFile, writeChanged } from './files'
 import { packageDirectory, resolutionRoots } from './packageDirectory'
@@ -183,6 +183,57 @@ export async function resolveBundleInputs(root: string, config: ResolvedMacOSCon
   return { icon: icon, infoPlist: infoPlist, entitlements: entitlements }
 }
 
+/** The .icns made from a .png icon, reused until the .png changes. */
+const PNG_ICON_CACHE = '.nitro/macos/icon/AppIcon.icns'
+
+export async function convertPngIcon(options: { root: string; iconSource: string; verbose?: boolean }): Promise<void> {
+  const { root, iconSource, verbose } = options
+  const cached = join(root, PNG_ICON_CACHE)
+  const stampPath = `${cached}.source`
+  const source = await stat(iconSource)
+  const stamp = JSON.stringify({ path: iconSource, size: source.size, modified: source.mtimeMs })
+  let previous: string | undefined
+  try {
+    previous = await readFile(stampPath, 'utf8')
+  } catch (error) {
+    if (isMissingFile(error) === false) throw error
+  }
+  if (previous === stamp && (await fileExists(cached))) return
+
+  const tempDir = await mkdtemp(join(tmpdir(), 'nitro-macos-icon-'))
+  try {
+    const iconsetDir = join(tempDir, 'AppIcon.iconset')
+    await mkdir(iconsetDir, { recursive: true })
+    const sizes: { name: string; pixels: number }[] = [
+      { name: 'icon_16x16.png', pixels: 16 },
+      { name: 'icon_16x16@2x.png', pixels: 32 },
+      { name: 'icon_32x32.png', pixels: 32 },
+      { name: 'icon_32x32@2x.png', pixels: 64 },
+      { name: 'icon_128x128.png', pixels: 128 },
+      { name: 'icon_128x128@2x.png', pixels: 256 },
+      { name: 'icon_256x256.png', pixels: 256 },
+      { name: 'icon_256x256@2x.png', pixels: 512 },
+      { name: 'icon_512x512.png', pixels: 512 },
+      { name: 'icon_512x512@2x.png', pixels: 1024 },
+    ]
+    await Promise.all(
+      sizes.map((size) =>
+        // sips echoes the source and output paths of every resize.
+        runQuiet(['sips', '-z', String(size.pixels), String(size.pixels), iconSource, '--out', join(iconsetDir, size.name)], {
+          cwd: root,
+          verbose: verbose,
+          filter: showNothing,
+        }),
+      ),
+    )
+    await mkdir(dirname(cached), { recursive: true })
+    await runQuiet(['iconutil', '-c', 'icns', iconsetDir, '-o', cached], { cwd: root, verbose: verbose })
+    await writeChanged(stampPath, stamp)
+  } finally {
+    await rm(tempDir, { recursive: true, force: true })
+  }
+}
+
 async function installAppIcon(options: {
   root: string
   iconSource: string | undefined
@@ -203,35 +254,8 @@ async function installAppIcon(options: {
     return true
   }
   if (ext === '.png') {
-    const tempDir = await mkdtemp(join(tmpdir(), 'nitro-macos-icon-'))
-    try {
-      const iconsetDir = join(tempDir, 'AppIcon.iconset')
-      await mkdir(iconsetDir, { recursive: true })
-      const sizes: { name: string; pixels: number }[] = [
-        { name: 'icon_16x16.png', pixels: 16 },
-        { name: 'icon_16x16@2x.png', pixels: 32 },
-        { name: 'icon_32x32.png', pixels: 32 },
-        { name: 'icon_32x32@2x.png', pixels: 64 },
-        { name: 'icon_128x128.png', pixels: 128 },
-        { name: 'icon_128x128@2x.png', pixels: 256 },
-        { name: 'icon_256x256.png', pixels: 256 },
-        { name: 'icon_256x256@2x.png', pixels: 512 },
-        { name: 'icon_512x512.png', pixels: 512 },
-        { name: 'icon_512x512@2x.png', pixels: 1024 },
-      ]
-      for (const size of sizes) {
-        const out = join(iconsetDir, size.name)
-        // sips echoes the source and output paths of every resize.
-        await runQuiet(['sips', '-z', String(size.pixels), String(size.pixels), iconSource, '--out', out], {
-          cwd: root,
-          verbose: verbose,
-          filter: showNothing,
-        })
-      }
-      await runQuiet(['iconutil', '-c', 'icns', iconsetDir, '-o', icnsDestination], { cwd: root, verbose: verbose })
-    } finally {
-      await rm(tempDir, { recursive: true, force: true })
-    }
+    await convertPngIcon({ root: root, iconSource: iconSource, verbose: verbose })
+    await copyFile(join(root, PNG_ICON_CACHE), icnsDestination)
     return true
   }
   throw new Error(`Unsupported icon format "${iconSource}". Provide a .icns, .iconset directory, or .png file.`)
@@ -424,15 +448,6 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     workerArgs.push('--framework-source', frameworkSource)
   }
 
-  await run(workerArgs, {
-    cwd: root,
-    verbose: verbose,
-    env: {
-      ...process.env,
-      NITRO_UI_MACOS_BUNDLER_INLINE_PLATFORM: join(bundlerDir, 'src/inlinePlatform.ts'),
-    },
-  })
-
   const swiftBaseArgs = [
     'swift',
     'build',
@@ -445,6 +460,18 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     '--scratch-path',
     scratchDir,
   ]
+  // SwiftPM reports where the executable goes while the JS bundles, instead of after the native build.
+  const binPath = runCapture([...swiftBaseArgs, '--show-bin-path'], { cwd: root })
+
+  await run(workerArgs, {
+    cwd: root,
+    verbose: verbose,
+    env: {
+      ...process.env,
+      NITRO_UI_MACOS_BUNDLER_INLINE_PLATFORM: join(bundlerDir, 'src/inlinePlatform.ts'),
+    },
+  })
+  const binPathResult = await binPath
 
   const swiftBuildArgs = [...swiftBaseArgs]
   if (options.jobs !== undefined) {
@@ -477,7 +504,6 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     throw new Error(`macOS native build failed. See the Swift compiler diagnostics above.${hint}`)
   }
 
-  const binPathResult = await runCapture([...swiftBaseArgs, '--show-bin-path'], { cwd: root })
   if (binPathResult.exitCode !== 0 || binPathResult.stdout.trim() === '') {
     throw new Error(`Could not determine Swift build output directory: ${binPathResult.stderr.trim()}`)
   }

@@ -41,14 +41,17 @@ export async function verifyMacOSToolchain(cwd: string): Promise<MacOSToolchain>
     throw new Error('nitro-ui-macos native builds require macOS with Xcode and Swift 6.4 or newer.')
   }
 
-  let sdkResult: { stdout: string; stderr: string; exitCode: number }
-  try {
-    sdkResult = await runCapture(['xcrun', '--sdk', 'macosx', '--show-sdk-version'], { cwd: cwd })
-  } catch {
-    throw new Error(
-      'Xcode Command Line Tools (`xcrun`) were not found. Install Xcode 27+ (with Swift 6.4+) and select it with `sudo xcode-select -s /Applications/Xcode.app`.',
-    )
-  }
+  // The SDK lookup and the Swift version check are independent, and each takes a moment on a cold start.
+  const [sdkResult, swiftResult] = await Promise.all([
+    runCapture(['xcrun', '--sdk', 'macosx', '--show-sdk-version'], { cwd: cwd }).catch(() => {
+      throw new Error(
+        'Xcode Command Line Tools (`xcrun`) were not found. Install Xcode 27+ (with Swift 6.4+) and select it with `sudo xcode-select -s /Applications/Xcode.app`.',
+      )
+    }),
+    runCapture(['swift', '--version'], { cwd: cwd }).catch(() => {
+      throw new Error('`swift` was not found in PATH. Install Xcode 27+ with Swift 6.4+.')
+    }),
+  ])
   const sdkVersion = sdkResult.stdout.trim()
   if (sdkResult.exitCode !== 0 || sdkVersion === '') {
     throw new Error(
@@ -58,12 +61,6 @@ export async function verifyMacOSToolchain(cwd: string): Promise<MacOSToolchain>
     )
   }
 
-  let swiftResult: { stdout: string; stderr: string; exitCode: number }
-  try {
-    swiftResult = await runCapture(['swift', '--version'], { cwd: cwd })
-  } catch {
-    throw new Error('`swift` was not found in PATH. Install Xcode 27+ with Swift 6.4+.')
-  }
   const combined = `${swiftResult.stdout}\n${swiftResult.stderr}`
   if (swiftResult.exitCode !== 0) {
     throw new Error(`\`swift --version\` failed (${swiftResult.exitCode}): ${combined.trim()}`)

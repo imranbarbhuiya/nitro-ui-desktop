@@ -406,6 +406,22 @@ export async function discoverMacModules(
   return { included: included, skipped: skipped }
 }
 
+const SOURCE_PATTERN = new Bun.Glob('**/*.{ts,tsx}')
+
+/** The module's TypeScript sources, sorted, without descending into its node_modules or generated code. */
+async function moduleSources(directory: string): Promise<string[]> {
+  const sources: string[] = []
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'nitrogen') continue
+    if (entry.isDirectory()) {
+      for await (const path of SOURCE_PATTERN.scan({ cwd: join(directory, entry.name) })) sources.push(`${entry.name}/${path}`)
+    } else if (SOURCE_PATTERN.match(entry.name)) {
+      sources.push(entry.name)
+    }
+  }
+  return sources.sort()
+}
+
 export async function generateMacModules(options: {
   root: string
   searchRoots: string[]
@@ -449,13 +465,7 @@ export async function generateMacModules(options: {
 
     const hash = createHash('sha256')
     hash.update(nitrogenManifest)
-    const glob = new Bun.Glob('**/*.{ts,tsx}')
-    const sources: string[] = []
-    for await (const path of glob.scan({ cwd: module.directory })) {
-      if (path.startsWith('node_modules/') || path.startsWith('nitrogen/')) continue
-      sources.push(path)
-    }
-    sources.sort()
+    const sources = await moduleSources(module.directory)
     const inputs = [configFilename, 'package.json', ...sources]
     for (const input of inputs) {
       const path = join(module.directory, input)
