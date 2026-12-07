@@ -34,6 +34,15 @@ class NitroScrollViewBase: NSScrollView, InteractionControllableView {
 
   override var isFlipped: Bool { true }
 
+  /// Content is laid out against the full bounds, as on iOS, so the scrollers always overlay it.
+  /// AppKit sets every scroll view to the user's preferred style when that preference changes (for
+  /// example when a mouse is connected), and legacy scrollers would shrink the clip view under
+  /// content laid out for the full size.
+  override var scrollerStyle: NSScroller.Style {
+    get { super.scrollerStyle }
+    set { super.scrollerStyle = .overlay }
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard isUserInteractionEnabled, !isHidden, alphaValue > 0.01 else {
       return nil

@@ -11,6 +11,7 @@ extension SelfTestRunner {
 
     await runListCellAccountingChecks(contentView: contentView)
     await runListShortRowFillChecks(contentView: contentView)
+    runOverlayScrollerChecks(contentView: contentView)
 
     await resetListFixture(contentView: contentView)
   }
@@ -117,5 +118,27 @@ extension SelfTestRunner {
     _ = evalJS("globalThis.__nitroListBridge.setEstimatedItemSize(56); 'ok'")
     _ = evalJS("globalThis.__nitroListBridge.loadBulk(60); 'ok'")
     await sleepMs(120)
+  }
+
+  // MARK: - Overlay scrollers
+
+  /// AppKit sets every scroll view to the user's preferred scroller style when the preference
+  /// changes, through the `scrollerStyle` setter. Content is laid out for the full width, so the
+  /// list and scroll views keep overlay scrollers that don't shrink the clip view.
+  private func runOverlayScrollerChecks(contentView: NSView) {
+    let scrollViews = allSubviews(in: contentView).compactMap { $0 as? NSScrollView }
+      .filter { !($0.documentView is NSTextView) }
+    var details: [String] = []
+    var passed = scrollViews.count >= 3
+    for scrollView in scrollViews {
+      scrollView.scrollerStyle = .legacy
+      scrollView.tile()
+      let style = scrollView.scrollerStyle
+      let clipWidth = scrollView.contentView.frame.width
+      passed = passed && style == .overlay && abs(clipWidth - scrollView.bounds.width) < 0.5
+      details.append("\(type(of: scrollView)) style=\(style.rawValue) clip=\(clipWidth) bounds=\(scrollView.bounds.width)")
+      scrollView.scrollerStyle = .overlay
+    }
+    record("listFix.overlayScrollersKept", passed: passed, detail: details.joined(separator: " | "))
   }
 }
