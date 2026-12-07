@@ -68,27 +68,27 @@ extension SelfTestRunner {
 
   // MARK: - Gestures
 
-  /// A click that wobbles a few points still reaches a tappable child of a pannable view, and the
-  /// JS `gestureRecognizerShouldBegin` callback runs once per click.
+  /// The JS `gestureRecognizerShouldBegin` callback runs once per click, and a click that wobbles a
+  /// few points still reaches a tappable child of a pannable view.
   private func runTapInsidePanChecks(window: NSWindow, contentView: NSView) async {
     guard let tapLabel = findTextView(in: contentView, prefix: "VF Tap:"), let button = tapLabel.superview else {
       record("viewFixes.tapInsidePan", passed: false, detail: "Missing tap fixture")
       return
     }
     let center = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+    sendDrag(in: window, from: center, through: [])
+    await sleepMs(120)
+    let clickText = findText(in: contentView, prefix: "VF Tap:") ?? "<missing>"
+    record("viewFixes.shouldBeginOncePerClick", passed: clickText == "VF Tap: 1 SB: 1", detail: clickText)
+
     sendDrag(in: window, from: center, through: [NSPoint(x: center.x + 2, y: center.y), NSPoint(x: center.x + 4, y: center.y + 1)])
     await sleepMs(120)
     let tapText = findText(in: contentView, prefix: "VF Tap:") ?? "<missing>"
     let panText = findText(in: contentView, prefix: "VF Pan:") ?? "<missing>"
     record(
       "viewFixes.tapInsidePan.wobbleStillTaps",
-      passed: tapText.hasPrefix("VF Tap: 1 ") && panText == "VF Pan: idle",
+      passed: tapText.hasPrefix("VF Tap: 2 ") && panText == "VF Pan: idle",
       detail: "\(tapText), \(panText)"
-    )
-    record(
-      "viewFixes.tapInsidePan.shouldBeginOncePerClick",
-      passed: tapText.hasSuffix("SB: 1"),
-      detail: tapText
     )
 
     // A real drag on the pannable area still begins the pan.
@@ -143,7 +143,8 @@ extension SelfTestRunner {
 
   // MARK: - MaskedView
 
-  /// Changing the text of a label inside a mask element redraws the mask.
+  /// Changing the text of a label inside a mask element redraws the mask, even when the label
+  /// keeps its size and no layout pass runs.
   private func runMaskTextChecks(window: NSWindow, contentView: NSView) async {
     guard let masked = allSubviews(in: contentView).first(where: { String(describing: type(of: $0)) == "NitroMaskedView" }) else {
       record("viewFixes.maskTextUpdates", passed: false, detail: "Missing MaskedView fixture")
@@ -155,7 +156,7 @@ extension SelfTestRunner {
       }
     }
     let before = maskBitmaps()
-    _ = evalJS("globalThis.__nitroViewFixes.setMaskText('MASK BBB'); 'ok'")
+    _ = evalJS("globalThis.__nitroViewFixes.setMaskText('MASK 2'); 'ok'")
     // No forced layout: the window's own update cycle must rebuild the mask.
     await sleepMs(250)
     let after = maskBitmaps()

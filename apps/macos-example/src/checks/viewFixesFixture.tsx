@@ -26,12 +26,32 @@ declare global {
   var gc: (() => void) | undefined
 }
 
+let setMaskLabelText: ((text: string) => void) | undefined
+
+/**
+ * Holds its own state so a text change re-renders only this label, not the MaskedView. Tabular
+ * digits keep the size unchanged, so the change triggers no layout pass either.
+ */
+function MaskLabel() {
+  const [text, setText] = useState('MASK 1')
+  useEffect(() => {
+    setMaskLabelText = setText
+    return () => {
+      setMaskLabelText = undefined
+    }
+  }, [])
+  return (
+    <Text fontSize={28} fontWeight="bold" color="#000000" numberOfLines={1}>
+      {text}
+    </Text>
+  )
+}
+
 /** Fixtures for the native view, gesture and animation checks in `SelfTestRunner+ViewFixes.swift`. */
 export function ViewFixesFixture() {
   const [tapCount, setTapCount] = useState(0)
   const [shouldBeginCount, setShouldBeginCount] = useState(0)
   const [panState, setPanState] = useState('idle')
-  const [maskText, setMaskText] = useState('MASK A')
   const delayedBoxRef = useRef<ViewRef | null>(null)
   const pausedBoxRef = useRef<ViewRef | null>(null)
 
@@ -56,7 +76,9 @@ export function ViewFixesFixture() {
 
   useEffect(() => {
     globalThis.__nitroViewFixes = {
-      setMaskText,
+      setMaskText(text) {
+        setMaskLabelText?.(text)
+      },
       startDropped(delaySeconds) {
         const box = delayedBoxRef.current
         if (box === null) return
@@ -114,9 +136,7 @@ export function ViewFixesFixture() {
         layout={{ width: 240, height: 54 }}
         maskElement={
           <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-            <Text fontSize={28} fontWeight="bold" color="#000000">
-              {maskText}
-            </Text>
+            <MaskLabel />
           </View>
         }
       >
