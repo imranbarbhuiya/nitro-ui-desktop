@@ -398,6 +398,16 @@ extension SelfTestRunner {
     window.setContentSize(NSSize(width: 900, height: 600))
     guard await clickTab("Tab:Split", in: window, contentView: contentView) else { return }
     await sleepMs(260)
+
+    // The gallery's split sits below the tab chips, not under the titlebar, so its toolbar must not track the
+    // sidebar divider: AppKit would draw a titlebar background over the top of its columns.
+    let toolbarIds = window.toolbar?.items.map(\.itemIdentifier) ?? []
+    let splitOwnsToolbar = window.toolbar?.identifier.hasPrefix("NitroNavigationSplitToolbar") ?? false
+    record(
+      "split.nestedToolbarSkipsTrackingSeparator",
+      passed: splitOwnsToolbar && !toolbarIds.contains(.sidebarTrackingSeparator),
+      detail: "toolbar=\(window.toolbar?.identifier ?? "none") items=\(toolbarIds.map(\.rawValue))"
+    )
     contentView.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
 

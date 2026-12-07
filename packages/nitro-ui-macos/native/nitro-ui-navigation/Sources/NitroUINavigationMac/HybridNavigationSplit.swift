@@ -532,6 +532,9 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
 
   private func handleSplitDidLayout() {
     evaluateCollapsedState()
+    if windowToolbar.installedWindow != nil && windowToolbar.delegate.tracksSidebar != startsUnderTitlebar {
+      applyWindowChrome()
+    }
     if !hasAppliedInitialSidebarWidth {
       applyPreferredSidebarWidthIfPossible()
     }
@@ -571,10 +574,19 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     windowToolbar.update()
   }
 
+  /// Whether the split's top edge is under the window's titlebar. Only then may the toolbar track the sidebar
+  /// divider: AppKit draws a titlebar background across the top of every column that has a titlebar section,
+  /// which would cover a split placed lower in the window.
+  private var startsUnderTitlebar: Bool {
+    guard let window = hostView.window else { return true }
+    return hostView.convert(hostView.bounds, to: nil).maxY >= window.contentLayoutRect.maxY - 1
+  }
+
   private func applyWindowChrome() {
     let topScreen = topDetailScreen
     let delegate = windowToolbar.delegate
     delegate.showsSidebarToggle = showsSidebarToggle
+    delegate.tracksSidebar = startsUnderTitlebar
     delegate.isSidebarToggleEnabled = !isCollapsed
     delegate.showsBackButton = canGoBack
     delegate.headerTint = topScreen?.headerTint

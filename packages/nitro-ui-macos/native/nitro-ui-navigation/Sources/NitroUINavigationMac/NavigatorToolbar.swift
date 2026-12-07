@@ -29,6 +29,8 @@ final class NavigatorToolbarDelegate: NSObject, NSToolbarDelegate, NSToolbarItem
   private let hasSidebar: Bool
 
   var showsSidebarToggle = false
+  /// Whether the toolbar follows the sidebar divider, giving each column its own titlebar section.
+  var tracksSidebar = true
   var isSidebarToggleEnabled = true
   var showsBackButton = false
   var headerTint: NSColor? {
@@ -50,7 +52,9 @@ final class NavigatorToolbarDelegate: NSObject, NSToolbarDelegate, NSToolbarItem
       if showsSidebarToggle {
         items.append(.toggleSidebar)
       }
-      items.append(.sidebarTrackingSeparator)
+      if tracksSidebar {
+        items.append(.sidebarTrackingSeparator)
+      }
     }
     if showsBackButton {
       items.append(backItemIdentifier)
