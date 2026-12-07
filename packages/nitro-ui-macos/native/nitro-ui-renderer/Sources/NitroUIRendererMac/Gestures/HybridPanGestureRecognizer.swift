@@ -14,9 +14,10 @@ private final class PanActionTarget: NSObject {
   }
 }
 
-final class NitroPanGestureRecognizer: NSGestureRecognizer {
+final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginRecognizer {
   var minimumNumberOfTouches: Int = 1
   var maximumNumberOfTouches: Int = Int.max
+  var shouldBegin: (() -> Bool)?
 
   private var startWindowPoint: NSPoint?
   private var currentWindowPoint: NSPoint?
@@ -26,6 +27,9 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer {
   private var trackingPan = false
 
   private static weak var claimedMouseDownEvent: NSEvent?
+  /// Movement before the pan begins, like UIKit's pan hysteresis. It stays below the tap's
+  /// 12 pt tolerance, so a click that wobbles a little still reaches a tappable child.
+  private static let beginDistance: CGFloat = 10
 
   override func mouseDown(with event: NSEvent) {
     guard isEnabled, let view = self.view else {
@@ -45,7 +49,7 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer {
       state = .failed
       return
     }
-    if let shouldBegin = delegate?.gestureRecognizerShouldBegin?(self), !shouldBegin {
+    if let shouldBegin, !shouldBegin() {
       state = .failed
       return
     }
@@ -76,6 +80,10 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer {
     currentWindowPoint = location
 
     if state == .possible {
+      guard let start = startWindowPoint,
+            hypot(location.x - start.x, location.y - start.y) >= Self.beginDistance else {
+        return
+      }
       state = .began
     } else if state == .began || state == .changed {
       state = .changed
@@ -130,9 +138,6 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer {
 
 final class HybridPanGestureRecognizer: HybridPanGestureRecognizerSpec, HybridGestureRecognizer {
   let gestureRecognizer = NitroPanGestureRecognizer()
-  private lazy var recognitionDelegate = GestureRecognizerDelegate(self) { recognizer, view in
-    try recognizer.gestureRecognizerShouldBegin?.callSync((recognizer, view)) ?? true
-  }
   private var actionTarget: PanActionTarget?
   weak var owner: (any HybridViewSpec)?
   var gestureRecognizerShouldBegin: (any Callback<(any HybridPanGestureRecognizerSpec, any HybridViewSpec), Bool>)?
@@ -144,12 +149,15 @@ final class HybridPanGestureRecognizer: HybridPanGestureRecognizerSpec, HybridGe
       self?.handlePan()
     }
     actionTarget = target
-    gestureRecognizer.delegate = recognitionDelegate
+    installShouldBegin { recognizer, view in
+      try recognizer.gestureRecognizerShouldBegin?.callSync((recognizer, view)) ?? true
+    }
     gestureRecognizer.target = target
     gestureRecognizer.action = #selector(PanActionTarget.handlePan(_:))
   }
 
   func dispose() {
+    gestureRecognizer.shouldBegin = nil
     gestureRecognizerShouldBegin = nil
     onPan = nil
     actionTarget = nil
@@ -159,17 +167,23 @@ final class HybridPanGestureRecognizer: HybridPanGestureRecognizerSpec, HybridGe
   var maximumNumberOfTouches: Double {
     get { Double(gestureRecognizer.maximumNumberOfTouches) }
     set {
-      if newValue.isInfinite || newValue >= Double(Int.max) {
-        gestureRecognizer.maximumNumberOfTouches = Int.max
-      } else {
-        gestureRecognizer.maximumNumberOfTouches = max(0, Int(newValue))
+      do {
+        gestureRecognizer.maximumNumberOfTouches = try gestureCount(newValue, atLeast: 0, name: "maximumNumberOfTouches")
+      } catch {
+        UIErrorHandler.report(error)
       }
     }
   }
 
   var minimumNumberOfTouches: Double {
     get { Double(gestureRecognizer.minimumNumberOfTouches) }
-    set { gestureRecognizer.minimumNumberOfTouches = max(0, Int(newValue)) }
+    set {
+      do {
+        gestureRecognizer.minimumNumberOfTouches = try gestureCount(newValue, atLeast: 0, name: "minimumNumberOfTouches")
+      } catch {
+        UIErrorHandler.report(error)
+      }
+    }
   }
 
   func translation(inParent: any HybridViewSpec) throws -> Point {

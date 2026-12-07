@@ -18,10 +18,11 @@ private final class TapActionTarget: NSObject {
 /// - Honors `numberOfTapsRequired` and `numberOfTouchesRequired` (> 1 never fires for a 1-pointer mouse click)
 /// - Deepest enabled recognizer claims the click; ancestors do not fire simultaneously
 /// - Fails when the pointer drags outside bounds or beyond movement tolerance before mouse-up
-final class NitroTapGestureRecognizer: NSGestureRecognizer {
+final class NitroTapGestureRecognizer: NSGestureRecognizer, NitroShouldBeginRecognizer {
   var numberOfTapsRequired: Int = 1
   var numberOfTouchesRequired: Int = 1
   var accessibilityPressHandler: (() -> Bool)?
+  var shouldBegin: (() -> Bool)?
 
   private var downWindowPoint: NSPoint?
   private var trackingClick = false
@@ -47,7 +48,7 @@ final class NitroTapGestureRecognizer: NSGestureRecognizer {
       state = .failed
       return
     }
-    if let shouldBegin = delegate?.gestureRecognizerShouldBegin?(self), !shouldBegin {
+    if let shouldBegin, !shouldBegin() {
       state = .failed
       return
     }
@@ -108,9 +109,6 @@ final class NitroTapGestureRecognizer: NSGestureRecognizer {
 
 final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGestureRecognizer {
   let gestureRecognizer = NitroTapGestureRecognizer()
-  private lazy var recognitionDelegate = GestureRecognizerDelegate(self) { recognizer, view in
-    try recognizer.gestureRecognizerShouldBegin?.callSync((recognizer, view)) ?? true
-  }
   private var actionTarget: TapActionTarget?
   weak var owner: (any HybridViewSpec)?
   var gestureRecognizerShouldBegin: (any Callback<(any HybridTapGestureRecognizerSpec, any HybridViewSpec), Bool>)?
@@ -122,13 +120,14 @@ final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGe
       self?.handleTap()
     }
     actionTarget = target
-    gestureRecognizer.delegate = recognitionDelegate
+    installShouldBegin { recognizer, view in
+      try recognizer.gestureRecognizerShouldBegin?.callSync((recognizer, view)) ?? true
+    }
     gestureRecognizer.target = target
     gestureRecognizer.action = #selector(TapActionTarget.handleTap(_:))
     gestureRecognizer.accessibilityPressHandler = { [weak self] in
       guard let self, self.gestureRecognizer.isEnabled, self.owner != nil else { return false }
-      if let shouldBegin = self.gestureRecognizer.delegate?.gestureRecognizerShouldBegin?(self.gestureRecognizer),
-         !shouldBegin {
+      if let shouldBegin = self.gestureRecognizer.shouldBegin, !shouldBegin() {
         return false
       }
       self.handleTap()
@@ -138,6 +137,7 @@ final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGe
 
   func dispose() {
     gestureRecognizer.accessibilityPressHandler = nil
+    gestureRecognizer.shouldBegin = nil
     gestureRecognizerShouldBegin = nil
     onTap = nil
     actionTarget = nil
@@ -146,12 +146,24 @@ final class HybridTapGestureRecognizer: HybridTapGestureRecognizerSpec, HybridGe
 
   var numberOfTapsRequired: Double {
     get { Double(gestureRecognizer.numberOfTapsRequired) }
-    set { gestureRecognizer.numberOfTapsRequired = max(1, Int(newValue)) }
+    set {
+      do {
+        gestureRecognizer.numberOfTapsRequired = try gestureCount(newValue, atLeast: 1, name: "numberOfTapsRequired")
+      } catch {
+        UIErrorHandler.report(error)
+      }
+    }
   }
 
   var numberOfTouchesRequired: Double {
     get { Double(gestureRecognizer.numberOfTouchesRequired) }
-    set { gestureRecognizer.numberOfTouchesRequired = max(1, Int(newValue)) }
+    set {
+      do {
+        gestureRecognizer.numberOfTouchesRequired = try gestureCount(newValue, atLeast: 1, name: "numberOfTouchesRequired")
+      } catch {
+        UIErrorHandler.report(error)
+      }
+    }
   }
 
   private func handleTap() {

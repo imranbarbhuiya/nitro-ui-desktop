@@ -14,11 +14,12 @@ private final class LongPressActionTarget: NSObject {
   }
 }
 
-final class NitroLongPressGestureRecognizer: NSGestureRecognizer {
+final class NitroLongPressGestureRecognizer: NSGestureRecognizer, NitroShouldBeginRecognizer {
   var minimumPressDuration: TimeInterval = 0.5
   var allowableMovement: CGFloat = 10.0
   var numberOfTapsRequired: Int = 0
   var numberOfTouchesRequired: Int = 1
+  var shouldBegin: (() -> Bool)?
 
   private var startWindowPoint: NSPoint?
   private var trackingPress = false
@@ -47,7 +48,7 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer {
       state = .failed
       return
     }
-    if let shouldBegin = delegate?.gestureRecognizerShouldBegin?(self), !shouldBegin {
+    if let shouldBegin, !shouldBegin() {
       state = .failed
       return
     }
@@ -115,9 +116,6 @@ final class NitroLongPressGestureRecognizer: NSGestureRecognizer {
 
 final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSpec, HybridGestureRecognizer {
   let gestureRecognizer = NitroLongPressGestureRecognizer()
-  private lazy var recognitionDelegate = GestureRecognizerDelegate(self) { recognizer, view in
-    try recognizer.gestureRecognizerShouldBegin?.callSync((recognizer, view)) ?? true
-  }
   private var actionTarget: LongPressActionTarget?
   weak var owner: (any HybridViewSpec)?
   var gestureRecognizerShouldBegin: (any Callback<(any HybridLongPressGestureRecognizerSpec, any HybridViewSpec), Bool>)?
@@ -129,12 +127,15 @@ final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSp
       self?.handleLongPress()
     }
     actionTarget = target
-    gestureRecognizer.delegate = recognitionDelegate
+    installShouldBegin { recognizer, view in
+      try recognizer.gestureRecognizerShouldBegin?.callSync((recognizer, view)) ?? true
+    }
     gestureRecognizer.target = target
     gestureRecognizer.action = #selector(LongPressActionTarget.handleLongPress(_:))
   }
 
   func dispose() {
+    gestureRecognizer.shouldBegin = nil
     gestureRecognizerShouldBegin = nil
     onLongPress = nil
     actionTarget = nil
@@ -153,12 +154,24 @@ final class HybridLongPressGestureRecognizer: HybridLongPressGestureRecognizerSp
 
   var numberOfTapsRequired: Double {
     get { Double(gestureRecognizer.numberOfTapsRequired) }
-    set { gestureRecognizer.numberOfTapsRequired = max(0, Int(newValue)) }
+    set {
+      do {
+        gestureRecognizer.numberOfTapsRequired = try gestureCount(newValue, atLeast: 0, name: "numberOfTapsRequired")
+      } catch {
+        UIErrorHandler.report(error)
+      }
+    }
   }
 
   var numberOfTouchesRequired: Double {
     get { Double(gestureRecognizer.numberOfTouchesRequired) }
-    set { gestureRecognizer.numberOfTouchesRequired = max(1, Int(newValue)) }
+    set {
+      do {
+        gestureRecognizer.numberOfTouchesRequired = try gestureCount(newValue, atLeast: 1, name: "numberOfTouchesRequired")
+      } catch {
+        UIErrorHandler.report(error)
+      }
+    }
   }
 
   private func handleLongPress() {
