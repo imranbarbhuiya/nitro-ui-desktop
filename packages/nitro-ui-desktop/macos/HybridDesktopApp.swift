@@ -286,7 +286,10 @@ final class HybridDesktopApp: HybridNativeDesktopAppSpec {
   }
 
   static func cancelBounceDock(requestId: Double) throws {
-    NSApp.cancelUserAttentionRequest(Int(requestId))
+    guard let request = DesktopControlHelpers.integer(from: requestId) else {
+      throw RuntimeError("Invalid Dock bounce request ID \(requestId).")
+    }
+    NSApp.cancelUserAttentionRequest(request)
   }
 
   static func hide() throws {

@@ -130,23 +130,7 @@ final class HybridDesktopSegmentedControl: HybridNativeDesktopSegmentedControlSp
   }
 
   private func rebuildSegments() {
-    segmented.segmentCount = segments.count
-    for (idx, seg) in segments.enumerated() {
-      segmented.setLabel(seg.label ?? "", forSegment: idx)
-      if let img = DesktopControlHelpers.sfSymbol(seg.symbolName, description: seg.label ?? seg.id) {
-        segmented.setImage(img, forSegment: idx)
-        segmented.setImageScaling(.scaleProportionallyDown, forSegment: idx)
-      } else {
-        segmented.setImage(nil, forSegment: idx)
-      }
-      segmented.setToolTip(seg.tooltip, forSegment: idx)
-      segmented.setEnabled(!(seg.disabled ?? false), forSegment: idx)
-      if let width = seg.width, width > 0 {
-        segmented.setWidth(CGFloat(width), forSegment: idx)
-      } else {
-        segmented.setWidth(0, forSegment: idx)
-      }
-    }
+    DesktopControlHelpers.applySegments(segments, to: segmented)
     applySelection()
     layoutNode.markDirty()
   }
@@ -157,16 +141,9 @@ final class HybridDesktopSegmentedControl: HybridNativeDesktopSegmentedControlSp
       guard count > 0 else { return }
       switch self.trackingMode {
       case .selectone:
-        let idx = Int(self.selectedIndex)
-        if idx >= 0 && idx < count {
-          self.segmented.selectedSegment = idx
-        } else {
-          for i in 0 ..< count {
-            self.segmented.setSelected(false, forSegment: i)
-          }
-        }
+        DesktopControlHelpers.selectSegment(at: self.selectedIndex, in: self.segmented)
       case .selectany:
-        let active = Set(self.selectedIndices.map { Int($0) })
+        let active = Set(self.selectedIndices.compactMap(DesktopControlHelpers.integer(from:)))
         for i in 0 ..< count {
           self.segmented.setSelected(active.contains(i), forSegment: i)
         }

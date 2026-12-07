@@ -41,7 +41,7 @@ final class HybridDesktopSlider: HybridNativeDesktopSliderSpec {
 
   var tickMarks: Double = 0 {
     didSet {
-      slider.numberOfTickMarks = Swift.max(0, Int(tickMarks))
+      slider.numberOfTickMarks = Swift.max(0, DesktopControlHelpers.integer(from: tickMarks) ?? 0)
       layoutNode.markDirty()
     }
   }

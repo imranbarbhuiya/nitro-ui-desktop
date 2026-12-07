@@ -4,6 +4,8 @@ import {
   DesktopApp,
   DesktopShortcuts,
   DesktopWindowManager,
+  SegmentedControl,
+  Slider,
   WindowToolbar,
   type DesktopSubscription,
   type DesktopWindow,
@@ -46,11 +48,35 @@ function UncontrolledToolbarFixture() {
   )
 }
 
+const nonFiniteSegments = [
+  { id: 'a', label: 'A' },
+  { id: 'b', label: 'B' },
+]
+
+function NonFiniteNumbersFixture() {
+  return createElement(
+    View,
+    { layout: { flex: 1, padding: 12, gap: 8 } },
+    createElement(WindowToolbar, {
+      items: [{ id: 'mode', kind: 'segmented', segments: nonFiniteSegments, selectedSegmentIndex: Number.NaN }],
+    }),
+    createElement(SegmentedControl, { segments: nonFiniteSegments, selectedIndex: Number.NaN }),
+    createElement(SegmentedControl, {
+      segments: nonFiniteSegments,
+      trackingMode: 'selectAny',
+      selectedIndices: [Number.POSITIVE_INFINITY, 1],
+    }),
+    createElement(Slider, { value: 5, tickMarks: Number.POSITIVE_INFINITY }),
+  )
+}
+
 export interface DesktopApiFixBridge {
   openUncontrolledToolbarWindow: () => string
   rerenderUncontrolledToolbar: () => string
   getToolbarSearchEvents: () => string
   closeUncontrolledToolbarWindow: () => string
+  openNonFiniteNumbersWindow: () => string
+  closeNonFiniteNumbersWindow: () => string
   listenForOpenEvents: () => string
   getOpenEvents: () => string
   prepareReloadCleanup: () => string
@@ -63,6 +89,7 @@ declare global {
 
 export function installDesktopApiFixBridge(): void {
   let toolbarWindow: DesktopWindow | undefined
+  let nonFiniteWindow: DesktopWindow | undefined
   let openSubscriptions: DesktopSubscription[] = []
   const openEvents: { files: string[]; urls: string[] } = { files: [], urls: [] }
 
@@ -85,6 +112,25 @@ export function installDesktopApiFixBridge(): void {
     closeUncontrolledToolbarWindow: () => {
       toolbarWindow?.destroy()
       toolbarWindow = undefined
+      return 'ok'
+    },
+
+    openNonFiniteNumbersWindow: () => {
+      nonFiniteWindow = createDesktopWindow({ title: 'Non-finite Numbers', width: 360, height: 200 }, () =>
+        createElement(NonFiniteNumbersFixture),
+      )
+      let cancelBounceThrew = false
+      try {
+        DesktopApp.cancelBounceDock(Number.NaN)
+      } catch {
+        cancelBounceThrew = true
+      }
+      return JSON.stringify({ cancelBounceThrew })
+    },
+
+    closeNonFiniteNumbersWindow: () => {
+      nonFiniteWindow?.destroy()
+      nonFiniteWindow = undefined
       return 'ok'
     },
 

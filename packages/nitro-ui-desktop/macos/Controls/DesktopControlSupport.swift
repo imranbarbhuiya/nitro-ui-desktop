@@ -76,6 +76,41 @@ enum DesktopControlHelpers {
     return NSImage(systemSymbolName: name, accessibilityDescription: description ?? name)
   }
 
+  /// Converts a JS number to an `Int`, or `nil` for NaN, infinities and values outside `Int`.
+  static func integer(from value: Double) -> Int? {
+    guard value.isFinite else { return nil }
+    return Int(exactly: value.rounded(.towardZero))
+  }
+
+  /// Applies labels, symbols, tooltips, enabled state and widths to a segmented control.
+  static func applySegments(_ segments: [SegmentedSegment], to control: NSSegmentedControl) {
+    control.segmentCount = segments.count
+    for (index, segment) in segments.enumerated() {
+      control.setLabel(segment.label ?? "", forSegment: index)
+      control.setImage(sfSymbol(segment.symbolName, description: segment.label ?? segment.id), forSegment: index)
+      control.setImageScaling(.scaleProportionallyDown, forSegment: index)
+      control.setToolTip(segment.tooltip, forSegment: index)
+      control.setEnabled(!(segment.disabled ?? false), forSegment: index)
+      if let width = segment.width, width.isFinite, width > 0 {
+        control.setWidth(CGFloat(width), forSegment: index)
+      } else {
+        control.setWidth(0, forSegment: index)
+      }
+    }
+  }
+
+  /// Selects one segment, or clears the selection when `index` is missing or out of range.
+  static func selectSegment(at index: Double?, in control: NSSegmentedControl) {
+    let count = control.segmentCount
+    if let selected = index.flatMap(integer(from:)), selected >= 0, selected < count {
+      control.selectedSegment = selected
+    } else {
+      for segment in 0 ..< count {
+        control.setSelected(false, forSegment: segment)
+      }
+    }
+  }
+
   static func applyWithoutAnimation(_ body: () -> Void) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)

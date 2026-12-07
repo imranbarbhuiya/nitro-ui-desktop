@@ -538,33 +538,10 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
   }
 
   private func updateSegmentedControl(_ seg: NSSegmentedControl, with config: ToolbarItemConfig) {
-    let segs = config.segments ?? []
-    seg.segmentCount = segs.count
-    for (idx, s) in segs.enumerated() {
-      seg.setLabel(s.label ?? "", forSegment: idx)
-      if let img = DesktopControlHelpers.sfSymbol(s.symbolName, description: s.label ?? s.id) {
-        seg.setImage(img, forSegment: idx)
-      } else {
-        seg.setImage(nil, forSegment: idx)
-      }
-      seg.setToolTip(s.tooltip, forSegment: idx)
-      seg.setEnabled(!(s.disabled ?? false), forSegment: idx)
-      if let w = s.width, w > 0 {
-        seg.setWidth(CGFloat(w), forSegment: idx)
-      } else {
-        seg.setWidth(0, forSegment: idx)
-      }
-    }
+    DesktopControlHelpers.applySegments(config.segments ?? [], to: seg)
     seg.isEnabled = !(config.disabled ?? false)
-    let desired = Int(config.selectedSegmentIndex ?? -1)
     DesktopControlHelpers.applyWithoutAnimation {
-      if desired >= 0 && desired < seg.segmentCount {
-        seg.selectedSegment = desired
-      } else {
-        for i in 0 ..< seg.segmentCount {
-          seg.setSelected(false, forSegment: i)
-        }
-      }
+      DesktopControlHelpers.selectSegment(at: config.selectedSegmentIndex, in: seg)
     }
   }
 

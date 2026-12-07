@@ -7,6 +7,7 @@ extension SelfTestRunner {
   func runDesktopApiFixChecks() async {
     await runUncontrolledToolbarSearchCheck()
     await runOpenEventsBeforeListenerCheck()
+    await runNonFiniteNumbersCheck()
     // Reloads the runtime again, so it runs last.
     await runSecondReloadCleanupCheck()
   }
@@ -76,6 +77,33 @@ extension SelfTestRunner {
       passed: !receivedSynchronously && events["files"] == [fileURL.path] && events["urls"] == [deepLink.absoluteString],
       detail: "receivedSynchronously=\(receivedSynchronously) events=\(events)"
     )
+  }
+
+  /// NaN and Infinity from JS clear a selection instead of trapping the process.
+  private func runNonFiniteNumbersCheck() async {
+    let result = apiFixJSON("openNonFiniteNumbersWindow()") as? [String: Bool] ?? [:]
+    let window = await waitForWindow(titled: "Non-finite Numbers")
+    await sleepMs(80)
+    let segmentedControls = window?.contentView.map { allSubviews(of: $0).compactMap { $0 as? NSSegmentedControl } } ?? []
+    let toolbarSegmented = window?.toolbar?.items.compactMap { $0.view as? NSSegmentedControl }.first
+    let single = segmentedControls.first { $0.trackingMode == .selectOne }
+    let multi = segmentedControls.first { $0.trackingMode == .selectAny }
+    let slider = window?.contentView.flatMap { allSubviews(of: $0).compactMap { $0 as? NSSlider }.first }
+    let passed = window != nil && result["cancelBounceThrew"] == true
+      && single?.selectedSegment == -1 && toolbarSegmented?.selectedSegment == -1
+      && multi?.isSelected(forSegment: 0) == false && multi?.isSelected(forSegment: 1) == true
+      && slider?.numberOfTickMarks == 0
+    record(
+      "desktopApi.controls.nonFiniteNumbersDoNotTrap",
+      passed: passed,
+      detail: "window=\(window != nil) result=\(result) single=\(single?.selectedSegment ?? -2) toolbar=\(toolbarSegmented?.selectedSegment ?? -2) multi=\(multi.map { [$0.isSelected(forSegment: 0), $0.isSelected(forSegment: 1)] } ?? []) ticks=\(slider?.numberOfTickMarks ?? -1)"
+    )
+    _ = apiFixBridge("closeNonFiniteNumbersWindow()")
+    await sleepMs(60)
+  }
+
+  private func allSubviews(of view: NSView) -> [NSView] {
+    return view.subviews + view.subviews.flatMap { allSubviews(of: $0) }
   }
 
   /// Shortcuts and the last-window policy are reset on every reload, not only the first one.
