@@ -61,9 +61,6 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
   }
 
   public override func accessibilityRole() -> NSAccessibility.Role? {
-    if let explicit = nitroAccessibilityRole {
-      return explicit
-    }
     if super.accessibilityRole() == .button {
       return .button
     }
@@ -71,9 +68,6 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
   }
 
   public override func accessibilityLabel() -> String? {
-    if let explicit = nitroAccessibilityLabel {
-      return explicit
-    }
     if let description = image?.accessibilityDescription, !description.isEmpty {
       return description
     }

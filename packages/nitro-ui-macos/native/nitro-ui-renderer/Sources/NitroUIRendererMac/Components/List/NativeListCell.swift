@@ -9,7 +9,7 @@ final class NativeListCellView: FlippedView {
   }
 
   override func accessibilityRole() -> NSAccessibility.Role? {
-    return nitroAccessibilityRole ?? .row
+    return .row
   }
 
   override func accessibilityChildren() -> [Any]? {

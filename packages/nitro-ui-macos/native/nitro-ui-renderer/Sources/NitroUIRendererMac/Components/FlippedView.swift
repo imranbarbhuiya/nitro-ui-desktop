@@ -10,8 +10,6 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
       }
     }
   }
-  public var nitroAccessibilityLabel: String?
-  public var nitroAccessibilityRole: NSAccessibility.Role?
   var onFrameSizeChanged: ((CGSize) -> Void)?
 
   /// The fill of this view's own layer. Subclasses with shadows override `nitroBackgroundColor`
@@ -293,9 +291,6 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     if isHidden {
       return false
     }
-    if nitroAccessibilityRole != nil || nitroAccessibilityLabel != nil {
-      return true
-    }
     if activeTapRecognizer != nil && isUserInteractionEnabled {
       return true
     }
@@ -303,9 +298,6 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
   }
 
   open override func accessibilityRole() -> NSAccessibility.Role? {
-    if let nitroAccessibilityRole {
-      return nitroAccessibilityRole
-    }
     if activeTapRecognizer != nil && isUserInteractionEnabled {
       return .button
     }
@@ -313,9 +305,6 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
   }
 
   open override func accessibilityLabel() -> String? {
-    if let nitroAccessibilityLabel {
-      return nitroAccessibilityLabel
-    }
     if activeTapRecognizer != nil {
       var parts: [String] = []
       Self.collectAccessibleText(in: self, into: &parts)

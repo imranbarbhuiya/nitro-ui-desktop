@@ -135,7 +135,7 @@ final class NativeListView: FlippedView {
   }
 
   override func accessibilityRole() -> NSAccessibility.Role? {
-    return nitroAccessibilityRole ?? .list
+    return .list
   }
 
   override func accessibilityChildren() -> [Any]? {
