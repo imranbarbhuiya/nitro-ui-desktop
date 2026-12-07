@@ -55,8 +55,9 @@ final class LiquidGlassHostView: FlippedView {
 
   func updateEffect() {
     let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    let shouldAnimate = animatesChanges && !reduceMotion && window != nil
     let duration = animationDuration ?? 0.25
+    // A zero, negative or non-finite duration applies changes at once.
+    let shouldAnimate = animatesChanges && !reduceMotion && window != nil && duration.isFinite && duration > 0
 
     if LiquidGlassSupport.isSupported, glassEffect != .none, #available(macOS 26.0, *) {
       showGlass(animated: shouldAnimate, duration: duration)
@@ -103,33 +104,22 @@ final class LiquidGlassHostView: FlippedView {
     }
     if newlyCreated || fade == .fadingOut {
       // Fade the material in behind the content, which stays visible above it, then move the content into the
-      // glass once the glass is opaque. A new NSGlassEffectView does not animate `animator().alphaValue` from 0,
-      // so the layer's opacity is animated directly, under the "opacity" key AppKit uses for alpha changes.
+      // glass once the glass is opaque. New glass starts out fully configured; glass that was fading out
+      // animates back to the current props.
       moveContentToHost()
-      glassView.wantsLayer = true
-      let startOpacity = newlyCreated ? 0 : (glassView.layer?.presentation()?.opacity ?? Float(glassView.alphaValue))
-      NSAnimationContext.runAnimationGroup { context in
-        context.duration = duration
-        context.allowsImplicitAnimation = true
+      if newlyCreated {
         applyProperties()
+      } else {
+        NSAnimationContext.runAnimationGroup { context in
+          context.duration = duration
+          context.allowsImplicitAnimation = true
+          applyProperties()
+        }
       }
-      glassView.alphaValue = 1
       fade = .fadingIn
-      fadeGeneration += 1
-      let generation = fadeGeneration
-      CATransaction.begin()
-      CATransaction.setCompletionBlock { [weak self, weak glassView] in
-        guard let self, let glassView, self.fadeGeneration == generation else { return }
-        self.fade = .none
-        self.embedContent(in: glassView)
+      fadeOpacity(of: glassView, from: newlyCreated ? 0 : nil, to: 1, duration: duration) { [weak self] in
+        self?.embedContent(in: glassView)
       }
-      let fadeIn = CABasicAnimation(keyPath: "opacity")
-      fadeIn.fromValue = startOpacity
-      fadeIn.toValue = 1
-      fadeIn.duration = duration
-      fadeIn.timingFunction = CAMediaTimingFunction(name: .default)
-      glassView.layer?.add(fadeIn, forKey: "opacity")
-      CATransaction.commit()
       return
     }
     // Other prop changes, including during a fade-in, animate the glass without touching the fade.
@@ -153,21 +143,46 @@ final class LiquidGlassHostView: FlippedView {
         removeGlassView(glassView)
       } else if fade != .fadingOut {
         fade = .fadingOut
-        fadeGeneration += 1
-        let generation = fadeGeneration
-        NSAnimationContext.runAnimationGroup { context in
-          context.duration = duration
-          glassView.animator().alphaValue = 0
-        } completionHandler: { [weak self, weak glassView] in
-          guard let self, let glassView, self.fadeGeneration == generation else { return }
-          self.fade = .none
-          self.removeGlassView(glassView)
+        fadeOpacity(of: glassView, from: nil, to: 0, duration: duration) { [weak self] in
+          self?.removeGlassView(glassView)
         }
       }
     } else {
       moveContentToHost()
     }
     layer?.cornerRadius = glassCornerRadius
+  }
+
+  /// Animates the glass layer's opacity from `start`, or from what is on screen now, to `end`, then runs `completion`
+  /// unless a later fade or a snap replaced this one. A new NSGlassEffectView does not animate
+  /// `animator().alphaValue`, and the animator starts from the model alpha rather than a fade in flight, so the
+  /// layer is animated directly under the "opacity" key AppKit uses for alpha changes.
+  @available(macOS 26.0, *)
+  private func fadeOpacity(
+    of glassView: NSGlassEffectView,
+    from start: Float?,
+    to end: Float,
+    duration: TimeInterval,
+    completion: @escaping () -> Void
+  ) {
+    glassView.wantsLayer = true
+    let startOpacity = start ?? glassView.layer?.presentation()?.opacity ?? Float(glassView.alphaValue)
+    glassView.alphaValue = CGFloat(end)
+    fadeGeneration += 1
+    let generation = fadeGeneration
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self] in
+      guard let self, self.fadeGeneration == generation else { return }
+      self.fade = .none
+      completion()
+    }
+    let animation = CABasicAnimation(keyPath: "opacity")
+    animation.fromValue = startOpacity
+    animation.toValue = end
+    animation.duration = duration
+    animation.timingFunction = CAMediaTimingFunction(name: .default)
+    glassView.layer?.add(animation, forKey: "opacity")
+    CATransaction.commit()
   }
 
   @available(macOS 26.0, *)
