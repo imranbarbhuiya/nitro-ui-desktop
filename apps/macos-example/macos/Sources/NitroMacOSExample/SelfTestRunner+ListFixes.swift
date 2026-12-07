@@ -207,26 +207,26 @@ extension SelfTestRunner {
     let fits = (listMetrics(in: contentView)?.maxScrollOffset.y ?? 1) == 0
 
     var swipeTrace: [CGFloat] = []
-    await sendListTrackpad(in: window, at: point, deltas: [.zero], phase: .mayBegin)
+    await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .mayBegin)
     for (index, step) in ([-4] + Array(repeating: -12, count: 8) as [CGFloat]).enumerated() {
-      await sendListTrackpad(in: window, at: point, deltas: [CGSize(width: 0, height: step)], phase: index == 0 ? .began : .changed)
+      await sendTrackpadPhase(in: window, at: point, deltas: [CGSize(width: 0, height: step)], phase: index == 0 ? .began : .changed)
       swipeTrace.append(list.contentView.bounds.origin.y)
     }
-    await sendListTrackpad(in: window, at: point, deltas: [.zero], phase: .ended)
+    await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .ended)
     await sleepMs(400)
     let swipeIgnored = swipeTrace.allSatisfy { abs($0) <= 0.5 }
 
     var pullTrace: [CGFloat] = []
-    await sendListTrackpad(in: window, at: point, deltas: [.zero], phase: .mayBegin)
+    await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .mayBegin)
     for (index, step) in ([4] + Array(repeating: 24, count: 8) as [CGFloat]).enumerated() {
-      await sendListTrackpad(in: window, at: point, deltas: [CGSize(width: 0, height: step)], phase: index == 0 ? .began : .changed)
+      await sendTrackpadPhase(in: window, at: point, deltas: [CGSize(width: 0, height: step)], phase: index == 0 ? .began : .changed)
       pullTrace.append(list.contentView.bounds.origin.y)
     }
-    await sendListTrackpad(in: window, at: point, deltas: [.zero], phase: .ended)
+    await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .ended)
     await sleepMs(500)
     let refreshCount = Int(evalJS("String(globalThis.__nitroListBridge.getRefreshCount())") ?? "0") ?? 0
 
-    recordListFixUnlessDisplayAsleep(
+    recordUnlessDisplayAsleep(
       "listFix.refreshableFitsYieldsSwipe",
       passed: fits && swipeIgnored && refreshCount == 1,
       detail: "fits=\(fits) swipeTrace=\(swipeTrace) pullTrace=\(pullTrace) refreshCount=\(refreshCount)"
@@ -239,77 +239,46 @@ extension SelfTestRunner {
   // MARK: - Resting fingers keep the anchor
 
   private func runTrackpadRestKeepsAnchorChecks(window: NSWindow, contentView: NSView) async {
-    _ = evalJS("globalThis.__nitroListBridge.setAnchor('card', 'r-30', 0.5); 'ok'")
-    await sleepMs(150)
     guard let list = allSubviews(in: contentView).compactMap({ $0 as? NSScrollView }).first else {
       record("listFix.trackpadRest.found", passed: false, detail: "No list scroll view")
       return
     }
     let point = list.convert(NSPoint(x: list.bounds.midX, y: list.bounds.midY), to: nil)
+
+    /// Anchors row 30, runs `gesture` over the list, then inserts a row above it. Returns how far
+    /// the offset moved: by the inserted row while anchored, not at all once the anchor is gone.
+    func offsetChangeAfterInsert(_ gesture: () async -> Void) async -> (before: CGFloat, after: CGFloat) {
+      _ = evalJS("globalThis.__nitroListBridge.setAnchor(undefined, undefined); 'ok'")
+      _ = evalJS("globalThis.__nitroListBridge.loadBulk(60); 'ok'")
+      await sleepMs(80)
+      _ = evalJS("globalThis.__nitroListBridge.setAnchor('card', 'r-30', 0.5); 'ok'")
+      await sleepMs(150)
+      await gesture()
+      await sleepMs(300)
+      let before = listMetrics(in: contentView)?.scrollOffset.y ?? 0
+      _ = evalJS("globalThis.__nitroListBridge.insertFirst(); 'ok'")
+      await sleepMs(350)
+      return (before, listMetrics(in: contentView)?.scrollOffset.y ?? 0)
+    }
+
     // Two fingers rest on the trackpad and lift without moving.
-    await sendListTrackpad(in: window, at: point, deltas: [.zero], phase: .mayBegin)
-    await sendListTrackpad(in: window, at: point, deltas: [.zero], phase: .cancelled)
-    let offsetBefore = listMetrics(in: contentView)?.scrollOffset.y ?? 0
-    _ = evalJS("globalThis.__nitroListBridge.insertFirst(); 'ok'")
-    await sleepMs(350)
-    let offsetAfter = listMetrics(in: contentView)?.scrollOffset.y ?? 0
-    // The anchored row moved down by the inserted row, so the offset follows it.
-    record(
+    let rest = await offsetChangeAfterInsert {
+      await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .mayBegin)
+      await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .cancelled)
+    }
+    // Control: a swipe that moves the rows clears the anchor, so the insert leaves the offset alone.
+    // Without it the check above would also pass if the events never reached the list.
+    let swipe = await offsetChangeAfterInsert {
+      await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .mayBegin)
+      await sendTrackpadPhase(in: window, at: point, deltas: [CGSize(width: 0, height: -4)], phase: .began)
+      await sendTrackpadPhase(in: window, at: point, deltas: Array(repeating: CGSize(width: 0, height: -10), count: 4), phase: .changed)
+      await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .ended)
+    }
+    recordUnlessDisplayAsleep(
       "listFix.trackpadRestKeepsAnchor",
-      passed: offsetAfter - offsetBefore > 20,
-      detail: "offsetY \(offsetBefore)->\(offsetAfter)"
+      passed: rest.after - rest.before > 20 && abs(swipe.after - swipe.before) <= 1,
+      detail: "rest: offsetY \(rest.before)->\(rest.after); swipe: offsetY \(swipe.before)->\(swipe.after)"
     )
     _ = evalJS("globalThis.__nitroListBridge.setAnchor(undefined, undefined); 'ok'")
-  }
-
-  // MARK: - Helpers
-
-  private func recordListFixUnlessDisplayAsleep(_ name: String, passed: Bool, detail: String) {
-    let sleepState = DisplaySleepState.current()
-    if !passed && sleepState.isDisplayAsleepOrLocked {
-      recordSkipped(name, detail: "\(sleepState.description); \(detail)")
-    } else {
-      record(name, passed: passed, detail: detail)
-    }
-  }
-
-  /// Sends trackpad scroll events through the window, one display frame apart.
-  private func sendListTrackpad(in window: NSWindow, at windowPoint: NSPoint, deltas: [CGSize], phase: NSEvent.Phase) async {
-    let cgPhase: CGScrollPhase
-    switch phase {
-    case .mayBegin: cgPhase = .mayBegin
-    case .began: cgPhase = .began
-    case .ended: cgPhase = .ended
-    case .cancelled: cgPhase = .cancelled
-    default: cgPhase = .changed
-    }
-    for delta in deltas {
-      // A CGEvent copied from a window mouse event keeps that window for hit testing.
-      guard let base = NSEvent.mouseEvent(
-        with: .mouseMoved,
-        location: windowPoint,
-        modifierFlags: [],
-        timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: window.windowNumber,
-        context: nil,
-        eventNumber: 0,
-        clickCount: 0,
-        pressure: 0
-      ), let cgEvent = base.cgEvent?.copy() else {
-        record("listFix.trackpad.makeEvent", passed: false, detail: "Failed to create a trackpad scroll event")
-        return
-      }
-      cgEvent.type = .scrollWheel
-      cgEvent.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-      cgEvent.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta.height))
-      cgEvent.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(delta.width))
-      cgEvent.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: Double(delta.height))
-      cgEvent.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: Double(delta.width))
-      cgEvent.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(cgPhase.rawValue))
-      if let event = NSEvent(cgEvent: cgEvent) {
-        window.sendEvent(event)
-      }
-      await sleepMs(8)
-    }
   }
 }

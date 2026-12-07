@@ -186,7 +186,7 @@ extension SelfTestRunner {
     scrollClip(of: outer, to: .zero)
   }
 
-  private func recordUnlessDisplayAsleep(_ name: String, passed: Bool, detail: String) {
+  func recordUnlessDisplayAsleep(_ name: String, passed: Bool, detail: String) {
     let sleepState = DisplaySleepState.current()
     if !passed && sleepState.isDisplayAsleepOrLocked {
       recordSkipped(name, detail: "\(sleepState.description); \(detail)")
@@ -208,7 +208,7 @@ extension SelfTestRunner {
 
   /// Sends one trackpad scroll event per delta, a display frame apart. Pass `phase` for finger
   /// events and `momentum` for the fling that follows them.
-  private func sendTrackpadPhase(
+  func sendTrackpadPhase(
     in window: NSWindow,
     at windowPoint: NSPoint,
     deltas: [CGSize],
