@@ -350,6 +350,8 @@ screenSub.remove()
 powerSub.remove()
 ```
 
+`requestSingleInstanceLock` takes a lock file in the user's temporary directory and returns `false` when another instance holds it, after sending that instance this process's arguments through a distributed notification. Any process in the same login session can post that notification, so treat the `onSecondInstance` arguments as untrusted input. In sandboxed apps macOS drops the arguments and the listener receives an empty array.
+
 Files and URLs that arrive before the first `onOpenFiles` or `onOpenUrl` listener, such as the ones the app was launched with, are queued and delivered to the first listener after it is registered.
 
 ## Global shortcuts

@@ -19,8 +19,6 @@ private final class DesktopAppState {
   private var pendingOpenUrls: [String] = []
 
   private var lockFD: Int32 = -1
-  private var lockFilePath: String?
-  private var lockNotificationName: Notification.Name?
   private var secondInstanceObserver: NSObjectProtocol?
   private var screenObserver: NSObjectProtocol?
   private var powerObservers: [NSObjectProtocol] = []
@@ -185,10 +183,12 @@ private final class DesktopAppState {
     if lockFD >= 0 {
       return true
     }
+    // The lock file lives in the per-user temporary directory and is never deleted: unlinking it
+    // while another launch has it open would let two instances lock different files.
     let path = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("nitro-desktop-lock-\(sanitized).lock")
       .path
-    let fd = open(path, O_CREAT | O_RDWR, 0o600)
+    let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
     guard fd >= 0 else {
       throw RuntimeError("Failed to open single-instance lock file at '\(path)' (errno=\(errno)).")
     }
@@ -206,14 +206,13 @@ private final class DesktopAppState {
     }
 
     lockFD = fd
-    lockFilePath = path
-    lockNotificationName = notifName
     secondInstanceObserver = DistributedNotificationCenter.default().addObserver(
       forName: notifName,
       object: nil,
       queue: .main
     ) { [weak self] notification in
       guard let self else { return }
+      // Any process in the login session can post this notification, so `args` is untrusted.
       let args = (notification.userInfo?["args"] as? [String]) ?? []
       for listener in self.secondInstanceListeners.values {
         do { try listener.callSync(args) } catch { DesktopErrorHandler.report(error) }
@@ -232,11 +231,6 @@ private final class DesktopAppState {
       close(lockFD)
       lockFD = -1
     }
-    if let path = lockFilePath {
-      try? FileManager.default.removeItem(atPath: path)
-      lockFilePath = nil
-    }
-    lockNotificationName = nil
   }
 
   static func currentScreens() -> [DisplayInfo] {
