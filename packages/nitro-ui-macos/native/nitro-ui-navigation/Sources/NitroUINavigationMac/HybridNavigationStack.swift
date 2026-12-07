@@ -24,15 +24,19 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
   private var sharedElementIdsByController: [ObjectIdentifier: String] = [:]
   private var presentedModals: [(screen: HybridNavigationScreen, host: SheetHostController)] = []
   private var listeners: [UUID: any Callback<Double, Void>] = [:]
+  private var isAttached = false
 
   override init() throws {
     try super.init()
     windowToolbar.delegate.onBack = { [weak self] in
       _ = self?.stackController.requestPopOne()
     }
-    windowToolbar.onOtherReleased = { [weak self] window in
-      guard let self, self.view.window === window else { return }
-      self.syncWindowChrome()
+    windowToolbar.hostView = hostView
+    windowToolbar.demand = { [weak self] in
+      self?.toolbarDemand ?? .none
+    }
+    windowToolbar.applyChrome = { [weak self] in
+      self?.applyWindowChrome()
     }
     hostView.onWindowChanged = { [weak self] in
       self?.windowDidChange()
@@ -63,6 +67,7 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
     if stackController.view.superview !== view {
       view.addSubview(stackController.view)
     }
+    isAttached = true
     updateControllers()
   }
 
@@ -71,9 +76,11 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
       close(modal)
     }
     presentedModals.removeAll()
-    windowToolbar.release()
+    isAttached = false
+    // Detach first, so navigators inside the stack leave the window before the toolbar is handed on.
     stackController.view.removeFromSuperview()
     stackController.removeFromParent()
+    windowToolbar.update()
   }
 
   func appendChild(child: any HybridViewSpec) throws {
@@ -123,10 +130,8 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
 
   /// Chrome and sheets need a window, so they are applied, or given up, whenever the stack moves between windows.
   private func windowDidChange() {
-    if view.window == nil {
-      windowToolbar.release()
-    } else {
-      syncWindowChrome()
+    windowToolbar.update()
+    if view.window != nil {
       updateModals()
     }
   }
@@ -226,24 +231,38 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
     notifyPop(removed.count)
   }
 
-  private func syncWindowChrome() {
-    guard let window = view.window, windowToolbar.claim(window) else { return }
-
-    let topScreen: HybridNavigationScreen? = stackController.topViewController.flatMap { topVC in
+  private var topScreen: HybridNavigationScreen? {
+    stackController.topViewController.flatMap { topVC in
       screens.first(where: { $0.viewController.viewController === topVC })
     }
-    let headerShown = topScreen?.headerShown ?? true
+  }
+
+  private var canGoBack: Bool {
+    stackController.viewControllers.count > 1 && (topScreen?.headerShown ?? true)
+  }
+
+  /// A stack shows Back when it can go back, and the top screen's title while that screen has a header.
+  /// A stack on its first screen with the header hidden leaves the toolbar to others.
+  private var toolbarDemand: NavigatorWindowToolbar.Demand {
+    guard isAttached, let topScreen else { return .none }
+    if canGoBack { return .buttons }
+    if topScreen.headerShown || stackController.viewControllers.count > 1 { return .title }
+    return .none
+  }
+
+  private func syncWindowChrome() {
+    windowToolbar.update()
+  }
+
+  private func applyWindowChrome() {
     let delegate = windowToolbar.delegate
-    delegate.showsBackButton = stackController.viewControllers.count > 1 && headerShown
+    delegate.showsBackButton = canGoBack
     delegate.headerTint = topScreen?.headerTint
     windowToolbar.reloadItems()
-
-    if let topScreen {
-      if !headerShown {
-        windowToolbar.setTitle("")
-      } else if let title = topScreen.title, !title.isEmpty {
-        windowToolbar.setTitle(title)
-      }
+    if let topScreen, !topScreen.headerShown {
+      windowToolbar.setTitle("")
+    } else {
+      windowToolbar.setTitle(topScreen?.title.flatMap { $0.isEmpty ? nil : $0 })
     }
   }
 

@@ -150,6 +150,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
   private var updatesInspectorSoon = false
   private var reportsDisplayModeSoon = false
   private var hasAppliedInitialSidebarWidth = false
+  private var isAttached = false
   private var isUpdatingInspectorProgrammatically = false
   private var isUpdatingCollapseProgrammatically = false
 
@@ -272,9 +273,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     windowToolbar.delegate.onBack = { [weak self] in
       _ = self?.secondary.requestPopOne()
     }
-    windowToolbar.onOtherReleased = { [weak self] window in
-      guard let self, self.view.window === window else { return }
-      self.syncWindowTitleAndToolbar()
+    windowToolbar.hostView = hostView
+    windowToolbar.demand = { [weak self] in
+      self?.toolbarDemand ?? .none
+    }
+    windowToolbar.applyChrome = { [weak self] in
+      self?.applyWindowChrome()
     }
 
     installObserversIfNeeded()
@@ -297,6 +301,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     if splitController.view.superview !== hostView {
       hostView.addSubview(splitController.view)
     }
+    isAttached = true
     evaluateCollapsedState()
     updateControllers(animated: false)
     applyPreferredDisplayMode()
@@ -327,13 +332,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
     inspectorCollapsedObserver?.invalidate()
     inspectorCollapsedObserver = nil
 
-    windowToolbar.release()
     dismissInspectorSheetIfNeeded()
+    isAttached = false
+    // Detach first, so navigators inside the columns leave the window before the toolbar is handed on.
     primary.detachAll()
     secondary.detachAll()
     inspector.detachAll()
     splitController.view.removeFromSuperview()
     splitController.removeFromParent()
+    windowToolbar.update()
   }
 
   func appendChild(child: any HybridViewSpec) throws {
@@ -529,29 +536,40 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
 
   /// The toolbar and the inspector sheet need a window, so they are applied, or given up, whenever the split moves.
   private func handleWindowChanged() {
-    if view.window == nil {
-      windowToolbar.release()
-    } else {
-      syncWindowTitleAndToolbar()
+    windowToolbar.update()
+    if view.window != nil {
       updateInspector()
     }
   }
 
-  private func syncWindowTitleAndToolbar() {
-    guard let window = view.window, windowToolbar.claim(window) else { return }
-    let topScreen = secondary.topViewController.flatMap { topVC in
+  private var topDetailScreen: HybridNavigationScreen? {
+    secondary.topViewController.flatMap { topVC in
       screens.first(where: { $0.viewController.viewController === topVC })
     }
+  }
+
+  private var toolbarDemand: NavigatorWindowToolbar.Demand {
+    guard isAttached else { return .none }
+    return showsSidebarToggle || secondary.viewControllers.count > 1 ? .buttons : .title
+  }
+
+  private func syncWindowTitleAndToolbar() {
+    windowToolbar.update()
+  }
+
+  private func applyWindowChrome() {
+    let topScreen = topDetailScreen
     let delegate = windowToolbar.delegate
     delegate.showsSidebarToggle = showsSidebarToggle
     delegate.isSidebarToggleEnabled = !isCollapsed
     delegate.showsBackButton = secondary.viewControllers.count > 1
     delegate.headerTint = topScreen?.headerTint
     windowToolbar.reloadItems()
-    window.toolbar?.validateVisibleItems()
-
-    if let topScreen, topScreen.headerShown, let title = topScreen.title, !title.isEmpty {
-      windowToolbar.setTitle(title)
+    if let topScreen, !topScreen.headerShown {
+      windowToolbar.setTitle("")
+    } else {
+      // The placeholder and untitled screens show the window's own title.
+      windowToolbar.setTitle(topScreen?.title.flatMap { $0.isEmpty ? nil : $0 })
     }
   }
 
