@@ -19,14 +19,16 @@ env:
 jobs:
   checks:
     name: Typecheck and unit tests
+    # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
@@ -40,24 +42,26 @@ jobs:
 
   macos-example:
     name: Build and test macOS example app
+    # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
       - name: Verify Swift 6.4+ toolchain
         run: swift --version
 
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Restore SwiftPM scratch cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/nitro-macos-example-scratch
           key: macos-example-spm-${{ runner.arch }}-${{ hashFiles('packages/nitro-ui-macos/src/prepare.ts', 'packages/nitro-ui-macos/native/**', 'packages/nitro-ui-desktop/Package.swift', 'packages/nitro-ui-desktop/macos/**', 'apps/macos-example/macos/Package.swift', 'bun.lock') }}
@@ -130,7 +134,7 @@ jobs:
           fi
 
       - name: Restore cross-platform-example SwiftPM scratch cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/nitro-cross-platform-example-scratch
           key: cross-platform-example-spm-${{ runner.arch }}-${{ hashFiles('packages/nitro-ui-macos/src/prepare.ts', 'packages/nitro-ui-macos/native/**', 'packages/nitro-ui-desktop/Package.swift', 'packages/nitro-ui-desktop/macos/**', 'apps/cross-platform-example/macos/Package.swift', 'bun.lock') }}
@@ -165,14 +169,16 @@ jobs:
 
   consumer-tarballs:
     name: Pack tarballs and build fresh create-nitro-ui@0.3.0 app
+    # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
@@ -200,7 +206,7 @@ jobs:
           bunx nitro-ui-macos init
 
       - name: Restore consumer SwiftPM scratch cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/consumer-spm-scratch
           key: macos-consumer-spm-${{ runner.arch }}-${{ hashFiles('packages/nitro-ui-macos/src/prepare.ts', 'packages/nitro-ui-macos/native/**', 'packages/nitro-ui-desktop/Package.swift', 'packages/nitro-ui-desktop/macos/**') }}
@@ -228,14 +234,16 @@ jobs:
 
   ios-consumer:
     name: Run the same app on iOS
+    # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
 

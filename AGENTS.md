@@ -11,7 +11,7 @@ Bun workspace containing the native macOS (AppKit) target and desktop API packag
 - `apps/cross-platform-example/` — upstream `create-nitro-ui` app initialized with `nitro-ui-macos init`, sharing one `src/` tree across iOS and macOS.
 - `scripts/macos/check-upstream.ts` — compares upstream NitroUI npm tarballs against the pinned version in `packages/nitro-ui-macos/src/versions.ts`.
 - `config/` — shared TypeScript configs (`tsconfig.json`, `tsconfig.hermes.json`).
-- `.github/workflows/` — `ci.yml` (checks, example Debug/Release self-tests, consumer tarball builds, iOS simulator consumer check), `continuous-delivery.yml` (npm publish + GitHub Release on `v*` tags), `upstream.yml` (daily npm check).
+- `.github/workflows/` — actions pinned by commit SHA; `ci.yml` (checks, example Debug/Release self-tests, consumer tarball builds, iOS simulator consumer check; skipped for fork pull requests so they don't run on the self-hosted Mac; maintainers push a reviewed fork change to a branch here and run it with `workflow_dispatch`), `continuous-delivery.yml` (npm publish + GitHub Release on `v*` tags), `upstream.yml` (daily npm check).
 
 ## Requirements
 
@@ -64,7 +64,7 @@ Inspect what will ship on npm before releasing:
 
 1. Set the same `"version"` in both `packages/nitro-ui-macos/package.json` and `packages/nitro-ui-desktop/package.json`, and set `peerDependencies["nitro-ui-macos"]` in `packages/nitro-ui-desktop/package.json` to that version (`prepare` refuses a mismatched pair; `test/desktopVersion.test.ts` checks the workspace). Commit and push to `main`.
 2. Wait for the `CI` workflow on `main` to pass.
-3. Push the tag `v<version>`. `.github/workflows/continuous-delivery.yml` checks that both `package.json` versions match the tag, runs `npm publish --access public --provenance` for each package, and creates a GitHub Release with generated notes.
+3. Push the tag `v<version>`. `.github/workflows/continuous-delivery.yml` checks that both `package.json` versions and the peer dependency match the tag, that the tagged commit is on `main` with a passing `CI` run, then (in the protected `release` environment) runs `npm publish --access public --provenance` for each package, and creates a GitHub Release with generated notes.
 
 ## Rules
 

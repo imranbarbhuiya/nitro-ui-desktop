@@ -28,4 +28,10 @@ Read [packages/nitro-ui-macos/CONTRIBUTING.md](packages/nitro-ui-macos/CONTRIBUT
 
 1. Set the same version in both `packages/*/package.json` files and in `nitro-ui-desktop`'s `peerDependencies["nitro-ui-macos"]`, and push to `main`.
 2. Wait for the `CI` workflow to pass.
-3. Push the tag `v<version>`. GitHub Actions publishes both packages with provenance.
+3. Push the tag `v<version>`. GitHub Actions checks the versions, that the tagged commit is on `main`, and that `CI` passed for it, then publishes both packages with provenance.
+
+The publish job runs in the `release` environment. Maintainers set it up once in the repository's Settings → Environments: create `release`, add required reviewers, and limit deployment branches and tags to the `v*` tag pattern. If npm trusted publishing names an environment, it must be `release` too.
+
+## Pull requests from forks
+
+CI runs on a self-hosted Mac, so it doesn't run automatically for pull requests from forks. A maintainer reviews the change, pushes it to a branch in this repository, and runs the `CI` workflow on that branch with "Run workflow".
