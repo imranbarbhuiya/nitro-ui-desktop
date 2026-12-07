@@ -1,0 +1,67 @@
+import tailwindcss from '@tailwindcss/vite';
+import { tanstackStart } from '@tanstack/react-start/plugin/vite';
+import react from '@vitejs/plugin-react';
+import { fumadocsMdx } from 'fumadocs-mdx/vite';
+import { defineConfig } from 'vite';
+
+import { listGuideFiles } from './vite/guide-files.ts';
+import { guideImports } from './vite/guide-imports.ts';
+import { projectData } from './vite/project-data.ts';
+import { remarkGuideLinks, remarkGuideTitle, repoRoot } from './vite/remark-guides.ts';
+
+// Pages that no link points at: the Markdown copy, OG image and search index of every docs page.
+const docsPaths = ['', ...(await listGuideFiles()).map((guide) => guide.slugs.join('/'))];
+const pages = [
+	'/',
+	'/docs',
+	'/404',
+	'/og.png',
+	'/favicon.ico',
+	'/apple-touch-icon.png',
+	'/llms.txt',
+	'/llms-full.txt',
+	'/robots.txt',
+	'/sitemap.xml',
+	'/api/search.json',
+	...docsPaths.flatMap((slug) => [
+		slug ? `/docs/${slug}` : '/docs',
+		slug ? `/docs/${slug}.md` : '/docs/index.md',
+		slug ? `/og/docs/${slug}.png` : '/og/docs/index.png',
+	]),
+];
+
+export default defineConfig({
+	plugins: [
+		guideImports(),
+		projectData(),
+		fumadocsMdx({
+			globalOptions: {
+				mdxOptions: {
+					remarkPlugins: (defaults) => [remarkGuideLinks, ...defaults, remarkGuideTitle],
+				},
+			},
+		}),
+		tailwindcss(),
+		tanstackStart({
+			prerender: {
+				enabled: true,
+				crawlLinks: true,
+				autoSubfolderIndex: false,
+				failOnError: true,
+				// A link to a heading is the same page; crawl it once.
+				filter: (page) => !page.path.includes('#'),
+			},
+			pages: [...new Set(pages)].map((path) => ({ path })),
+		}),
+		react(),
+	],
+	resolve: {
+		tsconfigPaths: true,
+	},
+	server: {
+		fs: {
+			// The guides are read from the package that ships them on npm.
+			allow: [repoRoot],
+		},
+	},
+});

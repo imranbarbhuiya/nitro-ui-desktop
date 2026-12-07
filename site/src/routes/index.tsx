@@ -1,0 +1,30 @@
+import { createFileRoute } from '@tanstack/react-router';
+
+import { Benchmark } from '@/components/landing/benchmark';
+import { DesktopApis } from '@/components/landing/desktop-apis';
+import { GetStarted } from '@/components/landing/get-started';
+import { Hero } from '@/components/landing/hero';
+import { SiteFooter, SiteHeader } from '@/components/landing/site-chrome';
+import { WhereItRuns } from '@/components/landing/where-it-runs';
+import { canonical } from '@/lib/site';
+
+export const Route = createFileRoute('/')({
+	component: Home,
+	head: () => ({ links: [canonical('/')] }),
+});
+
+function Home() {
+	return (
+		<div className="nd-landing">
+			<SiteHeader />
+			<main>
+				<Hero />
+				<GetStarted />
+				<DesktopApis />
+				<Benchmark />
+				<WhereItRuns />
+			</main>
+			<SiteFooter />
+		</div>
+	);
+}

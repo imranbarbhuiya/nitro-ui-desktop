@@ -1,0 +1,44 @@
+# nitrodesktop.com
+
+The NitroUI Desktop website: the landing page and the docs. It is a standalone package (not part of the root Bun workspace) with its own `bun.lock`.
+
+The docs are the guides that ship on npm, in `packages/nitro-ui-macos/docs/` and `packages/nitro-ui-macos/PARITY.md`. The site compiles them in place; nothing is copied. A guide's `# Title` becomes the page title, the paragraph after it the description, and relative `.md` links become site links. The sidebar order lives in `src/lib/guides.ts`.
+
+## Develop
+
+```sh
+cd site
+bun install
+bun run dev          # http://localhost:3000 unless you pass --port
+```
+
+Other commands:
+
+```sh
+bun run check:docs   # every guide in the sidebar, every relative link and #anchor resolves
+bun run build        # check:docs, then prerender the whole site to dist/client
+bun run preview      # build, then serve dist/client with the worker through wrangler dev
+bun run lint         # oxlint, with fixes
+bun run format       # oxfmt
+bun run typecheck
+```
+
+`bun run build` fails when a guide is missing from the sidebar, a link or anchor in a guide doesn't resolve, or a prerendered page links to a page that doesn't exist.
+
+## How it fits together
+
+- Fumadocs on TanStack Start, prerendered to static files. Search runs in the browser from `/api/search.json`.
+- `vite/project-data.ts` reads the supported NitroUI version and the default macOS minimum from `packages/nitro-ui-macos/src`, and downloads the latest benchmark chart from the bench repository at build time. If the download fails, the benchmark section links to the repository only.
+- OG images, the favicon and the touch icon are rendered at build time with Takumi.
+- `/docs/<page>.md` serves a page as Markdown, and `/llms.txt` and `/llms-full.txt` list the docs for language models.
+- `worker.ts` serves the Markdown version of a docs page to clients that send `Accept: text/markdown`, and every other request from the static assets.
+
+## Deploy
+
+The site is a Cloudflare Worker with static assets (`wrangler.jsonc`).
+
+```sh
+bun run deploy       # build, then wrangler deploy
+```
+
+Pushing a `v*` tag deploys it: the `Deploy website` job in `.github/workflows/continuous-delivery.yml` runs after the npm packages publish, using the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets. `wrangler.jsonc` attaches the Worker to `nitrodesktop.com` as a custom domain.

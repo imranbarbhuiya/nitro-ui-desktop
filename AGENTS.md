@@ -9,9 +9,10 @@ Bun workspace containing the native macOS (AppKit) target and desktop API packag
 - `apps/macos-example/` — 16-screen gallery and in-process self-test host (`SelfTestRunner`).
 - `apps/macos-demo/` — NitroUI Desktop Lab demo app and autopilot tour (`DemoAutopilot`).
 - `apps/cross-platform-example/` — upstream `create-nitro-ui` app initialized with `nitro-ui-macos init`, sharing one `src/` tree across iOS and macOS.
+- `site/` — the nitrodesktop.com website (Fumadocs on TanStack Start, deployed as a Cloudflare Worker). A standalone package with its own `bun.lock`, not part of the root workspace. It renders the guides in `packages/nitro-ui-macos/docs/` and `PARITY.md` in place; the sidebar lives in `site/src/lib/guides.ts`.
 - `scripts/macos/check-upstream.ts` — compares upstream NitroUI npm tarballs against the pinned version in `packages/nitro-ui-macos/src/versions.ts`.
 - `config/` — shared TypeScript configs (`tsconfig.json`, `tsconfig.hermes.json`).
-- `.github/workflows/` — actions pinned by commit SHA; `ci.yml` (checks, example Debug/Release self-tests, consumer tarball builds, iOS simulator consumer check; skipped for fork pull requests so they don't run on the self-hosted Mac; maintainers push a reviewed fork change to a branch here and run it with `workflow_dispatch`), `continuous-delivery.yml` (npm publish + GitHub Release on `v*` tags), `upstream.yml` (daily npm check).
+- `.github/workflows/` — actions pinned by commit SHA; `ci.yml` (checks, example Debug/Release self-tests, consumer tarball builds, iOS simulator consumer check; skipped for fork pull requests so they don't run on the self-hosted Mac; maintainers push a reviewed fork change to a branch here and run it with `workflow_dispatch`), `continuous-delivery.yml` (npm publish, GitHub Release and website deploy on `v*` tags), `upstream.yml` (daily npm check), `site.yml` (website lint, typecheck and build when `site/` or the guides change).
 
 ## Requirements
 
@@ -43,6 +44,18 @@ bun run self-test
 bun run self-test:release
 ```
 
+Work on the website from `site/`:
+
+```sh
+cd site
+bun install
+bun run dev              # local dev server
+bun run build            # checks the guides (sidebar, links, anchors), then prerenders to dist/client
+bun run preview          # serves the build through wrangler dev
+```
+
+A new guide in `packages/nitro-ui-macos/docs/` must be added to the sidebar in `site/src/lib/guides.ts`, or the site build fails.
+
 Inspect what will ship on npm before releasing:
 
 ```sh
@@ -64,7 +77,7 @@ Inspect what will ship on npm before releasing:
 
 1. Set the same `"version"` in both `packages/nitro-ui-macos/package.json` and `packages/nitro-ui-desktop/package.json`, and set `peerDependencies["nitro-ui-macos"]` in `packages/nitro-ui-desktop/package.json` to that version (`prepare` refuses a mismatched pair; `test/desktopVersion.test.ts` checks the workspace). Commit and push to `main`.
 2. Wait for the `CI` workflow on `main` to pass.
-3. Push the tag `v<version>`. `.github/workflows/continuous-delivery.yml` checks that both `package.json` versions and the peer dependency match the tag, that the tagged commit is on `main` with a passing `CI` run, then (in the protected `release` environment) runs `npm publish --access public --provenance` for each package, and creates a GitHub Release with generated notes.
+3. Push the tag `v<version>`. `.github/workflows/continuous-delivery.yml` checks that both `package.json` versions and the peer dependency match the tag, that the tagged commit is on `main` with a passing `CI` run, then (in the protected `release` environment) runs `npm publish --access public --provenance` for each package, creates a GitHub Release with generated notes, and deploys the website to Cloudflare.
 
 ## Rules
 

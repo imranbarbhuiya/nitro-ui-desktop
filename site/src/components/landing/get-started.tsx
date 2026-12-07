@@ -1,0 +1,65 @@
+import project from 'virtual:project-data';
+
+export function GetStarted() {
+	return (
+		<section aria-labelledby="start-title" className="wrap block" id="start">
+			<div className="head">
+				<h2 id="start-title">Start in three steps</h2>
+				<p>
+					You need macOS with Xcode 27 or newer, and{' '}
+					<a className="textlink" href="https://bun.com/docs/installation">
+						Bun
+					</a>
+					.
+				</p>
+			</div>
+			<ol className="steps">
+				<li>
+					<h3>Create an app</h3>
+					<pre className="code">
+						<code>{'bunx nitro-ui-macos create MyApp\ncd MyApp'}</code>
+					</pre>
+					<p>
+						A NitroUI app with a <code>macos/</code> target, ready to run.
+					</p>
+				</li>
+				<li>
+					<h3>Start the dev server</h3>
+					<pre className="code">
+						<code>bun run macos:start</code>
+					</pre>
+					<p>Leave it running. It serves the JavaScript bundle and reloads on save.</p>
+				</li>
+				<li>
+					<h3>Build and launch</h3>
+					<pre className="code">
+						<code>bun run macos</code>
+					</pre>
+					<p>
+						Run it in a second terminal. The first build compiles Hermes and takes several minutes; later builds are
+						incremental.
+					</p>
+				</li>
+			</ol>
+			<div className="alt">
+				<div>
+					<h3>Already have a NitroUI app?</h3>
+					<p>
+						Add the macOS target to a NitroUI {project.nitroUiVersion} app. <code>init</code> adds a <code>macos/</code>{' '}
+						folder and scripts; nothing in <code>ios/</code> or <code>android/</code> changes.
+					</p>
+				</div>
+				<pre className="code">
+					<code>{'bun add nitro-ui-macos\nbunx nitro-ui-macos init'}</code>
+				</pre>
+			</div>
+			<p className="agent">
+				<code>create</code> and <code>init</code> also install an agent skill and add a macOS section to{' '}
+				<code>AGENTS.md</code>, so coding agents know how the target works.{' '}
+				<a className="textlink" href="/docs/getting-started">
+					Read the getting started guide
+				</a>
+			</p>
+		</section>
+	);
+}

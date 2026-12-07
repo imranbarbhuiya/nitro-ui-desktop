@@ -1,0 +1,131 @@
+import { createFileRoute, Link, notFound } from '@tanstack/react-router';
+import { createServerFn } from '@tanstack/react-start';
+import { staticFunctionMiddleware } from '@tanstack/start-static-server-functions';
+import { useFumadocsLoader } from 'fumadocs-core/source/client';
+import { DocsLayout } from 'fumadocs-ui/layouts/docs';
+import {
+	DocsBody,
+	DocsPage,
+	DocsTitle,
+	EditOnGitHub,
+	MarkdownCopyButton,
+	ViewOptionsPopover,
+} from 'fumadocs-ui/layouts/docs/page';
+import { Suspense, use } from 'react';
+
+import { DocsIndexContext } from '@/components/docs-index';
+import { useMDXComponents } from '@/components/mdx';
+import { NotFound } from '@/components/not-found';
+import { guides, sitePages } from '@/lib/collections';
+import { githubBlobUrl } from '@/lib/guides';
+import { baseOptions } from '@/lib/layout.shared';
+import { canonical, ogMeta, site } from '@/lib/site';
+import { source } from '@/lib/source.server';
+import { imageUrl, markdownUrl, splat } from '@/lib/urls';
+
+import type { DocsIndexEntry } from '@/components/docs-index';
+
+const loadPage = createServerFn({ method: 'GET' })
+	.validator((slugs: string[]) => slugs)
+	.middleware([staticFunctionMiddleware])
+	.handler(async ({ data: slugs }) => {
+		const page = source.getPage(slugs);
+		// oxlint-disable-next-line typescript/only-throw-error -- TanStack Router's not-found signal is thrown by design.
+		if (!page) throw notFound();
+
+		// The overview lists every page with its description, so the list follows the guides.
+		const index: DocsIndexEntry[] =
+			slugs.length === 0
+				? source
+						.getPages()
+						.filter((other) => other.slugs.length > 0)
+						.map((other) => ({ url: other.url, title: other.data.title, description: other.data.description }))
+				: [];
+
+		return {
+			url: page.url,
+			slugs: page.slugs,
+			collection: page.data.collection,
+			entryPath: page.data.entryPath,
+			sourcePath: page.data.sourcePath,
+			title: page.data.title,
+			description: page.data.description,
+			index,
+			pageTree: await source.serializePageTree(source.getPageTree()),
+		};
+	});
+
+export const Route = createFileRoute('/docs/$')({
+	component: Page,
+	notFoundComponent: NotFound,
+	loader: async ({ params }) => {
+		const data = await loadPage({ data: splat(params._splat) }).catch(() => {
+			// A path with no page has no prerendered data to load.
+			// oxlint-disable-next-line typescript/only-throw-error -- TanStack Router's not-found signal is thrown by design.
+			throw notFound();
+		});
+		await entryFor(data.collection, data.entryPath)?.preload();
+		return data;
+	},
+	head: ({ loaderData }) =>
+		loaderData
+			? {
+					meta: [
+						{ title: `${loaderData.title} | ${site.name}` },
+						...(loaderData.description ? [{ name: 'description', content: loaderData.description }] : []),
+						...ogMeta({
+							title: `${loaderData.title} | ${site.name}`,
+							description: loaderData.description,
+							image: imageUrl(loaderData.slugs),
+						}),
+					],
+					links: [
+						canonical(loaderData.url),
+						{ rel: 'alternate', type: 'text/markdown', href: markdownUrl(loaderData.slugs) },
+					],
+				}
+			: {},
+});
+
+function entryFor(collection: 'guides' | 'site', path: string) {
+	return (collection === 'guides' ? guides : sitePages).get(path);
+}
+
+function Content({ data }: { readonly data: ReturnType<typeof Route.useLoaderData> }) {
+	const entry = entryFor(data.collection, data.entryPath);
+	if (!entry) throw new Error(`unknown page: ${data.entryPath}`);
+
+	const { toc } = use(entry.load());
+	const Body = entry.body;
+	const markdown = markdownUrl(data.slugs);
+	const github = githubBlobUrl(data.sourcePath);
+
+	return (
+		<DocsPage toc={toc}>
+			<DocsTitle>{data.title}</DocsTitle>
+			<div className="nd-page-actions">
+				<MarkdownCopyButton markdownUrl={markdown} />
+				<ViewOptionsPopover githubUrl={github} markdownUrl={markdown} />
+			</div>
+			<DocsBody className={data.collection === 'guides' ? 'nd-guide' : undefined}>
+				<DocsIndexContext value={data.index}>
+					<Body components={useMDXComponents()} />
+				</DocsIndexContext>
+			</DocsBody>
+			<EditOnGitHub href={github} />
+		</DocsPage>
+	);
+}
+
+function Page() {
+	const data = useFumadocsLoader(Route.useLoaderData());
+
+	return (
+		<DocsLayout {...baseOptions()} tree={data.pageTree}>
+			<Link hidden to={markdownUrl(data.slugs)} />
+			<Suspense>
+				<Content data={data} />
+			</Suspense>
+		</DocsLayout>
+	);
+}

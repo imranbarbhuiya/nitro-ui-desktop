@@ -1,0 +1,28 @@
+---
+title: Overview
+description: Guides and API reference for running NitroUI apps on the desktop.
+---
+
+import project from 'virtual:project-data';
+
+NitroUI Desktop adds a desktop target to a NitroUI app. Today that is macOS, where your components render as AppKit views; Windows is planned. Your `ios/` and `android/` projects stay as they are.
+
+Two packages do the work. `nitro-ui-macos` is the macOS renderer, the bundler plugin and the CLI. `nitro-ui-desktop` adds desktop APIs, like windows, menus and dialogs, and native AppKit controls. This release supports NitroUI {project.nitroUiVersion} and macOS {project.minimumMacOS} or newer.
+
+## Start
+
+<GuideCards urls={['/docs/getting-started', '/docs/cli', '/docs/configuration']} />
+
+## Guides
+
+<GuideCards urls={['/docs/macos-only-code', '/docs/native-modules', '/docs/building-and-distributing']} />
+
+## API
+
+<GuideCards urls={['/docs/desktop-apis', '/docs/controls']} />
+
+## Reference
+
+<GuideCards urls={['/docs/parity', '/docs/troubleshooting']} />
+
+These guides also ship inside the package, at `node_modules/nitro-ui-macos/docs/`, so coding agents can read the version you have installed.

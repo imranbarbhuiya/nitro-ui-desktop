@@ -1,0 +1,14 @@
+declare module 'virtual:project-data' {
+	const data: {
+		/** The NitroUI version that `nitro-ui-macos` supports. */
+		nitroUiVersion: string;
+		/** The default (and lowest) macOS deployment target. */
+		minimumMacOS: string;
+		bench: {
+			chart?: string;
+			hardware?: string;
+			date?: string;
+		};
+	};
+	export default data;
+}

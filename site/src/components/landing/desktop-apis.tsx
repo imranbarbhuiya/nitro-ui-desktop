@@ -1,0 +1,83 @@
+import { useState } from 'react';
+
+import { apiGroups } from './data';
+import { Code } from './highlight';
+
+import type { KeyboardEvent } from 'react';
+
+export function DesktopApis() {
+	const [groupIndex, setGroupIndex] = useState(0);
+	const [itemIndex, setItemIndex] = useState(0);
+	const group = apiGroups[groupIndex];
+	const item = group.items[itemIndex] ?? group.items[0];
+
+	const showGroup = (index: number) => {
+		setGroupIndex(index);
+		setItemIndex(0);
+	};
+	const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+		if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+		const next = (index + (event.key === 'ArrowRight' ? 1 : apiGroups.length - 1)) % apiGroups.length;
+		showGroup(next);
+		event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
+	};
+
+	return (
+		<section aria-labelledby="apis-title" className="wrap block" id="apis">
+			<div className="head">
+				<h2 id="apis-title">What a desktop app needs beyond views</h2>
+				<p>
+					<code>nitro-ui-desktop</code> is safe to import in shared code. Guard calls with{' '}
+					<code>isDesktopSupported()</code> and they stay out of your iOS and Android builds.
+				</p>
+			</div>
+			<div aria-label="Desktop API groups" className="tabs-row" role="tablist">
+				{apiGroups.map((entry, index) => (
+					<button
+						aria-controls="api-panel"
+						aria-selected={index === groupIndex}
+						id={`api-tab-${index}`}
+						key={entry.group}
+						onClick={() => showGroup(index)}
+						onKeyDown={(event) => onTabKey(event, index)}
+						role="tab"
+						tabIndex={index === groupIndex ? 0 : -1}
+						type="button"
+					>
+						{entry.group}
+					</button>
+				))}
+			</div>
+			<div aria-labelledby={`api-tab-${groupIndex}`} className="api-panel" id="api-panel" role="tabpanel">
+				<ul className="api-list">
+					{group.items.map((entry, index) => (
+						<li key={entry.name}>
+							<button aria-pressed={entry === item} onClick={() => setItemIndex(index)} type="button">
+								<b>{entry.name}</b>
+								<span>{entry.what}</span>
+							</button>
+						</li>
+					))}
+				</ul>
+				<div className="api-code">
+					<div className="file">
+						<code>{`import { ${item.imports} } from 'nitro-ui-desktop'`}</code>
+						<a className="textlink" href={item.href}>
+							Read the guide
+						</a>
+					</div>
+					<pre className="code">
+						<Code source={item.code} />
+					</pre>
+				</div>
+			</div>
+			<p className="controls-line">
+				It also ships AppKit controls as React components, from <code>Button</code> and <code>Slider</code> to{' '}
+				<code>DatePicker</code>, <code>SourceList</code> and <code>WindowToolbar</code>.{' '}
+				<a className="textlink" href="/docs/controls">
+					See all controls
+				</a>
+			</p>
+		</section>
+	);
+}

@@ -1,0 +1,357 @@
+import { targets, views } from './data';
+
+import type { LayerKey, TargetKey } from './data';
+import type { CSSProperties, ReactNode } from 'react';
+
+/** Skylog's state, shared by both devices: the same component tree drives the Mac and the phone. */
+export interface SkylogState {
+	view: number;
+	target: TargetKey;
+	tracking: boolean;
+	capturing: boolean;
+}
+
+interface DeviceProps {
+	readonly app: SkylogState;
+	readonly selected: LayerKey;
+}
+
+function cx(...names: (string | false | undefined)[]) {
+	return names.filter(Boolean).join(' ');
+}
+
+/** A plane of the layer stack. It lifts when it, or a part inside it, is selected. */
+function Plane({
+	className,
+	layer,
+	contains = [],
+	selected,
+	children,
+}: {
+	readonly className: string;
+	readonly layer?: LayerKey;
+	readonly contains?: LayerKey[];
+	readonly selected: LayerKey;
+	readonly children?: ReactNode;
+}) {
+	const lifted = selected === layer || contains.includes(selected);
+	return (
+		<div className={cx('plane', className, lifted && 'lift')} data-key={layer}>
+			{children}
+		</div>
+	);
+}
+
+/** A selectable part inside a plane, outlined when selected. */
+function part(key: LayerKey, selected: LayerKey, hue: string, className?: string) {
+	return {
+		'data-key': key,
+		className: cx(className, selected === key && 'pick'),
+		style: { '--hue': hue } as CSSProperties,
+	};
+}
+
+function Anchor({ name, left, top }: { readonly name: string; readonly left: string; readonly top: string }) {
+	return <span className="anchor" data-anchor={name} style={{ left, top }} />;
+}
+
+const icons: Record<string, ReactNode> = {
+	moon: <path d="M10.5 2.2A6 6 0 1 0 13.8 11 5 5 0 0 1 10.5 2.2z" fill="currentColor" />,
+	jupiter: (
+		<>
+			<circle cx="8" cy="8" fill="none" r="5.5" stroke="currentColor" strokeWidth="1.4" />
+			<path d="M3 6.5h10M2.8 9.5h10.4" stroke="currentColor" strokeWidth="1.1" />
+		</>
+	),
+	m42: <path d="M8 1.5l1.6 4.9 4.9 1.6-4.9 1.6L8 14.5 6.4 9.6 1.5 8l4.9-1.6z" fill="currentColor" />,
+	m31: (
+		<>
+			<ellipse
+				cx="8"
+				cy="8"
+				fill="none"
+				rx="6.5"
+				ry="2.6"
+				stroke="currentColor"
+				strokeWidth="1.4"
+				transform="rotate(-30 8 8)"
+			/>
+			<circle cx="8" cy="8" fill="currentColor" r="1.4" />
+		</>
+	),
+	m45: (
+		<>
+			<circle cx="5" cy="5" fill="currentColor" r="1.4" />
+			<circle cx="10" cy="4" fill="currentColor" r="1.1" />
+			<circle cx="8" cy="8.5" fill="currentColor" r="1.5" />
+			<circle cx="12" cy="10" fill="currentColor" r="1.1" />
+			<circle cx="5" cy="11.5" fill="currentColor" r="1" />
+		</>
+	),
+	calendar: (
+		<>
+			<rect fill="none" height="11" rx="2" stroke="currentColor" strokeWidth="1.3" width="12" x="2" y="3" />
+			<path d="M2 6.5h12M5 1.5v3M11 1.5v3" stroke="currentColor" strokeWidth="1.3" />
+		</>
+	),
+};
+
+const sidebarRows: { target: TargetKey; badge?: string }[] = [
+	{ target: 'moon', badge: '92%' },
+	{ target: 'jupiter' },
+	{ target: 'm42', badge: 'M42' },
+	{ target: 'm31', badge: 'M31' },
+	{ target: 'm45', badge: 'M45' },
+];
+
+const tonight: { target: TargetKey; time: string; altitude: string }[] = [
+	{ target: 'jupiter', time: '19:05', altitude: 'Altitude 38°' },
+	{ target: 'm42', time: '19:42', altitude: 'Altitude 51°' },
+	{ target: 'm45', time: '21:30', altitude: 'Altitude 64°' },
+];
+
+function SkyView({ short }: { readonly short?: boolean }) {
+	return (
+		<div className="view">
+			<svg className="sky" preserveAspectRatio="xMidYMid slice" viewBox="0 0 480 200">
+				<use href="#sky" />
+			</svg>
+			<div className="photos">
+				{Array.from({ length: 8 }, (_, index) => (
+					<i key={index} />
+				))}
+			</div>
+			<div className="notes">
+				<p>
+					<span>{short ? 'Dec 5' : 'Dec 5, 23:10'}</span> {short ? '' : 'Seeing 4/5. '}Trapezium split cleanly at 120x.
+				</p>
+				<p>
+					<span>{short ? 'Nov 28' : 'Nov 28, 00:40'}</span> {short ? '' : 'Thin cloud from the west. '}18 of 24 frames
+					kept.
+				</p>
+			</div>
+		</div>
+	);
+}
+
+function TargetTitle({ app, selected }: DeviceProps) {
+	const target = targets[app.target];
+	return (
+		<div {...part('title', selected, 'var(--l-scroll)', 'm-title')}>
+			<b>{target.name}</b>
+			<span>{target.detail}</span>
+		</div>
+	);
+}
+
+function TonightList({ app, selected, compact }: DeviceProps & { readonly compact?: boolean }) {
+	return (
+		<div {...part('list', selected, 'var(--l-scroll)', 'm-list')}>
+			{tonight.map((row) => (
+				<div className={cx('row', app.target === row.target && 'sel')} data-target={row.target} key={row.target}>
+					<span className="tm">{row.time}</span>
+					<span>{targets[row.target].name}</span>
+					{compact ? null : <span className="m-alt">{row.altitude}</span>}
+				</div>
+			))}
+		</div>
+	);
+}
+
+export function SkylogMac({ app, selected }: DeviceProps) {
+	return (
+		<div className="dev mac">
+			<Plane className="p-window" layer="window" selected={selected}>
+				<Anchor left="0" name="window" top="100%" />
+				<Anchor left="50%" name="dev-mac" top="100%" />
+			</Plane>
+			<Plane className="p-shell" layer="shell" selected={selected}>
+				<div className="divider" />
+				<Anchor left="0" name="shell" top="100%" />
+			</Plane>
+			<Plane className="p-sidebar" layer="sidebar" selected={selected}>
+				<div className="sl-section">Tonight</div>
+				{sidebarRows.map((row) => (
+					<div className={cx('sl-row', app.target === row.target && 'sel')} data-target={row.target} key={row.target}>
+						<svg viewBox="0 0 16 16">{icons[row.target]}</svg>
+						{targets[row.target].name}
+						{row.badge ? <span className="badge">{row.badge}</span> : null}
+					</div>
+				))}
+				<div className="sl-section">Sessions</div>
+				{['December 5', 'November 28'].map((session) => (
+					<div className="sl-row" key={session}>
+						<svg viewBox="0 0 16 16">{icons.calendar}</svg>
+						{session}
+					</div>
+				))}
+				<Anchor left="0" name="sidebar" top="100%" />
+			</Plane>
+			<Plane className="p-scroll" contains={['title', 'list']} layer="scroll" selected={selected}>
+				<TargetTitle app={app} selected={selected} />
+				<SkyView />
+				<TonightList app={app} selected={selected} />
+				<Anchor left="0" name="scroll" top="100%" />
+			</Plane>
+			<Plane className="p-toolbar" layer="toolbar" selected={selected}>
+				<div className="lights">
+					<i />
+					<i />
+					<i />
+				</div>
+				<div className="tb-icon">
+					<svg fill="none" stroke="currentColor" strokeWidth="1.4" viewBox="0 0 18 18">
+						<rect height="12" rx="2.5" width="14" x="2" y="3" />
+						<path d="M7 3v12" />
+					</svg>
+				</div>
+				<div className="tb-title">
+					<b>{targets[app.target].name}</b>
+					<span>Skylog</span>
+				</div>
+				<div className="tb-search">
+					<svg fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 14 14">
+						<circle cx="6" cy="6" r="4.2" />
+						<path d="m9.2 9.2 3.3 3.3" />
+					</svg>
+					Search targets
+				</div>
+				<div className="tb-icon">
+					<svg fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 18 18">
+						<path d="M9 3.5v11M3.5 9h11" />
+					</svg>
+				</div>
+				<Anchor left="46%" name="toolbar" top="0" />
+			</Plane>
+			<Plane className="p-controls" contains={['seg', 'switch', 'button']} selected={selected}>
+				<div {...part('seg', selected, 'var(--l-control)', 'ctl')}>
+					<div className="seg" data-seg="">
+						{views.map((view, index) => (
+							<span className={cx(app.view === index && 'on')} data-index={index} key={view}>
+								{view}
+							</span>
+						))}
+					</div>
+					<Anchor left="50%" name="seg" top="0" />
+				</div>
+				<div {...part('switch', selected, 'var(--l-control)', 'ctl')}>
+					<span className="dim-t">Track</span>
+					<div className={cx('switch', !app.tracking && 'off')} data-switch="" />
+					<Anchor left="50%" name="switch" top="100%" />
+				</div>
+				<div
+					{...part('button', selected, 'var(--l-control)', cx('ctl pushbtn', app.capturing && 'stop'))}
+					data-capture=""
+				>
+					{app.capturing ? 'Stop capture' : 'Start capture'}
+					<Anchor left="50%" name="button" top="0" />
+				</div>
+			</Plane>
+		</div>
+	);
+}
+
+export function SkylogPhone({ app, selected }: DeviceProps) {
+	return (
+		<div className="dev phone">
+			<Plane className="p-window" layer="window" selected={selected}>
+				<div className="island" />
+				<div className="status">
+					<span>9:41</span>
+					<svg fill="currentColor" height="10" viewBox="0 0 26 10" width="24">
+						<rect height="4" rx=".8" width="3" x="0" y="6" />
+						<rect height="6" rx=".8" width="3" x="4.5" y="4" />
+						<rect height="8" rx=".8" width="3" x="9" y="2" />
+						<rect fill="none" height="8" rx="2.2" stroke="currentColor" strokeWidth="1" width="10" x="16" y="1" />
+						<rect height="5" rx="1" width="6" x="17.5" y="2.5" />
+					</svg>
+				</div>
+				<Anchor left="50%" name="dev-phone" top="100%" />
+			</Plane>
+			<Plane className="p-shell" layer="shell" selected={selected}>
+				<span className="on">
+					<svg viewBox="0 0 16 16">{icons.m42}</svg>
+					Tonight
+				</span>
+				<span>
+					<svg viewBox="0 0 16 16">{icons.calendar}</svg>
+					Sessions
+				</span>
+				<span>
+					<svg fill="none" stroke="currentColor" strokeWidth="1.4" viewBox="0 0 16 16">
+						<circle cx="8" cy="8" r="2.2" />
+						<path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" />
+					</svg>
+					Settings
+				</span>
+			</Plane>
+			<Plane className="p-scroll" contains={['title', 'seg', 'list']} layer="scroll" selected={selected}>
+				<TargetTitle app={app} selected={selected} />
+				<div {...part('seg', selected, 'var(--l-control)', 'pills')} data-seg="">
+					{views.map((view, index) => (
+						<span className={cx(app.view === index && 'on')} data-index={index} key={view}>
+							{view}
+						</span>
+					))}
+				</div>
+				<SkyView short />
+				<TonightList app={app} compact selected={selected} />
+			</Plane>
+			<Plane className="p-controls" contains={['button']} selected={selected}>
+				<div {...part('button', selected, 'var(--l-control)', cx('capsule', app.capturing && 'stop'))} data-capture="">
+					{app.capturing ? 'Stop capture' : 'Start capture'}
+				</div>
+			</Plane>
+		</div>
+	);
+}
+
+/** A seeded random number generator, so the stars are the same on the server and in the browser. */
+function stars() {
+	let seed = 11;
+	const rand = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647;
+	return Array.from({ length: 110 }, () => ({
+		cx: (rand() * 480).toFixed(1),
+		cy: (rand() * 176).toFixed(1),
+		r: (rand() * rand() * 1.5 + 0.3).toFixed(2),
+		opacity: (rand() * 0.6 + 0.25).toFixed(2),
+	}));
+}
+
+/** The sky chart, drawn once and used by both devices. */
+export function SkyDefs() {
+	return (
+		<svg aria-hidden="true" height="0" style={{ position: 'absolute' }} width="0">
+			<defs>
+				<g id="sky">
+					<g fill="#fff">
+						{stars().map((star, index) => (
+							<circle key={index} {...star} />
+						))}
+					</g>
+					<g fill="none" stroke="#8ea6ff" strokeOpacity=".38" strokeWidth="1.2">
+						<path d="M196 30 L222 92 L244 150 L292 162 L308 108 L288 46 Z" />
+						<path d="M222 92 L258 98 L292 100" />
+						<path d="M258 98 L262 128 L264 156" />
+					</g>
+					<g fill="#fff">
+						<circle cx="196" cy="30" r="3" />
+						<circle cx="288" cy="46" r="2.6" />
+						<circle cx="222" cy="92" r="2.3" />
+						<circle cx="258" cy="98" r="2.3" />
+						<circle cx="292" cy="100" r="2.3" />
+						<circle cx="244" cy="150" r="2.6" />
+						<circle cx="308" cy="108" r="2" />
+						<circle cx="292" cy="162" fill="#cfe0ff" r="3.2" />
+					</g>
+					<g transform="translate(262 128)">
+						<circle fill="none" r="22" stroke="#ffd38a" strokeDasharray="4 4" strokeWidth="1.4" />
+						<path d="M-30 0h-9M30 0h9M0 -30v-9M0 30v9" stroke="#ffd38a" strokeWidth="1.4" />
+						<circle fill="#f6a7d1" fillOpacity=".5" r="7" />
+					</g>
+					<path d="M0 182 Q240 160 480 182 L480 200 L0 200 Z" fill="#05091a" fillOpacity=".7" />
+				</g>
+			</defs>
+		</svg>
+	);
+}
