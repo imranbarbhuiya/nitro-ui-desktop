@@ -94,12 +94,10 @@ final class NitroTextEditorView: NSTextView {
           .replacingOccurrences(of: "\n", with: " ")
           .replacingOccurrences(of: "\r", with: " ")
         super.insertText(cleaned, replacementRange: replacementRange)
-        onStateChanged?()
         return
       }
     }
     super.insertText(string, replacementRange: replacementRange)
-    onStateChanged?()
   }
 
   @objc func undo(_ sender: Any?) {
@@ -167,6 +165,10 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
 
   private var onChange: (() -> Void)?
   private let textUndoManager = UndoManager()
+  /// Measures text off screen, reused across layout passes.
+  private let measuringStorage = NSTextStorage()
+  private let measuringLayoutManager = NSLayoutManager()
+  private let measuringContainer = NSTextContainer()
 
   var contentInsets: NSEdgeInsets = NSEdgeInsets() {
     didSet {
@@ -242,7 +244,6 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
     scroll.hasVerticalScroller = multiline
     scroll.hasHorizontalScroller = false
     scroll.autohidesScrollers = true
-    scroll.scrollerStyle = .overlay
     scroll.documentView = editor
     self.scrollView = scroll
 
@@ -259,17 +260,35 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
 
     super.init(frame: .zero)
 
+    measuringContainer.lineFragmentPadding = 0
+    measuringContainer.maximumNumberOfLines = multiline ? 0 : 1
+    measuringLayoutManager.addTextContainer(measuringContainer)
+    measuringStorage.addLayoutManager(measuringLayoutManager)
+
     ensureLayer().masksToBounds = true
     addSubview(scroll)
     addSubview(placeholderField)
 
     editor.delegate = self
+    if multiline {
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(preferredScrollerStyleDidChange),
+        name: NSScroller.preferredScrollerStyleDidChangeNotification,
+        object: nil
+      )
+    }
     editor.onStateChanged = { [weak self] in
       self?.updatePlaceholderVisibility()
       self?.layoutChildren()
       self?.onChange?()
     }
     updatePlaceholderVisibility()
+  }
+
+  /// The scroll view adopts the new scroller style itself; the editor width follows its clip view.
+  @objc private func preferredScrollerStyleDidChange() {
+    needsLayout = true
   }
 
   func undoManager(for view: NSTextView) -> UndoManager? {
@@ -344,7 +363,8 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
     let lineHeight = ceil(editorView.layoutManager?.defaultLineHeight(for: editorView.font ?? .systemFont(ofSize: 17)) ?? 20)
     if multiline {
       scrollView.frame = contentRect
-      let width = max(1, contentRect.width)
+      // Legacy scrollers (the "Always" scroll bar setting) take width from the clip view.
+      let width = max(1, scrollView.contentSize.width)
       editorView.textContainer?.containerSize = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
       if editorView.frame.width != width {
         editorView.frame.size.width = width
@@ -391,21 +411,16 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
     if sampleText.isEmpty {
       return CGSize(width: 0, height: defaultLineHeight)
     }
-    let storage = NSTextStorage(string: sampleText, attributes: [.font: font])
-    let layoutManager = NSLayoutManager()
     let containerWidth: CGFloat
     if multiline && availableSize.width.isFinite {
       containerWidth = max(0, availableSize.width)
     } else {
       containerWidth = CGFloat.greatestFiniteMagnitude
     }
-    let container = NSTextContainer(size: CGSize(width: containerWidth, height: CGFloat.greatestFiniteMagnitude))
-    container.lineFragmentPadding = 0
-    container.maximumNumberOfLines = multiline ? 0 : 1
-    layoutManager.addTextContainer(container)
-    storage.addLayoutManager(layoutManager)
-    layoutManager.ensureLayout(for: container)
-    let used = layoutManager.usedRect(for: container)
+    measuringContainer.size = CGSize(width: containerWidth, height: CGFloat.greatestFiniteMagnitude)
+    measuringStorage.setAttributedString(NSAttributedString(string: sampleText, attributes: [.font: font]))
+    measuringLayoutManager.ensureLayout(for: measuringContainer)
+    let used = measuringLayoutManager.usedRect(for: measuringContainer)
     return CGSize(width: ceil(used.width), height: max(defaultLineHeight, ceil(used.height)))
   }
 
@@ -415,20 +430,10 @@ final class NitroTextInputHostView: FlippedView, NSTextViewDelegate {
       let availableWidth = widthMode == NLMeasureUndefined ? CGFloat.greatestFiniteMagnitude : CGFloat(width)
       let availableHeight = heightMode == NLMeasureUndefined ? CGFloat.greatestFiniteMagnitude : CGFloat(height)
       let measured = self.sizeThatFits(CGSize(width: availableWidth, height: availableHeight))
-      var measuredWidth = Float(measured.width)
-      var measuredHeight = Float(measured.height)
-
-      if widthMode == NLMeasureExactly {
-        measuredWidth = width
-      } else if widthMode == NLMeasureAtMost {
-        measuredWidth = min(measuredWidth, width)
-      }
-      if heightMode == NLMeasureExactly {
-        measuredHeight = height
-      } else if heightMode == NLMeasureAtMost {
-        measuredHeight = min(measuredHeight, height)
-      }
-      return NLSize(width: measuredWidth, height: measuredHeight)
+      return NLSize(
+        width: clampMeasured(Float(measured.width), constraint: width, mode: widthMode),
+        height: clampMeasured(Float(measured.height), constraint: height, mode: heightMode)
+      )
     })
   }
 
