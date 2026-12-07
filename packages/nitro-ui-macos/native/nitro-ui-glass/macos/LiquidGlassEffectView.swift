@@ -45,7 +45,8 @@ final class LiquidGlassHostView: FlippedView {
 
   func updateEffect() {
     let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    let shouldAnimate = animatesChanges && !reduceMotion
+    let shouldAnimate = animatesChanges && !reduceMotion && window != nil
+    let duration = animationDuration ?? 0.25
 
     if LiquidGlassSupport.isSupported, glassEffect != .none, #available(macOS 26.0, *) {
       let glassView: NSGlassEffectView
@@ -62,7 +63,7 @@ final class LiquidGlassHostView: FlippedView {
       }
 
       if glassView.superview !== self {
-        addSubview(glassView)
+        addSubview(glassView, positioned: .below, relativeTo: nil)
       }
       glassView.frame = bounds
 
@@ -82,32 +83,63 @@ final class LiquidGlassHostView: FlippedView {
         }
       }
 
-      if shouldAnimate && !newlyCreated {
+      if shouldAnimate && newlyCreated {
+        // Switching from `none` fades the new glass in instead of popping it.
+        applyProperties()
+        glassView.alphaValue = 1
+        glassView.wantsLayer = true
+        let fadeIn = CABasicAnimation(keyPath: "opacity")
+        fadeIn.fromValue = 0
+        fadeIn.toValue = 1
+        fadeIn.duration = duration
+        fadeIn.timingFunction = CAMediaTimingFunction(name: .default)
+        glassView.layer?.add(fadeIn, forKey: "nitroGlassFadeIn")
+      } else if shouldAnimate {
+        // Also brings back a glass view that is still fading out.
         NSAnimationContext.runAnimationGroup { context in
-          context.duration = animationDuration ?? 0.25
+          context.duration = duration
           context.allowsImplicitAnimation = true
           applyProperties()
+          glassView.animator().alphaValue = 1
         }
       } else {
         applyProperties()
+        glassView.alphaValue = 1
       }
       return
     }
 
     // Fallback plain view on macOS < 26, compatibility mode, or `effect === 'none'`.
-    if #available(macOS 26.0, *), let glassView = glassViewStorage as? NSGlassEffectView {
-      if glassView.contentView === contentHost {
-        glassView.contentView = nil
-      }
-      glassView.removeFromSuperview()
-      glassViewStorage = nil
+    if #available(macOS 26.0, *), let glassView = glassViewStorage as? NSGlassEffectView,
+       glassView.contentView === contentHost {
+      glassView.contentView = nil
     }
     if contentHost.superview !== self {
       contentHost.removeFromSuperview()
       contentHost.frame = bounds
       addSubview(contentHost)
     }
+    if #available(macOS 26.0, *), let glassView = glassViewStorage as? NSGlassEffectView {
+      if shouldAnimate {
+        // Fade the material out behind the content; a later switch back to glass reuses this view.
+        NSAnimationContext.runAnimationGroup { context in
+          context.duration = duration
+          glassView.animator().alphaValue = 0
+        } completionHandler: { [weak self, weak glassView] in
+          guard let self, let glassView, self.glassViewStorage === glassView, self.glassEffect == .none else { return }
+          self.removeGlassView(glassView)
+        }
+      } else {
+        removeGlassView(glassView)
+      }
+    }
     layer?.cornerRadius = glassCornerRadius
+  }
+
+  @available(macOS 26.0, *)
+  private func removeGlassView(_ glassView: NSGlassEffectView) {
+    glassView.removeFromSuperview()
+    glassViewStorage = nil
   }
 
   func applyColorScheme(_ scheme: LiquidGlassColorScheme) {
