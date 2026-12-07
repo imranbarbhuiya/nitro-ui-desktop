@@ -80,58 +80,97 @@ function NonFiniteNumbersFixture() {
   )
 }
 
+type ControlledTextMode = 'accept' | 'reject' | 'upper'
+
 const controlledText = {
-  reject: false,
+  mode: 'accept' as ControlledTextMode,
+  slowRenderMs: 0,
   field: '',
   toolbar: '',
   combo: '',
+  fieldEvents: [] as string[],
+  cancels: 0,
   setField: undefined as ((text: string) => void) | undefined,
+  setToolbar: undefined as ((text: string) => void) | undefined,
+  setToolbarControlled: undefined as ((controlled: boolean) => void) | undefined,
   rerender: undefined as (() => void) | undefined,
 }
-const comboSuggestions = ['aXbc', 'abc', 'apple', 'banana']
+const comboSuggestions = ['apple', 'banana']
+
+function answer(text: string): string | undefined {
+  switch (controlledText.mode) {
+    case 'accept':
+      return text
+    case 'upper':
+      return text.toUpperCase()
+    case 'reject':
+      return undefined
+  }
+}
 
 function ControlledTextFixture() {
   const [field, setField] = useState('')
   const [toolbar, setToolbar] = useState('')
   const [combo, setCombo] = useState('')
+  const [toolbarControlled, setToolbarControlled] = useState(true)
   const [renders, setRenders] = useState(0)
   controlledText.field = field
   controlledText.toolbar = toolbar
   controlledText.combo = combo
+  if (controlledText.slowRenderMs > 0) {
+    // A slow render: the main thread is busy, as with a heavy screen.
+    const end = Date.now() + controlledText.slowRenderMs
+    while (Date.now() < end) {}
+  }
   useEffect(() => {
     controlledText.setField = setField
+    controlledText.setToolbar = setToolbar
+    controlledText.setToolbarControlled = setToolbarControlled
     controlledText.rerender = () => setRenders((count) => count + 1)
     return () => {
       controlledText.setField = undefined
+      controlledText.setToolbar = undefined
+      controlledText.setToolbarControlled = undefined
       controlledText.rerender = undefined
     }
   }, [])
+  const accept = (set: (text: string) => void) => (text: string) => {
+    const next = answer(text)
+    if (next !== undefined) set(next)
+  }
   return createElement(
     View,
     { layout: { flex: 1, padding: 12, gap: 8 } },
     // A new items array on every render, as in an unmemoized toolbar.
     createElement(WindowToolbar, {
       subtitle: `Renders: ${renders}`,
-      items: [{ id: 'search', kind: 'search', placeholder: 'Toolbar', searchValue: toolbar }],
-      onSearchChange: (_id: string, text: string) => {
-        if (!controlledText.reject) setToolbar(text)
-      },
+      items: [
+        {
+          id: 'search',
+          kind: 'search',
+          placeholder: 'Toolbar',
+          searchValue: toolbarControlled ? toolbar : undefined,
+        },
+      ],
+      onSearchChange: (_id: string, text: string) => accept(setToolbar)(text),
     }),
     createElement(SearchField, {
       value: field,
       placeholder: 'Field',
       onValueChange: (text: string) => {
-        if (!controlledText.reject) setField(text)
+        controlledText.fieldEvents.push(text)
+        accept(setField)(text)
+      },
+      onCancel: () => {
+        controlledText.cancels += 1
       },
     }),
-    // Typeahead: the suggestions change with every accepted keystroke.
+    // Typeahead: the suggestions include the value, so they change with every accepted keystroke.
     createElement(ComboBox, {
       value: combo,
-      items: comboSuggestions.filter((item) => item.startsWith(combo.slice(0, 1))),
+      items: [combo, ...comboSuggestions.filter((item) => item.startsWith(combo))],
       completes: false,
-      onValueChange: (text: string) => {
-        if (!controlledText.reject) setCombo(text)
-      },
+      onValueChange: accept(setCombo),
     }),
   )
 }
@@ -147,7 +186,7 @@ let rerenderSourceList: (() => void) | undefined
 
 function SourceListFixture() {
   const [items, setItems] = useState(sourceListBaseItems)
-  const [, setRenders] = useState(0)
+  const [renders, setRenders] = useState(0)
   useEffect(() => {
     addSourceListItem = () => {
       setItems((current) => [...current, { id: `p${current.length}`, parentId: 'proj', label: 'Added' }])
@@ -162,6 +201,7 @@ function SourceListFixture() {
     items,
     // A new array on every render, with the same ids.
     expandedIds: ['sec'],
+    tooltip: `renders ${renders}`,
     layout: { flex: 1 },
     contextMenuItems: [
       { id: 'open', type: 'normal', label: 'Open' },
@@ -231,9 +271,10 @@ export interface DesktopApiFixBridge {
   getToolbarSearchEvents: () => string
   closeUncontrolledToolbarWindow: () => string
   openControlledTextWindow: () => string
-  setControlledTextReject: (reject: boolean) => string
+  setControlledTextMode: (mode: ControlledTextMode, slowRenderMs: number) => string
   getControlledText: () => string
   setControlledField: (text: string) => string
+  setControlledToolbar: (text: string, controlled: boolean) => string
   rerenderControlledText: () => string
   closeControlledTextWindow: () => string
   openSourceListWindow: () => string
@@ -305,24 +346,40 @@ export function installDesktopApiFixBridge(): void {
     },
 
     openControlledTextWindow: () => {
-      controlledText.reject = false
+      controlledText.mode = 'accept'
+      controlledText.slowRenderMs = 0
+      controlledText.fieldEvents = []
+      controlledText.cancels = 0
       controlledTextWindow = createDesktopWindow({ title: 'Controlled Text', width: 420, height: 160 }, () =>
         createElement(ControlledTextFixture),
       )
       return 'ok'
     },
 
-    setControlledTextReject: (reject) => {
-      controlledText.reject = reject
+    setControlledTextMode: (mode, slowRenderMs) => {
+      controlledText.mode = mode
+      controlledText.slowRenderMs = slowRenderMs
       return 'ok'
     },
 
     getControlledText: () =>
-      JSON.stringify({ field: controlledText.field, toolbar: controlledText.toolbar, combo: controlledText.combo }),
+      JSON.stringify({
+        field: controlledText.field,
+        toolbar: controlledText.toolbar,
+        combo: controlledText.combo,
+        fieldEvents: controlledText.fieldEvents,
+        cancels: controlledText.cancels,
+      }),
 
     setControlledField: (text) => {
       controlledText.setField?.(text)
       return String(controlledText.setField !== undefined)
+    },
+
+    setControlledToolbar: (text, controlled) => {
+      controlledText.setToolbar?.(text)
+      controlledText.setToolbarControlled?.(controlled)
+      return String(controlledText.setToolbar !== undefined)
     },
 
     rerenderControlledText: () => {
@@ -465,13 +522,12 @@ export function installDesktopApiFixBridge(): void {
 
     checkNamedPasteboard: () => {
       const name = 'dev.nitro.selftest.scratch'
-      const first = new DesktopClipboard(name)
-      const second = new DesktopClipboard(name)
-      first.setText('shared')
-      const sharedText = second.getText()
-      // Releasing through one object clears the pasteboard for every object using the name.
-      second.release()
-      const afterRelease = first.getText() ?? null
+      new DesktopClipboard(name).setText('shared')
+      const reader = new DesktopClipboard(name)
+      const sharedText = reader.getText()
+      // Releasing clears the pasteboard for every object using the name; read it with a new one.
+      reader.release()
+      const afterRelease = new DesktopClipboard(name).getText() ?? null
       const releaseThrows = (clipboard: DesktopClipboard): boolean => {
         try {
           clipboard.release()
@@ -530,6 +586,7 @@ export function installDesktopApiFixBridge(): void {
             { label: 'Forward Delete', shortcut: 'Delete' },
             { label: 'Spaced Plus', shortcut: 'Cmd + +' },
             { label: 'No Shortcut', shortcut: '' },
+            { label: 'Quit Without Shortcut', role: 'quit', shortcut: '' },
           ],
         },
       ])
