@@ -136,7 +136,10 @@ final class NativeListScrollView: NitroScrollViewBase {
     if isRefreshControlEnabled && !isHorizontal {
       handlePullToRefreshScrollEvent(event, deltaY: event.scrollingDeltaY)
     }
-    anchorId = nil
+    // Resting fingers on the trackpad sends events without movement, which leave the anchor alone.
+    if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 {
+      anchorId = nil
+    }
   }
 
   private func updateRefreshElasticity() {

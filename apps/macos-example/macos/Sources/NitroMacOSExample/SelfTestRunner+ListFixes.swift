@@ -13,6 +13,7 @@ extension SelfTestRunner {
     await runListShortRowFillChecks(contentView: contentView)
     runOverlayScrollerChecks(contentView: contentView)
     await runRefreshableListFitsChecks(window: window, contentView: contentView)
+    await runTrackpadRestKeepsAnchorChecks(window: window, contentView: contentView)
 
     await resetListFixture(contentView: contentView)
   }
@@ -186,6 +187,32 @@ extension SelfTestRunner {
     _ = evalJS("globalThis.__nitroListBridge.setRefreshing(false); 'ok'")
     _ = evalJS("globalThis.__nitroListBridge.loadBulk(60); 'ok'")
     await sleepMs(120)
+  }
+
+  // MARK: - Resting fingers keep the anchor
+
+  private func runTrackpadRestKeepsAnchorChecks(window: NSWindow, contentView: NSView) async {
+    _ = evalJS("globalThis.__nitroListBridge.setAnchor('card', 'r-30', 0.5); 'ok'")
+    await sleepMs(150)
+    guard let list = allSubviews(in: contentView).compactMap({ $0 as? NSScrollView }).first else {
+      record("listFix.trackpadRest.found", passed: false, detail: "No list scroll view")
+      return
+    }
+    let point = list.convert(NSPoint(x: list.bounds.midX, y: list.bounds.midY), to: nil)
+    // Two fingers rest on the trackpad and lift without moving.
+    await sendListTrackpad(in: window, at: point, deltas: [.zero], phase: .mayBegin)
+    await sendListTrackpad(in: window, at: point, deltas: [.zero], phase: .cancelled)
+    let offsetBefore = listMetrics(in: contentView)?.scrollOffset.y ?? 0
+    _ = evalJS("globalThis.__nitroListBridge.insertFirst(); 'ok'")
+    await sleepMs(350)
+    let offsetAfter = listMetrics(in: contentView)?.scrollOffset.y ?? 0
+    // The anchored row moved down by the inserted row, so the offset follows it.
+    record(
+      "listFix.trackpadRestKeepsAnchor",
+      passed: offsetAfter - offsetBefore > 20,
+      detail: "offsetY \(offsetBefore)->\(offsetAfter)"
+    )
+    _ = evalJS("globalThis.__nitroListBridge.setAnchor(undefined, undefined); 'ok'")
   }
 
   // MARK: - Helpers
