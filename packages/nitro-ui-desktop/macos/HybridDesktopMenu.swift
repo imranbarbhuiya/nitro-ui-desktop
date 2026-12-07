@@ -75,6 +75,7 @@ enum DesktopMenuBuilder {
       target: target,
       trackForUpdates: trackForUpdates
     )
+    configureAutoEnable(menu: rootMenu)
     return (rootMenu, target)
   }
 
@@ -142,10 +143,6 @@ enum DesktopMenuBuilder {
 
     if let enabled = item.enabled {
       nsItem.isEnabled = enabled
-      if !enabled {
-        // Prevent autoenablesItems from re-enabling explicitly disabled custom items.
-        nsItem.menu?.autoenablesItems = false
-      }
     }
     if let checked = item.checked {
       nsItem.state = checked ? .on : .off
@@ -173,10 +170,6 @@ enum DesktopMenuBuilder {
       let insertIndex = min(1, built.menu.items.count)
       built.menu.insertItem(editMenuItem, at: insertIndex)
     }
-
-    // Ensure custom menus with explicitly disabled items respect `isEnabled = false`
-    // while keeping role-based menus (Edit, Window) auto-validated via responder chain.
-    configureAutoEnable(menu: built.menu)
 
     NSApp.mainMenu = built.menu
     if let windowItem = built.menu.items.first(where: { $0.submenu?.title == "Window" }),
@@ -225,7 +218,6 @@ enum DesktopMenuBuilder {
     onClick: @escaping (String) -> Void
   ) {
     let built = buildMenu(title: "ContextMenu", items: items, onClick: onClick, trackForUpdates: false)
-    configureAutoEnable(menu: built.menu)
     activeContextTarget = built.target
     activeContextMenuForTesting = built.menu
     defer {
@@ -246,7 +238,6 @@ enum DesktopMenuBuilder {
   static func setDockMenu(items: [FlatMenuItem], onClick: @escaping (String) -> Void) {
     ensureReloadCleanup()
     let built = buildMenu(title: "DockMenu", items: items, onClick: onClick, trackForUpdates: false)
-    configureAutoEnable(menu: built.menu)
     dockMenu = built.menu
     dockMenuTarget = built.target
     if let host = NSApp?.delegate as? any NitroDesktopHostDelegate {
@@ -264,7 +255,9 @@ enum DesktopMenuBuilder {
     }
   }
 
-  static func configureAutoEnable(menu: NSMenu) {
+  /// Turns off `autoenablesItems` on menus holding explicitly disabled custom items, so they stay
+  /// disabled, while role-based menus (Edit, Window) keep validating through the responder chain.
+  private static func configureAutoEnable(menu: NSMenu) {
     var hasExplicitlyDisabledCustom = false
     for item in menu.items {
       if item.target is DesktopMenuTarget && !item.isEnabled {

@@ -161,7 +161,6 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
         DesktopErrorHandler.report(error)
       }
     }
-    DesktopMenuBuilder.configureAutoEnable(menu: built.menu)
 
     if isOpeningMenu, let currentMenu = self.menu {
       // Allow setOnClick handlers to rebuild menu items dynamically as the menu opens.
