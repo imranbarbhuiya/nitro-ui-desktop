@@ -43,7 +43,9 @@ jobs:
             echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main."
             exit 1
           fi
-          PASSED=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success" --jq '.total_count')
+          # A CI run started by hand on main counts the same as one started by the push.
+          PASSED=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&status=success" \
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')
           if [ "$PASSED" = "0" ]; then
             echo "::error::No passing CI run on main for $GITHUB_SHA. Wait for CI to pass, then re-run this workflow."
             exit 1
