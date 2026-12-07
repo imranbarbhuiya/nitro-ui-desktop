@@ -5,7 +5,7 @@ import { appExecutablePath, appOutputPath, resetAppOutput, streamAppLogs } from 
 import { buildMacOS, type BuildArch } from './build'
 import { readMacOSConfig, type ResolvedMacOSConfig } from './config'
 import { displayPath, fileExists } from './files'
-import { runCapture } from './run'
+import { forwardSignals, runCapture } from './run'
 
 interface RunAppOptions {
   root: string
@@ -137,7 +137,10 @@ async function launchDetached(args: string[], root: string, outputPath: string):
   }
 }
 
-/** Launches the app with its stdout, stderr, and unified log (including JS `console`) streamed here until it quits. */
+/**
+ * Launches the app with its stdout, stderr, and unified log (including JS `console`) streamed here until it quits.
+ * Ctrl+C, SIGTERM, and SIGHUP go to the app; the CLI waits for it to quit and returns its exit status.
+ */
 async function launchAttached(args: string[], root: string, executablePath: string): Promise<number> {
   let stopLogs: () => void = () => {}
   try {
@@ -152,9 +155,11 @@ async function launchAttached(args: string[], root: string, executablePath: stri
     stdout: 'inherit',
     stderr: 'inherit',
   })
+  const stopForwarding = forwardSignals(child)
   try {
     return await child.exited
   } finally {
+    stopForwarding()
     // `log stream` delivers entries shortly after they are written.
     await Bun.sleep(500)
     stopLogs()

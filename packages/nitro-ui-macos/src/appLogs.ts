@@ -99,7 +99,13 @@ export async function streamAppLogs(executablePath: string): Promise<() => void>
   forward().catch((error: unknown) => {
     if (controller.signal.aborted === false) console.error(error instanceof Error ? error.message : String(error))
   })
-  return () => controller.abort()
+  // `log stream` only notices a closed pipe when it next writes, so stop it when the CLI exits for any reason.
+  const stop = (): void => {
+    process.off('exit', stop)
+    controller.abort()
+  }
+  process.on('exit', stop)
+  return stop
 }
 
 /**

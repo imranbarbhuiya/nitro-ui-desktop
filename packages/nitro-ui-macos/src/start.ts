@@ -3,6 +3,7 @@ import { appExecutablePath, appOutputPath, followAppOutput, streamAppLogs } from
 import { readMacOSConfig, readOptionalAppConfig, type ResolvedMacOSConfig } from './config'
 import { fileExists } from './files'
 import { packageDirectory, resolutionRoots } from './packageDirectory'
+import { forwardSignals } from './run'
 import { verifyInstalledVersions } from './versions'
 
 interface StartOptions {
@@ -124,17 +125,7 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
     stderr: 'inherit',
   })
 
-  const forwardSignal = (signal: NodeJS.Signals): void => {
-    try {
-      server.kill(signal)
-    } catch {
-      // Child already exited.
-    }
-  }
-  const onSigInt = (): void => forwardSignal('SIGINT')
-  const onSigTerm = (): void => forwardSignal('SIGTERM')
-  process.on('SIGINT', onSigInt)
-  process.on('SIGTERM', onSigTerm)
+  const stopForwarding = forwardSignals(server)
   const stopAppLogs = macConfig === undefined ? () => {} : await showDebugAppLogs(root, macConfig)
 
   try {
@@ -144,7 +135,6 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
     }
   } finally {
     stopAppLogs()
-    process.off('SIGINT', onSigInt)
-    process.off('SIGTERM', onSigTerm)
+    stopForwarding()
   }
 }

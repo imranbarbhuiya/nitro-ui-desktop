@@ -94,7 +94,7 @@ Like `nitro-ui ios`, `run` (alias `nitro-ui-macos macos`) launches the app and r
 
 - JavaScript `console` output goes to the macOS unified log (NitroUI's `Logger`, category `JavaScript`). The `macos:start` terminal prints it for the Debug app as `[JS] info ...` lines, the same way the NitroUI dev server prints iOS logs, along with the app binary's own native log messages as `[macOS] ...` lines. Messages from system frameworks and Nitro Modules' internal info messages are left out; Console.app shows them.
 - The app's stdout and stderr (`print`, crash messages) go to `.nitro/macos/logs/debug.log` or `.nitro/macos/logs/release.log`. The `macos:start` terminal also prints the Debug file as it grows.
-- Pass `--attach` to keep `run` attached instead: it streams the app's stdout, stderr, and unified log (including JS `console` output) until the app quits, forwards Ctrl+C to the app, and exits with the app's exit code. Use it for Release builds, scripts, and self-tests.
+- Pass `--attach` to keep `run` attached instead: it streams the app's stdout, stderr, and unified log (including JS `console` output) until the app quits, and exits with the app's exit code. Ctrl+C, `SIGTERM`, and `SIGHUP` (a CI timeout, `timeout`, or a closed terminal) go to the app, and `run` waits for it to quit. Use it for Release builds, scripts, and self-tests.
 - Console.app, or `log stream --predicate 'subsystem == "<bundleId>"'`, shows the full unified log.
 
 ```sh

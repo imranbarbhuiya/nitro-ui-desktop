@@ -18,6 +18,29 @@ export function commandFailure(command: readonly string[], status: number): Erro
   return new Error(`${toolName(command)} exited with status ${status}: ${command.join(' ')}`)
 }
 
+const FORWARDED_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+
+/**
+ * Sends the signals that would stop the CLI to `child` instead, so the child shuts down on its own terms and the CLI
+ * can wait for it and exit with its status. Returns a function that stops forwarding.
+ */
+export function forwardSignals(child: { kill(signal: NodeJS.Signals): void }): () => void {
+  const handlers = FORWARDED_SIGNALS.map((signal) => {
+    const handler = (): void => {
+      try {
+        child.kill(signal)
+      } catch {
+        // The child already exited.
+      }
+    }
+    process.on(signal, handler)
+    return { signal: signal, handler: handler }
+  })
+  return () => {
+    for (const { signal, handler } of handlers) process.off(signal, handler)
+  }
+}
+
 /** Runs a command with its output streamed to the terminal. */
 export async function run(command: string[], options: RunOptions): Promise<void> {
   if (options.verbose === true) console.log(`$ ${command.join(' ')}`)
