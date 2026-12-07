@@ -6,7 +6,7 @@ import Foundation
 import Metal
 import NitroDesktop
 import NitroUINavigation
-import NitroUIRenderer
+@_spi(Testing) import NitroUIRenderer
 import NitroUIRuntime
 import QuartzCore
 

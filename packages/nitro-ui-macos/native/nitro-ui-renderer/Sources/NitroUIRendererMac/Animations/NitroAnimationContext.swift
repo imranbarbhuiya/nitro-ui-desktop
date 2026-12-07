@@ -45,8 +45,8 @@ protocol NitroAnimationSession: AnyObject {
   )
 }
 
-/// Public diagnostics surface for inspecting active animations in tests.
-public enum NitroAnimationDiagnostics {
+/// Lets in-process tests inspect active animations.
+@_spi(Testing) public enum NitroAnimationDiagnostics {
   @MainActor
   public static var activeAnimationCount: Int {
     NitroAnimationRegistry.activeCount
