@@ -255,11 +255,6 @@
 	.walk .note {
 		color: var(--faint);
 	}
-	@keyframes walk-in {
-		from {
-			opacity: 0;
-		}
-	}
 	@media (prefers-reduced-motion: reduce) {
 		.walk .ln {
 			animation: none;
@@ -2022,15 +2017,6 @@
 	.tw {
 		animation: twinkle 4s ease-in-out infinite;
 	}
-	@keyframes twinkle {
-		0%,
-		100% {
-			opacity: 0.9;
-		}
-		50% {
-			opacity: 0.15;
-		}
-	}
 	@media (prefers-reduced-motion: reduce) {
 		.tw {
 			animation: none;
@@ -2041,5 +2027,21 @@
 		.switch::after {
 			transition: none;
 		}
+	}
+}
+
+/* Keyframes can't be nested in a style rule; inside .nd-landing the minifier drops the rule and the light theme with it. */
+@keyframes walk-in {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes twinkle {
+	0%,
+	100% {
+		opacity: 0.9;
+	}
+	50% {
+		opacity: 0.15;
 	}
 }

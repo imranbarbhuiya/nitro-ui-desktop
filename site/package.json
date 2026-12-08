@@ -4,8 +4,9 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite dev",
-		"build": "bun run check:docs && vite build && bun scripts/static-404.ts",
+		"build": "bun run check:docs && bun run check:css && vite build && bun scripts/static-404.ts",
 		"check:docs": "bun scripts/check-docs.ts",
+		"check:css": "bun scripts/check-css.ts",
 		"preview": "bun run build && wrangler dev",
 		"deploy": "bun run build && wrangler deploy",
 		"lint": "oxlint --fix .",
@@ -44,6 +45,7 @@
 		"@types/react-dom": "^19.3.0",
 		"@vitejs/plugin-react": "^6.3.1",
 		"github-slugger": "^2.0.0",
+		"lightningcss": "^1.33.0",
 		"mdast-util-mdx-jsx": "^3",
 		"mdast-util-to-string": "^4.0.0",
 		"oxfmt": "^0.82.0",
