@@ -9,6 +9,8 @@ export function getRouter() {
 		routeTree,
 		defaultPreload: 'intent',
 		scrollRestoration: true,
+		// Docs pages cross-fade with the sidebar held still; see styles/transitions.css.
+		defaultViewTransition: true,
 		defaultNotFoundComponent: NotFound,
 	});
 }

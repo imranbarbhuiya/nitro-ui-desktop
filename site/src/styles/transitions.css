@@ -1,0 +1,39 @@
+/*
+	Page transitions. Links between the landing page and the docs are full page loads, so they use cross-document
+	view transitions; links inside the docs are router navigations (`defaultViewTransition` in the router). The logo
+	moves between the landing header and the docs sidebar, and the sidebar stays still between docs pages.
+	Nothing moves for people who ask for reduced motion.
+*/
+
+@media (prefers-reduced-motion: no-preference) {
+	@view-transition {
+		navigation: auto;
+	}
+}
+
+.nd-landing header.top .brand > svg,
+#nd-sidebar .nd-wordmark-mark {
+	view-transition-name: nd-logo;
+}
+
+#nd-sidebar {
+	view-transition-name: nd-sidebar;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+	animation-duration: 0.2s;
+}
+
+::view-transition-group(nd-logo) {
+	animation-duration: 0.35s;
+	animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	::view-transition-group(*),
+	::view-transition-old(*),
+	::view-transition-new(*) {
+		animation: none !important;
+	}
+}

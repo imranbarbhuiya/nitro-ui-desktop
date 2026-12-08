@@ -6,6 +6,7 @@
 @import '@fontsource-variable/funnel-sans';
 @import '@fontsource-variable/geist-mono';
 @import './landing.css';
+@import './transitions.css';
 @import './control-preview.css';
 @import './parity-map.css';
 
