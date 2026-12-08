@@ -62,6 +62,11 @@ export default defineConfig({
 	resolve: {
 		tsconfigPaths: true,
 	},
+	preview: {
+		// The prerender fetches pages from Vite's preview server. With "localhost", Node tries ::1 for
+		// only 250 ms before falling back to 127.0.0.1, so a busy machine fails the build.
+		host: '127.0.0.1',
+	},
 	server: {
 		fs: {
 			// The guides are read from the package that ships them on npm.
