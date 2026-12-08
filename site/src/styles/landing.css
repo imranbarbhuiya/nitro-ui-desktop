@@ -217,6 +217,55 @@
 	.cmd button:hover {
 		border-color: var(--faint);
 	}
+	.walk {
+		margin-top: 12px;
+		max-width: 100%;
+	}
+	.walk summary {
+		display: inline-block;
+		font-size: 14px;
+		color: var(--muted);
+		cursor: pointer;
+		text-decoration: underline dotted;
+		text-underline-offset: 4px;
+	}
+	.walk summary::-webkit-details-marker {
+		display: none;
+	}
+	.walk summary:hover,
+	.walk[open] summary {
+		color: var(--ink);
+	}
+	.walk pre {
+		margin: 10px 0 0;
+		padding: 12px 14px;
+		background: var(--sunk);
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		font: 500 12px/1.6 var(--mono);
+		overflow-x: auto;
+	}
+	.walk .ln {
+		animation: walk-in 0.3s ease-out both;
+		animation-delay: calc(var(--i) * 70ms);
+	}
+	.walk .prompt {
+		color: var(--faint);
+	}
+	.walk .note {
+		color: var(--faint);
+	}
+	@keyframes walk-in {
+		from {
+			opacity: 0;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.walk .ln {
+			animation: none;
+		}
+	}
+
 	.btn {
 		font: 600 15px/1 var(--font);
 		text-decoration: none;

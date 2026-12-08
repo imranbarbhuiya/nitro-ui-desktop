@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { CodePanel } from './code-panel';
 import { CopyCommand } from './copy-command';
+import { CreateWalkthrough } from './create-walkthrough';
 import { layers } from './data';
 import { Explorer } from './explorer';
 import { LayerCard } from './layer-card';
@@ -41,6 +42,7 @@ export function Hero() {
 						Get started
 					</a>
 				</div>
+				<CreateWalkthrough />
 			</div>
 			<Explorer
 				app={app}
