@@ -9,11 +9,18 @@ export interface SkylogState {
 	target: TargetKey;
 	tracking: boolean;
 	capturing: boolean;
+	/** The frame being captured, counted up while `capturing`. */
+	frame: number;
 }
+
+/** How many frames one capture takes. */
+export const captureFrames = 24;
 
 interface DeviceProps {
 	readonly app: SkylogState;
 	readonly selected: LayerKey;
+	/** Whether this device's controls take keyboard focus. Only the Mac's do, so each control is in the tab order once. */
+	readonly focusable?: boolean;
 }
 
 function cx(...names: (string | false | undefined)[]) {
@@ -40,6 +47,21 @@ function Plane({
 			{children}
 		</div>
 	);
+}
+
+/**
+ * The attributes that make a drawn control operable. Pointer clicks are handled once, by the stage; the stage also
+ * operates the focused control on Enter or Space.
+ */
+function control(focusable: boolean | undefined, state: { pressed?: boolean; checked?: boolean; label?: string }) {
+	if (!focusable) return {};
+	return {
+		role: state.checked === undefined ? 'button' : 'switch',
+		tabIndex: 0,
+		'aria-pressed': state.pressed,
+		'aria-checked': state.checked,
+		'aria-label': state.label,
+	};
 }
 
 /** A selectable part inside a plane, outlined when selected. */
@@ -134,21 +156,30 @@ function SkyView({ short }: { readonly short?: boolean }) {
 	);
 }
 
+function captureText(app: SkylogState) {
+	return `Capturing frame ${app.frame} of ${captureFrames}`;
+}
+
 function TargetTitle({ app, selected }: DeviceProps) {
 	const target = targets[app.target];
 	return (
 		<div {...part('title', selected, 'var(--l-scroll)', 'm-title')}>
 			<b>{target.name}</b>
-			<span>{target.detail}</span>
+			<span className={cx(app.capturing && 'live')}>{app.capturing ? captureText(app) : target.detail}</span>
 		</div>
 	);
 }
 
-function TonightList({ app, selected, compact }: DeviceProps & { readonly compact?: boolean }) {
+function TonightList({ app, selected, compact, focusable }: DeviceProps & { readonly compact?: boolean }) {
 	return (
 		<div {...part('list', selected, 'var(--l-scroll)', 'm-list')}>
 			{tonight.map((row) => (
-				<div className={cx('row', app.target === row.target && 'sel')} data-target={row.target} key={row.target}>
+				<div
+					className={cx('row', app.target === row.target && 'sel')}
+					data-target={row.target}
+					key={row.target}
+					{...control(focusable, { pressed: app.target === row.target })}
+				>
 					<span className="tm">{row.time}</span>
 					<span>{targets[row.target].name}</span>
 					{compact ? null : <span className="m-alt">{row.altitude}</span>}
@@ -158,9 +189,22 @@ function TonightList({ app, selected, compact }: DeviceProps & { readonly compac
 	);
 }
 
+function Segments({ app, focusable }: { readonly app: SkylogState; readonly focusable?: boolean }) {
+	return views.map((view, index) => (
+		<span
+			className={cx(app.view === index && 'on')}
+			data-index={index}
+			key={view}
+			{...control(focusable, { pressed: app.view === index })}
+		>
+			{view}
+		</span>
+	));
+}
+
 export function SkylogMac({ app, selected }: DeviceProps) {
 	return (
-		<div className="dev mac">
+		<div aria-label="Skylog on a Mac" className="dev mac" role="group">
 			<Plane className="p-window" layer="window" selected={selected}>
 				<Anchor left="0" name="window" top="100%" />
 				<Anchor left="50%" name="dev-mac" top="100%" />
@@ -172,7 +216,12 @@ export function SkylogMac({ app, selected }: DeviceProps) {
 			<Plane className="p-sidebar" layer="sidebar" selected={selected}>
 				<div className="sl-section">Tonight</div>
 				{sidebarRows.map((row) => (
-					<div className={cx('sl-row', app.target === row.target && 'sel')} data-target={row.target} key={row.target}>
+					<div
+						className={cx('sl-row', app.target === row.target && 'sel')}
+						data-target={row.target}
+						key={row.target}
+						{...control(true, { pressed: app.target === row.target })}
+					>
 						<svg viewBox="0 0 16 16">{icons[row.target]}</svg>
 						{targets[row.target].name}
 						{row.badge ? <span className="badge">{row.badge}</span> : null}
@@ -190,7 +239,7 @@ export function SkylogMac({ app, selected }: DeviceProps) {
 			<Plane className="p-scroll" contains={['title', 'list']} layer="scroll" selected={selected}>
 				<TargetTitle app={app} selected={selected} />
 				<SkyView />
-				<TonightList app={app} selected={selected} />
+				<TonightList app={app} focusable selected={selected} />
 				<Anchor left="0" name="scroll" top="100%" />
 			</Plane>
 			<Plane className="p-toolbar" layer="toolbar" selected={selected}>
@@ -207,7 +256,7 @@ export function SkylogMac({ app, selected }: DeviceProps) {
 				</div>
 				<div className="tb-title">
 					<b>{targets[app.target].name}</b>
-					<span>Skylog</span>
+					<span className={cx(app.capturing && 'live')}>{app.capturing ? captureText(app) : 'Skylog'}</span>
 				</div>
 				<div className="tb-search">
 					<svg fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 14 14">
@@ -225,23 +274,24 @@ export function SkylogMac({ app, selected }: DeviceProps) {
 			</Plane>
 			<Plane className="p-controls" contains={['seg', 'switch', 'button']} selected={selected}>
 				<div {...part('seg', selected, 'var(--l-control)', 'ctl')}>
-					<div className="seg" data-seg="">
-						{views.map((view, index) => (
-							<span className={cx(app.view === index && 'on')} data-index={index} key={view}>
-								{view}
-							</span>
-						))}
+					<div aria-label="View" className="seg" data-seg="" role="group">
+						<Segments app={app} focusable />
 					</div>
 					<Anchor left="50%" name="seg" top="0" />
 				</div>
 				<div {...part('switch', selected, 'var(--l-control)', 'ctl')}>
 					<span className="dim-t">Track</span>
-					<div className={cx('switch', !app.tracking && 'off')} data-switch="" />
+					<div
+						className={cx('switch', !app.tracking && 'off')}
+						data-switch=""
+						{...control(true, { checked: app.tracking, label: 'Track' })}
+					/>
 					<Anchor left="50%" name="switch" top="100%" />
 				</div>
 				<div
 					{...part('button', selected, 'var(--l-control)', cx('ctl pushbtn', app.capturing && 'stop'))}
 					data-capture=""
+					{...control(true, {})}
 				>
 					{app.capturing ? 'Stop capture' : 'Start capture'}
 					<Anchor left="50%" name="button" top="0" />
@@ -251,9 +301,10 @@ export function SkylogMac({ app, selected }: DeviceProps) {
 	);
 }
 
+/** The phone mirrors the Mac for pointer users; keyboard and screen reader users operate the Mac's copy. */
 export function SkylogPhone({ app, selected }: DeviceProps) {
 	return (
-		<div className="dev phone">
+		<div aria-hidden="true" className="dev phone">
 			<Plane className="p-window" layer="window" selected={selected}>
 				<div className="island" />
 				<div className="status">
@@ -288,11 +339,7 @@ export function SkylogPhone({ app, selected }: DeviceProps) {
 			<Plane className="p-scroll" contains={['title', 'seg', 'list']} layer="scroll" selected={selected}>
 				<TargetTitle app={app} selected={selected} />
 				<div {...part('seg', selected, 'var(--l-control)', 'pills')} data-seg="">
-					{views.map((view, index) => (
-						<span className={cx(app.view === index && 'on')} data-index={index} key={view}>
-							{view}
-						</span>
-					))}
+					<Segments app={app} />
 				</div>
 				<SkyView short />
 				<TonightList app={app} compact selected={selected} />

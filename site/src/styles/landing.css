@@ -403,6 +403,20 @@
 		border-radius: 6px;
 	}
 
+	.skylog [role='button'],
+	.skylog [role='switch'] {
+		cursor: pointer;
+	}
+	.skylog [role='button']:focus-visible,
+	.skylog [role='switch']:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+	.m-title .live,
+	.tb-title .live {
+		font-variant-numeric: tabular-nums;
+	}
+
 	.wires {
 		position: absolute;
 		inset: 0;

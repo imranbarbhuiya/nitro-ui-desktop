@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { hues, layers, layersByKey, tags } from './data';
-import { SkyDefs, SkylogMac, SkylogPhone } from './skylog';
+import { captureFrames, SkyDefs, SkylogMac, SkylogPhone } from './skylog';
 
 import type { LayerKey, TargetKey } from './data';
 import type { SkylogState } from './skylog';
@@ -20,6 +20,22 @@ interface Placed {
 
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** The drawn parts that show each piece of Skylog's state, on both devices. */
+function shownBy(app: SkylogState, change: keyof SkylogState) {
+	switch (change) {
+		case 'view':
+			return `[data-seg] > [data-index="${app.view}"]`;
+		case 'target':
+			return `[data-target="${app.target}"], .m-title b, .tb-title b`;
+		case 'tracking':
+			return '[data-switch]';
+		default:
+			return '[data-capture]';
+	}
+}
+
 interface ExplorerProps {
 	readonly selected: LayerKey;
 	readonly dim: boolean;
@@ -32,7 +48,8 @@ interface ExplorerProps {
  * component renders. Separation, orbit and tag placement run outside React state, frame by frame; the rest is React.
  */
 export function Explorer({ selected, dim, onSelect, onReset }: ExplorerProps) {
-	const [app, setApp] = useState<SkylogState>({ view: 0, target: 'm42', tracking: true, capturing: false });
+	const [app, setApp] = useState<SkylogState>({ view: 0, target: 'm42', tracking: true, capturing: false, frame: 0 });
+	const lastApp = useRef(app);
 	const [layered, setLayered] = useState(false);
 
 	const stageRef = useRef<HTMLDivElement>(null);
@@ -176,7 +193,7 @@ export function Explorer({ selected, dim, onSelect, onReset }: ExplorerProps) {
 		(target: number, duration = 1_300) => {
 			cancelAnimationFrame(animation.current);
 			const rig = rigRef.current;
-			if (duration === 0 || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+			if (duration === 0 || reducedMotion()) {
 				geometry.current.e = target;
 				layout();
 				syncControls();
@@ -229,6 +246,38 @@ export function Explorer({ selected, dim, onSelect, onReset }: ExplorerProps) {
 		};
 	}, [layout, syncControls, animateTo]);
 
+	// A capture runs through its frames, then stops on its own.
+	useEffect(() => {
+		if (!app.capturing) return;
+		const timer = setInterval(() => {
+			setApp((state) =>
+				state.frame >= captureFrames ? { ...state, capturing: false, frame: 0 } : { ...state, frame: state.frame + 1 },
+			);
+		}, 450);
+		return () => clearInterval(timer);
+	}, [app.capturing]);
+
+	// Both devices read the same state: when it changes, the parts that show it flash on both at once.
+	useEffect(() => {
+		const before = lastApp.current;
+		lastApp.current = app;
+		const rig = rigRef.current;
+		if (!rig || reducedMotion()) return;
+		const changes = (['view', 'target', 'tracking', 'capturing'] as const).filter((key) => before[key] !== app[key]);
+		const accent = getComputedStyle(rig).getPropertyValue('--accent').trim();
+		for (const change of changes) {
+			for (const element of rig.querySelectorAll(shownBy(app, change))) {
+				element.animate(
+					[
+						{ borderRadius: '6px', boxShadow: `0 0 0 0 color-mix(in srgb, ${accent} 75%, transparent)` },
+						{ borderRadius: '6px', boxShadow: `0 0 0 8px color-mix(in srgb, ${accent} 0%, transparent)` },
+					],
+					{ duration: 650, easing: 'ease-out' },
+				);
+			}
+		}
+	}, [app]);
+
 	const drag = useRef<{ x: number; y: number; yaw: number; pitch: number; moved: boolean; id: number } | null>(null);
 
 	const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -265,7 +314,7 @@ export function Explorer({ selected, dim, onSelect, onReset }: ExplorerProps) {
 		} else if (element.closest('[data-switch]')) {
 			setApp((state) => ({ ...state, tracking: !state.tracking }));
 		} else if (element.closest('[data-capture]')) {
-			setApp((state) => ({ ...state, capturing: !state.capturing }));
+			setApp((state) => ({ ...state, capturing: !state.capturing, frame: state.capturing ? 0 : 1 }));
 		}
 		const part = element.closest<HTMLElement>('[data-key]');
 		if (part) onSelect(part.dataset.key as LayerKey, geometry.current.e > 0.5);
@@ -280,6 +329,15 @@ export function Explorer({ selected, dim, onSelect, onReset }: ExplorerProps) {
 		if (current.moved || event.type === 'pointercancel') return;
 		const element = document.elementFromPoint(event.clientX, event.clientY);
 		if (element && rigRef.current?.contains(element)) operate(element);
+	};
+
+	/** Enter or Space operates the focused control, the same way a click does. */
+	const onStageKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+		if (event.key !== 'Enter' && event.key !== ' ') return;
+		const element = event.target as Element;
+		if (!element.matches('[role="button"], [role="switch"]') || !rigRef.current?.contains(element)) return;
+		event.preventDefault();
+		operate(element);
 	};
 
 	const setMode = (layers: boolean) => {
@@ -339,13 +397,14 @@ export function Explorer({ selected, dim, onSelect, onReset }: ExplorerProps) {
 			</div>
 			<div
 				className="stage"
+				onKeyDown={onStageKeyDown}
 				onPointerCancel={onPointerEnd}
 				onPointerDown={onPointerDown}
 				onPointerMove={onPointerMove}
 				onPointerUp={onPointerEnd}
 				ref={stageRef}
 			>
-				<div aria-hidden="true" className={`rig app skylog${dim ? ' dim' : ''}`} data-view={app.view} ref={rigRef}>
+				<div className={`rig app skylog${dim ? ' dim' : ''}`} data-view={app.view} ref={rigRef}>
 					<SkylogMac app={app} selected={selected} />
 					<SkylogPhone app={app} selected={selected} />
 				</div>
@@ -390,7 +449,7 @@ export function Explorer({ selected, dim, onSelect, onReset }: ExplorerProps) {
 				</div>
 			</div>
 			<div className="stage-foot">
-				<p className="hint">Drag to turn it. Select a layer or a tag to see what it becomes.</p>
+				<p className="hint">Drag to turn it. Use Skylog on either device, or select a layer.</p>
 				<ul aria-label="Platforms" className="legend">
 					<li>
 						macOS <span>AppKit</span>
