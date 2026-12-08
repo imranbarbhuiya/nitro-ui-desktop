@@ -383,7 +383,19 @@ export function Explorer({
 		drag.current = { x: event.clientX, y: event.clientY, yaw, pitch, moved: false, id: event.pointerId };
 	};
 
+	/** A soft light on the Mac window follows a mouse pointer while the layers are together. */
+	const moveSheen = (event: ReactPointerEvent<HTMLDivElement>) => {
+		if (event.pointerType !== 'mouse' || reducedMotion()) return;
+		const sheen = rigRef.current?.querySelector<HTMLElement>('.sheen');
+		if (!sheen) return;
+		const box = sheen.getBoundingClientRect();
+		sheen.style.setProperty('--mx', `${(((event.clientX - box.left) / box.width) * 100).toFixed(1)}%`);
+		sheen.style.setProperty('--my', `${(((event.clientY - box.top) / box.height) * 100).toFixed(1)}%`);
+		sheen.classList.add('on');
+	};
+
 	const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+		moveSheen(event);
 		const current = drag.current;
 		if (!current || event.pointerId !== current.id) return;
 		const dx = event.clientX - current.x;
@@ -501,6 +513,7 @@ export function Explorer({
 				onKeyDown={onStageKeyDown}
 				onPointerCancel={onPointerEnd}
 				onPointerDown={onPointerDown}
+				onPointerLeave={() => rigRef.current?.querySelector('.sheen')?.classList.remove('on')}
 				onPointerMove={onPointerMove}
 				onPointerUp={onPointerEnd}
 				ref={stageRef}

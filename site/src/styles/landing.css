@@ -885,6 +885,27 @@
 		height: 12px;
 	}
 
+	.sheen {
+		position: absolute;
+		inset: 0;
+		border-radius: 12px;
+		pointer-events: none;
+		background: radial-gradient(
+			circle 240px at var(--mx, 50%) var(--my, 30%),
+			color-mix(in srgb, var(--sheen-tint) 15%, transparent),
+			transparent 70%
+		);
+		opacity: 0;
+		transition: opacity 0.4s;
+		--sheen-tint: var(--accent);
+		.dark & {
+			--sheen-tint: #fff;
+		}
+	}
+	.sheen.on {
+		opacity: max(0, 1 - var(--e) * 3);
+	}
+
 	.p-window {
 		--hue: var(--l-window);
 		--z: 0;

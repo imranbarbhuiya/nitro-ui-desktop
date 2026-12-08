@@ -297,6 +297,7 @@ export function SkylogMac({ app, selected }: DeviceProps) {
 					<Anchor left="50%" name="button" top="0" />
 				</div>
 			</Plane>
+			<div className="sheen" />
 		</div>
 	);
 }
