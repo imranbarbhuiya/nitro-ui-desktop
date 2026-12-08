@@ -133,6 +133,7 @@
 	}
 	.nav {
 		display: flex;
+		align-items: center;
 		gap: 28px;
 		font-size: 15.5px;
 	}

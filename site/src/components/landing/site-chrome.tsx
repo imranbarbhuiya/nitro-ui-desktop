@@ -1,3 +1,5 @@
+import { ThemeSwitch } from 'fumadocs-ui/layouts/shared/slots/theme-switch';
+
 import { LogoMark } from '@/components/logo';
 import { repositoryUrl } from '@/lib/guides';
 import { site } from '@/lib/site';
@@ -12,6 +14,7 @@ export function SiteHeader() {
 			<nav aria-label="Main" className="nav">
 				<a href="/docs">Docs</a>
 				<a href={repositoryUrl}>GitHub</a>
+				<ThemeSwitch />
 			</nav>
 		</header>
 	);
