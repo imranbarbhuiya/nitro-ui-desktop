@@ -1,6 +1,7 @@
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 import defaultMdxComponents from 'fumadocs-ui/mdx';
 
+import { ControlPreview } from './control-preview';
 import { GuideCards } from './docs-index';
 
 import type { MDXComponents } from 'mdx/types';
@@ -11,6 +12,7 @@ export function getMDXComponents(components?: MDXComponents) {
 		Tab,
 		Tabs,
 		GuideCards,
+		ControlPreview,
 		...components,
 	} satisfies MDXComponents;
 }

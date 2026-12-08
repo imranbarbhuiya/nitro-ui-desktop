@@ -6,7 +6,9 @@ import { rewriteGuideLink } from '../src/lib/guide-links.ts';
 import { guideSlugs } from '../src/lib/guides.ts';
 import { plainText } from '../src/lib/markdown-meta.ts';
 
+import type { Root as HastRoot } from 'hast';
 import type { Heading, Root } from 'mdast';
+import type { MdxJsxFlowElementHast } from 'mdast-util-mdx-jsx';
 import type { VFile } from 'vfile';
 
 export const repoRoot = path.resolve(import.meta.dirname, '../..');
@@ -46,5 +48,25 @@ export function remarkGuideTitle() {
 		const data = file.data as { frontmatter?: Record<string, unknown>; toc?: { depth: number }[] };
 		data.frontmatter = { ...data.frontmatter, title: plainText(heading) };
 		if (data.toc) data.toc = data.toc.filter((item) => item.depth > 1);
+	};
+}
+
+/**
+ * Puts a control's drawn preview (`<ControlPreview name="button" />`) above the first section of its guide. Runs on
+ * the HTML tree, so the Markdown copy of the page and the search index stay as the guide is written.
+ */
+export function rehypeControlPreview() {
+	return (tree: HastRoot, file: VFile) => {
+		const repoPath = guidePath(file);
+		const slugs = repoPath ? guideSlugs(repoPath) : undefined;
+		if (slugs?.length !== 2 || slugs[0] !== 'controls') return;
+		const preview: MdxJsxFlowElementHast = {
+			type: 'mdxJsxFlowElement',
+			name: 'ControlPreview',
+			attributes: [{ type: 'mdxJsxAttribute', name: 'name', value: slugs[1] }],
+			children: [],
+		};
+		const firstSection = tree.children.findIndex((node) => node.type === 'element' && node.tagName === 'h2');
+		tree.children.splice(firstSection === -1 ? tree.children.length : firstSection, 0, preview);
 	};
 }

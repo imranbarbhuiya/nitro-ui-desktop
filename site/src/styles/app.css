@@ -5,6 +5,7 @@
 @import '@fontsource-variable/funnel-sans';
 @import '@fontsource-variable/geist-mono';
 @import './landing.css';
+@import './control-preview.css';
 
 @source '../../node_modules/fumadocs-ui/dist/**/*.js';
 
