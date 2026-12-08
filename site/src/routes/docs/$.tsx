@@ -3,19 +3,13 @@ import { createServerFn } from '@tanstack/react-start';
 import { staticFunctionMiddleware } from '@tanstack/start-static-server-functions';
 import { useFumadocsLoader } from 'fumadocs-core/source/client';
 import { DocsLayout } from 'fumadocs-ui/layouts/docs';
-import {
-	DocsBody,
-	DocsPage,
-	DocsTitle,
-	EditOnGitHub,
-	MarkdownCopyButton,
-	ViewOptionsPopover,
-} from 'fumadocs-ui/layouts/docs/page';
+import { DocsBody, DocsPage, DocsTitle, EditOnGitHub } from 'fumadocs-ui/layouts/docs/page';
 import { Suspense, use } from 'react';
 
 import { DocsIndexContext } from '@/components/docs-index';
 import { useMDXComponents } from '@/components/mdx';
 import { NotFound } from '@/components/not-found';
+import { PageActions } from '@/components/page-actions';
 import { guides, sitePages } from '@/lib/collections';
 import { githubBlobUrl } from '@/lib/guides';
 import { baseOptions } from '@/lib/layout.shared';
@@ -103,10 +97,7 @@ function Content({ data }: { readonly data: ReturnType<typeof Route.useLoaderDat
 	return (
 		<DocsPage toc={toc}>
 			<DocsTitle>{data.title}</DocsTitle>
-			<div className="nd-page-actions">
-				<MarkdownCopyButton markdownUrl={markdown} />
-				<ViewOptionsPopover githubUrl={github} markdownUrl={markdown} />
-			</div>
+			<PageActions githubUrl={github} markdownUrl={markdown} />
 			<DocsBody className={data.collection === 'guides' ? 'nd-guide' : undefined}>
 				<DocsIndexContext value={data.index}>
 					<Body components={useMDXComponents()} />
