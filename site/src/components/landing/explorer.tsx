@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { hues, layers, layersByKey, tags } from './data';
 import { captureFrames, SkyDefs, SkylogMac, SkylogPhone } from './skylog';
+import { WindowsGhost } from './windows-ghost';
 
 import type { LayerKey, TargetKey } from './data';
 import type { SkylogState } from './skylog';
@@ -68,6 +69,7 @@ export function Explorer({
 	const selected = preview ?? chosen;
 	const lastApp = useRef(app);
 	const [layered, setLayered] = useState(false);
+	const [windows, setWindows] = useState(false);
 
 	const stageRef = useRef<HTMLDivElement>(null);
 	const rigRef = useRef<HTMLDivElement>(null);
@@ -75,6 +77,7 @@ export function Explorer({
 	const wiresRef = useRef<SVGSVGElement>(null);
 	const sliderRef = useRef<HTMLInputElement>(null);
 	const deviceTagRef = useRef<HTMLSpanElement>(null);
+	const windowsTagRef = useRef<HTMLSpanElement>(null);
 	const tagRefs = useRef(new Map<LayerKey, HTMLButtonElement>());
 	const lineRefs = useRef(new Map<LayerKey, SVGGElement>());
 	const geometry = useRef({ e: 0, yaw: 0, pitch: 0 });
@@ -147,11 +150,17 @@ export function Explorer({
 			dot.setAttribute('cx', String(item.ax));
 			dot.setAttribute('cy', String(item.ay));
 		}
-		const deviceTag = deviceTagRef.current;
-		const phoneAnchor = rig.querySelector('[data-anchor="dev-phone"]');
-		if (deviceTag && phoneAnchor) {
-			const a = phoneAnchor.getBoundingClientRect();
-			deviceTag.style.transform = `translate(${(a.left - box.left - deviceTag.offsetWidth / 2).toFixed(1)}px,${(a.top - box.top + 22).toFixed(1)}px)`;
+		for (const [deviceTag, name] of [
+			[deviceTagRef.current, 'dev-phone'],
+			[windowsTagRef.current, 'dev-win'],
+		] as const) {
+			const anchor = rig.querySelector(`[data-anchor="${name}"]`);
+			if (!deviceTag || !anchor) continue;
+			const a = anchor.getBoundingClientRect();
+			// The phone's tag hangs below it; the Windows outline's sits above its far corner, clear of the side tags.
+			const y = name === 'dev-win' ? a.top - box.top - deviceTag.offsetHeight - 12 : a.top - box.top + 22;
+			const x = Math.max(4, a.left - box.left - deviceTag.offsetWidth / 2);
+			deviceTag.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
 		}
 	}, []);
 
@@ -262,6 +271,11 @@ export function Explorer({
 			removeEventListener('resize', onResize);
 		};
 	}, [layout, syncControls, animateTo]);
+
+	// The Windows outline widens the scene: fit it again.
+	useEffect(() => {
+		layout();
+	}, [windows, layout]);
 
 	// A capture runs through its frames, then stops on its own.
 	useEffect(() => {
@@ -426,6 +440,8 @@ export function Explorer({
 					data-view={app.view}
 					ref={rigRef}
 				>
+					{/* Drawn first, so it sits behind the Mac while the layers are together. */}
+					{windows ? <WindowsGhost /> : null}
 					<SkylogMac app={app} selected={selected} />
 					<SkylogPhone app={app} selected={selected} />
 				</div>
@@ -467,6 +483,11 @@ export function Explorer({
 					<span className="tag device" ref={deviceTagRef}>
 						iOS, same src/
 					</span>
+					{windows ? (
+						<span className="tag device" ref={windowsTagRef}>
+							Windows, planned
+						</span>
+					) : null}
 				</div>
 			</div>
 			<div className="stage-foot">
@@ -478,8 +499,16 @@ export function Explorer({
 					<li>
 						iOS <span>UIKit</span>
 					</li>
-					<li className="planned">
-						Windows <span>Planned</span>
+					<li>
+						<button
+							aria-label="Show where Windows will go. Windows is planned."
+							aria-pressed={windows}
+							className="planned"
+							onClick={() => setWindows((shown) => !shown)}
+							type="button"
+						>
+							Windows <span>Planned</span>
+						</button>
 					</li>
 				</ul>
 			</div>

@@ -332,9 +332,33 @@
 		color: var(--faint);
 		font-size: 13px;
 	}
-	.legend li.planned {
-		border-style: dashed;
+	.legend li:has(> button) {
+		padding: 0;
+		border: 0;
+	}
+	.legend button.planned {
+		display: flex;
+		align-items: baseline;
+		gap: 7px;
+		padding: 6px 11px;
+		font: inherit;
 		color: var(--muted);
+		background: none;
+		border: 1px dashed var(--line);
+		border-radius: 8px;
+		cursor: pointer;
+	}
+	.legend button.planned span {
+		color: var(--faint);
+		font-size: 13px;
+	}
+	.legend button.planned:hover,
+	.legend button.planned[aria-pressed='true'] {
+		color: var(--ink);
+		border-color: var(--faint);
+	}
+	.legend button.planned[aria-pressed='true'] {
+		background: var(--sunk);
 	}
 
 	/* ---------------- stage ---------------- */
@@ -817,6 +841,48 @@
 		width: 228px;
 		height: 494px;
 		transform: translateX(calc(var(--e) * var(--phone-gap, 340px)));
+	}
+
+	/* Windows, planned: an empty dashed outline behind the Mac window */
+	.win {
+		left: -96px;
+		top: -78px;
+		width: 680px;
+		height: 440px;
+		/* with the layers apart, it moves out from under the Mac, the way the phone moves aside */
+		transform: translate(calc(var(--e) * -40px), calc(var(--e) * -300px));
+	}
+	.p-ghost {
+		--hue: var(--faint);
+		--z: -1;
+		inset: 0;
+		border: 1.5px dashed var(--faint);
+		border-radius: 8px;
+		background: color-mix(in srgb, var(--canvas) 70%, transparent);
+		outline: 0;
+		transition: opacity 0.3s;
+		@starting-style {
+			opacity: 0;
+		}
+	}
+	.ghost-bar {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		height: 36px;
+		padding: 0 14px;
+		border-bottom: 1px dashed var(--line);
+		font: 500 13px/1 var(--font);
+		color: var(--faint);
+	}
+	.ghost-bar b {
+		margin-inline: auto;
+		font-weight: 600;
+		color: var(--muted);
+	}
+	.ghost-bar svg {
+		width: 60px;
+		height: 12px;
 	}
 
 	.p-window {
