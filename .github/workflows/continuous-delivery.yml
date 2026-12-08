@@ -103,6 +103,10 @@ jobs:
     name: Deploy website
     needs: Publish
     runs-on: ubuntu-24.04
+    # Shared with the deploy in site.yml, so two deploys never run at once.
+    concurrency:
+      group: website-deploy
+      cancel-in-progress: false
     permissions:
       contents: read
     defaults:

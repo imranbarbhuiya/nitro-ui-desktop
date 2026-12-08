@@ -44,4 +44,7 @@ The site is a Cloudflare Worker with static assets (`wrangler.jsonc`).
 bun run deploy       # build, then wrangler deploy
 ```
 
-Pushing a `v*` tag deploys it: the `Deploy website` job in `.github/workflows/continuous-delivery.yml` runs after the npm packages publish, using the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets. `wrangler.jsonc` attaches the Worker to `nitrodesktop.com` as a custom domain.
+Two workflows deploy it, using the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets:
+
+- A push to `main` that runs `.github/workflows/site.yml` (a change to `site/`, the guides or the files they read) deploys the website. The guides, `PARITY.md` and the API types are taken from the latest `v*` tag, so the docs never describe changes that aren't on npm yet. If the site needs a guide that the latest release doesn't have, this deploy fails and the next release deploys it.
+- Pushing a `v*` tag deploys the website with that release's guides, after the npm packages publish (`.github/workflows/continuous-delivery.yml`). `wrangler.jsonc` attaches the Worker to `nitrodesktop.com` as a custom domain.
