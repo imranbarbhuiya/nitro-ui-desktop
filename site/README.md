@@ -35,6 +35,8 @@ Code samples that import a package get type hovers (Fumadocs Twoslash), checked 
 - OG images, the favicon and the touch icon are rendered at build time with Takumi.
 - `/docs/<page>.md` serves a page as Markdown, and `/llms.txt` and `/llms-full.txt` list the docs for language models.
 - `worker.ts` serves the Markdown version of a docs page to clients that send `Accept: text/markdown`, and every other request from the static assets.
+- `src/lib/og.server.tsx` and `src/lib/og-art.tsx` draw the social image of every page with Takumi: the Mac and iPhone for the home page, the drawn control for each control guide, and a picture of each desktop API.
+- `patches/` holds a Bun patch for `@tanstack/start-plugin-core`, whose prerender saves every response as text and so corrupts the PNG and ICO files. `scripts/check-images.ts` fails the build if the images come out broken. Drop the patch once the prerender writes binary responses as bytes.
 
 ## Deploy
 
