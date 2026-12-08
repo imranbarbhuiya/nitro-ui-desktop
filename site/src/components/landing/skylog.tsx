@@ -373,7 +373,13 @@ export function SkyDefs() {
 				<g id="sky">
 					<g fill="#fff">
 						{stars().map((star, index) => (
-							<circle key={index} {...star} />
+							// Every seventh star twinkles, each on its own beat.
+							<circle
+								className={index % 7 === 0 ? 'tw' : undefined}
+								key={index}
+								style={index % 7 === 0 ? { animationDelay: `${-((index * 0.37) % 4).toFixed(2)}s` } : undefined}
+								{...star}
+							/>
 						))}
 					</g>
 					<g fill="none" stroke="#8ea6ff" strokeOpacity=".38" strokeWidth="1.2">
