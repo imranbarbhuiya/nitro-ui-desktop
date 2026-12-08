@@ -20,6 +20,7 @@
 		"@tanstack/start-static-server-functions": "^1.167.45",
 		"fumadocs-core": "^16.20.0",
 		"fumadocs-mdx": "^16.0.0",
+		"fumadocs-twoslash": "^4.0.6",
 		"fumadocs-ui": "^16.20.0",
 		"lucide-react": "^1.88.0",
 		"react": "^19.3.1",

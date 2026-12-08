@@ -47,6 +47,7 @@ bun run self-test:release
 Work on the website from `site/`:
 
 ```sh
+bun install              # at the root first: the docs' type hovers check code samples against packages/nitro-ui-desktop
 cd site
 bun install
 bun run dev              # local dev server

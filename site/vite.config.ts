@@ -8,6 +8,7 @@ import { listGuideFiles } from './vite/guide-files.ts';
 import { guideImports } from './vite/guide-imports.ts';
 import { projectData } from './vite/project-data.ts';
 import { rehypeControlPreview, remarkGuideLinks, remarkGuideTitle, repoRoot } from './vite/remark-guides.ts';
+import { rehypeCodeOptions } from './vite/twoslash.ts';
 
 // Pages that no link points at: the Markdown copy, OG image and search index of every docs page.
 const docsPaths = ['', ...(await listGuideFiles()).map((guide) => guide.slugs.join('/'))];
@@ -39,6 +40,7 @@ export default defineConfig({
 				mdxOptions: {
 					remarkPlugins: (defaults) => [remarkGuideLinks, ...defaults, remarkGuideTitle],
 					rehypePlugins: (defaults) => [...defaults, rehypeControlPreview],
+					rehypeCodeOptions: rehypeCodeOptions(),
 				},
 			},
 		}),

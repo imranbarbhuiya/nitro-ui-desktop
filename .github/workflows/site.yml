@@ -9,6 +9,8 @@ on:
       - packages/nitro-ui-macos/PARITY.md
       - packages/nitro-ui-macos/src/versions.ts
       - packages/nitro-ui-macos/src/config.ts
+      - packages/nitro-ui-desktop/src/**
+      - bun.lock
       - .github/workflows/site.yml
   pull_request:
     paths:
@@ -17,6 +19,8 @@ on:
       - packages/nitro-ui-macos/PARITY.md
       - packages/nitro-ui-macos/src/versions.ts
       - packages/nitro-ui-macos/src/config.ts
+      - packages/nitro-ui-desktop/src/**
+      - bun.lock
       - .github/workflows/site.yml
   workflow_dispatch:
 
@@ -43,6 +47,11 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
+
+      # The docs' code samples are type-checked against the desktop package for their type hovers.
+      - name: Install the workspace
+        run: bun install --frozen-lockfile --ignore-scripts
+        working-directory: .
 
       - run: bun install --frozen-lockfile --ignore-scripts
 

@@ -7,6 +7,7 @@ The docs are the guides that ship on npm, in `packages/nitro-ui-macos/docs/` and
 ## Develop
 
 ```sh
+bun install          # at the repository root, for the docs' type hovers
 cd site
 bun install
 bun run dev          # http://localhost:3000 unless you pass --port
@@ -22,6 +23,8 @@ bun run lint         # oxlint, with fixes
 bun run format       # oxfmt
 bun run typecheck
 ```
+
+Code samples that import a package get type hovers (Fumadocs Twoslash), checked against `packages/nitro-ui-desktop` with the root workspace installed. A sample that doesn't compile, such as one that calls a function it doesn't define, is shown without hovers and the build prints its errors as a `[twoslash]` warning.
 
 `bun run build` fails when a guide is missing from the sidebar, a link or anchor in a guide doesn't resolve, or a prerendered page links to a page that doesn't exist.
 

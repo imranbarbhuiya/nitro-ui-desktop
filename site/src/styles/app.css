@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
+@import 'fumadocs-twoslash/twoslash.css';
 @import '@fontsource-variable/funnel-display';
 @import '@fontsource-variable/funnel-sans';
 @import '@fontsource-variable/geist-mono';
@@ -8,6 +9,7 @@
 @import './control-preview.css';
 
 @source '../../node_modules/fumadocs-ui/dist/**/*.js';
+@source '../../node_modules/fumadocs-twoslash/dist/**/*.js';
 
 /*
 	One palette for the landing page and the docs: graphite by default, a warm light grey in light mode,
