@@ -10,9 +10,11 @@ import { DocsIndexContext } from '@/components/docs-index';
 import { useMDXComponents } from '@/components/mdx';
 import { NotFound } from '@/components/not-found';
 import { PageActions } from '@/components/page-actions';
+import { ParityContext } from '@/components/parity-map';
 import { guides, sitePages } from '@/lib/collections';
-import { githubBlobUrl } from '@/lib/guides';
+import { extraGuides, githubBlobUrl } from '@/lib/guides';
 import { baseOptions } from '@/lib/layout.shared';
+import { parseParity } from '@/lib/parity';
 import { canonical, ogMeta, site } from '@/lib/site';
 import { source } from '@/lib/source.server';
 import { imageUrl, markdownUrl, splat } from '@/lib/urls';
@@ -36,6 +38,12 @@ const loadPage = createServerFn({ method: 'GET' })
 						.map((other) => ({ url: other.url, title: other.data.title, description: other.data.description }))
 				: [];
 
+		// The parity page draws its tables as a map too.
+		const parity =
+			extraGuides[page.data.sourcePath]?.join('/') === 'parity'
+				? parseParity(await page.data.getText('raw'), page.data.sourcePath)
+				: [];
+
 		return {
 			url: page.url,
 			slugs: page.slugs,
@@ -45,6 +53,7 @@ const loadPage = createServerFn({ method: 'GET' })
 			title: page.data.title,
 			description: page.data.description,
 			index,
+			parity,
 			pageTree: await source.serializePageTree(source.getPageTree()),
 		};
 	});
@@ -100,7 +109,9 @@ function Content({ data }: { readonly data: ReturnType<typeof Route.useLoaderDat
 			<PageActions githubUrl={github} markdownUrl={markdown} />
 			<DocsBody className={data.collection === 'guides' ? 'nd-guide' : undefined}>
 				<DocsIndexContext value={data.index}>
-					<Body components={useMDXComponents()} />
+					<ParityContext value={data.parity}>
+						<Body components={useMDXComponents()} />
+					</ParityContext>
 				</DocsIndexContext>
 			</DocsBody>
 			<EditOnGitHub href={github} />

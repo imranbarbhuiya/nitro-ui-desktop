@@ -4,6 +4,7 @@ import defaultMdxComponents from 'fumadocs-ui/mdx';
 
 import { ControlPreview } from './control-preview';
 import { GuideCards } from './docs-index';
+import { ParityMap } from './parity-map';
 
 import type { MDXComponents } from 'mdx/types';
 
@@ -14,6 +15,7 @@ export function getMDXComponents(components?: MDXComponents) {
 		Tab,
 		Tabs,
 		GuideCards,
+		ParityMap,
 		ControlPreview,
 		...components,
 	} satisfies MDXComponents;

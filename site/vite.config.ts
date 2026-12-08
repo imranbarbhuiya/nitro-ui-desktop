@@ -7,6 +7,7 @@ import { defineConfig } from 'vite';
 import { listGuideFiles } from './vite/guide-files.ts';
 import { guideImports } from './vite/guide-imports.ts';
 import { projectData } from './vite/project-data.ts';
+import { rehypeParityMap } from './vite/rehype-parity.ts';
 import { rehypeControlPreview, remarkGuideLinks, remarkGuideTitle, repoRoot } from './vite/remark-guides.ts';
 import { rehypeCodeOptions } from './vite/twoslash.ts';
 
@@ -39,7 +40,7 @@ export default defineConfig({
 			globalOptions: {
 				mdxOptions: {
 					remarkPlugins: (defaults) => [remarkGuideLinks, ...defaults, remarkGuideTitle],
-					rehypePlugins: (defaults) => [...defaults, rehypeControlPreview],
+					rehypePlugins: (defaults) => [...defaults, rehypeControlPreview, rehypeParityMap],
 					rehypeCodeOptions: rehypeCodeOptions(),
 				},
 			},

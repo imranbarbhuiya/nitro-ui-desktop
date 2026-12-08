@@ -13,7 +13,7 @@ import type { VFile } from 'vfile';
 
 export const repoRoot = path.resolve(import.meta.dirname, '../..');
 
-function guidePath(file: VFile) {
+export function guidePath(file: VFile) {
 	if (!file.path) return undefined;
 	const repoPath = path.relative(repoRoot, file.path).split(path.sep).join('/');
 	return guideSlugs(repoPath) ? repoPath : undefined;
