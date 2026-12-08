@@ -5,7 +5,12 @@ import { captureFrames, SkyDefs, SkylogMac, SkylogPhone } from './skylog';
 
 import type { LayerKey, TargetKey } from './data';
 import type { SkylogState } from './skylog';
-import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type {
+	Dispatch,
+	KeyboardEvent as ReactKeyboardEvent,
+	PointerEvent as ReactPointerEvent,
+	SetStateAction,
+} from 'react';
 
 interface Placed {
 	tx: number;
@@ -37,6 +42,10 @@ function shownBy(app: SkylogState, change: keyof SkylogState) {
 }
 
 interface ExplorerProps {
+	readonly app: SkylogState;
+	readonly onApp: Dispatch<SetStateAction<SkylogState>>;
+	/** A part the reader points at in the code panel: shown outlined even while the layers are together. */
+	readonly preview?: LayerKey;
 	readonly selected: LayerKey;
 	readonly dim: boolean;
 	readonly onSelect: (key: LayerKey, dim: boolean) => void;
@@ -47,8 +56,16 @@ interface ExplorerProps {
  * The hero's stage: Skylog on a Mac and an iPhone, drawn at real size, that comes apart into the layers each
  * component renders. Separation, orbit and tag placement run outside React state, frame by frame; the rest is React.
  */
-export function Explorer({ selected, dim, onSelect, onReset }: ExplorerProps) {
-	const [app, setApp] = useState<SkylogState>({ view: 0, target: 'm42', tracking: true, capturing: false, frame: 0 });
+export function Explorer({
+	app,
+	onApp: setApp,
+	preview,
+	selected: chosen,
+	dim: dimmed,
+	onSelect,
+	onReset,
+}: ExplorerProps) {
+	const selected = preview ?? chosen;
 	const lastApp = useRef(app);
 	const [layered, setLayered] = useState(false);
 
@@ -255,7 +272,7 @@ export function Explorer({ selected, dim, onSelect, onReset }: ExplorerProps) {
 			);
 		}, 450);
 		return () => clearInterval(timer);
-	}, [app.capturing]);
+	}, [app.capturing, setApp]);
 
 	// Both devices read the same state: when it changes, the parts that show it flash on both at once.
 	useEffect(() => {
@@ -341,7 +358,7 @@ export function Explorer({ selected, dim, onSelect, onReset }: ExplorerProps) {
 	};
 
 	const setMode = (layers: boolean) => {
-		if (!layers) onSelect(selected, false);
+		if (!layers) onSelect(chosen, false);
 		animateTo(layers ? 1 : 0);
 	};
 
@@ -404,7 +421,11 @@ export function Explorer({ selected, dim, onSelect, onReset }: ExplorerProps) {
 				onPointerUp={onPointerEnd}
 				ref={stageRef}
 			>
-				<div className={`rig app skylog${dim ? ' dim' : ''}`} data-view={app.view} ref={rigRef}>
+				<div
+					className={`rig app skylog${(preview ? layered : dimmed) ? ' dim' : ''}${preview ? ' peek' : ''}`}
+					data-view={app.view}
+					ref={rigRef}
+				>
 					<SkylogMac app={app} selected={selected} />
 					<SkylogPhone app={app} selected={selected} />
 				</div>

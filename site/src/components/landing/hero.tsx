@@ -1,17 +1,22 @@
 import { useState } from 'react';
 
+import { CodePanel } from './code-panel';
 import { CopyCommand } from './copy-command';
 import { layers } from './data';
 import { Explorer } from './explorer';
 import { LayerCard } from './layer-card';
 
 import type { LayerKey } from './data';
+import type { SkylogState } from './skylog';
 
 const order = layers.map((layer) => layer.key);
 
 export function Hero() {
 	const [selected, setSelected] = useState<LayerKey>('shell');
 	const [dim, setDim] = useState(false);
+	const [preview, setPreview] = useState<LayerKey>();
+	const [tab, setTab] = useState<'part' | 'code'>('part');
+	const [app, setApp] = useState<SkylogState>({ view: 0, target: 'm42', tracking: true, capturing: false, frame: 0 });
 
 	const select = (key: LayerKey, dimOthers: boolean) => {
 		setSelected(key);
@@ -37,8 +42,36 @@ export function Hero() {
 					</a>
 				</div>
 			</div>
-			<Explorer dim={dim} onReset={() => select('shell', false)} onSelect={select} selected={selected} />
-			<LayerCard onStep={step} selected={selected} />
+			<Explorer
+				app={app}
+				dim={dim}
+				onApp={setApp}
+				onReset={() => select('shell', false)}
+				onSelect={select}
+				preview={preview}
+				selected={selected}
+			/>
+			<div className="side">
+				<div aria-label="Show" className="side-tabs" role="group">
+					<button aria-pressed={tab === 'part'} onClick={() => setTab('part')} type="button">
+						Selected part
+					</button>
+					<button aria-pressed={tab === 'code'} onClick={() => setTab('code')} type="button">
+						Screen code
+					</button>
+				</div>
+				{tab === 'part' ? (
+					<LayerCard onStep={step} selected={selected} />
+				) : (
+					<CodePanel
+						app={app}
+						onApp={setApp}
+						onPreview={setPreview}
+						onSelect={(key) => select(key, dim)}
+						selected={preview ?? selected}
+					/>
+				)}
+			</div>
 		</section>
 	);
 }

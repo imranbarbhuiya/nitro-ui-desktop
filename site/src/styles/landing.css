@@ -417,6 +417,13 @@
 		font-variant-numeric: tabular-nums;
 	}
 
+	/* pointed at from the code panel: outlined even with the layers together */
+	.rig.peek .plane.lift,
+	.rig.peek [data-key].pick {
+		outline: 2px solid var(--hue);
+		outline-offset: 2px;
+	}
+
 	.wires {
 		position: absolute;
 		inset: 0;
@@ -527,10 +534,88 @@
 	}
 
 	/* ---------------- detail card ---------------- */
-	.card {
+	.side {
 		grid-area: card;
 		align-self: start;
 		margin-top: 26px;
+	}
+	.side-tabs {
+		display: inline-flex;
+		padding: 3px;
+		gap: 2px;
+		margin-bottom: 10px;
+		background: var(--sunk);
+		border: 1px solid var(--line);
+		border-radius: 9px;
+	}
+	.side-tabs button {
+		font: 500 14px/1 var(--font);
+		color: var(--muted);
+		background: none;
+		border: 0;
+		border-radius: 6px;
+		padding: 8px 13px;
+		cursor: pointer;
+	}
+	.side-tabs button[aria-pressed='true'] {
+		background: var(--raised);
+		color: var(--ink);
+		box-shadow: 0 0 0 1px var(--line);
+	}
+	.code-panel {
+		background: color-mix(in srgb, var(--raised) 94%, transparent);
+		border: 1px solid var(--line);
+		border-radius: 14px;
+		padding: 14px 18px 14px;
+	}
+	.code-panel .from {
+		margin: 0;
+		font-size: 13.5px;
+		color: var(--muted);
+	}
+	.code-panel pre {
+		margin: 10px 0 0;
+		padding: 8px 0;
+		background: var(--sunk);
+		border: 1px solid var(--line);
+		border-radius: 9px;
+		font: 500 11.5px/1.6 var(--mono);
+		overflow-x: auto;
+	}
+	.code-panel .line {
+		display: block;
+		padding-right: 12px;
+		margin-left: 0;
+		border-left: 2px solid transparent;
+		text-indent: 10px;
+		white-space: pre;
+		cursor: default;
+	}
+	.code-panel .line.on {
+		border-left-color: var(--hue);
+		background: color-mix(in srgb, var(--hue) 12%, transparent);
+	}
+	.code-panel .at {
+		color: var(--muted);
+	}
+	.live-prop {
+		font: inherit;
+		color: inherit;
+		background: color-mix(in srgb, var(--accent) 12%, transparent);
+		border: 0;
+		border-bottom: 1px dashed var(--accent);
+		border-radius: 3px;
+		padding: 0 2px;
+		cursor: pointer;
+	}
+	.live-prop:hover {
+		background: color-mix(in srgb, var(--accent) 22%, transparent);
+	}
+	.live-prop:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
+	}
+	.card {
 		background: color-mix(in srgb, var(--raised) 94%, transparent);
 		border: 1px solid var(--line);
 		border-radius: 14px;
@@ -1691,7 +1776,7 @@
 		.hero h1 {
 			max-width: 14ch;
 		}
-		.card {
+		.side {
 			margin-top: 12px;
 		}
 		.tags,
