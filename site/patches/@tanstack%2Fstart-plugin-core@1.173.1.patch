@@ -1,0 +1,22 @@
+diff --git a/dist/esm/prerender.js b/dist/esm/prerender.js
+index 6ac9c0dc2c171b8f51737e6164e8dbcf51d16bf8..97118872123f840c9dc3211de12ca9f06d9603d5 100644
+--- a/dist/esm/prerender.js
++++ b/dist/esm/prerender.js
+@@ -88,13 +88,15 @@ async function prerender({ startConfig, handler }) {
+ 					else if (cleanPagePath.endsWith("/") || (prerenderOptions.autoSubfolderIndex ?? true)) htmlPath = joinURL(cleanPagePath, "index.html");
+ 					else htmlPath = cleanPagePath + ".html";
+ 					const filename = withoutBase(isImplicitHTML ? htmlPath : routeWithIndex, routerBasePath);
+-					const html = await res.text();
++					const isText = /^text\/|[/+](json|xml|javascript)\b/.test(contentType);
++					const body = isText ? await res.text() : new Uint8Array(await res.arrayBuffer());
++					const html = isText ? body : "";
+ 					const resolvedOutputDir = path.resolve(outputDir);
+ 					const filepath = path.resolve(outputDir, filename.replace(/^\/+/, ""));
+ 					const outputPrefix = resolvedOutputDir.endsWith(path.sep) ? resolvedOutputDir : resolvedOutputDir + path.sep;
+ 					if (filepath !== resolvedOutputDir && !filepath.startsWith(outputPrefix)) throw new Error(`Prerender output path must stay within the client output directory: ${filename}`);
+ 					await promises.mkdir(path.dirname(filepath), { recursive: true });
+-					await promises.writeFile(filepath, html);
++					await promises.writeFile(filepath, body);
+ 					prerendered.add(page.path);
+ 					const newPage = await prerenderOptions.onSuccess?.({
+ 						page,
