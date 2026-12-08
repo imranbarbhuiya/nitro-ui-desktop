@@ -241,6 +241,51 @@ export function Explorer({
 		[layout, syncControls],
 	);
 
+	// Until the reader takes the controls, scrolling drives the separation: the layers come apart as the stage
+	// rises into view and close up again as it leaves. `intro` plays the opening once on wide screens.
+	const scrollDriven = useRef(false);
+	const intro = useRef(1);
+	const introFrame = useRef(0);
+	const scrubEnd = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+	const follow = useCallback(() => {
+		const stage = stageRef.current;
+		if (!scrollDriven.current || !stage) return;
+		const rect = stage.getBoundingClientRect();
+		const centre = (rect.top + rect.height / 2) / innerHeight;
+		const clamp = (value: number) => Math.min(1, Math.max(0, value));
+		const open = easeInOut(clamp((0.75 - centre) / 0.15));
+		const close = easeInOut(clamp((centre + 0.1) / 0.35));
+		const e = intro.current * open * close;
+		if (Math.abs(e - geometry.current.e) < 0.001) return;
+		geometry.current.e = e;
+		rigRef.current?.classList.add('scrubbing');
+		clearTimeout(scrubEnd.current);
+		scrubEnd.current = setTimeout(() => rigRef.current?.classList.remove('scrubbing'), 200);
+		layout();
+		syncControls();
+	}, [layout, syncControls]);
+
+	/** The reader moved a control: scrolling no longer changes the separation. */
+	const takeOver = useCallback(() => {
+		scrollDriven.current = false;
+		cancelAnimationFrame(introFrame.current);
+	}, []);
+
+	useEffect(() => {
+		let frame = 0;
+		const onScroll = () => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(follow);
+		};
+		addEventListener('scroll', onScroll, { passive: true });
+		return () => {
+			cancelAnimationFrame(frame);
+			clearTimeout(scrubEnd.current);
+			removeEventListener('scroll', onScroll);
+		};
+	}, [follow]);
+
 	// Tags follow the planes while a selection lifts them.
 	useEffect(() => {
 		const until = performance.now() + 450;
@@ -263,14 +308,35 @@ export function Explorer({
 			layout();
 		};
 		void fontsLoaded();
-		// On a phone the layers are too small to read at first sight; start assembled and let the reader open them.
-		const timer = matchMedia('(max-width: 760px)').matches ? undefined : setTimeout(() => animateTo(1), 600);
+		// On a phone the layers are too small to read at first sight; start assembled and let scrolling open them.
+		const phone = matchMedia('(max-width: 760px)').matches;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		if (reducedMotion()) {
+			if (!phone) timer = setTimeout(() => animateTo(1), 600);
+		} else {
+			scrollDriven.current = true;
+			intro.current = phone ? 1 : 0;
+			follow();
+			if (!phone) {
+				timer = setTimeout(() => {
+					const started = performance.now();
+					const step = (now: number) => {
+						const t = Math.min(1, (now - started) / 1_300);
+						intro.current = easeInOut(t);
+						follow();
+						if (t < 1) introFrame.current = requestAnimationFrame(step);
+					};
+					introFrame.current = requestAnimationFrame(step);
+				}, 600);
+			}
+		}
 		return () => {
 			clearTimeout(timer);
+			cancelAnimationFrame(introFrame.current);
 			cancelAnimationFrame(animation.current);
 			removeEventListener('resize', onResize);
 		};
-	}, [layout, syncControls, animateTo]);
+	}, [layout, syncControls, animateTo, follow]);
 
 	// The Windows outline widens the scene: fit it again.
 	useEffect(() => {
@@ -325,6 +391,7 @@ export function Explorer({
 		if (!current.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
 		if (!current.moved) {
 			current.moved = true;
+			takeOver();
 			event.currentTarget.setPointerCapture(event.pointerId);
 			event.currentTarget.classList.add('dragging');
 			rigRef.current?.classList.add('scrubbing');
@@ -372,11 +439,13 @@ export function Explorer({
 	};
 
 	const setMode = (layers: boolean) => {
+		takeOver();
 		if (!layers) onSelect(chosen, false);
 		animateTo(layers ? 1 : 0);
 	};
 
 	const reset = () => {
+		takeOver();
 		geometry.current.yaw = 0;
 		geometry.current.pitch = 0;
 		onReset();
@@ -412,6 +481,7 @@ export function Explorer({
 						min="0"
 						onChange={() => rigRef.current?.classList.remove('scrubbing')}
 						onInput={(event) => {
+							takeOver();
 							cancelAnimationFrame(animation.current);
 							rigRef.current?.classList.add('scrubbing');
 							geometry.current.e = Number(event.currentTarget.value) / 100;
