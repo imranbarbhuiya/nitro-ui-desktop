@@ -9,6 +9,8 @@ const ALL_DEFERRED_ROWS = Array.from({ length: 200 }, (_, index) => index)
 const NESTED_H_CARDS = Array.from({ length: 8 }, (_, index) => index + 1)
 
 type ScrollTestMode = 'default' | 'direct' | 'wrapped' | 'nested' | 'offset'
+/** Where 'offset' mode lays out its content: 128 points down, 40 points up, or 30 points right. */
+type OffsetCase = 'top' | 'negative' | 'left'
 
 interface ScrollTestBridge {
   setMode: (mode: ScrollTestMode) => void
@@ -19,6 +21,7 @@ interface ScrollTestBridge {
   setTick: (tick: number) => void
   /** Passes `onScroll` to the 'direct' mode ScrollView, or removes it. */
   setScrollEventsEnabled: (enabled: boolean) => void
+  setOffsetCase: (offsetCase: OffsetCase) => void
   /** The content offsets reported since the last call, as JSON. */
   takeScrollEvents: () => string
 }
@@ -43,6 +46,7 @@ export function ScrollScreen() {
   const [transformY, setTransformY] = useState(0)
   const [tick, setTick] = useState(0)
   const [scrollEventsEnabled, setScrollEventsEnabled] = useState(false)
+  const [offsetCase, setOffsetCase] = useState<OffsetCase>('top')
 
   useEffect(() => {
     globalThis.__nitroScrollBridge = {
@@ -54,6 +58,7 @@ export function ScrollScreen() {
         setFooterHeight(0)
         setTransformY(0)
         setTick(0)
+        setOffsetCase('top')
       },
       removeFirst: (count: number) => {
         setStartIndex((prev) => Math.min(200, prev + count))
@@ -72,6 +77,7 @@ export function ScrollScreen() {
         setTick(nextTick)
       },
       setScrollEventsEnabled: setScrollEventsEnabled,
+      setOffsetCase: setOffsetCase,
       takeScrollEvents: () => {
         const taken = JSON.stringify(scrollEvents)
         scrollEvents = []
@@ -151,15 +157,24 @@ export function ScrollScreen() {
   }
 
   if (mode === 'offset') {
-    // Content laid out 128 points down. The space above it stays reachable and the last row can scroll fully into view.
+    // As on iOS, the scroll range starts at zero and ends at the content's far edge: space before content
+    // laid out with a margin stays reachable, and content pulled before zero is cut off.
+    const margins = {
+      top: { marginTop: 128 },
+      negative: { marginTop: -40 },
+      left: { marginLeft: 30 },
+    }[offsetCase]
     return (
       <View layout={{ flex: 1, padding: 12 }}>
         <ScrollView
+          key={offsetCase}
           contentInsetAdjustmentBehavior="never"
           style={{ background: '#cceeff' }}
           layout={{ flex: 0, flexShrink: 0, width: 280, height: 320 }}
         >
-          <ScrollViewContent layout={{ width: 280, height: 1280, flexShrink: 0, marginTop: 128 }}>
+          <ScrollViewContent
+            layout={{ width: offsetCase === 'left' ? 600 : 280, height: 1280, flexShrink: 0, ...margins }}
+          >
             <View style={{ background: '#eeeeee' }} layout={{ height: 1200, flexShrink: 0 }}>
               <Text fontSize={13} color="#111827">
                 Start of offset content

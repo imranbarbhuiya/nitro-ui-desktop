@@ -322,6 +322,28 @@ export async function runProgrammaticChecks(
     layOut(oneLine, 120)
     const oneLineLines = oneLine.lineCount
 
+    // A line break sends a one-line label through TextKit instead of the Core Text fast path.
+    const oneLineBreak = makeLabel('First line\nSecond line', 1)
+    layOut(oneLineBreak, 300)
+    const oneLineBreakLines = oneLineBreak.lineCount
+
+    // Padding narrows the text: 300 points wide with 90 on each side wraps like a 120-point label.
+    const padded = makeLabel(longText, 0)
+    nl.NLSetPadding(getViewLayoutNode(padded), nl.NLLeft, 90, nl.NLPoint)
+    nl.NLSetPadding(getViewLayoutNode(padded), nl.NLRight, 90, nl.NLPoint)
+    layOut(padded, 300)
+    const paddedLines = padded.lineCount
+
+    // A label shorter than one line still counts every line, on both paths.
+    const short12 = makeLabel(longText, 0)
+    nl.NLSetHeight(getViewLayoutNode(short12), 12, nl.NLPoint)
+    layOut(short12, 120)
+    const short12Lines = short12.lineCount
+    const short12Break = makeLabel('First line\nSecond line', 1)
+    nl.NLSetHeight(getViewLayoutNode(short12Break), 12, nl.NLPoint)
+    layOut(short12Break, 300)
+    const short12BreakLines = short12Break.lineCount
+
     outcomes.push({
       name: 'partA.9.labelLineCount',
       passed:
@@ -331,8 +353,15 @@ export async function runProgrammaticChecks(
         narrowLines > wideLines &&
         cappedLines === 2 &&
         emptyLines === 0 &&
-        oneLineLines === 1,
-      detail: `beforeLayout=${beforeLayout}, short=${shortLines}, wide=${wideLines}, narrow=${narrowLines}, capped=${cappedLines}, empty=${emptyLines}, oneLine=${oneLineLines}`,
+        oneLineLines === 1 &&
+        oneLineBreakLines === 1 &&
+        paddedLines === narrowLines &&
+        short12Lines === narrowLines &&
+        short12BreakLines === 1,
+      detail:
+        `beforeLayout=${beforeLayout}, short=${shortLines}, wide=${wideLines}, narrow=${narrowLines}, capped=${cappedLines}, ` +
+        `empty=${emptyLines}, oneLine=${oneLineLines}, oneLineBreak=${oneLineBreakLines}, padded=${paddedLines}, ` +
+        `height12=${short12Lines}, height12Break=${short12BreakLines}`,
     })
 
     const defaultRenderer = new Label().iosRenderer

@@ -93,33 +93,65 @@ extension SelfTestRunner {
       detail: "moved to \(movedAfterRemoval), events=\(describe(afterRemoval))"
     )
 
+    // Setting a callback again turns posting back on, whatever turned it off while there was none
+    // (ScrollView's deferred-label cleanup restores the value it found).
+    scrollView.contentView.postsBoundsChangedNotifications = false
+    _ = evalJS("globalThis.\(bridge).setScrollEventsEnabled(true); 'ok'")
+    await settle(window: window, contentView: contentView)
+    _ = takeScrollEvents(from: bridge)
+    moveClip(of: scrollView, toY: 150)
+    let reattached = takeScrollEvents(from: bridge)
+    let postingAfterReattach = scrollView.contentView.postsBoundsChangedNotifications
+    _ = evalJS("globalThis.\(bridge).setScrollEventsEnabled(false); 'ok'")
+    await settle(window: window, contentView: contentView)
+    moveClip(of: scrollView, toY: 0)
+    record(
+      "scrollView.onScroll.reattachedAfterPostingOff",
+      passed: postingAfterReattach && isClose(reattached?.last, to: CGPoint(x: 0, y: 150)),
+      detail: "posting=\(postingAfterReattach) events=\(describe(reattached))"
+    )
+
     await runOffsetScrollContentChecks(window: window, contentView: contentView)
     _ = evalJS("globalThis.\(bridge).setMode('default'); 'ok'")
     await settle(window: window, contentView: contentView)
   }
 
-  /// ScrollViewContent laid out 128 points down: the scroll range starts at zero, so the space above
-  /// the content shows at rest and the end of the content scrolls fully into view.
+  /// ScrollViewContent laid out away from zero: the scroll range starts at zero and ends at the
+  /// content's far edge, as on iOS. Content 128 points down rests with the space above it showing,
+  /// content 40 points up is cut off at the top, and content 30 points right works the same horizontally.
   private func runOffsetScrollContentChecks(window: NSWindow, contentView: NSView) async {
     _ = evalJS("globalThis.__nitroScrollBridge.setMode('offset'); 'ok'")
-    await settle(window: window, contentView: contentView)
-    let scrollViews = allSubviews(in: contentView).compactMap { $0 as? NSScrollView }
-    guard let scrollView = scrollViews.first(where: { abs(($0.documentView?.frame.minY ?? 0) - 128) < 0.5 }) else {
-      let origins = scrollViews.map { $0.documentView?.frame.origin ?? .zero }
-      record("scrollView.offsetContentReachable", passed: false, detail: "No ScrollView with content at y=128; documents at \(origins)")
-      return
+    let cases: [(name: String, offsetCase: String, vertical: Bool, origin: CGFloat)] = [
+      ("scrollView.offsetContentReachable", "top", true, 128),
+      ("scrollView.offsetContentReachable.negative", "negative", true, -40),
+      ("scrollView.offsetContentReachable.horizontal", "left", false, 30),
+    ]
+    for testCase in cases {
+      _ = evalJS("globalThis.__nitroScrollBridge.setOffsetCase('\(testCase.offsetCase)'); 'ok'")
+      await settle(window: window, contentView: contentView)
+      let scrollViews = allSubviews(in: contentView).compactMap { $0 as? NSScrollView }
+      guard let scrollView = scrollViews.first(where: { abs(($0.documentView?.frame.height ?? 0) - 1280) < 0.5 }) else {
+        let frames = scrollViews.map { $0.documentView?.frame ?? .zero }
+        record(testCase.name, passed: false, detail: "No ScrollView with 1280-point content; documents at \(frames)")
+        continue
+      }
+      let clip = scrollView.contentView
+      let document = scrollView.documentView?.frame ?? .zero
+      let resting = clip.bounds.origin
+      let lowest = clip.constrainBoundsRect(NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: clip.bounds.size)).origin
+      let highest = clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 100_000, y: 100_000), size: clip.bounds.size)).origin
+      let laidOut = testCase.vertical ? document.minY : document.minX
+      let expectedEnd = testCase.vertical ? document.maxY - clip.bounds.height : document.maxX - clip.bounds.width
+      let end = testCase.vertical ? highest.y : highest.x
+      record(
+        testCase.name,
+        passed: abs(laidOut - testCase.origin) < 0.5
+          && abs(resting.x) < 0.5 && abs(resting.y) < 0.5
+          && abs(lowest.x) < 0.5 && abs(lowest.y) < 0.5
+          && abs(end - expectedEnd) < 0.5 && expectedEnd > 300,
+        detail: "document=\(document) visible=\(clip.bounds.size) resting=\(resting) range=\(lowest)...\(highest) expectedEnd=\(expectedEnd)"
+      )
     }
-    let clip = scrollView.contentView
-    let document = scrollView.documentView?.frame ?? .zero
-    let resting = clip.bounds.origin.y
-    let lowest = clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: -10_000), size: clip.bounds.size)).origin.y
-    let highest = clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: 100_000), size: clip.bounds.size)).origin.y
-    let expectedHighest = document.maxY - clip.bounds.height
-    record(
-      "scrollView.offsetContentReachable",
-      passed: abs(resting) < 0.5 && abs(lowest) < 0.5 && abs(highest - expectedHighest) < 0.5 && expectedHighest > 1000,
-      detail: "document=\(document) visible=\(clip.bounds.size) resting=\(resting) range=\(lowest)...\(highest) expectedEnd=\(expectedHighest)"
-    )
   }
 
   // MARK: - List

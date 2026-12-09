@@ -85,4 +85,54 @@ export const fromPlugin = greeting
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  test('the release build worker passes them to bundleStaticFramework', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nitro-macos-plugins-release-'))
+    try {
+      // A stand-in bundler that records what the worker calls it with.
+      const bundlerDir = join(root, 'bundler')
+      await mkdir(join(bundlerDir, 'src'), { recursive: true })
+      await writeFile(
+        join(bundlerDir, 'src/release.ts'),
+        `import { writeFileSync } from 'node:fs'
+export function bundleStaticFramework(...args: unknown[]) {
+  writeFileSync(args[1] as string, JSON.stringify(args))
+}
+`,
+      )
+      const output = join(root, 'main.hbc')
+      const plugins = ['./a.ts', ['b', { verbose: true }]]
+      const result = await runCapture(
+        [
+          process.execPath,
+          resolve(import.meta.dir, '../src/bundleWorker.ts'),
+          '--bundler', bundlerDir,
+          '--mode', 'release',
+          '--entry', join(root, 'app.ts'),
+          '--output', output,
+          '--asset-catalog', join(root, 'Images.xcassets'),
+          '--framework-source', join(root, 'NitroUIFramework.c'),
+          '--react-compiler', 'true',
+          '--root', root,
+          '--plugins', JSON.stringify(plugins),
+        ],
+        { cwd: packageRoot() },
+      )
+      if (result.exitCode !== 0) {
+        throw new Error(`bundleWorker failed (${result.exitCode}):\n${result.stdout}\n${result.stderr}`)
+      }
+      const args: unknown = JSON.parse(await Bun.file(output).text())
+      expect(args).toEqual([
+        join(root, 'app.ts'),
+        output,
+        join(root, 'NitroUIFramework.c'),
+        join(root, 'Images.xcassets'),
+        'ios',
+        true,
+        { root: root, entries: plugins },
+      ])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })
