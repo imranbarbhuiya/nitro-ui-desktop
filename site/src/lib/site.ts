@@ -14,12 +14,23 @@ export const site = {
 
 export const docsRoute = '/docs';
 
-export function ogMeta({ title, description, image }: { title: string; description?: string; image: string }) {
+export function ogMeta({
+	title,
+	description,
+	image,
+	type = 'website',
+}: {
+	title: string;
+	description?: string;
+	image: string;
+	/** `article` for a docs page. */
+	type?: 'website' | 'article';
+}) {
 	const imageUrl = new URL(image, site.url).href;
 	return [
 		{ property: 'og:title', content: title },
 		...(description ? [{ property: 'og:description', content: description }] : []),
-		{ property: 'og:type', content: 'website' },
+		{ property: 'og:type', content: type },
 		{ property: 'og:site_name', content: site.name },
 		{ property: 'og:image', content: imageUrl },
 		{ property: 'og:image:width', content: '1200' },

@@ -81,6 +81,7 @@ export const Route = createFileRoute('/docs/$')({
 							title: `${loaderData.title} | ${site.name}`,
 							description: loaderData.description,
 							image: imageUrl(loaderData.slugs),
+							type: 'article',
 						}),
 					],
 					links: [

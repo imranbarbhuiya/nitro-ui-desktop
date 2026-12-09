@@ -7,6 +7,7 @@ import { defineConfig } from 'vite';
 
 import { listGuideFiles, listSitePages } from './vite/guide-files.ts';
 import { guideImports } from './vite/guide-imports.ts';
+import { lastModified } from './vite/last-modified.ts';
 import { projectData } from './vite/project-data.ts';
 import { rehypeParityMap } from './vite/rehype-parity.ts';
 import { rehypeControlPreview, remarkGuideLinks, remarkGuideTitle, repoRoot } from './vite/remark-guides.ts';
@@ -40,6 +41,7 @@ export default defineConfig({
 	plugins: [
 		guideImports(),
 		projectData(),
+		lastModified(),
 		fumadocsMdx({
 			globalOptions: {
 				mdxOptions: {

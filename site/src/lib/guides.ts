@@ -16,6 +16,15 @@ export const extraGuides: Partial<Record<string, string[]>> = {
 	[`${guidesPackage}/PARITY.md`]: ['parity'],
 };
 
+/**
+ * Descriptions the site shows instead of a guide's first paragraph, where that paragraph is too long for a search
+ * result or a link preview.
+ */
+export const descriptions: Partial<Record<string, string>> = {
+	[`${guidesPackage}/PARITY.md`]:
+		'Every member of every Nitrogen spec in NitroUI, and how nitro-ui-macos supports it compared with iOS.',
+};
+
 /** The slugs of a guide from its path relative to the repository root, or `undefined` when it isn't a guide. */
 export function guideSlugs(repoPath: string): string[] | undefined {
 	const extra = extraGuides[repoPath];

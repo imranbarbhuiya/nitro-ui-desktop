@@ -2,7 +2,7 @@ import { llms, loader } from 'fumadocs-core/source';
 
 import { guides, sitePages } from './collections';
 import { rewriteGuideMarkdown } from './guide-links';
-import { folders, guidesDir, guidesPackage, guideSlugs, sidebar } from './guides';
+import { descriptions, folders, guidesDir, guidesPackage, guideSlugs, sidebar } from './guides';
 import { guideMeta, parseMarkdown } from './markdown-meta';
 import { docsRoute, site } from './site';
 import { markdownUrl } from './urls';
@@ -56,7 +56,7 @@ async function guideFiles(): Promise<VirtualFile<{ pageData: DocsPageData; metaD
 			return {
 				type: 'page' as const,
 				path: `${slugs.join('/')}${isIndex ? '/index' : ''}.md`,
-				data: pageData(entry, 'guides', repoPath, { title, description }),
+				data: pageData(entry, 'guides', repoPath, { title, description: descriptions[repoPath] ?? description }),
 			};
 		}),
 	);
