@@ -24,7 +24,7 @@ export async function openExport(path: string) {
 
 ### Validate untrusted input
 
-Any scheme other than `file:` reaches the app registered for it, and `openPath` launches app bundles and scripts. Apps built with `nitro-ui-macos` aren't sandboxed, so those handlers run with your user's privileges. Before passing links from documents, messages, or the network, allow only the schemes and folders your app expects:
+Any scheme other than `file:` reaches the app registered for it, and `openPath` launches app bundles and scripts. Apps built with `nitro-ui-macos` aren't sandboxed unless you add the App Sandbox entitlement, so those handlers run with your user's privileges. Before passing links from documents, messages, or the network, allow only the schemes and folders your app expects:
 
 ```ts
 import { DesktopShell } from 'nitro-ui-desktop'
@@ -73,7 +73,7 @@ Path does not exist: '<path>'.
 
 ## On iOS and Android
 
-Every `DesktopShell` call throws when `isDesktopSupported()` is `false`.
+When `isDesktopSupported()` is `false`, `openUrl`, `openPath`, and `moveToTrash` return a rejected promise, and `revealInFileManager` throws.
 
 ## Types
 

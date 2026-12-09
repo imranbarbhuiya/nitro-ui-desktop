@@ -214,7 +214,7 @@ async function confirmAndClose(target: DesktopWindow) {
 }
 ```
 
-The handler runs synchronously and returns `true` to close or `false` to keep the window open. Pass `undefined` to remove it.
+The handler runs synchronously and returns `true` to close or `false` to keep the window open. A handler that throws lets the window close. Pass `undefined` to remove it.
 
 `destroy()` closes the window right away without asking the handler.
 
@@ -276,8 +276,8 @@ type DesktopWindowOptions = {
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `title` | `string` | `''` | Window title. |
-| `width` | `number` | `640` | Content width in points. |
-| `height` | `number` | `480` | Content height in points. |
+| `width` | `number` | `640` | Content width in points. A value that isn't a positive, finite number uses the default. |
+| `height` | `number` | `480` | Content height in points. A value that isn't a positive, finite number uses the default. |
 | `x` | `number` | Centered | Left edge from the left of the primary display. When only `y` is set, `x` keeps its centered value. |
 | `y` | `number` | Centered | Top edge, title bar included, from the top of the primary display. When only `x` is set, `y` keeps its centered value. |
 | `minWidth` | `number` | None | Minimum width people can resize to. |

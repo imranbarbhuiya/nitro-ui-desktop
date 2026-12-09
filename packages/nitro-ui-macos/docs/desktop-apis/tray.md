@@ -51,7 +51,7 @@ const tray = new DesktopTray({ title: '25:00' }) // Text only
 
 tray.setIconFromSymbol('timer') // SF Symbol, macOS only
 tray.setIconFromFile('/Users/me/Library/Application Support/FieldNotes/tray.png')
-tray.setIconFromImage(image) // An Image from nitro-ui-renderer
+tray.setIconFromImage(image) // An Image from nitro-ui-renderer/hybrids
 tray.title = '24:59' // Text next to the icon
 tray.tooltip = 'Focus timer'
 ```
@@ -60,11 +60,12 @@ tray.tooltip = 'Focus timer'
 - `symbolName` and `setIconFromSymbol` use an SF Symbol. Check the symbol exists on the oldest macOS version you support. `setIconFromSymbol` is macOS-only.
 - `isTemplate` (default `true`) draws the icon as a template image: macOS ignores its colors and tints it to match the menu bar, in light and dark mode. Pass `false` for a full-color icon.
 
-When the options have both `iconPath` and `symbolName`, `iconPath` wins. The icon methods throw when they can't load the image:
+When the options have both `iconPath` and `symbolName`, `iconPath` wins. The icon methods, and the constructor for the icon in its options, throw when they can't load the image:
 
 ```text
 Failed to load tray icon image from '<path>'.
 No system symbol named '<name>' found for tray icon.
+Failed to copy image for tray icon.
 ```
 
 ## Clicks

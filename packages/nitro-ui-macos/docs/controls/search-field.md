@@ -32,7 +32,7 @@ export function NoteFinder({ notes }: { notes: { id: string; title: string }[] }
 ## Submit and cancel
 
 - `onSubmit` runs when the person presses Return, with the field's text.
-- `onCancel` runs when they press Escape or click the clear button (the x in the field). `onValueChange('')` runs once first.
+- `onCancel` runs when they press Escape or click the clear button (the x in the field). `onValueChange('')` runs once first, unless `value` is already empty.
 - Deleting the last character by hand calls only `onValueChange('')`, not `onCancel`.
 
 ```tsx
@@ -46,7 +46,7 @@ export function NoteFinder({ notes }: { notes: { id: string; title: string }[] }
 
 ### Search on Return
 
-With `sendsWholeSearchString`, `onValueChange` doesn't run on each keystroke. It runs when the person presses Return, with the whole text, and when they clear the field. Use it when each search is expensive, such as a network query:
+With `sendsWholeSearchString`, `onValueChange` doesn't run on each keystroke. It runs when the person presses Return, with the whole text, and when they clear the field with the clear button or Escape. Deleting the text by hand is reported at the next Return. Use it when each search is expensive, such as a network query:
 
 ```tsx
 <SearchField
@@ -99,14 +99,14 @@ interface SearchFieldProps extends Omit<SharedViewProps, 'children'>, RefAttribu
 | --- | --- | --- | --- |
 | `value` | `string` | Required | Text in the field. |
 | `placeholder` | `string` | None | Gray text shown when the field is empty. |
-| `sendsWholeSearchString` | `boolean` | `false` | Call `onValueChange` on Return and when the field is cleared, instead of on every keystroke. |
+| `sendsWholeSearchString` | `boolean` | `false` | Call `onValueChange` on Return and when the clear button or Escape clears the field, instead of on every keystroke. |
 | `disabled` | `boolean` | `false` | Dims the field and ignores input. |
 | `size` | `ControlSize` | `'regular'` | Control size. |
 | `tooltip` | `string` | None | Tooltip text. |
 | `accessibilityLabel` | `string` | None | VoiceOver label. |
 | `onValueChange` | `(value: string) => void` | None | Called with the proposed text on each edit. |
 | `onSubmit` | `(value: string) => void` | None | Called when Return is pressed. |
-| `onCancel` | `() => void` | None | Called when Escape is pressed or the clear button is clicked, after `onValueChange('')`. |
+| `onCancel` | `() => void` | None | Called when Escape is pressed or the clear button is clicked, after `onValueChange('')` (skipped when `value` is already empty). |
 | `ref` | `Ref<SearchFieldHandle>` | None | Exposes `focus()`. |
 
 ```ts

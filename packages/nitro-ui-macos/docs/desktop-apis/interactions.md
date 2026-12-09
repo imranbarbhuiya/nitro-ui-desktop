@@ -41,7 +41,7 @@ Only call `useDesktopInteraction` on desktop. In a component shared with iOS and
 
 ### When options apply
 
-The hook attaches when the ref's view mounts, including a view that mounts later or conditionally, and moves to a new view when the ref changes. After every render it sends only the options that changed to native code. Callbacks are called through wrappers that read the latest options, so inline option objects and new callback functions on every render cost nothing; only adding or removing a callback reaches native code. `useMemo`, as above, is optional.
+The hook attaches when the ref's view mounts, including a view that mounts later or conditionally, and moves to a new view when the ref changes. After every render it sends only the options that changed to native code. Callbacks are called through wrappers that read the latest options, so inline option objects and new callback functions on every render cost nothing; only adding or removing a callback reaches native code. `useMemo`, as above, is optional. `dragSource` is compared by reference, so keep the same object while its files and text don't change.
 
 Every update applies the full set: an option you leave out goes back to its default.
 
@@ -98,7 +98,7 @@ const attachment = useDesktopInteraction(ref, useMemo<DesktopInteractionOptions>
 attachment.current?.focus()
 ```
 
-`onKeyDown` returns `true` when it handled the key. Return `false` to pass the key on, so menu shortcuts and other views still get it.
+`onKeyDown` returns `true` when it handled the key. Return `false` to pass the key on, so menu shortcuts and other views still get it. A Command shortcut that matches a menu item goes to the menu first and never reaches `onKeyDown`.
 
 - `key` is the character the key types without modifiers (`NSEvent.charactersIgnoringModifiers`), such as `'k'` or `' '`. Function and arrow keys give a private-use character.
 - `code` is the hardware key code (`NSEvent.keyCode`), the same for every keyboard layout.
@@ -179,11 +179,11 @@ if (isDesktopSupported() && view !== null) {
 
 ## Child views and clicks
 
-The attachment adds a layer behind the view's children, so children that handle clicks themselves, such as buttons, text inputs, and views with tap gestures, keep their clicks. Hover and pointer movement are reported across the whole view, including over its children, and so are right and middle clicks.
+The attachment adds a layer behind the view's children, so children that handle clicks themselves, such as buttons, text inputs, and views with tap gestures, keep their clicks. Hover and pointer movement are reported across the whole view, including over its children, and so are right, Control, and middle clicks. A Control-click on a view with `onSecondaryClick` is only a secondary click: it doesn't also click, focus, or start a drag. Clicking to focus and dragging out with `dragSource` start only on parts of the view that no child covers, such as its padding.
 
 ## On iOS and Android
 
-`useDesktopInteraction`, `attachDesktopInteraction`, and `DesktopViewAttachment` throw when `isDesktopSupported()` is `false`. Mobile platforms have their own touch gestures in NitroUI.
+When `isDesktopSupported()` is `false`, `attachDesktopInteraction` and `new DesktopViewAttachment` throw, and `useDesktopInteraction` throws from its effect once the ref holds a view. Mobile platforms have their own touch gestures in NitroUI.
 
 ## Types
 

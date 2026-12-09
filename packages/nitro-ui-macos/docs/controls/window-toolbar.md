@@ -54,7 +54,7 @@ export function NotesWindow({ notes }: { notes: { id: string; title: string }[] 
 }
 ```
 
-Mount `WindowToolbar` anywhere in the window's React tree. It takes up no space in the layout, attaches to the window it's rendered in, and removes the toolbar when it unmounts. Render one per window.
+Mount `WindowToolbar` anywhere in the window's React tree. It takes up no space in the layout, attaches to the window it's rendered in, and removes the toolbar when it unmounts. Render one per window. While it's mounted, a navigator from `nitro-ui-navigation` in the same window shows no toolbar of its own (no Back button, sidebar toggle, or title); its toolbar comes back when `WindowToolbar` unmounts.
 
 `title` sets the window's title, and `subtitle` shows a second line under it. Leave `title` out to keep the window's own title. While it's mounted, the toolbar sets the window's title, subtitle, toolbar style, and title bar separator, and restores them when it unmounts. It leaves the window's [`titleBarStyle`](../desktop-apis/windows.md#title-bar-and-background) alone.
 
@@ -72,7 +72,7 @@ Mount `WindowToolbar` anywhere in the window's React tree. It takes up no space 
 | `'flexibleSpace'` | Space that grows to push later items to the trailing edge. | |
 | `'space'` | A fixed gap. | |
 
-Every item needs a unique `id`. `label` is the name shown under the item when `displayMode` includes labels, and in the overflow menu when the toolbar is too narrow; it defaults to the `id`. `tooltip` and `disabled` work on buttons, toggles, segmented items, menus, and search fields.
+Every item needs a unique `id`. `label` is the name shown under the item when `displayMode` includes labels, and in the overflow menu when the toolbar is too narrow; it defaults to the `id`, except on a `'search'` item (`Search`) and a `'sidebarToggle'` item (`Sidebar`). `tooltip` and `disabled` work on buttons, toggles, segmented items, menus, search fields, and the sidebar toggle.
 
 The toolbar keeps its items as long as the list of `id`s and `kind`s stays the same, and updates their labels, icons, and states in place. Changing an item's `id` or `kind`, or adding or removing an item, rebuilds the toolbar.
 
@@ -127,13 +127,13 @@ A `'menu'` item opens a menu of [`SelectOption`](pop-up-button.md#props) items. 
 
 ## Sidebar items
 
-`'sidebarToggle'` sends AppKit's standard toggle-sidebar action, which a split view from `createSplitNavigator` in `nitro-ui-navigation` responds to, then calls `onSidebarToggle` after the split view toggled its sidebar. Its label defaults to `Sidebar` and its icon to `sidebar.leading`.
+`'sidebarToggle'` sends AppKit's standard toggle-sidebar action, which a split view from `createSplitNavigator` in `nitro-ui-navigation` responds to, then calls `onSidebarToggle`, whether or not a split view took the action. Its label defaults to `Sidebar`, its tooltip to `Toggle Sidebar`, and its icon to `sidebar.leading`.
 
 `'sidebarTrackingSeparator'` lines up with the first split view it finds in the window. It's only added when the window has one. Put the sidebar toggle before it so the toggle sits over the sidebar, as in Finder and Mail.
 
 ## Placement and style
 
-- `navigational: true` puts a button, toggle, or segmented item in the leading area next to the title, where back and forward buttons go.
+- `navigational: true` puts a button, toggle, segmented, or menu item in the leading area next to the title, where back and forward buttons go.
 - `bordered: false` removes the bezel from a button. Buttons are bordered by default.
 - `prominent: true` tints a `'button'` or `'menu'` item's background with the accent color, like a Done button. It needs macOS 26 or newer and is ignored on earlier versions.
 - `toolbarStyle` sets how the toolbar and title share the title bar:
@@ -213,10 +213,10 @@ type ToolbarItemConfig = {
 | --- | --- | --- |
 | `id` | All | Unique ID, passed to the callbacks. |
 | `kind` | All | See [Item kinds](#item-kinds). |
-| `label` | All with a button | Item name. Defaults to `id`. |
-| `tooltip` | Buttons, toggles, segmented, menus, search | Tooltip text. |
+| `label` | All with a button | Item name. Defaults to `id`, or `Search` and `Sidebar` for those kinds. |
+| `tooltip` | Buttons, toggles, segmented, menus, search, sidebar toggle | Tooltip text. |
 | `symbolName` | Buttons, toggles, menus, sidebar toggle | SF Symbol for the item. |
-| `disabled` | Buttons, toggles, segmented, menus, search | Disable the item. |
+| `disabled` | Buttons, toggles, segmented, menus, search, sidebar toggle | Disable the item. |
 | `active` | `'toggle'` | Whether the toggle is pressed in. |
 | `prominent` | `'button'`, `'menu'` | macOS 26 and newer: tints the item's background, like a Done button. Ignored on earlier macOS. |
 | `segments` | `'segmented'` | The segments. See [`SegmentedSegment`](segmented-control.md#props). |

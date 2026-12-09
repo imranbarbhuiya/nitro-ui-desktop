@@ -164,12 +164,12 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `NavigationSharedElement` | `constructor` | `Mac equivalent` | Backed by `NavigationSharedElementView` (`FlippedView` marker) |
 | `NavigationSharedElement` | `sharedElementId` | `Mac equivalent` | Identifies source and destination views for `NavigationStack` shared-element transitions |
 | `NavigationSplit` | `constructor` | `Mac equivalent` | Native `NSSplitViewController` with sidebar, detail, and inspector columns |
-| `NavigationSplit` | `attachTo()` | `Mac equivalent` | Attaches split controller; owns the window toolbar while on screen |
+| `NavigationSplit` | `attachTo()` | `Mac equivalent` | Attaches split controller; owns the window toolbar while on screen, unless the app installed its own toolbar (such as `WindowToolbar` from `nitro-ui-desktop`), which it leaves alone; a split in a sheet gets no toolbar |
 | `NavigationSplit` | `removeFromParent()` | `Mac equivalent` | Detaches split controller, restores the window toolbar and title, and removes observers |
 | `NavigationSplit` | `isCollapsed` | `works` | Reports collapsed narrow-width state |
 | `NavigationSplit` | `addOnCollapsedChangedListener()` | `works` | Emits collapse state changes on window resize |
 | `NavigationSplit` | `addOnPopListener()` | `works` | Emits stack pops in split columns |
-| `NavigationSplit` | `restoreScreens()` | `works` | Restores column screens after collapse transitions |
+| `NavigationSplit` | `restoreScreens()` | `works` | Shows the column screens again, including ones a native back action removed |
 | `NavigationSplit` | `prefersCollapsed` | `works` | Forces collapsed or expanded layout |
 | `NavigationSplit` | `preferredDisplayMode` | `Mac equivalent` | Maps `detailOnly` / `sidebarBesideDetail` / `automatic` to sidebar collapse |
 | `NavigationSplit` | `displayMode` | `Mac equivalent` | Reports active split display mode |
@@ -185,8 +185,8 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `NavigationSplit` | `addOnInspectorHiddenListener()` | `works` | Fires when the user closes the inspector column or sheet |
 | `NavigationSplit` | `preferredInspectorWidth` | `works` | Configures inspector column width |
 | `NavigationSplit` | `minimumDetailWidth` | `works` | Sets detail column minimum thickness and collapse threshold |
-| `NavigationStack` | `constructor` | `Mac equivalent` | Native `MacStackContainerController` supporting push/pop, `Cmd+[` and `Esc` (innermost visible stack first), modal sheets, and shared-element transitions |
-| `NavigationStack` | `attachTo()` | `Mac equivalent` | Attaches stack container; owns the unified window toolbar while on screen and hands it on when hidden |
+| `NavigationStack` | `constructor` | `Mac equivalent` | Native `MacStackContainerController` supporting push/pop, `Cmd+[` and `Esc` (innermost visible stack first; `Esc` does nothing while a text input has focus), modal sheets, and shared-element transitions |
+| `NavigationStack` | `attachTo()` | `Mac equivalent` | Attaches stack container; owns the unified window toolbar while on screen and hands it on when hidden. An app-installed toolbar, such as `WindowToolbar` from `nitro-ui-desktop`, takes its place (no Back button or title) until it is removed; a stack in a sheet gets no toolbar |
 | `NavigationStack` | `removeFromParent()` | `Mac equivalent` | Dismisses sheets, restores the window toolbar and title, and detaches |
 | `NavigationStack` | `addOnPopListener()` | `works` | Emits pop count on Back button, `Cmd+[`, `Esc`, or when the user closes a sheet with `Esc` or its close button |
 | `NavigationTabs` | `constructor` | `Mac equivalent` | Native `NSTabViewController` (`.segmentedControlOnTop`) with adaptive background |
@@ -290,7 +290,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `Label` | `lineHeight` | `works` | Configures minimum/maximum line height |
 | `Label` | `textAlign` | `works` | Supports `start`, `center`, `end`, `justify` with RTL awareness |
 | `Label` | `numberOfLines` | `works` | Caps displayed line count |
-| `Label` | `ellipsizeMode` | `works` | Supports `head`, `middle`, `tail`, `clip` |
+| `Label` | `ellipsizeMode` | `works` | Supports `tail` and `clip` |
 | `Label` | `iosRenderer` | `Mac equivalent` | Returns the renderer passed to the constructor (`label` by default). `LabelView` already draws a one-line label as a single Core Text line, so both values draw the same on macOS; `core-text` with a `numberOfLines` other than 1 throws on the next update, as on iOS |
 | `Label` | `lineCount` | `works` | Lines the text takes inside the label's padding at its current width, up to `numberOfLines`; the label's height does not cut the count short, as on Android; from Core Text for one line and TextKit otherwise; `0` for empty text or before the label has a width. Unlike iOS, Release builds report it too and the count accounts for padding |
 | `ListView` | `constructor` | `works` | Virtualized Fenwick-tree AppKit list with `.list` and `.row` accessibility roles; the list reports its total row count and each row its index; scrollers always overlay the content |
@@ -369,7 +369,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ViewController` | `addOnSizeChangedListener()` | `works` | Emits root view size changes |
 | `ViewController` | `present()` | `works` | Presents modal child controller with optional fade animation |
 | `ViewController` | `dismiss()` | `works` | Dismisses presented controller with completion callback |
-| `ViewController` | `addOnKeyPressedListener()` | `works` | Handles key + modifier shortcuts in visible controllers, innermost first, including modal sheets; special keys use the iOS `UIKeyInput*` names |
+| `ViewController` | `addOnKeyPressedListener()` | `works` | Handles key + modifier shortcuts in visible controllers, innermost first, including modal sheets; special keys use the iOS `UIKeyInput*` names. While a text input has focus, only shortcuts with Command or Control reach it |
 | `Window` | `constructor` | `works` | Creates a `NitroWindow` (`NSWindow`) |
 | `Window` | `screen` | `works` | Returns the window's `HybridScreen` |
 | `Window` | `makeKeyAndVisible()` | `works` | Calls `makeKeyAndOrderFront(nil)` |

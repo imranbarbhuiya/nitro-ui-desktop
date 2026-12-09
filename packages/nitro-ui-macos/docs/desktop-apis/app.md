@@ -124,9 +124,9 @@ export function useSingleInstance(openArgs: (args: string[]) => void) {
 }
 ```
 
-- The first process to call `requestSingleInstanceLock` gets the lock and `true`. Calling it again in the same process also returns `true`.
+- The first process to call `requestSingleInstanceLock` gets the lock and `true`. Calling it again in the same process also returns `true`, whatever name you pass; only the first name is locked.
 - A later process gets `false`, and the first process's `onSecondInstance` listeners receive the later process's command-line arguments. The first argument is the path of its executable.
-- Characters other than letters, digits, `.`, `_`, and `-` in the lock name are replaced with `_`. A name with none of those characters throws `Single-instance lockName must be non-empty.`
+- Characters other than letters, digits, `.`, `_`, and `-` in the lock name are replaced with `_`. An empty name throws `Single-instance lockName must be non-empty.`, and a lock file that can't be opened throws `Failed to open single-instance lock file at '<path>' (errno=<n>).`
 - `releaseSingleInstanceLock()` gives up the lock. Quitting releases it too.
 
 The lock is a file in your user's temporary directory, and the later process sends its arguments to the first through a distributed notification. Any process in the same login session can post that notification, so treat the `onSecondInstance` arguments as untrusted input. In sandboxed apps macOS drops the arguments, and the listener receives an empty array.
@@ -148,7 +148,7 @@ const urls = DesktopApp.onOpenUrl((url) => {
 
 File URLs go to `onOpenFiles` as paths; every other URL goes to `onOpenUrl`, one call per URL. Files and URLs that arrive before the first listener is registered, such as the ones the app was launched with, are queued in order and delivered to the first listener when it registers. Up to 64 of each are kept; older ones are dropped. The queue is cleared when the runtime reloads.
 
-To receive links, declare the URL scheme in `macos/Info.plist`. See [`Info.plist` and entitlements](../building-and-distributing.md#infoplist-and-entitlements). To appear in Finder's Open With menu, declare document types (`CFBundleDocumentTypes`) there too.
+To receive links, declare the URL scheme in `macos/Info.plist`. See [`Info.plist` and entitlements](../building-and-distributing.md#infoplist-and-entitlements). To open documents, including files dropped on the Dock icon, and to appear in Finder's Open With menu, declare document types (`CFBundleDocumentTypes`) there too: the Dock only takes files of types the app declares.
 
 ### Recent documents
 
@@ -177,7 +177,7 @@ const notesFolder = `${support}/com.example.fieldnotes`
 | `'cache'` | `~/Library/Caches` |
 | `'logs'` | `~/Library/Logs` |
 
-Paths are absolute and have no trailing slash, except `'temp'`, which ends in `/`. Inside the App Sandbox, the folders under `~/Library` point into the app's container.
+Paths are absolute and have no trailing slash. Inside the App Sandbox, the folders under `~/Library` point into the app's container.
 
 ## Locale and accessibility
 

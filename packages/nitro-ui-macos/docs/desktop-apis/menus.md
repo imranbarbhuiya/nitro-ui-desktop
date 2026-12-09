@@ -58,13 +58,13 @@ export function useAppMenu(actions: { newNote: () => void; save: () => void; tog
 
 The first top-level item is the app menu. macOS shows it in bold with the app's name, whatever its `label` is.
 
-A top-level menu labeled `Window` becomes the app's Window menu, so macOS adds the list of open windows to it.
+A top-level menu labeled `Window` (with that capitalization) becomes the app's Window menu, so macOS adds the list of open windows to it.
 
 `setApplicationMenu` replaces the whole menu bar each time you call it. To change a few items, use [`updateMenuItem`](#update-items).
 
 ### The Edit menu
 
-When your menu bar has no top-level item labeled `Edit` (in any letter case), `setApplicationMenu` adds a standard Edit menu after the app menu, with Undo, Redo, Cut, Copy, Paste, Delete, and Select All. Text fields need those items for their keyboard shortcuts to work.
+When your menu bar has no top-level item labeled `Edit` (in any letter case) and no item with an editing role (`'undo'`, `'redo'`, `'cut'`, `'copy'`, `'paste'`, `'delete'`, or `'selectAll'`), `setApplicationMenu` adds a standard Edit menu after the app menu, with Undo, Redo, Cut, Copy, Paste, Delete, and Select All. Text fields need those items for their keyboard shortcuts to work.
 
 To build your own Edit menu, add one with that label. To have no Edit menu, pass `{ mergeDefaultEditMenu: false }`:
 
@@ -89,7 +89,7 @@ const items: MenuItem[] = [
 ]
 ```
 
-- `enabled: false` disables an item. Items you don't disable are enabled.
+- `enabled: false` disables an item. Items you don't disable are enabled. A menu that holds a disabled item with no role stops enabling items from the focused view, so items with a role in that same menu stay enabled.
 - `checked: true` shows a checkmark. It doesn't toggle on click; update it yourself.
 - `id` is how you refer to an item later. Items without an `id` get a generated one, so set `id` on every item you plan to update.
 
@@ -152,7 +152,7 @@ DesktopMenu.updateMenuItem('file-save', { enabled: hasUnsavedChanges })
 DesktopMenu.updateMenuItem('view-sidebar', { checked: sidebarVisible, label: sidebarVisible ? 'Hide Sidebar' : 'Show Sidebar' })
 ```
 
-It only finds items set with `setApplicationMenu`, not items in context menus, the Dock menu, or menu bar icons. `enabled` has no effect on items with a role, which AppKit enables from the focused view.
+It only finds items set with `setApplicationMenu`, not items in context menus, the Dock menu, or menu bar icons. `enabled` has no effect on items with a role, which AppKit enables from the focused view. Setting `enabled` on an item stops its menu from enabling items from the focused view, as `enabled: false` does in `setApplicationMenu`, so items with a role in that menu stay enabled.
 
 ## Context menus
 

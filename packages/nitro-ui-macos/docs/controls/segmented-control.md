@@ -21,7 +21,7 @@ export function ViewModePicker() {
         { id: 'map', symbolName: 'map', tooltip: 'Map' },
       ]}
       selectedIndex={index}
-      onSelect={(nextIndex, segmentId) => setIndex(nextIndex)}
+      onSelect={(nextIndex) => setIndex(nextIndex)}
       accessibilityLabel="View mode"
     />
   )

@@ -23,7 +23,7 @@ export function HighlightColorSetting() {
 }
 ```
 
-`color` is controlled and takes any NitroUI color: a `0xRRGGBBAA` number or a CSS color string such as `'#ffd60a'` or `'rgb(255, 214, 10)'`. `onColorChange` receives the proposed color twice, as a packed `0xRRGGBBAA` number and as a lowercase `#rrggbbaa` string. If you don't update `color`, the well goes back.
+`color` is controlled and takes any NitroUI color: a `0xRRGGBBAA` number or a CSS color string such as `'#ffd60a'` or `'rgb(255, 214, 10)'`. A string that isn't a color throws `Invalid color "<value>".` `onColorChange` receives the proposed color twice, as a packed `0xRRGGBBAA` number and as a lowercase `#rrggbbaa` string. If you don't update `color`, the well goes back.
 
 ## Styles
 

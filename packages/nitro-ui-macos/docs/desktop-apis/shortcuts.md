@@ -25,7 +25,7 @@ export function useQuickCaptureShortcut(openQuickCapture: () => void) {
 }
 ```
 
-`register` returns an ID. Pass it to `unregister` to remove that shortcut. `unregisterAll()` removes every shortcut your app registered.
+`register` returns an ID. Pass it to `unregister` to remove that shortcut; an unknown or already removed ID does nothing. `unregisterAll()` removes every shortcut your app registered. A JavaScript reload unregisters them all too, so register them again from code that runs at startup.
 
 Pressing the shortcut doesn't bring your app to the front. Call `DesktopApp.activate()` in the callback when the shortcut should show your app.
 

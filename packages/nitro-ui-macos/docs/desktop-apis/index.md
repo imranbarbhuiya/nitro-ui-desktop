@@ -93,7 +93,7 @@ Each page lists which calls need `isMacOS()`. See [Guard `nitro-ui-desktop`](../
 
 | Page | Exports | Use it to |
 | --- | --- | --- |
-| [Windows](windows.md) | `createDesktopWindow`, `DesktopWindow`, `DesktopWindowManager` | Open more windows, each with its own React tree. |
+| [Windows](windows.md) | `createDesktopWindow`, `DesktopWindow`, `DesktopWindowManager`, `addWindowDragRegion` | Open more windows, each with its own React tree. |
 | [Menus](menus.md) | `DesktopMenu` | Set the menu bar, show context menus, and set the Dock menu. |
 | [Menu bar icon](tray.md) | `DesktopTray` | Put an icon or title in the menu bar with its own menu. |
 | [Dialogs](dialogs.md) | `DesktopDialog` | Show open, save, and alert panels, as sheets or on their own. |
@@ -129,7 +129,17 @@ Native code calls your listeners and handlers synchronously. When one throws, th
 
 ## Reloading JavaScript
 
-A JavaScript reload (`Cmd+R` in Debug) tears down what the previous run created: windows from `createDesktopWindow` close, menu bar icons are removed, global shortcuts are unregistered, the app and Dock menus are reset, listeners are cleared, and the single-instance lock is released. Run your setup from code that runs at startup, such as an effect in your root component, and it is restored after each reload.
+A JavaScript reload (`Cmd+R` in Debug) tears down what the previous run created: windows from `createDesktopWindow` close, menu bar icons are removed, global shortcuts are unregistered, the app and Dock menus are reset, the last-window close policy goes back to `'keepRunning'`, listeners are cleared, and the single-instance lock is released. Run your setup from code that runs at startup, such as an effect in your root component, and it is restored after each reload.
+
+## The app delegate
+
+Some calls need the app delegate to adopt `NitroDesktopHostDelegate`, as the `NitroUIAppDelegate` subclass that `init` creates in `main.swift` does: `DesktopApp.onOpenFiles`, `DesktopApp.onOpenUrl`, `DesktopApp.setShouldQuitHandler`, `DesktopWindowManager.setLastWindowClosePolicy`, and `DesktopMenu.setDockMenu`. With another delegate they throw:
+
+```text
+<feature> needs an app delegate that adopts NitroDesktopHostDelegate, such as NitroUIAppDelegate.
+```
+
+The teardown on [reload](#reloading-javascript) needs it too.
 
 ## Types
 
