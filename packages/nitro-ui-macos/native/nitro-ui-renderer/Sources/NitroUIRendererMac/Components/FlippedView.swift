@@ -261,6 +261,11 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     return activeTapRecognizer != nil
   }
 
+  /// Whether accessibility sees this view as a button: it has a tap gesture and takes interaction.
+  var isAccessibilityPressable: Bool {
+    return !isHidden && activeTapRecognizer != nil && isUserInteractionEnabled
+  }
+
   private var activeTapRecognizer: NitroTapGestureRecognizer? {
     for recognizer in gestureRecognizers {
       if let tap = recognizer as? NitroTapGestureRecognizer,
@@ -291,7 +296,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     if isHidden {
       return false
     }
-    if activeTapRecognizer != nil && isUserInteractionEnabled {
+    if isAccessibilityPressable {
       return true
     }
     return super.isAccessibilityElement()
@@ -313,6 +318,15 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
       }
     }
     return super.accessibilityLabel()
+  }
+
+  /// AppKit's own controls report `AXEnabled`, and accessibility clients such as XCTest treat an element without it
+  /// as disabled and won't press it. A pressable is enabled while it takes interaction; text and other elements are.
+  open override func isAccessibilityEnabled() -> Bool {
+    if activeTapRecognizer != nil {
+      return isUserInteractionEnabled
+    }
+    return true
   }
 
   open override func accessibilityPerformPress() -> Bool {
