@@ -130,6 +130,15 @@ final class NativeListView: FlippedView {
     }
   }
 
+  /// Drops every callback that reaches JS: the row renderer, scroll and refresh callbacks, and layout
+  /// requests. The list keeps the rows it shows, but nothing it does afterwards calls the runtime.
+  func disconnectFromJS() {
+    onLayoutNeeded = nil
+    onRefreshTriggered = nil
+    scrollView.onScroll = nil
+    scrollView.disconnectRenderer()
+  }
+
   override func isAccessibilityElement() -> Bool {
     return !isHidden
   }

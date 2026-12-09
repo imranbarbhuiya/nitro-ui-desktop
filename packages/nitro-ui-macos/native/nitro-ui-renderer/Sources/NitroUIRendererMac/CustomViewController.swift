@@ -285,6 +285,9 @@ public enum NitroWindowTeardown {
       || view is NSSplitView {
       return
     }
+    // Detaching the list's document below moves its clip view back to zero, and the list would bind the
+    // rows there through the closing runtime.
+    (view as? NativeListView)?.disconnectFromJS()
     if #available(macOS 26.0, *) {
       if let glassView = view as? NSGlassEffectView {
         if let content = glassView.contentView {
