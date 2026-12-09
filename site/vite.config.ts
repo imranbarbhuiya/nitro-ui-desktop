@@ -1,6 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import { tanstackStart } from '@tanstack/react-start/plugin/vite';
 import react from '@vitejs/plugin-react';
+import { remarkStructureDefaultOptions } from 'fumadocs-core/mdx-plugins';
 import { fumadocsMdx } from 'fumadocs-mdx/vite';
 import { defineConfig } from 'vite';
 
@@ -42,6 +43,10 @@ export default defineConfig({
 					remarkPlugins: (defaults) => [remarkGuideLinks, ...defaults, remarkGuideTitle],
 					rehypePlugins: (defaults) => [...defaults, rehypeControlPreview, rehypeParityMap],
 					rehypeCodeOptions: rehypeCodeOptions(),
+					// A component such as `<GuideCards />` would be indexed for search as its own tag; index text only.
+					remarkStructureOptions: {
+						types: remarkStructureDefaultOptions.types.filter((type) => type !== 'mdxJsxFlowElement'),
+					},
 				},
 			},
 		}),
