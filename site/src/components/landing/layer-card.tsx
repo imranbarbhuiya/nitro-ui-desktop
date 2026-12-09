@@ -16,10 +16,10 @@ export function LayerCard({
 	const own = layer.own ?? [];
 	return (
 		<aside aria-label="Selected part" aria-live="polite" className="card" style={{ '--hue': hues[selected] }}>
-			<h3 className={layer.plain ? 'plain' : undefined}>
+			<h2 className={layer.plain ? 'plain' : undefined}>
 				<i />
 				<span>{layer.name}</span>
-			</h3>
+			</h2>
 			<p className="from">
 				<Inline text={layer.from} />
 			</p>

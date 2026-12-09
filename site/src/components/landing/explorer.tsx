@@ -586,7 +586,6 @@ export function Explorer({
 						const layer = layersByKey[tag.key];
 						return (
 							<button
-								aria-label={`${layer.name}, ${layer.mac.text} on macOS`}
 								className={`tag ${tag.dir}${selected === tag.key ? ' on' : ''}`}
 								key={tag.key}
 								onClick={() => onSelect(tag.key, true)}
@@ -599,6 +598,7 @@ export function Explorer({
 							>
 								<b className={layer.plain ? 'plain' : undefined}>{layer.name}</b>
 								<span>{layer.mac.text}</span>
+								<span className="sr-only">{' on macOS'}</span>
 							</button>
 						);
 					})}
@@ -623,13 +623,13 @@ export function Explorer({
 					</li>
 					<li>
 						<button
-							aria-label="Show where Windows will go. Windows is planned."
 							aria-pressed={windows}
 							className="planned"
 							onClick={() => setWindows((shown) => !shown)}
 							type="button"
 						>
 							Windows <span>Planned</span>
+							<span className="sr-only">(show where Windows will go)</span>
 						</button>
 					</li>
 				</ul>
