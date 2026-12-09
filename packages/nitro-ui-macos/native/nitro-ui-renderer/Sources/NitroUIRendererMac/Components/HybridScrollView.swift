@@ -393,6 +393,10 @@ final class HybridScrollView: HybridScrollViewSpec {
     view.onScroll = callback
   }
 
+  func dispose() {
+    view.onScroll = nil
+  }
+
   var showsVerticalScrollIndicator: Bool {
     get { view.hasVerticalScroller }
     set { view.hasVerticalScroller = newValue }

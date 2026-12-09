@@ -302,6 +302,8 @@ public enum NitroWindowTeardown {
       }
     }
     if let scrollView = view as? NSScrollView {
+      // Detaching the document moves the clip view back to zero, which must not call into the closing runtime.
+      (scrollView as? NitroScrollViewBase)?.onScroll = nil
       if let doc = scrollView.documentView {
         stripSubtree(doc)
         scrollView.documentView = nil
