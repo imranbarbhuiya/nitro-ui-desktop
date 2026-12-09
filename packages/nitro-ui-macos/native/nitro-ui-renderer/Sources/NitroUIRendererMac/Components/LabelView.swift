@@ -518,8 +518,9 @@ final class LabelView: FlippedView {
     return CGSize(width: ceil(used.width), height: ceil(used.height))
   }
 
-  /// The number of lines the text takes inside the label's padding at its current size, up to `numberOfLines`.
-  /// Zero for empty text and before the label has a width.
+  /// The number of lines the text takes inside the label's padding at its current width, up to `numberOfLines`.
+  /// Zero for empty text and before the label has a width. Like Android, the label's height does not cut the
+  /// count short, so the one-line path and the TextKit path agree.
   func countLines() -> Int {
     guard !renderedText.isEmpty else { return 0 }
     let contentRect = currentContentRect()
@@ -535,7 +536,7 @@ final class LabelView: FlippedView {
       numberOfLines: numberOfLines,
       lineBreakMode: lineBreakMode
     )
-    textKit.container.size = contentRect.size
+    textKit.container.size = CGSize(width: contentRect.width, height: CGFloat.greatestFiniteMagnitude)
     textKit.layoutManager.ensureLayout(for: textKit.container)
     let glyphRange = textKit.layoutManager.glyphRange(for: textKit.container)
     var lines = 0
