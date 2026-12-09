@@ -45,7 +45,23 @@ private func makeKeyEvent(from event: NSEvent) -> DesktopKeyEvent {
 private final class DesktopSecondaryClickRecognizer: NSGestureRecognizer {
   var onClick: ((NSEvent) -> Void)?
 
+  /// Whether a Control-click is a secondary click, as it is across macOS. Set while `onSecondaryClick` is, so a
+  /// view without it still gets Control-clicks as left clicks.
+  var recognizesControlClick = false
+
   override func rightMouseDown(with event: NSEvent) {
+    recognize(event)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    guard recognizesControlClick, event.modifierFlags.contains(.control) else {
+      state = .failed
+      return
+    }
+    recognize(event)
+  }
+
+  private func recognize(_ event: NSEvent) {
     guard isEnabled, let view else {
       state = .failed
       return
@@ -143,6 +159,11 @@ final class DesktopInteractionView: NSView, NSDraggingSource {
 
   override func becomeFirstResponder() -> Bool {
     guard owner?.focusable == true else { return false }
+    // The window focuses a clicked view before `mouseDown`; a Control-click is a secondary click, not a focus click.
+    if let event = NSApp.currentEvent, event.type == .leftMouseDown, event.window === window,
+       owner?.treatsAsSecondaryClick(event) == true {
+      return false
+    }
     isCurrentlyFocused = true
     updateFocusRingVisibility()
     owner?.emitFocusChange(true)
@@ -171,6 +192,10 @@ final class DesktopInteractionView: NSView, NSDraggingSource {
   // MARK: - Mouse Down & Drag Out
 
   override func mouseDown(with event: NSEvent) {
+    // The secondary-click recognizer reports a Control-click; it doesn't also focus the view or start a drag.
+    if owner?.treatsAsSecondaryClick(event) == true {
+      return
+    }
     if owner?.focusable == true {
       _ = window?.makeFirstResponder(self)
     }
@@ -471,6 +496,7 @@ final class HybridDesktopViewAttachment: HybridNativeDesktopViewAttachmentSpec {
 
   func setOnSecondaryClick(listener: (any Callback<DesktopPointerEvent, Void>)?) throws {
     onSecondaryClick = listener
+    secondaryClickRecognizer?.recognizesControlClick = listener != nil
   }
 
   func setOnMiddleClick(listener: (any Callback<DesktopPointerEvent, Void>)?) throws {
@@ -523,6 +549,10 @@ final class HybridDesktopViewAttachment: HybridNativeDesktopViewAttachmentSpec {
   fileprivate func emitPointerMove(x: Double, y: Double) {
     guard let onPointerMove else { return }
     do { try onPointerMove.callSync((x, y)) } catch { DesktopErrorHandler.report(error) }
+  }
+
+  fileprivate func treatsAsSecondaryClick(_ event: NSEvent) -> Bool {
+    return onSecondaryClick != nil && event.modifierFlags.contains(.control)
   }
 
   fileprivate func emitSecondaryClick(_ event: DesktopPointerEvent) {
