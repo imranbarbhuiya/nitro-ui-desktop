@@ -161,6 +161,7 @@ final class NavigatorWindowToolbar {
   var applyChrome: (() -> Void)?
   private let toolbar: NSToolbar
   private weak var lastWindow: NSWindow?
+  private var appToolbarObserver: (any NSObjectProtocol)?
 
   init(identifier: NSToolbar.Identifier, delegate: NavigatorToolbarDelegate) {
     self.delegate = delegate
@@ -171,9 +172,21 @@ final class NavigatorWindowToolbar {
     toolbar.allowsUserCustomization = false
     Self.all.removeAll { $0.value == nil }
     Self.all.append(WeakToolbar(self))
+    // A toolbar the app installed keeps this one out; take the window back once it leaves.
+    appToolbarObserver = NotificationCenter.default.addObserver(
+      forName: .nitroAppToolbarDidLeaveWindow,
+      object: nil,
+      queue: nil
+    ) { [weak self] note in
+      guard let self, let window = note.object as? NSWindow, self.hostView?.window === window else { return }
+      self.update()
+    }
   }
 
   deinit {
+    if let appToolbarObserver {
+      NotificationCenter.default.removeObserver(appToolbarObserver)
+    }
     // The window may still show this toolbar; let the next navigator, or the window's own chrome, take over.
     // A navigator can be released off the main thread, so the window is only touched on main.
     guard let window = lastWindow else { return }

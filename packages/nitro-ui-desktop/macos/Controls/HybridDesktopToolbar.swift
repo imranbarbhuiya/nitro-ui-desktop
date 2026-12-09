@@ -198,6 +198,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
         if let window, window.toolbar === detachedToolbar {
           window.toolbar = nil
           chrome?.restore(on: window)
+          NotificationCenter.default.post(name: .nitroAppToolbarDidLeaveWindow, object: window)
         }
         detachedToolbar?.delegate = nil
       }
@@ -257,6 +258,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
     if let previous = attachedWindow, previous.toolbar === toolbar {
       previous.toolbar = nil
       savedChrome?.restore(on: previous)
+      NotificationCenter.default.post(name: .nitroAppToolbarDidLeaveWindow, object: previous)
     }
     attachedWindow = window
     savedChrome = window.map(WindowChrome.init(of:))
