@@ -30,6 +30,7 @@ extension SelfTestRunner {
     await runOpenEventsBeforeListenerCheck()
     await runNonFiniteNumbersCheck()
     await runShellRejectionCheck()
+    await runControlFixChecks()
     // Reloads the runtime again, so it runs last.
     await runSecondReloadCleanupCheck()
   }

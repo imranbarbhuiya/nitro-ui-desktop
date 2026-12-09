@@ -22,6 +22,7 @@ import {
   type ToolbarItemConfig,
 } from 'nitro-ui-desktop'
 import { View } from 'nitro-ui-renderer'
+import { installControlFixBridge } from './controlFixChecks'
 
 // Module constant with no `searchValue`, as in the WindowToolbar docs example.
 const uncontrolledToolbarItems: ToolbarItemConfig[] = [
@@ -311,6 +312,7 @@ declare global {
 }
 
 export function installDesktopApiFixBridge(): void {
+  installControlFixBridge()
   let toolbarWindow: DesktopWindow | undefined
   let nonFiniteWindow: DesktopWindow | undefined
   let controlledTextWindow: DesktopWindow | undefined
