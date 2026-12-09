@@ -147,12 +147,14 @@ function ControlFixesFixture() {
 }
 
 /**
- * Buttons for what accessibility clients see: a disabled one, one in a disabled container, a card holding a nested
+ * Buttons for what accessibility clients see: a disabled one, one in a disabled container, one in a transparent
+ * container, a card holding a nested
  * button, a tap-to-dismiss backdrop holding a scroll view, and tappable text.
  */
 function AccessibilityFixture() {
   const disabledTap = useTap('disabled')
   const insideDisabledTap = useTap('insideDisabled')
+  const transparentTap = useTap('transparent')
   const cardTap = useTap('a11yCard')
   const deleteTap = useTap('delete')
   const backdropTap = useTap('backdrop')
@@ -165,6 +167,11 @@ function AccessibilityFixture() {
       <View isUserInteractionEnabled={false}>
         <View gestureRecognizers={insideDisabledTap} layout={{ padding: 6 }}>
           <Text fontSize={12}>Inside Disabled</Text>
+        </View>
+      </View>
+      <View style={{ opacity: 0 }}>
+        <View gestureRecognizers={transparentTap} layout={{ padding: 6 }}>
+          <Text fontSize={12}>Transparent Button</Text>
         </View>
       </View>
       <View gestureRecognizers={cardTap} layout={{ padding: 6, gap: 4 }}>
@@ -191,6 +198,7 @@ type NavigatorParams = { Home: undefined }
 const Stack = createStackNavigator<NavigatorParams>()
 let setToolbarMounted: ((mounted: boolean) => void) | undefined
 let setNavigatorMounted: ((mounted: boolean) => void) | undefined
+let setOuterToolbarMounted: ((mounted: boolean) => void) | undefined
 
 function NavigatorHome() {
   const [toolbarMounted, setMounted] = useState(false)
@@ -210,17 +218,26 @@ function NavigatorHome() {
   )
 }
 
-/** A one-screen stack, whose title toolbar a WindowToolbar replaces while it is mounted, and which can unmount. */
+/**
+ * A one-screen stack, whose title toolbar a WindowToolbar replaces while it is mounted, and which can unmount. A
+ * second WindowToolbar outside the stack outlives it.
+ */
 function NavigatorToolbarFixture() {
   const [navigatorMounted, setMounted] = useState(true)
+  const [outerToolbarMounted, setOuterMounted] = useState(false)
   useEffect(() => {
     setNavigatorMounted = setMounted
+    setOuterToolbarMounted = setOuterMounted
     return () => {
       setNavigatorMounted = undefined
+      setOuterToolbarMounted = undefined
     }
   }, [])
   return (
     <View layout={{ flex: 1 }}>
+      {outerToolbarMounted ? (
+        <WindowToolbar items={[{ id: 'share', kind: 'button', label: 'Share', symbolName: 'square.and.arrow.up' }]} />
+      ) : null}
       {navigatorMounted ? (
         <NavigationContainer>
           <Stack.Navigator initialRouteName="Home">
@@ -239,6 +256,7 @@ interface ControlFixBridge {
   openNavigatorToolbarWindow: () => string
   setNavigatorWindowToolbarMounted: (mounted: boolean) => string
   setNavigatorMounted: (mounted: boolean) => string
+  setOuterToolbarMounted: (mounted: boolean) => string
   closeNavigatorToolbarWindow: () => string
   openAccessibilityWindow: () => string
   closeAccessibilityWindow: () => string
@@ -292,6 +310,11 @@ export function installControlFixBridge(): void {
     setNavigatorMounted: (mounted) => {
       setNavigatorMounted?.(mounted)
       return String(setNavigatorMounted !== undefined)
+    },
+
+    setOuterToolbarMounted: (mounted) => {
+      setOuterToolbarMounted?.(mounted)
+      return String(setOuterToolbarMounted !== undefined)
     },
 
     closeNavigatorToolbarWindow: () => {

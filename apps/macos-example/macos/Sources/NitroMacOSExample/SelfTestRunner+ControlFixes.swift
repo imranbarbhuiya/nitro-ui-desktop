@@ -272,8 +272,58 @@ extension SelfTestRunner {
         && window.title == "Navigator Toolbar",
       detail: "replaced=\(replaced) restored=\(restored) titleWhileRestored='\(titleWhileRestored)' released=\(released) titleAfter='\(window.title)'"
     )
+    await runNavigatorToolbarWhileHiddenCheck(window: window)
+    await runNavigatorLeavesUnderWindowToolbarCheck(window: window)
     _ = controlFixBridge("closeNavigatorToolbarWindow()")
     await sleepMs(60)
+  }
+
+  private func hasNavigatorToolbar(_ window: NSWindow) -> Bool {
+    return window.toolbar?.identifier.hasPrefix("NitroNavigationStackToolbar") == true
+  }
+
+  private func hasToolbarItem(_ window: NSWindow, _ id: String) -> Bool {
+    return window.toolbar?.items.contains { $0.itemIdentifier.rawValue == "NitroToolbarItem.\(id)" } == true
+  }
+
+  /// A WindowToolbar that leaves while its window is hidden, as when it is minimized, still hands the window back to
+  /// its navigator.
+  private func runNavigatorToolbarWhileHiddenCheck(window: NSWindow) async {
+    let name = "desktopApi.toolbar.navigatorToolbarReturnsWhileWindowHidden"
+    _ = controlFixBridge("setNavigatorMounted(true)")
+    let navigatorShown = await controlFixWait({ self.hasNavigatorToolbar(window) ? true : nil }) == true
+    _ = controlFixBridge("setOuterToolbarMounted(true)")
+    let replaced = await controlFixWait({ self.hasToolbarItem(window, "share") ? true : nil }) == true
+    window.orderOut(nil)
+    let hidden = !window.isVisible
+    _ = controlFixBridge("setOuterToolbarMounted(false)")
+    await sleepMs(200)
+    window.orderFront(nil)
+    let restored = await controlFixWait({ self.hasNavigatorToolbar(window) ? true : nil }) == true
+    record(
+      name,
+      passed: navigatorShown && replaced && hidden && restored,
+      detail: "navigatorShown=\(navigatorShown) replaced=\(replaced) hidden=\(hidden) restored=\(restored) toolbar=\(window.toolbar.map { $0.identifier } ?? "nil")"
+    )
+  }
+
+  /// A navigator that leaves while a WindowToolbar is shown still gives the window its own title back once that
+  /// toolbar leaves too.
+  private func runNavigatorLeavesUnderWindowToolbarCheck(window: NSWindow) async {
+    let name = "desktopApi.toolbar.titleRestoredWhenNavigatorLeftUnderWindowToolbar"
+    let navigatorShown = await controlFixWait({ self.hasNavigatorToolbar(window) ? true : nil }) == true
+    _ = controlFixBridge("setOuterToolbarMounted(true)")
+    let replaced = await controlFixWait({ self.hasToolbarItem(window, "share") ? true : nil }) == true
+    _ = controlFixBridge("setNavigatorMounted(false)")
+    await sleepMs(150)
+    _ = controlFixBridge("setOuterToolbarMounted(false)")
+    let removed = await controlFixWait({ window.toolbar == nil ? true : nil }) == true
+    await sleepMs(60)
+    record(
+      name,
+      passed: navigatorShown && replaced && removed && window.title == "Navigator Toolbar",
+      detail: "navigatorShown=\(navigatorShown) replaced=\(replaced) removed=\(removed) title='\(window.title)'"
+    )
   }
 
   /// What accessibility clients see of disabled buttons, nested buttons, and text in a tappable container.
@@ -290,6 +340,7 @@ extension SelfTestRunner {
     await sleepMs(80)
     let disabled = findViewContainingText(in: contentView, exact: "Disabled Button")
     let insideDisabled = findViewContainingText(in: contentView, exact: "Inside Disabled")
+    let transparent = findViewContainingText(in: contentView, exact: "Transparent Button")
     let card = findViewContainingText(in: contentView, exact: "Card Title")
     let delete = findViewContainingText(in: contentView, exact: "Delete")
     let disabledText = accessibilityText("Disabled Button", in: contentView)
@@ -301,13 +352,15 @@ extension SelfTestRunner {
       guard let view else { return "missing" }
       return "\(view.isAccessibilityElement() ? "element" : "hidden"):\(view.accessibilityRole()?.rawValue ?? "nil"):\(view.isAccessibilityEnabled() ? "enabled" : "disabled"):\(view.accessibilityLabel() ?? "nil")"
     }
-    let pressedDisabled = disabled?.accessibilityPerformPress() ?? true
+    // AXPress on a button that doesn't take clicks does nothing, as a click on it does nothing.
+    let pressedDisabled = [disabled, insideDisabled, transparent].map { $0?.accessibilityPerformPress() ?? true }
     await sleepMs(60)
     let taps = controlFixReports()["taps"] as? [String] ?? []
     let results = [
       "disabled": describe(disabled),
       "disabledText": describe(disabledText),
       "insideDisabled": describe(insideDisabled),
+      "transparent": describe(transparent),
       "card": describe(card),
       "cardTitle": describe(cardTitle),
       "delete": describe(delete),
@@ -318,6 +371,7 @@ extension SelfTestRunner {
       "disabled": "element:AXButton:disabled:Disabled Button",
       "disabledText": "hidden:AXStaticText:enabled:Disabled Button",
       "insideDisabled": "element:AXButton:disabled:Inside Disabled",
+      "transparent": "element:AXButton:disabled:Transparent Button",
       "card": "element:AXButton:enabled:Card Title",
       "cardTitle": "hidden:AXStaticText:enabled:Card Title",
       "delete": "element:AXButton:enabled:Delete",
@@ -327,7 +381,7 @@ extension SelfTestRunner {
     let mismatches = expected.keys.sorted().filter { results[$0] != expected[$0] }.map { "\($0)=\(results[$0] ?? "nil")" }
     record(
       name,
-      passed: mismatches.isEmpty && !pressedDisabled && taps.isEmpty,
+      passed: mismatches.isEmpty && pressedDisabled == [false, false, false] && taps.isEmpty,
       detail: "mismatches=\(mismatches) pressedDisabled=\(pressedDisabled) taps=\(taps)"
     )
     _ = controlFixBridge("closeAccessibilityWindow()")
