@@ -236,6 +236,9 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
   private let onDismiss: () -> Void
   private let onNavigate: (Int) -> Void
   private var currentReport: ErrorReport?
+  private let copyButton = NSButton(title: "Copy Error", target: nil, action: nil)
+  /// Counts copies, so only the latest one restores the button's title.
+  private var copyGeneration = 0
   private var currentIndex = 0
   private var currentTotal = 1
   private var isBlocking = false
@@ -407,8 +410,10 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
     reloadButton.keyEquivalent = "r"
     reloadButton.keyEquivalentModifierMask = [.command]
 
-    let copyButton = NSButton(title: "Copy Error", target: self, action: #selector(copyClicked))
+    copyButton.target = self
+    copyButton.action = #selector(copyClicked)
     copyButton.bezelStyle = .rounded
+    copyButton.imagePosition = .imageLeading
 
     dismissButton.bezelStyle = .rounded
     dismissButton.target = self
@@ -643,6 +648,16 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
     guard let report = currentReport else { return }
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString("\(report.title)\n\(report.displayMessage)", forType: .string)
+    // Confirms the copy for a moment, like the iOS error sheet's checkmark.
+    copyGeneration += 1
+    let generation = copyGeneration
+    copyButton.title = "Copied"
+    copyButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+      guard let self, self.copyGeneration == generation else { return }
+      self.copyButton.title = "Copy Error"
+      self.copyButton.image = nil
+    }
   }
 }
 
