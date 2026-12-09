@@ -152,6 +152,7 @@
 	}
 	.brand {
 		display: flex;
+		white-space: nowrap;
 		align-items: center;
 		gap: 10px;
 		text-decoration: none;
@@ -2126,6 +2127,19 @@
 		}
 		.thumb .crop {
 			height: 200px;
+		}
+	}
+	/* Room for the name on one line next to the links on a phone. */
+	@media (max-width: 420px) {
+		.top {
+			gap: 12px;
+		}
+		.brand {
+			gap: 8px;
+			font-size: 17px;
+		}
+		.nav {
+			gap: 14px;
 		}
 	}
 	.tw {
