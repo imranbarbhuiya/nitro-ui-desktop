@@ -625,9 +625,7 @@ final class HybridDesktopToolbar: HybridNativeDesktopToolbarSpec {
 
     case .menu:
       let menuItem = NSMenuToolbarItem(itemIdentifier: identifier)
-      menuItem.label = config.label ?? config.id
-      menuItem.paletteLabel = config.label ?? config.id
-      menuItem.toolTip = config.tooltip
+      Self.applyCommonProperties(to: menuItem, config: config)
       menuItem.showsIndicator = true
       updateMenuItem(menuItem, with: config)
       Self.applyProminence(to: menuItem, config: config)
