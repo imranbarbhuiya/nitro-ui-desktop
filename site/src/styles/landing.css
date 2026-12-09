@@ -1885,6 +1885,8 @@
 	}
 
 	dialog {
+		/* The reset drops the UA's `margin: auto`, which is what centres a modal dialog. */
+		margin: auto;
 		border: 0;
 		padding: 0;
 		background: transparent;
