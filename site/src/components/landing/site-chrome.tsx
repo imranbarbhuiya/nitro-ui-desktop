@@ -24,7 +24,9 @@ export function SiteFooter() {
 	return (
 		<footer className="wrap">
 			<div className="row">
-				<p>NitroUI is made by Margelo. NitroUI Desktop is maintained independently.</p>
+				<p>
+					<a href={site.nitroUi}>NitroUI</a> is made by Margelo. NitroUI Desktop is maintained independently.
+				</p>
 				<nav aria-label="Footer">
 					<a href="/docs">Docs</a>
 					<a href={repositoryUrl}>GitHub</a>

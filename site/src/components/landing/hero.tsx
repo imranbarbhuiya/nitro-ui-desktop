@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { site } from '@/lib/site';
+
 import { CodePanel } from './code-panel';
 import { CopyCommand } from './copy-command';
 import { CreateWalkthrough } from './create-walkthrough';
@@ -33,8 +35,9 @@ export function Hero() {
 			<div className="hero-copy">
 				<h1 id="hero-title">NitroUI apps, native on the desktop.</h1>
 				<p className="lede">
-					Your components render as real platform views: AppKit on macOS today, with Windows planned. The same{' '}
-					<code>src/</code> tree keeps building for iOS and Android.
+					<a href={site.nitroUi}>NitroUI</a> builds native iOS and Android apps with React. NitroUI Desktop renders your
+					components as real platform views: AppKit on macOS today, with Windows planned. The same <code>src/</code>{' '}
+					tree keeps building for iOS and Android.
 				</p>
 				<div className="cta">
 					<CopyCommand command="bunx nitro-ui-macos create MyApp" />

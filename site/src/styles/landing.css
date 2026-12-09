@@ -174,8 +174,14 @@
 		line-height: 1.5;
 		max-width: 40ch;
 	}
-	.lede code {
+	.lede code,
+	.lede a {
 		color: var(--ink);
+	}
+	.lede a,
+	footer p a {
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 	.cta {
 		margin-top: 20px;
@@ -1910,7 +1916,7 @@
 		flex-wrap: wrap;
 		gap: 22px;
 	}
-	footer a {
+	footer nav a {
 		text-decoration: none;
 	}
 	footer a:hover {
