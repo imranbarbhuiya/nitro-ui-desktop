@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer'
+import { ScrollView, ScrollViewContent, Text, View, type ScrollEvent } from 'nitro-ui-renderer'
 import { useExampleTheme } from '../theme'
 
 const verticalRows = Array.from({ length: 14 }, (_, index) => index + 1)
@@ -8,7 +8,7 @@ const horizontalContentWidth = horizontalCards.length * 140 + (horizontalCards.l
 const ALL_DEFERRED_ROWS = Array.from({ length: 200 }, (_, index) => index)
 const NESTED_H_CARDS = Array.from({ length: 8 }, (_, index) => index + 1)
 
-type ScrollTestMode = 'default' | 'direct' | 'wrapped' | 'nested'
+type ScrollTestMode = 'default' | 'direct' | 'wrapped' | 'nested' | 'offset'
 
 interface ScrollTestBridge {
   setMode: (mode: ScrollTestMode) => void
@@ -17,6 +17,16 @@ interface ScrollTestBridge {
   collapseHeader: (keepDocHeight: boolean) => void
   setTransformTarget: (translateY: number) => void
   setTick: (tick: number) => void
+  /** Passes `onScroll` to the 'direct' mode ScrollView, or removes it. */
+  setScrollEventsEnabled: (enabled: boolean) => void
+  /** The content offsets reported since the last call, as JSON. */
+  takeScrollEvents: () => string
+}
+
+let scrollEvents: ScrollEvent['contentOffset'][] = []
+
+function recordScrollEvent(event: ScrollEvent) {
+  scrollEvents.push(event.contentOffset)
 }
 
 declare global {
@@ -32,6 +42,7 @@ export function ScrollScreen() {
   const [footerHeight, setFooterHeight] = useState(0)
   const [transformY, setTransformY] = useState(0)
   const [tick, setTick] = useState(0)
+  const [scrollEventsEnabled, setScrollEventsEnabled] = useState(false)
 
   useEffect(() => {
     globalThis.__nitroScrollBridge = {
@@ -60,6 +71,12 @@ export function ScrollScreen() {
       setTick: (nextTick: number) => {
         setTick(nextTick)
       },
+      setScrollEventsEnabled: setScrollEventsEnabled,
+      takeScrollEvents: () => {
+        const taken = JSON.stringify(scrollEvents)
+        scrollEvents = []
+        return taken
+      },
     }
     return () => {
       globalThis.__nitroScrollBridge = undefined
@@ -74,6 +91,7 @@ export function ScrollScreen() {
           showsVerticalScrollIndicator={true}
           showsHorizontalScrollIndicator={false}
           contentInsetAdjustmentBehavior="never"
+          onScroll={scrollEventsEnabled ? recordScrollEvent : undefined}
           style={{ background: '#ffffff' }}
           layout={{ flex: 1 }}
         >
@@ -126,6 +144,32 @@ export function ScrollScreen() {
               </View>
             ))}
             {footerHeight > 0 ? <View layout={{ height: footerHeight }} /> : null}
+          </ScrollViewContent>
+        </ScrollView>
+      </View>
+    )
+  }
+
+  if (mode === 'offset') {
+    // Content laid out 128 points down. The space above it stays reachable and the last row can scroll fully into view.
+    return (
+      <View layout={{ flex: 1, padding: 12 }}>
+        <ScrollView
+          contentInsetAdjustmentBehavior="never"
+          style={{ background: '#cceeff' }}
+          layout={{ flex: 0, flexShrink: 0, width: 280, height: 320 }}
+        >
+          <ScrollViewContent layout={{ width: 280, height: 1280, flexShrink: 0, marginTop: 128 }}>
+            <View style={{ background: '#eeeeee' }} layout={{ height: 1200, flexShrink: 0 }}>
+              <Text fontSize={13} color="#111827">
+                Start of offset content
+              </Text>
+            </View>
+            <View style={{ background: '#ff88bb' }} layout={{ height: 80, flexShrink: 0, justifyContent: 'center' }}>
+              <Text fontSize={13} color="#111827">
+                End of offset content
+              </Text>
+            </View>
           </ScrollViewContent>
         </ScrollView>
       </View>

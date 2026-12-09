@@ -15,6 +15,8 @@ extension SelfTestRunner {
     runOverlayScrollerChecks(contentView: contentView)
     await runRefreshableListFitsChecks(window: window, contentView: contentView)
     await runTrackpadRestKeepsAnchorChecks(window: window, contentView: contentView)
+    await resetListFixture(contentView: contentView)
+    await runListScrollEventChecks(contentView: contentView)
 
     await resetListFixture(contentView: contentView)
   }

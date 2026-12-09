@@ -281,6 +281,83 @@ export async function runProgrammaticChecks(
     })
   }
 
+  // Part A #9: Label.lineCount follows the label's width and line limit; iosRenderer keeps its constructor value
+  {
+    const nl = nitroLayout
+    const layOut = (label: Label, width: number) => {
+      const node = getViewLayoutNode(label)
+      nl.NLSolve(node, width, Number.NaN)
+      nl.NLApplyLayout(node)
+    }
+    const makeLabel = (text: string, lines: number, renderer?: 'label' | 'core-text') => {
+      const label = renderer === undefined ? new Label() : new Label(renderer)
+      label.text = text
+      label.fontSize = 15
+      label.numberOfLines = lines
+      label.afterUpdate()
+      return label
+    }
+    const longText = 'A sentence long enough to wrap onto several lines when the label is narrow enough'
+
+    const short = makeLabel('Short', 0)
+    const beforeLayout = short.lineCount
+    layOut(short, 300)
+    const shortLines = short.lineCount
+
+    const wrapped = makeLabel(longText, 0)
+    layOut(wrapped, 300)
+    const wideLines = wrapped.lineCount
+    layOut(wrapped, 120)
+    const narrowLines = wrapped.lineCount
+
+    const capped = makeLabel(longText, 2)
+    layOut(capped, 120)
+    const cappedLines = capped.lineCount
+
+    const empty = makeLabel('', 0)
+    layOut(empty, 300)
+    const emptyLines = empty.lineCount
+
+    const oneLine = makeLabel(longText, 1)
+    layOut(oneLine, 120)
+    const oneLineLines = oneLine.lineCount
+
+    outcomes.push({
+      name: 'partA.9.labelLineCount',
+      passed:
+        beforeLayout === 0 &&
+        shortLines === 1 &&
+        wideLines > 1 &&
+        narrowLines > wideLines &&
+        cappedLines === 2 &&
+        emptyLines === 0 &&
+        oneLineLines === 1,
+      detail: `beforeLayout=${beforeLayout}, short=${shortLines}, wide=${wideLines}, narrow=${narrowLines}, capped=${cappedLines}, empty=${emptyLines}, oneLine=${oneLineLines}`,
+    })
+
+    const defaultRenderer = new Label().iosRenderer
+    const coreText = makeLabel('Core Text line', 1, 'core-text')
+    layOut(coreText, 300)
+    const multiLineCoreText = new Label('core-text')
+    multiLineCoreText.text = longText
+    multiLineCoreText.numberOfLines = 0
+    let multiLineError = ''
+    try {
+      multiLineCoreText.afterUpdate()
+    } catch (error: unknown) {
+      multiLineError = String(error)
+    }
+    outcomes.push({
+      name: 'partA.9.labelIOSRenderer',
+      passed:
+        defaultRenderer === 'label' &&
+        coreText.iosRenderer === 'core-text' &&
+        coreText.lineCount === 1 &&
+        multiLineError.includes('single line'),
+      detail: `default=${defaultRenderer}, coreText=${coreText.iosRenderer} lines=${coreText.lineCount}, multiLineError=${multiLineError}`,
+    })
+  }
+
   // Part A #10: Platform.OS and Platform.select (macOS match + iOS fallback, static and dynamic)
   {
     const dynamicMap: { ios: string; android: string } = { ios: 'iOS', android: 'Android' }

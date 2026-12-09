@@ -9,6 +9,7 @@ import {
   View,
   type ListItem,
   type ListRenderers,
+  type ScrollEvent,
 } from 'nitro-ui-renderer'
 import { useExampleTheme } from '../theme'
 
@@ -81,6 +82,16 @@ export interface ListBridgeApi {
   getFirstKey: () => string
   getRefreshCount: () => number
   resetRefreshCount: () => void
+  /** Passes `onScroll` to the vertical List, or removes it. */
+  setScrollEventsEnabled: (enabled: boolean) => void
+  /** The content offsets reported since the last call, as JSON. */
+  takeScrollEvents: () => string
+}
+
+let listScrollEvents: ScrollEvent['contentOffset'][] = []
+
+function recordListScrollEvent(event: ScrollEvent) {
+  listScrollEvents.push(event.contentOffset)
 }
 
 declare global {
@@ -132,6 +143,7 @@ export function ListScreen() {
   const [status, setStatus] = useState('Items: 60')
   const [mutationSeq, setMutationSeq] = useState(1)
   const refreshCountRef = useRef(0)
+  const [scrollEventsEnabled, setScrollEventsEnabled] = useState(false)
 
   const insertFirst = useCallback(() => {
     const seq = mutationSeq
@@ -222,6 +234,12 @@ export function ListScreen() {
       getRefreshCount: () => refreshCountRef.current,
       resetRefreshCount: () => {
         refreshCountRef.current = 0
+      },
+      setScrollEventsEnabled: setScrollEventsEnabled,
+      takeScrollEvents: () => {
+        const taken = JSON.stringify(listScrollEvents)
+        listScrollEvents = []
+        return taken
       },
     }
     return () => {
@@ -342,6 +360,7 @@ export function ListScreen() {
         estimatedItemSize={estimatedItemSize}
         contentPadding={{ top: 8, bottom: 12, left: 6, right: 6 }}
         refreshControl={refreshControl}
+        onScroll={scrollEventsEnabled ? recordListScrollEvent : undefined}
         showsVerticalScrollIndicator={true}
         showsHorizontalScrollIndicator={false}
         style={{ background: '#ffffff', cornerRadius: 10, borderColor: '#cbd5e1' }}

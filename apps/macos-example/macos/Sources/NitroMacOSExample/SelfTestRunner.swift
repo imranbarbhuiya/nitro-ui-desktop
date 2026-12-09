@@ -1115,6 +1115,7 @@ final class SelfTestRunner {
     await runTrackpadNestedScrollViewChecks(window: window, contentView: contentView)
     await runDeferredScrollLabelChecks(window: window, contentView: contentView)
     await runLabelCacheAndRTLChecks(window: window, contentView: contentView)
+    await runScrollViewScrollEventChecks(window: window, contentView: contentView)
   }
 
   private func labelViews(in root: NSView) -> [NSView] {
