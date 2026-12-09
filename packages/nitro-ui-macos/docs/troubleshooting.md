@@ -118,7 +118,7 @@ The reverse also happens: an iOS app opened from the `macos:start` terminal with
 `run` launches the app and returns. JavaScript `console` output goes to the macOS unified log, not to the terminal that ran `run`.
 
 - Debug: watch the `bun run macos:start` terminal. It prints the output as `[JS] info ...` lines.
-- Release, or without a dev server: run `bunx nitro-ui-macos run --release --attach` to stream it, or open Console.app and filter by your bundle ID.
+- Release, or without a dev server: run `bunx nitro-ui-macos run --release --attach` to stream it, or open Console.app, turn on Action > Include Info Messages (and Include Debug Messages for `console.debug`), and filter by your bundle ID.
 
 The app's stdout and stderr are in `.nitro/macos/logs/debug.log` or `.nitro/macos/logs/release.log`.
 
@@ -152,7 +152,10 @@ Only run takes app arguments after --.
 --output names the .dmg, so it can't be used with --no-dmg.
 Directory not found: <path>
 Unknown command: <name>. Run `nitro-ui-macos --help` for available commands.
+Unknown option '--<name>'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- "--<name>"
 ```
+
+The last message comes from Node's argument parser for an option no command knows. Check its spelling against the [CLI reference](cli.md); arguments after `--` go to the app, and only `run` takes them.
 
 Each command accepts only its own options; the CLI stops instead of ignoring the rest.
 
@@ -189,7 +192,7 @@ Platform file extensions aren't supported. Put the macOS branch in the shared fi
 | `Package.swift does not declare macOS support. ...` | If the module works on macOS anyway, add it to `nativeModules.include`. |
 | `<file> imports UIKit, which macOS doesn't have` | The module uses iOS-only frameworks. Guard its JavaScript with `Platform.OS`, or add it to `nativeModules.include` if the import is unused on macOS. |
 | `excluded in macos/config.json` | You listed it in `nativeModules.exclude`. |
-| `missing generated Apple autolinking header` | Its Nitrogen output is incomplete. Run `bunx nitro-ui-macos prepare --clean`. |
+| `missing generated Apple autolinking header` | Its Nitrogen output is incomplete. For a local module, run `bunx nitro-ui-macos prepare --clean`. A dependency that ships `nitrogen/generated/hybrid-classes.json` is never regenerated, so reinstall it or ask its maintainer to publish the Apple output. |
 
 If importing a skipped module throws at runtime on macOS, guard it as shown in [macOS-only code](macos-only-code.md#guard-native-modules-that-macos-skips). See [Native modules](native-modules.md) for the detection rules.
 
@@ -210,9 +213,10 @@ Native module <path> must have a unique module name and C++ namespace, distinct 
 Module <name> at <path> has no nitro.json or nitro-macos.json and no pre-generated nitrogen/generated bindings.
 <module> resolves nitro-core@<version>. Update its dependency to <version> and run `bun install`.
 Cannot find app dependency <package>. Install dependencies before preparing the app.
+Package.swift has no platforms list to add macOS to.
 ```
 
-Module names can't start with `NitroUI` or `NitroModules`, and each module needs its own C++ namespace. Every module must resolve the same `nitro-core` version as `nitro-ui-macos`. See [Native modules](native-modules.md#writing-a-macos-implementation).
+Module names can't start with `NitroUI` or `NitroModules`, and each module needs its own C++ namespace. Every module must resolve the same `nitro-core` version as `nitro-ui-macos`. A module in `nativeModules.include` whose `Package.swift` declares no macOS platform gets one added to its `platforms` list; a manifest without a `platforms:` list can't be patched, so add `platforms: [.macOS(.v13)]` to it yourself. See [Native modules](native-modules.md#writing-a-macos-implementation).
 
 ### `<tool> exited with status <code>`
 
@@ -238,7 +242,7 @@ Invalid macos/config.json:
   bundleID: Unrecognized key: "bundleID"
 ```
 
-Every command lists each problem with the field it is in. Unknown fields are errors, so check the spelling against [Configuration](configuration.md#type).
+Every command that reads the file lists each problem, prefixed with its field when it belongs to one. Unknown fields are errors, reported without a field prefix, so check the spelling against [Configuration](configuration.md#type).
 
 ### Stale build or codegen state
 

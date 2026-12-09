@@ -9,7 +9,7 @@ Create a NitroUI app with a native macOS target, or add macOS to an app you alre
 | Tool | Version |
 | --- | --- |
 | macOS with Xcode | Xcode 27 or newer, which includes Swift 6.4 |
-| [Bun](https://bun.com/docs/installation) | On your `PATH`. The CLI itself runs with `bun`, even when your app uses `npm` or `pnpm`. |
+| [Bun](https://bun.com/docs/installation) | 1.4.4 or newer, on your `PATH`. The CLI itself runs with `bun`, even when your app uses `npm` or `pnpm`. |
 | NitroUI | The exact version `nitro-ui-macos` supports. This release supports NitroUI 0.4.0. |
 | Deployment target | macOS 13.0 or newer. Set it with [`minimumMacOS`](configuration.md#minimummacos). |
 
@@ -97,7 +97,7 @@ See [Desktop APIs](desktop-apis/index.md) and [Native controls](controls/index.m
 | `macos/Sources/<Product>/main.swift` | The AppKit entry point and an `AppDelegate` subclass of `NitroUIAppDelegate` that sets the window title and a 960×640 default size. |
 | `macos/Info.plist` | The bundle metadata template. `build` fills in the keys that come from `config.json`. |
 | `macos/Entitlements.plist` | Grants `com.apple.security.network.client`. |
-| `macos/AppIcon.icns` | A default app icon. |
+| `macos/AppIcon.icns` | A default app icon. `config.json` names it in `icon`, so to drop it, remove the `icon` field too; a missing file fails the build. |
 | `.agents/skills/nitro-ui-macos/SKILL.md` | A skill that points coding agents at these guides. |
 
 It also updates three files:
@@ -132,7 +132,7 @@ You can also set `NITRO_DEV_SERVER_URL=http://localhost:8082` for both commands.
 
 ### macOS and iOS dev servers
 
-`macos:start` and upstream `nitro-ui start` both default to port `8081` and both advertise themselves over Bonjour, but each builds bundles for its own platforms. A Mac app connected to `nitro-ui start` gets the iOS bundle, so `Platform.OS` is `'ios'` and every desktop API throws. An iOS app opened from the `macos:start` terminal with `i` gets the macOS bundle. To work on both at once, run them on different ports:
+`macos:start` and upstream `nitro-ui start` both default to port `8081` and both advertise themselves over Bonjour, but each builds bundles for its own platforms. A Mac app connected to `nitro-ui start` gets the iOS bundle, so `Platform.OS` is `'ios'` and every desktop API throws. An iOS app opened from the `macos:start` terminal with `i` gets the macOS bundle. Android requests to `macos:start` still get Android bundles. To work on both at once, run them on different ports:
 
 ```sh
 bunx nitro-ui start                                     # iOS and Android, port 8081
@@ -154,10 +154,10 @@ Like `nitro-ui start`, the dev server listens on every network interface so apps
 bunx nitro-ui-macos run --release --attach
 ```
 
-To see the full unified log, open Console.app or run:
+JavaScript `console` output is logged at the info and debug levels, which `log stream` and Console.app hide by default. To see the full unified log, open Console.app with Action > Include Info Messages turned on, or run:
 
 ```sh
-log stream --predicate 'subsystem == "com.example.myapp"'
+log stream --level debug --predicate 'subsystem == "com.example.myapp"'
 ```
 
 ### Debug tools

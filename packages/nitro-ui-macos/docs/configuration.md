@@ -63,7 +63,7 @@ Notifications, launch at login, and the unified log all use the bundle identifie
 
 The SwiftPM executable product and target name, also used as `CFBundleExecutable`. It must start with a letter and contain only letters, digits, and `_`.
 
-Defaults to `name` with every other character removed. If `macos/Package.swift` and `macos/Sources/<Product>/` already exist, change all three together.
+Defaults to `name` with every other character removed. When what's left starts with a digit or `_`, it gets an `App` prefix, and when nothing is left it is `NitroMacOSApp`. If `macos/Package.swift` and `macos/Sources/<Product>/` already exist, change all three together.
 
 ### `version`
 
@@ -121,14 +121,14 @@ The macOS target reads these fields from the `app.json` that NitroUI apps alread
 | `entry` | `"src/index.tsx"` | The entry file, unless `entry` is set in `macos/config.json`. |
 | `layoutEngine` | `"nitro-ui-layout-starlight"` | The layout engine package. The CLI checks its version along with the other NitroUI packages. |
 | `reactCompiler` | `true` | Whether the bundler runs the React Compiler. |
-| `bundler.plugins` | `[]` | Rolldown plugins the bundler runs in every build, before NitroUI's own. `start` and `build` pass them to the macOS bundle too. A plugin's context reports `platform` as `'ios'`, because the macOS bundle is an iOS bundle that the macOS transform rewrites later. |
+| `bundler.plugins` | `[]` | Module paths or package names, each optionally as `[specifier, options]`. Each module default-exports a function that returns Rolldown plugins, which the bundler runs in every build, before NitroUI's own. `start` and `build` pass them to the macOS bundle too. A plugin's context reports `platform` as `'ios'`, because the macOS bundle is an iOS bundle that the macOS transform rewrites later. |
 | `modules` | `["Modules/*"]` | Globs for local native modules. See [Native modules](native-modules.md). |
 | `ios.project` | `"ios/NitroUI.xcodeproj"` | Passed to the dev server, which expects it. |
 | `ios.scheme` | `"NitroUI"` | Passed to the dev server, which expects it. |
 
 ## Validation errors
 
-The CLI checks `macos/config.json` before it does anything else. A problem stops the command and lists every problem with the field it is in:
+Every command that reads `macos/config.json` validates the whole file. A problem stops the command and lists every problem, prefixed with its field when it belongs to one:
 
 ```text
 Invalid macos/config.json:
@@ -149,7 +149,7 @@ minimumMacOS must be a version like "13.0"
 minimumMacOS must be 13.0 or newer
 ```
 
-An unknown field, such as a misspelled `bundleID`, is reported as an unrecognized key. `app.json` is checked the same way, but it may contain other fields. A file that isn't valid JSON or JSONC stops with `Could not parse <path>: <reason>`.
+A malformed `minimumMacOS`, such as `"13"`, gets both `minimumMacOS` messages. An unknown field, such as a misspelled `bundleID`, is reported without a field prefix as `  Unrecognized key: "bundleID"`. `app.json` is checked the same way, but it may contain other fields. A file that isn't valid JSON or JSONC stops with `Could not parse <path>: <reason>`.
 
 A configured `icon`, `infoPlist`, or `entitlements` file that doesn't exist stops the build with:
 

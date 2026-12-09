@@ -23,6 +23,12 @@ Each command accepts only its own options, listed below. Any other option is an 
 build doesn't take --port. Run `nitro-ui-macos --help` for each command's options.
 ```
 
+An option that no command takes stops with the message from Node's argument parser:
+
+```
+Unknown option '--prot'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- "--prot"
+```
+
 Extra positional arguments are errors too, and only `run` takes app arguments after `--`. When a command fails, the CLI prints the error message and exits with status `1`.
 
 ## `create`
@@ -92,9 +98,9 @@ nitro-ui-macos start [--port <port>]
 
 `start` checks that the port is free on `127.0.0.1` and `0.0.0.0`, checks package versions, and runs the installed `nitro-ui-bundler` dev server with the macOS preload. It reads the entry file from `entry` in `macos/config.json`, then `entry` in `app.json`, then `src/index.tsx`.
 
-While it runs, it prints the Debug app's JS `console` output, the app's own native log messages, and the stdout and stderr file that `run` writes. It also records its process and port in `.nitro/macos/dev-server.json`, which `run` reads to check that it is talking to this app's macOS dev server. Ctrl+C, `SIGTERM`, and `SIGHUP` go to the bundler.
+While it runs, and when the app has a `macos/config.json`, it prints the Debug app's JS `console` output, the app's own native log messages, and the stdout and stderr file that `run` writes. It also records its process and port in `.nitro/macos/dev-server.json`, which `run` reads to check that it is talking to this app's macOS dev server. Ctrl+C, `SIGTERM`, and `SIGHUP` go to the bundler.
 
-The dev server builds macOS bundles only. Upstream `nitro-ui start` also defaults to port `8081`, so give one of them another port to run iOS and macOS at the same time. See [macOS and iOS dev servers](getting-started.md#macos-and-ios-dev-servers).
+The dev server builds macOS bundles in place of iOS ones; Android requests still get Android bundles. Upstream `nitro-ui start` also defaults to port `8081`, so give one of them another port to run iOS and macOS at the same time. See [macOS and iOS dev servers](getting-started.md#macos-and-ios-dev-servers).
 
 The dev server listens on every network interface and has no authentication. Run it on networks you trust.
 
@@ -112,7 +118,7 @@ nitro-ui-macos build [--release] [--arch arm64|x86_64] [--jobs <n>] [--scratch-p
 | `--arch <arch>` | The host architecture | `arm64` or `x86_64`. |
 | `--jobs <n>`, `-j <n>` | SwiftPM's default | Maximum parallel jobs for `swift build`. Must be a positive integer. |
 | `--scratch-path <dir>` | `.nitro/macos/build` | SwiftPM build directory, relative to the app root. Point several apps at one directory to share a cache. |
-| `--clean` | Off | Run Nitrogen for every local module and delete the SwiftPM build directory: `.nitro/macos/build/`, or the `--scratch-path` directory when it is a SwiftPM build directory. A `--scratch-path` that isn't one is left alone and the build stops. |
+| `--clean` | Off | Run Nitrogen for every local module and delete `.nitro/macos/build/`. With `--scratch-path`, that directory is deleted too when it is a SwiftPM build directory; one that isn't is left alone and the build stops. |
 
 The app is written to `macos/build/debug/<Name>.app` or `macos/build/release/<Name>.app`. Each build:
 
@@ -142,16 +148,16 @@ nitro-ui-macos run [--release] [--attach] [--build-only | --skip-build] [--serve
 | `--attach` | Off | Stay attached: stream the app's stdout, stderr, and unified log until it quits, and exit with its exit code. Ctrl+C, `SIGTERM`, and `SIGHUP` (a CI timeout, `timeout`, or a closed terminal) go to the app, and `run` waits for it to quit. |
 | `--build-only` | Off | Build without launching. |
 | `--skip-build`, `--launch-only` | Off | Launch the last build without building. Fails if there is no build yet. |
-| `--server <url>` | `NITRO_DEV_SERVER_URL`, or `http://localhost:8081` | Dev server the Debug app loads from. Must be an `http:` or `https:` URL. |
-| `--no-dev-server` | Off | Launch the Debug app with the JavaScript bundled at build time instead of a dev server. |
+| `--server <url>` | `NITRO_DEV_SERVER_URL`, or `http://localhost:8081` | Dev server the Debug app loads from. Must be an `http:` or `https:` URL. Ignored with `--release` or `--no-dev-server`. |
+| `--no-dev-server` | Off | Launch the Debug app with the JavaScript bundled at build time instead of a dev server. `run` passes the launch argument `-NitroUINoDevServer YES` for it; pass that yourself when you open the Debug app another way. |
 | `--arch`, `--jobs`, `--scratch-path` | See [`build`](#build) | Passed to the build. |
 | `-- <args...>` | None | Arguments after `--` are passed to the app. |
 
 `--build-only` and `--skip-build` can't be used together.
 
-For a Debug build that uses a dev server, `run` first sends a request for `/client.js` to the server and stops if it gets no answer within 1.5 seconds. If the server wasn't started by `nitro-ui-macos start` for this app, for example when it is upstream `nitro-ui start`, `run` warns that the app would load the iOS bundle. It then quits any running Debug or Release copy of the app, waits up to five seconds for it to exit, and launches the new build. A copy another user runs is left alone.
+For a Debug build that uses a dev server, `run` first sends a `HEAD` request for `/client.js` to the server and stops if it gets no answer within 1.5 seconds. If the server runs on this Mac (`localhost`, `127.0.0.1`, `[::1]`, or `0.0.0.0`) and wasn't started by `nitro-ui-macos start` for this app, for example when it is upstream `nitro-ui start`, `run` warns that the app would load the iOS bundle. It then quits any running Debug or Release copy of the app, waits up to five seconds for it to exit, force-quits it if it hasn't, and launches the new build. A copy another user runs is left alone.
 
-Without `--attach`, `run` waits one second after launch. If the app has exited by then, `run` prints its output and fails with a non-zero status. Otherwise it returns, and the app keeps running.
+Without `--attach`, `run` waits one second after launch. If the app has exited by then, `run` prints its output; it fails if the app exited with a non-zero status or a signal, and prints `macOS app exited.` and succeeds if it exited with `0`. Otherwise it returns, and the app keeps running.
 
 ```sh
 bunx nitro-ui-macos run -- --my-flag value

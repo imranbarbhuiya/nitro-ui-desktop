@@ -40,14 +40,14 @@ Native module <path>/nitro.json must have a unique module name and C++ namespace
 
 | Package | How it links |
 | --- | --- |
-| `nitro-ui-glass` | Always links, using the AppKit implementation that ships in `nitro-ui-macos`. |
+| `nitro-ui-glass` | Links when it is installed, unless you list it in `nativeModules.exclude`, using the AppKit implementation that ships in `nitro-ui-macos`. |
 | `nitro-mmkv` | Links with a replacement for its `ios/MMKVPlatform.mm`. Data goes to `~/Library/Application Support/<bundleId>/mmkv`, or a folder named after the process when the app has no bundle ID, instead of `Documents`. |
 | `nitro-ui-desktop` | Links on macOS only. It ships `nitro-macos.json`, so `nitro-ui prepare` ignores it on iOS and Android. |
 
 ### Nitrogen code generation
 
-- **Dependencies** that ship `nitrogen/generated/hybrid-classes.json` are linked as they are. `prepare` never writes into `node_modules`.
-- **Local modules** are fingerprinted: Nitrogen's `package.json`, the module's `nitro.json` or `nitro-macos.json`, its `package.json`, and all of its `.ts` and `.tsx` files. The hash is saved in `.nitro/macos/codegen/<module>.sha256`. `prepare` runs Nitrogen only when the hash changes, the generated files are missing, or you pass `--clean`.
+- **Dependencies** that ship `nitrogen/generated/hybrid-classes.json` are linked as they are, and `--clean` doesn't regenerate them. A dependency without it gets Nitrogen run in its own directory, which writes `nitrogen/generated/` there, inside `node_modules`.
+- **Local modules** are fingerprinted: Nitrogen's `package.json`, the module's `nitro.json` or `nitro-macos.json`, its `package.json`, and all of its `.ts` and `.tsx` files. The hash is saved in `.nitro/macos/codegen/app-<modulename>.sha256`, named after the module's Apple module name in lowercase. `prepare` runs Nitrogen only when the hash changes, the generated files are missing, or you pass `--clean`.
 - A module that resolves its own `nitro-core` must use the exact version `nitro-ui-macos` pins. Otherwise `prepare` stops with `<module> resolves nitro-core@<version>. Update its dependency to <version> and run bun install.`
 
 ## Overriding autolinking

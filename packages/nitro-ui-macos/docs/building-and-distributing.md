@@ -44,7 +44,7 @@ Each build replaces the previous `.app` at the same path.
 | `--arch arm64` or `--arch x86_64` | The host architecture | The architecture to build. |
 | `--jobs <n>`, `-j <n>` | SwiftPM's default | Maximum parallel compile jobs. Lower it to keep the Mac responsive. |
 | `--scratch-path <dir>` | `.nitro/macos/build` | SwiftPM build directory, relative to the app root. |
-| `--clean` | Off | Delete the SwiftPM build directory and run Nitrogen again for local modules. With `--scratch-path`, that directory is deleted instead, but only when it is a SwiftPM build directory. |
+| `--clean` | Off | Delete `.nitro/macos/build/` and run Nitrogen again for local modules. With `--scratch-path`, that directory is deleted too, but only when it is a SwiftPM build directory. |
 
 `build`, `run`, and `package` all accept `--arch`, `--jobs`, and `--scratch-path`. Only `build` and `prepare` accept `--clean`.
 
@@ -102,7 +102,7 @@ Change these values in `macos/config.json`, not in `Info.plist`; a build overwri
 
 Debug builds also get what the dev tools need to reach a dev server, keeping any value your `Info.plist` already sets:
 
-- `NSAppTransportSecurity` → `NSAllowsLocalNetworking`, for plain HTTP to `localhost` and the local network
+- `NSAppTransportSecurity` → `NSAllowsLocalNetworking` set to `YES`, for plain HTTP to `localhost` and the local network. This one is always set, even when your `Info.plist` sets it to `NO`
 - `_nitroui._tcp` in `NSBonjourServices`, to find dev servers on the network
 - an `NSLocalNetworkUsageDescription`
 
