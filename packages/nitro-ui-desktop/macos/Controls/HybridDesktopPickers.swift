@@ -211,6 +211,8 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
   private let controlled = ControlledValue()
   private var isApplyingProgrammatically = false
   private let textState = ControlledTextState()
+  /// Return both sends the combo box's action and ends editing; this keeps that to one submit.
+  private var hasSubmittedForCurrentEvent = false
 
   var items: [String] = [] {
     didSet {
@@ -370,7 +372,11 @@ final class HybridDesktopComboBox: HybridNativeDesktopComboBoxSpec {
   }
 
   private func handleSubmit() {
-    guard !isApplyingProgrammatically, !disabled else { return }
+    guard !isApplyingProgrammatically, !disabled, !hasSubmittedForCurrentEvent else { return }
+    hasSubmittedForCurrentEvent = true
+    DispatchQueue.main.async { [weak self] in
+      self?.hasSubmittedForCurrentEvent = false
+    }
     let submitted = ControlledTextState.committedText(of: comboBox).text
     if submitted != value {
       handleProposedValue(submitted)
