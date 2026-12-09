@@ -15,6 +15,8 @@ bun add nitro-ui-macos nitro-ui-desktop
 bun run macos:prepare
 ```
 
+`macos:prepare` is one of the scripts `nitro-ui-macos init` adds; run `bunx nitro-ui-macos init` first in an app without a macOS target.
+
 Both packages are released together with the same version; `prepare` stops with an error on a mismatched pair.
 
 `nitro-ui-desktop` ships `nitro-macos.json` instead of `nitro.json`, so `nitro-ui-macos prepare` autolinks it on macOS while upstream `nitro-ui prepare` ignores it on iOS and Android.
@@ -36,7 +38,7 @@ Full documentation ships inside `node_modules/nitro-ui-macos/docs/` and on GitHu
 ## API overview
 
 - **Platform guards**: `isDesktopSupported`, `isMacOS`, `assertDesktopSupported`, `assertMacOSSupported`
-- **Windows**: `DesktopWindow`, `DesktopWindowManager`, `createDesktopWindow`
+- **Windows**: `DesktopWindow`, `DesktopWindowManager`, `createDesktopWindow`, `addWindowDragRegion`
 - **Menus and tray**: `DesktopMenu`, `DesktopTray`
 - **System integration**: `DesktopDialog`, `DesktopClipboard`, `getDesktopClipboard`, `DesktopNotifications`, `DesktopShell`, `DesktopApp`, `DesktopShortcuts`
 - **View interactions**: `useDesktopInteraction`, `attachDesktopInteraction`, `DesktopViewAttachment`
@@ -45,7 +47,7 @@ Full documentation ships inside `node_modules/nitro-ui-macos/docs/` and on GitHu
 ## Limitations
 
 - macOS only; Windows and Linux backends are not implemented. On iOS and Android, `isDesktopSupported()` and `isMacOS()` return `false` and calling desktop APIs throws a descriptive error without touching native modules.
-- `DesktopNotifications` requires a bundled `.app` with a non-empty `CFBundleIdentifier` and user authorization (`getPermissionStatus()` returns `'unavailable'` otherwise).
+- `DesktopNotifications` requires a bundled `.app` with a non-empty `CFBundleIdentifier` and user authorization (`getPermissionStatus()` returns `'unavailable'` without a bundle identifier, and `'notDetermined'` or `'denied'` until the user authorizes).
 - `DesktopShortcuts` uses Carbon hotkeys (`RegisterEventHotKey`), requires a non-modifier key, and cannot override shortcuts reserved by macOS.
 
 ## License
