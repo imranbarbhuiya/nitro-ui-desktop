@@ -296,6 +296,10 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
   }
 
   func render(report: ErrorReport, index: Int, total: Int, isBlockingBuildError: Bool) {
+    if currentReport?.id != report.id {
+      // The confirmation belongs to the error that was copied, not to the next one shown.
+      resetCopyButton()
+    }
     currentReport = report
     currentIndex = index
     currentTotal = total
@@ -655,9 +659,14 @@ private final class ErrorOverlayWindowController: NSWindowController, NSWindowDe
     copyButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
       guard let self, self.copyGeneration == generation else { return }
-      self.copyButton.title = "Copy Error"
-      self.copyButton.image = nil
+      self.resetCopyButton()
     }
+  }
+
+  private func resetCopyButton() {
+    copyGeneration += 1
+    copyButton.title = "Copy Error"
+    copyButton.image = nil
   }
 }
 
