@@ -17,14 +17,15 @@ Other commands:
 
 ```sh
 bun run check:docs   # every guide in the sidebar, every relative link and #anchor resolves
-bun run build        # check:docs and check:css, prerender the whole site to dist/client, then strip the scripts from the 404 page and check the images
+bun run check:snippets # the landing page's desktop API examples compile
+bun run build        # check:docs, check:snippets and check:css, prerender the whole site to dist/client, then strip the scripts from the 404 page and check the images
 bun run preview      # build, then serve dist/client with the worker through wrangler dev
 bun run lint         # oxlint, with fixes
 bun run format       # oxfmt
 bun run typecheck
 ```
 
-Code samples that import a package get type hovers (Fumadocs Twoslash), checked against `packages/nitro-ui-desktop` with the root workspace installed. A sample that doesn't compile, such as one that calls a function it doesn't define, is shown without hovers and the build prints its errors as a `[twoslash]` warning.
+Code samples that import a package get type hovers (Fumadocs Twoslash), checked against `packages/nitro-ui-desktop` with the root workspace installed. A sample that doesn't compile, such as one that calls a function it doesn't define, is shown without hovers and the build prints its errors as a `[twoslash]` warning. The landing page's desktop API examples are checked the same way by `check:snippets`, which fails the build; it declares the app functions they call, such as `save`, in `scripts/check-snippets.ts`.
 
 `bun run build` fails when a guide is missing from the sidebar, a link or anchor in a guide doesn't resolve, or a prerendered page links to a page that doesn't exist.
 

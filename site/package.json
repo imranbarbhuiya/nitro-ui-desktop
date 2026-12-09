@@ -4,8 +4,9 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vite dev",
-		"build": "bun run check:docs && bun run check:css && vite build && bun scripts/static-404.ts && bun scripts/check-images.ts",
+		"build": "bun run check:docs && bun run check:snippets && bun run check:css && vite build && bun scripts/static-404.ts && bun scripts/check-images.ts",
 		"check:docs": "bun scripts/check-docs.ts",
+		"check:snippets": "bun scripts/check-snippets.ts",
 		"check:css": "bun scripts/check-css.ts",
 		"preview": "bun run build && wrangler dev",
 		"deploy": "bun run build && wrangler deploy",
