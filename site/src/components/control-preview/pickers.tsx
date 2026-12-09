@@ -282,11 +282,9 @@ export function SearchFieldPreview() {
 					aria-label="Search notes"
 					disabled={props.disabled}
 					onChange={(event) => {
-						if (props.sendsWholeSearchString) {
-							setTyped(event.target.value);
-							// Clearing the field by hand still reports the empty text.
-							if (event.target.value === '') propose('');
-						} else propose(event.target.value);
+						// With `sendsWholeSearchString`, text is reported on Return or by the clear button and Escape.
+						if (props.sendsWholeSearchString) setTyped(event.target.value);
+						else propose(event.target.value);
 					}}
 					onKeyDown={(event) => {
 						if (event.key === 'Enter') {
