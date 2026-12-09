@@ -62,7 +62,7 @@ export interface WindowToolbarProps {
   onSearchSubmit?: (itemId: string, text: string) => void
   /** An entry of a `'menu'` item was chosen. */
   onMenuSelect?: (itemId: string, menuItemId: string) => void
-  /** The `'sidebarToggle'` item was clicked, after the window's split view toggled its sidebar. */
+  /** The `'sidebarToggle'` item was clicked. Called after the toggle-sidebar action is sent, whether or not a split view took it. */
   onSidebarToggle?: () => void
 }
 
