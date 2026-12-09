@@ -8,15 +8,11 @@ export function MediaDialog({
 	trigger,
 	triggerClassName,
 	children,
-	onOpen,
-	onClose,
 }: {
 	readonly label: string;
 	readonly trigger: ReactNode;
 	readonly triggerClassName?: string;
 	readonly children: ReactNode;
-	readonly onOpen?: (dialog: HTMLDialogElement) => void;
-	readonly onClose?: (dialog: HTMLDialogElement) => void;
 }) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	return (
@@ -24,16 +20,12 @@ export function MediaDialog({
 			<button
 				aria-haspopup="dialog"
 				className={triggerClassName}
-				onClick={() => {
-					if (!dialog.current) return;
-					dialog.current.showModal();
-					onOpen?.(dialog.current);
-				}}
+				onClick={() => dialog.current?.showModal()}
 				type="button"
 			>
 				{trigger}
 			</button>
-			<dialog aria-label={label} onClose={(event) => onClose?.(event.currentTarget)} ref={dialog}>
+			<dialog aria-label={label} ref={dialog}>
 				<form className="dlg-bar" method="dialog">
 					<button type="submit">Close</button>
 				</form>

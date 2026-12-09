@@ -9,8 +9,9 @@
 		"binding": "ASSETS",
 		"html_handling": "drop-trailing-slash",
 		"not_found_handling": "404-page",
-		// Docs requests go through the worker so `Accept: text/markdown` gets the Markdown version.
-		"run_worker_first": ["/docs", "/docs/*"],
+		// Docs requests go through the worker so `Accept: text/markdown` gets the Markdown version, and videos so a
+		// `Range` request gets the bytes it asks for.
+		"run_worker_first": ["/docs", "/docs/*", "/assets/*.mp4"],
 	},
 	"observability": {
 		"enabled": true,

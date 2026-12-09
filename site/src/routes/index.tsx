@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 
 import { Benchmark } from '@/components/landing/benchmark';
+import { DemoVideo } from '@/components/landing/demo-video';
 import { DesktopApis } from '@/components/landing/desktop-apis';
 import { GetStarted } from '@/components/landing/get-started';
 import { Hero } from '@/components/landing/hero';
@@ -20,6 +21,7 @@ function Home() {
 			<SiteHeader />
 			<main>
 				<Hero />
+				<DemoVideo />
 				<GetStarted />
 				<DesktopApis />
 				<Benchmark />

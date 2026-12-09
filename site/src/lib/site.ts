@@ -9,7 +9,6 @@ export const site = {
 		desktop: 'https://www.npmjs.com/package/nitro-ui-desktop',
 	},
 	bench: 'https://github.com/imranbarbhuiya/nitro-ui-desktop-bench',
-	demoVideo: 'https://github.com/imranbarbhuiya/nitro-ui-desktop/releases/download/v0.0.2/desktop-lab.mp4',
 } as const;
 
 export const docsRoute = '/docs';

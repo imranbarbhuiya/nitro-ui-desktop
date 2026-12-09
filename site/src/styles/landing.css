@@ -1794,6 +1794,57 @@
 		color: #1c1f25;
 	}
 
+	/* the demo video, a poster until it's played */
+	.video > button {
+		all: unset;
+		box-sizing: border-box;
+		position: relative;
+		display: block;
+		width: 100%;
+		border-radius: 12px;
+		cursor: pointer;
+	}
+	.video > button:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 3px;
+	}
+	.video img,
+	.video video {
+		display: block;
+		box-sizing: border-box;
+		width: 100%;
+		height: auto;
+		aspect-ratio: 3 / 2;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: var(--sunk);
+	}
+	.play-badge {
+		position: absolute;
+		inset: 0;
+		margin: auto;
+		width: 64px;
+		height: 64px;
+		display: grid;
+		place-items: center;
+		border-radius: 50%;
+		background: var(--accent);
+		color: var(--accent-ink);
+		box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+		transition: transform 0.15s ease;
+	}
+	.play-badge svg {
+		margin-left: 3px;
+	}
+	.video > button:hover .play-badge {
+		transform: scale(1.06);
+	}
+	.perf .video-foot {
+		margin-top: 10px;
+		max-width: none;
+		font-size: 14px;
+	}
+
 	/* platforms */
 	.where {
 		margin-top: 40px;
@@ -1838,21 +1889,6 @@
 	}
 	.where p code {
 		color: var(--ink);
-	}
-	.where .play {
-		margin-top: 14px;
-		font: 600 14.5px/1 var(--font);
-		color: var(--accent);
-		background: none;
-		border: 0;
-		padding: 0;
-		cursor: pointer;
-		display: inline-flex;
-		align-items: center;
-		gap: 7px;
-	}
-	.where .play:hover {
-		text-decoration: underline;
 	}
 
 	footer {
