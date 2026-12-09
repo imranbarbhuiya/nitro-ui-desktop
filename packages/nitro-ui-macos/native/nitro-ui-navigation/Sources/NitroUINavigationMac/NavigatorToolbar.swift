@@ -161,7 +161,17 @@ final class NavigatorWindowToolbar {
   var applyChrome: (() -> Void)?
   private let toolbar: NSToolbar
   private weak var lastWindow: NSWindow?
-  private var appToolbarObserver: (any NSObjectProtocol)?
+
+  /// A toolbar the app installed keeps navigators out of its window; once it leaves, the window's navigators run one
+  /// election for it. A window that has closed or is closing keeps no toolbar.
+  private static let appToolbarObserver = NotificationCenter.default.addObserver(
+    forName: .nitroAppToolbarDidLeaveWindow,
+    object: nil,
+    queue: nil
+  ) { note in
+    guard let window = note.object as? NSWindow, window.isVisible else { return }
+    elect(in: window)
+  }
 
   init(identifier: NSToolbar.Identifier, delegate: NavigatorToolbarDelegate) {
     self.delegate = delegate
@@ -172,21 +182,10 @@ final class NavigatorWindowToolbar {
     toolbar.allowsUserCustomization = false
     Self.all.removeAll { $0.value == nil }
     Self.all.append(WeakToolbar(self))
-    // A toolbar the app installed keeps this one out; take the window back once it leaves.
-    appToolbarObserver = NotificationCenter.default.addObserver(
-      forName: .nitroAppToolbarDidLeaveWindow,
-      object: nil,
-      queue: nil
-    ) { [weak self] note in
-      guard let self, let window = note.object as? NSWindow, self.hostView?.window === window else { return }
-      self.update()
-    }
+    _ = Self.appToolbarObserver
   }
 
   deinit {
-    if let appToolbarObserver {
-      NotificationCenter.default.removeObserver(appToolbarObserver)
-    }
     // The window may still show this toolbar; let the next navigator, or the window's own chrome, take over.
     // A navigator can be released off the main thread, so the window is only touched on main.
     guard let window = lastWindow else { return }
@@ -270,7 +269,9 @@ final class NavigatorWindowToolbar {
       .max { ($0.demand(), $0.depth) < ($1.demand(), $1.depth) }
     if let elected {
       if window.toolbar !== elected.toolbar {
-        if !showsNavigatorToolbar {
+        // Keep the chrome from before the first navigator toolbar: when a toolbar the app installed has just left,
+        // the window shows the chrome the navigator gave it, not its own.
+        if !showsNavigatorToolbar, savedChrome.object(forKey: window) == nil {
           savedChrome.setObject(WindowChrome(title: window.title, style: window.toolbarStyle), forKey: window)
         }
         elected.lastWindow = window
