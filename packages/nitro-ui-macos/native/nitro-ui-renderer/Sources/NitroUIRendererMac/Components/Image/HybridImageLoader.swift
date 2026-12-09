@@ -17,7 +17,12 @@ final class HybridImageLoader: HybridImageLoaderSpec {
   private let allowCaching: Bool
   let decodeOnLoad: Bool
   private var sourceTask: Task<ImageLoaderSource, Error>?
-  private var cached: (target: ImageDecodeTarget?, displayScale: CGFloat, result: any Promise<any HybridImageSpec>)?
+  private var cached: (
+    target: ImageDecodeTarget?,
+    displayScale: CGFloat,
+    result: any Promise<any HybridImageSpec>,
+    image: (any HybridImageSpec)?
+  )?
   private var cacheToken = ImageRequestToken()
   private let requests = NSMapTable<NitroImageView, ImageRequestToken>.weakToStrongObjects()
 
@@ -88,35 +93,11 @@ final class HybridImageLoader: HybridImageLoaderSpec {
     let result: any Promise<any HybridImageSpec> = .async { @MainActor [weak self] in
       do {
         let resolved = try await input.value
-        switch resolved {
-        case .image(let image):
-          // Keep the selected representation of a caller-supplied image; only decode a plain bitmap up front.
-          if self?.cacheToken === token { self?.sourceTask = nil }
-          guard prepare, image.nsImage.isPlainBitmap else { return image }
-          return try await Self.prepared(image.nsImage, downsamplingTo: nil)
-        case .encoded(let data):
-          let decoded = try await ImageDecodeTarget.decode(data, target: target, prepare: prepare)
-          return try HybridImage(nsImage: decoded)
-        case .resource(let name):
-          if BundledImage.isDataAsset(name) {
-            let decoded = try await Self.decodedResource(
-              named: name,
-              displayScale: displayScale,
-              target: target,
-              prepare: prepare
-            )
-            return try HybridImage(nsImage: decoded)
-          }
-          guard let named = BundledImage.load(named: name, displayScale: displayScale) else {
-            throw RuntimeError("Failed to load image resource \(name).")
-          }
-          // A plain bitmap can be scaled and decoded in the background. Asset-catalog images with appearance
-          // variants, vector images, symbols and template images stay as they are, so the view resolves them.
-          guard target != nil || prepare, named.isPlainBitmap else {
-            return try HybridImage(nsImage: named)
-          }
-          return try await Self.prepared(named, downsamplingTo: target)
-        }
+        // Keep the selected representation of a caller-supplied image.
+        if case .image = resolved, self?.cacheToken === token { self?.sourceTask = nil }
+        let image = try await Self.decode(resolved, target: target, displayScale: displayScale, prepare: prepare)
+        if self?.cacheToken === token { self?.cached?.image = image }
+        return image
       } catch {
         if self?.cacheToken === token {
           self?.sourceTask = nil
@@ -125,8 +106,45 @@ final class HybridImageLoader: HybridImageLoaderSpec {
         throw error
       }
     }
-    if allowCaching { cached = (target, displayScale, result) }
+    if allowCaching { cached = (target, displayScale, result, nil) }
     return result
+  }
+
+  @MainActor
+  private static func decode(
+    _ source: ImageLoaderSource,
+    target: ImageDecodeTarget?,
+    displayScale: CGFloat,
+    prepare: Bool
+  ) async throws -> any HybridImageSpec {
+    switch source {
+    case .image(let image):
+      // Only decode a plain bitmap up front.
+      guard prepare, image.nsImage.isPlainBitmap else { return image }
+      return try await prepared(image.nsImage, downsamplingTo: nil)
+    case .encoded(let data):
+      let decoded = try await ImageDecodeTarget.decode(data, target: target, prepare: prepare)
+      return try HybridImage(nsImage: decoded)
+    case .resource(let name):
+      if BundledImage.isDataAsset(name) {
+        let decoded = try await decodedResource(
+          named: name,
+          displayScale: displayScale,
+          target: target,
+          prepare: prepare
+        )
+        return try HybridImage(nsImage: decoded)
+      }
+      guard let named = BundledImage.load(named: name, displayScale: displayScale) else {
+        throw RuntimeError("Failed to load image resource \(name).")
+      }
+      // A plain bitmap can be scaled and decoded in the background. Asset-catalog images with appearance
+      // variants, vector images, symbols and template images stay as they are, so the view resolves them.
+      guard target != nil || prepare, named.isPlainBitmap else {
+        return try HybridImage(nsImage: named)
+      }
+      return try await prepared(named, downsamplingTo: target)
+    }
   }
 
   @concurrent
@@ -157,18 +175,33 @@ final class HybridImageLoader: HybridImageLoaderSpec {
   }
 
   func requestImage(forView view: any HybridImageViewSpec) throws {
-    let imageView = view.view
-    let request = ImageRequestToken()
-    requests.setObject(request, forKey: imageView)
+    requestImage(forView: view, clearOnMiss: false)
+  }
 
+  /// Requests the image for `view`. An image this loader already decoded for the same size shows at once;
+  /// otherwise `clearOnMiss` clears what the view showed before while the image loads.
+  func requestImage(forView view: any HybridImageViewSpec, clearOnMiss: Bool) {
+    let imageView = view.view
     let scale = imageView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     var target: ImageDecodeTarget?
     if view.decodeSize != .original && view.resizeMode != .center {
-      guard imageView.bounds.width > 0, imageView.bounds.height > 0 else { return }
+      guard imageView.bounds.width > 0, imageView.bounds.height > 0 else {
+        cancelRequest(forView: view)
+        if clearOnMiss { imageView.image = nil }
+        return
+      }
       let width = ceil(imageView.bounds.width * scale)
       let height = ceil(imageView.bounds.height * scale)
       target = ImageDecodeTarget(width: width, height: height, contain: view.resizeMode == .contain)
     }
+    if let cached, cached.target == target, cached.displayScale == scale, let image = cached.image {
+      cancelRequest(forView: view)
+      imageView.image = image.nsImage
+      return
+    }
+    if clearOnMiss { imageView.image = nil }
+    let request = ImageRequestToken()
+    requests.setObject(request, forKey: imageView)
 
     Task { @MainActor [weak self, weak imageView] in
       let isCurrent = { imageView.map { self?.requests.object(forKey: $0) === request } == true }
@@ -184,9 +217,12 @@ final class HybridImageLoader: HybridImageLoaderSpec {
     }
   }
 
+  func cancelRequest(forView view: any HybridImageViewSpec) {
+    requests.removeObject(forKey: view.view)
+  }
+
   func dropImage(forView view: any HybridImageViewSpec) throws {
-    let imageView = view.view
-    requests.removeObject(forKey: imageView)
-    imageView.image = nil
+    cancelRequest(forView: view)
+    view.view.image = nil
   }
 }

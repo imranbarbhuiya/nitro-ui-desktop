@@ -25,7 +25,11 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
   private var displayedAppearance: NSAppearance.Name?
 
   var image: NSImage? {
-    didSet { updateDisplayedImage() }
+    didSet {
+      // A recycled view that gets the cached image it already shows keeps it as it is.
+      guard image !== oldValue else { return }
+      updateDisplayedImage()
+    }
   }
 
   var tint: NSColor? {

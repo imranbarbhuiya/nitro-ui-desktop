@@ -270,7 +270,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ImageFactory` | `static loadFromEncodedImageDataAsync()` | `works` | Async encoded buffer decode |
 | `ImageLoader` | `constructor` | `works` | Async image loader with view lifecycle binding; decodes encoded bytes, bundled data assets and plain bundled bitmaps off the main thread, up front when `decodeOnLoad` is `true`; asset-catalog, vector and symbol images load as they are |
 | `ImageLoader` | `loadImage()` | `works` | Loads image asynchronously |
-| `ImageLoader` | `requestImage()` | `works` | Requests decode sized for an `ImageView`; during a window live resize it waits for the resize to end |
+| `ImageLoader` | `requestImage()` | `works` | Requests decode sized for an `ImageView`; an image the loader already decoded for that size and display scale shows at once; during a window live resize it waits for the resize to end |
 | `ImageLoader` | `dropImage()` | `works` | Cancels/detaches image request for an `ImageView` |
 | `ImageView` | `constructor` | `works` | `NitroImageView` with `.image` accessibility role; like `UIImageView`, it is an accessibility element only when labelled or tappable |
 | `ImageView` | `setDropShadows()` | `works` | Multi-stage drop shadow chain with animated color, radius, and offset changes |
@@ -278,7 +278,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ImageView` | `image` | `works` | Accepts `Image` or `ImageLoader` |
 | `ImageView` | `resizeMode` | `works` | Supports `cover`, `contain`, `center`, `stretch` |
 | `ImageView` | `decodeSize` | `works` | Honors `original` vs view-sized downsampling |
-| `ImageView` | `recyclingKey` | `works` | Resets stale content on list cell reuse |
+| `ImageView` | `recyclingKey` | `works` | Resets stale content on list cell reuse; an image the loader already decoded for the view replaces the previous one without a blank frame |
 | `Keyboard` | `static dismiss()` | `Mac equivalent` | Resigns text first responder when `keepFocus` is false; resolves cleanly when `keepFocus` is true (hardware keyboard) |
 | `Label` | `constructor` | `works` | Layer-backed `LabelView` (`wantsUpdateLayer`) using CoreText for single-line and a shared TextKit stack for multiline, with `.staticText` accessibility role |
 | `Label` | `text` | `works` | Sets label text and accessibility value/label |
