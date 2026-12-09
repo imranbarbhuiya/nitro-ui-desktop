@@ -51,13 +51,14 @@ function Plane({
 
 /**
  * The attributes that make a drawn control operable. Pointer clicks are handled once, by the stage; the stage also
- * operates the focused control on Enter or Space.
+ * operates the focused control on Enter or Space. The controls share one tab stop, which the stage moves with the
+ * arrow keys, so it sets which one has `tabIndex` 0.
  */
 function control(focusable: boolean | undefined, state: { pressed?: boolean; checked?: boolean; label?: string }) {
 	if (!focusable) return {};
 	return {
 		role: state.checked === undefined ? 'button' : 'switch',
-		tabIndex: 0,
+		tabIndex: -1,
 		'aria-pressed': state.pressed,
 		'aria-checked': state.checked,
 		'aria-label': state.label,

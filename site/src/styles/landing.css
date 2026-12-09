@@ -118,6 +118,25 @@
 		justify-content: space-between;
 		padding-block: 22px;
 	}
+	.skip {
+		position: absolute;
+		top: 12px;
+		left: 12px;
+		z-index: 10;
+		padding: 10px 14px;
+		border-radius: 8px;
+		background: var(--accent);
+		color: var(--accent-ink);
+		font-weight: 600;
+		text-decoration: none;
+		translate: 0 calc(-100% - 24px);
+	}
+	.skip:focus {
+		translate: none;
+	}
+	main:focus {
+		outline: none;
+	}
 	.brand {
 		display: flex;
 		align-items: center;

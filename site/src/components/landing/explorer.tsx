@@ -8,6 +8,7 @@ import type { LayerKey, TargetKey } from './data';
 import type { SkylogState } from './skylog';
 import type {
 	Dispatch,
+	FocusEvent as ReactFocusEvent,
 	KeyboardEvent as ReactKeyboardEvent,
 	PointerEvent as ReactPointerEvent,
 	SetStateAction,
@@ -27,6 +28,11 @@ interface Placed {
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** The drawn app's operable controls, in document order. Only the Mac's take focus. */
+function appControls(rig: HTMLElement | null) {
+	return [...(rig?.querySelectorAll<HTMLElement>('[role="button"], [role="switch"]') ?? [])];
+}
 
 /** The drawn parts that show each piece of Skylog's state, on both devices. */
 function shownBy(app: SkylogState, change: keyof SkylogState) {
@@ -343,6 +349,12 @@ export function Explorer({
 		layout();
 	}, [windows, layout]);
 
+	// The drawn app's controls are one tab stop: keep exactly one of them focusable with Tab.
+	useEffect(() => {
+		const controls = appControls(rigRef.current);
+		if (controls.length > 0 && !controls.some((control) => control.tabIndex === 0)) controls[0].tabIndex = 0;
+	});
+
 	// A capture runs through its frames, then stops on its own.
 	useEffect(() => {
 		if (!app.capturing) return;
@@ -441,13 +453,37 @@ export function Explorer({
 		if (element && rigRef.current?.contains(element)) operate(element);
 	};
 
-	/** Enter or Space operates the focused control, the same way a click does. */
+	/**
+	 * Enter or Space operates the focused control, the same way a click does. The arrow keys, Home and End move
+	 * between the controls, which share one tab stop.
+	 */
 	const onStageKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-		if (event.key !== 'Enter' && event.key !== ' ') return;
-		const element = event.target as Element;
-		if (!element.matches('[role="button"], [role="switch"]') || !rigRef.current?.contains(element)) return;
+		const controls = appControls(rigRef.current);
+		const index = controls.indexOf(event.target as HTMLElement);
+		if (index === -1) return;
+		if (event.key === 'Enter' || event.key === ' ') {
+			event.preventDefault();
+			operate(controls[index]);
+			return;
+		}
+		const next = {
+			ArrowRight: index + 1,
+			ArrowDown: index + 1,
+			ArrowLeft: index - 1,
+			ArrowUp: index - 1,
+			Home: 0,
+			End: controls.length - 1,
+		}[event.key];
+		if (next === undefined) return;
 		event.preventDefault();
-		operate(element);
+		controls[(next + controls.length) % controls.length].focus();
+	};
+
+	/** The control that last had focus is the one Tab returns to. */
+	const onStageFocus = (event: ReactFocusEvent<HTMLDivElement>) => {
+		const controls = appControls(rigRef.current);
+		if (!controls.includes(event.target)) return;
+		for (const control of controls) control.tabIndex = control === event.target ? 0 : -1;
 	};
 
 	const setMode = (layers: boolean) => {
@@ -510,6 +546,7 @@ export function Explorer({
 			</div>
 			<div
 				className="stage"
+				onFocus={onStageFocus}
 				onKeyDown={onStageKeyDown}
 				onPointerCancel={onPointerEnd}
 				onPointerDown={onPointerDown}

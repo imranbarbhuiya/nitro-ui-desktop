@@ -7,6 +7,9 @@ import { site } from '@/lib/site';
 export function SiteHeader() {
 	return (
 		<header className="wrap top">
+			<a className="skip" href="#content">
+				Skip to content
+			</a>
 			<a className="brand" href="/">
 				<LogoMark />
 				{site.name}

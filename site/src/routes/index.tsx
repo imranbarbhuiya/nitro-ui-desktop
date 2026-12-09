@@ -19,7 +19,7 @@ function Home() {
 	return (
 		<div className="nd-landing">
 			<SiteHeader />
-			<main>
+			<main id="content" tabIndex={-1}>
 				<Hero />
 				<DemoVideo />
 				<GetStarted />
