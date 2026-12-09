@@ -18,9 +18,41 @@
 	periwinkle as the accent. The landing page reads the same values through its own names in landing.css.
 */
 @theme {
-	--font-sans: 'Funnel Sans Variable', ui-sans-serif, system-ui, sans-serif;
-	--font-display: 'Funnel Display Variable', ui-sans-serif, system-ui, sans-serif;
-	--font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+	--font-sans: 'Funnel Sans Variable', 'Funnel Sans Fallback', ui-sans-serif, system-ui, sans-serif;
+	--font-display: 'Funnel Display Variable', 'Funnel Display Fallback', ui-sans-serif, system-ui, sans-serif;
+	--font-mono: 'Geist Mono Variable', 'Geist Mono Fallback', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+/*
+	Text shows in these local fonts until the web fonts load. The overrides give them the web fonts' widths and
+	line boxes, so the swap doesn't move anything. Measured in Chromium: Funnel Sans at 400 and Funnel Display at
+	600 against Arial, Geist Mono at 500 against Courier New.
+*/
+@font-face {
+	font-family: 'Funnel Sans Fallback';
+	src: local('Arial');
+	size-adjust: 99.73%;
+	ascent-override: 100.27%;
+	descent-override: 25.07%;
+	line-gap-override: 0%;
+}
+
+@font-face {
+	font-family: 'Funnel Display Fallback';
+	src: local('Arial');
+	size-adjust: 99.91%;
+	ascent-override: 100.09%;
+	descent-override: 25.02%;
+	line-gap-override: 0%;
+}
+
+@font-face {
+	font-family: 'Geist Mono Fallback';
+	src: local('Courier New');
+	size-adjust: 99.98%;
+	ascent-override: 100.52%;
+	descent-override: 29.51%;
+	line-gap-override: 0%;
 }
 
 :root {

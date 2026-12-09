@@ -1,9 +1,21 @@
+import funnelDisplay from '@fontsource-variable/funnel-display/files/funnel-display-latin-wght-normal.woff2?url';
+import funnelSans from '@fontsource-variable/funnel-sans/files/funnel-sans-latin-wght-normal.woff2?url';
+import geistMono from '@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?url';
 import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/react-router';
 import { RootProvider } from 'fumadocs-ui/provider/tanstack';
 
 import SearchDialog from '@/components/search';
 import { ogMeta, site } from '@/lib/site';
 import appCss from '@/styles/app.css?url';
+
+// The fonts every page shows above the fold, fetched alongside the stylesheet instead of after it.
+const fonts = [funnelSans, funnelDisplay, geistMono].map((href) => ({
+	rel: 'preload',
+	href,
+	as: 'font',
+	type: 'font/woff2',
+	crossOrigin: 'anonymous' as const,
+}));
 
 export const Route = createRootRoute({
 	head: () => ({
@@ -18,6 +30,7 @@ export const Route = createRootRoute({
 		],
 		links: [
 			{ rel: 'stylesheet', href: appCss },
+			...fonts,
 			{ rel: 'icon', href: '/favicon.ico', sizes: '32x32' },
 			{ rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
 			{ rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
