@@ -2,7 +2,7 @@
 
 Create a NitroUI app with a native macOS target, or add macOS to an app you already have, and run it on your Mac.
 
-`nitro-ui-macos` adds a `macos/` project to a NitroUI app. Your React components render as AppKit views, and your `ios/` and `android/` projects stay unchanged. Upstream packages in `node_modules` are never modified.
+`nitro-ui-macos` adds a `macos/` project to a [NitroUI](https://nitro-ui.com) app. Your React components render as AppKit views, and your `ios/` and `android/` projects stay unchanged. Upstream packages in `node_modules` are never modified.
 
 ## Requirements
 
@@ -10,7 +10,7 @@ Create a NitroUI app with a native macOS target, or add macOS to an app you alre
 | --- | --- |
 | macOS with Xcode | Xcode 27 or newer, which includes Swift 6.4 |
 | [Bun](https://bun.com/docs/installation) | 1.4.4 or newer, on your `PATH`. The CLI itself runs with `bun`, even when your app uses `npm` or `pnpm`. |
-| NitroUI | The exact version `nitro-ui-macos` supports. This release supports NitroUI 0.4.0. |
+| NitroUI | The exact version `nitro-ui-macos` supports. This release supports NitroUI 0.4.0. New to NitroUI? Start with [its docs](https://nitro-ui.com/docs). |
 | Deployment target | macOS 13.0 or newer. Set it with [`minimumMacOS`](configuration.md#minimummacos). |
 
 `prepare`, `start`, and `build` check the installed NitroUI packages and `nitro-core` against the versions in `node_modules/nitro-ui-macos/package.json` and stop with an error when they differ. See [Troubleshooting](troubleshooting.md#unsupported-package-version-or-cannot-find-required-package).
