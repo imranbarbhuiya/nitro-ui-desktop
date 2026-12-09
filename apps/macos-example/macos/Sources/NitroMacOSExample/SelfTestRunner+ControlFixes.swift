@@ -15,17 +15,20 @@ extension SelfTestRunner {
        await controlFixWait({ self.allSubviews(in: contentView).contains { $0 is NSOutlineView } ? true : nil }) != nil {
       window.makeKeyAndOrderFront(nil)
       await sleepMs(80)
+      // First, before anything re-renders the fixture and updates the toolbar items.
+      runToolbarMenuNavigationalCheck(window: window)
       await runControlClickCheck(window: window, contentView: contentView)
+      await runTapCardControlClickCheck(window: window, contentView: contentView)
       await runComboBoxSubmitCheck(window: window, contentView: contentView)
       await runSelectAnyDeselectCheck(window: window, contentView: contentView)
       await runDisabledSourceListMenuCheck(window: window, contentView: contentView)
-      runToolbarMenuNavigationalCheck(window: window)
     } else {
       record("controlFixes.window", passed: false, detail: "Control Fixes window or its controls missing")
     }
     _ = controlFixBridge("closeControlFixesWindow()")
     await sleepMs(60)
     await runNavigatorToolbarReturnsCheck()
+    await runAccessibilityFixtureChecks()
   }
 
   private func controlFixBridge(_ call: String) -> String? {
@@ -103,6 +106,48 @@ extension SelfTestRunner {
       passed: hitsOverlay && !focusedBefore && secondary == ["right+control"] && !focusedByControlClick
         && secondaryAfterClick == secondary && focusedByClick,
       detail: "hitsOverlay=\(hitsOverlay) focusedBefore=\(focusedBefore) focusChanges=\(afterClick["focusChanges"] ?? []) secondary=\(secondary) focusedByControlClick=\(focusedByControlClick) secondaryAfterClick=\(secondaryAfterClick) focusedByClick=\(focusedByClick)"
+    )
+  }
+
+  /// Posts a click at `point`, as real clicks arrive, and waits for it to be handled.
+  private func postControlFixClick(at point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) async {
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      if let event = controlFixMouseEvent(type, at: point, in: window, modifiers: modifiers) {
+        NSApp.postEvent(event, atStart: false)
+      }
+    }
+    await sleepMs(100)
+  }
+
+  /// A Control-click on a view with `onSecondaryClick` fires no tap gesture, the view's own or a pressable child's,
+  /// and a focus the secondary-click handler asks for still happens.
+  private func runTapCardControlClickCheck(window: NSWindow, contentView: NSView) async {
+    let name = "desktopApi.interaction.controlClickFiresNoTap"
+    guard let child = findViewContainingText(in: contentView, exact: "Tap child"), let card = child.superview else {
+      record(name, passed: false, detail: "tap card missing")
+      return
+    }
+    _ = window.makeFirstResponder(nil)
+    let cardPoint = card.convert(NSPoint(x: card.bounds.maxX - 4, y: card.bounds.midY), to: nil)
+    let childPoint = child.convert(NSPoint(x: child.bounds.midX, y: child.bounds.midY), to: nil)
+    await postControlFixClick(at: cardPoint, in: window, modifiers: .control)
+    let afterCard = controlFixReports()
+    await postControlFixClick(at: childPoint, in: window, modifiers: .control)
+    let afterChild = controlFixReports()
+    await postControlFixClick(at: childPoint, in: window)
+    let afterClick = controlFixReports()
+    _ = window.makeFirstResponder(nil)
+
+    let tapsAfterCard = afterCard["taps"] as? [String] ?? []
+    let tapsAfterChild = afterChild["taps"] as? [String] ?? []
+    let tapsAfterClick = afterClick["taps"] as? [String] ?? []
+    let secondaryAfterChild = afterChild["tapCardSecondaryClicks"] as? Int ?? -1
+    let focusedByHandler = afterCard["tapCardFocused"] as? Bool ?? false
+    record(
+      name,
+      passed: tapsAfterCard.isEmpty && tapsAfterChild.isEmpty && secondaryAfterChild == 2 && focusedByHandler
+        && tapsAfterClick == ["child"],
+      detail: "tapsAfterCard=\(tapsAfterCard) tapsAfterChild=\(tapsAfterChild) secondary=\(secondaryAfterChild) focusedByHandler=\(focusedByHandler) tapsAfterClick=\(tapsAfterClick)"
     )
   }
 
@@ -216,13 +261,82 @@ extension SelfTestRunner {
     let replaced = await controlFixWait({ hasCompose() ? true : nil }) == true
     _ = controlFixBridge("setNavigatorWindowToolbarMounted(false)")
     let restored = await controlFixWait({ window.toolbar === navigatorToolbar ? true : nil }) == true
+    let titleWhileRestored = window.title
+    // Once the navigator goes, the window gets back the title it had before any toolbar.
+    _ = controlFixBridge("setNavigatorMounted(false)")
+    let released = await controlFixWait({ window.toolbar == nil ? true : nil }) == true
+    await sleepMs(60)
     record(
       name,
-      passed: replaced && restored && window.title == "Navigator Home",
-      detail: "replaced=\(replaced) restored=\(restored) toolbar=\(window.toolbar.map { $0.identifier } ?? "nil") title='\(window.title)'"
+      passed: replaced && restored && titleWhileRestored == "Navigator Home" && released
+        && window.title == "Navigator Toolbar",
+      detail: "replaced=\(replaced) restored=\(restored) titleWhileRestored='\(titleWhileRestored)' released=\(released) titleAfter='\(window.title)'"
     )
     _ = controlFixBridge("closeNavigatorToolbarWindow()")
     await sleepMs(60)
+  }
+
+  /// What accessibility clients see of disabled buttons, nested buttons, and text in a tappable container.
+  private func runAccessibilityFixtureChecks() async {
+    let name = "accessibility.buttonsDisabledNestedAndBounded"
+    _ = controlFixBridge("openAccessibilityWindow()")
+    guard let window = await controlFixWait({ NSApp.windows.first { $0.title == "Accessibility Fixtures" && $0.isVisible } }),
+          let contentView = window.contentView,
+          await controlFixWait({ self.accessibilityText("Tap Text", in: contentView) }) != nil else {
+      record(name, passed: false, detail: "accessibility fixture window missing")
+      _ = controlFixBridge("closeAccessibilityWindow()")
+      return
+    }
+    await sleepMs(80)
+    let disabled = findViewContainingText(in: contentView, exact: "Disabled Button")
+    let insideDisabled = findViewContainingText(in: contentView, exact: "Inside Disabled")
+    let card = findViewContainingText(in: contentView, exact: "Card Title")
+    let delete = findViewContainingText(in: contentView, exact: "Delete")
+    let disabledText = accessibilityText("Disabled Button", in: contentView)
+    let cardTitle = accessibilityText("Card Title", in: contentView)
+    let scrolled = accessibilityText("Scrolled Text", in: contentView)
+    let tapText = accessibilityText("Tap Text", in: contentView)
+
+    let describe = { (view: NSView?) -> String in
+      guard let view else { return "missing" }
+      return "\(view.isAccessibilityElement() ? "element" : "hidden"):\(view.accessibilityRole()?.rawValue ?? "nil"):\(view.isAccessibilityEnabled() ? "enabled" : "disabled"):\(view.accessibilityLabel() ?? "nil")"
+    }
+    let pressedDisabled = disabled?.accessibilityPerformPress() ?? true
+    await sleepMs(60)
+    let taps = controlFixReports()["taps"] as? [String] ?? []
+    let results = [
+      "disabled": describe(disabled),
+      "disabledText": describe(disabledText),
+      "insideDisabled": describe(insideDisabled),
+      "card": describe(card),
+      "cardTitle": describe(cardTitle),
+      "delete": describe(delete),
+      "scrolled": describe(scrolled),
+      "tapText": describe(tapText),
+    ]
+    let expected = [
+      "disabled": "element:AXButton:disabled:Disabled Button",
+      "disabledText": "hidden:AXStaticText:enabled:Disabled Button",
+      "insideDisabled": "element:AXButton:disabled:Inside Disabled",
+      "card": "element:AXButton:enabled:Card Title",
+      "cardTitle": "hidden:AXStaticText:enabled:Card Title",
+      "delete": "element:AXButton:enabled:Delete",
+      "scrolled": "element:AXStaticText:enabled:Scrolled Text",
+      "tapText": "element:AXButton:enabled:Tap Text",
+    ]
+    let mismatches = expected.keys.sorted().filter { results[$0] != expected[$0] }.map { "\($0)=\(results[$0] ?? "nil")" }
+    record(
+      name,
+      passed: mismatches.isEmpty && !pressedDisabled && taps.isEmpty,
+      detail: "mismatches=\(mismatches) pressedDisabled=\(pressedDisabled) taps=\(taps)"
+    )
+    _ = controlFixBridge("closeAccessibilityWindow()")
+    await sleepMs(60)
+  }
+
+  /// The view showing `text`, found by its accessibility value whatever its role.
+  private func accessibilityText(_ text: String, in root: NSView) -> NSView? {
+    return allSubviews(in: root).first { ($0.accessibilityValue() as? String) == text && $0.subviews.isEmpty }
   }
 }
 

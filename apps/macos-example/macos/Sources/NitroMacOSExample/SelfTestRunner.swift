@@ -2679,9 +2679,15 @@ final class SelfTestRunner {
     return result
   }
 
+  /// Text reports the static-text role, or the button role when it has a tap gesture.
+  private func showsText(_ view: NSView) -> Bool {
+    let role = view.accessibilityRole()
+    return role == .staticText || role == .button
+  }
+
   func findText(in root: NSView, prefix: String) -> String? {
     for view in allSubviews(in: root) {
-      if view.accessibilityRole() == .staticText,
+      if showsText(view),
          let value = view.accessibilityValue() as? String,
          value.hasPrefix(prefix) {
         return value
@@ -2703,7 +2709,7 @@ final class SelfTestRunner {
 
   func findTextView(in root: NSView, prefix: String) -> NSView? {
     for view in allSubviews(in: root) {
-      if view.accessibilityRole() == .staticText,
+      if showsText(view),
          let value = view.accessibilityValue() as? String,
          value.hasPrefix(prefix) {
         return view
