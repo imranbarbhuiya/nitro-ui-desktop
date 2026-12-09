@@ -226,12 +226,13 @@
 	color: var(--color-fd-primary);
 }
 
+/* Darker than the dark theme's hues, for 4.5:1 on the light preview background. */
 .cp-t-attr {
-	color: #8a5cf5;
+	color: #7850d5;
 }
 
 .cp-t-string {
-	color: #1f8a4c;
+	color: #1b7943;
 }
 
 .cp-t-number {

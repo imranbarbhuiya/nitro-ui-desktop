@@ -17,6 +17,13 @@
 	--l-toolbar: #0e8669;
 	--l-control: #30343c;
 
+	/* Code token colours: the layer hues, darkened where they fall under 4.5:1 on --sunk. */
+	--code-keyword: #6445c9;
+	--code-string: #0b6b54;
+	--code-tag: #a4326a;
+	--code-number: #885100;
+	--code-comment: #5b5f65;
+
 	--app-window: #ffffff;
 	--app-bar: #f5f5f6;
 	--app-sidebar: #ececee;
@@ -52,6 +59,12 @@
 		--l-scroll: #f3c27c;
 		--l-toolbar: #8fd8c4;
 		--l-control: #e9e6df;
+
+		--code-keyword: var(--l-shell);
+		--code-string: var(--l-toolbar);
+		--code-tag: var(--l-sidebar);
+		--code-number: var(--l-scroll);
+		--code-comment: #7e8591;
 
 		/* the drawn app follows the system appearance, like a real one */
 		--app-window: #1e1f24;
@@ -1546,22 +1559,22 @@
 		color: var(--ink);
 	}
 	.k {
-		color: var(--l-shell);
+		color: var(--code-keyword);
 	}
 	.s {
-		color: var(--l-toolbar);
+		color: var(--code-string);
 	}
 	.f {
 		color: var(--l-window);
 	}
 	.tg {
-		color: var(--l-sidebar);
+		color: var(--code-tag);
 	}
 	.n {
-		color: var(--l-scroll);
+		color: var(--code-number);
 	}
 	.c {
-		color: var(--faint);
+		color: var(--code-comment);
 	}
 
 	/* get started: a real three-step sequence */

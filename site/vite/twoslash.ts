@@ -31,6 +31,9 @@ export function rehypeCodeOptions(): RehypeCodeOptions {
 	}
 	return {
 		...rehypeCodeDefaultOptions,
+		// The `-default` GitHub themes reach 4.5:1 on the code block backgrounds, except the light comment grey (4.1:1).
+		themes: { light: 'github-light-default', dark: 'github-dark-default' },
+		colorReplacements: { 'github-light-default': { '#6e7781': '#59636e' } },
 		transformers: [
 			...(rehypeCodeDefaultOptions.transformers ?? []),
 			transformerTwoslash({
