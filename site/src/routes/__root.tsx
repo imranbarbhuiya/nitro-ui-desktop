@@ -3,12 +3,15 @@ import funnelSans from '@fontsource-variable/funnel-sans/files/funnel-sans-latin
 import geistMono from '@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?url';
 import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/react-router';
 import { RootProvider } from 'fumadocs-ui/provider/tanstack';
+import { lazy } from 'react';
 
-import SearchDialog from '@/components/search';
 import { ogMeta, site } from '@/lib/site';
 import appCss from '@/styles/app.css?url';
 
 // The fonts every page shows above the fold, fetched alongside the stylesheet instead of after it.
+// Loaded the first time someone opens search, not on every page.
+const SearchDialog = lazy(() => import('@/components/search'));
+
 const fonts = [funnelSans, funnelDisplay, geistMono].map((href) => ({
 	rel: 'preload',
 	href,
@@ -47,7 +50,7 @@ function RootComponent() {
 				<HeadContent />
 			</head>
 			<body className="flex min-h-screen flex-col">
-				<RootProvider search={{ SearchDialog }}>
+				<RootProvider search={{ SearchDialog, preload: false }}>
 					<Outlet />
 				</RootProvider>
 				<Scripts />
