@@ -18,9 +18,10 @@ export default {
 			}
 		}
 		const response = await env.ASSETS.fetch(request);
-		if (!url.pathname.endsWith('.md')) return response;
 		const headers = new Headers(response.headers);
-		headers.set('Content-Type', 'text/markdown; charset=utf-8');
+		// The same docs URL serves HTML or Markdown depending on `Accept`, so a shared cache has to key on it.
+		headers.set('Vary', 'Accept');
+		if (url.pathname.endsWith('.md')) headers.set('Content-Type', 'text/markdown; charset=utf-8');
 		return new Response(response.body, { status: response.status, headers });
 	},
 } satisfies ExportedHandler<Env>;
