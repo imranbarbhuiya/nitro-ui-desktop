@@ -1,9 +1,14 @@
 name: CI
 
 on:
+  # The Site workflow checks site/. Skipping site-only commits here also stops them cancelling a package run on main.
   push:
     branches: [main]
+    paths-ignore:
+      - site/**
   pull_request:
+    paths-ignore:
+      - site/**
   workflow_dispatch:
 
 permissions:
