@@ -305,14 +305,18 @@ final class LabelView: FlippedView {
 
   override func isAccessibilityElement() -> Bool {
     guard !isHidden else { return false }
-    if isAccessibilityPressable {
+    if isAccessibilityButton {
       return true
     }
-    // Text inside a button is the button's label, as an NSButton's title is, not an element of its own.
+    // Text inside a button is the button's label, as an NSButton's title is, not an element of its own. Text inside
+    // a control, a text input, a scroll view or a list stays its own, even when a button holds those.
     var ancestor = superview
     while let view = ancestor {
-      if (view as? FlippedView)?.isAccessibilityPressable == true {
+      if (view as? FlippedView)?.isAccessibilityButton == true {
         return false
+      }
+      if FlippedView.isAccessibilityBoundary(view) {
+        return true
       }
       ancestor = view.superview
     }
@@ -320,7 +324,7 @@ final class LabelView: FlippedView {
   }
 
   override func accessibilityRole() -> NSAccessibility.Role? {
-    return .staticText
+    return isAccessibilityButton ? .button : .staticText
   }
 
   override func accessibilityValue() -> Any? {

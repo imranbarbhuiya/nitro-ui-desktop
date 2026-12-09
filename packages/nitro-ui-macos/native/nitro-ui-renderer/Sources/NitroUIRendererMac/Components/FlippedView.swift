@@ -261,9 +261,35 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     return activeTapRecognizer != nil
   }
 
-  /// Whether accessibility sees this view as a button: it has a tap gesture and takes interaction.
-  var isAccessibilityPressable: Bool {
-    return !isHidden && activeTapRecognizer != nil && isUserInteractionEnabled
+  /// Whether accessibility sees this view as a button: it is shown and has a single-tap gesture. A button that doesn't
+  /// take clicks stays a button and reports itself disabled, as a disabled NSButton does.
+  var isAccessibilityButton: Bool {
+    return !isHidden && activeTapRecognizer != nil
+  }
+
+  /// Whether the view takes clicks: it is in a window, nothing hides it, and neither it nor any view above it turns
+  /// interaction off.
+  private var isEffectivelyInteractive: Bool {
+    guard window != nil, !isHiddenOrHasHiddenAncestor else { return false }
+    var view: NSView? = self
+    while let current = view {
+      if let controllable = current as? InteractionControllableView, !controllable.isUserInteractionEnabled {
+        return false
+      }
+      view = current.superview
+    }
+    return true
+  }
+
+  /// Views that are accessibility elements with content of their own: a button, a native control, a text input, a
+  /// scroll view, or a list. A button's label doesn't take text from inside them, and text inside them doesn't
+  /// belong to a button around them.
+  static func isAccessibilityBoundary(_ view: NSView) -> Bool {
+    if let flipped = view as? FlippedView, flipped.isAccessibilityButton {
+      return true
+    }
+    return view is NSControl || view is NitroTextInputHostView || view is NSScrollView || view is NativeListView
+      || view is NativeListCellView
   }
 
   private var activeTapRecognizer: NitroTapGestureRecognizer? {
@@ -287,7 +313,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
       }
       return
     }
-    for subview in view.subviews {
+    for subview in view.subviews where !isAccessibilityBoundary(subview) {
       collectAccessibleText(in: subview, into: &parts)
     }
   }
@@ -296,14 +322,14 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     if isHidden {
       return false
     }
-    if isAccessibilityPressable {
+    if isAccessibilityButton {
       return true
     }
     return super.isAccessibilityElement()
   }
 
   open override func accessibilityRole() -> NSAccessibility.Role? {
-    if activeTapRecognizer != nil && isUserInteractionEnabled {
+    if isAccessibilityButton {
       return .button
     }
     return super.accessibilityRole()
@@ -321,18 +347,20 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
   }
 
   /// AppKit's own controls report `AXEnabled`, and accessibility clients such as XCTest treat an element without it
-  /// as disabled and won't press it. A pressable is enabled while it takes interaction; text and other elements are.
+  /// as disabled and won't press it. A button is enabled while it takes clicks; text and other elements are enabled.
   open override func isAccessibilityEnabled() -> Bool {
-    if activeTapRecognizer != nil {
-      return isUserInteractionEnabled
+    if isAccessibilityButton {
+      return isEffectivelyInteractive
     }
     return true
   }
 
   open override func accessibilityPerformPress() -> Bool {
-    guard !isHidden, isUserInteractionEnabled, let tap = activeTapRecognizer else {
+    guard isAccessibilityButton, let tap = activeTapRecognizer else {
       return super.accessibilityPerformPress()
     }
+    // A disabled button does nothing, as a click on it does nothing.
+    guard isEffectivelyInteractive else { return false }
     return tap.accessibilityPressHandler?() ?? false
   }
 }
