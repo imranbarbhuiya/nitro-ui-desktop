@@ -1,0 +1,151 @@
+/* The Menus scene on the landing page, and the menus the other scenes share. */
+
+.s-menus-anchor {
+	position: relative;
+	display: flex;
+}
+
+.s-menus-title {
+	all: unset;
+	padding: 2px 7px;
+	border-radius: 4px;
+	color: #fff;
+	font: inherit;
+	cursor: default;
+}
+
+.s-menus-title.open {
+	background: rgba(255, 255, 255, 0.24);
+}
+
+.s-menus-title:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 0;
+}
+
+.s-menus-title.fresh {
+	animation: s-menus-fresh 900ms ease-out;
+}
+
+.s-menus-menu {
+	position: absolute;
+	top: 22px;
+	left: 0;
+	z-index: 30;
+	min-width: 176px;
+	padding: 5px;
+	border-radius: 8px;
+	color: var(--app-text);
+	font: 400 13px/1 var(--sys);
+	text-align: left;
+	background: var(--app-bar);
+	box-shadow:
+		0 0 0 0.5px rgba(0, 0, 0, 0.45),
+		0 0 0 1px rgba(255, 255, 255, 0.07) inset,
+		0 10px 30px rgba(0, 0, 0, 0.4);
+	animation: s-menus-open 120ms ease-out;
+}
+
+.s-menus-menu button {
+	all: unset;
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	width: 100%;
+	height: 22px;
+	padding: 0 8px 0 2px;
+	border-radius: 4px;
+	cursor: default;
+}
+
+.s-menus-menu button:hover:not(:disabled),
+.s-menus-menu button:focus-visible {
+	background: var(--app-blue);
+	color: #fff;
+	outline: none;
+}
+
+.s-menus-menu button:disabled {
+	color: var(--app-dim);
+}
+
+.s-menus-check {
+	width: 16px;
+	flex-shrink: 0;
+	text-align: center;
+	font-size: 11px;
+}
+
+.s-menus-label {
+	flex: 1;
+	white-space: nowrap;
+}
+
+.s-menus-menu kbd {
+	margin-left: 22px;
+	color: var(--app-dim);
+	font: inherit;
+	letter-spacing: 0.04em;
+}
+
+.s-menus-menu button:hover:not(:disabled) kbd,
+.s-menus-menu button:focus-visible kbd {
+	color: rgba(255, 255, 255, 0.85);
+}
+
+.s-menus-sep {
+	height: 1px;
+	margin: 5px 8px;
+	background: var(--app-sep);
+}
+
+.s-menus-note {
+	max-width: 190px;
+	padding: 3px 8px 3px 18px;
+	color: var(--app-dim);
+	font-size: 11.5px;
+	line-height: 1.3;
+}
+
+.s-menus-context {
+	position: absolute;
+	top: auto;
+	min-width: 168px;
+}
+
+.s-menus-body {
+	position: absolute;
+	inset: 0;
+}
+
+.s-menus-tip {
+	position: absolute;
+	right: 12px;
+	bottom: 11px;
+	color: rgba(255, 255, 255, 0.55);
+	font-size: 11.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.s-menus-title.fresh,
+	.s-menus-menu {
+		animation: none;
+	}
+
+	.s-menus-title.fresh {
+		background: rgba(255, 255, 255, 0.24);
+	}
+}
+
+@keyframes s-menus-fresh {
+	0%,
+	55% {
+		background: color-mix(in srgb, var(--accent) 70%, transparent);
+	}
+}
+
+@keyframes s-menus-open {
+	from {
+		opacity: 0;
+	}
+}

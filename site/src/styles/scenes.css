@@ -1,0 +1,410 @@
+/*
+	The Desktop APIs scenes on the landing page: a small Mac desk per API that plays the code next to it.
+	Windows and controls use the drawn app's colours (--app-*), so they follow the page's theme like a real Mac
+	follows the system's; the wallpaper stays dark in both. Each scene's own rules live in scenes/<name>.css.
+*/
+
+.scene-frame {
+	margin-bottom: 22px;
+	overflow: hidden;
+	border-radius: 14px;
+	border: 1px solid var(--line);
+	background: var(--sunk);
+}
+
+.scene-desk {
+	position: relative;
+	overflow: hidden;
+	background:
+		radial-gradient(60% 70% at 50% 100%, color-mix(in srgb, var(--l-shell) 26%, transparent), transparent 70%),
+		radial-gradient(50% 60% at 15% 0%, color-mix(in srgb, var(--l-window) 18%, transparent), transparent 70%),
+		linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
+}
+
+.scene {
+	position: absolute;
+	inset: 0 auto auto 0;
+	width: 640px;
+	height: 340px;
+	color: var(--app-text);
+	font: 400 13px/1.3 var(--sys);
+	-webkit-font-smoothing: antialiased;
+	user-select: none;
+	animation: scene-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.scene-bar {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: 46px;
+	padding: 7px 8px 7px 8px;
+	border-top: 1px solid var(--line);
+}
+
+.scene-bar button {
+	all: unset;
+	flex-shrink: 0;
+	cursor: pointer;
+	padding: 6px 12px;
+	border-radius: 8px;
+	font: 600 13.5px/1.2 var(--font);
+}
+
+.scene-bar button:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.scene-bar .scene-run {
+	background: var(--accent);
+	color: var(--accent-ink);
+}
+
+.scene-bar .scene-run:active {
+	transform: translateY(1px);
+}
+
+.scene-bar .scene-reset {
+	color: var(--muted);
+}
+
+.scene-bar .scene-reset:hover {
+	color: var(--ink);
+	background: var(--raised);
+}
+
+.scene-log {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	flex-direction: column;
+	justify-content: center;
+	font: 500 12px/1.45 var(--mono);
+	color: var(--ink);
+}
+
+.scene-log span {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	animation: log-in 220ms ease-out;
+}
+
+.scene-log span:not(:last-child) {
+	color: var(--faint);
+}
+
+.scene-log .hint {
+	color: var(--muted);
+	font: 400 13px/1.4 var(--font);
+	white-space: normal;
+}
+
+@media (max-width: 560px) {
+	.scene-bar {
+		flex-wrap: wrap;
+		justify-content: space-between;
+	}
+
+	.scene-log {
+		order: 3;
+		flex-basis: 100%;
+		padding: 0 4px 2px;
+	}
+}
+
+/* ---------- the kit: desk, windows, menu bar ---------- */
+
+.s-desk {
+	position: absolute;
+	inset: 0;
+}
+
+.s-placeholder {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	zoom: 0.72;
+}
+
+.s-placeholder div {
+	display: flex;
+}
+
+.s-win {
+	position: absolute;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	border-radius: 10px;
+	background: var(--app-window);
+	box-shadow:
+		0 0 0 0.5px rgba(0, 0, 0, 0.5),
+		0 0 0 1px rgba(255, 255, 255, 0.06) inset,
+		0 10px 28px rgba(0, 0, 0, 0.35);
+	animation: win-open 260ms cubic-bezier(0.2, 0.9, 0.25, 1.15);
+}
+
+.s-win.front {
+	box-shadow:
+		0 0 0 0.5px rgba(0, 0, 0, 0.55),
+		0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+		0 18px 46px rgba(0, 0, 0, 0.5);
+}
+
+.s-titlebar {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 10px;
+	height: 30px;
+	padding: 0 10px;
+	background: var(--app-bar);
+	border-bottom: 1px solid var(--app-sep);
+	cursor: grab;
+	touch-action: none;
+}
+
+.s-titlebar:active {
+	cursor: grabbing;
+}
+
+.s-title {
+	flex: 1;
+	margin-right: 52px;
+	text-align: center;
+	font-weight: 600;
+	font-size: 12.5px;
+	color: var(--app-dim);
+}
+
+.s-win.front .s-title {
+	color: var(--app-text);
+}
+
+.s-body {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.s-lights {
+	display: flex;
+	gap: 7px;
+}
+
+.s-lights > * {
+	width: 11px;
+	height: 11px;
+	border-radius: 50%;
+	background: var(--app-control-hi);
+}
+
+.s-win.front .s-lights > :nth-child(1) {
+	background: #ff5f57;
+}
+
+.s-win.front .s-lights > :nth-child(2) {
+	background: #febc2e;
+}
+
+.s-win.front .s-lights > :nth-child(3) {
+	background: #28c840;
+}
+
+.s-lights button {
+	all: unset;
+	cursor: pointer;
+	width: 11px;
+	height: 11px;
+	border-radius: 50%;
+	background: var(--app-control-hi);
+}
+
+.s-lights button:hover::before {
+	content: '×';
+	display: block;
+	color: rgba(0, 0, 0, 0.6);
+	font: 700 10px/11px var(--sys);
+	text-align: center;
+}
+
+.s-lights button:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+.s-menubar {
+	position: absolute;
+	inset: 0 0 auto 0;
+	z-index: 20;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	height: 24px;
+	padding: 0 10px;
+	color: #fff;
+	font-size: 12.5px;
+	background: rgba(20, 24, 40, 0.55);
+	backdrop-filter: blur(16px);
+}
+
+.s-menubar > b {
+	margin: 0 6px 0 4px;
+}
+
+.s-menubar > span:not(.s-apple, .s-extras) {
+	padding: 0 6px;
+}
+
+.s-apple {
+	width: 12px;
+	height: 12px;
+	border-radius: 3px;
+	background: rgba(255, 255, 255, 0.85);
+}
+
+.s-extras {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	margin-left: auto;
+}
+
+.s-sky {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	background: linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
+}
+
+.s-empty {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	margin: 0;
+	color: rgba(255, 255, 255, 0.7);
+	font-size: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.scene,
+	.s-win,
+	.scene-log span {
+		animation: none;
+	}
+}
+
+/* A push button and a document icon, for any scene. */
+
+.s-btn {
+	all: unset;
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 22px;
+	padding: 0 10px;
+	border-radius: 6px;
+	cursor: default;
+	color: var(--app-text);
+	font: 500 12px/1 var(--sys);
+	white-space: nowrap;
+	background: var(--app-control);
+	box-shadow:
+		0 0 0 0.5px rgba(0, 0, 0, 0.25),
+		0 1px 1px rgba(0, 0, 0, 0.12);
+}
+
+.s-btn:active {
+	background: var(--app-control-hi);
+}
+
+.s-btn.primary {
+	color: #fff;
+	background: var(--app-blue);
+}
+
+.s-btn:disabled {
+	opacity: 0.45;
+}
+
+.s-btn:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+.s-file-icon {
+	flex-shrink: 0;
+	display: block;
+	filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.2));
+}
+
+/* ---------- Windows ---------- */
+
+.s-skyview {
+	position: absolute;
+	inset: 0;
+}
+
+.s-caption {
+	position: absolute;
+	left: 12px;
+	bottom: 10px;
+	color: #fff;
+	font-weight: 600;
+	font-size: 13px;
+}
+
+.s-inspector {
+	display: grid;
+	gap: 0;
+	margin: 0;
+	padding: 10px 14px;
+}
+
+.s-inspector div {
+	display: flex;
+	justify-content: space-between;
+	padding: 6px 0;
+	border-bottom: 1px solid var(--app-sep);
+}
+
+.s-inspector dt {
+	color: var(--app-dim);
+}
+
+.s-inspector dd {
+	margin: 0;
+	font-weight: 600;
+}
+
+.s-inspector p {
+	margin: 10px 0 0;
+	color: var(--app-dim);
+	font-size: 11.5px;
+}
+
+@keyframes scene-in {
+	from {
+		opacity: 0;
+	}
+}
+
+@keyframes win-open {
+	from {
+		opacity: 0;
+		transform: scale(0.94);
+	}
+}
+
+@keyframes log-in {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+}

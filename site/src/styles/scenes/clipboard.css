@@ -1,0 +1,163 @@
+/* The clipboard scene on the landing page. */
+
+.s-clip-note,
+.s-clip-finder,
+.s-clip-viewer {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.s-clip-note {
+	padding: 12px 14px 0;
+	gap: 6px;
+}
+
+.s-clip-note p {
+	margin: 0;
+	font-size: 14px;
+}
+
+.s-clip-pasted {
+	color: var(--app-dim);
+	animation: s-clip-in 240ms ease-out;
+}
+
+.s-clip-pasted::before {
+	content: '';
+	display: inline-block;
+	width: 3px;
+	height: 12px;
+	margin-right: 6px;
+	vertical-align: -1px;
+	border-radius: 2px;
+	background: var(--app-blue);
+}
+
+.s-clip-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: auto;
+	padding: 8px 10px;
+	border-top: 1px solid var(--app-sep);
+}
+
+.s-clip-note .s-clip-actions {
+	margin: auto -14px 0;
+}
+
+.s-clip-actions small {
+	margin-right: auto;
+	color: var(--app-dim);
+	font-size: 11px;
+}
+
+.s-clip-files {
+	display: flex;
+	gap: 10px;
+	margin: 0;
+	padding: 8px 12px 0;
+	list-style: none;
+}
+
+.s-clip-file {
+	all: unset;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 3px;
+	width: 74px;
+	padding: 6px 2px 4px;
+	border-radius: 6px;
+}
+
+.s-clip-file span {
+	max-width: 100%;
+	padding: 1px 5px;
+	overflow: hidden;
+	border-radius: 4px;
+	font-size: 11px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.s-clip-file[aria-pressed='true'] {
+	background: var(--app-row);
+	box-shadow: 0 0 0 1px var(--app-sep) inset;
+}
+
+.s-clip-file[aria-pressed='true'] span {
+	color: #fff;
+	background: var(--app-blue);
+}
+
+.s-clip-file:focus-visible {
+	outline: 2px solid var(--accent);
+}
+
+.s-clip-none {
+	flex: 1;
+	display: grid;
+	place-items: center;
+	margin: 0;
+	color: var(--app-dim);
+}
+
+.s-clip-types {
+	flex: 1;
+	margin: 0;
+	padding: 6px 10px;
+	overflow: hidden;
+	animation: s-clip-flash 700ms ease-out;
+}
+
+.s-clip-types div {
+	padding: 6px 2px;
+	border-bottom: 1px solid var(--app-sep);
+	animation: s-clip-in 260ms ease-out backwards;
+}
+
+.s-clip-types div:nth-child(2) {
+	animation-delay: 60ms;
+}
+
+.s-clip-types div:nth-child(3) {
+	animation-delay: 120ms;
+}
+
+.s-clip-types dt {
+	color: var(--app-dim);
+	font-size: 11px;
+}
+
+.s-clip-types dd {
+	margin: 2px 0 0;
+	overflow: hidden;
+	font: 500 12px/1.3 var(--mono);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.s-clip-pasted,
+	.s-clip-types,
+	.s-clip-types div {
+		animation: none;
+	}
+}
+
+@keyframes s-clip-in {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+}
+
+@keyframes s-clip-flash {
+	from {
+		background: color-mix(in srgb, var(--app-blue) 22%, transparent);
+	}
+}

@@ -1,9 +1,8 @@
 import { useState } from 'react';
 
-import { docsArt } from '@/lib/og-art';
-
 import { apiGroups } from './data';
 import { Code } from './highlight';
+import { SceneFrame } from './scenes/frame';
 
 import type { KeyboardEvent } from 'react';
 
@@ -62,9 +61,7 @@ export function DesktopApis() {
 					))}
 				</ul>
 				<div className="api-code">
-					<div aria-hidden className="api-art" key={item.href}>
-						{docsArt(item.href.replace('/docs/', '').split('/'))}
-					</div>
+					<SceneFrame href={item.href} key={item.href} />
 					<div className="file">
 						<code>{`import { ${item.imports} } from 'nitro-ui-desktop'`}</code>
 						<a className="textlink" href={item.href}>

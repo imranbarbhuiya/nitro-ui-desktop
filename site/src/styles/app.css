@@ -9,6 +9,17 @@
 @import './transitions.css';
 @import './control-preview.css';
 @import './parity-map.css';
+@import './scenes.css';
+@import './scenes/menus.css';
+@import './scenes/toolbars.css';
+@import './scenes/tray.css';
+@import './scenes/notifications.css';
+@import './scenes/dock.css';
+@import './scenes/shortcuts.css';
+@import './scenes/dialogs.css';
+@import './scenes/clipboard.css';
+@import './scenes/drop.css';
+@import './scenes/shell.css';
 
 @source '../../node_modules/fumadocs-ui/dist/**/*.js';
 @source '../../node_modules/fumadocs-twoslash/dist/**/*.js';
@@ -28,19 +39,6 @@
 	line boxes, so the swap doesn't move anything. Measured in Chromium: Funnel Sans at 400 and Funnel Display at
 	600 against Arial, Geist Mono at 500 against Courier New.
 */
-/* The social images' drawings name their fonts as Takumi registers them; the landing page draws them too. */
-@font-face {
-	font-family: 'Funnel Sans';
-	font-weight: 300 800;
-	src: url('@fontsource-variable/funnel-sans/files/funnel-sans-latin-wght-normal.woff2') format('woff2');
-}
-
-@font-face {
-	font-family: 'Geist Mono';
-	font-weight: 100 900;
-	src: url('@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2') format('woff2');
-}
-
 @font-face {
 	font-family: 'Funnel Sans Fallback';
 	src: local('Arial');

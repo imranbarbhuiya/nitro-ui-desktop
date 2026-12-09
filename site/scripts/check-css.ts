@@ -10,7 +10,7 @@ import { transform } from 'lightningcss';
 const dir = path.join(import.meta.dirname, '../src/styles');
 let failed = false;
 
-for (const name of (await readdir(dir)).filter((file) => file.endsWith('.css'))) {
+for (const name of (await readdir(dir, { recursive: true })).filter((file) => file.endsWith('.css'))) {
 	const file = path.join(dir, name);
 	try {
 		transform({ filename: file, code: await readFile(file), minify: true });

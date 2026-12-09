@@ -1,0 +1,237 @@
+/* The Toolbars and sidebars scene on the landing page. */
+
+.s-tb-win .s-titlebar {
+	height: 46px;
+	gap: 14px;
+	padding: 0 10px 0 14px;
+}
+
+.s-tb-bar {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	align-items: center;
+	gap: 8px;
+}
+
+.s-tb-icon {
+	width: 16px;
+	height: 16px;
+	flex-shrink: 0;
+}
+
+.s-tb-button {
+	all: unset;
+	display: grid;
+	place-items: center;
+	width: 28px;
+	height: 24px;
+	border-radius: 6px;
+	color: var(--app-dim);
+	cursor: default;
+}
+
+.s-tb-button:hover {
+	background: var(--app-row);
+	color: var(--app-text);
+}
+
+.s-tb-button[aria-pressed='false'] {
+	color: var(--app-text);
+}
+
+.s-tb-button:focus-visible,
+.s-tb-side button:focus-visible,
+.s-tb-list button:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+
+.s-tb-heading {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	flex-direction: column;
+	margin-left: 4px;
+	line-height: 1.15;
+}
+
+.s-tb-heading b {
+	font-size: 13px;
+}
+
+.s-tb-heading span {
+	color: var(--app-dim);
+	font-size: 11px;
+}
+
+.s-tb-search {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	width: 150px;
+	height: 24px;
+	padding: 0 8px;
+	border-radius: 6px;
+	color: var(--app-dim);
+	background: var(--app-row);
+	box-shadow: 0 0 0 0.5px var(--app-sep) inset;
+	cursor: text;
+}
+
+.s-tb-search:focus-within {
+	box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--app-blue) 55%, transparent);
+}
+
+.s-tb-search .s-tb-icon {
+	width: 13px;
+	height: 13px;
+}
+
+.s-tb-search input {
+	all: unset;
+	width: 100%;
+	min-width: 0;
+	color: var(--app-text);
+	font: 400 12.5px/1 var(--sys);
+	user-select: text;
+}
+
+.s-tb-search input::placeholder {
+	color: var(--app-dim);
+}
+
+.s-tb-search input::-webkit-search-cancel-button {
+	display: none;
+}
+
+.s-tb-body {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	grid-template-columns: 158px minmax(0, 1fr);
+	transition: grid-template-columns 220ms ease;
+}
+
+.s-tb-body.collapsed {
+	grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.s-tb-side {
+	overflow: hidden;
+	padding: 8px 8px;
+	background: var(--app-sidebar);
+	border-right: 1px solid var(--app-sep);
+	white-space: nowrap;
+}
+
+.s-tb-body.collapsed .s-tb-side {
+	padding-inline: 0;
+	border-right: 0;
+}
+
+.s-tb-side p {
+	margin: 6px 6px 3px;
+	color: var(--app-dim);
+	font-size: 10.5px;
+	font-weight: 600;
+}
+
+.s-tb-side button {
+	all: unset;
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	width: 100%;
+	height: 24px;
+	padding: 0 7px;
+	border-radius: 6px;
+	cursor: default;
+}
+
+.s-tb-side button .s-tb-icon {
+	color: var(--app-blue);
+}
+
+.s-tb-side button[aria-current='true'] {
+	background: var(--app-control-hi);
+}
+
+.s-tb-side button span:first-of-type {
+	flex: 1;
+}
+
+.s-tb-count {
+	color: var(--app-dim);
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+}
+
+.s-tb-list {
+	margin: 0;
+	padding: 6px 8px;
+	overflow: auto;
+	list-style: none;
+}
+
+.s-tb-list button {
+	all: unset;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	width: 100%;
+	padding: 6px 10px;
+	border-radius: 6px;
+	cursor: default;
+}
+
+.s-tb-list li {
+	position: relative;
+}
+
+.s-tb-list li + li::before {
+	content: '';
+	position: absolute;
+	top: 0;
+	right: 10px;
+	left: 10px;
+	height: 1px;
+	background: var(--app-sep);
+}
+
+.s-tb-list li:has(button[aria-pressed='true'])::before,
+.s-tb-list li:has(button[aria-pressed='true']) + li::before {
+	display: none;
+}
+
+.s-tb-list button b {
+	font-size: 12.5px;
+}
+
+.s-tb-list button span {
+	color: var(--app-dim);
+	font-size: 11.5px;
+}
+
+.s-tb-list button[aria-pressed='true'] {
+	background: var(--app-blue);
+	color: #fff;
+}
+
+.s-tb-list button[aria-pressed='true'] span {
+	color: rgba(255, 255, 255, 0.8);
+}
+
+.s-tb-none {
+	padding: 24px 10px;
+	color: var(--app-dim);
+	text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.s-tb-body {
+		transition: none;
+	}
+}

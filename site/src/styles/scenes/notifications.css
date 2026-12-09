@@ -1,0 +1,203 @@
+/* The Notifications scene on the landing page: a permission alert, then banners in the top-right corner. */
+
+.s-note-sky {
+	position: absolute;
+	inset: 0;
+}
+
+.s-note-stack {
+	position: absolute;
+	top: 32px;
+	right: 10px;
+	z-index: 30;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: 272px;
+}
+
+.s-note-banner {
+	position: relative;
+	border-radius: 14px;
+	background: color-mix(in srgb, var(--app-window) 82%, transparent);
+	backdrop-filter: blur(20px) saturate(1.4);
+	box-shadow:
+		0 0 0 0.5px rgba(0, 0, 0, 0.35),
+		0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+		0 10px 26px rgba(0, 0, 0, 0.35);
+	animation: note-in 420ms cubic-bezier(0.2, 0.9, 0.25, 1.08);
+}
+
+.s-note-body {
+	all: unset;
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	padding: 10px 12px;
+	border-radius: 14px;
+	cursor: pointer;
+}
+
+.s-note-body:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.s-note-icon {
+	flex-shrink: 0;
+	border-radius: 7px;
+}
+
+.s-note-text {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	flex-direction: column;
+	gap: 1px;
+	color: var(--app-text);
+	font-size: 12.5px;
+}
+
+.s-note-head {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.s-note-head span {
+	color: var(--app-dim);
+	font-size: 11.5px;
+}
+
+.s-note-close {
+	all: unset;
+	position: absolute;
+	top: -6px;
+	left: -6px;
+	display: grid;
+	place-items: center;
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	background: var(--app-control-hi);
+	color: var(--app-text);
+	font: 600 12px/1 var(--sys);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity 120ms;
+}
+
+.s-note-banner:hover .s-note-close,
+.s-note-close:focus-visible {
+	opacity: 1;
+}
+
+.s-note-close:focus-visible {
+	outline: 2px solid var(--accent);
+}
+
+.s-note-scrim {
+	position: absolute;
+	inset: 0;
+	z-index: 40;
+	display: grid;
+	place-items: center;
+	background: rgba(0, 0, 0, 0.18);
+	animation: note-fade 160ms ease-out;
+}
+
+.s-note-alert {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	width: 246px;
+	padding: 18px 16px 14px;
+	border-radius: 14px;
+	text-align: center;
+	color: var(--app-text);
+	background: color-mix(in srgb, var(--app-window) 92%, transparent);
+	backdrop-filter: blur(20px);
+	box-shadow:
+		0 0 0 0.5px rgba(0, 0, 0, 0.4),
+		0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+		0 20px 50px rgba(0, 0, 0, 0.5);
+	animation: note-pop 220ms cubic-bezier(0.2, 0.9, 0.25, 1.15);
+}
+
+.s-note-alert img {
+	border-radius: 10px;
+}
+
+.s-note-alert b {
+	font-size: 13px;
+	line-height: 1.3;
+}
+
+.s-note-alert p {
+	margin: 0;
+	color: var(--app-dim);
+	font-size: 11px;
+	line-height: 1.35;
+}
+
+.s-note-actions {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 8px;
+	width: 100%;
+	margin-top: 6px;
+}
+
+.s-note-actions button {
+	all: unset;
+	padding: 5px 0;
+	border-radius: 7px;
+	text-align: center;
+	font-size: 12.5px;
+	font-weight: 500;
+	color: var(--app-text);
+	background: var(--app-control-hi);
+	cursor: pointer;
+}
+
+.s-note-actions button.default {
+	color: #fff;
+	background: var(--app-blue);
+}
+
+.s-note-actions button:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.s-note-banner,
+	.s-note-scrim,
+	.s-note-alert {
+		animation: none;
+	}
+}
+
+@keyframes note-in {
+	from {
+		opacity: 0;
+		transform: translateX(110%);
+	}
+}
+
+@keyframes note-fade {
+	from {
+		opacity: 0;
+	}
+}
+
+@keyframes note-pop {
+	from {
+		opacity: 0;
+		transform: scale(0.9);
+	}
+}

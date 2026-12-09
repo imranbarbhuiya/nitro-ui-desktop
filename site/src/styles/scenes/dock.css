@@ -1,0 +1,270 @@
+/* The Dock and app scene on the landing page: a magnifying Dock, Skylog's badge, bounce and Dock menu. */
+
+.s-dock-doc {
+	all: unset;
+	position: absolute;
+	top: 58px;
+	left: 54px;
+	z-index: 25;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+	width: 70px;
+	cursor: grab;
+	touch-action: none;
+	transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.s-dock-doc.dragging {
+	cursor: grabbing;
+	transition: none;
+	filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.45));
+}
+
+.s-dock-doc svg {
+	width: 36px;
+	height: 44px;
+}
+
+.s-dock-doc span {
+	padding: 1px 5px;
+	border-radius: 4px;
+	color: #fff;
+	font-size: 11.5px;
+	font-weight: 500;
+	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+.s-dock-doc:focus-visible span {
+	background: var(--app-blue);
+	text-shadow: none;
+}
+
+.s-dock-bar {
+	position: absolute;
+	bottom: 8px;
+	left: 50%;
+	z-index: 20;
+	display: flex;
+	align-items: flex-end;
+	gap: 6px;
+	padding: 5px 7px 6px;
+	border-radius: 17px;
+	background: rgba(255, 255, 255, 0.16);
+	backdrop-filter: blur(18px) saturate(1.5);
+	box-shadow:
+		0 0 0 0.5px rgba(0, 0, 0, 0.35),
+		0 0 0 1px rgba(255, 255, 255, 0.14) inset,
+		0 10px 30px rgba(0, 0, 0, 0.3);
+	transform: translateX(-50%);
+}
+
+.s-dock-slot {
+	display: flex;
+	align-items: flex-end;
+	gap: 6px;
+}
+
+.s-dock-sep {
+	align-self: stretch;
+	width: 1px;
+	margin: 2px 6px 2px 0;
+	background: rgba(255, 255, 255, 0.3);
+}
+
+.s-dock-item {
+	position: relative;
+	transition:
+		width 90ms ease-out,
+		height 90ms ease-out;
+}
+
+.s-dock-icon {
+	all: unset;
+	position: absolute;
+	inset: 0;
+	display: block;
+	border-radius: 22%;
+}
+
+button.s-dock-icon {
+	cursor: pointer;
+}
+
+button.s-dock-icon:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.s-dock-icon svg,
+.s-dock-icon img,
+.s-dock-jump {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+.s-dock-icon svg,
+.s-dock-icon img {
+	filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35));
+}
+
+.s-dock-icon.over {
+	outline: 2px solid rgba(255, 255, 255, 0.85);
+	outline-offset: 3px;
+	background: rgba(255, 255, 255, 0.18);
+}
+
+.s-dock-jump.go {
+	animation: dock-bounce 620ms cubic-bezier(0.3, 0, 0.3, 1);
+}
+
+.s-dock-badge {
+	position: absolute;
+	top: -5px;
+	right: -6px;
+	display: grid;
+	place-items: center;
+	min-width: 19px;
+	height: 19px;
+	padding: 0 5px;
+	border-radius: 10px;
+	color: #fff;
+	background: #ff3b30;
+	font: 600 11.5px/1 var(--sys);
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+	animation: dock-badge 380ms cubic-bezier(0.2, 0.9, 0.3, 1.5);
+}
+
+.s-dock-name {
+	position: absolute;
+	bottom: calc(100% + 12px);
+	left: 50%;
+	padding: 3px 9px;
+	border-radius: 6px;
+	white-space: nowrap;
+	color: var(--app-text);
+	background: color-mix(in srgb, var(--app-window) 88%, transparent);
+	box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.35);
+	font-size: 12px;
+	opacity: 0;
+	pointer-events: none;
+	transform: translateX(-50%);
+	transition: opacity 100ms;
+}
+
+.s-dock-item:hover .s-dock-name {
+	opacity: 1;
+}
+
+.s-dock-item:has(.s-dock-menu) .s-dock-name {
+	display: none;
+}
+
+.s-dock-dot {
+	position: absolute;
+	bottom: -5px;
+	left: 50%;
+	width: 4px;
+	height: 4px;
+	margin-left: -2px;
+	border-radius: 50%;
+	background: rgba(255, 255, 255, 0.85);
+}
+
+.s-dock-menu {
+	position: absolute;
+	bottom: calc(100% + 12px);
+	left: 50%;
+	z-index: 5;
+	display: flex;
+	flex-direction: column;
+	width: 168px;
+	padding: 5px;
+	border-radius: 9px;
+	color: var(--app-text);
+	background: color-mix(in srgb, var(--app-window) 90%, transparent);
+	backdrop-filter: blur(18px);
+	box-shadow:
+		0 0 0 0.5px rgba(0, 0, 0, 0.4),
+		0 0 0 1px rgba(255, 255, 255, 0.07) inset,
+		0 12px 30px rgba(0, 0, 0, 0.4);
+	transform: translateX(-50%);
+	animation: dock-menu 140ms ease-out;
+}
+
+.s-dock-menu button {
+	all: unset;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 3px 8px 3px 4px;
+	border-radius: 5px;
+	font-size: 12.5px;
+	cursor: default;
+}
+
+.s-dock-menu button span {
+	width: 14px;
+	text-align: center;
+	font-size: 11px;
+}
+
+.s-dock-menu button:hover,
+.s-dock-menu button:focus-visible {
+	color: #fff;
+	background: var(--app-blue);
+}
+
+.s-dock-menu hr {
+	width: calc(100% - 16px);
+	margin: 4px 8px;
+	border: 0;
+	border-top: 1px solid var(--app-sep);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.s-dock-item,
+	.s-dock-doc {
+		transition: none;
+	}
+
+	.s-dock-jump.go,
+	.s-dock-badge,
+	.s-dock-menu {
+		animation: none;
+	}
+}
+
+@keyframes dock-bounce {
+	0%,
+	100% {
+		transform: translateY(0);
+	}
+	30% {
+		transform: translateY(-26px);
+	}
+	55% {
+		transform: translateY(0);
+	}
+	72% {
+		transform: translateY(-9px);
+	}
+	86% {
+		transform: translateY(0);
+	}
+}
+
+@keyframes dock-badge {
+	from {
+		transform: scale(0);
+	}
+}
+
+@keyframes dock-menu {
+	from {
+		opacity: 0;
+		transform: translate(-50%, 4px);
+	}
+}

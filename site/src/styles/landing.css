@@ -1699,33 +1699,6 @@
 	.api-code {
 		min-width: 0;
 	}
-	/* The same drawings as the docs' social images, on a dark desktop in both themes, like a Mac's wallpaper. */
-	.api-art {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		height: 340px;
-		margin-bottom: 22px;
-		overflow: hidden;
-		border-radius: 14px;
-		border: 1px solid var(--line);
-		background:
-			radial-gradient(60% 70% at 50% 100%, color-mix(in srgb, var(--l-shell) 26%, transparent), transparent 70%),
-			radial-gradient(50% 60% at 15% 0%, color-mix(in srgb, var(--l-window) 18%, transparent), transparent 70%),
-			linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
-		animation: art-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
-	}
-	.api-art > * {
-		zoom: 0.78;
-	}
-	.api-art div {
-		display: flex;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.api-art {
-			animation: none;
-		}
-	}
 	.api-code .file {
 		display: flex;
 		justify-content: space-between;
@@ -2097,12 +2070,5 @@
 	}
 	50% {
 		opacity: 0.15;
-	}
-}
-
-@keyframes art-in {
-	from {
-		opacity: 0;
-		transform: scale(0.985);
 	}
 }
