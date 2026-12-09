@@ -6,6 +6,7 @@ declare module 'virtual:project-data' {
 		minimumMacOS: string;
 		bench: {
 			chart?: string;
+			thumbs?: { src: string; width: number }[];
 			hardware?: string;
 			date?: string;
 			version?: string;

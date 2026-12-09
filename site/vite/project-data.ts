@@ -1,6 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { render } from 'takumi-js';
+import { image } from 'takumi-js/helpers';
+
 import { repoRoot } from './remark-guides.ts';
 
 import { guidesPackage } from '../src/lib/guides.ts';
@@ -12,12 +15,19 @@ const resolvedId = `\0${moduleId}`;
 
 const benchRepository = 'imranbarbhuiya/nitro-ui-desktop-bench';
 const benchReadme = `https://raw.githubusercontent.com/${benchRepository}/main/README.md`;
-/** Where the downloaded chart is written in the client build. */
-const chartFile = 'bench/chart.png';
+/**
+ * The downloaded PNG is about 2,640 px wide and 750 KB. The build ships it as WebP: at full width for the dialog,
+ * and at the landing page thumbnail's 1x and 2x widths.
+ */
+const chartFile = 'bench/chart.webp';
+const thumbWidths = [660, 1_320];
+const webpQuality = 75;
 
 export interface Bench {
-	/** The chart's URL on the site, or `undefined` when the bench repository couldn't be read at build time. */
+	/** The full-size chart's URL on the site, or `undefined` when the bench repository couldn't be read at build time. */
 	chart?: string;
+	/** Smaller copies of the chart for the thumbnail, in the build only. */
+	thumbs?: { src: string; width: number }[];
 	/** Hardware the chart was measured on, from the bench README's "Ran on" line. */
 	hardware?: string;
 	/** Date of the run, from the bench README's "Last updated" line. */
@@ -65,7 +75,18 @@ async function readBench(): Promise<{ bench: Bench; chart?: Uint8Array; chartUrl
 		const hardware = ranOn ? stripMarkdown(ranOn).split(/,\s*/).slice(0, 2).join(', ') : undefined;
 		const version = /nitro-ui-macos \d[\w.-]*/.exec(imageAlt)?.[0];
 		const chart = new Uint8Array(await chartResponse.arrayBuffer());
-		return { bench: { chart: `/${chartFile}`, date, hardware, version, ...pngSize(chart) }, chart, chartUrl };
+		return {
+			bench: {
+				chart: `/${chartFile}`,
+				thumbs: thumbWidths.map((width) => ({ src: `/${thumbFile(width)}`, width })),
+				date,
+				hardware,
+				version,
+				...pngSize(chart),
+			},
+			chart,
+			chartUrl,
+		};
 	} catch (error) {
 		console.warn(
 			`[project-data] Couldn't read the benchmark results, the section links to the repository only: ${String(error)}`,
@@ -74,12 +95,22 @@ async function readBench(): Promise<{ bench: Bench; chart?: Uint8Array; chartUrl
 	}
 }
 
+function thumbFile(width: number) {
+	return chartFile.replace(/\.webp$/, `-${width}.webp`);
+}
+
+/** The chart re-encoded as WebP at `width`, keeping its aspect ratio. */
+async function chartWebp(png: Uint8Array, size: { width: number; height: number }, width: number) {
+	const height = Math.round((size.height * width) / size.width);
+	return render(image({ src: png, width, height }), { width, height, format: 'webp', quality: webpQuality });
+}
+
 /**
  * Build-time facts about the project, exposed as `virtual:project-data`: the supported NitroUI version and macOS
  * minimum (read from the package source, never hard-coded) and the latest benchmark chart, downloaded once per build.
  */
 export function projectData(): Plugin {
-	let loaded: Promise<{ code: string; chart?: Uint8Array; chartUrl?: string }> | undefined;
+	let loaded: Promise<{ code: string; chart?: Uint8Array; size: { width?: number; height?: number } }> | undefined;
 	let isBuild = false;
 
 	const load = async () => {
@@ -99,10 +130,10 @@ export function projectData(): Plugin {
 		const data = {
 			nitroUiVersion,
 			minimumMacOS,
-			// In dev the chart loads straight from GitHub; the build ships its own copy.
-			bench: isBuild || !bench.chartUrl ? bench.bench : { ...bench.bench, chart: bench.chartUrl },
+			// In dev the chart loads straight from GitHub; the build ships its own copies.
+			bench: isBuild || !bench.chartUrl ? bench.bench : { ...bench.bench, chart: bench.chartUrl, thumbs: undefined },
 		};
-		return { code: `export default ${JSON.stringify(data)};`, chart: bench.chart, chartUrl: bench.chartUrl };
+		return { code: `export default ${JSON.stringify(data)};`, chart: bench.chart, size: bench.bench };
 	};
 
 	return {
@@ -121,8 +152,16 @@ export function projectData(): Plugin {
 		async generateBundle() {
 			if (this.environment.name !== 'client') return;
 			loaded ??= load();
-			const { chart } = await loaded;
-			if (chart) this.emitFile({ type: 'asset', fileName: chartFile, source: chart });
+			const { chart, size } = await loaded;
+			if (!chart || !size.width || !size.height) return;
+			const full = { width: size.width, height: size.height };
+			const files = [
+				{ fileName: chartFile, width: full.width },
+				...thumbWidths.map((width) => ({ fileName: thumbFile(width), width })),
+			];
+			for (const { fileName, width } of files) {
+				this.emitFile({ type: 'asset', fileName, source: await chartWebp(chart, full, width) });
+			}
 		},
 	};
 }
