@@ -239,10 +239,11 @@ A configured `icon`, `infoPlist`, or `entitlements` path must exist; the build d
 
 ```text
 Invalid macos/config.json:
-  bundleID: Unrecognized key: "bundleID"
+  bundleId: Invalid input: expected string, received undefined
+  Unrecognized key: "bundleID"
 ```
 
-Every command that reads the file lists each problem, prefixed with its field when it belongs to one. Unknown fields are errors, reported without a field prefix, so check the spelling against [Configuration](configuration.md#type).
+Every command that reads the file lists each problem, prefixed with its field when it belongs to one. Unknown fields are errors, reported without a field prefix, so check the spelling against [Configuration](configuration.md#type). A misspelled required field, as here, also reports the real field as missing.
 
 ### Stale build or codegen state
 
