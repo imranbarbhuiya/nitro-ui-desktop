@@ -39,7 +39,7 @@ nitro-ui-macos create <AppName> [--no-install] [--package <spec>]
 | `--no-install` | Off | Skip `bun install` and `prepare`. Run them yourself later. |
 | `--package <spec>` | The running `nitro-ui-macos` version | Dependency spec written for `nitro-ui-macos` in the new `package.json`, such as a version, a tarball path, or a git URL. |
 
-`create` runs `bunx create-nitro-ui@0.3.0 <dir> --no-install`, adds `nitro-ui-macos` to `dependencies`, runs `init`, then runs `bun install` and `prepare`.
+`create` runs `bunx create-nitro-ui@0.4.0 <dir> --no-install`, adds `nitro-ui-macos` to `dependencies`, runs `init`, then runs `bun install` and `prepare`.
 
 ## `init`
 

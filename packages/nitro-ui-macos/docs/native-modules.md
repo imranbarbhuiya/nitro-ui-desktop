@@ -72,8 +72,8 @@ Run `bun run macos:prepare` after you change either list.
 
 | Library | Result |
 | --- | --- |
-| `nitro-networking` 0.3.0, `nitro-ui-glass` 0.3.0 | Work. |
-| `nitro-mmkv` 0.3.0 | Works. Data is stored in Application Support under the app's bundle identifier, in `mmkv/`. |
+| `nitro-networking` 0.4.0, `nitro-ui-glass` 0.4.0 | Work. |
+| `nitro-mmkv` 0.4.0 | Works. Data is stored in Application Support under the app's bundle identifier, in `mmkv/`. |
 | `nitro-sqlite` 11.0.0-alpha.1 | Works with `nativeModules.include`. Outside the App Sandbox it defaults to Documents, so set `NitroSQLite_DatabaseLocation` to `ApplicationSupport` in `macos/Info.plist` and pass your own `location`. |
 | `nitro-motion` 0.1.0, `@nitro-ui-native-components/pressable` 0.1.0 | JavaScript only. They load and render. |
 | `nitro-keychain` 0.1.0 | Compiles and links. |

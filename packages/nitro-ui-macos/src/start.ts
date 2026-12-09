@@ -116,6 +116,10 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
     appConfig.ios.scheme,
     '--react-compiler',
     String(appConfig.reactCompiler),
+    '--root',
+    resolve(root),
+    '--plugins',
+    JSON.stringify(appConfig.bundler.plugins),
   ]
 
   console.log(

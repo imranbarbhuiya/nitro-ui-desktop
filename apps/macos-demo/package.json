@@ -15,13 +15,13 @@
   },
   "dependencies": {
     "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
-    "nitro-ui-core": "0.3.0",
+    "nitro-ui-core": "0.4.0",
     "nitro-ui-desktop": "workspace:*",
-    "nitro-ui-glass": "0.3.0",
+    "nitro-ui-glass": "0.4.0",
     "nitro-ui-macos": "workspace:*",
-    "nitro-ui-navigation": "0.3.0",
-    "nitro-ui-renderer": "0.3.0",
-    "nitro-ui-runtime": "0.3.0",
+    "nitro-ui-navigation": "0.4.0",
+    "nitro-ui-renderer": "0.4.0",
+    "nitro-ui-runtime": "0.4.0",
     "react": "19.3.0"
   },
   "devDependencies": {

@@ -1,0 +1,88 @@
+import { describe, expect, test } from 'bun:test'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { readOptionalAppConfig } from '../src/config'
+import { packageDirectory, packageRoot } from '../src/packageDirectory'
+import { runCapture } from '../src/run'
+
+describe('bundler plugins from app.json', () => {
+  test('defaults to none and rejects an entry that is not a module or [module, options]', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nitro-macos-plugins-config-'))
+    try {
+      expect((await readOptionalAppConfig(root)).bundler.plugins).toEqual([])
+      await writeFile(join(root, 'app.json'), JSON.stringify({ bundler: { plugins: ['./a.ts', ['b', { verbose: true }]] } }))
+      expect((await readOptionalAppConfig(root)).bundler.plugins).toEqual(['./a.ts', ['b', { verbose: true }]])
+      await writeFile(join(root, 'app.json'), JSON.stringify({ bundler: { plugins: [42] } }))
+      await expect(readOptionalAppConfig(root)).rejects.toThrow('bundler.plugins.0')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('the build worker runs them in the macOS bundle, with their options', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nitro-macos-plugins-build-'))
+    try {
+      const bundlerDir = packageDirectory('nitro-ui-bundler', [packageRoot()])
+      const coreDir = packageDirectory('nitro-ui-core', [packageRoot()])
+      await mkdir(join(root, 'node_modules'), { recursive: true })
+      await symlink(coreDir, join(root, 'node_modules/nitro-ui-core'))
+      await writeFile(
+        join(root, 'greeting.ts'),
+        `export default function greeting(context, options) {
+  return {
+    name: 'greeting',
+    resolveId(id) { return id === 'virtual:greeting' ? '\\0greeting' : null },
+    load(id) {
+      if (id !== '\\0greeting') return null
+      const value = { text: options.text, platform: context.platform, mode: context.mode }
+      return { code: 'export default ' + JSON.stringify(value), moduleType: 'js' }
+    },
+  }
+}
+`,
+      )
+      const entry = join(root, 'app.ts')
+      await writeFile(
+        entry,
+        `import { Platform } from 'nitro-ui-core'
+import greeting from 'virtual:greeting'
+export const os = Platform.OS
+export const fromPlugin = greeting
+`,
+      )
+      const output = join(root, 'bundle.js')
+      const result = await runCapture(
+        [
+          process.execPath,
+          '--preload',
+          resolve(import.meta.dir, '../src/preload.ts'),
+          resolve(import.meta.dir, '../src/bundleWorker.ts'),
+          '--bundler', bundlerDir,
+          '--mode', 'debug',
+          '--entry', entry,
+          '--output', output,
+          '--asset-catalog', join(root, 'Images.xcassets'),
+          '--react-compiler', 'false',
+          '--root', root,
+          '--plugins', JSON.stringify([['./greeting.ts', { text: 'hello from a plugin' }]]),
+        ],
+        {
+          cwd: packageRoot(),
+          env: { ...process.env, NITRO_UI_MACOS_BUNDLER_INLINE_PLATFORM: join(bundlerDir, 'src/inlinePlatform.ts') },
+        },
+      )
+      if (result.exitCode !== 0) {
+        throw new Error(`bundleWorker failed (${result.exitCode}):\n${result.stdout}\n${result.stderr}`)
+      }
+      const bundled = await Bun.file(output).text()
+      expect(bundled).toContain('hello from a plugin')
+      // The plugin sees the iOS build the macOS bundle is made from; Platform.OS still becomes 'macos'.
+      expect(bundled).toContain('"platform": "ios"')
+      expect(bundled).toContain('"development"')
+      expect(bundled).toMatch(/os = "macos"/)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})

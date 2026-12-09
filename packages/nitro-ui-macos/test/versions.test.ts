@@ -40,9 +40,9 @@ describe('version checks', () => {
   })
 
   test('assertExactSupportedVersion rejects mismatched versions clearly', () => {
-    expect(() => assertExactSupportedVersion('nitro-ui-core', '0.3.0', '0.3.0')).not.toThrow()
-    expect(() => assertExactSupportedVersion('nitro-ui-core', '0.3.1', '0.3.0')).toThrow(
-      /Unsupported nitro-ui-core version 0\.3\.1 \(expected 0\.3\.0\)/,
+    expect(() => assertExactSupportedVersion('nitro-ui-core', '0.4.0', '0.4.0')).not.toThrow()
+    expect(() => assertExactSupportedVersion('nitro-ui-core', '0.4.1', '0.4.0')).toThrow(
+      /Unsupported nitro-ui-core version 0\.4\.1 \(expected 0\.4\.0\)/,
     )
     expect(() => assertExactSupportedVersion('nitro-core', '1.0.0', SUPPORTED_NITRO_CORE_VERSION)).toThrow(
       /Unsupported nitro-core version 1\.0\.0/,
@@ -69,14 +69,14 @@ describe('version checks', () => {
     const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-ver-bad-ui-'))
     try {
       await seedValidFixture(dir)
-      await writeFakeNodeModule(dir, 'nitro-ui-renderer', '0.4.0')
+      await writeFakeNodeModule(dir, 'nitro-ui-renderer', '0.5.0')
       await expect(
         verifyInstalledVersions({
           root: dir,
           searchRoots: [dir],
           layoutEngine: 'nitro-ui-layout-starlight',
         }),
-      ).rejects.toThrow(/Unsupported nitro-ui-renderer version 0\.4\.0 \(expected 0\.3\.0\)/)
+      ).rejects.toThrow(/Unsupported nitro-ui-renderer version 0\.5\.0 \(expected 0\.4\.0\)/)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -103,14 +103,14 @@ describe('version checks', () => {
     const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-ver-bad-glass-'))
     try {
       await seedValidFixture(dir)
-      await writeFakeNodeModule(dir, 'nitro-ui-glass', '0.2.9')
+      await writeFakeNodeModule(dir, 'nitro-ui-glass', '0.3.0')
       await expect(
         verifyInstalledVersions({
           root: dir,
           searchRoots: [dir],
           layoutEngine: 'nitro-ui-layout-starlight',
         }),
-      ).rejects.toThrow(/Unsupported nitro-ui-glass version 0\.2\.9 \(expected 0\.3\.0\)/)
+      ).rejects.toThrow(/Unsupported nitro-ui-glass version 0\.3\.0 \(expected 0\.4\.0\)/)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

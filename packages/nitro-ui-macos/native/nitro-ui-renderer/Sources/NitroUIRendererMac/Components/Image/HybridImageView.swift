@@ -60,6 +60,9 @@ final class HybridImageView: HybridImageViewSpec, ImageViewLifecycleDelegate {
     }
   }
 
+  /// Android only. macOS ignores it, as iOS does.
+  var androidEnableHardwareBitmap: Bool?
+
   var resizeMode: ResizeMode? {
     didSet {
       view.resizeMode = resizeMode ?? .cover

@@ -161,11 +161,18 @@ export const macOSConfigSchema = z.strictObject({
 
 type MacOSConfig = z.infer<typeof macOSConfigSchema>
 
+/** An entry of app.json's `bundler.plugins`: a module path or package name, optionally with JSON options. */
+export const bundlerPluginEntrySchema = z.union([z.string().min(1), z.tuple([z.string().min(1), z.unknown()])])
+
+export type BundlerPluginEntry = z.infer<typeof bundlerPluginEntrySchema>
+
 export interface ResolvedMacOSConfig extends MacOSConfig {
   product: string
   entry: string
   layoutEngine: string
   reactCompiler: boolean
+  /** app.json's `bundler.plugins`, which every macOS bundle runs as on iOS. */
+  bundlerPlugins: BundlerPluginEntry[]
   modules: string[]
   iosProject: string
   iosScheme: string
@@ -176,6 +183,9 @@ const optionalAppConfigSchema = z.object({
   layoutEngine: z.string().min(1).default('nitro-ui-layout-starlight'),
   reactCompiler: z.boolean().default(true),
   entry: z.string().min(1).default('src/index.tsx'),
+  bundler: z.object({
+    plugins: z.array(bundlerPluginEntrySchema).default([]),
+  }).prefault({}),
   modules: z.array(z.string().min(1)).default(['Modules/*']),
   ios: z.object({
     project: z.string().min(1).default('ios/NitroUI.xcodeproj'),
@@ -245,6 +255,7 @@ export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig
     entitlements: macConfig.entitlements,
     layoutEngine: appConfig.layoutEngine,
     reactCompiler: appConfig.reactCompiler,
+    bundlerPlugins: appConfig.bundler.plugins,
     modules: appConfig.modules,
     nativeModules: macConfig.nativeModules,
     iosProject: appConfig.ios.project,

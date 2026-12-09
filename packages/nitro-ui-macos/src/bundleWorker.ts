@@ -1,6 +1,12 @@
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
+import { bundlerPluginEntrySchema } from './config'
+
+const appPluginsSchema = z.object({
+  root: z.string(),
+  entries: z.array(bundlerPluginEntrySchema),
+})
 
 const bundlerModuleSchema = z.object({
   bundle: z.function({
@@ -12,6 +18,7 @@ const bundlerModuleSchema = z.object({
         platform: z.enum(['ios', 'android']),
         assetCatalog: z.string(),
         reactCompiler: z.boolean(),
+        appPlugins: appPluginsSchema,
       }),
     ]),
     output: z.unknown(),
@@ -27,6 +34,7 @@ const releaseModuleSchema = z.object({
       z.string(),
       z.enum(['ios', 'android']),
       z.boolean(),
+      appPluginsSchema,
     ]),
     output: z.unknown(),
   }),
@@ -42,6 +50,8 @@ const { values } = parseArgs({
     'asset-catalog': { type: 'string' },
     'framework-source': { type: 'string' },
     'react-compiler': { type: 'string' },
+    root: { type: 'string' },
+    plugins: { type: 'string' },
   },
 })
 
@@ -52,10 +62,17 @@ const output = values.output
 const assetCatalog = values['asset-catalog']
 const frameworkSource = values['framework-source']
 const reactCompiler = values['react-compiler'] !== 'false'
+const root = values.root
+const plugins = values.plugins
 
-if (bundlerDir === undefined || mode === undefined || entry === undefined || output === undefined || assetCatalog === undefined) {
-  throw new Error('bundleWorker requires --bundler, --mode, --entry, --output, and --asset-catalog.')
+if (
+  bundlerDir === undefined || mode === undefined || entry === undefined || output === undefined ||
+  assetCatalog === undefined || root === undefined || plugins === undefined
+) {
+  throw new Error('bundleWorker requires --bundler, --mode, --entry, --output, --asset-catalog, --root, and --plugins.')
 }
+// The app's own bundler plugins from app.json, which the bundler runs before NitroUI's.
+const appPlugins = appPluginsSchema.parse({ root: root, entries: JSON.parse(plugins) })
 
 if (mode === 'release') {
   if (frameworkSource === undefined) {
@@ -64,7 +81,7 @@ if (mode === 'release') {
   const releaseEntry = join(bundlerDir, 'src/release.ts')
   const imported: unknown = await import(releaseEntry)
   const releaseApi = releaseModuleSchema.parse(imported)
-  await releaseApi.bundleStaticFramework(entry, output, frameworkSource, assetCatalog, 'ios', reactCompiler)
+  await releaseApi.bundleStaticFramework(entry, output, frameworkSource, assetCatalog, 'ios', reactCompiler, appPlugins)
 } else if (mode === 'debug') {
   const bundleEntry = join(bundlerDir, 'src/bundle.ts')
   const imported: unknown = await import(bundleEntry)
@@ -74,6 +91,7 @@ if (mode === 'release') {
     platform: 'ios',
     assetCatalog: assetCatalog,
     reactCompiler: reactCompiler,
+    appPlugins: appPlugins,
   })
 } else {
   throw new Error(`Unsupported bundleWorker mode: ${mode}`)

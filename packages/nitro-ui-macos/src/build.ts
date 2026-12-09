@@ -502,6 +502,10 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     assetCatalogPath,
     '--react-compiler',
     String(config.reactCompiler),
+    '--root',
+    resolve(root),
+    '--plugins',
+    JSON.stringify(config.bundlerPlugins),
   ]
   if (frameworkSource !== undefined) {
     workerArgs.push('--framework-source', frameworkSource)

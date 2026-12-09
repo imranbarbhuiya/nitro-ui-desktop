@@ -181,7 +181,7 @@ jobs:
         run: NITRO_MACOS_SELF_TEST=1 bun run nitro-ui-macos run --attach --skip-build --release
 
   consumer-tarballs:
-    name: Pack tarballs and build fresh create-nitro-ui@0.3.0 app
+    name: Pack tarballs and build fresh create-nitro-ui@0.4.0 app
     # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
@@ -207,10 +207,10 @@ jobs:
           (cd packages/nitro-ui-desktop && bun pm pack --destination "$RUNNER_TEMP/tarballs")
           ls -la "$RUNNER_TEMP/tarballs"
 
-      - name: Scaffold consumer app from create-nitro-ui@0.3.0 and install tarballs
+      - name: Scaffold consumer app from create-nitro-ui@0.4.0 and install tarballs
         run: |
           mkdir -p "$RUNNER_TEMP/consumer"
-          bunx create-nitro-ui@0.3.0 "$RUNNER_TEMP/consumer/ConsumerApp" --no-install
+          bunx create-nitro-ui@0.4.0 "$RUNNER_TEMP/consumer/ConsumerApp" --no-install
           MACOS_TGZ=$(ls "$RUNNER_TEMP/tarballs"/nitro-ui-macos-*.tgz)
           DESKTOP_TGZ=$(ls "$RUNNER_TEMP/tarballs"/nitro-ui-desktop-*.tgz)
           cd "$RUNNER_TEMP/consumer/ConsumerApp"
@@ -267,7 +267,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/tarballs"
           (cd packages/nitro-ui-macos && bun pm pack --destination "$RUNNER_TEMP/tarballs")
           (cd packages/nitro-ui-desktop && bun pm pack --destination "$RUNNER_TEMP/tarballs")
-          bunx create-nitro-ui@0.3.0 "$RUNNER_TEMP/ConsumerApp" --no-install
+          bunx create-nitro-ui@0.4.0 "$RUNNER_TEMP/ConsumerApp" --no-install
           cd "$RUNNER_TEMP/ConsumerApp"
           bun add "$RUNNER_TEMP"/tarballs/nitro-ui-macos-*.tgz "$RUNNER_TEMP"/tarballs/nitro-ui-desktop-*.tgz
           bunx nitro-ui-macos init

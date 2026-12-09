@@ -121,6 +121,7 @@ The macOS target reads these fields from the `app.json` that NitroUI apps alread
 | `entry` | `"src/index.tsx"` | The entry file, unless `entry` is set in `macos/config.json`. |
 | `layoutEngine` | `"nitro-ui-layout-starlight"` | The layout engine package. The CLI checks its version along with the other NitroUI packages. |
 | `reactCompiler` | `true` | Whether the bundler runs the React Compiler. |
+| `bundler.plugins` | `[]` | Rolldown plugins the bundler runs in every build, before NitroUI's own. `start` and `build` pass them to the macOS bundle too. A plugin's context reports `platform` as `'ios'`, because the macOS bundle is an iOS bundle that the macOS transform rewrites later. |
 | `modules` | `["Modules/*"]` | Globs for local native modules. See [Native modules](native-modules.md). |
 | `ios.project` | `"ios/NitroUI.xcodeproj"` | Passed to the dev server, which expects it. |
 | `ios.scheme` | `"NitroUI"` | Passed to the dev server, which expects it. |

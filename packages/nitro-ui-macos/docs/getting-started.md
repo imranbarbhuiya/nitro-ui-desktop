@@ -10,7 +10,7 @@ Create a NitroUI app with a native macOS target, or add macOS to an app you alre
 | --- | --- |
 | macOS with Xcode | Xcode 27 or newer, which includes Swift 6.4 |
 | [Bun](https://bun.com/docs/installation) | On your `PATH`. The CLI itself runs with `bun`, even when your app uses `npm` or `pnpm`. |
-| NitroUI | The exact version `nitro-ui-macos` supports. This release supports NitroUI 0.3.0. |
+| NitroUI | The exact version `nitro-ui-macos` supports. This release supports NitroUI 0.4.0. |
 | Deployment target | macOS 13.0 or newer. Set it with [`minimumMacOS`](configuration.md#minimummacos). |
 
 `prepare`, `start`, and `build` check the installed NitroUI packages and `nitro-core` against the versions in `node_modules/nitro-ui-macos/package.json` and stop with an error when they differ. See [Troubleshooting](troubleshooting.md#unsupported-package-version-or-cannot-find-required-package).
@@ -42,7 +42,7 @@ The app name must start with a letter and contain only ASCII letters and digits.
 
 `create` runs these steps:
 
-1. `bunx create-nitro-ui@0.3.0 <dir> --no-install` to scaffold the NitroUI app.
+1. `bunx create-nitro-ui@0.4.0 <dir> --no-install` to scaffold the NitroUI app.
 2. Adds `nitro-ui-macos` to `dependencies` in the new `package.json`.
 3. Runs [`init`](#what-init-creates).
 4. Runs `bun install` and [`prepare`](cli.md#prepare), unless you pass `--no-install`.

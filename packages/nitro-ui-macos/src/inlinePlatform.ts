@@ -24,7 +24,7 @@ const statementLists = new Set(['Program', 'BlockStatement', 'StaticBlock', 'Swi
  * Replaces `Platform.OS` and `Platform.select(...)` for macOS bundles (falling back to `ios` when `macos` is absent)
  * and overrides the runtime `nitro-ui-core` Platform module for non-inlined dynamic accesses.
  *
- * When injected into unmodified `nitro-ui-bundler@0.3.0`, `'ios'` bundles are redirected to `'macos'` while `'android'` stays unchanged.
+ * When injected into unmodified `nitro-ui-bundler@0.4.0`, `'ios'` bundles are redirected to `'macos'` while `'android'` stays unchanged.
  */
 export function inlinePlatform(platform: BundlePlatform): Plugin {
   const effectivePlatform: 'macos' | 'android' = platform === 'android' ? 'android' : 'macos'

@@ -95,7 +95,7 @@ function parseCliArgs(argv: string[]): { targetVersion: string; baseVersion: str
   }
 
   if (targetVersion === undefined) {
-    throw new Error('Missing target NitroUI version. Example: bun scripts/macos/check-upstream.ts 0.3.0 --from 0.2.1')
+    throw new Error('Missing target NitroUI version. Example: bun scripts/macos/check-upstream.ts 0.4.0 --from 0.3.0')
   }
 
   return { targetVersion: targetVersion, baseVersion: baseVersion }

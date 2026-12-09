@@ -1,6 +1,6 @@
-# NitroUI 0.3.0 macOS Feature Parity
+# NitroUI 0.4.0 macOS Feature Parity
 
-This matrix tracks every member of every Nitrogen spec in NitroUI `0.3.0` (`nitro-ui-core`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`) and compares `nitro-ui-macos` against iOS.
+This matrix tracks every member of every Nitrogen spec in NitroUI `0.4.0` (`nitro-ui-core`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`) and compares `nitro-ui-macos` against iOS.
 
 `test/parity.test.ts` parses every `.nitro.ts` spec in these packages and fails if any spec member is missing from or drifts out of this document.
 
@@ -51,7 +51,7 @@ Status legend:
 | `Performance` | `constructor` | `works` | Shared Apple monotonic clock |
 | `Performance` | `timeOrigin` | `works` | Shared Apple monotonic clock |
 | `Performance` | `now()` | `works` | Shared Apple monotonic clock |
-| `Platform` | `static OS` | `Mac equivalent` | Native spec returns `.ios` for unmodified 0.3.0 dev server protocol; JS bundler plugin replaces static and runtime `Platform.OS` with `'macos'` |
+| `Platform` | `static OS` | `Mac equivalent` | Native spec returns `.ios` for unmodified 0.4.0 dev server protocol; JS bundler plugin replaces static and runtime `Platform.OS` with `'macos'` |
 | `Timers` | `constructor` | `works` | Shared Apple dispatch timers |
 | `Timers` | `setTimeout()` | `works` | Shared Apple dispatch timers |
 | `Timers` | `clearTimeout()` | `works` | Shared Apple dispatch timers |
@@ -64,7 +64,7 @@ Status legend:
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| `JSRuntime` / `PreparedJavaScript` / `NitroUIRuntimeCxx` | `works` | Linked directly from upstream `nitro-ui-runtime@0.3.0` |
+| `JSRuntime` / `PreparedJavaScript` / `NitroUIRuntimeCxx` | `works` | Linked directly from upstream `nitro-ui-runtime@0.4.0` |
 | `NitroUIAppDelegate` | `Mac equivalent` | AppKit `NSApplicationDelegate` lifecycle, standard main menu (About, Services, Hide, Zoom, Full Screen, Bring All to Front), reopen, opened URLs kept until a handler is set, memory pressure, runtime reload that keeps the window frame, and Debug `DevLoader` hook |
 | JS globals (`console`, `URL`, `fetch`, `WebSocket`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed identically via upstream `nitro-ui-runtime` JS entry |
 
@@ -213,7 +213,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `Application` | `static reloadRuntime()` | `works` | Triggers `NitroUIAppDelegate.reloadRuntime()`, keeping the window's frame and full-screen state |
 | `ContainerView` | `constructor` | `works` | `NativeContainerView` supporting solid fills, gradients, shadows, corners, borders |
 | `ContainerView` | `setBackgroundGradient()` | `works` | `CAGradientLayer` with animated color, location, startPoint, endPoint, frame, and corner transitions |
-| `ContainerView` | `setBoxShadows()` | `works` | GPU `shadowPath` for every shadow, with a `CAShapeLayer` mask clipping inset shadows and knocking outset shadows out of translucent fills; animates shadow color, radius, and path |
+| `ContainerView` | `setBoxShadows()` | `works` | GPU `shadowPath` for every shadow, with a `CAShapeLayer` mask clipping inset shadows and knocking outset shadows out of translucent fills; animates shadow color, radius, and path; accepts and ignores the Android-only `renderEffectOnAndroid` argument, as iOS does |
 | `Fonts` | `static registerFont()` | `works` | Registers bundled/file fonts via CoreText (`CTFontManagerRegisterFontsForURL`) |
 | `GestureRecognizer` | `numberOfTouches` | `Mac equivalent` | Reports active mouse pointer count (`0` or `1`) |
 | `GestureRecognizer` | `isEnabled` | `works` | Enables or disables recognition |
@@ -279,8 +279,9 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ImageView` | `resizeMode` | `works` | Supports `cover`, `contain`, `center`, `stretch` |
 | `ImageView` | `decodeSize` | `works` | Honors `original` vs view-sized downsampling |
 | `ImageView` | `recyclingKey` | `works` | Resets stale content on list cell reuse; an image the loader already decoded for the view replaces the previous one without a blank frame |
+| `ImageView` | `androidEnableHardwareBitmap` | `no-op by design` | Android-only hardware bitmap flag; accepted and ignored (same as iOS) |
 | `Keyboard` | `static dismiss()` | `Mac equivalent` | Resigns text first responder when `keepFocus` is false; resolves cleanly when `keepFocus` is true (hardware keyboard) |
-| `Label` | `constructor` | `works` | Layer-backed `LabelView` (`wantsUpdateLayer`) using CoreText for single-line and a shared TextKit stack for multiline, with `.staticText` accessibility role |
+| `Label` | `constructor` | `works` | Layer-backed `LabelView` (`wantsUpdateLayer`) using CoreText for single-line and a shared TextKit stack for multiline, with `.staticText` accessibility role; accepts the `iosRenderer` argument (see `iosRenderer`) |
 | `Label` | `text` | `works` | Sets label text and accessibility value/label |
 | `Label` | `color` | `works` | Sets RGBA text color |
 | `Label` | `fontSize` | `works` | Sets point font size |
@@ -290,6 +291,8 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `Label` | `textAlign` | `works` | Supports `start`, `center`, `end`, `justify` with RTL awareness |
 | `Label` | `numberOfLines` | `works` | Caps displayed line count |
 | `Label` | `ellipsizeMode` | `works` | Supports `head`, `middle`, `tail`, `clip` |
+| `Label` | `iosRenderer` | `Mac equivalent` | Returns the renderer passed to the constructor (`label` by default). `LabelView` already draws a one-line label as a single Core Text line, so both values draw the same on macOS; `core-text` with a `numberOfLines` other than 1 throws on the next update, as on iOS |
+| `Label` | `lineCount` | `works` | Lines the text takes inside the label's padding at its current size, up to `numberOfLines`, from Core Text for one line and TextKit otherwise; `0` for empty text or before the label has a width. Unlike iOS, Release builds report it too and the count accounts for padding |
 | `ListView` | `constructor` | `works` | Virtualized Fenwick-tree AppKit list with `.list` and `.row` accessibility roles; the list reports its total row count and each row its index; scrollers always overlay the content |
 | `ListView` | `setHorizontal()` | `works` | Switches between vertical and horizontal scrolling; horizontal rows lay out left to right in every layout direction |
 | `ListView` | `setRefreshControl()` | `Mac equivalent` | Supports macOS trackpad overscroll pull-to-refresh firing `onRefresh` and displays a native `NSProgressIndicator` pill tinted with `tintColor`; a mouse wheel never refreshes; a list whose rows fit takes only a pull down from the top, and other swipes go to the enclosing scroll view |
@@ -301,6 +304,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ListView` | `showsHorizontalScrollIndicator` | `works` | Toggles horizontal scroller |
 | `ListView` | `applySnapshot()` | `works` | Diffs items, recycles cells, and animates updates |
 | `ListView` | `clearDataSource()` | `works` | Clears all items and disconnects cell renderer |
+| `ListView` | `setOnScroll()` | `works` | Calls back synchronously with the clip view's origin as `contentOffset` each time it moves, like `scrollViewDidScroll` on iOS: wheel, trackpad, scroller drags, anchored jumps and programmatic scrolls; `undefined` removes the callback |
 | `MaskedView` | `constructor` | `works` | Masks child view layer with mask child's alpha channel; text and layout changes inside the mask redraw it once per layout pass |
 | `Screen` | `size` | `works` | Reports `NSScreen.frame.size` |
 | `Screen` | `displayScale` | `works` | Reports `NSScreen.backingScaleFactor` |
@@ -310,6 +314,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ScrollView` | `showsHorizontalScrollIndicator` | `works` | Toggles horizontal scroller |
 | `ScrollView` | `contentInsetAdjustmentBehavior` | `works` | Applies safe-area insets for `automatic`, `scrollableAxes`, `always`, `never` |
 | `ScrollView` | `isNestedScrollingEnabled` | `no-op by design` | Android-only nested scroll flag (same as iOS) |
+| `ScrollView` | `setOnScroll()` | `works` | Calls back synchronously with the clip view's origin as `contentOffset` each time it moves, like `scrollViewDidScroll` on iOS, including trackpad overscroll and safe-area inset changes; a top inset reads as a negative offset at rest, as on iOS; `undefined` removes the callback |
 | `ScrollViewContent` | `constructor` | `works` | Document view inside `ScrollView`; content laid out with an offset (a margin) keeps the space before it reachable, as on iOS |
 | `TextInput` | `multiline` | `works` | Single-line or multiline `NSTextView` with `.textField`/`.textArea` accessibility roles; multiline follows the system scroll bar setting |
 | `TextInput` | `text` | `works` | Current text string |

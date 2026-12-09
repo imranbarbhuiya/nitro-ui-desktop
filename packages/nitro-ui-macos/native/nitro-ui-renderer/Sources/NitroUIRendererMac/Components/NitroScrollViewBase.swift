@@ -1,4 +1,5 @@
 internal import AppKit
+internal import NitroModules
 
 final class FlippedClipView: NSClipView {
   override var isFlipped: Bool { true }
@@ -27,6 +28,27 @@ class NitroScrollViewBase: NSScrollView, InteractionControllableView {
   var isUserInteractionEnabled = true
   private var gestureRouter = NitroScrollGestureRouter()
 
+  /// Called with the clip view's origin each time it moves, like `scrollViewDidScroll` on iOS: during
+  /// user and programmatic scrolls, while bouncing, and when content insets move the origin.
+  var onScroll: (any Callback<ScrollEvent, Void>)? {
+    didSet {
+      lastReportedOrigin = contentView.bounds.origin
+      guard onScroll != nil, scrollObserver == nil else { return }
+      // AppKit posts this for every origin change, including `NSClipView.scroll(to:)`, which skips
+      // `reflectScrolledClipView(_:)`. Subclasses that observe it too leave posting on.
+      contentView.postsBoundsChangedNotifications = true
+      scrollObserver = NotificationCenter.default.addObserver(
+        forName: NSView.boundsDidChangeNotification,
+        object: contentView,
+        queue: nil
+      ) { [weak self] _ in
+        self?.reportScrollIfMoved()
+      }
+    }
+  }
+  private var scrollObserver: NSObjectProtocol?
+  private var lastReportedOrigin = CGPoint.zero
+
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     let clipView = FlippedClipView(frame: NSRect(origin: .zero, size: frameRect.size))
@@ -47,6 +69,25 @@ class NitroScrollViewBase: NSScrollView, InteractionControllableView {
   @available(*, unavailable)
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  deinit {
+    if let scrollObserver {
+      NotificationCenter.default.removeObserver(scrollObserver)
+    }
+  }
+
+  /// Reports the origin when it moved since the last report. Size-only bounds changes are not scrolls.
+  private func reportScrollIfMoved() {
+    let origin = contentView.bounds.origin
+    guard let onScroll, origin != lastReportedOrigin else { return }
+    lastReportedOrigin = origin
+    let event = ScrollEvent(contentOffset: Point(x: Double(origin.x), y: Double(origin.y)))
+    do {
+      try onScroll.callSync(event)
+    } catch {
+      UIErrorHandler.report(error)
+    }
   }
 
   override var isFlipped: Bool { true }

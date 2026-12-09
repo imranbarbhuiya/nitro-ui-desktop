@@ -229,7 +229,12 @@ final class HybridLabel: HybridLabelSpec {
   private var cachedLines: Int = 0
   private var cachedBreakMode: NSLineBreakMode = .byTruncatingTail
 
-  override init() throws {
+  /// The iOS renderer the label was created with. AppKit draws every label with `LabelView`, which already
+  /// shapes a one-line label once with Core Text, so this only keeps the `core-text` line limit check.
+  let iosRenderer: IOSTextRenderer
+
+  init(iosRenderer: IOSTextRenderer?) throws {
+    self.iosRenderer = iosRenderer ?? .label
     let label = LabelView()
     view = label
     let state = measureState
@@ -333,6 +338,8 @@ final class HybridLabel: HybridLabelSpec {
     }
   }
 
+  var lineCount: Double { Double(view.countLines()) }
+
   func afterUpdate() throws {
     guard needsTextUpdate else { return }
 
@@ -347,6 +354,12 @@ final class HybridLabel: HybridLabelSpec {
       }
       guard let validatedLines = Int(exactly: numberOfLines), validatedLines >= 0 else {
         throw RuntimeError("numberOfLines must be a nonnegative integer.")
+      }
+      // iOS draws a `core-text` label as a single line and throws for another limit, so a Mac build does too.
+      if iosRenderer == .coreText {
+        guard validatedLines == 1 else {
+          throw RuntimeError("iosRenderer \"core-text\" draws a single line. Set numberOfLines to 1 or use the \"label\" renderer.")
+        }
       }
       guard let rgba = UInt32(exactly: color) else {
         throw RuntimeError("Text color must be an integer in 0xRRGGBBAA format.")

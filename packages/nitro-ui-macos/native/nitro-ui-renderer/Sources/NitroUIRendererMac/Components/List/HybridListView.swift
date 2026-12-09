@@ -49,6 +49,10 @@ final class HybridListView: HybridListViewSpec {
     }
   }
 
+  func setOnScroll(callback: (any Callback<ScrollEvent, Void>)?) throws {
+    view.scrollView.onScroll = callback
+  }
+
   func setHorizontal(horizontal: Bool) throws {
     view.scrollView.setHorizontal(horizontal)
   }

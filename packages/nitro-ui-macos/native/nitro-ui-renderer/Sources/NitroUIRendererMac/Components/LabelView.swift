@@ -518,6 +518,33 @@ final class LabelView: FlippedView {
     return CGSize(width: ceil(used.width), height: ceil(used.height))
   }
 
+  /// The number of lines the text takes inside the label's padding at its current size, up to `numberOfLines`.
+  /// Zero for empty text and before the label has a width.
+  func countLines() -> Int {
+    guard !renderedText.isEmpty else { return 0 }
+    let contentRect = currentContentRect()
+    guard contentRect.width > 0 else { return 0 }
+    if isSingleLineFastPath {
+      return ensureSingleLineCTLine() == nil ? 0 : 1
+    }
+    guard let attributed = ensureMultilineAttributedText() else { return 0 }
+    let textKit = SharedMultilineTextKit.shared
+    textKit.load(
+      attributedText: attributed,
+      alignment: resolvedParagraphAlignment,
+      numberOfLines: numberOfLines,
+      lineBreakMode: lineBreakMode
+    )
+    textKit.container.size = contentRect.size
+    textKit.layoutManager.ensureLayout(for: textKit.container)
+    let glyphRange = textKit.layoutManager.glyphRange(for: textKit.container)
+    var lines = 0
+    textKit.layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { _, _, _, _, _ in
+      lines += 1
+    }
+    return lines
+  }
+
   /// Reports whether the most recent drawing layout truncated any glyphs.
   var isTruncatedInCurrentLayout: Bool {
     guard !renderedText.isEmpty else { return false }

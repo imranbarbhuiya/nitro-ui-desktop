@@ -1,12 +1,12 @@
 # nitro-ui-macos
 
-Out-of-tree native macOS (AppKit) target, bundler platform plugin, and CLI for NitroUI applications. Add it to an existing NitroUI `0.3.0` app without modifying upstream packages or touching your iOS and Android builds.
+Out-of-tree native macOS (AppKit) target, bundler platform plugin, and CLI for NitroUI applications. Add it to an existing NitroUI `0.4.0` app without modifying upstream packages or touching your iOS and Android builds.
 
 For desktop-specific APIs (multiple windows, menus, tray icons, file dialogs, clipboard, notifications, shell actions, global shortcuts, drag and drop, and native AppKit controls), install [`nitro-ui-desktop`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/README.md) alongside this package.
 
 ## Requirements
 
-- **NitroUI**: `0.3.0` (exact; see `dependencies` in `package.json`)
+- **NitroUI**: `0.4.0` (exact; see `dependencies` in `package.json`)
 - **nitro-core / nitrogen**: `1.0.0-alpha.nightly.137.gd4793c40b8b8` (exact)
 - **Host toolchain**: macOS with Xcode 27+ and Swift 6.4+
 - **Deployment target**: macOS 13.0+ (configurable via `minimumMacOS` in `macos/config.json`)

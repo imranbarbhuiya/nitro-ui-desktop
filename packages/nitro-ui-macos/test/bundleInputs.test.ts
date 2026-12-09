@@ -16,6 +16,7 @@ const baseConfig: ResolvedMacOSConfig = {
   entry: 'src/index.tsx',
   layoutEngine: 'nitro-ui-layout-starlight',
   reactCompiler: true,
+  bundlerPlugins: [],
   modules: [],
   iosProject: 'ios/NitroUI.xcodeproj',
   iosScheme: 'NitroUI',

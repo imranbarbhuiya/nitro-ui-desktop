@@ -107,7 +107,7 @@ final class NitroScrollView: NitroScrollViewBase, TransformableView {
     NotificationCenter.default.removeObserver(observer)
     deferredBoundsObserver = nil
     if let previous = previousPostsBoundsChanged {
-      contentView.postsBoundsChangedNotifications = previous
+      contentView.postsBoundsChangedNotifications = previous || onScroll != nil
       previousPostsBoundsChanged = nil
     }
   }
@@ -388,6 +388,10 @@ final class HybridScrollView: HybridScrollViewSpec {
   let layoutNode = LayoutNode()
   var parentReference: (any HybridViewSpec)?
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
+
+  func setOnScroll(callback: (any Callback<ScrollEvent, Void>)?) throws {
+    view.onScroll = callback
+  }
 
   var showsVerticalScrollIndicator: Bool {
     get { view.hasVerticalScroller }
