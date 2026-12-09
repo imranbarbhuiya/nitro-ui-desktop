@@ -10,7 +10,7 @@ For desktop-specific APIs (multiple windows, menus, tray icons, file dialogs, cl
 - **nitro-core / nitrogen**: `1.0.0-alpha.nightly.137.gd4793c40b8b8` (exact)
 - **Host toolchain**: macOS with Xcode 27+ and Swift 6.4+
 - **Deployment target**: macOS 13.0+ (configurable via `minimumMacOS` in `macos/config.json`)
-- **Runtime**: Bun on `PATH` (projects may be installed with `bun`, `npm`, or `pnpm`)
+- **Runtime**: Bun 1.4.4+ on `PATH` (projects may be installed with `bun`, `npm`, or `pnpm`)
 
 ## Install
 

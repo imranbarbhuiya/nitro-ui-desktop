@@ -17,7 +17,7 @@ Windows is planned after macOS. There is no Windows code yet.
 
 ## Start
 
-You need macOS with Xcode 27+ (Swift 6.4+) and [Bun](https://bun.com/docs/installation).
+You need macOS with Xcode 27+ (Swift 6.4+) and [Bun](https://bun.com/docs/installation) 1.4.4+.
 
 ```sh
 bunx nitro-ui-macos create MyApp
