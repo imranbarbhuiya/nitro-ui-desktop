@@ -148,7 +148,7 @@
 	/* ---------------- hero copy ---------------- */
 	.hero {
 		display: grid;
-		grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
+		grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
 		grid-template-areas: 'copy explorer' 'card explorer';
 		grid-template-rows: auto 1fr;
 		column-gap: 40px;
@@ -161,10 +161,11 @@
 	}
 	.hero h1 {
 		margin: 0;
-		font-size: clamp(38px, 3.5vw, 50px);
+		font-size: clamp(40px, 4.4vw, 64px);
 		font-weight: 600;
-		line-height: 1;
-		letter-spacing: -0.035em;
+		line-height: 0.96;
+		letter-spacing: -0.045em;
+		text-wrap: balance;
 	}
 	.lede {
 		margin: 18px 0 0;
@@ -408,6 +409,7 @@
 
 	/* ---------------- stage ---------------- */
 	.stage {
+		--e: 0;
 		position: relative;
 		height: clamp(600px, calc(100svh - 196px), 760px);
 		perspective: 2400px;
@@ -417,11 +419,22 @@
 		cursor: grab;
 		user-select: none;
 	}
+	/* Light in the layer hues rises behind the planes as they come apart. */
+	.stage::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		opacity: calc(0.25 + var(--e, 0) * 0.75);
+		background:
+			radial-gradient(42% 50% at 46% 58%, color-mix(in srgb, var(--l-shell) 24%, transparent), transparent 70%),
+			radial-gradient(30% 36% at 30% 76%, color-mix(in srgb, var(--l-sidebar) 14%, transparent), transparent 70%),
+			radial-gradient(30% 36% at 64% 30%, color-mix(in srgb, var(--l-window) 16%, transparent), transparent 70%);
+	}
 	.stage.dragging {
 		cursor: grabbing;
 	}
 	.rig {
-		--e: 0;
 		--gap: 72px;
 		position: absolute;
 		left: calc(50% - 459px);
@@ -434,6 +447,20 @@
 	.dev {
 		position: absolute;
 		transform-style: preserve-3d;
+	}
+	.floor {
+		position: absolute;
+		inset: -200px -320px;
+		pointer-events: none;
+		opacity: var(--e);
+		transform: translateZ(calc(var(--e) * -36px));
+		background:
+			radial-gradient(closest-side at 46% 52%, color-mix(in srgb, var(--l-shell) 38%, transparent), transparent 80%),
+			radial-gradient(closest-side at 30% 70%, color-mix(in srgb, var(--l-sidebar) 16%, transparent), transparent 70%),
+			radial-gradient(closest-side at 70% 30%, color-mix(in srgb, var(--l-toolbar) 14%, transparent), transparent 70%),
+			repeating-linear-gradient(0deg, color-mix(in srgb, var(--accent) 22%, transparent) 0 1px, transparent 1px 48px),
+			repeating-linear-gradient(90deg, color-mix(in srgb, var(--accent) 22%, transparent) 0 1px, transparent 1px 48px);
+		mask-image: radial-gradient(closest-side at 50% 50%, #000 20%, transparent);
 	}
 	.plane {
 		position: absolute;
@@ -1672,6 +1699,33 @@
 	.api-code {
 		min-width: 0;
 	}
+	/* The same drawings as the docs' social images, on a dark desktop in both themes, like a Mac's wallpaper. */
+	.api-art {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		height: 340px;
+		margin-bottom: 22px;
+		overflow: hidden;
+		border-radius: 14px;
+		border: 1px solid var(--line);
+		background:
+			radial-gradient(60% 70% at 50% 100%, color-mix(in srgb, var(--l-shell) 26%, transparent), transparent 70%),
+			radial-gradient(50% 60% at 15% 0%, color-mix(in srgb, var(--l-window) 18%, transparent), transparent 70%),
+			linear-gradient(180deg, var(--sky-top), var(--sky-bottom));
+		animation: art-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	.api-art > * {
+		zoom: 0.78;
+	}
+	.api-art div {
+		display: flex;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.api-art {
+			animation: none;
+		}
+	}
 	.api-code .file {
 		display: flex;
 		justify-content: space-between;
@@ -2043,5 +2097,12 @@
 	}
 	50% {
 		opacity: 0.15;
+	}
+}
+
+@keyframes art-in {
+	from {
+		opacity: 0;
+		transform: scale(0.985);
 	}
 }

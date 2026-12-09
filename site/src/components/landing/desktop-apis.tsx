@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { docsArt } from '@/lib/og-art';
+
 import { apiGroups } from './data';
 import { Code } from './highlight';
 
@@ -60,6 +62,9 @@ export function DesktopApis() {
 					))}
 				</ul>
 				<div className="api-code">
+					<div aria-hidden className="api-art" key={item.href}>
+						{docsArt(item.href.replace('/docs/', '').split('/'))}
+					</div>
 					<div className="file">
 						<code>{`import { ${item.imports} } from 'nitro-ui-desktop'`}</code>
 						<a className="textlink" href={item.href}>

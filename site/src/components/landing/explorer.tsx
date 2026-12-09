@@ -172,7 +172,7 @@ export function Explorer({
 		const { e, yaw, pitch } = geometry.current;
 		const box = stage.getBoundingClientRect();
 		const wide = box.width > 1_000;
-		rig.style.setProperty('--e', e.toFixed(4));
+		stage.style.setProperty('--e', e.toFixed(4));
 		const region = wide
 			? { x: e * 150, y: 6 + e * 48, w: box.width - e * 150 - 6, h: box.height - 12 - e * 64 }
 			: { x: 6, y: 6, w: box.width - 12, h: box.height - 12 };
@@ -523,6 +523,8 @@ export function Explorer({
 					data-view={app.view}
 					ref={rigRef}
 				>
+					{/* A lit drafting grid in the planes' own tilt: it shows only while the layers are apart. */}
+					<div aria-hidden="true" className="floor" />
 					{/* Drawn first, so it sits behind the Mac while the layers are together. */}
 					{windows ? <WindowsGhost /> : null}
 					<SkylogMac app={app} selected={selected} />

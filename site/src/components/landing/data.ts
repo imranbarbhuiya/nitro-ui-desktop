@@ -245,7 +245,7 @@ export const apiGroups: { group: string; items: ApiExample[] }[] = [
 				what: 'Dock badge and bounce, launch at login, single instance, open-file events.',
 				imports: 'DesktopApp',
 				href: '/docs/desktop-apis/app',
-				code: "DesktopApp.setDockBadge('2')\nDesktopApp.setLaunchAtLogin(true)\n\nconst sub = DesktopApp.onOpenFiles((paths) => openAll(paths))",
+				code: "DesktopApp.setDockBadge('3')\nDesktopApp.setLaunchAtLogin(true)\n\nconst sub = DesktopApp.onOpenFiles((paths) => openAll(paths))",
 			},
 			{
 				name: 'Global shortcuts',
