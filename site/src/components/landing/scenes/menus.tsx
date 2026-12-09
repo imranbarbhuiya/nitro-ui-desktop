@@ -135,9 +135,10 @@ const edit: MenuEntry[] = [
 	{ label: 'Cut', shortcut: '⌘X' },
 	{ label: 'Copy', shortcut: '⌘C' },
 	{ label: 'Paste', shortcut: '⌘V' },
+	{ label: 'Delete' },
 	{ label: 'Select All', shortcut: '⌘A' },
 	{},
-	{ label: 'The standard Edit menu, kept for you', note: true },
+	{ label: 'Added because your menus have no Edit menu', note: true },
 ];
 
 const view: MenuEntry[] = [
@@ -154,7 +155,10 @@ const windowMenu: MenuEntry[] = [
 
 const context: MenuEntry[] = [{ label: 'Add to Tonight' }, { label: 'Copy Coordinates' }, {}, { label: 'Share…' }];
 
-/** Skylog's menu bar: Run sets the File menu from the code, and ⌘S then saves like the real shortcut. */
+/**
+ * Skylog's menu bar: Run sets the menus from the code (the app menu and File, plus the standard Edit menu that
+ * `setApplicationMenu` adds after the app menu), and ⌘S then saves like the real shortcut.
+ */
 export default function MenusScene({ log, runs }: SceneProps) {
 	const root = useRef<HTMLDivElement>(null);
 	const scale = useScale();
@@ -184,7 +188,7 @@ export default function MenusScene({ log, runs }: SceneProps) {
 		setHasFile(true);
 		setFresh(true);
 		later(() => setFresh(false), 900);
-		log('setApplicationMenu([File])');
+		log('setApplicationMenu([Skylog, File])');
 	});
 
 	useEffect(() => {
@@ -205,9 +209,6 @@ export default function MenusScene({ log, runs }: SceneProps) {
 
 	const menus: Record<string, readonly MenuEntry[]> = {
 		File: [
-			{ label: 'New Session', shortcut: '⌘N' },
-			{ label: 'Open…', shortcut: '⌘O' },
-			{},
 			{
 				label: 'Save',
 				shortcut: '⌘S',
@@ -216,13 +217,13 @@ export default function MenusScene({ log, runs }: SceneProps) {
 					save();
 				},
 			},
-			{ label: 'Export…', shortcut: '⇧⌘E' },
 		],
 		Edit: edit,
 		View: view,
 		Window: windowMenu,
 	};
-	const titles = hasFile ? ['File', 'Edit', 'View', 'Window'] : ['Edit', 'View', 'Window'];
+	// The menu bar is replaced by the one in the code, with Edit inserted after the app menu.
+	const titles = hasFile ? ['Edit', 'File'] : ['Edit', 'View', 'Window'];
 
 	const focusTitle = (name: string) =>
 		root.current?.querySelector<HTMLButtonElement>(`[data-menu-title="${name}"]`)?.focus();

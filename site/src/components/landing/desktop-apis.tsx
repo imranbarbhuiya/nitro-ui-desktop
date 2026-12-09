@@ -29,7 +29,7 @@ export function DesktopApis() {
 				<h2 id="apis-title">What a desktop app needs beyond views</h2>
 				<p>
 					<code>nitro-ui-desktop</code> is safe to import in shared code. Guard calls with{' '}
-					<code>isDesktopSupported()</code> and they stay out of your iOS and Android builds.
+					<code>isDesktopSupported()</code> and they never run on iOS or Android.
 				</p>
 			</div>
 			<div aria-label="Desktop API groups" className="tabs-row" role="tablist">

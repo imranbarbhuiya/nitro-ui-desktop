@@ -10,14 +10,14 @@ The docs are the guides that ship on npm, in `packages/nitro-ui-macos/docs/` and
 bun install          # at the repository root, for the docs' type hovers
 cd site
 bun install
-bun run dev          # http://localhost:3000 unless you pass --port
+bun run dev          # http://localhost:5173 unless you pass --port
 ```
 
 Other commands:
 
 ```sh
 bun run check:docs   # every guide in the sidebar, every relative link and #anchor resolves
-bun run build        # check:docs, then prerender the whole site to dist/client
+bun run build        # check:docs and check:css, prerender the whole site to dist/client, then strip the scripts from the 404 page and check the images
 bun run preview      # build, then serve dist/client with the worker through wrangler dev
 bun run lint         # oxlint, with fixes
 bun run format       # oxfmt
@@ -48,5 +48,5 @@ bun run deploy       # build, then wrangler deploy
 
 Two workflows deploy it, using the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets:
 
-- A push to `main` that runs `.github/workflows/site.yml` (a change to `site/`, the guides or the files they read) deploys the website. The guides, `PARITY.md` and the API types are taken from the latest `v*` tag, so the docs never describe changes that aren't on npm yet. If the site needs a guide that the latest release doesn't have, this deploy fails and the next release deploys it.
+- A push to `main` that runs `.github/workflows/site.yml` (a change to `site/`, the guides or the files they read) deploys the website. The guides, `PARITY.md`, the API types, and the NitroUI version and macOS minimum the site reads from `versions.ts` and `config.ts` are taken from the latest `v*` tag, so the docs never describe changes that aren't on npm yet. If the site needs a guide that the latest release doesn't have, this deploy fails and the next release deploys it.
 - Pushing a `v*` tag deploys the website with that release's guides, after the npm packages publish (`.github/workflows/continuous-delivery.yml`). `wrangler.jsonc` attaches the Worker to `nitrodesktop.com` as a custom domain.

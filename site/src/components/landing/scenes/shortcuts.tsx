@@ -20,7 +20,6 @@ export default function ShortcutsScene({ log, runs }: SceneProps) {
 	const [pressed, setPressed] = useState(false);
 	const [entry, setEntry] = useState(false);
 	const [text, setText] = useState('');
-	const registered = useRef(0);
 	// Read by the key listener, so a press right after Run already counts.
 	const idRef = useRef<string>(undefined);
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -31,11 +30,11 @@ export default function ShortcutsScene({ log, runs }: SceneProps) {
 
 	useRun(runs, () => {
 		if (id) {
-			log(`Error: '${accelerator}' already registered`);
+			log(`Error: Global shortcut '${accelerator}' is already registered.`);
 			return;
 		}
-		registered.current += 1;
-		const next = String(registered.current);
+		// Like the native API, which returns a UUID string.
+		const next = crypto.randomUUID().toUpperCase();
 		idRef.current = next;
 		setId(next);
 		log(`register('${accelerator}') → '${next}'`);
@@ -160,7 +159,7 @@ export default function ShortcutsScene({ log, runs }: SceneProps) {
 						</kbd>
 					))}
 				</button>
-				<span className="s-keys-state">{id ? `Registered as '${id}'` : 'Not registered'}</span>
+				<span className="s-keys-state">{id ? `Registered as '${clip(id, 13)}'` : 'Not registered'}</span>
 				{id ? (
 					<button className="s-keys-off" onClick={unregister} type="button">
 						Unregister

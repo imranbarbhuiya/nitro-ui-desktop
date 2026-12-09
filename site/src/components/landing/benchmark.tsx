@@ -7,8 +7,8 @@ import { MediaDialog } from './media-dialog';
 const alt = 'Benchmark chart comparing NitroUI with AppKit, SwiftUI, GPUI, Electron, Tauri and Electrobun';
 
 export function Benchmark() {
-	const { chart, hardware, date } = project.bench;
-	const caption = [hardware, date ? `measured ${date}` : undefined].filter(Boolean).join(', ');
+	const { chart, hardware, date, version, width = 2_640, height = 2_936 } = project.bench;
+	const caption = [version, hardware, date ? `measured ${date}` : undefined].filter(Boolean).join(', ');
 	return (
 		<section aria-labelledby="perf-title" className="wrap block">
 			<div className="perf">
@@ -28,7 +28,7 @@ export function Benchmark() {
 						trigger={
 							<>
 								<span className="crop">
-									<img alt={alt} decoding="async" height={3_036} loading="lazy" src={chart} width={2_640} />
+									<img alt={alt} decoding="async" height={height} loading="lazy" src={chart} width={width} />
 								</span>
 								<span className="thumb-foot">
 									<span>{caption}</span>
@@ -39,7 +39,14 @@ export function Benchmark() {
 						triggerClassName="thumb"
 					>
 						<div className="scroll">
-							<img alt={`${alt}, full size`} decoding="async" height={3_036} loading="lazy" src={chart} width={2_640} />
+							<img
+								alt={`${alt}, full size`}
+								decoding="async"
+								height={height}
+								loading="lazy"
+								src={chart}
+								width={width}
+							/>
 						</div>
 					</MediaDialog>
 				) : null}

@@ -8,6 +8,9 @@ declare module 'virtual:project-data' {
 			chart?: string;
 			hardware?: string;
 			date?: string;
+			version?: string;
+			width?: number;
+			height?: number;
 		};
 	};
 	export default data;

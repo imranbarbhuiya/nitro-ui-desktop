@@ -22,6 +22,17 @@ export interface Bench {
 	hardware?: string;
 	/** Date of the run, from the bench README's "Last updated" line. */
 	date?: string;
+	/** The nitro-ui-macos version measured, from the chart's alt text, such as "nitro-ui-macos 0.0.4". */
+	version?: string;
+	/** The chart's size in pixels, read from its PNG header. */
+	width?: number;
+	height?: number;
+}
+
+/** A PNG's width and height, which its IHDR chunk stores as big-endian integers at bytes 16 and 20. */
+function pngSize(png: Uint8Array) {
+	const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+	return png.byteLength >= 24 ? { width: view.getUint32(16), height: view.getUint32(20) } : {};
 }
 
 async function readMatch(file: string, pattern: RegExp, what: string) {
@@ -43,7 +54,7 @@ async function readBench(): Promise<{ bench: Bench; chart?: Uint8Array; chartUrl
 		const response = await fetch(benchReadme);
 		if (!response.ok) throw new Error(`${benchReadme} returned ${response.status}`);
 		const readme = await response.text();
-		const image = /!\[[^\]]*\]\(([^)\s]+\.png)\)/.exec(readme)?.[1];
+		const [, imageAlt = '', image] = /!\[([^\]]*)\]\(([^)\s]+\.png)\)/.exec(readme) ?? [];
 		if (!image) throw new Error('no chart image in the bench README');
 		const chartUrl = new URL(image, benchReadme).href;
 		const chartResponse = await fetch(chartUrl);
@@ -52,11 +63,9 @@ async function readBench(): Promise<{ bench: Bench; chart?: Uint8Array; chartUrl
 		const ranOn = /\*\*Ran on\*\*:\s*(.+)/.exec(readme)?.[1];
 		// "14-inch MacBook Pro (`Mac15,3`), Apple M3 (8 cores), 24 GB RAM, ..." keeps the machine and the chip.
 		const hardware = ranOn ? stripMarkdown(ranOn).split(/,\s*/).slice(0, 2).join(', ') : undefined;
-		return {
-			bench: { chart: `/${chartFile}`, date, hardware },
-			chart: new Uint8Array(await chartResponse.arrayBuffer()),
-			chartUrl,
-		};
+		const version = /nitro-ui-macos \d[\w.-]*/.exec(imageAlt)?.[0];
+		const chart = new Uint8Array(await chartResponse.arrayBuffer());
+		return { bench: { chart: `/${chartFile}`, date, hardware, version, ...pngSize(chart) }, chart, chartUrl };
 	} catch (error) {
 		console.warn(
 			`[project-data] Couldn't read the benchmark results, the section links to the repository only: ${String(error)}`,

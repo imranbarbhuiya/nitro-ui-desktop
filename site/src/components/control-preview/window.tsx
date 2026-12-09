@@ -32,6 +32,27 @@ const contextMenu = [
 	{ id: 'delete', label: 'Delete' },
 ];
 
+/** An object written as code, like `{ id: 'inbox', label: 'Inbox' }`. */
+const objectCode = (object: object) =>
+	`{ ${Object.entries(object)
+		.map(([key, value]) => `${key}: ${typeof value === 'string' ? `'${value}'` : String(value)}`)
+		.join(', ')} }`;
+
+/** The code for `items` and `menu`, written the way an app passes them. */
+const sourceListPreamble = [
+	'const items: SourceListItem[] = [',
+	...rows.map((row) => `  ${objectCode(row)},`),
+	']',
+	'',
+	'// Right-click a row for its context menu.',
+	'const menu: FlatMenuItem[] = [',
+	...contextMenu.map(
+		({ id, label, isSeparator }) =>
+			`  ${objectCode(isSeparator ? { id, type: 'separator' } : { id, type: 'normal', label })},`,
+	),
+	']',
+].join('\n');
+
 export function SourceListPreview() {
 	const state = usePreview<{
 		selectedId: string;
@@ -90,7 +111,7 @@ export function SourceListPreview() {
 				{ prop: 'size', kind: 'enum', options: controlSizes },
 				{ prop: 'tintColor', kind: 'color' },
 			]}
-			preamble="// Right-click a row for its context menu."
+			preamble={sourceListPreamble}
 			stageStyle={{ padding: 0, alignItems: 'stretch', justifyItems: 'start' }}
 			state={state}
 		>

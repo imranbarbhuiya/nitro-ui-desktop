@@ -70,7 +70,7 @@ export const layers: Layer[] = [
 		name: 'AdaptiveShell',
 		plain: true,
 		from: 'your component, built on `nitro-ui-navigation`',
-		code: "const onMac = Platform.OS === 'macos'\n\nreturn onMac && isDesktopSupported()\n  ? <Split.Navigator>{panes}</Split.Navigator>\n  : <Tab.Navigator>{tabs}</Tab.Navigator>",
+		code: "import { Platform } from 'nitro-ui-macos'\n\nreturn Platform.OS === 'macos'\n  ? <Split.Navigator>{panes}</Split.Navigator>\n  : <Tab.Navigator>{tabs}</Tab.Navigator>",
 		mac: { text: 'NSSplitViewController' },
 		ios: { text: 'UITabBarController' },
 		note: 'One branch picks the shell: a split view with a sidebar on the Mac, a tab bar on the phone.',
@@ -145,7 +145,7 @@ export const layers: Layer[] = [
 		code: '{isDesktopSupported() ? (\n  <Switch value={tracking}\n    onValueChange={setTracking} />\n) : null}',
 		mac: { text: 'NSSwitch' },
 		ios: { text: 'Not rendered', kind: 'none' },
-		note: 'Without the guard, a desktop control on iOS throws a clear error instead of crashing.',
+		note: 'Without the guard, the app fails on iOS when NitroUI creates the native view, which only exists on the Mac.',
 		href: '/docs/macos-only-code',
 	},
 	{
@@ -209,10 +209,10 @@ export const apiGroups: { group: string; items: ApiExample[] }[] = [
 			},
 			{
 				name: 'Menus',
-				what: 'The menu bar, context menus and the Dock menu. The standard Edit menu is kept for you.',
+				what: 'The menu bar, context menus and the Dock menu. A standard Edit menu is added unless you build your own.',
 				imports: 'DesktopMenu',
 				href: '/docs/desktop-apis/menus',
-				code: "DesktopMenu.setApplicationMenu([\n  {\n    label: 'File',\n    submenu: [\n      { id: 'file-save', label: 'Save', shortcut: 'CmdOrCtrl+S', onClick: save },\n    ],\n  },\n])",
+				code: "DesktopMenu.setApplicationMenu([\n  // The first menu is the app menu.\n  { label: 'Skylog', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },\n  {\n    label: 'File',\n    submenu: [\n      { id: 'file-save', label: 'Save', shortcut: 'CmdOrCtrl+S', onClick: save },\n    ],\n  },\n])",
 			},
 			{
 				name: 'Toolbars and sidebars',
@@ -238,11 +238,11 @@ export const apiGroups: { group: string; items: ApiExample[] }[] = [
 				what: 'Local notifications with permission checks, actions and click events.',
 				imports: 'DesktopNotifications',
 				href: '/docs/desktop-apis/notifications',
-				code: "let status = await DesktopNotifications.getPermissionStatus()\nif (status === 'notDetermined') {\n  status = await DesktopNotifications.requestPermission()\n}\nif (status === 'authorized') {\n  await DesktopNotifications.show({ title: 'Export complete', body: 'Saved to Downloads.' })\n}",
+				code: "let status = await DesktopNotifications.getPermissionStatus()\nif (status === 'notDetermined') {\n  status = await DesktopNotifications.requestPermission()\n}\nif (status === 'authorized' || status === 'provisional') {\n  await DesktopNotifications.show({ title: 'Export complete', body: 'Saved to Downloads.' })\n}",
 			},
 			{
 				name: 'Dock and app',
-				what: 'Dock badge and bounce, launch at login, single instance, open-file events.',
+				what: 'Dock badge and bounce, launch at login, single instance, and files opened with the app or dropped on its Dock icon.',
 				imports: 'DesktopApp',
 				href: '/docs/desktop-apis/app',
 				code: "DesktopApp.setDockBadge('3')\nDesktopApp.setLaunchAtLogin(true)\n\nconst sub = DesktopApp.onOpenFiles((paths) => openAll(paths))",
@@ -276,9 +276,9 @@ export const apiGroups: { group: string; items: ApiExample[] }[] = [
 			{
 				name: 'Drag and drop',
 				what: 'Drops, hover, cursors, tooltips and key events on any view.',
-				imports: 'useDesktopInteraction',
+				imports: 'useDesktopInteraction, type DesktopInteractionOptions',
 				href: '/docs/desktop-apis/interactions',
-				code: "const options = useMemo(() => ({\n  acceptsDrop: true,\n  cursor: 'pointer',\n  onDrop: (event) => importFiles(event.files),\n}), [])\n\nuseDesktopInteraction(ref, options)",
+				code: "const options = useMemo<DesktopInteractionOptions>(() => ({\n  acceptsDrop: true,\n  cursor: 'pointer',\n  onDrop: (event) => importFiles(event.files),\n}), [])\n\nuseDesktopInteraction(ref, options)",
 			},
 			{
 				name: 'Shell',

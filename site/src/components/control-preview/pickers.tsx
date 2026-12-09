@@ -166,7 +166,7 @@ export function ComboBoxPreview() {
 	return (
 		<PreviewFrame
 			component="ComboBox"
-			defaults={{ value: '', completes: true, editable: true, disabled: false, size: 'regular' }}
+			defaults={{ completes: true, editable: true, disabled: false, size: 'regular' }}
 			fixed={['items={tags}']}
 			handlers={{ onValueChange: 'setTag', onSubmit: 'addTag' }}
 			knobs={[
@@ -265,7 +265,7 @@ export function SearchFieldPreview() {
 	return (
 		<PreviewFrame
 			component="SearchField"
-			defaults={{ value: '', sendsWholeSearchString: false, disabled: false, size: 'regular' }}
+			defaults={{ sendsWholeSearchString: false, disabled: false, size: 'regular' }}
 			handlers={{ onValueChange: 'setQuery', onSubmit: 'runSearch', onCancel: 'clearResults' }}
 			knobs={[
 				{ prop: 'value', kind: 'text' },

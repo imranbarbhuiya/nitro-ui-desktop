@@ -51,7 +51,7 @@ export const scenes: Partial<Record<string, SceneEntry>> = {
 	'/docs/desktop-apis/app': {
 		Scene: DockScene,
 		run: 'Set the badge',
-		hint: 'Drag orion.md onto Skylog in the Dock. Right-click Skylog for its Dock menu.',
+		hint: 'Drag orion.md onto Skylog in the Dock (its Info.plist declares Markdown files). Right-click Skylog for its Dock menu.',
 	},
 	'/docs/desktop-apis/shortcuts': {
 		Scene: ShortcutsScene,
