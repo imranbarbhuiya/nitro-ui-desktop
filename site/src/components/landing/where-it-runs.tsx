@@ -16,6 +16,11 @@ export function WhereItRuns() {
 						AppKit views on macOS {project.minimumMacOS} or newer. Supports NitroUI {project.nitroUiVersion}. Release
 						builds, signing, notarization and <code>.dmg</code> packaging from the CLI.
 					</p>
+					<p>
+						<a className="textlink" href="/docs/parity">
+							See what works on macOS
+						</a>
+					</p>
 				</div>
 				<div>
 					<h3>

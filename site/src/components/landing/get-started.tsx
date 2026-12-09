@@ -55,7 +55,11 @@ export function GetStarted() {
 			</div>
 			<p className="agent">
 				<code>create</code> and <code>init</code> also install an agent skill and add a macOS section to{' '}
-				<code>AGENTS.md</code>, so coding agents know how the target works.{' '}
+				<code>AGENTS.md</code>, so coding agents know how the target works. With{' '}
+				<a className="textlink" href="/docs/agent-driven-testing">
+					agent-driven testing
+				</a>
+				, an agent or an end-to-end test can drive the running app.{' '}
 				<a className="textlink" href="/docs/getting-started">
 					Read the getting started guide
 				</a>

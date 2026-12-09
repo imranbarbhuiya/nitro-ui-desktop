@@ -78,6 +78,10 @@ export function DesktopApis() {
 				<code>DatePicker</code>, <code>SourceList</code> and <code>WindowToolbar</code>.{' '}
 				<a className="textlink" href="/docs/controls">
 					See all controls
+				</a>{' '}
+				or{' '}
+				<a className="textlink" href="/docs/parity">
+					check feature parity
 				</a>
 			</p>
 		</section>

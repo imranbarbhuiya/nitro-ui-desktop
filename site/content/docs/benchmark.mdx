@@ -1,0 +1,28 @@
+---
+title: Benchmark
+description: How a NitroUI app compares with AppKit, SwiftUI, GPUI, Electron, Tauri and Electrobun building the same list app, and how to run the benchmark on your Mac.
+---
+
+A separate benchmark, [nitro-ui-desktop-bench](https://github.com/imranbarbhuiya/nitro-ui-desktop-bench), builds the same app with NitroUI, AppKit, SwiftUI (once with `List` and once with `LazyVStack`), GPUI, Electron, Tauri and Electrobun. Each app is a Release build that shows a 100,000-row virtualized list and mounts a 2,000-row overlay, and one external runner measures them all.
+
+It compares app size, warm start, memory, idle, scroll and update CPU, frame timing while scrolling, and the time to mount 2,000 rows.
+
+<BenchmarkChart />
+
+## Read the results
+
+The repository's README has the latest summary tables, the machine and toolchain of each run, and the raw samples behind every chart. It also lists where NitroUI loses, and why.
+
+The benchmark is maintained by the maintainer of NitroUI Desktop. To keep it checkable, every framework follows its own documentation for large lists and Release builds, and the web shells run the same compiled bundle. The repository explains each choice.
+
+## Run it on your Mac
+
+Numbers depend on the machine. The benchmark needs an Apple Silicon Mac with Xcode, Rust, Bun and Node.js; its README lists the exact versions and checks them for you:
+
+```sh
+git clone https://github.com/imranbarbhuiya/nitro-ui-desktop-bench
+cd nitro-ui-desktop-bench
+./bench --check-only   # what's installed and what's missing
+./bench --quick        # a short run across every framework
+./bench                # the full run, on AC power with the Mac idle
+```

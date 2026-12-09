@@ -55,7 +55,7 @@ export const sidebar: SidebarGroup[] = [
 		pages: ['macos-only-code', 'native-modules', 'building-and-distributing', 'agent-driven-testing'],
 	},
 	{ title: 'API', pages: ['desktop-apis', 'controls'] },
-	{ title: 'Reference', pages: ['parity', 'troubleshooting'] },
+	{ title: 'Reference', pages: ['parity', 'benchmark', 'troubleshooting'] },
 ];
 
 /** Folders shown as collapsible groups; the folder's `index.md` is its own page. */

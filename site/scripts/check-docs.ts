@@ -12,7 +12,7 @@ import { visit } from 'unist-util-visit';
 
 import { guideSlugs, sidebarPaths } from '../src/lib/guides.ts';
 import { guideMeta, parseMarkdown } from '../src/lib/markdown-meta.ts';
-import { listGuideFiles } from '../vite/guide-files.ts';
+import { listGuideFiles, listSitePages } from '../vite/guide-files.ts';
 import { repoRoot } from '../vite/remark-guides.ts';
 
 import type { Root } from 'mdast';
@@ -86,8 +86,9 @@ for (const guide of guides) {
 	}
 }
 
+const sitePages = new Set((await listSitePages()).map((page) => page.slug));
 for (const url of listed) {
-	if (url === '') continue;
+	if (sitePages.has(url)) continue;
 	if (!seen.has(url)) warnings.push(`the sidebar lists /docs/${url}, but no guide maps to it`);
 }
 

@@ -4,11 +4,17 @@ import { site } from '@/lib/site';
 
 import { MediaDialog } from './media-dialog';
 
-const alt = 'Benchmark chart comparing NitroUI with AppKit, SwiftUI, GPUI, Electron, Tauri and Electrobun';
+export const benchAlt = 'Benchmark chart comparing NitroUI with AppKit, SwiftUI, GPUI, Electron, Tauri and Electrobun';
+
+/** The measured version, the machine and the date, such as "nitro-ui-macos 0.0.4, 14-inch MacBook Pro, Apple M3, measured 2026-12-09". */
+export function benchCaption() {
+	const { hardware, date, version } = project.bench;
+	return [version, hardware, date ? `measured ${date}` : undefined].filter(Boolean).join(', ');
+}
 
 export function Benchmark() {
-	const { chart, thumbs, hardware, date, version, width = 2_640, height = 2_936 } = project.bench;
-	const caption = [version, hardware, date ? `measured ${date}` : undefined].filter(Boolean).join(', ');
+	const { chart, thumbs, width = 2_640, height = 2_936 } = project.bench;
+	const caption = benchCaption();
 	return (
 		<section aria-labelledby="perf-title" className="wrap block">
 			<div className="perf">
@@ -29,7 +35,7 @@ export function Benchmark() {
 							<>
 								<span className="crop">
 									<img
-										alt={alt}
+										alt={benchAlt}
 										decoding="async"
 										height={height}
 										loading="lazy"
@@ -49,7 +55,7 @@ export function Benchmark() {
 					>
 						<div className="scroll">
 							<img
-								alt={`${alt}, full size`}
+								alt={`${benchAlt}, full size`}
 								decoding="async"
 								height={height}
 								loading="lazy"

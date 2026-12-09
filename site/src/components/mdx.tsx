@@ -2,6 +2,7 @@ import * as Twoslash from 'fumadocs-twoslash/ui';
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 import defaultMdxComponents from 'fumadocs-ui/mdx';
 
+import { BenchmarkChart } from './benchmark-chart';
 import { ControlPreview } from './control-preview';
 import { GuideCards } from './docs-index';
 import { ParityMap } from './parity-map';
@@ -17,6 +18,7 @@ export function getMDXComponents(components?: MDXComponents) {
 		GuideCards,
 		ParityMap,
 		ControlPreview,
+		BenchmarkChart,
 		...components,
 	} satisfies MDXComponents;
 }

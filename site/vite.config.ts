@@ -5,7 +5,7 @@ import { remarkStructureDefaultOptions } from 'fumadocs-core/mdx-plugins';
 import { fumadocsMdx } from 'fumadocs-mdx/vite';
 import { defineConfig } from 'vite';
 
-import { listGuideFiles } from './vite/guide-files.ts';
+import { listGuideFiles, listSitePages } from './vite/guide-files.ts';
 import { guideImports } from './vite/guide-imports.ts';
 import { projectData } from './vite/project-data.ts';
 import { rehypeParityMap } from './vite/rehype-parity.ts';
@@ -13,7 +13,10 @@ import { rehypeControlPreview, remarkGuideLinks, remarkGuideTitle, repoRoot } fr
 import { rehypeCodeOptions } from './vite/twoslash.ts';
 
 // Pages that no link points at: the Markdown copy, OG image and search index of every docs page.
-const docsPaths = ['', ...(await listGuideFiles()).map((guide) => guide.slugs.join('/'))];
+const docsPaths = [
+	...(await listSitePages()).map((page) => page.slug),
+	...(await listGuideFiles()).map((guide) => guide.slugs.join('/')),
+];
 const pages = [
 	'/',
 	'/docs',
