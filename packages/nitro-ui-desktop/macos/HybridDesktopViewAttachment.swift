@@ -161,7 +161,7 @@ final class DesktopInteractionView: NSView, NSDraggingSource {
     guard owner?.focusable == true else { return false }
     // The window focuses a clicked view before `mouseDown`; a Control-click is a secondary click, not a focus click.
     // `focus()` still works while one is handled, such as from `onSecondaryClick`.
-    if owner?.isFocusingProgrammatically != true, let event = NSApp.currentEvent, event.type == .leftMouseDown,
+    if owner?.isFocusingProgrammatically == false, let event = NSApp.currentEvent, event.type == .leftMouseDown,
        event.window === window, owner?.treatsAsSecondaryClick(event) == true {
       return false
     }
@@ -474,8 +474,9 @@ final class HybridDesktopViewAttachment: HybridNativeDesktopViewAttachmentSpec {
     guard focusable, let interactionView, let window = interactionView.window else {
       return false
     }
-    isFocusingProgrammatically = true
-    defer { isFocusingProgrammatically = false }
+    // A count, so a focus() from a focus listener, nested inside this one, doesn't end it early.
+    programmaticFocusDepth += 1
+    defer { programmaticFocusDepth -= 1 }
     return window.makeFirstResponder(interactionView)
   }
 
@@ -554,8 +555,12 @@ final class HybridDesktopViewAttachment: HybridNativeDesktopViewAttachmentSpec {
     do { try onPointerMove.callSync((x, y)) } catch { DesktopErrorHandler.report(error) }
   }
 
-  /// Set while `focus()` asks the window for focus, so a Control-click being handled doesn't refuse it.
-  fileprivate private(set) var isFocusingProgrammatically = false
+  /// How many `focus()` calls are asking the window for focus, so a Control-click being handled doesn't refuse them.
+  private var programmaticFocusDepth = 0
+
+  fileprivate var isFocusingProgrammatically: Bool {
+    return programmaticFocusDepth > 0
+  }
 
   fileprivate func treatsAsSecondaryClick(_ event: NSEvent) -> Bool {
     return onSecondaryClick != nil && event.modifierFlags.contains(.control)
