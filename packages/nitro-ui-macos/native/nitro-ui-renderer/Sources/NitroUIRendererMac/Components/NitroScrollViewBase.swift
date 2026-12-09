@@ -2,6 +2,23 @@ internal import AppKit
 
 final class FlippedClipView: NSClipView {
   override var isFlipped: Bool { true }
+
+  /// Starts the scrollable area at zero on an axis where the document is laid out with an offset,
+  /// such as `ScrollViewContent` with a margin, so the space before it stays reachable, as on iOS.
+  /// AppKit would start it at the document's origin.
+  override var documentRect: NSRect {
+    var rect = super.documentRect
+    guard let frame = documentView?.frame else { return rect }
+    if frame.minX > 0 {
+      rect.size.width = max(frame.maxX, rect.width)
+      rect.origin.x = 0
+    }
+    if frame.minY > 0 {
+      rect.size.height = max(frame.maxY, rect.height)
+      rect.origin.y = 0
+    }
+    return rect
+  }
 }
 
 /// What `ScrollView` and `List` share: a flipped clip view, overlay scrollers, transform-aware hit
@@ -63,8 +80,15 @@ class NitroScrollViewBase: NSScrollView, InteractionControllableView {
 
   /// Whether this view scrolls along an axis. `towardStart` is a scroll toward the top or leading
   /// edge. Events this returns `false` for go to the enclosing scroll view.
+  /// The size of the area the content scrolls over, which includes the offset of a document laid
+  /// out away from zero (see `FlippedClipView.documentRect`).
+  var scrollableContentSize: CGSize {
+    let frame = documentView?.frame ?? .zero
+    return CGSize(width: max(frame.width, frame.maxX), height: max(frame.height, frame.maxY))
+  }
+
   func canScroll(vertical: Bool, towardStart: Bool) -> Bool {
-    let docSize = documentView?.frame.size ?? .zero
+    let docSize = scrollableContentSize
     let visibleSize = contentView.bounds.size
     return vertical
       ? docSize.height > visibleSize.height + 0.5
@@ -106,7 +130,7 @@ class NitroScrollViewBase: NSScrollView, InteractionControllableView {
     }
 
     // At a scroll boundary, chain to an outer scroll view.
-    let docSize = documentView?.frame.size ?? .zero
+    let docSize = scrollableContentSize
     let visibleSize = contentView.bounds.size
     let origin = contentView.bounds.origin
     let offset = vertical ? origin.y : origin.x

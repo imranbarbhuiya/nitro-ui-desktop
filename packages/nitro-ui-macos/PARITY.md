@@ -310,7 +310,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ScrollView` | `showsHorizontalScrollIndicator` | `works` | Toggles horizontal scroller |
 | `ScrollView` | `contentInsetAdjustmentBehavior` | `works` | Applies safe-area insets for `automatic`, `scrollableAxes`, `always`, `never` |
 | `ScrollView` | `isNestedScrollingEnabled` | `no-op by design` | Android-only nested scroll flag (same as iOS) |
-| `ScrollViewContent` | `constructor` | `works` | Document view inside `ScrollView` |
+| `ScrollViewContent` | `constructor` | `works` | Document view inside `ScrollView`; content laid out with an offset (a margin) keeps the space before it reachable, as on iOS |
 | `TextInput` | `multiline` | `works` | Single-line or multiline `NSTextView` with `.textField`/`.textArea` accessibility roles; multiline follows the system scroll bar setting |
 | `TextInput` | `text` | `works` | Current text string |
 | `TextInput` | `selectedTextRange` | `works` | Gets and sets UTF-16 selection range |

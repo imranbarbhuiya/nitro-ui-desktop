@@ -350,7 +350,7 @@ final class NitroScrollView: NitroScrollViewBase, TransformableView {
   }
 
   func updateAdjustedContentInsets() {
-    let docSize = documentView?.frame.size ?? .zero
+    let docSize = scrollableContentSize
     let visibleSize = bounds.size
     let safe = safeAreaInsets
     let next: NSEdgeInsets
