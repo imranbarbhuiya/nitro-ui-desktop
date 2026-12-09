@@ -50,7 +50,10 @@ interface SidebarGroup {
  */
 export const sidebar: SidebarGroup[] = [
 	{ title: 'Start', pages: ['index', 'getting-started', 'cli', 'configuration'] },
-	{ title: 'Guides', pages: ['macos-only-code', 'native-modules', 'building-and-distributing'] },
+	{
+		title: 'Guides',
+		pages: ['macos-only-code', 'native-modules', 'building-and-distributing', 'agent-driven-testing'],
+	},
 	{ title: 'API', pages: ['desktop-apis', 'controls'] },
 	{ title: 'Reference', pages: ['parity', 'troubleshooting'] },
 ];
