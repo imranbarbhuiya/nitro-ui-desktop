@@ -27,8 +27,6 @@ export const Route = createRootRoute({
 			{ name: 'viewport', content: 'width=device-width, initial-scale=1' },
 			{ title: `${site.name}: ${site.tagline}` },
 			{ name: 'description', content: site.description },
-			{ name: 'theme-color', content: '#1d2027', media: '(prefers-color-scheme: dark)' },
-			{ name: 'theme-color', content: '#e4e5e0', media: '(prefers-color-scheme: light)' },
 			...ogMeta({ title: `${site.name}: ${site.tagline}`, description: site.description, image: '/og.png' }),
 		],
 		links: [
@@ -48,6 +46,9 @@ function RootComponent() {
 		<html lang="en" suppressHydrationWarning>
 			<head>
 				<HeadContent />
+				{/* Here rather than in `meta`, which keeps only one tag per name. */}
+				<meta content="#1d2027" media="(prefers-color-scheme: dark)" name="theme-color" />
+				<meta content="#e4e5e0" media="(prefers-color-scheme: light)" name="theme-color" />
 			</head>
 			<body className="flex min-h-screen flex-col">
 				<RootProvider search={{ SearchDialog, preload: false }}>
