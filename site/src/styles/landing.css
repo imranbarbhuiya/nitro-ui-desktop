@@ -242,9 +242,11 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.cmd button {
+	.cmd .copy {
 		margin-left: 14px;
 		flex: none;
+	}
+	.copy {
 		font: 500 13.5px/1 var(--font);
 		color: var(--ink);
 		background: var(--raised);
@@ -253,8 +255,17 @@
 		padding: 8px 11px;
 		cursor: pointer;
 	}
-	.cmd button:hover {
+	.copy:hover {
 		border-color: var(--faint);
+	}
+	.copyable {
+		position: relative;
+		min-width: 0;
+	}
+	.copyable .copy {
+		position: absolute;
+		top: 8px;
+		right: 8px;
 	}
 	.walk {
 		margin-top: 12px;
@@ -2052,7 +2063,7 @@
 		.cmd .prompt {
 			display: none;
 		}
-		.cmd button {
+		.cmd .copy {
 			margin-left: 8px;
 		}
 		.explorer {

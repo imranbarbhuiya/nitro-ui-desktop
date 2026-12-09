@@ -1,5 +1,7 @@
 import project from 'virtual:project-data';
 
+import { CopyBlock } from './copy-command';
+
 export function GetStarted() {
 	return (
 		<section aria-labelledby="start-title" className="wrap block" id="start">
@@ -16,25 +18,19 @@ export function GetStarted() {
 			<ol className="steps">
 				<li>
 					<h3>Create an app</h3>
-					<pre className="code">
-						<code>{'bunx nitro-ui-macos create MyApp\ncd MyApp'}</code>
-					</pre>
+					<CopyBlock code={'bunx nitro-ui-macos create MyApp\ncd MyApp'} label="Copy the create commands" />
 					<p>
 						A NitroUI app with a <code>macos/</code> target, ready to run.
 					</p>
 				</li>
 				<li>
 					<h3>Start the dev server</h3>
-					<pre className="code">
-						<code>bun run macos:start</code>
-					</pre>
+					<CopyBlock code="bun run macos:start" label="Copy bun run macos:start" />
 					<p>Leave it running. It serves the JavaScript bundle and reloads on save.</p>
 				</li>
 				<li>
 					<h3>Build and launch</h3>
-					<pre className="code">
-						<code>bun run macos</code>
-					</pre>
+					<CopyBlock code="bun run macos" label="Copy bun run macos" />
 					<p>
 						Run it in a second terminal. The first build compiles Hermes and takes several minutes; later builds are
 						incremental.
@@ -49,9 +45,7 @@ export function GetStarted() {
 						folder and scripts; nothing in <code>ios/</code> or <code>android/</code> changes.
 					</p>
 				</div>
-				<pre className="code">
-					<code>{'bun add nitro-ui-macos\nbunx nitro-ui-macos init'}</code>
-				</pre>
+				<CopyBlock code={'bun add nitro-ui-macos\nbunx nitro-ui-macos init'} label="Copy the init commands" />
 			</div>
 			<p className="agent">
 				<code>create</code> and <code>init</code> also install an agent skill and add a macOS section to{' '}

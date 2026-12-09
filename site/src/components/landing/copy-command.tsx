@@ -1,25 +1,44 @@
 import { useState } from 'react';
 
-export function CopyCommand({ command }: { readonly command: string }) {
-	const [label, setLabel] = useState('Copy');
+/** A Copy button that copies `text` and says whether it worked. */
+export function CopyButton({ text, label }: { readonly text: string; readonly label: string }) {
+	const [state, setState] = useState('Copy');
 	const copy = async () => {
 		try {
-			await navigator.clipboard.writeText(command);
-			setLabel('Copied');
+			await navigator.clipboard.writeText(text);
+			setState('Copied');
 		} catch {
-			setLabel('Copy failed');
+			setState('Copy failed');
 		}
-		setTimeout(() => setLabel('Copy'), 1_600);
+		setTimeout(() => setState('Copy'), 1_600);
 	};
+	return (
+		<button aria-label={label} className="copy" onClick={copy} type="button">
+			{state}
+		</button>
+	);
+}
+
+export function CopyCommand({ command }: { readonly command: string }) {
 	return (
 		<div className="cmd">
 			<span aria-hidden="true" className="prompt">
 				$
 			</span>
 			<span className="text">{command}</span>
-			<button aria-label={`Copy ${command}`} onClick={copy} type="button">
-				{label}
-			</button>
+			<CopyButton label={`Copy ${command}`} text={command} />
+		</div>
+	);
+}
+
+/** A shell snippet with a Copy button in its corner. */
+export function CopyBlock({ code, label }: { readonly code: string; readonly label: string }) {
+	return (
+		<div className="copyable">
+			<pre className="code">
+				<code>{code}</code>
+			</pre>
+			<CopyButton label={label} text={code} />
 		</div>
 	);
 }
