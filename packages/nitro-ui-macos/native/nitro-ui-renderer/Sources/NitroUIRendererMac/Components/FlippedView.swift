@@ -267,12 +267,15 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     return !isHidden && activeTapRecognizer != nil
   }
 
-  /// Whether the view takes clicks: it is in a window, nothing hides it, and neither it nor any view above it turns
-  /// interaction off.
+  /// Whether the view takes clicks, by the rules hit testing uses: it is in a window, and neither it nor any view
+  /// above it is hidden, fully transparent, or has interaction off.
   private var isEffectivelyInteractive: Bool {
-    guard window != nil, !isHiddenOrHasHiddenAncestor else { return false }
+    guard window != nil else { return false }
     var view: NSView? = self
     while let current = view {
+      if current.isHidden || current.alphaValue <= 0.01 {
+        return false
+      }
       if let controllable = current as? InteractionControllableView, !controllable.isUserInteractionEnabled {
         return false
       }
@@ -288,6 +291,11 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     if let flipped = view as? FlippedView, flipped.isAccessibilityButton {
       return true
     }
+    return isAccessibilityContainerBoundary(view)
+  }
+
+  /// The boundaries other than a button: a native control, a text input, a scroll view, or a list.
+  static func isAccessibilityContainerBoundary(_ view: NSView) -> Bool {
     return view is NSControl || view is NitroTextInputHostView || view is NSScrollView || view is NativeListView
       || view is NativeListCellView
   }

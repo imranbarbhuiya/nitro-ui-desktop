@@ -315,7 +315,7 @@ final class LabelView: FlippedView {
       if (view as? FlippedView)?.isAccessibilityButton == true {
         return false
       }
-      if FlippedView.isAccessibilityBoundary(view) {
+      if FlippedView.isAccessibilityContainerBoundary(view) {
         return true
       }
       ancestor = view.superview
