@@ -208,6 +208,7 @@ final class SelfTestRunner {
 
     // 9. Part B: Native macOS Accessibility checks + nitro-ui-desktop APIs + 4 Desktop gallery screens + 20-window leak check.
     await runAccessibilityChecks(window: window, contentView: contentView)
+    await runAccessibilityClientChecks(window: window, contentView: contentView)
     await runListChecks(window: window, contentView: contentView)
     await runListFixChecks(window: window, contentView: contentView)
     await runGlassChecks(window: window, contentView: contentView)
