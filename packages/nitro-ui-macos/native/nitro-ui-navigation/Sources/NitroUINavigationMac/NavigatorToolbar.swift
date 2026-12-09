@@ -163,14 +163,24 @@ final class NavigatorWindowToolbar {
   private weak var lastWindow: NSWindow?
 
   /// A toolbar the app installed keeps navigators out of its window; once it leaves, the window's navigators run one
-  /// election for it. A window that has closed or is closing keeps no toolbar.
+  /// election for it, also while the window is minimized or hidden. A window being torn down keeps no toolbar.
   private static let appToolbarObserver = NotificationCenter.default.addObserver(
     forName: .nitroAppToolbarDidLeaveWindow,
     object: nil,
     queue: nil
   ) { note in
-    guard let window = note.object as? NSWindow, window.isVisible else { return }
-    elect(in: window)
+    guard let window = note.object as? NSWindow else { return }
+    let electAgain = {
+      if !NitroWindowTeardown.isTearingDown(window) {
+        elect(in: window)
+      }
+    }
+    // Windows are only touched on the main thread, whichever thread posted.
+    if Thread.isMainThread {
+      electAgain()
+    } else {
+      DispatchQueue.main.async(execute: electAgain)
+    }
   }
 
   init(identifier: NSToolbar.Identifier, delegate: NavigatorToolbarDelegate) {
@@ -281,8 +291,12 @@ final class NavigatorWindowToolbar {
         window.toolbarStyle = .unified
       }
       elected.applyChrome?()
-    } else if showsNavigatorToolbar {
-      window.toolbar = nil
+    } else {
+      if showsNavigatorToolbar {
+        window.toolbar = nil
+      }
+      // No navigator wants the window, so it gets back the chrome from before the first navigator toolbar. That
+      // includes a navigator that left while a toolbar the app installed was shown, which kept it from restoring.
       if let saved = savedChrome.object(forKey: window) {
         savedChrome.removeObject(forKey: window)
         window.toolbarStyle = saved.style

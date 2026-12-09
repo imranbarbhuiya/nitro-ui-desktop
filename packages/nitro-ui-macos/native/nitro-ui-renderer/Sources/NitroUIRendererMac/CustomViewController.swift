@@ -230,8 +230,18 @@ public enum NitroKeyEvents {
 /// Tears down an AppKit window and its Nitro view hierarchy before runtime destruction or reload,
 /// breaking listener/gesture cycles so old controllers, views, and runtimes deallocate cleanly.
 public enum NitroWindowTeardown {
+  /// Windows being torn down. Their views leave while the window is still on screen, so code that reacts to a view
+  /// leaving, such as a navigator taking the toolbar back, checks here first. Main thread only.
+  private static let windowsTearingDown = NSHashTable<NSWindow>.weakObjects()
+
+  /// Whether `window` is being, or has been, torn down. Main thread only.
+  public static func isTearingDown(_ window: NSWindow) -> Bool {
+    return windowsTearingDown.contains(window)
+  }
+
   @MainActor
   public static func teardown(_ window: NSWindow) {
+    windowsTearingDown.add(window)
     for sheet in window.sheets.reversed() {
       window.endSheet(sheet, returnCode: .abort)
     }
