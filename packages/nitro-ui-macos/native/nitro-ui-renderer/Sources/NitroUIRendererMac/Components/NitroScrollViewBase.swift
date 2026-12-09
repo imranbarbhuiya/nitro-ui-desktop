@@ -4,21 +4,25 @@ internal import NitroModules
 final class FlippedClipView: NSClipView {
   override var isFlipped: Bool { true }
 
-  /// Starts the scrollable area at zero on an axis where the document is laid out with an offset,
-  /// such as `ScrollViewContent` with a margin, so the space before it stays reachable, as on iOS.
-  /// AppKit would start it at the document's origin.
+  /// Starts the scrollable area at zero on an axis where the document is laid out with an offset and
+  /// ends it at the document's far edge, like the content size iOS gives a scroll view. Space before
+  /// content with a margin stays reachable, and content pulled before zero by a negative margin is cut
+  /// off. AppKit would span the document's own frame. Like AppKit, the area is at least as large as
+  /// the clip view inside the content insets.
   override var documentRect: NSRect {
-    var rect = super.documentRect
-    guard let frame = documentView?.frame else { return rect }
-    if frame.minX > 0 {
-      rect.size.width = max(frame.maxX, rect.width)
-      rect.origin.x = 0
+    let rect = super.documentRect
+    guard let frame = documentView?.frame, frame.minX != 0 || frame.minY != 0 else { return rect }
+    let insets = (superview as? NSScrollView)?.contentInsets ?? NSEdgeInsets()
+    var result = rect
+    if frame.minX != 0 {
+      result.origin.x = 0
+      result.size.width = max(frame.maxX, bounds.width - insets.left - insets.right, 0)
     }
-    if frame.minY > 0 {
-      rect.size.height = max(frame.maxY, rect.height)
-      rect.origin.y = 0
+    if frame.minY != 0 {
+      result.origin.y = 0
+      result.size.height = max(frame.maxY, bounds.height - insets.top - insets.bottom, 0)
     }
-    return rect
+    return result
   }
 }
 
@@ -128,15 +132,15 @@ class NitroScrollViewBase: NSScrollView, InteractionControllableView {
     return self
   }
 
-  /// Whether this view scrolls along an axis. `towardStart` is a scroll toward the top or leading
-  /// edge. Events this returns `false` for go to the enclosing scroll view.
-  /// The size of the area the content scrolls over, which includes the offset of a document laid
-  /// out away from zero (see `FlippedClipView.documentRect`).
+  /// The far edges of the area the content scrolls over (see `FlippedClipView.documentRect`).
   var scrollableContentSize: CGSize {
-    let frame = documentView?.frame ?? .zero
-    return CGSize(width: max(frame.width, frame.maxX), height: max(frame.height, frame.maxY))
+    guard documentView != nil else { return .zero }
+    let rect = contentView.documentRect
+    return CGSize(width: max(0, rect.maxX), height: max(0, rect.maxY))
   }
 
+  /// Whether this view scrolls along an axis. `towardStart` is a scroll toward the top or leading
+  /// edge. Events this returns `false` for go to the enclosing scroll view.
   func canScroll(vertical: Bool, towardStart: Bool) -> Bool {
     let docSize = scrollableContentSize
     let visibleSize = contentView.bounds.size
@@ -180,14 +184,14 @@ class NitroScrollViewBase: NSScrollView, InteractionControllableView {
     }
 
     // At a scroll boundary, chain to an outer scroll view.
-    let docSize = scrollableContentSize
+    let docRect = contentView.documentRect
     let visibleSize = contentView.bounds.size
     let origin = contentView.bounds.origin
     let offset = vertical ? origin.y : origin.x
-    let minOffset = vertical ? -contentInsets.top : -contentInsets.left
+    let minOffset = vertical ? docRect.minY - contentInsets.top : docRect.minX - contentInsets.left
     let maxOffset = vertical
-      ? max(minOffset, docSize.height - visibleSize.height + contentInsets.bottom)
-      : max(minOffset, docSize.width - visibleSize.width + contentInsets.right)
+      ? max(minOffset, docRect.maxY - visibleSize.height + contentInsets.bottom)
+      : max(minOffset, docRect.maxX - visibleSize.width + contentInsets.right)
     if (delta > 0 && offset <= minOffset + 0.5) || (delta < 0 && offset >= maxOffset - 0.5) {
       nextResponder?.scrollWheel(with: event)
       return

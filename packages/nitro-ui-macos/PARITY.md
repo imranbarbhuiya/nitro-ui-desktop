@@ -315,7 +315,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `ScrollView` | `contentInsetAdjustmentBehavior` | `works` | Applies safe-area insets for `automatic`, `scrollableAxes`, `always`, `never` |
 | `ScrollView` | `isNestedScrollingEnabled` | `no-op by design` | Android-only nested scroll flag (same as iOS) |
 | `ScrollView` | `setOnScroll()` | `works` | Calls back synchronously with the clip view's origin as `contentOffset` each time it moves, like `scrollViewDidScroll` on iOS, including trackpad overscroll and safe-area inset changes; a top inset reads as a negative offset at rest, as on iOS; `undefined` removes the callback |
-| `ScrollViewContent` | `constructor` | `works` | Document view inside `ScrollView`; content laid out with an offset (a margin) keeps the space before it reachable, as on iOS |
+| `ScrollViewContent` | `constructor` | `works` | Document view inside `ScrollView`; the scroll range runs from zero to the content's far edge, as on iOS, so content laid out with a margin keeps the space before it reachable and content pulled before zero by a negative margin is cut off |
 | `TextInput` | `multiline` | `works` | Single-line or multiline `NSTextView` with `.textField`/`.textArea` accessibility roles; multiline follows the system scroll bar setting |
 | `TextInput` | `text` | `works` | Current text string |
 | `TextInput` | `selectedTextRange` | `works` | Gets and sets UTF-16 selection range |
