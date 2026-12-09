@@ -14,9 +14,25 @@ import type { RehypeCodeOptions } from 'fumadocs-core/mdx-plugins';
  * installed (`bun install` at the root).
  */
 const packageDir = path.join(repoRoot, 'packages/nitro-ui-desktop');
+const packageName = 'nitro-ui-desktop';
 
 /** A block that imports a package is a whole module. Blocks without imports are fragments of one, left as they are. */
 const importsPackage = /^import .* from '[^.'][^']*'$/m;
+const packageImports = /^import .* from '([^.'][^']*)'$/gm;
+
+/**
+ * Whether every package a block imports is installed, so its types can resolve. Samples for tools the workspace
+ * doesn't use, like an end-to-end test runner, are shown without hovers rather than warned about on every build.
+ */
+function importsInstalledPackages(code: string) {
+	return [...code.matchAll(packageImports)].every(([, specifier]) => {
+		const segments = specifier.split('/');
+		const name = specifier.startsWith('@') ? segments.slice(0, 2).join('/') : segments[0];
+		return (
+			name === packageName || [packageDir, repoRoot].some((dir) => existsSync(path.join(dir, 'node_modules', name)))
+		);
+	});
+}
 
 /**
  * Hover types for the guides' code samples. A sample that doesn't compile is shown without them, and the build
@@ -37,7 +53,8 @@ export function rehypeCodeOptions(): RehypeCodeOptions {
 		transformers: [
 			...(rehypeCodeDefaultOptions.transformers ?? []),
 			transformerTwoslash({
-				filter: (lang, code) => (lang === 'ts' || lang === 'tsx') && importsPackage.test(code),
+				filter: (lang, code) =>
+					(lang === 'ts' || lang === 'tsx') && importsPackage.test(code) && importsInstalledPackages(code),
 				twoslashOptions: {
 					cwd: packageDir,
 					compilerOptions: {
