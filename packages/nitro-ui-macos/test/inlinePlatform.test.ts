@@ -186,6 +186,19 @@ export const bad = Platform.select({ ios: Platform.select({ ios: 1, android: 2 }
     ).rejects.toThrow("Platform.select calls can't be nested")
   })
 
+  test('leaves a syntax error to Rolldown, which reports where it is', async () => {
+    const error: unknown = await bundleAndEval({
+      platform: 'ios',
+      source: `import { Platform } from 'nitro-ui-core'
+export const os = Platform.OS
+export const broken = (
+`,
+    }).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(Error)
+    // Rolldown's own parse error names the file and line; the plugin's would not.
+    expect(String(error)).toMatch(/entry\.ts:3:/)
+  })
+
   test('Bun --preload plugin intercepts unmodified nitro-ui-bundler inlinePlatform', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-preload-test-'))
     try {

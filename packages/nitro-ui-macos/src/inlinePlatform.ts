@@ -44,7 +44,14 @@ export function inlinePlatform(platform: BundlePlatform): Plugin {
       handler(code, _id, meta) {
         const lang = meta.moduleType
         if (lang !== 'js' && lang !== 'jsx' && lang !== 'ts' && lang !== 'tsx') return null
-        const program = this.parse(code, { lang: lang })
+        let program: ESTree.Program
+        try {
+          program = this.parse(code, { lang: lang })
+        } catch {
+          // Rolldown parses the module next and reports the syntax error with its location, so the dev error sheet can
+          // show the source. This parse's error has no location.
+          return null
+        }
         const names = new Set<string>()
         for (const statement of program.body) {
           if (statement.type !== 'ImportDeclaration') continue
