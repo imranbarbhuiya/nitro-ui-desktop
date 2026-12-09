@@ -5,7 +5,9 @@ import { rewriteGuideMarkdown } from './guide-links';
 import { folders, guidesDir, guidesPackage, guideSlugs, sidebar } from './guides';
 import { guideMeta, parseMarkdown } from './markdown-meta';
 import { docsRoute, site } from './site';
+import { markdownUrl } from './urls';
 
+import type * as PageTree from 'fumadocs-core/page-tree';
 import type { MetaData, PageData, StaticSource, VirtualFile } from 'fumadocs-core/source';
 
 type Entry = (typeof guides.entries)[number];
@@ -113,3 +115,48 @@ export const docsLlms = llms(source, {
 		return `# ${page.data.title}\n\nSource: ${new URL(page.url, site.url).href}\n\n${body}`;
 	},
 });
+
+/**
+ * `/llms.txt` in the llmstxt.org shape: the site's name, a one-line summary, then a section per sidebar group with
+ * links to each page's Markdown copy.
+ */
+export function llmsIndex() {
+	const sections: { title: string; items: string[] }[] = [];
+	const add = (item: PageTree.Item) => {
+		const page = source.getNodePage(item);
+		if (!page) return;
+		if (sections.length === 0) sections.push({ title: 'Docs', items: [] });
+		const link = `[${page.data.title}](${new URL(markdownUrl(page.slugs), site.url).href})`;
+		sections.at(-1)?.items.push(page.data.description ? `- ${link}: ${page.data.description}` : `- ${link}`);
+	};
+	const walk = (nodes: readonly PageTree.Node[]) => {
+		for (const node of nodes) {
+			if (node.type === 'separator') {
+				sections.push({ title: typeof node.name === 'string' ? node.name : 'Docs', items: [] });
+			} else if (node.type === 'page') {
+				add(node);
+			} else {
+				if (node.index) add(node.index);
+				walk(node.children);
+			}
+		}
+	};
+	walk(source.getPageTree().children);
+	return [
+		`# ${site.name}`,
+		'',
+		`> ${site.description}`,
+		'',
+		`Each link below is the page as Markdown. [llms-full.txt](${site.url}/llms-full.txt) has every page in one file.`,
+		...sections.flatMap((section) =>
+			section.items.length > 0 ? ['', `## ${section.title}`, '', ...section.items] : [],
+		),
+		'',
+		'## Optional',
+		'',
+		`- [nitro-ui-macos on npm](${site.npm.macos}): The macOS target and its CLI.`,
+		`- [nitro-ui-desktop on npm](${site.npm.desktop}): The desktop APIs and AppKit controls.`,
+		`- [Benchmark](${site.bench}): The method, raw samples and how to run it.`,
+		'',
+	].join('\n');
+}

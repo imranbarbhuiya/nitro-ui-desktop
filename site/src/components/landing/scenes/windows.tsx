@@ -58,7 +58,7 @@ export default function WindowsScene({ log, runs }: SceneProps) {
 					)}
 				</Win>
 			))}
-			{windows.length === 0 ? <p className="s-empty">No windows open. Press Run or Reset.</p> : null}
+			{windows.length === 0 ? <p className="s-empty">No windows open. Open one, or press Reset.</p> : null}
 		</div>
 	);
 }

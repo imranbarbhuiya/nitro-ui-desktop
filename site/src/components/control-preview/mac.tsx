@@ -52,7 +52,7 @@ const symbols: Partial<Record<string, LucideIcon>> = {
 export function SfSymbol({ name, className }: { readonly name: string; readonly className?: string }) {
 	const Icon = symbols[name];
 	if (!Icon) throw new Error(`no stand-in for the SF Symbol ${name}`);
-	return <Icon aria-hidden className={className ?? 'mac-symbol'} strokeWidth={1.75} />;
+	return <Icon aria-hidden className={cx('mac-symbol', className)} strokeWidth={1.75} />;
 }
 
 export function cx(...names: (string | false | undefined | null)[]) {

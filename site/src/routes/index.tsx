@@ -7,10 +7,11 @@ import { Hero } from '@/components/landing/hero';
 import { SiteFooter, SiteHeader } from '@/components/landing/site-chrome';
 import { WhereItRuns } from '@/components/landing/where-it-runs';
 import { canonical } from '@/lib/site';
+import { homeStructuredData } from '@/lib/structured-data';
 
 export const Route = createFileRoute('/')({
 	component: Home,
-	head: () => ({ links: [canonical('/')] }),
+	head: () => ({ links: [canonical('/')], scripts: [homeStructuredData()] }),
 });
 
 function Home() {

@@ -17,6 +17,7 @@ import { baseOptions } from '@/lib/layout.shared';
 import { parseParity } from '@/lib/parity';
 import { canonical, ogMeta, site } from '@/lib/site';
 import { source } from '@/lib/source.server';
+import { docsStructuredData } from '@/lib/structured-data';
 import { imageUrl, markdownUrl, splat } from '@/lib/urls';
 
 import type { DocsIndexEntry } from '@/components/docs-index';
@@ -85,6 +86,15 @@ export const Route = createFileRoute('/docs/$')({
 					links: [
 						canonical(loaderData.url),
 						{ rel: 'alternate', type: 'text/markdown', href: markdownUrl(loaderData.slugs) },
+					],
+					scripts: [
+						docsStructuredData({
+							title: loaderData.title,
+							description: loaderData.description,
+							url: loaderData.url,
+							slugs: loaderData.slugs,
+							image: imageUrl(loaderData.slugs),
+						}),
 					],
 				}
 			: {},

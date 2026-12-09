@@ -31,7 +31,7 @@ export const scenes: Partial<Record<string, SceneEntry>> = {
 	'/docs/desktop-apis/menus': {
 		Scene: MenusScene,
 		run: 'Set the menu',
-		hint: 'Press Run, then open File or press ⌘S. Right-click the window for a context menu.',
+		hint: 'Set the menu, then open File or press ⌘S. Right-click the window for a context menu.',
 	},
 	'/docs/controls/window-toolbar': {
 		Scene: ToolbarsScene,
@@ -41,12 +41,12 @@ export const scenes: Partial<Record<string, SceneEntry>> = {
 	'/docs/desktop-apis/tray': {
 		Scene: TrayScene,
 		run: 'Add the menu bar item',
-		hint: 'Press Run, then click Sync in the menu bar.',
+		hint: 'Add the menu bar item, then click Sync in the menu bar.',
 	},
 	'/docs/desktop-apis/notifications': {
 		Scene: NotificationsScene,
 		run: 'Send a notification',
-		hint: 'The first run asks for permission. Click a banner to open it, or hover it to close it.',
+		hint: 'The first notification asks for permission. Click a banner to open it, or hover it to close it.',
 	},
 	'/docs/desktop-apis/app': {
 		Scene: DockScene,
@@ -56,7 +56,7 @@ export const scenes: Partial<Record<string, SceneEntry>> = {
 	'/docs/desktop-apis/shortcuts': {
 		Scene: ShortcutsScene,
 		run: 'Register the shortcut',
-		hint: 'Then press ⌘⇧K while Notes is in front, or click the keys.',
+		hint: 'Register the shortcut, then press ⌘⇧K while Notes is in front, or click the keys.',
 	},
 	'/docs/desktop-apis/dialogs': {
 		Scene: DialogsScene,

@@ -52,19 +52,24 @@ export default function ShortcutsScene({ log, runs }: SceneProps) {
 	};
 
 	const latestTrigger = useRef(trigger);
+	const latestLog = useRef(log);
 	useEffect(() => {
 		latestTrigger.current = trigger;
+		latestLog.current = log;
 	});
 
 	useEffect(() => {
+		// Capture runs before the site's own ⌘K search, which skips keys that are already handled. The keys stay
+		// with the scene while it's shown, registered or not, so pressing them never opens the site's search instead.
 		const onKey = (event: KeyboardEvent) => {
-			if (!idRef.current) return;
 			if (event.code !== 'KeyK' || !event.shiftKey || !(mac ? event.metaKey : event.ctrlKey) || event.altKey) return;
 			event.preventDefault();
-			latestTrigger.current();
+			event.stopPropagation();
+			if (idRef.current) latestTrigger.current();
+			else latestLog.current('Nothing is registered for these keys');
 		};
-		addEventListener('keydown', onKey);
-		return () => removeEventListener('keydown', onKey);
+		addEventListener('keydown', onKey, true);
+		return () => removeEventListener('keydown', onKey, true);
 	}, [mac]);
 
 	useEffect(() => {
