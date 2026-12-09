@@ -205,3 +205,4 @@ The app is written to `macos/build/release/<Name>.app`. To sign it, package a `.
 - Use AppKit buttons, sliders, sidebars, and toolbars: [Native controls](controls/index.md)
 - Every command and flag: [CLI reference](cli.md)
 - Ship a signed `.dmg`: [Building and distributing](building-and-distributing.md)
+- Drive the app from a coding agent or an end-to-end test: [Agent-driven testing](agent-driven-testing.md)
