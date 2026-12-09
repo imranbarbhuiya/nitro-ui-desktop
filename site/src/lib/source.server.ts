@@ -87,8 +87,9 @@ function metaFiles(): VirtualFile<{ pageData: DocsPageData; metaData: MetaData }
 						{
 							type: 'meta' as const,
 							path: `${folder}/meta.json`,
-							// Leaving `index` out makes the folder's own page its link.
-							data: { title: meta.title, pages: meta.pages.filter((page) => page !== 'index'), defaultOpen: true },
+							// Leaving `index` out makes the folder's own page its link. Closed folders keep Reference in view;
+							// the folder holding the current page still opens.
+							data: { title: meta.title, pages: meta.pages.filter((page) => page !== 'index') },
 						},
 					]
 				: [],
