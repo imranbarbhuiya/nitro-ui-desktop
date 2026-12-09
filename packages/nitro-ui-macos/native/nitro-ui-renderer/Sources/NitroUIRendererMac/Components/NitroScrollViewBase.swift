@@ -33,10 +33,19 @@ class NitroScrollViewBase: NSScrollView, InteractionControllableView {
   var onScroll: (any Callback<ScrollEvent, Void>)? {
     didSet {
       lastReportedOrigin = contentView.bounds.origin
-      guard onScroll != nil, scrollObserver == nil else { return }
+      guard onScroll != nil else {
+        // Posting stays on: subclasses may observe the same notification.
+        if let scrollObserver {
+          NotificationCenter.default.removeObserver(scrollObserver)
+          self.scrollObserver = nil
+        }
+        return
+      }
       // AppKit posts this for every origin change, including `NSClipView.scroll(to:)`, which skips
-      // `reflectScrolledClipView(_:)`. Subclasses that observe it too leave posting on.
+      // `reflectScrolledClipView(_:)`. Set it each time: `ScrollView` turns posting off again when its
+      // deferred labels no longer need it and no callback is set.
       contentView.postsBoundsChangedNotifications = true
+      guard scrollObserver == nil else { return }
       scrollObserver = NotificationCenter.default.addObserver(
         forName: NSView.boundsDidChangeNotification,
         object: contentView,
