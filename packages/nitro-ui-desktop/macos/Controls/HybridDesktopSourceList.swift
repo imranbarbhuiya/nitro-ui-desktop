@@ -560,7 +560,7 @@ final class HybridDesktopSourceList: HybridNativeDesktopSourceListSpec {
   }
 
   private func buildContextMenu(forRow row: Int) -> NSMenu? {
-    guard !contextMenuItems.isEmpty,
+    guard !disabled, !contextMenuItems.isEmpty,
           let node = outlineView.item(atRow: row) as? SourceListNode,
           node.item.isSection != true else {
       return nil
