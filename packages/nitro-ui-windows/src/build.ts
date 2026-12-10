@@ -1,0 +1,244 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { cpus, totalmem } from 'node:os'
+import { join, resolve } from 'node:path'
+import { displayPath, fileExists, isMissingFile } from '#tooling/files'
+import { packageDirectory } from '#tooling/packageDirectory'
+import { CommandFailedError, run, runLines } from '#tooling/run'
+import { stripAnsi } from '#tooling/toolOutput'
+import type { ResolvedWindowsConfig } from './config'
+import { resolutionRoots } from './packageDirectory'
+import { prepareWindows, STAGE_DIRECTORY } from './prepare'
+import { defaultJobs, findOnPath, findPython } from './toolchain'
+
+export type BuildArch = 'x64'
+export type BuildConfiguration = 'Debug' | 'Release'
+
+export interface BuildOptions {
+  root: string
+  release: boolean
+  arch?: BuildArch
+  jobs?: number
+  clean?: boolean
+  verbose?: boolean
+}
+
+export interface BuildResult {
+  executablePath: string
+  config: ResolvedWindowsConfig
+  configuration: BuildConfiguration
+}
+
+export function parseArch(value: string | undefined): BuildArch {
+  if (value === undefined || value === 'x64') return 'x64'
+  throw new Error(`Unsupported architecture "${value}". nitro-ui-windows builds x64 only for now.`)
+}
+
+export function parseJobs(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined
+  const parsed = Number(value)
+  if (Number.isInteger(parsed) === false || parsed < 1) {
+    throw new Error(`Invalid --jobs value "${value}". Expected a positive integer.`)
+  }
+  return parsed
+}
+
+export function configurationName(release: boolean): BuildConfiguration {
+  return release ? 'Release' : 'Debug'
+}
+
+/** Where `build` puts the executable: `windows/build/<Debug|Release>/<name>.exe`. */
+export function executablePath(root: string, config: Pick<ResolvedWindowsConfig, 'name'>, configuration: BuildConfiguration): string {
+  return join(root, 'windows', 'build', configuration, `${config.name}.exe`)
+}
+
+/** The `cmake` configure command for one configuration's build directory. */
+export function configureCommand(options: {
+  cmake: string
+  stageRoot: string
+  buildDirectory: string
+  configuration: BuildConfiguration
+  ninja: string
+  python: string
+  outputDirectory: string
+  bundleFile: string
+  frameworkSource?: string
+}): string[] {
+  return [
+    options.cmake,
+    '-S',
+    options.stageRoot,
+    '-B',
+    options.buildDirectory,
+    '-G',
+    'Ninja',
+    `-DCMAKE_BUILD_TYPE=${options.configuration}`,
+    `-DCMAKE_TOOLCHAIN_FILE=${join(options.stageRoot, 'toolchain-clang.cmake')}`,
+    `-DCMAKE_MAKE_PROGRAM=${options.ninja}`,
+    `-DPython_EXECUTABLE=${options.python}`,
+    `-DNITRO_APP_OUTPUT_DIRECTORY=${options.outputDirectory}`,
+    `-DNITRO_BUNDLE_FILE=${options.bundleFile}`,
+    `-DNITRO_FRAMEWORK_SOURCE=${options.frameworkSource ?? ''}`,
+  ]
+}
+
+/** clang's `2 errors generated.` and Ninja's `build stopped` lines, which repeat what the errors already say. */
+const SUMMARY = /^\d+ (?:warnings? and \d+ )?errors? generated\.$|^ninja: build stopped/
+
+/** The compiler and linker errors in a Ninja log, each with the lines after it, for a short failure message. */
+export function buildErrors(output: string, limit = 40): string[] {
+  const lines = stripAnsi(output).split(/\r?\n/)
+  const errors: string[] = []
+  for (let index = 0; index < lines.length && errors.length < limit; index++) {
+    const line = lines[index] ?? ''
+    if (SUMMARY.test(line) || /\berror\b[: ]|^FAILED: |CMake Error/i.test(line) === false) continue
+    if (line.startsWith('FAILED: ')) {
+      errors.push(line)
+      continue
+    }
+    const context = [line]
+    for (let next = index + 1; next < lines.length && next <= index + 3; next++) {
+      const following = lines[next] ?? ''
+      if (SUMMARY.test(following) || /^\[\d+\/\d+\]|^FAILED: |\berror\b[: ]/i.test(following) || following.trim() === '') break
+      context.push(following)
+    }
+    errors.push(context.join('\n'))
+  }
+  return errors
+}
+
+/** Runs a tool with one redrawn progress line (from Ninja's `[n/m]`), saving the full output to `logPath`. */
+async function runWithProgress(command: string[], options: { cwd: string; env: Record<string, string>; label: string; logPath: string; verbose?: boolean }): Promise<void> {
+  if (options.verbose === true) {
+    await run(command, { cwd: options.cwd, env: options.env, verbose: true })
+    return
+  }
+  const interactive = process.stdout.isTTY === true
+  if (interactive) process.stdout.write(`${options.label}...`)
+  else console.log(`${options.label}...`)
+  const { status, output } = await runLines(command, {
+    cwd: options.cwd,
+    env: options.env,
+    onLine: (line) => {
+      const step = interactive ? /^\[(\d+)\/(\d+)\]/.exec(stripAnsi(line)) : null
+      if (step !== null) process.stdout.write(`\r\u001B[2K${options.label}... ${step[1]}/${step[2]}`)
+    },
+  })
+  if (interactive) process.stdout.write('\r\u001B[2K')
+  await mkdir(join(options.logPath, '..'), { recursive: true })
+  await writeFile(options.logPath, `${stripAnsi(output)}\n`)
+  if (status !== 0) {
+    const errors = buildErrors(output)
+    console.error(errors.length === 0 ? stripAnsi(output).trimEnd().split('\n').slice(-40).join('\n') : errors.join('\n\n'))
+    console.error(`\nFull output: ${displayPath(options.logPath)}`)
+    throw new CommandFailedError(command, status)
+  }
+}
+
+export async function buildWindows(options: BuildOptions): Promise<BuildResult> {
+  const { root, verbose } = options
+  const configuration = configurationName(options.release)
+  const lower = configuration.toLowerCase()
+  const started = performance.now()
+
+  const prepared = await prepareWindows(root, { clean: options.clean, verbose: verbose })
+  if (prepared.toolchain === undefined) {
+    throw new Error('nitro-ui-windows build needs Windows 10 or 11 (x64). Run `nitro-ui-windows doctor` there.')
+  }
+  const { config, stageRoot } = prepared
+  const environment = prepared.toolchain.dev.environment
+  const cmake = findOnPath('cmake', environment)
+  const ninja = findOnPath('ninja', environment)
+  const python = findPython(environment)
+  if (cmake === undefined || ninja === undefined || python === undefined) {
+    throw new Error(`Cannot find ${[cmake === undefined ? 'CMake' : '', ninja === undefined ? 'Ninja' : '', python === undefined ? 'Python 3' : ''].filter(Boolean).join(', ')}. Run \`nitro-ui-windows doctor\`.`)
+  }
+
+  // JS: Debug bundles main.js; Release compiles main.hbc and the Static Hermes framework unit that goes into the exe.
+  const bundleDirectory = join(stageRoot, 'bundle', lower)
+  await mkdir(bundleDirectory, { recursive: true })
+  const bundlerDirectory = packageDirectory('nitro-ui-bundler', resolutionRoots(root))
+  const bundleFile = join(bundleDirectory, options.release ? 'main.hbc' : 'main.js')
+  const frameworkSource = options.release ? join(bundleDirectory, 'NitroUIFramework.c') : undefined
+  const workerArgs = [
+    process.execPath,
+    '--preload',
+    resolve(import.meta.dir, 'preload.ts'),
+    resolve(import.meta.dir, 'bundleWorker.ts'),
+    '--bundler',
+    bundlerDirectory,
+    '--mode',
+    lower,
+    '--entry',
+    resolve(root, config.entry),
+    '--output',
+    bundleFile,
+    '--asset-catalog',
+    join(bundleDirectory, 'assets'),
+    '--react-compiler',
+    String(config.reactCompiler),
+    '--root',
+    resolve(root),
+    '--plugins',
+    JSON.stringify(config.bundlerPlugins),
+  ]
+  if (frameworkSource !== undefined) {
+    workerArgs.push('--framework-source', frameworkSource, '--sourcemap-output', join(bundleDirectory, 'main.hbc.map'))
+  }
+  const bundleStarted = performance.now()
+  await run(workerArgs, {
+    cwd: root,
+    verbose: verbose,
+    env: { ...process.env, NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts') },
+  })
+  console.log(`Bundled JS (${lower}) in ${((performance.now() - bundleStarted) / 1000).toFixed(1)}s`)
+
+  // Native: configure once per build directory (Ninja reconfigures by itself when the CMakeLists changes), then build.
+  const buildDirectory = join(stageRoot, 'build', lower)
+  const outputDirectory = join(root, 'windows', 'build', configuration)
+  const configure = configureCommand({
+    cmake: cmake,
+    stageRoot: stageRoot,
+    buildDirectory: buildDirectory,
+    configuration: configuration,
+    ninja: ninja,
+    python: python,
+    outputDirectory: outputDirectory,
+    bundleFile: bundleFile,
+    frameworkSource: frameworkSource,
+  })
+  const stampPath = join(buildDirectory, 'nitro-configure.json')
+  const stamp = JSON.stringify(configure)
+  const previous = await readFile(stampPath, 'utf8').catch((error: unknown) => {
+    if (isMissingFile(error)) return undefined
+    throw error
+  })
+  const logs = join(root, STAGE_DIRECTORY, 'logs')
+  if (previous !== stamp || (await fileExists(join(buildDirectory, 'CMakeCache.txt'))) === false) {
+    const configureStarted = performance.now()
+    await runWithProgress(configure, { cwd: root, env: environment, label: `Configuring CMake (${lower})`, logPath: join(logs, `configure-${lower}.log`), verbose: verbose })
+    await writeFile(stampPath, stamp)
+    console.log(`Configured CMake (${lower}) in ${((performance.now() - configureStarted) / 1000).toFixed(1)}s`)
+  }
+  const jobs = options.jobs ?? defaultJobs(cpus().length, totalmem())
+  const nativeStarted = performance.now()
+  try {
+    await runWithProgress([cmake, '--build', buildDirectory, '-j', String(jobs)], {
+      cwd: root,
+      env: environment,
+      label: `Compiling native code (${lower}, ${jobs} jobs)`,
+      logPath: join(logs, `build-${lower}.log`),
+      verbose: verbose,
+    })
+  } catch (error) {
+    if ((error instanceof CommandFailedError) === false) throw error
+    const appModules = prepared.modules.filter((module) => module.framework === false).map((module) => module.packageName)
+    const hint = appModules.length === 0 ? '' : ` If the errors are in a native module, add its package to nativeModules.exclude in windows/config.json (linked: ${appModules.join(', ')}).`
+    throw new Error(`Windows native build failed. See the errors above.${hint}`, { cause: error })
+  }
+  console.log(`Compiled native code (${lower}) in ${((performance.now() - nativeStarted) / 1000).toFixed(1)}s`)
+
+  const executable = executablePath(root, config, configuration)
+  if ((await fileExists(executable)) === false) throw new Error(`Expected the built executable at ${displayPath(executable)}, but it is missing.`)
+  console.log(`Built ${displayPath(executable)} (${configuration}, x64) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
+  return { executablePath: executable, config: config, configuration: configuration }
+}

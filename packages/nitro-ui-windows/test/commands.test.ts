@@ -1,0 +1,144 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { existsSync } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { buildErrors, configureCommand, executablePath, parseArch, parseJobs } from '../src/build'
+import { windowsConfigSchema } from '../src/config'
+import { NATIVE_IMPLEMENTATION_DIRECTORIES, UPSTREAM_IMPLEMENTATIONS, WINDOWS_IMPLEMENTATIONS } from '../src/implementations'
+import { APP_MANIFEST_PATH, initWindows } from '../src/init'
+import { instancesOf, parseProcessList } from '../src/runApp'
+
+const packageRoot = join(import.meta.dir, '..')
+
+describe('build options', () => {
+  test('take x64 and positive job counts only', () => {
+    expect(parseArch(undefined)).toBe('x64')
+    expect(() => parseArch('arm64')).toThrow(/x64 only/)
+    expect(parseJobs('6')).toBe(6)
+    expect(() => parseJobs('0')).toThrow(/--jobs/)
+    expect(() => parseJobs('two')).toThrow(/--jobs/)
+  })
+
+  test('configure Ninja with the generated toolchain, paths with spaces as single arguments', () => {
+    const stageRoot = join('C:', 'My App', '.nitro', 'windows')
+    const command = configureCommand({
+      cmake: 'cmake.exe',
+      stageRoot: stageRoot,
+      buildDirectory: join(stageRoot, 'build', 'debug'),
+      configuration: 'Debug',
+      ninja: 'ninja.exe',
+      python: 'C:\\Program Files\\Python314\\python.exe',
+      outputDirectory: join('C:', 'My App', 'windows', 'build', 'Debug'),
+      bundleFile: join(stageRoot, 'bundle', 'main.js'),
+    })
+    expect(command.slice(0, 7)).toEqual(['cmake.exe', '-S', stageRoot, '-B', join(stageRoot, 'build', 'debug'), '-G', 'Ninja'])
+    expect(command).toContain(`-DCMAKE_TOOLCHAIN_FILE=${join(stageRoot, 'toolchain-clang.cmake')}`)
+    expect(command).toContain('-DPython_EXECUTABLE=C:\\Program Files\\Python314\\python.exe')
+    expect(command).toContain('-DNITRO_FRAMEWORK_SOURCE=')
+    expect(executablePath(join('C:', 'My App'), { name: 'My App' }, 'Release')).toBe(join('C:', 'My App', 'windows', 'build', 'Release', 'My App.exe'))
+  })
+
+  test('pick the errors out of a Ninja log', () => {
+    const log = `[1/3] Building CXX object a.obj
+[2/3] Building CXX object b.obj
+FAILED: [code=1] b.obj
+D:/app/b.cpp:3:5: error: use of undeclared identifier 'x'
+    3 |     x();
+      |     ^
+1 error generated.
+ninja: build stopped: subcommand failed.
+`
+    expect(buildErrors(log)).toEqual([
+      'FAILED: [code=1] b.obj',
+      "D:/app/b.cpp:3:5: error: use of undeclared identifier 'x'\n    3 |     x();\n      |     ^",
+    ])
+  })
+})
+
+describe('running instances', () => {
+  test('match the executable as a Windows path', () => {
+    const processes = parseProcessList('4|\r\n1200|C:\\Apps\\My App\\windows\\build\\Debug\\My App.exe\r\n1300|c:\\apps\\my app\\windows\\build\\debug\\my app.exe\r\n1400|C:\\Other\\My App.exe\r\nnot a process\r\n')
+    expect(processes.map((entry) => entry.pid)).toEqual([1200, 1300, 1400])
+    expect(instancesOf('C:/Apps/My App/windows/build/Debug/My App.exe', processes)).toEqual([1200, 1300])
+  })
+})
+
+describe('init', () => {
+  let root: string
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'nitro ui windows init '))
+    await writeFile(join(root, 'package.json'), `${JSON.stringify({ name: 'my-app', scripts: { windows: 'custom' } }, undefined, 2)}\n`)
+    await writeFile(join(root, 'app.json'), JSON.stringify({ name: 'My App' }))
+  })
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  test('writes a valid config and manifest, and never overwrites', async () => {
+    const first = await initWindows({ root: root, quiet: true })
+    expect(first.created.sort()).toEqual([APP_MANIFEST_PATH, 'windows/config.json'])
+    const config = windowsConfigSchema.parse(JSON.parse(await readFile(join(root, 'windows', 'config.json'), 'utf8')))
+    expect(config).toMatchObject({ name: 'My App', displayName: 'My App', publisher: 'CN=NitroUI Developer', minimumWindows: '10.0.19041.0' })
+
+    const manifest = await readFile(join(root, APP_MANIFEST_PATH), 'utf8')
+    expect(manifest).toContain('<dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>')
+    expect(manifest).toContain('<longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>')
+    expect(manifest).toContain('<activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>')
+
+    expect(await readFile(join(root, '.gitignore'), 'utf8')).toContain('.nitro/windows/\nwindows/build/')
+    // An existing script is kept.
+    expect(first.scriptsAdded.sort()).toEqual(['windows:build', 'windows:start'])
+    expect(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).scripts.windows).toBe('custom')
+
+    const second = await initWindows({ root: root, quiet: true })
+    expect(second.created).toEqual([])
+    expect(second.skipped.sort()).toEqual([APP_MANIFEST_PATH, 'windows/config.json'])
+    expect(second.gitignoreUpdated).toBe(false)
+  })
+
+  test('explains identities Windows cannot use, and writes nothing', async () => {
+    await expect(initWindows({ root: root, appId: 'not valid', quiet: true })).rejects.toThrow(/appId[\s\S]*--app-id/)
+    expect(existsSync(join(root, 'windows'))).toBe(false)
+  })
+})
+
+describe('native implementations', () => {
+  test('have a header for every class Windows implements itself', () => {
+    for (const [lib, classes] of Object.entries(WINDOWS_IMPLEMENTATIONS)) {
+      const directory = NATIVE_IMPLEMENTATION_DIRECTORIES[lib]
+      expect(directory).toBeDefined()
+      for (const name of classes.filter((candidate) => UPSTREAM_IMPLEMENTATIONS.has(candidate) === false)) {
+        expect(existsSync(join(packageRoot, 'native', directory!, `${name}.hpp`))).toBe(true)
+      }
+    }
+  })
+})
+
+describe('cli', () => {
+  async function cli(...args: string[]): Promise<{ exitCode: number; output: string }> {
+    const child = Bun.spawn([process.execPath, join(packageRoot, 'src', 'bin.js'), ...args], { cwd: tmpdir(), stdout: 'pipe', stderr: 'pipe' })
+    const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+    return { exitCode: exitCode, output: `${stdout}${stderr}` }
+  }
+
+  test('says create and start are coming later', async () => {
+    for (const command of ['create', 'start']) {
+      const result = await cli(command)
+      expect(result.exitCode).toBe(1)
+      expect(result.output).toContain(`nitro-ui-windows ${command} is coming in a later preview`)
+    }
+  })
+
+  test('rejects options a command does not take', async () => {
+    const result = await cli('prepare', '--release')
+    expect(result.exitCode).toBe(1)
+    expect(result.output).toContain("prepare doesn't take --release")
+  })
+
+  test('marks the help as a preview', async () => {
+    const result = await cli('--help')
+    expect(result.exitCode).toBe(0)
+    expect(result.output).toContain('Preview')
+  })
+})
