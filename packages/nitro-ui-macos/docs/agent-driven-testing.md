@@ -1,6 +1,6 @@
 # Agent-driven testing
 
-Drive the macOS app from a coding agent or an end-to-end test through the accessibility tree, with agent-device, Argent or e2e.
+Drive the macOS app from a coding agent or an end-to-end test through the accessibility tree, with e2e, Argent or agent-device.
 
 NitroUI renders AppKit views that report themselves to macOS accessibility: a view with a tap gesture is a button named by the text inside it, `Text` is static text, a `TextInput` is a text field, and a `List` is a list of rows. Tools that read the accessibility tree can find those elements by role and name, press them, type into them, and read text back, the same way they drive other Mac apps.
 
@@ -8,64 +8,45 @@ NitroUI renders AppKit views that report themselves to macOS accessibility: a vi
 
 - **A name on everything you press.** A pressable view is named by the text inside it, such as `Increment Counter`, and that text isn't listed again on its own. Text in a pressable nested inside it, or in a control, text input, scroll view or list inside it, isn't part of its name. A pressable that doesn't take clicks, because it or a view around it has `isUserInteractionEnabled={false}`, is listed as a disabled button. A pressable with only an icon has no name, so tools can only reach it by position. Put text in it.
 - **The build you mean.** Debug and Release builds share the bundle ID from [`bundleId`](configuration.md#bundleid), and so do other checkouts of the app. A tool that opens the app by bundle ID gets whichever copy macOS picks, so start the build you mean by its path, as below.
-- **Accessibility permission**, for agent-device and e2e, for the app that starts the tool, such as your terminal, IDE, or CI agent, in System Settings > Privacy & Security > Accessibility. Screenshots also need Screen Recording. Argent needs neither.
+- **Accessibility permission**, for e2e and agent-device, for the app that starts the tool, such as your terminal, IDE, or CI agent, in System Settings > Privacy & Security > Accessibility. Screenshots also need Screen Recording. Argent needs neither.
 
-## agent-device
+## e2e
 
-[agent-device](https://agent-device.dev) ([GitHub](https://github.com/callstack/agent-device)) is a CLI that lets coding agents read an app's accessibility tree as a short list of refs, act on those refs, and check the result. Since 0.22, macOS support is a separate plugin; install it with the same version as the CLI. Tested with agent-device 0.22.0 and `@agent-device/macos` 0.22.0.
-
-```sh
-npx -y agent-device@0.22.0 plugins add @agent-device/macos@0.22.0
-```
-
-On macOS, use its native backend, which reads and drives the app through the accessibility API:
+[e2e](https://github.com/e2e-inc/e2e) runs end-to-end tests written against `screen` and `expect`, and its desktop engine, `@e2e-dev/desktop`, drives native macOS apps through the accessibility tree. **The desktop engine is experimental**: its options and behavior can change in any release, so pin it to an exact version. It runs on macOS 13 or newer.
 
 ```sh
-export AGENT_DEVICE_MACOS_APP_BACKEND=native
+npm install --save-dev --save-exact e2e @e2e-dev/desktop
+npx e2e doctor
 ```
 
-agent-device runs a background daemon that keeps the backend and plugins it started with, so install the plugin and set the variable before the first command, or run `npx -y agent-device@0.22.0 daemon stop` after changing either.
+`e2e doctor` checks the driver, the Accessibility and Screen Recording permissions, and the app path.
 
-Build the app, open the build you want, then attach to it by bundle ID:
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e'
+import { desktop } from '@e2e-dev/desktop'
+
+export default {
+  targets: [{ name: 'mac', engine: desktop(), app: { appPath: 'macos/build/release/MyApp.app' } }],
+} satisfies E2EConfig
+```
+
+```ts title="tests/counter.e2e.ts"
+import { test } from '@e2e-dev/desktop'
+import { expect } from 'e2e'
+
+test('increments the counter', async ({ app, screen }) => {
+  await app.open()
+  await expect(screen.getByText('Count: 0')).toBeVisible()
+  await screen.getByRole('button', 'Increment Counter').tap()
+  await expect(screen.getByText('Count: 1')).toBeVisible()
+})
+```
 
 ```sh
-bunx nitro-ui-macos build --release
-open macos/build/release/MyApp.app
-npx -y agent-device@0.22.0 open com.example.myapp --platform macos --session myapp
+npx e2e run
 ```
 
-Then read the tree and act on its refs. In the repository's example app, whose Counter screen has a count and a button:
-
-```sh
-npx -y agent-device@0.22.0 snapshot -i --session myapp
-# @e21 [text] "Count: 0"
-# @e22 [button] "Increment Counter"
-npx -y agent-device@0.22.0 press @e22 --session myapp
-npx -y agent-device@0.22.0 snapshot -i --session myapp
-# @e21 [text] "Count: 1"
-```
-
-| Command | What it does |
-| --- | --- |
-| `snapshot -i` | Lists the interactive elements and text, each with a ref such as `@e22`. Refs expire after an action; take a new snapshot. |
-| `press @ref`, `press "Increment Counter"` | Clicks the element with that ref, or the one element with that name, such as a tab. |
-| `fill @ref "text"` | Replaces the text in a text field. |
-| `type " more"` | Types after the cursor in the focused field. |
-| `scroll down`, `scroll up 0.5` | Scrolls a list. The number is a fraction of the list's height. |
-| `close` | Ends the session and quits the app. |
-
-The example app's Inputs tab, a text field in it, and its List tab:
-
-```sh
-npx -y agent-device@0.22.0 press "Tab:Inputs" --session myapp
-npx -y agent-device@0.22.0 snapshot -i --session myapp
-# @e27 [text-field] "Second single-line input" [editable]
-npx -y agent-device@0.22.0 fill @e27 "hello agent" --session myapp
-npx -y agent-device@0.22.0 type " more" --session myapp
-npx -y agent-device@0.22.0 press "Tab:List" --session myapp
-npx -y agent-device@0.22.0 scroll down --session myapp
-npx -y agent-device@0.22.0 close --session myapp
-```
+`app.open()` launches the build at `appPath` and quits it when the test ends. A copy of the app you opened yourself is left alone.
 
 ## Argent
 
@@ -125,40 +106,59 @@ Limits:
 - `fill` and `terminate-app` aren't supported for Mac apps. Select the text with `keyboard --key command+a` and type over it, and quit through the menu bar.
 - A real click elsewhere closes an open menu, so open a context menu and choose its item in one `run-sequence`.
 
-## e2e
+## agent-device
 
-[e2e](https://github.com/e2e-inc/e2e) runs end-to-end tests written against `screen` and `expect`, and its desktop engine, `@e2e-dev/desktop`, drives native macOS apps through the accessibility tree. **The desktop engine is experimental**: its options and behavior can change in any release, so pin it to an exact version. It runs on macOS 13 or newer.
-
-```sh
-npm install --save-dev --save-exact e2e @e2e-dev/desktop
-npx e2e doctor
-```
-
-`e2e doctor` checks the driver, the Accessibility and Screen Recording permissions, and the app path.
-
-```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e'
-import { desktop } from '@e2e-dev/desktop'
-
-export default {
-  targets: [{ name: 'mac', engine: desktop(), app: { appPath: 'macos/build/release/MyApp.app' } }],
-} satisfies E2EConfig
-```
-
-```ts title="tests/counter.e2e.ts"
-import { test } from '@e2e-dev/desktop'
-import { expect } from 'e2e'
-
-test('increments the counter', async ({ app, screen }) => {
-  await app.open()
-  await expect(screen.getByText('Count: 0')).toBeVisible()
-  await screen.getByRole('button', 'Increment Counter').tap()
-  await expect(screen.getByText('Count: 1')).toBeVisible()
-})
-```
+[agent-device](https://agent-device.dev) ([GitHub](https://github.com/callstack/agent-device)) is a CLI that lets coding agents read an app's accessibility tree as a short list of refs, act on those refs, and check the result. Since 0.22, macOS support is a separate plugin; install it with the same version as the CLI. Tested with agent-device 0.22.0 and `@agent-device/macos` 0.22.0.
 
 ```sh
-npx e2e run
+npx -y agent-device@0.22.0 plugins add @agent-device/macos@0.22.0
 ```
 
-`app.open()` launches the build at `appPath` and quits it when the test ends. A copy of the app you opened yourself is left alone.
+On macOS, use its native backend, which reads and drives the app through the accessibility API:
+
+```sh
+export AGENT_DEVICE_MACOS_APP_BACKEND=native
+```
+
+agent-device runs a background daemon that keeps the backend and plugins it started with, so install the plugin and set the variable before the first command, or run `npx -y agent-device@0.22.0 daemon stop` after changing either.
+
+Build the app, open the build you want, then attach to it by bundle ID:
+
+```sh
+bunx nitro-ui-macos build --release
+open macos/build/release/MyApp.app
+npx -y agent-device@0.22.0 open com.example.myapp --platform macos --session myapp
+```
+
+Then read the tree and act on its refs. In the repository's example app, whose Counter screen has a count and a button:
+
+```sh
+npx -y agent-device@0.22.0 snapshot -i --session myapp
+# @e21 [text] "Count: 0"
+# @e22 [button] "Increment Counter"
+npx -y agent-device@0.22.0 press @e22 --session myapp
+npx -y agent-device@0.22.0 snapshot -i --session myapp
+# @e21 [text] "Count: 1"
+```
+
+| Command | What it does |
+| --- | --- |
+| `snapshot -i` | Lists the interactive elements and text, each with a ref such as `@e22`. Refs expire after an action; take a new snapshot. |
+| `press @ref`, `press "Increment Counter"` | Clicks the element with that ref, or the one element with that name, such as a tab. |
+| `fill @ref "text"` | Replaces the text in a text field. |
+| `type " more"` | Types after the cursor in the focused field. |
+| `scroll down`, `scroll up 0.5` | Scrolls a list. The number is a fraction of the list's height. |
+| `close` | Ends the session and quits the app. |
+
+The example app's Inputs tab, a text field in it, and its List tab:
+
+```sh
+npx -y agent-device@0.22.0 press "Tab:Inputs" --session myapp
+npx -y agent-device@0.22.0 snapshot -i --session myapp
+# @e27 [text-field] "Second single-line input" [editable]
+npx -y agent-device@0.22.0 fill @e27 "hello agent" --session myapp
+npx -y agent-device@0.22.0 type " more" --session myapp
+npx -y agent-device@0.22.0 press "Tab:List" --session myapp
+npx -y agent-device@0.22.0 scroll down --session myapp
+npx -y agent-device@0.22.0 close --session myapp
+```
