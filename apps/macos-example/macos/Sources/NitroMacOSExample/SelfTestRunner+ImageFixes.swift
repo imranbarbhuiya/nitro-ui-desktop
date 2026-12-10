@@ -22,17 +22,18 @@ extension SelfTestRunner {
 
   // MARK: - Linking
 
-  /// `Linking.openURL` refuses `file:` URLs and scheme-less strings before anything is handed to Launch Services,
-  /// by rejecting its promise as iOS does rather than throwing.
+  /// `Linking.openURL` from `nitro-links`, which `prepare` links with the AppKit implementation, refuses `file:` URLs
+  /// and scheme-less strings before anything is handed to Launch Services, by rejecting its promise as iOS does
+  /// rather than throwing.
   private func runLinkingSchemeChecks() async {
     let script = """
       (() => {
-        const Linking = NitroModulesProxy.getHybridClass('core.Linking')
+        const openURL = globalThis.__nitroParityBridge.openURL
         const results = {}
         globalThis.__nitroLinkingResults = results
         const attempt = (key, url) => {
           try {
-            Linking.openURL(url).then(
+            openURL(url).then(
               () => { results[key] = 'opened' },
               (error) => { results[key] = 'rejected: ' + String(error && error.message ? error.message : error) },
             )

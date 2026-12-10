@@ -15,10 +15,10 @@ This document explains how to keep `nitro-ui-macos` and `nitro-ui-desktop` in sy
    To compare two arbitrary npm versions:
 
    ```sh
-   bun scripts/macos/check-upstream.ts 0.4.0 --from 0.3.0
+   bun scripts/macos/check-upstream.ts 0.5.0 --from 0.4.0
    ```
 
-   The script downloads the official npm tarballs for each tracked NitroUI package (`nitro-ui-core`, `nitro-ui-runtime`, `nitro-networking`, `nitro-mmkv`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, `nitro-ui-renderer`, `nitro-ui-bundler`, `nitro-hermes`, `nitro-ui-layout`, and `nitro-ui-layout-starlight`) and reports:
+   The script downloads the official npm tarballs for each tracked NitroUI package (`nitro-ui-core`, `nitro-links`, `nitro-ui-runtime`, `nitro-networking`, `nitro-mmkv`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, `nitro-ui-renderer`, `nitro-ui-bundler`, `nitro-hermes`, `nitro-ui-layout`, and `nitro-ui-layout-starlight`) and reports:
    - Added, removed, or changed `.nitro.ts` spec members across those packages
    - Changes in shared Swift or C++ files linked by `packages/nitro-ui-macos/src/prepare.ts`
    - Changes in iOS Swift files alongside their macOS counterparts in `packages/nitro-ui-macos/native/`

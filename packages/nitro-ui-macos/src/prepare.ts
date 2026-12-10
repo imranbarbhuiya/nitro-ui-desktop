@@ -8,7 +8,7 @@ import {
   type ResolvedMacOSConfig,
 } from './config'
 import { assertInsideStage, fileExists, linkPath, writeChanged } from './files'
-import { addMacOSPlatform, discoverMacModules, generateMacModules, type DiscoveredMacModule } from './modules'
+import { addMacOSPlatform, discoverMacModules, generateMacModules, MODULE_ENTRY_OVERLAYS, type DiscoveredMacModule } from './modules'
 import { packageRoot, resolutionRoots } from './packageDirectory'
 import { verifyDesktopPackageVersion, verifyInstalledVersions } from './versions'
 
@@ -20,7 +20,6 @@ interface PrepareResult {
 
 /** nitro-ui-core Swift files replaced by the Mac versions in native/nitro-ui-core/Sources/NitroUICoreMac. */
 export const MAC_CORE_OVERRIDES = new Set([
-  'HybridLinking.swift',
   'AnimationFrameDisplayLink.swift',
   'HybridAnimationFrameScheduler.swift',
 ])
@@ -61,11 +60,6 @@ async function stagePassthroughPackage(
     }
   }
   await pruneUnexpectedEntries(stageRoot, destinationDir, expected)
-}
-
-/** Mac replacements for directories of upstream native modules, by package name and top-level entry. */
-const MODULE_ENTRY_OVERLAYS: Record<string, Record<string, string>> = {
-  'nitro-mmkv': { ios: 'nitro-mmkv/ios' },
 }
 
 async function stageSwiftPackage(

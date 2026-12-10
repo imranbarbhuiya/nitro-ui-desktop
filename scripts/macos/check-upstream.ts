@@ -13,6 +13,7 @@ const macNativeRoot = join(repoRoot, 'packages/nitro-ui-macos/native')
 
 const UPSTREAM_PACKAGES = [
   'nitro-ui-core',
+  'nitro-links',
   'nitro-ui-runtime',
   'nitro-networking',
   'nitro-mmkv',
@@ -95,7 +96,7 @@ function parseCliArgs(argv: string[]): { targetVersion: string; baseVersion: str
   }
 
   if (targetVersion === undefined) {
-    throw new Error('Missing target NitroUI version. Example: bun scripts/macos/check-upstream.ts 0.4.0 --from 0.3.0')
+    throw new Error('Missing target NitroUI version. Example: bun scripts/macos/check-upstream.ts 0.5.0 --from 0.4.0')
   }
 
   return { targetVersion: targetVersion, baseVersion: baseVersion }
@@ -320,6 +321,7 @@ function isLinkedSharedNativeFile(pkgName: string, relFile: string): boolean {
       )
     case 'nitro-ui-layout-starlight':
       return relFile.startsWith('Sources/') || relFile.startsWith('include/')
+    case 'nitro-links':
     case 'nitro-ui-renderer':
     case 'nitro-ui-navigation':
     case 'nitro-ui-dev':
@@ -339,6 +341,8 @@ function isUpstreamIOSSwiftFile(pkgName: string, relFile: string): boolean {
       return relFile.startsWith('Sources/NitroUICore/') && MAC_CORE_OVERRIDES.has(basename(relFile))
     case 'nitro-ui-runtime':
       return relFile.startsWith('Sources/NitroUIRuntime/') && !isSharedRuntimeSwiftFile(relFile)
+    case 'nitro-links':
+      return relFile.startsWith('ios/')
     case 'nitro-ui-renderer':
     case 'nitro-ui-navigation':
     case 'nitro-ui-dev':
@@ -351,7 +355,7 @@ function isUpstreamIOSSwiftFile(pkgName: string, relFile: string): boolean {
 
 async function buildMacCounterpartIndex(): Promise<Map<string, Map<string, string[]>>> {
   const index = new Map<string, Map<string, string[]>>()
-  for (const pkgName of ['nitro-ui-core', 'nitro-ui-runtime', 'nitro-ui-renderer', 'nitro-ui-navigation', 'nitro-ui-dev', 'nitro-ui-glass']) {
+  for (const pkgName of ['nitro-ui-core', 'nitro-links', 'nitro-ui-runtime', 'nitro-ui-renderer', 'nitro-ui-navigation', 'nitro-ui-dev', 'nitro-ui-glass']) {
     const dir = join(macNativeRoot, pkgName)
     const files = await listAllFiles(dir)
     const byBase = new Map<string, string[]>()

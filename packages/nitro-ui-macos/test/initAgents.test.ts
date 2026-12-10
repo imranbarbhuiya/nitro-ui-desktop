@@ -133,7 +133,7 @@ describe('agent skill and AGENTS.md installation', () => {
 set -eu
 target="$2"
 mkdir -p "$target/.agents/skills/nitro-ui"
-printf '{"name":"demoapp","private":true,"dependencies":{"nitro-ui-core":"0.4.0"}}\\n' > "$target/package.json"
+printf '{"name":"demoapp","private":true,"dependencies":{"nitro-ui-core":"0.5.0"}}\\n' > "$target/package.json"
 printf '# NitroUI app\\n\\nUpstream instructions.\\n' > "$target/AGENTS.md"
 printf -- '---\\nname: nitro-ui\\ndescription: upstream\\n---\\n' > "$target/.agents/skills/nitro-ui/SKILL.md"
 `,

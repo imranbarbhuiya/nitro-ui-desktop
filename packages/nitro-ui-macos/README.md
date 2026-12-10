@@ -1,12 +1,12 @@
 # nitro-ui-macos
 
-Out-of-tree native macOS (AppKit) target, bundler platform plugin, and CLI for NitroUI applications. Add it to an existing NitroUI `0.4.0` app without modifying upstream packages or touching your iOS and Android builds.
+Out-of-tree native macOS (AppKit) target, bundler platform plugin, and CLI for NitroUI applications. Add it to an existing NitroUI `0.5.0` app without modifying upstream packages or touching your iOS and Android builds.
 
 For desktop-specific APIs (multiple windows, menus, tray icons, file dialogs, clipboard, notifications, shell actions, global shortcuts, drag and drop, and native AppKit controls), install [`nitro-ui-desktop`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/README.md) alongside this package.
 
 ## Requirements
 
-- **NitroUI**: `0.4.0` (exact; see `dependencies` in `package.json`)
+- **NitroUI**: `0.5.0` (exact; see `dependencies` in `package.json`)
 - **nitro-core / nitrogen**: `1.0.0-alpha.nightly.137.gd4793c40b8b8` (exact)
 - **Host toolchain**: macOS with Xcode 27+ and Swift 6.4+
 - **Deployment target**: macOS 13.0+ (configurable via `minimumMacOS` in `macos/config.json`)
@@ -69,7 +69,7 @@ See [`PARITY.md`](PARITY.md) for the member-by-member NitroUI spec matrix (check
 - **AppKit renderer**: `View`, `Text`, `Image` (bitmaps, SVGs, WebP, SF Symbols, animated `tintColor`, drop shadows, corner radius), custom fonts, `ScrollView`, `TextInput` (IME marked text, undo, Edit menu, Tab focus ring), `ListView` (virtualized recycling, self-sizing, anchor alignment, animated snapshot mutations, trackpad overscroll pull-to-refresh), `MaskedView`, GPU and inset box shadows, animated gradients/shadows/borders/corners, tap/pan/long-press gestures, `Window.showSplashScreen`/`hideSplashScreen`, `Keyboard.dismiss`, accessibility roles/labels/`AXPress`, and keyboard focus/Tab order
 - **Native macOS navigation**: `NavigationSplit`, `NavigationStack` (with `NavigationSharedElement` snapshot zoom transitions, `headerShown`, `headerTintColor`, modal sheet detents/grabber/cornerRadius), `NavigationTabs`, and `NavigationScreen`
 - **Liquid Glass**: `nitro-ui-glass` via `NSGlassEffectView` and `NSGlassEffectContainerView` on macOS 26+ (interactive on macOS 27+) with automatic SDK version stamping
-- **Core and networking**: `nitro-ui-core` (`Linking`, `Timers`, `AnimationFrameScheduler`, `Logger`, `Performance`, `URL`), `nitro-networking` (`fetch`, `WebSocket`), and `nitro-mmkv`
+- **Core and networking**: `nitro-ui-core` (`Timers`, `AnimationFrameScheduler`, `Logger`, `Performance`, `URL`), `nitro-links` (`Linking`), `nitro-networking` (`fetch` with cookies, `WebSocket`), and `nitro-mmkv`
 - **Debug dev tools**: dev server connection, Fast Refresh, full reload (`Cmd+R`), AppKit Dev Menu (`Cmd+D` / terminal `m`), Change Dev Server (`Shift+Cmd+D`), symbolicated error overlay with Open in Editor, loading HUD, launcher window, and `-NitroUIDevServerURL` launch argument
 - **Release builds**: Static Hermes framework object, `main.hbc` bytecode, asset catalogs, app icon, ad-hoc or Developer ID signing, `.dmg` packaging, and notarization, with `NitroUIDev` omitted
 - **Mobile compatibility**: unmodified iOS and Android builds in the same app

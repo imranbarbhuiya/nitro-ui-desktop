@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { packageRoot, readPackageManifest, tryPackageDirectory } from './packageDirectory'
 
-export const SUPPORTED_NITRO_UI_VERSION = '0.4.0'
+export const SUPPORTED_NITRO_UI_VERSION = '0.5.0'
 export const SUPPORTED_NITRO_CORE_VERSION = '1.0.0-alpha.nightly.137.gd4793c40b8b8'
 
 export const REQUIRED_NITRO_UI_PACKAGES = [
@@ -18,6 +18,7 @@ export const REQUIRED_NITRO_UI_PACKAGES = [
 ] as const
 
 const OPTIONAL_CHECKED_NITRO_UI_PACKAGES = [
+  'nitro-links',
   'nitro-mmkv',
   'nitro-ui-cli',
   'nitro-ui-glass',
@@ -47,6 +48,7 @@ export function expectedVersionForPackage(name: string): string | undefined {
   }
   if (
     name === 'nitro-hermes' ||
+    name === 'nitro-links' ||
     name === 'nitro-mmkv' ||
     name === 'nitro-networking' ||
     name.startsWith('nitro-ui-')

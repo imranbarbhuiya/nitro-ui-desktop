@@ -43,7 +43,7 @@ Unsupported <package> version <installed> (expected <supported>). nitro-ui-macos
 Cannot find required package "<package>" from <app>. Run `bun install` and ensure NitroUI <version> is installed.
 ```
 
-`nitro-ui-macos` supports exactly one NitroUI release. It checks every required NitroUI package, the layout engine from `app.json`, `nitro-core`, and these packages when installed: `nitro-mmkv`, `nitro-ui-cli`, `nitro-ui-glass`, `nitro-ui-layout-starlight`, and `nitro-ui-layout-yoga`.
+`nitro-ui-macos` supports exactly one NitroUI release. It checks every required NitroUI package, the layout engine from `app.json`, `nitro-core`, and these packages when installed: `nitro-links`, `nitro-mmkv`, `nitro-ui-cli`, `nitro-ui-glass`, `nitro-ui-layout-starlight`, and `nitro-ui-layout-yoga`.
 
 Compare your app's versions with `dependencies` in `node_modules/nitro-ui-macos/package.json`, set them to match, and install again.
 

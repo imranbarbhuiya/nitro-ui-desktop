@@ -26,7 +26,7 @@ bun run macos:start   # terminal 1: dev server
 bun run macos         # terminal 2: build and launch
 ```
 
-Add it to an existing NitroUI 0.4.0 app:
+Add it to an existing NitroUI 0.5.0 app:
 
 ```sh
 bun add nitro-ui-macos
@@ -53,7 +53,7 @@ All guides also ship inside `node_modules/nitro-ui-macos/docs/`.
 
 ## Status
 
-This is an early release that supports exactly NitroUI 0.4.0 (macOS 13.0+ deployment target). [PARITY.md](packages/nitro-ui-macos/PARITY.md) lists every NitroUI spec member and how it behaves on macOS. The [`nitro-ui-macos` README](packages/nitro-ui-macos/README.md#limitations) summarizes current limitations.
+This is an early release that supports exactly NitroUI 0.5.0 (macOS 13.0+ deployment target). [PARITY.md](packages/nitro-ui-macos/PARITY.md) lists every NitroUI spec member and how it behaves on macOS. The [`nitro-ui-macos` README](packages/nitro-ui-macos/README.md#limitations) summarizes current limitations.
 
 Found a bug? [Open an issue](https://github.com/imranbarbhuiya/nitro-ui-desktop/issues/new/choose). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
