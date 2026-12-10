@@ -29,7 +29,10 @@ const statementLists = new Set(['Program', 'BlockStatement', 'StaticBlock', 'Swi
  * Desktop CLIs bundle with the unmodified bundler's `'ios'` platform, so `'ios'` (and `desktop`) bundles are redirected to
  * `desktop` while `'android'` stays unchanged.
  */
-export function inlineDesktopPlatform(desktop: DesktopPlatform, platform: 'ios' | 'android' | DesktopPlatform): Plugin {
+export function inlineDesktopPlatform<Desktop extends DesktopPlatform>(
+  desktop: Desktop,
+  platform: 'ios' | 'android' | NoInfer<Desktop>,
+): Plugin {
   const effectivePlatform: DesktopPlatform | 'android' = platform === 'android' ? 'android' : desktop
   const isDesktop = effectivePlatform === desktop
   const runtimeModule = runtimePlatformModule(desktop)

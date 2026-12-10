@@ -95,7 +95,7 @@ export async function updateAgentsMd(
     result.created.push('AGENTS.md')
     return 'created'
   }
-  const heading = new RegExp(`^##\\s+${section.heading}\\s*$`, 'im')
+  const heading = new RegExp(`^##\\s+${RegExp.escape(section.heading)}\\s*$`, 'im')
   if (heading.test(existing) || existing.includes(section.skillPath)) {
     return 'unchanged'
   }
