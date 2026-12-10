@@ -88,13 +88,34 @@ function assertNoWorkspaceSpecifiers(manifest: Record<string, unknown>): void {
   }
 }
 
+/**
+ * Git-tracked files under `directory` and their parent folders, relative to it, so a dirty checkout can't leak
+ * untracked files into a tarball. `undefined` outside a git checkout.
+ */
+function trackedPaths(directory: string): Set<string> | undefined {
+  const result = Bun.spawnSync(['git', 'ls-files', '-z'], { cwd: directory, stdout: 'pipe', stderr: 'ignore' })
+  if (result.exitCode !== 0) return undefined
+  const paths = new Set<string>()
+  for (const file of result.stdout.toString().split('\0')) {
+    if (file === '') continue
+    const parts = file.split('/')
+    for (let index = 1; index <= parts.length; index += 1) paths.add(parts.slice(0, index).join(sep))
+  }
+  return paths
+}
+
 /** Copies `packageDirectory` into `stage` and makes it self-contained. */
 export async function stagePackage(packageDirectory: string, stage: string): Promise<void> {
   const source = resolve(packageDirectory)
   await assertEmptyOrMissing(stage)
+  const tracked = trackedPaths(source)
   await cp(source, stage, {
     recursive: true,
-    filter: (path) => relative(source, path).split(sep)[0] !== 'node_modules',
+    filter: (path) => {
+      const relativePath = relative(source, path)
+      if (relativePath.split(sep)[0] === 'node_modules') return false
+      return tracked === undefined || relativePath === '' || tracked.has(relativePath)
+    },
   })
 
   const manifest = await readManifest(stage)
