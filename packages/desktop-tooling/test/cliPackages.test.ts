@@ -26,8 +26,8 @@ describe('CLI packages using the shared tooling', async () => {
     if (manifest.imports?.['#tooling/*'] !== undefined) clis.push(manifest)
   }
 
-  test('nitro-ui-macos uses it', () => {
-    expect(clis.map((cli) => cli.name)).toContain('nitro-ui-macos')
+  test('nitro-ui-macos and nitro-ui-windows use it', () => {
+    expect(clis.map((cli) => cli.name)).toEqual(expect.arrayContaining(['nitro-ui-macos', 'nitro-ui-windows']))
   })
 
   test.each(clis.map((cli) => [cli.name, cli] as const))('%s resolves it from the workspace', (_name, cli) => {
