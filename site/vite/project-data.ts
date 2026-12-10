@@ -45,11 +45,17 @@ function pngSize(png: Uint8Array) {
 	return png.byteLength >= 24 ? { width: view.getUint32(16), height: view.getUint32(20) } : {};
 }
 
-async function readMatch(file: string, pattern: RegExp, what: string) {
-	const source = await readFile(path.join(repoRoot, file), 'utf8');
-	const match = pattern.exec(source)?.[1];
-	if (!match) throw new Error(`Couldn't read ${what} from ${file}`);
-	return match;
+/** The first capture of `pattern` in the first of `files` that has the file and a match. */
+async function readMatch(files: string[], pattern: RegExp, what: string) {
+	for (const file of files) {
+		const source = await readFile(path.join(repoRoot, file), 'utf8').catch((error: unknown) => {
+			if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+			throw error;
+		});
+		const match = source === undefined ? undefined : pattern.exec(source)?.[1];
+		if (match) return match;
+	}
+	throw new Error(`Couldn't read ${what} from ${files.join(' or ')}`);
 }
 
 function stripMarkdown(text: string) {
@@ -116,12 +122,13 @@ export function projectData(): Plugin {
 	const load = async () => {
 		const [nitroUiVersion, minimumMacOS, bench] = await Promise.all([
 			readMatch(
-				`${guidesPackage}/src/versions.ts`,
+				// Releases up to 0.0.6 kept the pin in nitro-ui-macos, and the deploy reads the latest release's copy.
+				['packages/desktop-tooling/src/versions.ts', `${guidesPackage}/src/versions.ts`],
 				/SUPPORTED_NITRO_UI_VERSION\s*=\s*'([^']+)'/,
 				'the supported NitroUI version',
 			),
 			readMatch(
-				`${guidesPackage}/src/config.ts`,
+				[`${guidesPackage}/src/config.ts`],
 				/minimumMacOS:\s*z\.[\s\S]*?\.default\('([\d.]+)'\)/,
 				'the default minimumMacOS',
 			),
