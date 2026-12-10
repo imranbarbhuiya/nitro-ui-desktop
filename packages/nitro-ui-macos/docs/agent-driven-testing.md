@@ -12,36 +12,42 @@ NitroUI renders AppKit views that report themselves to macOS accessibility: a vi
 
 ## agent-device
 
-[agent-device](https://agent-device.dev) ([GitHub](https://github.com/callstack/agent-device)) is a CLI that lets coding agents read an app's accessibility tree as a short list of refs, act on those refs, and check the result. On macOS, use its native backend, which reads and drives the app through the accessibility API:
+[agent-device](https://agent-device.dev) ([GitHub](https://github.com/callstack/agent-device)) is a CLI that lets coding agents read an app's accessibility tree as a short list of refs, act on those refs, and check the result. Since 0.22, macOS support is a separate plugin; install it with the same version as the CLI. Tested with agent-device 0.22.0 and `@agent-device/macos` 0.22.0.
+
+```sh
+npx -y agent-device@0.22.0 plugins add @agent-device/macos@0.22.0
+```
+
+On macOS, use its native backend, which reads and drives the app through the accessibility API:
 
 ```sh
 export AGENT_DEVICE_MACOS_APP_BACKEND=native
 ```
 
-agent-device runs a background daemon that keeps the backend it started with, so set the variable before the first command.
+agent-device runs a background daemon that keeps the backend and plugins it started with, so install the plugin and set the variable before the first command, or run `npx -y agent-device@0.22.0 daemon stop` after changing either.
 
 Build the app, open the build you want, then attach to it by bundle ID:
 
 ```sh
 bunx nitro-ui-macos build --release
 open macos/build/release/MyApp.app
-npx -y agent-device open com.example.myapp --platform macos --session myapp
+npx -y agent-device@0.22.0 open com.example.myapp --platform macos --session myapp
 ```
 
 Then read the tree and act on its refs. In the repository's example app, whose Counter screen has a count and a button:
 
 ```sh
-npx -y agent-device snapshot -i --session myapp
-# @e37 [text] "Count: 0"
-# @e38 [button] "Increment Counter"
-npx -y agent-device press @e38 --session myapp
-npx -y agent-device snapshot -i --session myapp
-# @e37 [text] "Count: 1"
+npx -y agent-device@0.22.0 snapshot -i --session myapp
+# @e21 [text] "Count: 0"
+# @e22 [button] "Increment Counter"
+npx -y agent-device@0.22.0 press @e22 --session myapp
+npx -y agent-device@0.22.0 snapshot -i --session myapp
+# @e21 [text] "Count: 1"
 ```
 
 | Command | What it does |
 | --- | --- |
-| `snapshot -i` | Lists the interactive elements and text, each with a ref such as `@e38`. Refs expire after an action; take a new snapshot. |
+| `snapshot -i` | Lists the interactive elements and text, each with a ref such as `@e22`. Refs expire after an action; take a new snapshot. |
 | `press @ref`, `press "Increment Counter"` | Clicks the element with that ref, or the one element with that name, such as a tab. |
 | `fill @ref "text"` | Replaces the text in a text field. |
 | `type " more"` | Types after the cursor in the focused field. |
@@ -51,14 +57,14 @@ npx -y agent-device snapshot -i --session myapp
 The example app's Inputs tab, a text field in it, and its List tab:
 
 ```sh
-npx -y agent-device press "Tab:Inputs" --session myapp
-npx -y agent-device snapshot -i --session myapp
+npx -y agent-device@0.22.0 press "Tab:Inputs" --session myapp
+npx -y agent-device@0.22.0 snapshot -i --session myapp
 # @e27 [text-field] "Second single-line input" [editable]
-npx -y agent-device fill @e27 "hello agent" --session myapp
-npx -y agent-device type " more" --session myapp
-npx -y agent-device press "Tab:List" --session myapp
-npx -y agent-device scroll down --session myapp
-npx -y agent-device close --session myapp
+npx -y agent-device@0.22.0 fill @e27 "hello agent" --session myapp
+npx -y agent-device@0.22.0 type " more" --session myapp
+npx -y agent-device@0.22.0 press "Tab:List" --session myapp
+npx -y agent-device@0.22.0 scroll down --session myapp
+npx -y agent-device@0.22.0 close --session myapp
 ```
 
 ## Argent
