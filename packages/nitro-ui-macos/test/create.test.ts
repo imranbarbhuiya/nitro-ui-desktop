@@ -47,7 +47,8 @@ describe('create', () => {
     expect(config).toMatchObject({ name: 'MyApp', bundleId: 'com.example.myapp' })
   })
 
-  test('--package overrides the nitro-ui-macos dependency', async () => {
+  // The stand-in `bunx` is a shell script found through a `:`-separated PATH, so off macOS the real bunx would run.
+  test.skipIf(notMacOS)('--package overrides the nitro-ui-macos dependency', async () => {
     await createMacOSApp({ destination: 'Other', noInstall: true, macosPackageSpec: '/tmp/nitro-ui-macos.tgz' })
     const manifest = JSON.parse(await readFile(join(directory, 'Other/package.json'), 'utf8')) as { dependencies: Record<string, string> }
     expect(manifest.dependencies['nitro-ui-macos']).toBe('/tmp/nitro-ui-macos.tgz')
