@@ -39,9 +39,10 @@ beforeAll(async () => {
   installed = await realpath(join(app, 'node_modules/nitro-ui-macos'))
 }, 240_000)
 
+// Deleting the installed node_modules can take longer than bun's 5 s hook default, on Windows especially.
 afterAll(async () => {
   await rm(directory, { recursive: true, force: true })
-})
+}, 60_000)
 
 describe('packed nitro-ui-macos tarball', () => {
   test('installs outside the workspace with the shared tooling inside it', async () => {
