@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 117 `works`, 5 `Windows equivalent`, 166 `missing`, 23 `partial`, 14 `no-op by design`.
+Totals: 115 `works`, 5 `Windows equivalent`, 166 `missing`, 25 `partial`, 14 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -240,11 +240,11 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `PanGestureRecognizer` | `velocity()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `PanGestureRecognizer` | `onPan` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TapGestureRecognizer` | `constructor` | `works` | Fires on a pointer press and release inside the view, or a UI Automation Invoke |
-| `TapGestureRecognizer` | `numberOfTapsRequired` | `works` | Fires on a pointer press and release inside the view, or a UI Automation Invoke |
-| `TapGestureRecognizer` | `numberOfTouchesRequired` | `works` | Fires on a pointer press and release inside the view, or a UI Automation Invoke |
-| `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Fires on a pointer press and release inside the view, or a UI Automation Invoke |
-| `TapGestureRecognizer` | `onTap` | `works` | Fires on a pointer press and release inside the view, or a UI Automation Invoke |
+| `TapGestureRecognizer` | `constructor` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke. Only container views get a UIA Button peer: a tappable `Text` or `Image` has none yet |
+| `TapGestureRecognizer` | `numberOfTapsRequired` | `partial` | Accepted, but every tap fires as a single tap: double taps are not counted yet |
+| `TapGestureRecognizer` | `numberOfTouchesRequired` | `partial` | Accepted, but every tap fires as a one-finger tap: touch counts are not checked yet |
+| `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
+| `TapGestureRecognizer` | `onTap` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
 | `Image` | `width` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `Image` | `height` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `Image` | `toRawPixelData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |

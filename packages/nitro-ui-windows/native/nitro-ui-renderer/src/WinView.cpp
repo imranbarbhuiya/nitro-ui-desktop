@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -229,6 +230,9 @@ void WinView::applyLayoutFrame(double x, double y, double width, double height) 
     clip.Rect({0, 0, static_cast<float>(width), static_cast<float>(height)});
     _native->element.Clip(clip);
   }
+  if (resized) {
+    updateCenterPoint();
+  }
   invalidateParentLayout();
   frameChanged();
 }
@@ -380,20 +384,32 @@ Point3D WinView::getScale() {
   return _scale;
 }
 void WinView::setScale(double x, double y, double z) {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+    throw std::invalid_argument("Invalid scale (" + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(z) +
+                                "): expected finite numbers.");
+  }
   _scale = Point3D(x, y, z);
-  // Scale and rotate around the center, like UIKit's default anchor point.
-  _native->element.CenterPoint(
-      winrt::Windows::Foundation::Numerics::float3{static_cast<float>(_frame.width / 2), static_cast<float>(_frame.height / 2), 0});
+  updateCenterPoint();
   _native->element.Scale(winrt::Windows::Foundation::Numerics::float3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)});
 }
 double WinView::getRotation() {
   return _rotation;
 }
 void WinView::setRotation(double degrees) {
+  if (!std::isfinite(degrees)) {
+    throw std::invalid_argument("Invalid rotation " + std::to_string(degrees) + ": expected a finite number.");
+  }
   _rotation = degrees;
+  updateCenterPoint();
+  _native->element.Rotation(static_cast<float>(degrees));
+}
+void WinView::updateCenterPoint() {
+  // Scale and rotate around the center, like UIKit's default anchor point. Only views that are transformed need it.
+  if (_scale.x == 1 && _scale.y == 1 && _scale.z == 1 && _rotation == 0) {
+    return;
+  }
   _native->element.CenterPoint(
       winrt::Windows::Foundation::Numerics::float3{static_cast<float>(_frame.width / 2), static_cast<float>(_frame.height / 2), 0});
-  _native->element.Rotation(static_cast<float>(degrees));
 }
 
 bool WinView::getIsUserInteractionEnabled() {
@@ -439,9 +455,8 @@ void WinView::appendChild(const std::shared_ptr<HybridViewSpec>& child) {
     throw std::logic_error(std::string(typeName()) + " cannot have children.");
   }
   auto view = asWinView(child);
-  if (auto existing = std::find(_children.begin(), _children.end(), view); existing != _children.end()) {
-    removeChild(child);
-  }
+  // Like AppKit's addSubview: a view that has another parent (or this one) leaves it first.
+  view->detachFromParent();
   view->_parent = sharedView();
   _children.push_back(view);
   _native->panel.Children().Append(view->_native->element);
@@ -457,14 +472,12 @@ void WinView::insertBefore(const std::shared_ptr<HybridViewSpec>& child, const s
   if (view == before) {
     return;
   }
-  // Moving an existing child: detach it first.
-  if (auto existing = std::find(_children.begin(), _children.end(), view); existing != _children.end()) {
-    removeChild(child);
-  }
-  auto position = std::find(_children.begin(), _children.end(), before);
-  if (position == _children.end()) {
+  if (std::find(_children.begin(), _children.end(), before) == _children.end()) {
     throw std::invalid_argument("insertBefore: the reference view is not a child of this view.");
   }
+  // Moving a view, from this parent or another one: detach it first.
+  view->detachFromParent();
+  auto position = std::find(_children.begin(), _children.end(), before);
   const auto index = static_cast<uint32_t>(position - _children.begin());
   view->_parent = sharedView();
   _children.insert(position, view);
@@ -483,6 +496,12 @@ void WinView::removeChild(const std::shared_ptr<HybridViewSpec>& child) {
   _native->panel.Children().RemoveAt(index);
   view->_parent.reset();
   childrenChanged();
+}
+
+void WinView::detachFromParent() {
+  if (auto parent = _parent.lock()) {
+    parent->removeChild(sharedView());
+  }
 }
 
 void WinView::afterUpdate() {}
@@ -512,6 +531,10 @@ void WinView::attachPointerHandlers() {
   _native->pressed = element.PointerPressed(winrt::auto_revoke, [weak](auto&&, mux::Input::PointerRoutedEventArgs const& args) {
     auto self = weak.lock();
     if (self == nullptr || !self->isTappable()) {
+      return;
+    }
+    // A tap is the primary button (touch and pen contacts report as it); right and middle clicks are not taps.
+    if (!args.GetCurrentPoint(self->_native->element).Properties().IsLeftButtonPressed()) {
       return;
     }
     self->_native->isPressed = self->_native->element.CapturePointer(args.Pointer());

@@ -130,6 +130,9 @@ protected:
 private:
   static void onFrame(void* context, float x, float y, float width, float height);
   void invalidateParentLayout();
+  void updateCenterPoint();
+  /** Removes this view from its parent, if it has one. */
+  void detachFromParent();
   void updateHitTesting();
   void attachPointerHandlers();
 
