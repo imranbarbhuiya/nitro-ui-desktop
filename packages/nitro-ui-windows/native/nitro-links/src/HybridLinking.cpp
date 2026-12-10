@@ -1,19 +1,35 @@
 #include <NitroWindows/Prelude.h>
+// The shell's COM interfaces, before the C++/WinRT headers so that winrt::com_ptr works with them.
+#include <unknwn.h>
+#include <ExDisp.h>
+#include <ShlDisp.h>
+#include <ShlGuid.h>
+#include <ShlObj.h>
+#include <oleauto.h>
+
 #include <NitroLinks/HybridLinking.hpp>
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdio>
-#include <shellapi.h>
+#include <mutex>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.System.h>
 
+#pragma comment(lib, "advapi32")
+#pragma comment(lib, "ole32")
+#pragma comment(lib, "oleaut32")
+#pragma comment(lib, "uuid")
+
 namespace margelo::nitro::links {
 
 namespace {
+
+/** Longer URLs are refused: no browser takes them, and the conversions below count characters in an `int`. */
+constexpr size_t kMaxUrlLength = 32 * 1024;
 
 std::wstring widen(const std::string& text) {
   if (text.empty()) {
@@ -28,10 +44,9 @@ std::wstring widen(const std::string& text) {
   return result;
 }
 
-std::string env(const wchar_t* name) {
-  wchar_t buffer[256];
-  const DWORD length = GetEnvironmentVariableW(name, buffer, static_cast<DWORD>(std::size(buffer)));
-  return length > 0 && length < std::size(buffer) ? winrt::to_string(std::wstring_view(buffer, length)) : std::string();
+std::string lowercase(std::string text) {
+  std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return text;
 }
 
 /**
@@ -55,20 +70,76 @@ std::string schemeOf(const std::string& url) {
 }
 
 /**
- Schemes Windows hands to system tools that can run code or reach file shares: search (`search-ms:`, `search:`), the
- support diagnostic tool (`ms-msdt:`), Office's command handler (`ms-officecmd:`), compiled help (`its:`, `ms-its:`,
- `mk:`) and Help and Support (`hcp:`).
+ Schemes Windows hands to system tools that can run code, install apps or reach file shares: search (`search-ms:`,
+ `search:`), the support diagnostic tool (`ms-msdt:`), Office's command handler (`ms-officecmd:`), compiled help (`its:`,
+ `ms-its:`, `mk:`), Help and Support (`hcp:`), App Installer (`ms-appinstaller:`) and the account setup host (`ms-cxh:`,
+ `ms-cxh-full:`). Best effort: Windows and installed apps register more schemes than a list can know, so an app that
+ opens URLs from untrusted input should check them against the schemes it expects first.
  */
-constexpr std::array<std::string_view, 8> kDangerousSchemes = {"search-ms", "search", "ms-msdt", "ms-officecmd", "its", "ms-its", "mk", "hcp"};
+constexpr std::array<std::string_view, 11> kDangerousSchemes = {
+    "search-ms", "search", "ms-msdt", "ms-officecmd", "its", "ms-its", "mk", "hcp", "ms-appinstaller", "ms-cxh", "ms-cxh-full"};
 
-/** The schemes an elevated app opens, through the shell: the browser and the mail client. */
+/** The schemes an elevated app opens, through Explorer: the browser and the mail client. */
 constexpr std::array<std::string_view, 3> kShellSchemes = {"http", "https", "mailto"};
 
+int hexValue(char c) {
+  if (c >= '0' && c <= '9') {
+    return c - '0';
+  }
+  c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+std::string percentDecode(std::string_view text) {
+  std::string result;
+  for (size_t index = 0; index < text.size(); ++index) {
+    if (text[index] == '%' && index + 2 < text.size() && hexValue(text[index + 1]) >= 0 && hexValue(text[index + 2]) >= 0) {
+      result += static_cast<char>(hexValue(text[index + 1]) * 16 + hexValue(text[index + 2]));
+      index += 2;
+    } else {
+      result += text[index];
+    }
+  }
+  return result;
+}
+
+/** Whether a mailto: URL asks the mail client to attach a file: an `attach` or `attachment` field, in any case or encoding. */
+bool mailtoAttaches(const std::string& url) {
+  const auto question = url.find('?');
+  if (question == std::string::npos) {
+    return false;
+  }
+  const auto hash = url.find('#', question);
+  const auto query = std::string_view(url).substr(question + 1, hash == std::string::npos ? std::string_view::npos : hash - question - 1);
+  size_t start = 0;
+  while (start <= query.size()) {
+    auto end = query.find_first_of("&;", start);
+    if (end == std::string_view::npos) {
+      end = query.size();
+    }
+    const auto field = query.substr(start, end - start);
+    const auto key = lowercase(percentDecode(field.substr(0, field.find('='))));
+    if (key == "attach" || key == "attachment") {
+      return true;
+    }
+    start = end + 1;
+  }
+  return false;
+}
+
 std::string refusal(const std::string& url) {
+  if (url.size() > kMaxUrlLength) {
+    return "Linking.openURL does not open URLs longer than 32 KB.";
+  }
   // Whitespace and control characters (a NUL included) are not part of a URL, and shells and handlers split or cut at
   // them.
   if (std::any_of(url.begin(), url.end(), [](char c) { return static_cast<unsigned char>(c) <= 0x20 || c == 0x7f; })) {
     return "Linking.openURL does not open URLs with spaces or control characters. Percent-encode them.";
+  }
+  // Not part of a URL either, and the launcher passes it on as it is: in a handler registered as `"%1"`, it ends the
+  // argument there.
+  if (url.find('"') != std::string::npos) {
+    return "Linking.openURL does not open URLs with a raw quote (\"). Percent-encode it as %22.";
   }
   const auto scheme = schemeOf(url);
   if (scheme.empty()) {
@@ -83,56 +154,120 @@ std::string refusal(const std::string& url) {
   if (std::find(kDangerousSchemes.begin(), kDangerousSchemes.end(), scheme) != kDangerousSchemes.end()) {
     return "Linking.openURL does not open " + scheme + ": URLs (" + url + "): Windows opens them with system tools that can run code.";
   }
+  if (scheme == "mailto" && mailtoAttaches(url)) {
+    return "Linking.openURL does not open mailto: URLs that attach files (" + url + ").";
+  }
   return {};
 }
 
-bool processIsElevated() {
-  HANDLE token = nullptr;
-  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
-    return false;
-  }
-  TOKEN_ELEVATION elevation{};
-  DWORD size = 0;
-  const bool elevated = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) && elevation.TokenIsElevated != 0;
-  CloseHandle(token);
-  return elevated;
-}
+std::mutex testSchemeMutex;
+std::string testScheme;
 
 std::exception_ptr failure(const std::string& message) {
   return std::make_exception_ptr(std::runtime_error(message));
 }
 
-/**
- ShellExecuteEx on its own STA thread (its documentation asks for one, with OLE1 DDE off), with the parsed URI's
- canonical form: a raw string could carry quotes into the handler's command line. No UI: a scheme without a handler
- fails instead of asking which app to use.
- */
-void openWithShell(Promise<void> promise, std::string url, std::wstring canonical) {
-  std::thread([promise = std::move(promise), url = std::move(url), canonical = std::move(canonical)] {
-    const HRESULT apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    SHELLEXECUTEINFOW info{};
-    info.cbSize = sizeof(info);
-    info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-    info.lpVerb = L"open";
-    info.lpFile = canonical.c_str();
-    info.nShow = SW_SHOWNORMAL;
-    const bool opened = ShellExecuteExW(&info) != FALSE;
-    const DWORD error = opened ? ERROR_SUCCESS : GetLastError();
-    if (SUCCEEDED(apartment)) {
+std::string hex(int32_t code) {
+  char buffer[16];
+  std::snprintf(buffer, sizeof(buffer), "0x%08lx", static_cast<unsigned long>(code));
+  return buffer;
+}
+
+/** An STA for this thread, as the shell's COM objects ask for, with OLE1 DDE off; left when it goes out of scope. */
+class ShellApartment {
+public:
+  ShellApartment() : _result(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)) {}
+  ~ShellApartment() {
+    if (SUCCEEDED(_result)) {
       CoUninitialize();
     }
-    if (opened) {
+  }
+  ShellApartment(const ShellApartment&) = delete;
+  ShellApartment& operator=(const ShellApartment&) = delete;
+
+private:
+  HRESULT _result;
+};
+
+/** A VARIANT that clears itself. */
+struct Variant : VARIANT {
+  Variant() { VariantInit(this); }
+  explicit Variant(const wchar_t* text) : Variant() {
+    vt = VT_BSTR;
+    bstrVal = SysAllocString(text);
+  }
+  explicit Variant(LONG number) : Variant() {
+    vt = VT_I4;
+    lVal = number;
+  }
+  ~Variant() { VariantClear(this); }
+  Variant(const Variant&) = delete;
+  Variant& operator=(const Variant&) = delete;
+};
+
+/**
+ Hands `target` to Explorer's own ShellExecute (the desktop folder view's `IShellDispatch2`), so the handler runs with
+ Explorer's token instead of this elevated one: a browser started elevated would run, elevated, whatever an unelevated
+ process put in its registered command. Explorer opens it asynchronously, so this returns once Explorer has it.
+ */
+void openThroughExplorer(const std::wstring& target, const std::string& url) {
+  const auto notRunning = [&url] {
+    return std::runtime_error("An elevated app opens links through Explorer, so that the browser or mail client does not run elevated, and Explorer is "
+                              "not running (" +
+                              url + ").");
+  };
+  // Without a desktop shell window there is no Explorer to ask, and creating ShellWindows would start a stand-in.
+  if (GetShellWindow() == nullptr) {
+    throw notRunning();
+  }
+  try {
+    const auto windows = winrt::try_create_instance<IShellWindows>(CLSID_ShellWindows, CLSCTX_LOCAL_SERVER);
+    if (windows == nullptr) {
+      throw notRunning();
+    }
+    Variant desktopLocation(static_cast<LONG>(CSIDL_DESKTOP));
+    Variant none;
+    long window = 0;
+    winrt::com_ptr<IDispatch> desktop;
+    if (windows->FindWindowSW(&desktopLocation, &none, SWC_DESKTOP, &window, SWFO_NEEDDISPATCH, desktop.put()) != S_OK || desktop == nullptr) {
+      throw notRunning();
+    }
+    winrt::com_ptr<IShellBrowser> browser;
+    winrt::check_hresult(desktop.as<IServiceProvider>()->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(browser.put())));
+    winrt::com_ptr<IShellView> view;
+    winrt::check_hresult(browser->QueryActiveShellView(view.put()));
+    winrt::com_ptr<IDispatch> background;
+    winrt::check_hresult(view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(background.put())));
+    winrt::com_ptr<IDispatch> application;
+    winrt::check_hresult(background.as<IShellFolderViewDual>()->get_Application(application.put()));
+    const auto shell = application.as<IShellDispatch2>();
+
+    Variant file(target.c_str());
+    Variant verb(L"open");
+    Variant show(static_cast<LONG>(SW_SHOWNORMAL));
+    winrt::check_hresult(shell->ShellExecute(file.bstrVal, none, none, verb, show));
+  } catch (const winrt::hresult_error& error) {
+    throw std::runtime_error("Explorer could not open " + url + " (" + hex(error.code()) + ").");
+  }
+}
+
+/** Opens `target` through Explorer on a thread of its own, an STA. Any error, one thrown there included, rejects the promise. */
+void openThroughExplorerAsync(Promise<void> promise, std::string url, std::wstring target) {
+  std::thread([promise = std::move(promise), url = std::move(url), target = std::move(target)] {
+    try {
+      const ShellApartment apartment;
+      openThroughExplorer(target, url);
       promise.resolve();
-    } else {
-      promise.reject(failure("No app could open " + url + " (error " + std::to_string(error) + ")."));
+    } catch (...) {
+      promise.reject(std::current_exception());
     }
   }).detach();
 }
 
 /**
- The URI as the shell gets it: Uri.AbsoluteUri keeps a `"` as it is, and the handler's command line quotes the URL as
- `"%1"`, so a quote would end the argument there. Quotes (and, defensively, spaces and control characters, which
- `refusal` already keeps out) are percent-encoded.
+ The URI as Explorer gets it: Uri.AbsoluteUri keeps a `"` as it is, and the handler's command line quotes the URL as
+ `"%1"`, so a quote would end the argument there. Quotes, spaces and control characters are percent-encoded: a second
+ layer, as `refusal` already keeps all of them out.
  */
 std::wstring shellArgument(const winrt::Windows::Foundation::Uri& uri) {
   std::wstring result;
@@ -148,16 +283,27 @@ std::wstring shellArgument(const winrt::Windows::Foundation::Uri& uri) {
   return result;
 }
 
-std::string hex(int32_t code) {
-  char buffer[16];
-  std::snprintf(buffer, sizeof(buffer), "0x%08lx", static_cast<unsigned long>(code));
-  return buffer;
-}
-
 } // namespace
 
 std::string HybridLinking::refusalFor(const std::string& url) {
   return refusal(url);
+}
+
+bool HybridLinking::isElevated() {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return false;
+  }
+  TOKEN_ELEVATION elevation{};
+  DWORD size = 0;
+  const bool elevated = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) && elevation.TokenIsElevated != 0;
+  CloseHandle(token);
+  return elevated;
+}
+
+void HybridLinking::setShellSchemeForTesting(const std::string& scheme) {
+  const std::lock_guard lock(testSchemeMutex);
+  testScheme = lowercase(scheme);
 }
 
 Promise<void> HybridLinking::openURL(const std::string& url) {
@@ -172,19 +318,27 @@ Promise<void> HybridLinking::openURL(const std::string& url) {
     } catch (const winrt::hresult_error&) {
       throw std::invalid_argument(url + " is not a valid URL.");
     }
+    // The checks above read the scheme from the string; what is opened is the parsed URI, so the two must agree.
+    const auto scheme = schemeOf(url);
+    if (const auto parsed = lowercase(winrt::to_string(uri.SchemeName())); parsed != scheme) {
+      throw std::invalid_argument(url + " is not a valid URL: Windows reads its scheme as " + parsed + ".");
+    }
 
     // Windows.System.Launcher is not for elevated processes (a terminal run as administrator, a hosted CI runner), so an
-    // elevated one opens through the shell instead, for web and mail URLs only. Deciding up front means a launch the
-    // launcher canceled or refused never falls back to the shell. NITRO_WINDOWS_LINKING_SHELL_SCHEME=<scheme>, a
-    // test hook, takes the shell path without elevation and allows that one extra scheme.
-    const auto testScheme = env(L"NITRO_WINDOWS_LINKING_SHELL_SCHEME");
-    if (!testScheme.empty() || processIsElevated()) {
-      const auto scheme = schemeOf(url);
-      const bool allowed = std::find(kShellSchemes.begin(), kShellSchemes.end(), scheme) != kShellSchemes.end() || (!testScheme.empty() && scheme == testScheme);
+    // elevated one opens web and mail URLs through Explorer instead, and nothing else. Deciding up front means a launch
+    // the launcher canceled or refused never falls back to Explorer. setShellSchemeForTesting forces the Explorer path.
+    std::string forcedScheme;
+    {
+      const std::lock_guard lock(testSchemeMutex);
+      forcedScheme = testScheme;
+    }
+    if (!forcedScheme.empty() || isElevated()) {
+      const bool allowed =
+          std::find(kShellSchemes.begin(), kShellSchemes.end(), scheme) != kShellSchemes.end() || (!forcedScheme.empty() && scheme == forcedScheme);
       if (!allowed) {
         throw std::invalid_argument("An elevated app opens only http, https and mailto URLs with Linking.openURL (" + url + ").");
       }
-      openWithShell(promise, url, shellArgument(uri));
+      openThroughExplorerAsync(promise, url, shellArgument(uri));
       return promise;
     }
 

@@ -11,7 +11,7 @@ What works today:
 - **Input**: `TapGestureRecognizer` (the primary button, touch or pen). Tappable container views are Buttons with the Invoke pattern in UI Automation, so screen readers and UI test tools can press them.
 - **Appearance**: light and dark, following the system setting or `Appearance.setColorScheme`.
 - **Navigation**: `createBottomTabNavigator`. Stacks, splits and sheets are not implemented yet.
-- **Also**: `Linking.openURL` (refuses file URLs like macOS, and `shell:` and other dangerous Windows schemes; an elevated app opens only web and mail URLs), timers, `requestAnimationFrame`, `performance`, URL.
+- **Also**: `Linking.openURL` (refuses file URLs like macOS, and `shell:` and other dangerous Windows schemes, a best-effort list, so allowlist the schemes you expect in untrusted input; an elevated app opens only web and mail URLs, through Explorer so they open unelevated), timers, `requestAnimationFrame`, `performance`, URL.
 
 Every other class is a generated stub that throws `<Class>.<member> is not implemented on Windows yet`. [PARITY.md](PARITY.md) lists every spec member.
 
@@ -42,8 +42,7 @@ bunx nitro-ui-windows run        # build and launch, replacing a running instanc
 
 Debug builds load `main.js` from next to the executable. Release builds load Hermes bytecode (`main.hbc`) and compile the NitroUI framework into the executable with Static Hermes. `create` and `start` (a dev server) are not available yet.
 
-The executable's output (`.nitro/windows/logs/<config>.log` with `run`) has machine-readable lines such as `NITRO_LAUNCHED`, `NITRO_FIRST_FRAME`, `NITRO_RUNTIME_DESTROYED` and `NITRO_EXIT` (with `undelivered_ui_tasks`, UI-thread tasks refused after shutdown, whose captures are leaked rather than released off the UI thread). For tests, `NITRO_TEST_SCRIPT="<ms> <step> [argument]; ..."` runs these steps after launch: `dump <file.json>` (the view tree with native and Starlight frames), `shot <file.png>` (a screenshot rendered in-process), `scale <factor>` (emulates a display scale), `resize <width>x<height>`, `theme light|dark|auto`, `tap` (the first tappable view), `stats`, and `exit`. `NITRO_WINDOWS_LINKING_SHELL_SCHEME=<scheme>` makes `Linking.openURL` take the path an elevated process takes (`ShellExecuteEx`) and allows that one extra scheme, so tests can cover it without elevation.
-
+The executable's output (`.nitro/windows/logs/<config>.log` with `run`) has machine-readable lines such as `NITRO_LAUNCHED`, `NITRO_FIRST_FRAME`, `NITRO_RUNTIME_DESTROYED` and `NITRO_EXIT` (with `undelivered_ui_tasks`, UI-thread tasks refused after shutdown, whose captures are leaked rather than released off the UI thread). For tests, `NITRO_TEST_SCRIPT="<ms> <step> [argument]; ..."` runs these steps after launch: `dump <file.json>` (the view tree with native and Starlight frames), `shot <file.png>` (a screenshot rendered in-process), `scale <factor>` (emulates a display scale), `resize <width>x<height>`, `theme light|dark|auto`, `tap` (the first tappable view), `stats`, and `exit`.
 ## Native code in the app
 
 C++ files in the app's `windows/native/` are compiled into its executable. They can include the WinUI and renderer headers and use `NitroWindows/AppHost.hpp`, the host's API for app code: a launch hook, the root window and view, the JS runtime, timers, in-process screenshots and a teardown hook. [`apps/windows-example`](../../apps/windows-example) uses it for its self-test.

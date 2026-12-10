@@ -64,7 +64,7 @@ Totals: 115 `works`, 5 `Windows equivalent`, 166 `missing`, 25 `partial`, 14 `no
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `Linking` | `static openURL()` | `works` | `Windows.System.Launcher`; an elevated process opens only http, https and mailto URLs, through `ShellExecuteEx` with the canonical URI. Like macOS, rejects file URLs (pointing to `DesktopShell.openPath`), and also `shell:` URLs, schemes Windows opens with system tools that can run code (`search-ms`, `search`, `ms-msdt`, `ms-officecmd`, `its`, `ms-its`, `mk`, `hcp`), URLs with whitespace or control characters, and scheme-less strings |
+| `Linking` | `static openURL()` | `works` | `Windows.System.Launcher`; an elevated process opens only http, https and mailto URLs, through Explorer's `ShellExecute` with the canonical URI, so the browser or mail client runs unelevated (refused when Explorer is not running; resolves once Explorer has the URL). Like macOS, rejects file URLs (pointing to `DesktopShell.openPath`), and also `shell:` URLs, schemes Windows opens with system tools that can run code (`search-ms`, `search`, `ms-msdt`, `ms-officecmd`, `its`, `ms-its`, `mk`, `hcp`, `ms-appinstaller`, `ms-cxh`, `ms-cxh-full`), mailto URLs with an `attach` or `attachment` field, URLs with whitespace, control characters or a raw `"`, URLs over 32 KB, and scheme-less strings. The scheme list is best effort: apps should allowlist the schemes they expect in untrusted input |
 
 ## nitro-ui-runtime
 
