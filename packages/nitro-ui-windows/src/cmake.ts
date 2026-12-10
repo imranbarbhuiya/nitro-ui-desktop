@@ -284,14 +284,15 @@ add_custom_command(
   COMMAND "\${CMAKE_COMMAND}" -E make_directory "\${NITRO_WINUI_COMPONENT}"
   COMMAND "\${NITRO_MIDL}" /nologo /winrt /W1 /nomidl /h nul /metadata_dir "\${NITRO_UNION_METADATA_NATIVE}"
           \${NITRO_MIDL_REFERENCES} /winmd "\${NITRO_WINUI_WINMD_NATIVE}" "\${NITRO_WINUI_IDL_NATIVE}"
-  DEPENDS "\${NITRO_WINUI_IDL}"
+  # The referenced metadata too: a new Windows App SDK or Windows SDK (another UnionMetadata directory) rebuilds the winmd.
+  DEPENDS "\${NITRO_WINUI_IDL}" "\${NITRO_UNION_METADATA}/Windows.winmd" \${NITRO_WINAPPSDK_WINMDS}
   COMMENT "midl NitroPanel.idl"
   VERBATIM)
 add_custom_command(
   OUTPUT "\${NITRO_WINUI_COMPONENT}/NitroPanel.g.h" "\${NITRO_WINUI_COMPONENT}/winrt/NitroWin.h"
   COMMAND "\${NITRO_NUGET}/Microsoft.Windows.CppWinRT/bin/cppwinrt.exe" -in "\${NITRO_WINUI_COMPONENT}/NitroWin.winmd"
           \${NITRO_CPPWINRT_REFERENCES} -component "\${NITRO_WINUI_COMPONENT}" -out "\${NITRO_WINUI_COMPONENT}" -name NitroWin
-  DEPENDS "\${NITRO_WINUI_COMPONENT}/NitroWin.winmd"
+  DEPENDS "\${NITRO_WINUI_COMPONENT}/NitroWin.winmd" "\${NITRO_UNION_METADATA}/Windows.winmd" \${NITRO_WINAPPSDK_WINMDS}
   COMMENT "cppwinrt -component NitroWin.winmd"
   VERBATIM)
 add_custom_target(NitroWinComponent DEPENDS "\${NITRO_WINUI_COMPONENT}/NitroPanel.g.h")

@@ -77,6 +77,12 @@ describe('cmakeLists', () => {
     expect(project).toContain('add_executable(NitroWindowsApp WIN32')
   })
 
+  test('rebuilds the panel metadata when the IDL or the referenced metadata changes', () => {
+    const metadata = '"${NITRO_UNION_METADATA}/Windows.winmd" ${NITRO_WINAPPSDK_WINMDS}'
+    expect(project).toContain(`DEPENDS "\${NITRO_WINUI_IDL}" ${metadata}`)
+    expect(project).toContain(`DEPENDS "\${NITRO_WINUI_COMPONENT}/NitroWin.winmd" ${metadata}`)
+  })
+
   test("compiles the app's own native sources", () => {
     expect(project).toContain('"${NITRO_STAGE}/app-native/*.cpp"')
   })
