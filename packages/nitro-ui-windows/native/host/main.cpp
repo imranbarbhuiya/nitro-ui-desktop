@@ -214,14 +214,18 @@ winrt::fire_and_forget savePng(mux::UIElement element, std::wstring path, std::f
   }
 }
 
-/** Tasks the UI thread's queue refused because it was shut down. Their captures were leaked, not destroyed. */
+/**
+ Tasks the UI thread's queue refused because it was shut down. Their captures were leaked, not destroyed. Tasks it
+ accepted and then dropped at shutdown without running them leak too, and are not counted here.
+ */
 std::atomic<size_t> undeliveredTasks{0};
 
 /**
  Queues `task`. An exception must not escape into the DispatcherQueue delegate, which would fail fast: it is reported.
  The task travels in a heap box that only the queued delegate deletes: when the queue is shut down and refuses (or
  drops) it, what gets destroyed on the calling thread (often Hermes' finalizer thread) is a pointer, not the captures,
- which may hold XAML or JS values that must only be released on the UI thread. Such a box is leaked and counted.
+ which may hold XAML or JS values that must only be released on the UI thread. Such a box is leaked; only refusals
+ are counted (`undeliveredTasks`).
  */
 template <typename Queue>
 bool enqueueGuarded(const Queue& queue, std::function<void()>&& task) {

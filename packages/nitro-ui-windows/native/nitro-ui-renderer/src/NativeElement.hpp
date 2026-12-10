@@ -34,8 +34,9 @@ struct NativeElement {
 /**
  Runs `release` on the UI thread, which owns it from then on. It goes there in a heap box that only the queued task
  deletes, so a task the queue refuses or drops is destroyed as a bare pointer on the calling thread, never as the XAML
- it holds. When the UI thread is gone (the process is exiting) the box is leaked on purpose, counted in
- `WinContext::releaseStats().leaked`, and false is returned. Any thread.
+ it holds: the box is leaked instead. A refused box (the UI thread is gone, the process is exiting) is counted in
+ `WinContext::releaseStats().leaked` and false is returned; a box the queue accepted but dropped at shutdown without
+ running it leaks uncounted. Any thread.
  */
 bool releaseOnUIThread(std::function<void()>&& release);
 

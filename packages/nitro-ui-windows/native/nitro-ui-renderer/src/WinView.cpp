@@ -129,8 +129,8 @@ void WinContext::noteLeak() {
 }
 
 bool releaseOnUIThread(std::function<void()>&& release) {
-  // The task captures only the box: if the queue drops it (or refuses it) on this thread, destroying the task destroys a
-  // pointer, never the XAML inside the box.
+  // The task captures only the box: if the queue refuses it, or accepts it and drops it at shutdown, destroying the task
+  // destroys a pointer, never the XAML inside the box. Only a refusal is counted.
   auto* box = new std::function<void()>(std::move(release));
   const bool queued = nitro::windows::enqueueOnUIThread([box] {
     const std::unique_ptr<std::function<void()>> owned(box);
@@ -537,7 +537,7 @@ void WinView::attachPointerHandlers() {
       return;
     }
     // A tap is the primary button (touch and pen contacts report as it); right and middle clicks are not taps.
-    if (!args.GetCurrentPoint(self->_native->element).Properties().IsLeftButtonPressed()) {
+    if (args.GetCurrentPoint(self->_native->element).Properties().PointerUpdateKind() != winrt::Microsoft::UI::Input::PointerUpdateKind::LeftButtonPressed) {
       return;
     }
     self->_native->isPressed = self->_native->element.CapturePointer(args.Pointer());
@@ -631,7 +631,8 @@ void WinView::accessibleTextChanged() {
     if (!view->isTappable()) {
       continue;
     }
-    const auto element = view->_native->element;
+    // The panel carries the name and the peer (updateHitTesting); a tab container's element is a Grid around it.
+    const mux::FrameworkElement element = view->_native->panel != nullptr ? view->_native->panel.as<mux::FrameworkElement>() : view->_native->element;
     const auto previous = mux::Automation::AutomationProperties::GetName(element);
     const auto name = toHString(view->accessibleText());
     if (name == previous) {
