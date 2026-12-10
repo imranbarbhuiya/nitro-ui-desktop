@@ -54,9 +54,11 @@ describe('cmakeLists', () => {
     expect(project).not.toContain('/manifest:no')
   })
 
-  test('copies the bundle next to the executable', () => {
-    expect(project).toContain('NITRO_BUNDLE_FILE')
-    expect(project).toContain('copy_if_different')
+  test('copies the bundle next to the executable whenever the bundle changes, without a relink', () => {
+    expect(project).toContain('add_custom_command(OUTPUT "${NITRO_BUNDLE_COPY}"')
+    expect(project).toContain('DEPENDS "${NITRO_BUNDLE_FILE}"')
+    expect(project).toContain('add_dependencies(NitroWindowsApp NitroWindowsBundle)')
+    expect(project).not.toContain('add_custom_command(TARGET NitroWindowsApp POST_BUILD')
   })
 })
 

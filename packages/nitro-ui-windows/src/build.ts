@@ -20,6 +20,8 @@ export interface BuildOptions {
   jobs?: number
   clean?: boolean
   verbose?: boolean
+  /** Runs once the JS bundle is built and before the native build, which overwrites the exe and the bundle next to it. */
+  beforeNativeBuild?: (executablePath: string) => Promise<void>
 }
 
 export interface BuildResult {
@@ -191,6 +193,8 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     env: { ...process.env, NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts') },
   })
   console.log(`Bundled JS (${lower}) in ${((performance.now() - bundleStarted) / 1000).toFixed(1)}s`)
+
+  await options.beforeNativeBuild?.(executablePath(root, config, configuration))
 
   // Native: configure once per build directory (Ninja reconfigures by itself when the CMakeLists changes), then build.
   const buildDirectory = join(stageRoot, 'build', lower)

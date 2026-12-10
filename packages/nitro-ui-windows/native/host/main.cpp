@@ -11,6 +11,7 @@
 // Environment: NITRO_BUNDLE overrides the bundle path. NITRO_TEST_SCRIPT="<ms> <action>; ..." runs `stats` or `exit`
 // after the given delays.
 #include <DispatcherQueue.h>
+#include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
 #include <winrt/Windows.Foundation.h>
@@ -173,7 +174,14 @@ int run(bool probe) {
       options, reinterpret_cast<ABI::Windows::System::IDispatcherQueueController**>(winrt::put_abi(controller))));
   auto queue = controller.DispatcherQueue();
   margelo::nitro::windows::registerUIThread([queue](std::function<void()>&& task) {
-    return queue.TryEnqueue([task = std::move(task)] { task(); });
+    return queue.TryEnqueue([task = std::move(task)] {
+      // An exception must not escape into the DispatcherQueue delegate, which would fail fast.
+      try {
+        task();
+      } catch (...) {
+        margelo::nitro::GlobalErrorHandler::reportError(margelo::nitro::ErrorSource::NativeCallback, std::current_exception());
+      }
+    });
   });
 
   int exitCode = 0;

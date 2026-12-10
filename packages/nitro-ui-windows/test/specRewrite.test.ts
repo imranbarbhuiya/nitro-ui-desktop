@@ -43,6 +43,17 @@ export declare class Label {}
     expect(result.code).not.toContain('@Apple')
   })
 
+  test('treats the Apple decorator as iOS', () => {
+    const source = `import { Android, Apple } from 'nitro-core'
+@Apple({ language: 'swift', implementation: { className: 'HybridAppleLabel' } })
+@Android({ language: 'kotlin', implementation: { className: 'HybridDroidLabel' } })
+export declare class Label {}
+`
+    const result = rewriteSpecForWindows(source, options)
+    expect(result.code).not.toContain('@Apple')
+    expect(result.classes[0]?.implementation).toBe('HybridAppleLabel')
+  })
+
   test('adds the Android import when the spec only targets iOS', () => {
     const source = `import { iOS, type HybridObject } from 'nitro-core'
 @iOS({ language: 'swift', implementation: { className: 'HybridAppleOnly' } })

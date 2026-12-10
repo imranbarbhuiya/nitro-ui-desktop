@@ -79,8 +79,9 @@ function platformImports(program: ESTree.Program): {
       if (specifier.type !== 'ImportSpecifier') continue
       if (firstSpecifier === undefined) firstSpecifier = specifier.start
       const imported = specifier.imported.type === 'Identifier' ? specifier.imported.name : specifier.imported.value
-      if (imported === 'iOS' || imported === 'Android') {
-        locals.set(specifier.local.name, imported)
+      // `Apple` is nitro-core's other name for `iOS`.
+      if (imported === 'iOS' || imported === 'Apple' || imported === 'Android') {
+        locals.set(specifier.local.name, imported === 'Apple' ? 'iOS' : imported)
         if (imported === 'Android' && specifier.importKind !== 'type') androidLocal = specifier.local.name
       }
     }

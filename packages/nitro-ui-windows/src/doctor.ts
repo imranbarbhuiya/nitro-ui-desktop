@@ -99,7 +99,7 @@ export function checkClang(name: string, output: string | undefined, path: strin
 }
 
 export function checkCMake(output: string | undefined, path: string | undefined): CheckResult {
-  const fix = 'Install CMake 3.25+ (`winget install Kitware.CMake`) or the "C++ CMake tools for Windows" Visual Studio component.'
+  const fix = 'Install CMake 3.29+ (`winget install Kitware.CMake`) or the "C++ CMake tools for Windows" Visual Studio component.'
   if (output === undefined || path === undefined) return { name: 'CMake', status: 'fail', detail: 'not found on PATH or in Visual Studio', fix: fix }
   const version = parseCMakeVersion(output)
   if (version === undefined) return { name: 'CMake', status: 'fail', detail: `could not read the version from ${path}`, fix: fix }

@@ -1,5 +1,6 @@
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUICore/HybridAnimationFrameScheduler.hpp>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 #include <windows.h>
@@ -35,6 +36,8 @@ struct HybridAnimationFrameScheduler::State : std::enable_shared_from_this<State
   bool disposed = false;
   std::shared_ptr<FrameSource> source;
   PTP_TIMER fallback = nullptr;
+  // Set while a fallback tick waits on the UI thread, so a busy UI thread gets one catch-up frame, not a burst.
+  std::atomic<bool> fallbackTickQueued{false};
 
   void tick() {
     if (disposed || pending.empty()) {
@@ -75,8 +78,13 @@ struct HybridAnimationFrameScheduler::State : std::enable_shared_from_this<State
     fallback = CreateThreadpoolTimer(
         [](PTP_CALLBACK_INSTANCE, PVOID context, PTP_TIMER) {
           auto weakState = *static_cast<std::weak_ptr<State>*>(context);
+          auto queued = weakState.lock();
+          if (queued == nullptr || queued->fallbackTickQueued.exchange(true)) {
+            return;
+          }
           nitro::windows::enqueueOnUIThread([weakState] {
             if (auto state = weakState.lock()) {
+              state->fallbackTickQueued = false;
               state->tick();
             }
           });

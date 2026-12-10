@@ -4,7 +4,7 @@ import { cmakeQuote, comparableWindowsPath, isInsidePath, sameWindowsPath, toCMa
 describe('Windows paths', () => {
   test('compare case-insensitively, with either slash and any drive-letter case', () => {
     expect(sameWindowsPath('C:\\Users\\Dev\\My App', 'c:/users/dev/my app/')).toBe(true)
-    expect(sameWindowsPath('\\\\?\\D:\\code\\My Apps\\Scratch', 'd:\\Code\\MY APPS\\scratch')).toBe(true)
+    expect(sameWindowsPath('\\\\?\\C:\\Apps\\My App', 'c:\\APPS\\my app')).toBe(true)
     expect(sameWindowsPath('C:\\a\\b\\..\\c', 'C:\\a\\c')).toBe(true)
     expect(sameWindowsPath('C:\\a', 'D:\\a')).toBe(false)
   })
@@ -31,7 +31,7 @@ describe('Windows paths', () => {
 
   test('become CMake paths with forward slashes', () => {
     expect(toCMakePath('C:\\Program Files (x86)\\Microsoft Visual Studio\\2022')).toBe('C:/Program Files (x86)/Microsoft Visual Studio/2022')
-    expect(toCMakePath('\\\\?\\D:\\My Apps')).toBe('D:/My Apps')
+    expect(toCMakePath('\\\\?\\C:\\My App')).toBe('C:/My App')
   })
 
   test('quote as one CMake argument, spaces and all', () => {

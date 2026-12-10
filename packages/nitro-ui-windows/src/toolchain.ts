@@ -10,7 +10,7 @@ export const VS_CLANG_COMPONENT = 'Microsoft.VisualStudio.Component.VC.Llvm.Clan
 /** The VS component with the MSVC STL, CRT and x64 libraries clang compiles and links against. */
 export const VS_CPP_COMPONENT = 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
 export const MINIMUM_CLANG_MAJOR = 19
-export const MINIMUM_CMAKE = '3.25.0'
+export const MINIMUM_CMAKE = '3.29.0'
 export const MINIMUM_WINDOWS_SDK_BUILD = 22621
 
 export interface Version {
@@ -205,7 +205,8 @@ export async function developerEnvironment(cachePath: string): Promise<DevEnviro
     )
   }
   const llvmBin = llvmBinDirectory(visualStudio)
-  const key = JSON.stringify({ path: visualStudio.installationPath, version: visualStudio.installationVersion })
+  // The captured environment replaces the CLI's, so a tool installed later (CMake, Ninja, Python) must invalidate it.
+  const key = JSON.stringify({ path: visualStudio.installationPath, version: visualStudio.installationVersion, PATH: process.env.PATH ?? '' })
   try {
     const cached = z.object({ key: z.string(), environment: z.record(z.string(), z.string()) }).parse(JSON.parse(await readFile(cachePath, 'utf8')))
     if (cached.key === key) return { visualStudio: visualStudio, llvmBin: llvmBin, environment: prependPath(cached.environment, [llvmBin]) }

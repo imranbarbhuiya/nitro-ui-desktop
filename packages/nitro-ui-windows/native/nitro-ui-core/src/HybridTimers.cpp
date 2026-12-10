@@ -29,6 +29,8 @@ namespace {
     return static_cast<DWORD>(ms);
   }
 
+  void release(const std::shared_ptr<HybridTimers::Timer>& timer);
+
   void CALLBACK onTick(PTP_CALLBACK_INSTANCE, PVOID context, PTP_TIMER) {
     auto* timer = static_cast<HybridTimers::Timer*>(context);
     if (timer->cancelled) {
@@ -43,10 +45,12 @@ namespace {
         return;
       }
       if (!strong->repeats) {
-        strong->cancelled = true;
         if (auto timers = strong->owner.lock()) {
           timers->erase(strong->id);
         }
+        // Fired once: close the pool timer and drop `self` (safe here, on the UI thread). `strong` keeps the
+        // callback alive until it returns.
+        release(strong);
       }
       strong->callback();
     });

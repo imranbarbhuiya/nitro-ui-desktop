@@ -4,7 +4,7 @@ import { mkdir, open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { displayPath, fileExists } from '#tooling/files'
-import { forwardSignals, runCapture } from '#tooling/run'
+import { FORWARDED_SIGNALS, forwardSignals, runCapture } from '#tooling/run'
 import { buildWindows, configurationName, executablePath, type BuildArch, type BuildConfiguration } from './build'
 import { readWindowsConfig } from './config'
 import { sameWindowsPath } from './paths'
@@ -118,6 +118,28 @@ export async function followFile(path: string, done: Promise<unknown>, write: (t
   }
 }
 
+/**
+ * Ctrl+C already reaches the attached app through the console it shares with the CLI, and the app shuts its runtime
+ * down on it. Bun's `kill()` on Windows is TerminateProcess, which would cut that short, so instead of forwarding the
+ * signal this keeps the CLI waiting for the app, and force-stops the app if it's still running 5 seconds later.
+ */
+function awaitConsoleStop(pid: number): () => void {
+  let forceStop: ReturnType<typeof setTimeout> | undefined
+  const handler = (): void => {
+    forceStop ??= setTimeout(() => void runCapture(['taskkill', '/PID', String(pid), '/T', '/F'], { cwd: tmpdir() }), 5000)
+  }
+  for (const signal of FORWARDED_SIGNALS) process.on(signal, handler)
+  return () => {
+    clearTimeout(forceStop)
+    for (const signal of FORWARDED_SIGNALS) process.off(signal, handler)
+  }
+}
+
+async function stopInstances(executable: string): Promise<void> {
+  const stopped = await stopRunningInstances(executable)
+  if (stopped.length > 0) console.log(`Stopped the running ${displayPath(executable)} (pid ${stopped.join(', ')}).`)
+}
+
 export async function runWindows(options: RunOptions): Promise<void> {
   const { root } = options
   const configuration = configurationName(options.release)
@@ -128,13 +150,20 @@ export async function runWindows(options: RunOptions): Promise<void> {
       throw new Error(`${displayPath(executable)} doesn't exist. Run without --skip-build to build it first.`)
     }
   } else {
-    const built = await buildWindows({ root: root, release: options.release, arch: options.arch, jobs: options.jobs, verbose: options.verbose })
+    const built = await buildWindows({
+      root: root,
+      release: options.release,
+      arch: options.arch,
+      jobs: options.jobs,
+      verbose: options.verbose,
+      // A running instance maps its bundle and locks its exe, so the build couldn't replace them.
+      beforeNativeBuild: options.buildOnly ? undefined : stopInstances,
+    })
     executable = built.executablePath
   }
   if (options.buildOnly) return
 
-  const stopped = await stopRunningInstances(executable)
-  if (stopped.length > 0) console.log(`Stopped the running ${displayPath(executable)} (pid ${stopped.join(', ')}).`)
+  await stopInstances(executable)
 
   const logPath = appLogPath(root, configuration)
   await mkdir(dirname(logPath), { recursive: true })
@@ -164,7 +193,7 @@ export async function runWindows(options: RunOptions): Promise<void> {
       stderr: log,
     })
     console.log(`Launched ${displayPath(executable)} (pid ${child.pid}), following ${displayPath(logPath)}.`)
-    const stopForwarding = forwardSignals(child)
+    const stopForwarding = process.platform === 'win32' ? awaitConsoleStop(child.pid) : forwardSignals(child)
     try {
       await followFile(logPath, child.exited)
       const status = await child.exited

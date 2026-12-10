@@ -14,8 +14,8 @@ namespace {
     return result;
   }
 
-  [[noreturn]] void fail(const char* what, const std::string& path) {
-    throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), std::string(what) + " " + path);
+  [[noreturn]] void fail(DWORD error, const char* what, const std::string& path) {
+    throw std::system_error(static_cast<int>(error), std::system_category(), std::string(what) + " " + path);
   }
 } // namespace
 
@@ -23,12 +23,13 @@ MappedFileBuffer::MappedFileBuffer(const std::string& utf8Path) {
   HANDLE file = CreateFileW(widen(utf8Path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
   if (file == INVALID_HANDLE_VALUE) {
-    fail("Could not open", utf8Path);
+    fail(GetLastError(), "Could not open", utf8Path);
   }
   LARGE_INTEGER size{};
   if (!GetFileSizeEx(file, &size)) {
+    const DWORD error = GetLastError();
     CloseHandle(file);
-    fail("Could not stat", utf8Path);
+    fail(error, "Could not stat", utf8Path);
   }
   _size = static_cast<size_t>(size.QuadPart);
   if (_size == 0) {
@@ -36,15 +37,17 @@ MappedFileBuffer::MappedFileBuffer(const std::string& utf8Path) {
     return;
   }
   HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+  const DWORD mappingError = GetLastError();
   CloseHandle(file);
   if (mapping == nullptr) {
-    fail("Could not map", utf8Path);
+    fail(mappingError, "Could not map", utf8Path);
   }
   _view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+  const DWORD viewError = GetLastError();
   // The view keeps the mapping alive.
   CloseHandle(mapping);
   if (_view == nullptr) {
-    fail("Could not map", utf8Path);
+    fail(viewError, "Could not map", utf8Path);
   }
 }
 
