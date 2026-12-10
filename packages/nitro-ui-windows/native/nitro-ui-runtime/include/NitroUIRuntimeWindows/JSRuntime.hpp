@@ -1,0 +1,52 @@
+#pragma once
+
+#include <functional>
+#include <hermes/hermes.h>
+#include <jsi/jsi.h>
+#include <memory>
+#include <string>
+
+struct SHUnit;
+
+namespace margelo::nitro::runtime {
+
+class NitroUIDispatcher;
+
+/**
+ Windows counterpart of `nitro-ui-runtime/Sources/NitroUIRuntimeCxx/JSRuntime.cpp`.
+ Plain C++ (no Swift Result wrapping): errors propagate as exceptions.
+ Create, use and destroy it on the UI thread registered with `nitro::windows::registerUIThread`.
+ */
+class JSRuntime {
+public:
+  /** `registerHybridClasses` runs once per process, like the `std::call_once` block upstream. */
+  explicit JSRuntime(const std::function<void()>& registerHybridClasses);
+  JSRuntime(const JSRuntime&) = delete;
+  JSRuntime& operator=(const JSRuntime&) = delete;
+  ~JSRuntime();
+
+  /** Evaluates a JS source or Hermes bytecode file and returns the completion value as a string. */
+  std::string runFile(const std::string& filePath, const std::string& sourceURL);
+
+  /** Registers the release framework unit (`sh_export_nitro_framework`), evaluated before the first file. */
+  void setStaticFramework(SHUnit* (*createUnit)());
+
+  /** Whether a release framework unit registered itself (then the bundle is main.hbc). */
+  static bool hasStaticFramework();
+
+  facebook::hermes::HermesRuntime& runtime() {
+    return *_runtime;
+  }
+  const std::shared_ptr<NitroUIDispatcher>& dispatcher() const {
+    return _dispatcher;
+  }
+
+private:
+  void installStaticFramework();
+
+  std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
+  std::shared_ptr<NitroUIDispatcher> _dispatcher;
+  SHUnit* (*_pendingStaticFramework)() = nullptr;
+};
+
+} // namespace margelo::nitro::runtime
