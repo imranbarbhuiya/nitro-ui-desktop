@@ -125,7 +125,11 @@ function Content({ data }: { readonly data: ReturnType<typeof Route.useLoaderDat
 					</ParityContext>
 				</DocsIndexContext>
 			</DocsBody>
-			<EditOnGitHub href={github} />
+			{/* A quiet link under the page rather than a full-width bar; the negative margin lines its icon up with the text. */}
+			<EditOnGitHub
+				className="-ms-2 self-start border-transparent bg-transparent text-fd-muted-foreground"
+				href={github}
+			/>
 		</DocsPage>
 	);
 }
