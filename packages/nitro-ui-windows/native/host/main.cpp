@@ -344,7 +344,12 @@ struct Host {
     timer.IsRepeating(false);
     timer.Tick([task = std::move(task)](auto const& sender, auto&&) {
       sender.Stop();
-      task();
+      // An exception (a std::exception or a winrt::hresult_error) must not unwind into XAML's timer dispatch.
+      try {
+        task();
+      } catch (...) {
+        margelo::nitro::GlobalErrorHandler::reportError(margelo::nitro::ErrorSource::NativeCallback, std::current_exception());
+      }
     });
     timer.Start();
     timers.push_back(timer);
