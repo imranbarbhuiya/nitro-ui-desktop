@@ -43,6 +43,7 @@ bunx nitro-ui-windows run        # build and launch, replacing a running instanc
 Debug builds load `main.js` from next to the executable. Release builds load Hermes bytecode (`main.hbc`) and compile the NitroUI framework into the executable with Static Hermes. `create` and `start` (a dev server) are not available yet.
 
 The executable's output (`.nitro/windows/logs/<config>.log` with `run`) has machine-readable lines such as `NITRO_LAUNCHED`, `NITRO_FIRST_FRAME`, `NITRO_RUNTIME_DESTROYED` and `NITRO_EXIT` (with `undelivered_ui_tasks`, UI-thread tasks refused after shutdown, whose captures are leaked rather than released off the UI thread). For tests, `NITRO_TEST_SCRIPT="<ms> <step> [argument]; ..."` runs these steps after launch: `dump <file.json>` (the view tree with native and Starlight frames), `shot <file.png>` (a screenshot rendered in-process), `scale <factor>` (emulates a display scale), `resize <width>x<height>`, `theme light|dark|auto`, `tap` (the first tappable view), `stats`, and `exit`.
+
 ## Native code in the app
 
 C++ files in the app's `windows/native/` are compiled into its executable. They can include the WinUI and renderer headers and use `NitroWindows/AppHost.hpp`, the host's API for app code: a launch hook, the root window and view, the JS runtime, timers, in-process screenshots and a teardown hook. [`apps/windows-example`](../../apps/windows-example) uses it for its self-test.

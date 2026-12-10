@@ -787,6 +787,13 @@ private:
         {"MAILTO:someone@example.com?ATTACH=C:/nitro-selftest-missing.txt", "attach files"},
         {"mailto:someone@example.com?%61ttach=C:/nitro-selftest-missing.txt", "attach files"},
         {"mailto:someone@example.com?subject=x;attach=C:/nitro-selftest-missing.txt", "attach files"},
+        {"mailto:someone@example.com?subject=x#&attach=C:/nitro-selftest-missing.txt", "attach files"},
+        {"mailto:someone@example.com?%20attach=C:/nitro-selftest-missing.txt", "attach files"},
+        {"mailto:someone@example.com?attach%20=C:/nitro-selftest-missing.txt", "attach files"},
+        {"mailto:someone@example.com?attach%3dC:/nitro-selftest-missing.txt", "attach files"},
+        {"mailto:someone@example.com?attach[]=C:/nitro-selftest-missing.txt", "attach files"},
+        {"mailto:someone@example.com?subject=a%26attach=C:/nitro-selftest-missing.txt", "attach files"},
+        {"mailto:someone@example.com?%2561ttach=C:/nitro-selftest-missing.txt", "attach files"},
         {"https://example.com/" + std::string(32 * 1024, 'a'), "longer than 32 KB"},
     };
     for (const auto& [url, expected] : refused) {
@@ -878,18 +885,21 @@ private:
             return false;
           }
           const auto lines = readLines(output);
-          return !opens || !promise.isResolved() || (!lines.empty() && lines.back().rfind("elevated=", 0) == 0);
+          return !opens || !promise.isResolved() || (!lines.empty() && (lines.back() == "elevated=0" || lines.back() == "elevated=1"));
         },
         [this, promise, name, expected, output, opens, explorer, done](bool met) {
           std::string error;
           if (const auto* failure = promise.getErrorOrNull(); failure != nullptr && *failure != nullptr) {
             error = describe(*failure);
           }
-          const auto lines = readLines(output);
           if (!opens) {
-            record(name, !promise.isPending() && !promise.isResolved() && error.find(expected) != std::string::npos && lines.empty(),
-                   (error.empty() ? std::string("not refused") : error) + (lines.empty() ? "" : "; the handler ran") + waited(met));
-            done();
+            // A launch that got through by mistake writes its file asynchronously: give its handler time to start.
+            AppHost::after(500, [this, promise, name, expected, output, error, met, done] {
+              const auto lines = readLines(output);
+              record(name, !promise.isPending() && !promise.isResolved() && error.find(expected) != std::string::npos && lines.empty(),
+                     (error.empty() ? std::string("not refused") : error) + (lines.empty() ? "" : "; the handler ran") + waited(met));
+              done();
+            });
             return;
           }
           // Lines: the number of URL arguments, each of them, `parent=<pid>`, then `elevated=0|1`.

@@ -103,14 +103,8 @@ std::string percentDecode(std::string_view text) {
   return result;
 }
 
-/** Whether a mailto: URL asks the mail client to attach a file: an `attach` or `attachment` field, in any case or encoding. */
-bool mailtoAttaches(const std::string& url) {
-  const auto question = url.find('?');
-  if (question == std::string::npos) {
-    return false;
-  }
-  const auto hash = url.find('#', question);
-  const auto query = std::string_view(url).substr(question + 1, hash == std::string::npos ? std::string_view::npos : hash - question - 1);
+/** Whether a query has a field whose key, decoded and trimmed, starts with `attach` (`attach`, `attachment`, `attach[]`). */
+bool hasAttachField(std::string_view query) {
   size_t start = 0;
   while (start <= query.size()) {
     auto end = query.find_first_of("&;", start);
@@ -118,11 +112,34 @@ bool mailtoAttaches(const std::string& url) {
       end = query.size();
     }
     const auto field = query.substr(start, end - start);
-    const auto key = lowercase(percentDecode(field.substr(0, field.find('='))));
-    if (key == "attach" || key == "attachment") {
+    auto key = lowercase(percentDecode(field.substr(0, field.find('='))));
+    const auto blank = [](char c) { return static_cast<unsigned char>(c) <= 0x20 || c == 0x7f; };
+    key.erase(key.begin(), std::find_if_not(key.begin(), key.end(), blank));
+    key.erase(std::find_if_not(key.rbegin(), key.rend(), blank).base(), key.end());
+    if (key.rfind("attach", 0) == 0) {
       return true;
     }
     start = end + 1;
+  }
+  return false;
+}
+
+/**
+ Whether a mailto: URL asks the mail client to attach a file. mailto: has no fragment (RFC 6068), so everything after the
+ first `?` counts, and the query is checked as written and decoded once and twice, since a client may decode before it
+ splits on `&`, `;` and `=`.
+ */
+bool mailtoAttaches(const std::string& url) {
+  const auto question = url.find('?');
+  if (question == std::string::npos) {
+    return false;
+  }
+  std::string query = url.substr(question + 1);
+  for (int pass = 0; pass < 3; ++pass) {
+    if (hasAttachField(query)) {
+      return true;
+    }
+    query = percentDecode(query);
   }
   return false;
 }
@@ -221,10 +238,13 @@ void openThroughExplorer(const std::wstring& target, const std::string& url) {
     throw notRunning();
   }
   try {
-    const auto windows = winrt::try_create_instance<IShellWindows>(CLSID_ShellWindows, CLSCTX_LOCAL_SERVER);
-    if (windows == nullptr) {
+    winrt::com_ptr<IShellWindows> windows;
+    const HRESULT created = CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, __uuidof(IShellWindows), windows.put_void());
+    if (created == REGDB_E_CLASSNOTREG || created == CO_E_SERVER_EXEC_FAILURE) {
       throw notRunning();
     }
+    // Anything else (access denied, COM not initialized) keeps its own HRESULT in the error.
+    winrt::check_hresult(created);
     Variant desktopLocation(static_cast<LONG>(CSIDL_DESKTOP));
     Variant none;
     long window = 0;
