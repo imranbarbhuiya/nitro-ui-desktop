@@ -11,7 +11,7 @@ What works today:
 - **Input**: `TapGestureRecognizer`. Tappable views are Buttons with the Invoke pattern in UI Automation, so screen readers and UI test tools can press them.
 - **Appearance**: light and dark, following the system setting or `Appearance.setColorScheme`.
 - **Navigation**: `createBottomTabNavigator`. Stacks, splits and sheets are not implemented yet.
-- **Also**: `Linking.openURL`, timers, `requestAnimationFrame`, `performance`, URL.
+- **Also**: `Linking.openURL` (refuses file and `shell:` URLs, like macOS), timers, `requestAnimationFrame`, `performance`, URL.
 
 Every other class is a generated stub that throws `<Class>.<member> is not implemented on Windows yet`. [PARITY.md](PARITY.md) lists every spec member.
 

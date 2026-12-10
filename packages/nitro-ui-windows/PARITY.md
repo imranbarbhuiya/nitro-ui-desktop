@@ -64,7 +64,7 @@ Totals: 117 `works`, 5 `Windows equivalent`, 166 `missing`, 23 `partial`, 14 `no
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `Linking` | `static openURL()` | `works` | `ShellExecuteW` with the `open` verb; rejects scheme-less strings |
+| `Linking` | `static openURL()` | `works` | `Windows.System.Launcher` (`ShellExecuteW` when it is unavailable, as in an elevated process). Like macOS, rejects file URLs (pointing to `DesktopShell.openPath`), `shell:` URLs and scheme-less strings |
 
 ## nitro-ui-runtime
 
