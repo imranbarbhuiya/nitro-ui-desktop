@@ -3,6 +3,7 @@
 #include "WinUI.hpp"
 // After WinUI.hpp: the generated component header includes C++/WinRT, which needs <unknwn.h> first.
 #include "NitroPanel.h"
+#include <functional>
 #include <memory>
 #include <winrt/NitroWin.h>
 
@@ -29,5 +30,13 @@ struct NativeElement {
   /** Subclass state that holds XAML (a tab bar, image loads), released with the rest on the UI thread. */
   std::shared_ptr<void> extension;
 };
+
+/**
+ Runs `release` on the UI thread, which owns it from then on. It goes there in a heap box that only the queued task
+ deletes, so a task the queue refuses or drops is destroyed as a bare pointer on the calling thread, never as the XAML
+ it holds. When the UI thread is gone (the process is exiting) the box is leaked on purpose, counted in
+ `WinContext::releaseStats().leaked`, and false is returned. Any thread.
+ */
+bool releaseOnUIThread(std::function<void()>&& release);
 
 } // namespace margelo::nitro::renderer

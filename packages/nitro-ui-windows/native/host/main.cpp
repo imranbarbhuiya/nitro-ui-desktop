@@ -36,6 +36,7 @@
 #include <filesystem>
 #include <fstream>
 #include <io.h>
+#include <memory>
 #include <psapi.h>
 #include <sstream>
 #include <string>
@@ -213,16 +214,30 @@ winrt::fire_and_forget savePng(mux::UIElement element, std::wstring path, std::f
   }
 }
 
-/** Queues `task`. An exception must not escape into the DispatcherQueue delegate, which would fail fast: it is reported. */
+/** Tasks the UI thread's queue refused because it was shut down. Their captures were leaked, not destroyed. */
+std::atomic<size_t> undeliveredTasks{0};
+
+/**
+ Queues `task`. An exception must not escape into the DispatcherQueue delegate, which would fail fast: it is reported.
+ The task travels in a heap box that only the queued delegate deletes: when the queue is shut down and refuses (or
+ drops) it, what gets destroyed on the calling thread (often Hermes' finalizer thread) is a pointer, not the captures,
+ which may hold XAML or JS values that must only be released on the UI thread. Such a box is leaked and counted.
+ */
 template <typename Queue>
 bool enqueueGuarded(const Queue& queue, std::function<void()>&& task) {
-  return queue.TryEnqueue([task = std::move(task)] {
+  auto* box = new std::function<void()>(std::move(task));
+  const bool queued = queue.TryEnqueue([box] {
+    const std::unique_ptr<std::function<void()>> owned(box);
     try {
-      task();
+      (*owned)();
     } catch (...) {
       margelo::nitro::GlobalErrorHandler::reportError(margelo::nitro::ErrorSource::NativeCallback, std::current_exception());
     }
   });
+  if (!queued) {
+    undeliveredTasks++;
+  }
+  return queued;
 }
 
 std::vector<std::function<void()>>& launchHooks() {
@@ -663,7 +678,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
   }
   const int exitCode = probe ? runProbe() : runApp();
-  std::printf("NITRO_EXIT code=%d\n", exitCode);
+  std::printf("NITRO_EXIT code=%d undelivered_ui_tasks=%zu\n", exitCode, undeliveredTasks.load());
   std::fflush(stdout);
   return exitCode;
 }

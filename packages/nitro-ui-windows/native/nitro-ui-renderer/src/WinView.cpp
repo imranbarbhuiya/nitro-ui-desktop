@@ -68,18 +68,20 @@ void WinContext::unregisterView(WinView* view) {
   liveViews().erase(view);
 }
 void WinContext::forEachView(const std::function<void(WinView&)>& visit) {
-  std::vector<WinView*> views;
+  // Strong references taken under the lock: a view the finalizer thread is destroying has no owner left, so lock()
+  // returns null for it, and every other view stays alive until it was visited. Views under construction (not owned by
+  // a shared_ptr yet) are skipped the same way.
+  std::vector<std::shared_ptr<WinView>> views;
   {
     std::scoped_lock lock(liveViewsMutex);
-    views.assign(liveViews().begin(), liveViews().end());
-  }
-  for (auto* view : views) {
-    // A view the finalizer thread unregistered meanwhile is skipped.
-    std::unique_lock lock(liveViewsMutex);
-    if (!liveViews().contains(view)) {
-      continue;
+    views.reserve(liveViews().size());
+    for (auto* view : liveViews()) {
+      if (auto strong = std::dynamic_pointer_cast<WinView>(view->weak_from_this().lock())) {
+        views.push_back(std::move(strong));
+      }
     }
-    lock.unlock();
+  }
+  for (const auto& view : views) {
     visit(*view);
   }
 }
@@ -123,6 +125,21 @@ void WinContext::noteRelease(bool hopped, bool uiThread) {
 }
 void WinContext::noteLeak() {
   leakedCount++;
+}
+
+bool releaseOnUIThread(std::function<void()>&& release) {
+  // The task captures only the box: if the queue drops it (or refuses it) on this thread, destroying the task destroys a
+  // pointer, never the XAML inside the box.
+  auto* box = new std::function<void()>(std::move(release));
+  const bool queued = nitro::windows::enqueueOnUIThread([box] {
+    const std::unique_ptr<std::function<void()>> owned(box);
+    (*owned)();
+  });
+  if (!queued) {
+    // The UI thread is gone (the process is exiting): leak the box on purpose rather than release XAML from here.
+    WinContext::noteLeak();
+  }
+  return queued;
 }
 
 // ------------------------------------------------------------------------------------------- WinView
@@ -191,9 +208,8 @@ WinView::~WinView() {
   };
   if (!hopped) {
     release();
-  } else if (!nitro::windows::enqueueOnUIThread(std::move(release))) {
-    // The UI thread is gone (process exit): leak rather than touch XAML from this thread.
-    WinContext::noteLeak();
+  } else {
+    releaseOnUIThread(std::move(release));
   }
 }
 

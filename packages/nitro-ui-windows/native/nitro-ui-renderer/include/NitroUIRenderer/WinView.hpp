@@ -177,7 +177,7 @@ struct WinContext {
   /**
    How views released their XAML: `hopped` counts views finalized on another thread whose XAML was moved to the UI
    thread, `wrongThread` counts XAML releases that ran off the UI thread (always 0 unless something is broken), and
-   `leaked` counts views whose XAML could not be released because the UI thread was already gone.
+   `leaked` counts views and windows whose XAML could not be released because the UI thread was already gone.
    */
   struct ReleaseStats {
     size_t released = 0;

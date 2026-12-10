@@ -195,7 +195,7 @@ HybridWindow::~HybridWindow() {
   if (onUIThread()) {
     release();
   } else {
-    nitro::windows::enqueueOnUIThread(std::move(release));
+    releaseOnUIThread(std::move(release));
   }
 }
 
