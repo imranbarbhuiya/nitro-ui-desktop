@@ -26,10 +26,10 @@ export interface LinkOutcome {
 }
 
 /**
- * URLs Linking.openURL must refuse without opening anything: a file URL to an executable (any case), a shell: URL, and
- * a bare command.
+ * URLs Linking.openURL must refuse without opening anything: a file URL (any case; to a path that does not exist, so a
+ * regression opens nothing), a shell: URL, a bare name and a search-ms: URL.
  */
-const refusedUrls = ['file:///C:/Windows/System32/cmd.exe', 'FILE:///C:/Windows/System32/cmd.exe', 'shell:startup', 'cmd.exe']
+const refusedUrls = ['file:///C:/nitro-selftest-missing.exe', 'FILE:///C:/nitro-selftest-missing.exe', 'shell:startup', 'nitro-selftest-missing.exe', 'search-ms:query=nitro']
 
 interface ProbeGlobal {
   nitroWindowsExample?: { report: () => ProbeReport; checkLinks: () => void }
