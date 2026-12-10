@@ -1,0 +1,269 @@
+#include "NativeElement.hpp"
+#include "NativeWindow.hpp"
+#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUIRenderer/HybridScreenStub.hpp>
+#include <NitroUIRenderer/HybridWindow.hpp>
+#include <cmath>
+#include <dwmapi.h>
+#include <stdexcept>
+#include <vector>
+
+namespace margelo::nitro::renderer {
+
+namespace media = mux::Media;
+
+// ------------------------------------------------------------------------------------------- Screen
+namespace {
+
+/** The display a window is on. Sizes are in points at the window's scale. */
+class WinScreen final : public HybridScreenStub {
+public:
+  WinScreen(HWND window, double scale) : _window(window), _scale(scale) {}
+  Size getSize() override {
+    MONITORINFO info{sizeof(MONITORINFO)};
+    GetMonitorInfoW(MonitorFromWindow(_window, MONITOR_DEFAULTTONEAREST), &info);
+    return Size((info.rcMonitor.right - info.rcMonitor.left) / _scale, (info.rcMonitor.bottom - info.rcMonitor.top) / _scale);
+  }
+  double getDisplayScale() override {
+    return _scale;
+  }
+  double getBrightness() override {
+    return 1.0;
+  }
+
+private:
+  HWND _window;
+  double _scale;
+};
+
+std::wstring defaultTitle = L"NitroUI";
+double defaultWidth = 800;
+double defaultHeight = 600;
+std::function<void()> onFirstWindowClosed;
+std::optional<bool> currentThemeOverride;
+// Open windows, for theme changes. UI thread only. NativeWindow outlives its HybridWindow until the UI thread
+// releases it, which also removes it here.
+std::vector<NativeWindow*>& openWindows() {
+  static std::vector<NativeWindow*> windows;
+  return windows;
+}
+
+void applyTheme(NativeWindow& native) {
+  const bool dark = currentThemeOverride.value_or(systemPrefersDark());
+  native.host.RequestedTheme(dark ? mux::ElementTheme::Dark : mux::ElementTheme::Light);
+}
+
+bool onUIThread() {
+  return GetCurrentThreadId() == nitro::windows::uiThreadId();
+}
+
+} // namespace
+
+bool systemPrefersDark() {
+  try {
+    // The foreground color is white in dark mode and black in light mode.
+    const auto foreground = winrt::Windows::UI::ViewManagement::UISettings().GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Foreground);
+    return (foreground.R + foreground.G + foreground.B) > 3 * 128;
+  } catch (const winrt::hresult_error&) {
+    return false;
+  }
+}
+
+// ------------------------------------------------------------------------------------------- Window
+void HybridWindow::setDefaults(std::wstring title, double width, double height) {
+  defaultTitle = std::move(title);
+  defaultWidth = width;
+  defaultHeight = height;
+}
+
+void HybridWindow::setOnClosed(std::function<void()> onClosed) {
+  onFirstWindowClosed = std::move(onClosed);
+}
+
+std::optional<bool> HybridWindow::themeOverride() {
+  return currentThemeOverride;
+}
+
+void HybridWindow::setThemeOverride(std::optional<bool> dark) {
+  currentThemeOverride = dark;
+  if (openWindows().empty()) {
+    WinContext::setDark(dark.value_or(systemPrefersDark()));
+    return;
+  }
+  for (auto* window : openWindows()) {
+    applyTheme(*window);
+  }
+}
+
+HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, const std::shared_ptr<HybridViewControllerSpec>& rootViewController)
+    : _native(std::make_unique<NativeWindow>()), _scene(scene) {
+  _controller = std::dynamic_pointer_cast<HybridViewController>(rootViewController);
+  if (_controller == nullptr) {
+    throw std::invalid_argument("A Window needs a ViewController created on Windows.");
+  }
+  mux::Window window;
+  window.Title(defaultTitle);
+  mux::Controls::Grid host;
+  auto root = _controller->rootView()->native().element;
+  root.HorizontalAlignment(mux::HorizontalAlignment::Left);
+  root.VerticalAlignment(mux::VerticalAlignment::Top);
+  root.RenderTransformOrigin({0, 0});
+  host.Children().Append(root);
+  window.Content(host);
+  _native->window = window;
+  _native->host = host;
+  _native->hwnd = windowHandle(window);
+  openWindows().push_back(_native.get());
+
+  // Handlers reach the window through `owner`, which the destructor clears before the XAML is released.
+  _native->owner = this;
+  auto* native = _native.get();
+  _native->sizeChanged = host.SizeChanged(winrt::auto_revoke, [native](auto&&, auto&&) {
+    auto* self = native->owner.load();
+    if (self == nullptr) {
+      return;
+    }
+    self->hostSizeChanged();
+  });
+  _native->loaded = host.Loaded(winrt::auto_revoke, [native](auto&&, auto&&) {
+    native->xamlRootChanged = native->host.XamlRoot().Changed(winrt::auto_revoke, [native](auto&&, auto&&) {
+      if (auto* self = native->owner.load()) {
+        self->updateScale();
+      }
+    });
+    if (auto* self = native->owner.load()) {
+      self->updateScale();
+    }
+  });
+  _native->actualThemeChanged = host.ActualThemeChanged(winrt::auto_revoke, [native](auto&&, auto&&) {
+    const bool dark = native->host.ActualTheme() == mux::ElementTheme::Dark;
+    native->host.Background(toBrush(dark ? static_cast<double>(0x202020ffu) : static_cast<double>(0xf3f3f3ffu)));
+    BOOL darkTitleBar = dark ? TRUE : FALSE;
+    DwmSetWindowAttribute(native->hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkTitleBar, sizeof(darkTitleBar));
+    WinContext::setDark(dark);
+  });
+  // The system app mode changed: follow it unless Appearance.setColorScheme overrides it. Fires on a background thread.
+  _native->settings = winrt::Windows::UI::ViewManagement::UISettings();
+  _native->colorValuesChanged = _native->settings.ColorValuesChanged([](auto&&, auto&&) {
+    nitro::windows::enqueueOnUIThread([] {
+      for (auto* window : openWindows()) {
+        applyTheme(*window);
+      }
+    });
+  });
+  _native->closedRevoker = window.Closed(winrt::auto_revoke, [native](auto&&, auto&&) {
+    native->closed = true;
+    std::erase(openWindows(), native);
+    if (onFirstWindowClosed) {
+      auto callback = std::move(onFirstWindowClosed);
+      onFirstWindowClosed = nullptr;
+      callback();
+    }
+  });
+  applyTheme(*_native);
+  resizeClient(defaultWidth, defaultHeight);
+}
+
+void HybridWindow::hostSizeChanged() {
+  const double scale = WinContext::testScale();
+  const double width = _native->host.ActualWidth() / scale;
+  const double height = _native->host.ActualHeight() / scale;
+  auto root = _controller->rootView()->native().element;
+  root.Width(width);
+  root.Height(height);
+  _controller->setSize(width, height);
+}
+
+HybridWindow::~HybridWindow() {
+  _native->owner = nullptr;
+  auto release = [native = std::shared_ptr<NativeWindow>(std::move(_native))]() mutable {
+    std::erase(openWindows(), native.get());
+    if (native->settings != nullptr) {
+      native->settings.ColorValuesChanged(native->colorValuesChanged);
+    }
+    native->closedRevoker.revoke();
+    native->sizeChanged.revoke();
+    native->loaded.revoke();
+    native->actualThemeChanged.revoke();
+    native->xamlRootChanged.revoke();
+    if (!native->closed && native->window != nullptr) {
+      native->window.Close();
+    }
+    native.reset();
+  };
+  if (onUIThread()) {
+    release();
+  } else {
+    nitro::windows::enqueueOnUIThread(std::move(release));
+  }
+}
+
+double HybridWindow::systemScale() const {
+  auto xamlRoot = _native->host.XamlRoot();
+  if (xamlRoot != nullptr) {
+    return xamlRoot.RasterizationScale();
+  }
+  return GetDpiForWindow(_native->hwnd) / 96.0;
+}
+
+void HybridWindow::resizeClient(double width, double height) {
+  // width/height are points; the emulated test scale multiplies like a real DPI does.
+  const double scale = GetDpiForWindow(_native->hwnd) / 96.0 * WinContext::testScale();
+  _native->window.AppWindow().ResizeClient(
+      winrt::Windows::Graphics::SizeInt32{static_cast<int32_t>(std::lround(width * scale)), static_cast<int32_t>(std::lround(height * scale))});
+}
+
+void HybridWindow::setTestScale(double scale) {
+  // Like WM_DPICHANGED: keep the size in points, grow the window by the ratio.
+  const double previous = WinContext::testScale();
+  const bool laidOut = _native->host.ActualWidth() > 0;
+  const double width = laidOut ? _native->host.ActualWidth() / previous : defaultWidth;
+  const double height = laidOut ? _native->host.ActualHeight() / previous : defaultHeight;
+  WinContext::setTestScale(scale);
+  auto root = _controller->rootView()->native().element;
+  if (scale == 1.0) {
+    root.RenderTransform(nullptr);
+  } else {
+    media::ScaleTransform transform;
+    transform.ScaleX(scale);
+    transform.ScaleY(scale);
+    root.RenderTransform(transform);
+  }
+  updateScale();
+  resizeClient(width, height);
+}
+
+void HybridWindow::updateScale() {
+  auto xamlRoot = _native->host.XamlRoot();
+  if (xamlRoot == nullptr) {
+    return;
+  }
+  const double scale = xamlRoot.RasterizationScale() * WinContext::testScale();
+  auto root = _controller->rootView()->native().element;
+  // An emulated display scale rasterizes text and shapes for the final pixel density instead of scaling bitmaps.
+  root.RasterizationScale(scale);
+  if (scale == WinContext::scale()) {
+    return;
+  }
+  WinContext::setScale(scale);
+  WinContext::forEachView([scale](WinView& view) { NLSetScale(view.node(), static_cast<float>(scale)); });
+  // Starlight snaps frames to the new pixel grid on the next layout pass.
+  _controller->notifySizeChanged();
+}
+
+std::shared_ptr<HybridScreenSpec> HybridWindow::getScreen() {
+  return std::make_shared<WinScreen>(_native->hwnd, WinContext::scale());
+}
+
+void HybridWindow::makeKeyAndVisible() {
+  _native->window.Activate();
+}
+
+void HybridWindow::close() {
+  if (!_native->closed) {
+    _native->window.Close();
+  }
+}
+
+} // namespace margelo::nitro::renderer
