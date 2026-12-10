@@ -48,6 +48,10 @@ describe('cmakeLists', () => {
     expect(() => cmakeLists({ executableName: 'App', coreVersion: '0.5.0', modules: modules.slice(1) })).toThrow(/NitroUICore/)
   })
 
+  test('turns off C++20 module scanning', () => {
+    expect(project).toContain('set(CMAKE_CXX_SCAN_FOR_MODULES OFF)')
+  })
+
   test('names the executable after the app, spaces and all', () => {
     expect(project).toContain('OUTPUT_NAME "My App"')
     expect(project).toContain('"${NITRO_GENERATED}/app.manifest"')

@@ -64,6 +64,9 @@ cmake_minimum_required(VERSION 3.29)
 project(NitroWindowsApp LANGUAGES C CXX RC)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# No C++20 modules here. Scanning for them runs clang-scan-deps through cmd.exe, whose 8191-character limit the
+# include list can exceed in a deep checkout.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
