@@ -484,6 +484,8 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
   const bundleResourceName = release ? 'main.hbc' : 'main.js'
   const bundleFile = join(bundleDir, bundleResourceName)
   const frameworkSource = release ? join(bundleDir, 'NitroUIFramework.c') : undefined
+  // Kept next to the bundle, outside the app, like the iOS build keeps it in DERIVED_FILE_DIR.
+  const sourceMapFile = release ? join(bundleDir, 'main.hbc.map') : undefined
 
   const workerArgs = [
     process.execPath,
@@ -507,8 +509,8 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     '--plugins',
     JSON.stringify(config.bundlerPlugins),
   ]
-  if (frameworkSource !== undefined) {
-    workerArgs.push('--framework-source', frameworkSource)
+  if (frameworkSource !== undefined && sourceMapFile !== undefined) {
+    workerArgs.push('--framework-source', frameworkSource, '--sourcemap-output', sourceMapFile)
   }
 
   const swiftBaseArgs = [

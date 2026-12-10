@@ -71,7 +71,7 @@ See [`PARITY.md`](PARITY.md) for the member-by-member NitroUI spec matrix (check
 - **Liquid Glass**: `nitro-ui-glass` via `NSGlassEffectView` and `NSGlassEffectContainerView` on macOS 26+ (interactive on macOS 27+) with automatic SDK version stamping
 - **Core and networking**: `nitro-ui-core` (`Timers`, `AnimationFrameScheduler`, `Logger`, `Performance`, `URL`), `nitro-links` (`Linking`), `nitro-networking` (`fetch` with cookies, `WebSocket`), and `nitro-mmkv`
 - **Debug dev tools**: dev server connection, Fast Refresh, full reload (`Cmd+R`), AppKit Dev Menu (`Cmd+D` / terminal `m`), Change Dev Server (`Shift+Cmd+D`), symbolicated error overlay with Open in Editor, loading HUD, launcher window, and `-NitroUIDevServerURL` launch argument
-- **Release builds**: Static Hermes framework object, `main.hbc` bytecode, asset catalogs, app icon, ad-hoc or Developer ID signing, `.dmg` packaging, and notarization, with `NitroUIDev` omitted
+- **Release builds**: Static Hermes framework object, `main.hbc` bytecode with a source map, asset catalogs, app icon, ad-hoc or Developer ID signing, `.dmg` packaging, and notarization, with `NitroUIDev` omitted
 - **Mobile compatibility**: unmodified iOS and Android builds in the same app
 
 ## Limitations

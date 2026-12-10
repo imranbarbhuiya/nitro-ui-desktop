@@ -17,6 +17,12 @@ The app is written to `macos/build/release/<Name>.app`. A Release build differs 
 - It strips the executable inside the `.app` with `strip -rSTx`. The unstripped executable stays in the SwiftPM build directory for symbolicating crash reports.
 - It loads its JavaScript from the app bundle, never from a dev server.
 
+### Release source maps
+
+A Release build also writes a source map for the app's Hermes bytecode to `.nitro/macos/bundle/release/main.hbc.map`, outside the `.app`. It maps bytecode offsets to your original sources, includes their contents and Hermes function offsets, and is replaced by each Release build. Code in the Static Hermes framework object is native code: symbolicate it with the unstripped executable instead.
+
+Keep the map with the `main.hbc` and the executable from the same build, and upload it to your crash reporting service as the source map for that bytecode. It contains your source code, so don't ship it inside the app.
+
 To run it, pass `--release` to `run`. Add `--attach` to stream its logs and wait for it to quit:
 
 ```sh
