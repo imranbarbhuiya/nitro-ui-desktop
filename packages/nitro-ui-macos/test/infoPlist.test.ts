@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runCapture } from '#tooling/run'
 import { syncInfoPlist } from '../src/build'
-import { runCapture } from '../src/run'
 
 const config = { name: 'My App', product: 'MyApp', bundleId: 'com.example.app', version: '1.2.3', buildNumber: '7', minimumMacOS: '13.0' }
 

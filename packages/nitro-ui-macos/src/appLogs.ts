@@ -3,8 +3,8 @@ import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 import { z } from 'zod'
+import { isMissingFile } from '#tooling/files'
 import type { ResolvedMacOSConfig } from './config'
-import { isMissingFile } from './files'
 
 const logEntrySchema = z.object({
   eventMessage: z.string(),

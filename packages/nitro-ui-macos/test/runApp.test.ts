@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { runCapture } from '../src/run'
+import { runCapture } from '#tooling/run'
 import { findAppProcesses, launchEnvironment, sendSignal, stopRunningApp } from '../src/runApp'
 
 const binPath = resolve(import.meta.dir, '../src/bin.js')

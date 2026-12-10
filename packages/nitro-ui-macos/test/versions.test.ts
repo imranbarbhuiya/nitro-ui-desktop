@@ -2,15 +2,15 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { isSupportedSwiftVersion, parseSwiftVersion } from '../src/toolchain'
 import {
   assertExactSupportedVersion,
   expectedVersionForPackage,
   REQUIRED_NITRO_UI_PACKAGES,
   SUPPORTED_NITRO_CORE_VERSION,
   SUPPORTED_NITRO_UI_VERSION,
-  verifyInstalledVersions,
-} from '../src/versions'
+} from '#tooling/versions'
+import { isSupportedSwiftVersion, parseSwiftVersion } from '../src/toolchain'
+import { verifyInstalledVersions } from '../src/versions'
 
 async function writeFakeNodeModule(root: string, name: string, version: string): Promise<void> {
   const dir = join(root, 'node_modules', name)
@@ -41,11 +41,11 @@ describe('version checks', () => {
   })
 
   test('assertExactSupportedVersion rejects mismatched versions clearly', () => {
-    expect(() => assertExactSupportedVersion('nitro-ui-core', '0.5.0', '0.5.0')).not.toThrow()
-    expect(() => assertExactSupportedVersion('nitro-ui-core', '0.5.1', '0.5.0')).toThrow(
+    expect(() => assertExactSupportedVersion('nitro-ui-macos', 'nitro-ui-core', '0.5.0', '0.5.0')).not.toThrow()
+    expect(() => assertExactSupportedVersion('nitro-ui-macos', 'nitro-ui-core', '0.5.1', '0.5.0')).toThrow(
       /Unsupported nitro-ui-core version 0\.5\.1 \(expected 0\.5\.0\)/,
     )
-    expect(() => assertExactSupportedVersion('nitro-core', '1.0.0', SUPPORTED_NITRO_CORE_VERSION)).toThrow(
+    expect(() => assertExactSupportedVersion('nitro-ui-macos', 'nitro-core', '1.0.0', SUPPORTED_NITRO_CORE_VERSION)).toThrow(
       /Unsupported nitro-core version 1\.0\.0/,
     )
   })

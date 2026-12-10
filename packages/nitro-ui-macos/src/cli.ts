@@ -2,9 +2,9 @@
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { isMissingFile } from '#tooling/files'
+import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
 import { parseArch, parseJobs } from './build'
-import { isMissingFile } from './files'
-import { SUPPORTED_NITRO_UI_VERSION } from './versions'
 
 const usage = `Usage: nitro-ui-macos <command> [options]
 

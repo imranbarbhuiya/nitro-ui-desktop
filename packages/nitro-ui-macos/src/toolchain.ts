@@ -1,4 +1,4 @@
-import { runCapture } from './run'
+import { runCapture } from '#tooling/run'
 
 interface SwiftVersion {
   major: number

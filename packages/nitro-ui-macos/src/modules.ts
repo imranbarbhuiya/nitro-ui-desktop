@@ -3,11 +3,11 @@ import { copyFile, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, relative, sep } from 'node:path'
 import { z } from 'zod'
+import { fileExists, isMissingFile, writeChanged } from '#tooling/files'
+import { packageDirectory, readPackageManifest, tryPackageDirectory } from '#tooling/packageDirectory'
+import { run } from '#tooling/run'
+import { SUPPORTED_NITRO_CORE_VERSION } from '#tooling/versions'
 import { parseConfigContents } from './config'
-import { fileExists, isMissingFile, writeChanged } from './files'
-import { packageDirectory, readPackageManifest, tryPackageDirectory } from './packageDirectory'
-import { run } from './run'
-import { SUPPORTED_NITRO_CORE_VERSION } from './versions'
 
 const identifier = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/)
 const versionSchema = z.object({ version: z.string() })

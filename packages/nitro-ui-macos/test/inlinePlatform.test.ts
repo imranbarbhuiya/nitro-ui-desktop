@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { rolldown } from 'rolldown'
+import { packageDirectory } from '#tooling/packageDirectory'
+import { runCapture } from '#tooling/run'
 import { inlinePlatform } from '../src/inlinePlatform'
-import { packageDirectory, packageRoot } from '../src/packageDirectory'
-import { runCapture } from '../src/run'
+import { packageRoot } from '../src/packageDirectory'
 
 async function bundleAndEval(options: {
   source: string

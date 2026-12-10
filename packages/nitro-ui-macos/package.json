@@ -25,6 +25,9 @@
     "./preload": "./src/preload.ts",
     "./package.json": "./package.json"
   },
+  "imports": {
+    "#tooling/*": "@nitro-ui-desktop/tooling/*"
+  },
   "files": [
     "src",
     "native",
@@ -40,7 +43,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "bun test test"
+    "test": "bun test test",
+    "prepack": "echo 'Pack nitro-ui-macos with `bun scripts/pack.ts packages/nitro-ui-macos` from the repository root. It copies in the shared desktop tooling.' >&2 && exit 1"
   },
   "dependencies": {
     "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
@@ -60,6 +64,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@nitro-ui-desktop/tooling": "workspace:*",
     "@types/bun": "^1.4.2",
     "nitro-links": "0.5.0",
     "nitro-ui-glass": "0.5.0",

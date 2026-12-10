@@ -1,6 +1,15 @@
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
-import { z } from 'zod'
+import { basename, join } from 'node:path'
+import { fileExists } from '#tooling/files'
+import {
+  appManifestSchema,
+  copyIfMissing,
+  updateAgentsMd,
+  updateGitignore,
+  updatePackageScripts,
+  writeIfMissing,
+  type InitResult,
+} from '#tooling/init'
+import { readPackageManifest } from '#tooling/packageDirectory'
 import {
   deriveBundleId,
   deriveProductName,
@@ -11,74 +20,13 @@ import {
   macOSPlatformClause,
   readOptionalAppConfig,
 } from './config'
-import { fileExists, isMissingFile, pathExists } from './files'
-import { packageRoot, readPackageManifest } from './packageDirectory'
-
-const packageManifestSchema = z.object({
-  name: z.string().optional(),
-  scripts: z.record(z.string(), z.string()).optional(),
-}).passthrough()
+import { packageRoot } from './packageDirectory'
 
 export interface InitOptions {
   root: string
   name?: string
   bundleId?: string
   quiet?: boolean
-}
-
-export interface InitResult {
-  created: string[]
-  skipped: string[]
-}
-
-async function writeIfMissing(
-  root: string,
-  relativePath: string,
-  contents: string,
-  result: InitResult,
-): Promise<void> {
-  const fullPath = join(root, relativePath)
-  if (await pathExists(fullPath)) {
-    result.skipped.push(relativePath)
-    return
-  }
-  await mkdir(dirname(fullPath), { recursive: true })
-  await writeFile(fullPath, contents)
-  result.created.push(relativePath)
-}
-
-async function copyIfMissing(
-  root: string,
-  relativePath: string,
-  sourcePath: string,
-  result: InitResult,
-): Promise<void> {
-  const fullPath = join(root, relativePath)
-  if (await pathExists(fullPath)) {
-    result.skipped.push(relativePath)
-    return
-  }
-  await mkdir(dirname(fullPath), { recursive: true })
-  await copyFile(sourcePath, fullPath)
-  result.created.push(relativePath)
-}
-
-async function updateGitignore(root: string): Promise<boolean> {
-  const gitignorePath = join(root, '.gitignore')
-  const entriesToEnsure = ['.nitro/', 'macos/.build/', 'macos/.swiftpm/', 'macos/build/']
-  let existing = ''
-  try {
-    existing = await readFile(gitignorePath, 'utf8')
-  } catch (error) {
-    if (isMissingFile(error) === false) throw error
-  }
-  const existingLines = new Set(existing.split(/\r?\n/).map((line) => line.trim()))
-  const missing = entriesToEnsure.filter((entry) => existingLines.has(entry) === false)
-  if (missing.length === 0) return false
-  const separator = existing.length === 0 || existing.endsWith('\n') ? '' : '\n'
-  const updated = `${existing}${separator}${missing.join('\n')}\n`
-  await writeFile(gitignorePath, updated)
-  return true
 }
 
 const SKILL_RELATIVE_PATH = '.agents/skills/nitro-ui-macos/SKILL.md'
@@ -90,57 +38,15 @@ Use the [nitro-ui-macos skill](${SKILL_RELATIVE_PATH}) when adding, running, bui
 \`macos/\` is a permanent, user-owned native project (\`macos/config.json\`, \`macos/Package.swift\`, \`macos/Sources/\`, \`macos/Info.plist\`, \`macos/Entitlements.plist\`). \`.nitro/macos/\` contains disposable staged packages and build output. Run \`bun run macos:prepare\` after changing native module configuration or specs; do not edit generated files in \`.nitro/\`.
 `
 
-function hasMacOSSection(contents: string): boolean {
-  return /^##\s+macOS\s*$/im.test(contents) || contents.includes(SKILL_RELATIVE_PATH)
+const MACOS_SCRIPTS = {
+  'macos': 'nitro-ui-macos run',
+  'macos:start': 'nitro-ui-macos start',
+  'macos:prepare': 'nitro-ui-macos prepare',
+  'macos:build': 'nitro-ui-macos build',
+  'macos:package': 'nitro-ui-macos package',
 }
 
-async function updateAgentsMd(root: string, result: InitResult): Promise<'created' | 'updated' | 'unchanged'> {
-  const agentsPath = join(root, 'AGENTS.md')
-  let existing: string | undefined
-  try {
-    existing = await readFile(agentsPath, 'utf8')
-  } catch (error) {
-    if (isMissingFile(error) === false) throw error
-  }
-  if (existing === undefined) {
-    await writeFile(agentsPath, `# NitroUI app\n\n${MACOS_AGENTS_SECTION}`)
-    result.created.push('AGENTS.md')
-    return 'created'
-  }
-  if (hasMacOSSection(existing)) {
-    return 'unchanged'
-  }
-  const body = existing.trimEnd()
-  await writeFile(agentsPath, body.length === 0 ? `# NitroUI app\n\n${MACOS_AGENTS_SECTION}` : `${body}\n\n${MACOS_AGENTS_SECTION}`)
-  return 'updated'
-}
-
-async function updatePackageScripts(root: string): Promise<string[]> {
-  const manifestPath = join(root, 'package.json')
-  if ((await fileExists(manifestPath)) === false) return []
-  const raw = await readPackageManifest(manifestPath)
-  const manifest = packageManifestSchema.parse(raw)
-  const scripts: Record<string, string> = { ...(manifest.scripts ?? {}) }
-  const desired: Record<string, string> = {
-    'macos': 'nitro-ui-macos run',
-    'macos:start': 'nitro-ui-macos start',
-    'macos:prepare': 'nitro-ui-macos prepare',
-    'macos:build': 'nitro-ui-macos build',
-    'macos:package': 'nitro-ui-macos package',
-  }
-  const added: string[] = []
-  for (const [key, value] of Object.entries(desired)) {
-    if (scripts[key] === undefined) {
-      scripts[key] = value
-      added.push(key)
-    }
-  }
-  if (added.length === 0) return []
-  const rawRecord = z.record(z.string(), z.unknown()).parse(raw)
-  const nextManifest = { ...rawRecord, scripts: scripts }
-  await writeFile(manifestPath, `${JSON.stringify(nextManifest, undefined, 2)}\n`)
-  return added
-}
+const MACOS_GITIGNORE_ENTRIES = ['.nitro/', 'macos/.build/', 'macos/.swiftpm/', 'macos/build/']
 
 export async function initMacOS(options: InitOptions): Promise<InitResult> {
   const { root } = options
@@ -151,7 +57,7 @@ export async function initMacOS(options: InitOptions): Promise<InitResult> {
   const pkgPath = join(root, 'package.json')
   if (await fileExists(pkgPath)) {
     const raw = await readPackageManifest(pkgPath)
-    const parsed = packageManifestSchema.safeParse(raw)
+    const parsed = appManifestSchema.safeParse(raw)
     if (parsed.success && parsed.data.name !== undefined && parsed.data.name !== '') {
       fallbackName = parsed.data.name
       nameFromPackage = true
@@ -328,9 +234,13 @@ struct ${product}Main {
   const templateSkill = join(packageRoot(), 'templates/agents/skills/nitro-ui-macos/SKILL.md')
   await copyIfMissing(root, SKILL_RELATIVE_PATH, templateSkill, result)
 
-  const agentsStatus = await updateAgentsMd(root, result)
-  const gitignoreUpdated = await updateGitignore(root)
-  const scriptsAdded = await updatePackageScripts(root)
+  const agentsStatus = await updateAgentsMd(
+    root,
+    { heading: 'macOS', skillPath: SKILL_RELATIVE_PATH, contents: MACOS_AGENTS_SECTION },
+    result,
+  )
+  const gitignoreUpdated = await updateGitignore(root, MACOS_GITIGNORE_ENTRIES)
+  const scriptsAdded = await updatePackageScripts(root, MACOS_SCRIPTS)
 
   if (options.quiet !== true) {
     if (result.created.length > 0) {

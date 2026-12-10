@@ -1,5 +1,6 @@
 import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { assertInsideStage, fileExists, linkPath, writeChanged } from '#tooling/files'
 import {
   extractPackageMacOSVersion,
   macOSPlatformClause,
@@ -7,7 +8,6 @@ import {
   readMacOSConfig,
   type ResolvedMacOSConfig,
 } from './config'
-import { assertInsideStage, fileExists, linkPath, writeChanged } from './files'
 import { addMacOSPlatform, discoverMacModules, generateMacModules, MODULE_ENTRY_OVERLAYS, type DiscoveredMacModule } from './modules'
 import { packageRoot, resolutionRoots } from './packageDirectory'
 import { verifyDesktopPackageVersion, verifyInstalledVersions } from './versions'

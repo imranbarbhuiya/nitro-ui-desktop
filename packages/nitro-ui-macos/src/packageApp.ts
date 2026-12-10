@@ -1,9 +1,9 @@
 import { cp, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { displayPath } from '#tooling/files'
+import { run, runQuiet } from '#tooling/run'
 import { buildMacOS, type BuildArch } from './build'
-import { displayPath } from './files'
-import { run, runQuiet } from './run'
 import { codesignOutput, hdiutilOutput, staplerOutput } from './toolOutput'
 
 interface PackageOptions {

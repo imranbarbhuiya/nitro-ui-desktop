@@ -6,7 +6,7 @@ import { basename, join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { z } from 'zod'
 import { MAC_CORE_OVERRIDES, SHARED_RUNTIME_SWIFT_FILES } from '../../packages/nitro-ui-macos/src/prepare'
-import { SUPPORTED_NITRO_UI_VERSION } from '../../packages/nitro-ui-macos/src/versions'
+import { SUPPORTED_NITRO_UI_VERSION } from '../../packages/desktop-tooling/src/versions'
 
 const repoRoot = resolve(import.meta.dir, '../..')
 const macNativeRoot = join(repoRoot, 'packages/nitro-ui-macos/native')

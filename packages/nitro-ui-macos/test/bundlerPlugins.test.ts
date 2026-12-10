@@ -2,9 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { packageDirectory } from '#tooling/packageDirectory'
+import { runCapture } from '#tooling/run'
 import { readOptionalAppConfig } from '../src/config'
-import { packageDirectory, packageRoot } from '../src/packageDirectory'
-import { runCapture } from '../src/run'
+import { packageRoot } from '../src/packageDirectory'
 
 describe('bundler plugins from app.json', () => {
   test('defaults to none and rejects an entry that is not a module or [module, options]', async () => {

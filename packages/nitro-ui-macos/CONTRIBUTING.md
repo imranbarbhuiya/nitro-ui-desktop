@@ -6,7 +6,7 @@ This document explains how to keep `nitro-ui-macos` and `nitro-ui-desktop` in sy
 
 1. **Audit upstream changes from npm tarballs**
 
-   Run the upstream diff script against the target NitroUI version (it defaults `--from` to `SUPPORTED_NITRO_UI_VERSION` in `packages/nitro-ui-macos/src/versions.ts`):
+   Run the upstream diff script against the target NitroUI version (it defaults `--from` to `SUPPORTED_NITRO_UI_VERSION` in `packages/desktop-tooling/src/versions.ts`):
 
    ```sh
    bun run check-upstream <target-version>
@@ -32,12 +32,12 @@ This document explains how to keep `nitro-ui-macos` and `nitro-ui-desktop` in sy
 
    - Apply any required Swift/AppKit changes in `packages/nitro-ui-macos/native/`.
    - Update `packages/nitro-ui-macos/src/prepare.ts` if upstream `Package.swift` targets, linked shared files, or C++ flags changed.
-   - Update `packages/nitro-ui-macos/src/inlinePlatform.ts`, `src/start.ts`, or `src/build.ts` if upstream `nitro-ui-bundler` changed its CLI flags or `inlinePlatform` plugin contract.
+   - Update `packages/desktop-tooling/src/inlinePlatform.ts`, `packages/nitro-ui-macos/src/start.ts`, or `src/build.ts` if upstream `nitro-ui-bundler` changed its CLI flags or `inlinePlatform` plugin contract.
    - Update `packages/nitro-ui-macos/PARITY.md` for every added, removed, or renamed `.nitro.ts` spec member.
 
 3. **Bump exact pinned versions**
 
-   - Update `SUPPORTED_NITRO_UI_VERSION` and `SUPPORTED_NITRO_CORE_VERSION` in `packages/nitro-ui-macos/src/versions.ts`.
+   - Update `SUPPORTED_NITRO_UI_VERSION` and `SUPPORTED_NITRO_CORE_VERSION` in `packages/desktop-tooling/src/versions.ts`.
    - Update dependency versions in `packages/nitro-ui-macos/package.json` and `packages/nitro-ui-desktop/package.json`.
    - Re-run `nitrogen` in `packages/nitro-ui-desktop` (`bun run --cwd packages/nitro-ui-desktop specs`) if `nitro-core` / `nitrogen` changed.
 
