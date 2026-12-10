@@ -12,6 +12,8 @@ set(CMAKE_AR "C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/
 set(CMAKE_C_COMPILER_TARGET x86_64-pc-windows-msvc)
 set(CMAKE_CXX_COMPILER_TARGET x86_64-pc-windows-msvc)
 set(CMAKE_LINKER_TYPE LLD)
+set(NITRO_WINDOWS_KITS_ROOT "C:/Program Files (x86)/Windows Kits/10")
+set(NITRO_WINDOWS_SDK_VERSION "10.0.26100.0")
 "
 `;
 
@@ -48,6 +50,7 @@ exports[`generated sources register every module once 1`] = `
 #include <NitroUICore/private/NitroUICoreOnLoad.hpp>
 #include <NitroUIRenderer/private/NitroUIRendererOnLoad.hpp>
 #include <NitroGlass/private/NitroGlassOnLoad.hpp>
+#include <cstdint>
 #include <mutex>
 
 void nitroWindowsRegisterModules() {
@@ -58,6 +61,14 @@ void nitroWindowsRegisterModules() {
     margelo::nitro::glass::registerAllNatives();
   });
 }
+
+const wchar_t* nitroWindowsAppDisplayName() {
+  return L"My \\x22" L"\\xdc" L"n\\xef" L"code\\x22" L" App";
+}
+
+// Windows App SDK 2.7.2: MddBootstrapInitialize2's majorMinorVersion and minVersion.
+extern const uint32_t nitroWindowsAppSdkMajorMinor = 0x00020007;
+extern const uint64_t nitroWindowsAppSdkRuntimeVersion = 0x0002000700020000ull;
 "
 `;
 

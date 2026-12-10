@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { cmakeLists, cmakeTargetName, modulesSource, rcString, resourceScript, toolchainFile } from '../src/cmake'
+import { cmakeLists, cmakeTargetName, cppWideString, modulesSource, rcString, resourceScript, toolchainFile, windowsAppSdkVersionNumbers } from '../src/cmake'
 
 const modules = [
   { lib: 'NitroUICore', namespace: 'core' },
@@ -20,7 +20,12 @@ function block(text: string, start: string): string {
 
 describe('toolchainFile', () => {
   test("uses clang's GNU driver, llvm-rc, and lld from Visual Studio's LLVM", () => {
-    expect(toolchainFile('C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\Llvm\\x64\\bin')).toMatchSnapshot()
+    expect(
+      toolchainFile('C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\Llvm\\x64\\bin', {
+        root: 'C:\\Program Files (x86)\\Windows Kits\\10\\',
+        version: '10.0.26100.0',
+      }),
+    ).toMatchSnapshot()
   })
 })
 
@@ -52,6 +57,30 @@ describe('cmakeLists', () => {
     expect(project).toContain('set(CMAKE_CXX_SCAN_FOR_MODULES OFF)')
   })
 
+  test('needs nitro-ui-renderer, whose WinUI views the host shows', () => {
+    expect(() => cmakeLists({ executableName: 'App', coreVersion: '0.5.0', modules: modules.slice(0, 1) })).toThrow(/nitro-ui-renderer/)
+  })
+
+  test("compiles the WinUI sources of the app's modules only", () => {
+    expect(project).toContain('"${NITRO_WINDOWS}/nitro-ui-renderer/src/WinView.cpp"')
+    expect(project).toContain('"${NITRO_WINDOWS}/nitro-ui-glass/include"')
+    expect(project).not.toContain('nitro-ui-navigation')
+    expect(project).not.toContain('nitro-links')
+    expect(project).toContain('target_precompile_headers(NitroWindowsUI PRIVATE "${NITRO_WINDOWS}/nitro-ui-renderer/src/WinUI.hpp")')
+  })
+
+  test('builds the WinRT panel from IDL and ships the bootstrapper', () => {
+    expect(project).toContain('COMMAND "${NITRO_MIDL}" /nologo /winrt')
+    expect(project).toContain('-component "${NITRO_WINUI_COMPONENT}"')
+    expect(project).toContain('Microsoft.WindowsAppRuntime.Bootstrap.lib')
+    expect(project).toContain('Microsoft.WindowsAppRuntime.Bootstrap.dll')
+    expect(project).toContain('add_executable(NitroWindowsApp WIN32')
+  })
+
+  test("compiles the app's own native sources", () => {
+    expect(project).toContain('"${NITRO_STAGE}/app-native/*.cpp"')
+  })
+
   test('names the executable after the app, spaces and all', () => {
     expect(project).toContain('OUTPUT_NAME "My App"')
     expect(project).toContain('"${NITRO_GENERATED}/app.manifest"')
@@ -68,7 +97,19 @@ describe('cmakeLists', () => {
 
 describe('generated sources', () => {
   test('register every module once', () => {
-    expect(modulesSource(modules)).toMatchSnapshot()
+    expect(modulesSource(modules, { displayName: 'My "Ünïcode" App', windowsAppSdk: '2.7.2' })).toMatchSnapshot()
+  })
+
+  test('encode the Windows App SDK release for the bootstrapper', () => {
+    expect(windowsAppSdkVersionNumbers('2.7.2')).toEqual({ majorMinor: '0x00020007', runtimeVersion: '0x0002000700020000ull' })
+    expect(() => windowsAppSdkVersionNumbers('1.6.250205')).toThrow(/1\.6\.250205/)
+  })
+
+  test('escape C++ wide strings', () => {
+    expect(cppWideString('My App')).toBe('L"My App"')
+    expect(cppWideString('a"b\\c?')).toBe('L"a\\x22" L"b\\x5c" L"c\\x3f"')
+    expect(cppWideString('Ünï')).toBe('L"\\xdc" L"n\\xef"')
+    expect(cppWideString('😀')).toBe('L"\\xd83d" L"\\xde00"')
   })
 
   test('describe the version in a resource script', () => {

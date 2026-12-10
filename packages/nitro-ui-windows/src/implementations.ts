@@ -2,8 +2,9 @@
  * Implementation classes nitro-ui-windows provides, by C++ library. The stub generator writes a throwing class for every
  * other implementation the generated bindings reference.
  *
- * NitroUICore: the five in native/nitro-ui-core, plus upstream's portable C++ URL classes (Sources/NitroUIURL). The
- * renderer's WinUI 3 views come in a later preview; until then every renderer class throws.
+ * NitroUICore: the classes in native/nitro-ui-core, plus upstream's portable C++ URL classes (Sources/NitroUIURL).
+ * The renderer and the libraries the default template uses (navigation tabs, glass, links) have WinUI 3
+ * implementations in native/<directory>. PARITY.md lists what each one covers.
  */
 export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>> = {
   NitroUICore: [
@@ -15,15 +16,56 @@ export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>
     'HybridPlatform',
     'HybridTimers',
   ],
+  NitroUIRenderer: [
+    'HybridAppearance',
+    'HybridApplication',
+    'HybridImageLoader',
+    'HybridImageView',
+    'HybridLabel',
+    'HybridTapGestureRecognizer',
+    'HybridViewController',
+    'HybridWindow',
+  ],
+  NitroUINavigation: ['HybridNavigationScreen', 'HybridNavigationTabs'],
+  NitroGlass: ['HybridLiquidGlass', 'HybridNativeLiquidGlassContainerView', 'HybridNativeLiquidGlassView'],
+  NitroLinks: ['HybridLinking'],
 }
 
 /** The headers of the classes above that live in this package's native/ directory, by library. */
 export const NATIVE_IMPLEMENTATION_DIRECTORIES: Readonly<Record<string, string>> = {
   NitroUICore: 'nitro-ui-core/include/NitroUICore',
+  NitroUIRenderer: 'nitro-ui-renderer/include/NitroUIRenderer',
+  NitroUINavigation: 'nitro-ui-navigation/include/NitroUINavigation',
+  NitroGlass: 'nitro-ui-glass/include/NitroGlass',
+  NitroLinks: 'nitro-links/include/NitroLinks',
 }
 
 /** Implementations that come from the upstream package instead of native/. */
 export const UPSTREAM_IMPLEMENTATIONS = new Set(['HybridNativeURL', 'HybridNativeURLSearchParams'])
+
+/**
+ * The WinUI 3 sources of each library with Windows implementations besides NitroUICore, relative to native/. The
+ * generated CMakeLists compiles the ones of the app's modules into one library with a precompiled WinUI header.
+ */
+export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources: readonly string[] }>> = {
+  NitroUIRenderer: {
+    directory: 'nitro-ui-renderer',
+    sources: [
+      'Appearance.cpp',
+      'Application.cpp',
+      'ContainerView.cpp',
+      'Image.cpp',
+      'Label.cpp',
+      'NitroPanel.cpp',
+      'ViewController.cpp',
+      'Window.cpp',
+      'WinView.cpp',
+    ],
+  },
+  NitroUINavigation: { directory: 'nitro-ui-navigation', sources: ['Navigation.cpp'] },
+  NitroGlass: { directory: 'nitro-ui-glass', sources: [] },
+  NitroLinks: { directory: 'nitro-links', sources: ['HybridLinking.cpp'] },
+}
 
 export function handWrittenClasses(lib: string): Set<string> {
   return new Set(WINDOWS_IMPLEMENTATIONS[lib] ?? [])

@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { displayPath, fileExists, isMissingFile, writeChanged } from '#tooling/files'
+import { directoryExists, displayPath, fileExists, isMissingFile, writeChanged } from '#tooling/files'
 import { readPackageManifest, tryPackageDirectory } from '#tooling/packageDirectory'
 import { SUPPORTED_NITRO_CORE_VERSION } from '#tooling/versions'
 import { cmakeLists, modulesSource, resourceScript, toolchainFile } from './cmake'
@@ -20,10 +20,14 @@ import {
   generateProjection,
   restorePackages,
   WINDOWS_APP_SDK_PACKAGES,
+  WINDOWS_APP_SDK_VERSION,
   windowsAppSdkWinmds,
 } from './windowsAppSdk'
 
 export const STAGE_DIRECTORY = '.nitro/windows'
+
+/** C++ sources of the app itself, compiled into its executable (with the host's AppHost API). */
+export const APP_NATIVE_DIRECTORY = 'windows/native'
 
 export interface PrepareResult {
   config: ResolvedWindowsConfig
@@ -224,7 +228,14 @@ export async function prepareWindows(
   // Sources and the CMake project.
   const generated = join(stageRoot, 'generated')
   const cmakeModules = discovery.modules.map((module) => ({ lib: module.lib, namespace: module.namespace }))
-  await writeChanged(join(generated, 'NitroWindowsModules.cpp'), modulesSource(cmakeModules))
+  await writeChanged(
+    join(generated, 'NitroWindowsModules.cpp'),
+    modulesSource(cmakeModules, { displayName: config.displayName, windowsAppSdk: WINDOWS_APP_SDK_VERSION }),
+  )
+  // The app's own native sources (windows/native/**/*.cpp), compiled into the executable.
+  const appNative = join(root, APP_NATIVE_DIRECTORY)
+  if (await directoryExists(appNative)) await linkDirectory(join(stageRoot, 'app-native'), appNative, stageRoot)
+  else await removeStaged(join(stageRoot, 'app-native'), stageRoot)
   // windows/app.manifest, or the default one when the app has none, staged where CMakeLists.txt links it from.
   const appManifestPath = join(root, APP_MANIFEST_PATH)
   const manifest = (await fileExists(appManifestPath)) ? await readFile(appManifestPath, 'utf8') : appManifest(config.appId, config.version)
@@ -241,9 +252,10 @@ export async function prepareWindows(
   let toolchain: PrepareResult['toolchain']
   if (process.platform === 'win32' && options.skipToolchain !== true) {
     const dev = await developerEnvironment(join(stageRoot, 'devenv.json'))
-    await writeChanged(join(stageRoot, 'toolchain-clang.cmake'), toolchainFile(dev.llvmBin))
-    const sdkVersion = (await installedWindowsSdks(await windowsKitsRoot()))[0]
+    const kitsRoot = await windowsKitsRoot()
+    const sdkVersion = (await installedWindowsSdks(kitsRoot))[0]
     if (sdkVersion === undefined) throw new Error('No complete Windows SDK is installed. Run `nitro-ui-windows doctor`.')
+    await writeChanged(join(stageRoot, 'toolchain-clang.cmake'), toolchainFile(dev.llvmBin, { root: kitsRoot, version: sdkVersion }))
     await prepareWindowsAppSdk({ root: root, stageRoot: stageRoot, sdkVersion: sdkVersion, verbose: options.verbose })
     toolchain = { dev: dev, sdkVersion: sdkVersion }
   } else if (options.quiet !== true && options.skipToolchain !== true) {

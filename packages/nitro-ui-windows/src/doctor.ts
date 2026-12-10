@@ -224,8 +224,8 @@ export async function runDoctorChecks(root: string): Promise<CheckResult[]> {
     checks.push({
       name: 'Visual Studio Build Tools',
       status: 'fail',
-      detail: `no Visual Studio 2022 instance with ${VS_CPP_COMPONENT}`,
-      fix: 'Install Visual Studio 2022 Build Tools 17.14+ with "Desktop development with C++" and "C++ Clang Compiler for Windows".',
+      detail: `no Visual Studio 2022 or 2026 instance with ${VS_CPP_COMPONENT}`,
+      fix: 'Install Visual Studio 2022 (17.14+) or 2026 Build Tools with "Desktop development with C++" and "C++ Clang Compiler for Windows".',
     })
   } else {
     checks.push({
