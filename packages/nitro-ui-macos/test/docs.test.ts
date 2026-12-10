@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import { notMacOS } from './macosOnly'
 
 const packageRoot = resolve(import.meta.dir, '..')
 const docsRoot = join(packageRoot, 'docs')
@@ -163,7 +164,7 @@ function exportedNames(entry: string): string[] {
 }
 
 describe('shipped docs', () => {
-  test('docs folder has the expected pages', () => {
+  test.skipIf(notMacOS)('docs folder has the expected pages', () => {
     expect(docFiles).toContain('getting-started.md')
     expect(docFiles).toContain('desktop-apis/index.md')
     expect(docFiles).toContain('controls/index.md')

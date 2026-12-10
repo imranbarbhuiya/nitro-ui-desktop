@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runCapture } from '#tooling/run'
 import { syncInfoPlist } from '../src/build'
+import { notMacOS } from './macosOnly'
 
 const config = { name: 'My App', product: 'MyApp', bundleId: 'com.example.app', version: '1.2.3', buildNumber: '7', minimumMacOS: '13.0' }
 
@@ -38,7 +39,7 @@ const customPlist = `<?xml version="1.0" encoding="UTF-8"?>
 `
 
 describe('Info.plist', () => {
-  test('Release gets the app keys and no dev server access', async () => {
+  test.skipIf(notMacOS)('Release gets the app keys and no dev server access', async () => {
     const plist = await synced(true)
     expect(plist).toMatchObject({ CFBundleName: 'My App', CFBundleExecutable: 'MyApp', CFBundleShortVersionString: '1.2.3', CFBundleIconFile: 'AppIcon' })
     expect(plist.NSAppTransportSecurity).toBeUndefined()
@@ -46,14 +47,14 @@ describe('Info.plist', () => {
     expect(plist.NSLocalNetworkUsageDescription).toBeUndefined()
   })
 
-  test('Debug may reach and discover dev servers on the local network', async () => {
+  test.skipIf(notMacOS)('Debug may reach and discover dev servers on the local network', async () => {
     const plist = await synced(false)
     expect(plist.NSAppTransportSecurity).toEqual({ NSAllowsLocalNetworking: true })
     expect(plist.NSBonjourServices).toEqual(['_nitroui._tcp'])
     expect(plist.NSLocalNetworkUsageDescription).toBe('Find NitroUI dev servers on your network.')
   })
 
-  test('Debug keeps what the app already declares', async () => {
+  test.skipIf(notMacOS)('Debug keeps what the app already declares', async () => {
     const plist = await synced(false, customPlist)
     expect(plist.NSAppTransportSecurity).toEqual({ NSExceptionDomains: {}, NSAllowsLocalNetworking: true })
     expect(plist.NSBonjourServices).toEqual(['_mine._tcp', '_nitroui._tcp'])

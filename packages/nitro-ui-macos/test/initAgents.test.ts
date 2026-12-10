@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCapture } from '#tooling/run'
 import { initMacOS } from '../src/init'
+import { notMacOS } from './macosOnly'
 
 const binPath = resolve(import.meta.dir, '../src/bin.js')
 const templateSkillPath = resolve(import.meta.dir, '../templates/agents/skills/nitro-ui-macos/SKILL.md')
@@ -121,7 +122,7 @@ describe('agent skill and AGENTS.md installation', () => {
     }
   })
 
-  test('CLI create --no-install installs SKILL.md and appends macOS section to scaffolded AGENTS.md', async () => {
+  test.skipIf(notMacOS)('CLI create --no-install installs SKILL.md and appends macOS section to scaffolded AGENTS.md', async () => {
     const workspace = await mkdtemp(join(tmpdir(), 'nitro-macos-create-agents-'))
     try {
       const fakeBin = join(workspace, 'bin')

@@ -11,6 +11,7 @@ import {
   hdiutilOutput,
   staplerOutput,
 } from '../src/toolOutput'
+import { notMacOS } from './macosOnly'
 
 describe('tool output filters', () => {
   test('actool drops the compilation results and keeps warnings', () => {
@@ -208,7 +209,7 @@ describe('swift build output', () => {
     expect(compilerDiagnostics(line)[0]?.text).toBe('/pkg/A.swift:1:29: warning: never used [#NoUsage]')
   })
 
-  test('runLines reports each line as it arrives and returns the whole output', async () => {
+  test.skipIf(notMacOS)('runLines reports each line as it arrives and returns the whole output', async () => {
     const seen: string[] = []
     const result = await runLines(['/bin/sh', '-c', 'printf "a\\nb"; printf "c\\n" >&2; exit 3'], {
       cwd: tmpdir(),

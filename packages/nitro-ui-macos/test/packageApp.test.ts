@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { distributeApp } from '../src/packageApp'
+import { notMacOS } from './macosOnly'
 
 let root: string
 let originalPath: string | undefined
@@ -43,7 +44,7 @@ const app = (): { root: string; appBundlePath: string; name: string; product: st
 })
 
 describe('package', () => {
-  test('notarizes and staples the app before putting it in the disk image, then notarizes the disk image', async () => {
+  test.skipIf(notMacOS)('notarizes and staples the app before putting it in the disk image, then notarizes the disk image', async () => {
     const dmg = await distributeApp({ ...app(), signIdentity: 'Developer ID Application: Me', notarizeProfile: 'profile' })
     expect(dmg).toBe(join(root, 'macos/build/release/My App-1.2.3.dmg'))
     const log = await calls()
@@ -61,12 +62,12 @@ describe('package', () => {
     expect(log[6]).toBe('xcrun stapler staple <root>/macos/build/release/My App-1.2.3.dmg')
   })
 
-  test('without a disk image, notarizes and staples only the app', async () => {
+  test.skipIf(notMacOS)('without a disk image, notarizes and staples only the app', async () => {
     expect(await distributeApp({ ...app(), signIdentity: 'Me', notarizeProfile: 'profile', noDmg: true })).toBeUndefined()
     expect((await calls()).map((line) => line.split(' ')[0])).toEqual(['ditto', 'xcrun', 'xcrun'])
   })
 
-  test('an ad-hoc package only creates the disk image, at --output when given', async () => {
+  test.skipIf(notMacOS)('an ad-hoc package only creates the disk image, at --output when given', async () => {
     expect(await distributeApp({ ...app(), output: 'dist/App.dmg' })).toBe(join(root, 'dist/App.dmg'))
     expect((await calls()).map((line) => line.split(' ')[0])).toEqual(['hdiutil'])
   })

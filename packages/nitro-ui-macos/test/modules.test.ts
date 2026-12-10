@@ -10,6 +10,7 @@ import {
   packageDeclaresMacOS,
   unconditionalIOSImport,
 } from '../src/modules'
+import { notMacOS } from './macosOnly'
 
 describe('packageDeclaresMacOS', () => {
   test('detects macOS in single-line and multiline platforms declarations', () => {
@@ -223,7 +224,7 @@ describe('native module overrides', () => {
 
   const declaresMacOS = 'let package = Package(name: "NitroHaptics", platforms: [.iOS(.v16), .macOS(.v13)])'
 
-  test('skips a module that declares macOS but imports UIKit, unless it is included', async () => {
+  test.skipIf(notMacOS)('skips a module that declares macOS but imports UIKit, unless it is included', async () => {
     const dir = await app({ 'Package.swift': declaresMacOS, 'ios/Haptics.swift': 'import UIKit' })
     try {
       const detected = await discoverMacModules(dir, [])

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCapture } from '#tooling/run'
 import { findAppProcesses, launchEnvironment, sendSignal, stopRunningApp } from '../src/runApp'
+import { notMacOS } from './macosOnly'
 
 const binPath = resolve(import.meta.dir, '../src/bin.js')
 
@@ -45,7 +46,7 @@ describe('run flags', () => {
     return url
   }
 
-  test('--build-only builds without checking for a dev server', async () => {
+  test.skipIf(notMacOS)('--build-only builds without checking for a dev server', async () => {
     await withEmptyApp(async (dir) => {
       const result = await runCapture(
         [process.execPath, binPath, 'run', '--build-only', '--root', dir, '--server', closedServerURL()],
@@ -68,7 +69,7 @@ describe('run flags', () => {
     })
   })
 
-  test('--launch-only is --skip-build and conflicts with --build-only', async () => {
+  test.skipIf(notMacOS)('--launch-only is --skip-build and conflicts with --build-only', async () => {
     await withEmptyApp(async (dir) => {
       const launchOnly = await runCapture(
         [process.execPath, binPath, 'run', '--launch-only', '--no-dev-server', '--root', dir],
@@ -106,7 +107,7 @@ describe('replacing a running instance', () => {
     throw new Error('The fake app did not start.')
   }
 
-  test('quits the app, and kills it when it ignores SIGTERM', async () => {
+  test.skipIf(notMacOS)('quits the app, and kills it when it ignores SIGTERM', async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'nitro-macos-stop-')))
     const apps: Bun.Subprocess[] = []
     try {

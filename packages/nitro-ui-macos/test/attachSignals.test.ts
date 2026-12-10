@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCapture } from '#tooling/run'
+import { notMacOS } from './macosOnly'
 
 const binPath = resolve(import.meta.dir, '../src/bin.js')
 
@@ -28,7 +29,7 @@ async function processesMentioning(text: string): Promise<number[]> {
 }
 
 describe('run --attach', () => {
-  test('forwards SIGTERM to the app, waits for it, exits with its status, and stops log stream', async () => {
+  test.skipIf(notMacOS)('forwards SIGTERM to the app, waits for it, exits with its status, and stops log stream', async () => {
     const root = await createFakeApp()
     try {
       const cli = Bun.spawn([process.execPath, binPath, 'run', '--attach', '--skip-build', '--no-dev-server', '--root', root], {

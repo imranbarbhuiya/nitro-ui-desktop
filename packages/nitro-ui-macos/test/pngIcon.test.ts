@@ -3,6 +3,7 @@ import { mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { convertPngIcon } from '../src/build'
+import { notMacOS } from './macosOnly'
 
 // A 1×1 opaque PNG.
 const PNG = Buffer.from(
@@ -11,7 +12,7 @@ const PNG = Buffer.from(
 )
 
 describe('PNG app icon', () => {
-  test('converts once and reuses the .icns until the PNG changes', async () => {
+  test.skipIf(notMacOS)('converts once and reuses the .icns until the PNG changes', async () => {
     const root = await mkdtemp(join(tmpdir(), 'nitro-macos-icon-test-'))
     try {
       const png = join(root, 'icon.png')

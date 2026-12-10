@@ -19,6 +19,7 @@ import {
 } from '../src/config'
 import { initMacOS } from '../src/init'
 import { prepareMacOS } from '../src/prepare'
+import { notMacOS } from './macosOnly'
 
 describe('macOS config validation', () => {
   test('applies defaults for optional fields', () => {
@@ -142,7 +143,7 @@ describe('initMacOS', () => {
     }
   })
 
-  test('handles app names with quotes, &, <, backslashes, spaces, unicode, and leading digits', async () => {
+  test.skipIf(notMacOS)('handles app names with quotes, &, <, backslashes, spaces, unicode, and leading digits', async () => {
     const names = [
       'Bob\'s "R&D" <Café> \\ 2026',
       '42 Rockets & Co',
