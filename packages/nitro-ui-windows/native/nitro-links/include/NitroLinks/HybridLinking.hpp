@@ -5,15 +5,17 @@
 namespace margelo::nitro::links {
 
 /**
- Opens URLs with the app Windows associates with their scheme (`Windows.System.Launcher`, or `ShellExecuteW` when the
- launcher is unavailable), such as the browser for https. Like macOS, file URLs are refused (and `shell:` ones): use
- DesktopShell.openPath for files.
+ Opens URLs with the app Windows associates with their scheme, such as the browser for https: through
+ `Windows.System.Launcher`, or, in an elevated process (where the launcher does not work), through `ShellExecuteEx` for
+ http, https and mailto URLs only. Like macOS, file URLs are refused: use DesktopShell.openPath for files. So are
+ `shell:` URLs, schemes Windows opens with system tools that can run code (`search-ms:`, `ms-msdt:` and others), and
+ URLs with whitespace or control characters.
  */
 class HybridLinking final : public HybridLinkingStub {
 public:
   HybridLinking() = delete;
   static Promise<void> openURL(const std::string& url);
-  /** Why `openURL` refuses `url` without trying to open it (no scheme, `file:`, `shell:`), or empty. Any thread. */
+  /** Why `openURL` refuses `url` before trying to open it, or empty. Any thread. */
   static std::string refusalFor(const std::string& url);
 };
 

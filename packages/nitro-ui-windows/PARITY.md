@@ -64,7 +64,7 @@ Totals: 115 `works`, 5 `Windows equivalent`, 166 `missing`, 25 `partial`, 14 `no
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `Linking` | `static openURL()` | `works` | `Windows.System.Launcher` (`ShellExecuteW` when it is unavailable, as in an elevated process). Like macOS, rejects file URLs (pointing to `DesktopShell.openPath`), `shell:` URLs and scheme-less strings |
+| `Linking` | `static openURL()` | `works` | `Windows.System.Launcher`; an elevated process opens only http, https and mailto URLs, through `ShellExecuteEx` with the canonical URI. Like macOS, rejects file URLs (pointing to `DesktopShell.openPath`), and also `shell:` URLs, schemes Windows opens with system tools that can run code (`search-ms`, `search`, `ms-msdt`, `ms-officecmd`, `its`, `ms-its`, `mk`, `hcp`), URLs with whitespace or control characters, and scheme-less strings |
 
 ## nitro-ui-runtime
 
