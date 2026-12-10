@@ -1,0 +1,26 @@
+{
+  "name": "nitro-ui-windows-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "nitro-ui-windows build",
+    "build:release": "nitro-ui-windows build --release",
+    "run": "nitro-ui-windows run",
+    "run:release": "nitro-ui-windows run --release",
+    "self-test": "NITRO_WINDOWS_SELF_TEST=1 nitro-ui-windows run --attach",
+    "self-test:release": "NITRO_WINDOWS_SELF_TEST=1 nitro-ui-windows run --attach --release",
+    "check:release": "bun scripts/checkRelease.ts"
+  },
+  "dependencies": {
+    "nitro-ui-core": "0.5.0",
+    "nitro-ui-renderer": "0.5.0",
+    "nitro-ui-runtime": "0.5.0",
+    "nitro-ui-windows": "workspace:*",
+    "react": "19.3.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.2",
+    "@types/react": "19.3.0"
+  }
+}

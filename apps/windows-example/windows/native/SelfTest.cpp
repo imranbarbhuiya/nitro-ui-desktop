@@ -1,0 +1,592 @@
+// In-process self-test of the Windows example, compiled into the app from windows/native.
+//
+// NITRO_WINDOWS_SELF_TEST=1 runs it after launch: it checks the JS probe (src/selfTestProbe.ts), the layout against
+// Starlight, taps through the pointer path and UI Automation, an appearance change, an emulated display scale change,
+// a resize, and finally the teardown. It sends no desktop input: UIA Invoke goes to the app's own automation peer.
+//
+// Prints `SELF_TEST_RESULT:` and a JSON report (also written to NITRO_WINDOWS_SELF_TEST_OUTPUT when set), then exits
+// 0 when every check passed and 2 otherwise. NITRO_WINDOWS_SELF_TEST_SCREENSHOTS=<directory> saves light and dark
+// screenshots rendered in-process.
+#include "NativeElement.hpp"
+#include "NativeWindow.hpp"
+#include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUIRenderer/HybridWindow.hpp>
+#include <NitroUIRenderer/WinView.hpp>
+#include <NitroUIRuntimeWindows/JSRuntime.hpp>
+#include <NitroWindows/AppHost.hpp>
+#include <UIAutomation.h>
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using margelo::nitro::renderer::Frame;
+using margelo::nitro::renderer::HybridWindow;
+using margelo::nitro::renderer::WinContext;
+using margelo::nitro::renderer::WinView;
+using margelo::nitro::windows::AppHost;
+namespace jsi = facebook::jsi;
+
+constexpr double kTolerance = 0.51;
+constexpr uint32_t kLightCard = 0xffffffffu;
+constexpr uint32_t kDarkCard = 0x1e293bffu;
+
+std::wstring env(const wchar_t* name) {
+  wchar_t buffer[2048];
+  const DWORD length = GetEnvironmentVariableW(name, buffer, static_cast<DWORD>(std::size(buffer)));
+  return length > 0 && length < std::size(buffer) ? std::wstring(buffer, length) : std::wstring();
+}
+
+std::string jsonString(const std::string& text) {
+  std::string out = "\"";
+  for (char c : text) {
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if (c == '\n') {
+      out += "\\n";
+    } else if (static_cast<unsigned char>(c) < 0x20) {
+      out += ' ';
+    } else {
+      out += c;
+    }
+  }
+  return out + "\"";
+}
+
+std::string format(const char* pattern, auto... values) {
+  char buffer[512];
+  std::snprintf(buffer, sizeof(buffer), pattern, values...);
+  return buffer;
+}
+
+void visit(WinView& view, const std::function<void(WinView&, double, double)>& callback, double x = 0, double y = 0) {
+  callback(view, x, y);
+  for (const auto& child : view.children()) {
+    visit(*child, callback, x + child->frame().x, y + child->frame().y);
+  }
+}
+
+WinView* findView(const std::function<bool(WinView&)>& predicate) {
+  auto root = AppHost::rootView();
+  if (root == nullptr) {
+    return nullptr;
+  }
+  WinView* found = nullptr;
+  visit(*root, [&](WinView& view, double, double) {
+    if (found == nullptr && predicate(view)) {
+      found = &view;
+    }
+  });
+  return found;
+}
+
+WinView* findLabel(const std::string& text) {
+  return findView([&](WinView& view) { return view.ownText() == text; });
+}
+
+/** The label starting with `prefix`, such as `Count: `. */
+std::string labelText(const std::string& prefix) {
+  auto* view = findView([&](WinView& candidate) { return candidate.ownText().rfind(prefix, 0) == 0; });
+  return view == nullptr ? std::string() : view->ownText();
+}
+
+std::optional<uint32_t> backgroundColor(WinView& view) {
+  auto surface = view.native().surface;
+  if (surface == nullptr) {
+    return std::nullopt;
+  }
+  auto brush = surface.Background().try_as<winrt::Microsoft::UI::Xaml::Media::SolidColorBrush>();
+  if (brush == nullptr) {
+    return std::nullopt;
+  }
+  const auto color = brush.Color();
+  return (uint32_t{color.R} << 24) | (uint32_t{color.G} << 16) | (uint32_t{color.B} << 8) | color.A;
+}
+
+/** Views whose native frame, Starlight frame and XAML layout slot disagree. Empty when the layout is consistent. */
+std::vector<std::string> layoutMismatches(size_t* checked = nullptr) {
+  std::vector<std::string> mismatches;
+  auto root = AppHost::rootView();
+  if (root == nullptr) {
+    return {"no root view"};
+  }
+  root->native().element.UpdateLayout();
+  size_t count = 0;
+  visit(*root, [&](WinView& view, double, double) {
+    count++;
+    const auto& frame = view.frame();
+    const NLFrame node = NLGetFrame(view.node());
+    const auto describe = [&](const char* what, double x, double y, double width, double height) {
+      return format("%s %s \"%s\": %s %.2f,%.2f %.2fx%.2f vs frame %.2f,%.2f %.2fx%.2f", view.typeName(), what, view.ownText().c_str(), what, x, y,
+                    width, height, frame.x, frame.y, frame.width, frame.height);
+    };
+    if (std::abs(node.x - frame.x) > kTolerance || std::abs(node.y - frame.y) > kTolerance || std::abs(node.width - frame.width) > kTolerance ||
+        std::abs(node.height - frame.height) > kTolerance) {
+      mismatches.push_back(describe("starlight", node.x, node.y, node.width, node.height));
+    }
+    auto element = view.native().element;
+    if (element.Visibility() != winrt::Microsoft::UI::Xaml::Visibility::Visible) {
+      return;
+    }
+    const auto size = element.ActualSize();
+    const auto offset = view.parentView() == nullptr ? winrt::Windows::Foundation::Numerics::float3{static_cast<float>(frame.x), static_cast<float>(frame.y), 0}
+                                                     : element.ActualOffset();
+    if (std::abs(offset.x - frame.x) > kTolerance || std::abs(offset.y - frame.y) > kTolerance || std::abs(size.x - frame.width) > kTolerance ||
+        std::abs(size.y - frame.height) > kTolerance) {
+      mismatches.push_back(describe("xaml", offset.x, offset.y, size.x, size.y));
+    }
+  });
+  if (checked != nullptr) {
+    *checked = count;
+  }
+  return mismatches;
+}
+
+struct UiaResult {
+  HRESULT status = E_FAIL;
+  bool found = false;
+  bool hasInvoke = false;
+  HRESULT invoked = E_FAIL;
+  std::string className;
+  std::string error;
+};
+
+std::string narrow(BSTR text) {
+  if (text == nullptr) {
+    return {};
+  }
+  return winrt::to_string(std::wstring_view(text, SysStringLen(text)));
+}
+
+/**
+ UI Automation client calls on a worker thread: a client on the UI thread would wait for the provider it is calling,
+ which runs on that same thread. Finds the Button named `name` in the window and invokes it.
+ */
+void invokeThroughUia(HWND window, std::wstring name, std::function<void(UiaResult)> done) {
+  std::thread([window, name, done = std::move(done)] {
+    UiaResult result;
+    const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    try {
+      winrt::com_ptr<IUIAutomation> automation;
+      winrt::check_hresult(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), automation.put_void()));
+      winrt::com_ptr<IUIAutomationElement> root;
+      winrt::check_hresult(automation->ElementFromHandle(window, root.put()));
+      VARIANT type{};
+      type.vt = VT_I4;
+      type.lVal = UIA_ButtonControlTypeId;
+      winrt::com_ptr<IUIAutomationCondition> byType;
+      winrt::check_hresult(automation->CreatePropertyCondition(UIA_ControlTypePropertyId, type, byType.put()));
+      VARIANT label{};
+      label.vt = VT_BSTR;
+      label.bstrVal = SysAllocString(name.c_str());
+      winrt::com_ptr<IUIAutomationCondition> byName;
+      const HRESULT nameCondition = automation->CreatePropertyCondition(UIA_NamePropertyId, label, byName.put());
+      VariantClear(&label);
+      winrt::check_hresult(nameCondition);
+      winrt::com_ptr<IUIAutomationCondition> both;
+      winrt::check_hresult(automation->CreateAndCondition(byType.get(), byName.get(), both.put()));
+      winrt::com_ptr<IUIAutomationElement> button;
+      winrt::check_hresult(root->FindFirst(TreeScope_Descendants, both.get(), button.put()));
+      if (button != nullptr) {
+        result.found = true;
+        BSTR className = nullptr;
+        if (SUCCEEDED(button->get_CurrentClassName(&className))) {
+          result.className = narrow(className);
+          SysFreeString(className);
+        }
+        winrt::com_ptr<IUIAutomationInvokePattern> invoke;
+        if (SUCCEEDED(button->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
+          result.hasInvoke = true;
+          result.invoked = invoke->Invoke();
+        }
+      }
+      result.status = S_OK;
+    } catch (const winrt::hresult_error& error) {
+      result.status = error.code();
+      result.error = winrt::to_string(error.message());
+    }
+    if (SUCCEEDED(apartment)) {
+      CoUninitialize();
+    }
+    margelo::nitro::windows::enqueueOnUIThread([done, result] { done(result); });
+  }).detach();
+}
+
+struct JsReport {
+  struct Check {
+    std::string name;
+    bool passed;
+    std::string detail;
+  };
+  std::vector<Check> checks;
+  std::vector<std::string> appearanceEvents;
+  std::string colorScheme;
+  std::string error;
+};
+
+JsReport readJsReport() {
+  JsReport report;
+  auto* runtime = AppHost::runtime();
+  if (runtime == nullptr) {
+    report.error = "no JS runtime";
+    return report;
+  }
+  jsi::Runtime& rt = runtime->runtime();
+  try {
+    auto probe = rt.global().getProperty(rt, "nitroWindowsExample");
+    if (!probe.isObject()) {
+      report.error = "globalThis.nitroWindowsExample is missing";
+      return report;
+    }
+    auto value = probe.asObject(rt).getPropertyAsFunction(rt, "report").call(rt).asObject(rt);
+    auto checks = value.getPropertyAsObject(rt, "checks").asArray(rt);
+    for (size_t index = 0; index < checks.size(rt); ++index) {
+      auto check = checks.getValueAtIndex(rt, index).asObject(rt);
+      report.checks.push_back({check.getProperty(rt, "name").asString(rt).utf8(rt), check.getProperty(rt, "passed").getBool(),
+                               check.getProperty(rt, "detail").asString(rt).utf8(rt)});
+    }
+    auto events = value.getPropertyAsObject(rt, "appearanceEvents").asArray(rt);
+    for (size_t index = 0; index < events.size(rt); ++index) {
+      report.appearanceEvents.push_back(events.getValueAtIndex(rt, index).asString(rt).utf8(rt));
+    }
+    report.colorScheme = value.getProperty(rt, "colorScheme").asString(rt).utf8(rt);
+  } catch (const std::exception& error) {
+    report.error = error.what();
+  }
+  return report;
+}
+
+class SelfTest {
+public:
+  using Done = std::function<void()>;
+  using Step = std::function<void(Done)>;
+
+  void start() {
+    _screenshots = env(L"NITRO_WINDOWS_SELF_TEST_SCREENSHOTS");
+    _steps = {
+        [this](Done done) { after(800, std::move(done)); },
+        [this](Done done) { checkLaunch(std::move(done)); },
+        [this](Done done) { checkTap(std::move(done)); },
+        [this](Done done) { checkUia(std::move(done)); },
+        [this](Done done) { checkAppearance(std::move(done)); },
+        [this](Done done) { checkScale(std::move(done)); },
+        [this](Done done) { checkResize(std::move(done)); },
+        [this](Done done) { checkJs(std::move(done)); },
+    };
+    // A step that never calls back (a hung UIA call) still ends the run.
+    AppHost::after(90'000, [this] {
+      if (!_finished) {
+        record("self-test finishes within 90 s", false, "timed out in step " + std::to_string(_next));
+        finish();
+      }
+    });
+    AppHost::onTornDown([this] { checkTeardown(); });
+    runNext();
+  }
+
+private:
+  struct Result {
+    std::string name;
+    bool passed;
+    std::string detail;
+  };
+
+  void after(double milliseconds, Done done) {
+    AppHost::after(milliseconds, std::move(done));
+  }
+
+  void runNext() {
+    if (_finished) {
+      return;
+    }
+    if (_next >= _steps.size()) {
+      finish();
+      return;
+    }
+    auto step = _steps[_next++];
+    try {
+      step([this] { AppHost::after(0, [this] { runNext(); }); });
+    } catch (const std::exception& error) {
+      record("step " + std::to_string(_next) + " runs", false, error.what());
+      AppHost::after(0, [this] { runNext(); });
+    }
+  }
+
+  void record(const std::string& name, bool passed, const std::string& detail) {
+    _results.push_back({name, passed, detail});
+    std::printf("SELF_TEST %s %s: %s\n", passed ? "PASS" : "FAIL", name.c_str(), detail.c_str());
+    std::fflush(stdout);
+  }
+
+  void recordLayout(const std::string& name) {
+    size_t checked = 0;
+    const auto mismatches = layoutMismatches(&checked);
+    std::string detail = format("%zu views", checked);
+    for (size_t index = 0; index < mismatches.size() && index < 5; ++index) {
+      detail += "; " + mismatches[index];
+    }
+    record(name, mismatches.empty() && checked > 0, detail);
+  }
+
+  void screenshot(const std::wstring& name, Done done) {
+    if (_screenshots.empty()) {
+      done();
+      return;
+    }
+    AppHost::saveScreenshot((std::filesystem::path(_screenshots) / name).wstring(), [done](bool) { done(); });
+  }
+
+  void checkLaunch(Done done) {
+    auto window = AppHost::rootWindow();
+    record("launch: root window and views", window != nullptr && WinContext::liveViewCount() >= 10,
+           format("%zu live views, system scale %.2f", WinContext::liveViewCount(), window == nullptr ? 0.0 : window->systemScale()));
+    recordLayout("layout: native frames match Starlight and the XAML layout");
+    auto* title = findLabel("NitroUI for Windows");
+    const bool measured = title != nullptr && title->frame().width > 50 && title->native().text.ActualWidth() > 50;
+    record("label: text renders and measures", measured,
+           title == nullptr ? "title label not found" : format("%.1fx%.1f", title->frame().width, title->frame().height));
+    record("label: Count: 0", findLabel("Count: 0") != nullptr, labelText("Count: "));
+    _cardColorAtLaunch = cardColor();
+    _darkAtLaunch = WinContext::isDark();
+    screenshot(_darkAtLaunch ? L"counter-dark.png" : L"counter-light.png", std::move(done));
+  }
+
+  WinView* card() {
+    auto* title = findLabel("NitroUI for Windows");
+    return title == nullptr ? nullptr : title->parentView().get();
+  }
+
+  std::optional<uint32_t> cardColor() {
+    auto* view = card();
+    return view == nullptr ? std::nullopt : backgroundColor(*view);
+  }
+
+  void checkTap(Done done) {
+    auto* button = findView([](WinView& view) { return view.isTappable(); });
+    if (button == nullptr) {
+      record("tap: Increment Counter increments the count", false, "no tappable view");
+      done();
+      return;
+    }
+    record("tap: the button's accessible name", button->accessibleText() == "Increment Counter", button->accessibleText());
+    // The pointer-release path (the same call a press and release inside the view make), without injecting input.
+    button->fireTap();
+    after(300, [this, done] {
+      record("tap: Increment Counter increments the count", findLabel("Count: 1") != nullptr, labelText("Count: "));
+      done();
+    });
+  }
+
+  void checkUia(Done done) {
+    auto window = AppHost::rootWindow();
+    invokeThroughUia(window->native().hwnd, L"Increment Counter", [this, done](UiaResult result) {
+      record("uia: Increment Counter is a Button", result.found,
+             result.found ? "class " + result.className : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
+      record("uia: the button supports Invoke", result.hasInvoke && SUCCEEDED(result.invoked),
+             format("Invoke returned 0x%08lx", static_cast<unsigned long>(result.invoked)));
+      after(300, [this, done] {
+        record("uia: Invoke increments the count", findLabel("Count: 2") != nullptr, labelText("Count: "));
+        done();
+      });
+    });
+  }
+
+  void checkAppearance(Done done) {
+    const bool target = !WinContext::isDark();
+    const size_t eventsBefore = readJsReport().appearanceEvents.size();
+    HybridWindow::setThemeOverride(target);
+    after(500, [this, done, target, eventsBefore] {
+      const auto report = readJsReport();
+      const std::string expected = target ? "dark" : "light";
+      record("appearance: native views follow the theme", WinContext::isDark() == target, target ? "dark" : "light");
+      const bool listenerFired = report.appearanceEvents.size() > eventsBefore && report.appearanceEvents.back() == expected;
+      record("appearance: JS listener and getColorScheme follow", listenerFired && report.colorScheme == expected,
+             format("%zu events, last %s, getColorScheme %s", report.appearanceEvents.size(),
+                    report.appearanceEvents.empty() ? "none" : report.appearanceEvents.back().c_str(), report.colorScheme.c_str()));
+      const auto color = cardColor();
+      const uint32_t expectedColor = target ? kDarkCard : kLightCard;
+      record("appearance: the card's background follows the theme", color == expectedColor,
+             color.has_value() ? format("#%08x, expected #%08x", *color, expectedColor) : std::string("no solid background"));
+      record("appearance: the theme label re-renders", findLabel("Theme: " + expected) != nullptr, labelText("Theme: "));
+      screenshot(target ? L"counter-dark.png" : L"counter-light.png", [this, done] {
+        // Back to the system theme.
+        HybridWindow::setThemeOverride(std::nullopt);
+        after(500, [this, done] {
+          record("appearance: following the system again restores the theme", WinContext::isDark() == _darkAtLaunch && cardColor() == _cardColorAtLaunch,
+                 WinContext::isDark() ? "dark" : "light");
+          done();
+        });
+      });
+    });
+  }
+
+  void checkScale(Done done) {
+    // A smaller window first, so that the window grown for the emulated scale still fits small screens (CI runners have
+    // 1024 x 768 ones), which would clamp it otherwise.
+    auto window = AppHost::rootWindow();
+    const auto original = AppHost::rootView()->frame();
+    window->resizeClient(560, 420);
+    after(500, [this, done, original] { scaleUp(original, done); });
+  }
+
+  void scaleUp(Frame original, Done done) {
+    auto window = AppHost::rootWindow();
+    auto root = AppHost::rootView();
+    const auto before = root->frame();
+    const double hostBefore = window->native().host.ActualWidth();
+    const double systemScale = window->systemScale();
+    window->setTestScale(1.5);
+    after(700, [this, done, window, root, before, hostBefore, systemScale, original] {
+      const double scale = WinContext::scale();
+      record("scale: the emulated display scale applies", std::abs(scale - systemScale * 1.5) < 0.001, format("scale %.3f", scale));
+      const auto& now = root->frame();
+      record("scale: the window keeps its size in points", std::abs(now.width - before.width) <= 1 && std::abs(now.height - before.height) <= 1,
+             format("%.2fx%.2f, before %.2fx%.2f; window %.0f -> %.0f px", now.width, now.height, before.width, before.height, hostBefore,
+                    window->native().host.ActualWidth()));
+      // Starlight snaps every edge to the new pixel grid.
+      size_t offGrid = 0;
+      size_t edges = 0;
+      visit(*root, [&](WinView& view, double x, double y) {
+        for (double edge : {x, y, x + view.frame().width, y + view.frame().height}) {
+          edges++;
+          const double pixels = edge * scale;
+          if (std::abs(pixels - std::round(pixels)) > 0.02) {
+            offGrid++;
+          }
+        }
+      });
+      record("scale: Starlight lays out again on the new pixel grid", offGrid == 0, format("%zu of %zu edges off the grid", offGrid, edges));
+      recordLayout("scale: frames match Starlight after the change");
+      window->setTestScale(1.0);
+      after(700, [this, done, window, root, before, original] {
+        const auto& restored = root->frame();
+        record("scale: back to the system scale", std::abs(restored.width - before.width) <= 1 && std::abs(restored.height - before.height) <= 1,
+               format("%.2fx%.2f", restored.width, restored.height));
+        recordLayout("scale: frames match Starlight after restoring");
+        window->resizeClient(original.width, original.height);
+        after(500, std::move(done));
+      });
+    });
+  }
+
+  void checkResize(Done done) {
+    auto window = AppHost::rootWindow();
+    auto root = AppHost::rootView();
+    const auto before = root->frame();
+    window->resizeClient(640, 520);
+    after(700, [this, done, window, root, before] {
+      const auto& now = root->frame();
+      record("resize: the root view takes the new size", std::abs(now.width - 640) <= 1 && std::abs(now.height - 520) <= 1,
+             format("%.2fx%.2f", now.width, now.height));
+      auto* view = card();
+      const double cardWidth = view == nullptr ? 0 : view->frame().width;
+      record("resize: flex children lay out again", std::abs(cardWidth - (now.width - 48)) <= 1, format("card %.2f wide", cardWidth));
+      recordLayout("resize: frames match Starlight after the resize");
+      window->resizeClient(before.width, before.height);
+      after(500, std::move(done));
+    });
+  }
+
+  void checkJs(Done done) {
+    const auto report = readJsReport();
+    if (!report.error.empty()) {
+      record("js: probe report", false, report.error);
+    }
+    for (const auto& check : report.checks) {
+      record("js: " + check.name, check.passed, check.detail);
+    }
+    done();
+  }
+
+  void finish() {
+    if (_finished) {
+      return;
+    }
+    _finished = true;
+    // The teardown is checked after the runtime is gone (checkTeardown); the exit code is final there.
+    AppHost::exit(failures() == 0 ? 0 : 2);
+  }
+
+  void checkTeardown() {
+    const auto stats = WinContext::releaseStats();
+    const size_t live = WinContext::liveViewCount();
+    record("teardown: every view released its XAML on the UI thread", stats.released > 0 && stats.wrongThread == 0 && stats.leaked == 0 && live == 0,
+           format("released %zu (%zu finalized off the UI thread), released off the UI thread %zu, leaked %zu, live %zu", stats.released, stats.hopped,
+                  stats.wrongThread, stats.leaked, live));
+    report();
+    AppHost::setExitCode(failures() == 0 ? 0 : 2);
+  }
+
+  size_t failures() const {
+    size_t count = 0;
+    for (const auto& result : _results) {
+      count += result.passed ? 0 : 1;
+    }
+    return count;
+  }
+
+  void report() {
+    std::ostringstream json;
+    const size_t failed = failures();
+    json << "{\n  \"passed\": " << (failed == 0 ? "true" : "false") << ",\n  \"checksPassed\": " << (_results.size() - failed)
+         << ",\n  \"checksFailed\": " << failed << ",\n  \"checksSkipped\": 0,\n  \"failures\": [";
+    bool first = true;
+    for (const auto& result : _results) {
+      if (!result.passed) {
+        json << (first ? "" : ", ") << jsonString(result.name + ": " + result.detail);
+        first = false;
+      }
+    }
+    json << "],\n  \"details\": [\n";
+    for (size_t index = 0; index < _results.size(); ++index) {
+      const auto& result = _results[index];
+      json << "    {\"name\": " << jsonString(result.name) << ", \"passed\": " << (result.passed ? "true" : "false")
+           << ", \"detail\": " << jsonString(result.detail) << "}" << (index + 1 < _results.size() ? ",\n" : "\n");
+    }
+    json << "  ]\n}\n";
+    std::printf("SELF_TEST_RESULT:\n%s", json.str().c_str());
+    std::printf("SELF_TEST_SUMMARY passed=%zu failed=%zu\n", _results.size() - failed, failed);
+    std::fflush(stdout);
+    const auto output = env(L"NITRO_WINDOWS_SELF_TEST_OUTPUT");
+    if (!output.empty()) {
+      std::filesystem::path path(output);
+      if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path());
+      }
+      std::ofstream(path, std::ios::binary) << json.str();
+    }
+  }
+
+  std::vector<Step> _steps;
+  size_t _next = 0;
+  std::vector<Result> _results;
+  std::wstring _screenshots;
+  std::optional<uint32_t> _cardColorAtLaunch;
+  bool _darkAtLaunch = false;
+  bool _finished = false;
+};
+
+const bool registered = [] {
+  if (env(L"NITRO_WINDOWS_SELF_TEST") != L"1") {
+    return false;
+  }
+  AppHost::onLaunched([] {
+    // Lives until the process exits: the teardown hook runs after everything else is gone.
+    static SelfTest test;
+    test.start();
+  });
+  return true;
+}();
+
+} // namespace
