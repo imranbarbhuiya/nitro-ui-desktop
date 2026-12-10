@@ -12,7 +12,7 @@ export function GetStarted() {
 					<a className="textlink" href="https://bun.com/docs/installation">
 						Bun
 					</a>
-					.
+					, which runs NitroUI's CLI and dev server.
 				</p>
 			</div>
 			<ol className="steps">

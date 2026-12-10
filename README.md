@@ -17,7 +17,7 @@ Windows is planned after macOS. There is no Windows code yet.
 
 ## Start
 
-You need macOS with Xcode 27+ (Swift 6.4+) and [Bun](https://bun.com/docs/installation) 1.4.4+.
+You need macOS with Xcode 27+ (Swift 6.4+) and [Bun](https://bun.com/docs/installation) 1.4.4+, which runs NitroUI's CLI and dev server. Your app's dependencies can still be installed with npm or pnpm.
 
 ```sh
 bunx nitro-ui-macos create MyApp
