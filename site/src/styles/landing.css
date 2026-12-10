@@ -465,6 +465,8 @@
 		perspective: 2400px;
 		perspective-origin: 62% 30%;
 		overflow: hidden;
+		/* The rig's first-paint fit below reads the stage's size. */
+		container-type: size;
 		touch-action: pan-y;
 		cursor: grab;
 		user-select: none;
@@ -486,13 +488,28 @@
 	}
 	.rig {
 		--gap: 72px;
+		--w: 918px;
+		--h: 558px;
+		/*
+		 * The fit Explorer's layout() works out for the assembled devices (6px clear of each edge, never above 1:1), so
+		 * the scene paints in place before the script loads; the script's inline transform then takes over unchanged.
+		 * tan(atan2(a, b)) is a / b as a plain number, which scale() needs.
+		 */
+		--fit: min(1, tan(atan2(100cqw - 12px, var(--w))), tan(atan2(100cqh - 12px, var(--h))));
 		position: absolute;
-		left: calc(50% - 459px);
-		top: calc(50% - 279px);
-		width: 918px;
-		height: 558px;
+		left: calc(50% - var(--w) / 2);
+		top: calc(50% - var(--h) / 2);
+		width: var(--w);
+		height: var(--h);
 		transform-style: preserve-3d;
 		transform-origin: 50% 50%;
+		transform: scale(var(--fit));
+	}
+	/* A stage this wide fits the scene 3px left of centre, as layout() does. */
+	@container (width > 1000px) {
+		.rig {
+			transform: translateX(-3px) scale(var(--fit));
+		}
 	}
 	.dev {
 		position: absolute;
@@ -577,6 +594,8 @@
 		height: 100%;
 		pointer-events: none;
 		overflow: visible;
+		/* Hidden until layout() places the wires, so their unplaced dots don't flash at the stage's corner. */
+		opacity: 0;
 	}
 	.wires line {
 		stroke-width: 1;
