@@ -276,6 +276,8 @@ jobs:
 
       - name: Run Debug self-test
         working-directory: apps/windows-example
+        # The self-test ends itself within 90 s; this bounds a hang before it starts (a launch that never shows a window).
+        timeout-minutes: 10
         run: |
           NITRO_WINDOWS_SELF_TEST=1 \
             NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-debug-selftest.json" \
@@ -288,6 +290,8 @@ jobs:
 
       - name: Run Release self-test
         working-directory: apps/windows-example
+        # The self-test ends itself within 90 s; this bounds a hang before it starts (a launch that never shows a window).
+        timeout-minutes: 10
         run: |
           NITRO_WINDOWS_SELF_TEST=1 \
             NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-release-selftest.json" \
