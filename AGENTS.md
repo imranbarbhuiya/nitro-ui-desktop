@@ -5,13 +5,14 @@ Bun workspace containing the native macOS (AppKit) target and desktop API packag
 ## Layout
 
 - `packages/nitro-ui-macos/` — macOS renderer overlays (`native/`), Rolldown platform transform (`src/inlinePlatform.ts`, `src/preload.ts`), CLI (`src/cli.ts`: `create`, `init`, `prepare`, `start`, `build`, `run`, `package`), unit tests (`test/`), shipped user guides (`docs/`), shipped templates including the app agent skill (`templates/`), and `PARITY.md`.
+- `packages/nitro-ui-windows/` — preview Windows target, not released yet. CLI (`src/cli.ts`: `doctor`, `init`, `prepare`, `build`, `run`; `create` and `start` are placeholders), the Windows nitrogen pass that rewrites specs to C++ (`src/specRewrite.ts`, `src/nitrogenPass.ts`), throwing stubs for classes with no Windows implementation (`src/stubs.ts`), the generated CMake project (`src/cmake.ts`), Windows App SDK restore (`src/windowsAppSdk.ts`), the C++ that runs NitroUI on Windows (`native/`: nitro-core platform files, NitroUICore implementations, the Hermes runtime, a console host), and unit tests (`test/`). `prepare` stages everything under the app's `.nitro/windows/` with junctions and never writes into `node_modules`; generated bindings are never committed.
 - `packages/desktop-tooling/` — private `@nitro-ui-desktop/tooling`, never published: the CLI code that isn't specific to one desktop platform (`inlinePlatform.ts`, the bundler override, `versions.ts` pins, `files`, `packageDirectory`, `run`, `toolOutput`, `init` helpers). CLIs import it as `#tooling/*` (the `imports` field resolves it from the workspace), and `scripts/pack.ts` copies it into each CLI's tarball as `src/shared/`.
 - `packages/nitro-ui-desktop/` — desktop APIs and native AppKit controls (`src/`, `macos/`, generated bindings in `nitrogen/generated/`).
 - `apps/macos-example/` — 16-screen gallery and in-process self-test host (`SelfTestRunner`).
 - `apps/macos-demo/` — NitroUI Desktop Lab demo app and autopilot tour (`DemoAutopilot`).
 - `apps/cross-platform-example/` — upstream `create-nitro-ui` app initialized with `nitro-ui-macos init`, sharing one `src/` tree across iOS and macOS.
 - `site/` — the nitrodesktop.com website (Fumadocs on TanStack Start, deployed as a Cloudflare Worker). A standalone package with its own `bun.lock`, not part of the root workspace. It renders the guides in `packages/nitro-ui-macos/docs/` and `PARITY.md` in place; the sidebar lives in `site/src/lib/guides.ts`.
-- `scripts/pack.ts` — packs (`--destination`) or stages (`--stage`, for `npm publish`) a package; CI and releases pack through it. `nitro-ui-macos`'s `prepack` refuses a direct `npm pack` or `bun pm pack`, which would miss the shared tooling.
+- `scripts/pack.ts` — packs (`--destination`) or stages (`--stage`, for `npm publish`) a package; CI and releases pack through it. `nitro-ui-macos`'s and `nitro-ui-windows`' `prepack` refuses a direct `npm pack` or `bun pm pack`, which would miss the shared tooling.
 - `scripts/macos/check-upstream.ts` — compares upstream NitroUI npm tarballs against the pinned version in `packages/desktop-tooling/src/versions.ts`.
 - `config/` — shared TypeScript configs (`tsconfig.json`, `tsconfig.hermes.json`).
 - `.github/workflows/` — actions pinned by commit SHA; `ci.yml` (checks, example Debug/Release self-tests, consumer tarball builds, iOS simulator consumer check; skipped for fork pull requests so they don't run on the self-hosted Mac; maintainers push a reviewed fork change to a branch here and run it with `workflow_dispatch`), `continuous-delivery.yml` (npm publish, GitHub Release and website deploy on `v*` tags), `upstream.yml` (daily npm check), `site.yml` (website lint, typecheck and build when `site/` or the guides change; on `main` it also deploys the website, with the guides, `PARITY.md` and API types from the latest `v*` tag).
@@ -28,7 +29,7 @@ Run from the repository root:
 ```sh
 bun install
 bun run typecheck        # typechecks packages/*, apps/*, and scripts/
-bun run test             # runs `bun test test` in packages/desktop-tooling and packages/nitro-ui-macos
+bun run test             # runs `bun test test` in packages/desktop-tooling, packages/nitro-ui-macos and packages/nitro-ui-windows
 bun run check-upstream <version>
 ```
 

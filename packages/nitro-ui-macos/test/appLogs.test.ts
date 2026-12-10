@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { appLogPredicate, appOutputPath, formatAppLogLine } from '../src/appLogs'
+import { notMacOS } from './macosOnly'
 
 describe('app logs', () => {
   test('predicate selects what the app binary logs, without Nitro internals', () => {
@@ -22,7 +23,7 @@ describe('app logs', () => {
     expect(formatAppLogLine(JSON.stringify({ messageType: 'Info' }))).toBeUndefined()
   })
 
-  test('app output goes to one file per configuration under .nitro/macos/logs', () => {
+  test.skipIf(notMacOS)('app output goes to one file per configuration under .nitro/macos/logs', () => {
     expect(appOutputPath('/app', false)).toBe('/app/.nitro/macos/logs/debug.log')
     expect(appOutputPath('/app', true)).toBe('/app/.nitro/macos/logs/release.log')
   })

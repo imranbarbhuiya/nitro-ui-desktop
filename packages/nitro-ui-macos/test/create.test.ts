@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { fileExists } from '#tooling/files'
 import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
 import { createMacOSApp } from '../src/create'
+import { notMacOS } from './macosOnly'
 
 let directory: string
 let originalPath: string | undefined
@@ -33,7 +34,7 @@ afterEach(async () => {
 })
 
 describe('create', () => {
-  test('scaffolds with the supported create-nitro-ui, adds nitro-ui-macos, and runs init', async () => {
+  test.skipIf(notMacOS)('scaffolds with the supported create-nitro-ui, adds nitro-ui-macos, and runs init', async () => {
     await createMacOSApp({ destination: 'MyApp', noInstall: true })
     const app = join(directory, 'MyApp')
     expect((await readFile(join(directory, 'bunx.args'), 'utf8')).trim()).toBe(`create-nitro-ui@${SUPPORTED_NITRO_UI_VERSION} ${app} --no-install`)
@@ -46,7 +47,8 @@ describe('create', () => {
     expect(config).toMatchObject({ name: 'MyApp', bundleId: 'com.example.myapp' })
   })
 
-  test('--package overrides the nitro-ui-macos dependency', async () => {
+  // The stand-in `bunx` is a shell script found through a `:`-separated PATH, so off macOS the real bunx would run.
+  test.skipIf(notMacOS)('--package overrides the nitro-ui-macos dependency', async () => {
     await createMacOSApp({ destination: 'Other', noInstall: true, macosPackageSpec: '/tmp/nitro-ui-macos.tgz' })
     const manifest = JSON.parse(await readFile(join(directory, 'Other/package.json'), 'utf8')) as { dependencies: Record<string, string> }
     expect(manifest.dependencies['nitro-ui-macos']).toBe('/tmp/nitro-ui-macos.tgz')

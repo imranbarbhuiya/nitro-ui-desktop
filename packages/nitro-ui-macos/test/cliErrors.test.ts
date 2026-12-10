@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { runCapture } from '#tooling/run'
 import { assertDevServerReachable, buildLaunchArgs } from '../src/runApp'
 import { assertPortAvailable } from '../src/start'
+import { notMacOS } from './macosOnly'
 
 const binPath = resolve(import.meta.dir, '../src/bin.js')
 
@@ -22,7 +23,7 @@ describe('CLI error diagnostics (A9)', () => {
     }
   })
 
-  test('wrong Xcode / unsupported Swift version exits non-zero with one clear message', async () => {
+  test.skipIf(notMacOS)('wrong Xcode / unsupported Swift version exits non-zero with one clear message', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'nitro-macos-badswift-'))
     try {
       await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'bad-swift-app' }))

@@ -1,0 +1,174 @@
+#!/usr/bin/env bun
+import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { isMissingFile } from '#tooling/files'
+import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
+import { parseArch, parseJobs } from './build'
+
+const usage = `Usage: nitro-ui-windows <command> [options]
+
+Preview: Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION} is not released yet. Apps build and run headless (no window yet);
+NitroUI's views throw "not implemented on Windows yet" until the WinUI 3 renderer lands.
+
+Commands:
+  doctor
+      Check this machine's Windows build toolchain. Exits 1 when a required check fails.
+  init [--name <Name>] [--app-id <id>] [--publisher <CN=...>]
+      Add windows/config.json and windows/app.manifest to an existing NitroUI app (never overwrites existing files).
+  prepare [--clean]
+      Verify NitroUI/nitro-core versions, run the Windows nitrogen pass, and stage .nitro/windows (CMake project,
+      stubs, Windows App SDK, C++/WinRT projection).
+  build [--release] [--arch x64] [--jobs <n>] [--clean]
+      Bundle JS and build windows/build/<Debug|Release>/<Name>.exe.
+  run [--release] [--attach] [--build-only | --skip-build] [-- <app args...>]
+      Build and launch the app, replacing a running instance, and return (alias: windows).
+      --attach stays attached, streaming .nitro/windows/logs/<config>.log, and exits with the app's exit code.
+      Also takes build's --arch and --jobs.
+  create, start
+      Coming in a later preview.
+
+Global options:
+  --root <directory>  Run against a specific app directory instead of the current directory.
+  --verbose           Print each tool command and all of its output.
+  --version, -v       Print the nitro-ui-windows version.
+  --help, -h          Show this help message.
+`
+
+const GLOBAL_OPTIONS = ['verbose', 'help', 'version']
+const BUILD_OPTIONS = ['root', 'arch', 'jobs']
+const RUN_OPTIONS = ['release', 'attach', 'build-only', 'skip-build', ...BUILD_OPTIONS]
+
+/** The options each command takes, besides the global ones. */
+export const COMMAND_OPTIONS: Record<string, readonly string[]> = {
+  doctor: ['root'],
+  init: ['root', 'name', 'app-id', 'publisher'],
+  prepare: ['root', 'clean'],
+  build: ['release', 'clean', ...BUILD_OPTIONS],
+  run: RUN_OPTIONS,
+  windows: RUN_OPTIONS,
+  create: [],
+  start: ['root'],
+}
+
+function appRoot(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch (error) {
+    if (isMissingFile(error)) throw new Error(`Directory not found: ${path}`)
+    throw error
+  }
+}
+
+try {
+  const rawArgs = process.argv.slice(2)
+  const separatorIndex = rawArgs.indexOf('--')
+  const cliArgs = separatorIndex === -1 ? rawArgs : rawArgs.slice(0, separatorIndex)
+  const passthroughArgs = separatorIndex === -1 ? [] : rawArgs.slice(separatorIndex + 1)
+
+  const { values, positionals, tokens } = parseArgs({
+    args: cliArgs,
+    allowPositionals: true,
+    tokens: true,
+    options: {
+      root: { type: 'string' },
+      name: { type: 'string' },
+      'app-id': { type: 'string' },
+      publisher: { type: 'string' },
+      clean: { type: 'boolean', default: false },
+      release: { type: 'boolean', default: false },
+      arch: { type: 'string' },
+      jobs: { type: 'string', short: 'j' },
+      'skip-build': { type: 'boolean', default: false },
+      'build-only': { type: 'boolean', default: false },
+      attach: { type: 'boolean', default: false },
+      verbose: { type: 'boolean', default: false },
+      help: { type: 'boolean', short: 'h', default: false },
+      version: { type: 'boolean', short: 'v', default: false },
+    },
+  })
+
+  const [command, ...extra] = positionals
+  const verbose = values.verbose
+  const commandOptions = command === undefined ? undefined : COMMAND_OPTIONS[command]
+  if (commandOptions !== undefined && values.help === false) {
+    for (const token of tokens) {
+      if (token.kind === 'option' && GLOBAL_OPTIONS.includes(token.name) === false && commandOptions.includes(token.name) === false) {
+        throw new Error(`${command} doesn't take ${token.rawName}. Run \`nitro-ui-windows --help\` for each command's options.`)
+      }
+    }
+    if (extra.length > 0 && command !== 'create') throw new Error(`Unexpected argument for ${command}: ${extra.join(' ')}`)
+    if (passthroughArgs.length > 0 && command !== 'run' && command !== 'windows') {
+      throw new Error('Only run takes app arguments after --.')
+    }
+  }
+
+  if (values.version) {
+    const { version } = await import('../package.json')
+    console.log(version)
+  } else if (values.help || command === undefined) {
+    console.log(usage)
+  } else {
+    const root = appRoot(resolve(values.root ?? process.cwd()))
+    switch (command) {
+      case 'doctor': {
+        const { doctor } = await import('./doctor')
+        process.exitCode = await doctor(root)
+        break
+      }
+      case 'init': {
+        const { initWindows } = await import('./init')
+        await initWindows({ root: root, name: values.name, appId: values['app-id'], publisher: values.publisher })
+        break
+      }
+      case 'prepare': {
+        const { prepareWindows } = await import('./prepare')
+        await prepareWindows(root, { clean: values.clean, verbose: verbose })
+        break
+      }
+      case 'build': {
+        const { buildWindows } = await import('./build')
+        await buildWindows({
+          root: root,
+          release: values.release,
+          arch: parseArch(values.arch),
+          jobs: parseJobs(values.jobs),
+          clean: values.clean,
+          verbose: verbose,
+        })
+        break
+      }
+      case 'run':
+      case 'windows': {
+        if (values['skip-build'] && values['build-only']) throw new Error('Pass either --build-only or --skip-build, not both.')
+        const { runWindows } = await import('./runApp')
+        await runWindows({
+          root: root,
+          release: values.release,
+          arch: parseArch(values.arch),
+          jobs: parseJobs(values.jobs),
+          attach: values.attach,
+          buildOnly: values['build-only'],
+          skipBuild: values['skip-build'],
+          appArgs: passthroughArgs,
+          verbose: verbose,
+        })
+        break
+      }
+      case 'create':
+      case 'start':
+        throw new Error(
+          `nitro-ui-windows ${command} is coming in a later preview. ` +
+          (command === 'create'
+            ? 'Create the app with `bunx create-nitro-ui`, then run `nitro-ui-windows init` in it.'
+            : 'Use `nitro-ui-windows run`, which bundles the JS into the build.'),
+        )
+      default:
+        throw new Error(`Unknown command: ${command}. Run \`nitro-ui-windows --help\` for available commands.`)
+    }
+  }
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error)
+  console.error(message)
+  process.exitCode = 1
+}
