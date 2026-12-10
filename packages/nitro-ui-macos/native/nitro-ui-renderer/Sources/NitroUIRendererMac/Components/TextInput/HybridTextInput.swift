@@ -1,6 +1,5 @@
 internal import AppKit
 internal import Foundation
-internal import NitroLayout
 internal import NitroModules
 
 final class HybridTextInput: HybridTextInputSpec {
@@ -189,7 +188,7 @@ final class HybridTextInput: HybridTextInputSpec {
   }
 
   private func invalidateLayout() {
-    NLMarkDirty(layoutNode.ref)
+    layoutNode.markDirty()
     let currentListeners = Array(layoutListeners.values)
     for listener in currentListeners {
       do {

@@ -35,6 +35,7 @@ const releaseModuleSchema = z.object({
       z.enum(['ios', 'android']),
       z.boolean(),
       appPluginsSchema,
+      z.string(),
     ]),
     output: z.unknown(),
   }),
@@ -49,6 +50,7 @@ const { values } = parseArgs({
     output: { type: 'string' },
     'asset-catalog': { type: 'string' },
     'framework-source': { type: 'string' },
+    'sourcemap-output': { type: 'string' },
     'react-compiler': { type: 'string' },
     root: { type: 'string' },
     plugins: { type: 'string' },
@@ -61,6 +63,7 @@ const entry = values.entry
 const output = values.output
 const assetCatalog = values['asset-catalog']
 const frameworkSource = values['framework-source']
+const sourceMapOutput = values['sourcemap-output']
 const reactCompiler = values['react-compiler'] !== 'false'
 const root = values.root
 const plugins = values.plugins
@@ -75,13 +78,13 @@ if (
 const appPlugins = appPluginsSchema.parse({ root: root, entries: JSON.parse(plugins) })
 
 if (mode === 'release') {
-  if (frameworkSource === undefined) {
-    throw new Error('bundleWorker in release mode requires --framework-source.')
+  if (frameworkSource === undefined || sourceMapOutput === undefined) {
+    throw new Error('bundleWorker in release mode requires --framework-source and --sourcemap-output.')
   }
   const releaseEntry = join(bundlerDir, 'src/release.ts')
   const imported: unknown = await import(releaseEntry)
   const releaseApi = releaseModuleSchema.parse(imported)
-  await releaseApi.bundleStaticFramework(entry, output, frameworkSource, assetCatalog, 'ios', reactCompiler, appPlugins)
+  await releaseApi.bundleStaticFramework(entry, output, frameworkSource, assetCatalog, 'ios', reactCompiler, appPlugins, sourceMapOutput)
 } else if (mode === 'debug') {
   const bundleEntry = join(bundlerDir, 'src/bundle.ts')
   const imported: unknown = await import(bundleEntry)

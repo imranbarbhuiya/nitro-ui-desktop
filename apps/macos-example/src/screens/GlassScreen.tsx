@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   isLiquidGlassSupported,
   LiquidGlassContainerView,
@@ -6,7 +6,7 @@ import {
   type LiquidGlassColorScheme,
   type LiquidGlassEffect,
 } from 'nitro-ui-glass'
-import { TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { TapGestureRecognizer, Text, View, type ViewSpec } from 'nitro-ui-renderer'
 import { useExampleTheme } from '../theme'
 
 export interface GlassBridgeApi {
@@ -19,6 +19,11 @@ export interface GlassBridgeApi {
   setCornerRadius: (radius: number) => void
   setAnimated: (animated: boolean, durationMs?: number) => void
   getChildTaps: () => number
+  /** Sets the Glass Orb's scale on both axes. */
+  setOrbScale: (scale: number) => void
+  setOrbOpacity: (opacity: number) => void
+  /** The Glass Orb's horizontal scale as its view reports it, or -1 before it mounts. */
+  getOrbScale: () => number
 }
 
 declare global {
@@ -35,6 +40,7 @@ export function GlassScreen() {
   const [cornerRadius, setCornerRadius] = useState(22)
   const [animation, setAnimation] = useState<{ animated: boolean; durationMs?: number }>({ animated: false })
   const [childTaps, setChildTaps] = useState(0)
+  const orbRef = useRef<ViewSpec | null>(null)
 
   useEffect(() => {
     globalThis.__nitroGlassBridge = {
@@ -61,6 +67,13 @@ export function GlassScreen() {
         setAnimation({ animated: next, durationMs })
       },
       getChildTaps: () => childTaps,
+      setOrbScale: (scale) => {
+        orbRef.current?.setScale(scale, scale, 1)
+      },
+      setOrbOpacity: (opacity) => {
+        if (orbRef.current !== null) orbRef.current.opacity = opacity
+      },
+      getOrbScale: () => orbRef.current?.scale.x ?? -1,
     }
     return () => {
       globalThis.__nitroGlassBridge = undefined
@@ -172,6 +185,9 @@ export function GlassScreen() {
           </LiquidGlassView>
 
           <LiquidGlassView
+            ref={(view) => {
+              orbRef.current = view
+            }}
             effect="regular"
             interactive={true}
             colorScheme={colorScheme}

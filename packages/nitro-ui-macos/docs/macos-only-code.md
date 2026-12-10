@@ -187,7 +187,7 @@ Every build stamps the macOS SDK version onto the app executable. macOS 26 and n
 
 ## Open links with `Linking.openURL`
 
-On macOS, `Linking.openURL` from `nitro-ui-core` hands the URL to the app registered for its scheme, the same as on iOS: `https:` opens the default browser, `mailto:` the mail app, and custom schemes the app that claims them. Its promise rejects for two kinds of input, before anything is opened:
+On macOS, `Linking.openURL` from `nitro-links` hands the URL to the app registered for its scheme, the same as on iOS: `https:` opens the default browser, `mailto:` the mail app, and custom schemes the app that claims them. Its promise rejects for two kinds of input, before anything is opened:
 
 - `file:` URLs. Open files with [`DesktopShell.openPath`](desktop-apis/shell.md) from `nitro-ui-desktop`.
 - Strings without a scheme, such as `example.com` or `/tmp/notes.txt`.
@@ -195,7 +195,7 @@ On macOS, `Linking.openURL` from `nitro-ui-core` hands the URL to the app regist
 It also rejects with `No app could open <url>: <reason>` when no app opens the URL. A string Foundation can't parse as a URL at all, such as an empty string or `http://[`, throws `<url> is not a valid URL.` when you call it, instead of rejecting.
 
 ```tsx
-import { Linking } from 'nitro-ui-core'
+import { Linking } from 'nitro-links'
 
 const allowed = new Set(['https:', 'mailto:'])
 

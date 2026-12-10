@@ -3,6 +3,7 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symli
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { assertInsideStage, linkPath } from '../src/files'
+import { packageDirectory, packageRoot } from '../src/packageDirectory'
 import { prepareMacOS } from '../src/prepare'
 
 let root: string
@@ -43,10 +44,31 @@ describe('prepare staging', () => {
     const coreFiles = await readdir(join(native, 'nitro-ui-core/Sources/NitroUICore'))
     expect(coreFiles).not.toContain('Removed.swift')
     // Mac replacements point into this package's native overlays, everything else into the installed upstream package.
-    const linking = await readlink(join(native, 'nitro-ui-core/Sources/NitroUICore/HybridLinking.swift'))
-    expect(linking).toBe(resolve(import.meta.dir, '../native/nitro-ui-core/Sources/NitroUICoreMac/HybridLinking.swift'))
+    const displayLink = await readlink(join(native, 'nitro-ui-core/Sources/NitroUICore/AnimationFrameDisplayLink.swift'))
+    expect(displayLink).toBe(resolve(import.meta.dir, '../native/nitro-ui-core/Sources/NitroUICoreMac/AnimationFrameDisplayLink.swift'))
+    // Linking moved to nitro-links in NitroUI 0.5.0.
+    expect(coreFiles).not.toContain('HybridLinking.swift')
     const manifest = await readFile(join(root, '.nitro/macos/NitroUIApp/Package.swift'), 'utf8')
     expect(manifest).toContain('.package(path: "../native/nitro-ui-dev")')
+  }, 60_000)
+
+  test('links nitro-links with the AppKit Linking in place of its UIKit sources', async () => {
+    const installed = packageDirectory('nitro-links', [packageRoot()])
+    await mkdir(join(root, 'node_modules'), { recursive: true })
+    await symlink(installed, join(root, 'node_modules/nitro-links'))
+    await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'staging-app', dependencies: { 'nitro-links': '0.5.0' } }))
+    try {
+      const result = await prepareMacOS(root, { quiet: true })
+      expect(result.includedModules.map((module) => module.packageName)).toEqual(['nitro-links'])
+      const staged = join(root, '.nitro/macos/native/app-nitrolinks')
+      expect(await readlink(join(staged, 'ios'))).toBe(resolve(import.meta.dir, '../native/nitro-links/ios'))
+      expect(await readlink(join(staged, 'nitrogen'))).toBe(join(await realpath(installed), 'nitrogen'))
+      const manifest = await readFile(join(root, '.nitro/macos/NitroUIApp/Package.swift'), 'utf8')
+      expect(manifest).toContain('.product(name: "NitroLinks", package: "app-nitrolinks")')
+    } finally {
+      await rm(join(root, 'node_modules'), { recursive: true, force: true })
+      await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'staging-app' }))
+    }
   }, 60_000)
 
   test('a Release prepare leaves the dev tools out of the app package', async () => {

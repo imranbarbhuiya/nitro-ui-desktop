@@ -61,9 +61,10 @@ describe('discoverMacModules', () => {
         JSON.stringify({
           name: 'consumer',
           dependencies: {
-            'nitro-mmkv': '0.4.0',
+            'nitro-links': '0.5.0',
+            'nitro-mmkv': '0.5.0',
             'nitro-ui-desktop': '0.0.1',
-            'nitro-ui-glass': '0.4.0',
+            'nitro-ui-glass': '0.5.0',
             'ios-only-camera': '1.0.0',
             'android-only-mod': '1.0.0',
           },
@@ -73,12 +74,23 @@ describe('discoverMacModules', () => {
       // 1. Cross-platform module with macOS in Package.swift (like nitro-mmkv)
       const mmkvDir = join(dir, 'node_modules/nitro-mmkv')
       await mkdir(mmkvDir, { recursive: true })
-      await writeFile(join(mmkvDir, 'package.json'), JSON.stringify({ name: 'nitro-mmkv', version: '0.4.0' }))
+      await writeFile(join(mmkvDir, 'package.json'), JSON.stringify({ name: 'nitro-mmkv', version: '0.5.0' }))
       await writeFile(
         join(mmkvDir, 'nitro.json'),
         JSON.stringify({ environment: 'bare', cxxNamespace: ['storage'], apple: { moduleName: 'NitroStorage' } }),
       )
       await writeFile(join(mmkvDir, 'Package.swift'), 'let package = Package(name: "NitroStorage", platforms: [.iOS(.v16), .macOS(.v13)])')
+
+      // 1b. Module whose UIKit sources nitro-ui-macos replaces (nitro-links' ios/)
+      const linksDir = join(dir, 'node_modules/nitro-links')
+      await mkdir(join(linksDir, 'ios'), { recursive: true })
+      await writeFile(join(linksDir, 'package.json'), JSON.stringify({ name: 'nitro-links', version: '0.5.0' }))
+      await writeFile(
+        join(linksDir, 'nitro.json'),
+        JSON.stringify({ environment: 'bare', cxxNamespace: ['links'], apple: { moduleName: 'NitroLinks' } }),
+      )
+      await writeFile(join(linksDir, 'Package.swift'), 'let package = Package(name: "NitroLinks", platforms: [.iOS(.v16), .macOS(.v13)])')
+      await writeFile(join(linksDir, 'ios/HybridLinking.swift'), 'internal import UIKit\n')
 
       // 2. macOS-only module using nitro-macos.json (like nitro-ui-desktop)
       const desktopDir = join(dir, 'node_modules/nitro-ui-desktop')
@@ -93,7 +105,7 @@ describe('discoverMacModules', () => {
       // 3. Upstream iOS-only Package.swift satisfied by nitro-ui-macos overlay (nitro-ui-glass)
       const glassDir = join(dir, 'node_modules/nitro-ui-glass')
       await mkdir(glassDir, { recursive: true })
-      await writeFile(join(glassDir, 'package.json'), JSON.stringify({ name: 'nitro-ui-glass', version: '0.4.0' }))
+      await writeFile(join(glassDir, 'package.json'), JSON.stringify({ name: 'nitro-ui-glass', version: '0.5.0' }))
       await writeFile(
         join(glassDir, 'nitro.json'),
         JSON.stringify({ environment: 'bare', cxxNamespace: ['glass'], apple: { moduleName: 'NitroGlass' } }),
@@ -139,6 +151,7 @@ describe('discoverMacModules', () => {
       }))
       expect(includedNames).toEqual([
         { name: 'Greeter', packageName: 'greeter', overlay: false, source: 'configured' },
+        { name: 'NitroLinks', packageName: 'nitro-links', overlay: false, source: 'dependency' },
         { name: 'NitroStorage', packageName: 'nitro-mmkv', overlay: false, source: 'dependency' },
         { name: 'NitroDesktop', packageName: 'nitro-ui-desktop', overlay: false, source: 'dependency' },
         { name: 'NitroGlass', packageName: 'nitro-ui-glass', overlay: true, source: 'dependency' },

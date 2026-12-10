@@ -1,3 +1,4 @@
+import { Linking } from 'nitro-links'
 import { Keyboard } from 'nitro-ui-renderer'
 import { getHostWindow } from './hostContext'
 
@@ -21,6 +22,8 @@ export interface ParityTestBridge {
   pushHiddenHeader: () => void
   openSheet: () => void
   goBack: () => void
+  /** `Linking.openURL` from the `nitro-links` package. */
+  openURL: (url: string) => Promise<void>
 }
 
 declare global {
@@ -108,5 +111,6 @@ export function installParityTestBridge(): void {
     goBack: () => {
       screenActions.goBack()
     },
+    openURL: (url: string) => Linking.openURL(url),
   }
 }

@@ -8,6 +8,7 @@ const VALID_STATUSES = new Set(['works', 'Mac equivalent', 'no-op by design', 'm
 
 const TRACKED_PACKAGES = [
   'nitro-ui-core',
+  'nitro-links',
   'nitro-ui-runtime',
   'nitro-networking',
   'nitro-ui-dev',
@@ -130,7 +131,7 @@ function parseParityMarkdown(markdown: string): {
 }
 
 describe('PARITY.md drift check', () => {
-  test('every spec member in NitroUI 0.4.0 packages has an exact valid entry in PARITY.md', () => {
+  test('every spec member in NitroUI 0.5.0 packages has an exact valid entry in PARITY.md', () => {
     const parityPath = resolve(import.meta.dir, '../PARITY.md')
     const parityText = readFileSync(parityPath, 'utf8')
 

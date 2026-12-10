@@ -86,7 +86,7 @@ export const fromPlugin = greeting
     }
   })
 
-  test('the release build worker passes them to bundleStaticFramework', async () => {
+  test('the release build worker passes them and the source map path to bundleStaticFramework', async () => {
     const root = await mkdtemp(join(tmpdir(), 'nitro-macos-plugins-release-'))
     try {
       // A stand-in bundler that records what the worker calls it with.
@@ -112,6 +112,7 @@ export function bundleStaticFramework(...args: unknown[]) {
           '--output', output,
           '--asset-catalog', join(root, 'Images.xcassets'),
           '--framework-source', join(root, 'NitroUIFramework.c'),
+          '--sourcemap-output', join(root, 'main.hbc.map'),
           '--react-compiler', 'true',
           '--root', root,
           '--plugins', JSON.stringify(plugins),
@@ -130,6 +131,7 @@ export function bundleStaticFramework(...args: unknown[]) {
         'ios',
         true,
         { root: root, entries: plugins },
+        join(root, 'main.hbc.map'),
       ])
     } finally {
       await rm(root, { recursive: true, force: true })

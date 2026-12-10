@@ -41,6 +41,7 @@ Native module <path>/nitro.json must have a unique module name and C++ namespace
 | Package | How it links |
 | --- | --- |
 | `nitro-ui-glass` | Links when it is installed, unless you list it in `nativeModules.exclude`, using the AppKit implementation that ships in `nitro-ui-macos`. |
+| `nitro-links` | Links with an AppKit replacement for its `ios/HybridLinking.swift`, which opens URLs with `NSWorkspace`. See [Open links with `Linking.openURL`](macos-only-code.md#open-links-with-linkingopenurl). |
 | `nitro-mmkv` | Links with a replacement for its `ios/MMKVPlatform.mm`. Data goes to `~/Library/Application Support/<bundleId>/mmkv`, or a folder named after the process when the app has no bundle ID, instead of `Documents`. |
 | `nitro-ui-desktop` | Links on macOS only. It ships `nitro-macos.json`, so `nitro-ui prepare` ignores it on iOS and Android. |
 
@@ -72,8 +73,8 @@ Run `bun run macos:prepare` after you change either list.
 
 | Library | Result |
 | --- | --- |
-| `nitro-networking` 0.4.0, `nitro-ui-glass` 0.4.0 | Work. |
-| `nitro-mmkv` 0.4.0 | Works. Data is stored in Application Support under the app's bundle identifier, in `mmkv/`. |
+| `nitro-links` 0.5.0, `nitro-networking` 0.5.0, `nitro-ui-glass` 0.5.0 | Work. |
+| `nitro-mmkv` 0.5.0 | Works. Data is stored in Application Support under the app's bundle identifier, in `mmkv/`. |
 | `nitro-sqlite` 11.0.0-alpha.1 | Works with `nativeModules.include`. Outside the App Sandbox it defaults to Documents, so set `NitroSQLite_DatabaseLocation` to `ApplicationSupport` in `macos/Info.plist` and pass your own `location`. |
 | `nitro-motion` 0.1.0, `@nitro-ui-native-components/pressable` 0.1.0 | JavaScript only. They load and render. |
 | `nitro-keychain` 0.1.0 | Compiles and links. |
@@ -124,3 +125,61 @@ Use this when the module should link on macOS and stay invisible to `nitro-ui pr
 4. Make the JavaScript entry safe to import on iOS and Android: don't look up native objects while the module loads, and check the platform before each call.
 
 `nitro-ui-desktop` is built this way. Its `specs` script copies `nitro-macos.json` to `nitro.json` only while Nitrogen runs.
+
+### Measure a native view
+
+A native view gets its frame from the `layout` prop. A view whose content has a size of its own, such as a system control, can report that size to the layout engine, which uses it for each dimension `layout` leaves open. Create the view's `LayoutNode` with a measure function. It receives the space available for the content in points, without the node's padding and border, and a constraint for each dimension: `NLMeasureExactly` fixes it, `NLMeasureAtMost` limits it, and `NLMeasureUndefined` leaves it open.
+
+```swift
+internal import AppKit
+internal import NitroLayout
+internal import NitroUIRenderer
+
+// FlippedView gives the control a top-left origin and the renderer's view hooks.
+final class SegmentsHost: FlippedView {
+  let control = NSSegmentedControl()
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    control.autoresizingMask = [.width, .height]
+    addSubview(control)
+  }
+
+  required init?(coder: NSCoder) { nil }
+}
+
+final class HybridSegments: HybridSegmentsSpec {
+  typealias AllowedChildrenType = Never
+
+  let view: SegmentsHost
+  let layoutNode: LayoutNode
+  var parentReference: (any HybridViewSpec)?
+  var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
+
+  override init() throws {
+    let host = SegmentsHost(frame: .zero)
+    let control = host.control
+    view = host
+    layoutNode = LayoutNode(measure: { width, widthMode, height, heightMode in
+      let size = control.fittingSize
+      var measured = NLSize(width: Float(ceil(size.width)), height: Float(ceil(size.height)))
+      if widthMode == NLMeasureExactly {
+        measured.width = width
+      } else if widthMode == NLMeasureAtMost {
+        measured.width = min(measured.width, width)
+      }
+      if heightMode == NLMeasureExactly {
+        measured.height = height
+      } else if heightMode == NLMeasureAtMost {
+        measured.height = min(measured.height, height)
+      }
+      return measured
+    })
+    try super.init()
+  }
+}
+```
+
+The node keeps the measure function for as long as it lives, so capture the AppKit control in it, not the hybrid view that owns the node. To place content inside the padding, read `layoutNode.contentInsets` in `setFrame`.
+
+The engine keeps a measured size until the node is marked dirty. Call `layoutNode.markDirty()` in each prop setter that changes the content's size; the renderer runs layout at the end of the React update and measures the view again. `nitro-ui-desktop`'s controls measure themselves this way. The same `LayoutNode` API exists on iOS since NitroUI 0.5.0, with `UIEdgeInsets` for `contentInsets`.

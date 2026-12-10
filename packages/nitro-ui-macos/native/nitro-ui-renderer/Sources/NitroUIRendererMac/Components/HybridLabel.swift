@@ -406,7 +406,7 @@ final class HybridLabel: HybridLabelSpec {
     NitroMaskedView.invalidateMask(containing: view)
 
     // When only single-line text changed and the measured size under every constraint cached
-    // since the last `NLMarkDirty` is identical (for example a fixed-width counter or stretched
+    // since the last `markDirty()` is identical (for example a fixed-width counter or stretched
     // list label), skip marking the Starlight tree dirty. `sizeThatFits` caches the CTLine reused
     // by `updateLayer()`. `applyRenderedContent` already incremented `contentVersion` and set
     // `needsDisplay = true`, so the label still redraws.
@@ -418,6 +418,6 @@ final class HybridLabel: HybridLabelSpec {
     }
 
     measureState.reset()
-    NLMarkDirty(layoutNode.ref)
+    layoutNode.markDirty()
   }
 }

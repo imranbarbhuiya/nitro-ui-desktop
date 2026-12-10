@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
-import { Linking } from 'nitro-ui-core'
+import { Linking } from 'nitro-links'
 import { isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
 import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
 import { Platform } from 'nitro-ui-macos'

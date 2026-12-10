@@ -45,7 +45,7 @@ nitro-ui-macos create <AppName> [--no-install] [--package <spec>]
 | `--no-install` | Off | Skip `bun install` and `prepare`. Run them yourself later. |
 | `--package <spec>` | The running `nitro-ui-macos` version | Dependency spec written for `nitro-ui-macos` in the new `package.json`, such as a version, a tarball path, or a git URL. |
 
-`create` runs `bunx create-nitro-ui@0.4.0 <dir> --no-install`, adds `nitro-ui-macos` to `dependencies`, runs `init`, then runs `bun install` and `prepare`.
+`create` runs `bunx create-nitro-ui@0.5.0 <dir> --no-install`, adds `nitro-ui-macos` to `dependencies`, runs `init`, then runs `bun install` and `prepare`.
 
 ## `init`
 
@@ -124,7 +124,7 @@ The app is written to `macos/build/debug/<Name>.app` or `macos/build/release/<Na
 
 1. Checks for macOS, `xcrun`, the macOS SDK, and Swift 6.4 or newer.
 2. Runs `prepare`.
-3. Bundles the JavaScript and assets. Release builds compile it to `main.hbc` and generate a Static Hermes framework object.
+3. Bundles the JavaScript and assets. Release builds compile it to `main.hbc`, write its source map to `.nitro/macos/bundle/release/main.hbc.map`, and generate a Static Hermes framework object.
 4. Runs `swift build` for the app's product.
 5. Copies the executable, stamps the SDK version with `xcrun vtool`, and strips it in Release.
 6. Installs the app icon, writes `Info.plist`, and compiles asset catalogs.

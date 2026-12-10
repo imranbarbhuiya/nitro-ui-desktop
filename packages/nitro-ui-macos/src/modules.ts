@@ -40,6 +40,15 @@ const FRAMEWORK_PACKAGES = new Set([
 /** Optional upstream packages whose Mac native sources are supplied by nitro-ui-macos overlays. */
 const OVERLAY_MODULES = new Set(['nitro-ui-glass'])
 
+/**
+ * Mac replacements for top-level directories of upstream native modules, by package name and entry, relative to
+ * nitro-ui-macos's `native/`. The rest of the module, including its `Package.swift`, links as it is.
+ */
+export const MODULE_ENTRY_OVERLAYS: Record<string, Record<string, string>> = {
+  'nitro-links': { ios: 'nitro-links/ios' },
+  'nitro-mmkv': { ios: 'nitro-mmkv/ios' },
+}
+
 export interface DiscoveredMacModule {
   packageName: string
   directory: string
@@ -185,11 +194,18 @@ export function unconditionalIOSImport(source: string): string | undefined {
 
 const nonSourceDirectories = new Set(['node_modules', 'nitrogen', 'android', 'example', 'examples', 'Tests', 'tests'])
 
-/** NitroUI's module template declares macOS in every Package.swift, so a module supports macOS only if its sources also build there. */
-async function findIOSOnlyImport(directory: string): Promise<{ file: string; framework: string } | undefined> {
+/**
+ * NitroUI's module template declares macOS in every Package.swift, so a module supports macOS only if its sources also
+ * build there. `replaced` names top-level entries that a Mac overlay replaces, which aren't checked.
+ */
+async function findIOSOnlyImport(
+  directory: string,
+  replaced: ReadonlySet<string> = new Set(),
+): Promise<{ file: string; framework: string } | undefined> {
   const entries = await readdir(directory, { withFileTypes: true })
   for (const entry of entries) {
     const path = join(directory, entry.name)
+    if (replaced.has(entry.name)) continue
     if (entry.isDirectory()) {
       if (entry.name.startsWith('.') || nonSourceDirectories.has(entry.name)) continue
       const found = await findIOSOnlyImport(path)
@@ -381,7 +397,8 @@ export async function discoverMacModules(
       continue
     }
 
-    const iosImport = forced ? undefined : await findIOSOnlyImport(directory)
+    const replacedEntries = new Set(Object.keys(MODULE_ENTRY_OVERLAYS[entry.packageName] ?? {}))
+    const iosImport = forced ? undefined : await findIOSOnlyImport(directory, replacedEntries)
     if (iosImport !== undefined) {
       skipped.push({
         packageName: entry.packageName,

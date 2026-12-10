@@ -1,6 +1,6 @@
-# NitroUI 0.4.0 macOS Feature Parity
+# NitroUI 0.5.0 macOS Feature Parity
 
-This matrix tracks every member of every Nitrogen spec in NitroUI `0.4.0` (`nitro-ui-core`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`) and compares `nitro-ui-macos` against iOS.
+This matrix tracks every member of every Nitrogen spec in NitroUI `0.5.0` (`nitro-ui-core`, `nitro-links`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`) and compares `nitro-ui-macos` against iOS.
 
 `test/parity.test.ts` parses every `.nitro.ts` spec in these packages and fails if any spec member is missing from or drifts out of this document.
 
@@ -17,7 +17,6 @@ Status legend:
 | `AnimationFrameScheduler` | `constructor` | `works` | CoreVideo display link with main-display and timer fallbacks |
 | `AnimationFrameScheduler` | `requestAnimationFrame()` | `works` | Falls back to `CGMainDisplayID()` when display is asleep and 60 Hz timer on headless hosts; a frame that overruns gets the newest timestamp instead of a backlog; pauses while the app is hidden |
 | `AnimationFrameScheduler` | `cancelAnimationFrame()` | `works` | Cancels pending callback and stops display link when idle |
-| `Linking` | `static openURL()` | `works` | Opens URLs through `NSWorkspace.shared.open(_:configuration:)` without blocking the main thread; rejects `file:` URLs (use `DesktopShell.openPath`) and scheme-less strings, like iOS rejects URLs no app can open |
 | `Logger` | `static debug()` | `works` | Shared Apple `os.Logger` implementation |
 | `Logger` | `static info()` | `works` | Shared Apple `os.Logger` implementation |
 | `Logger` | `static warn()` | `works` | Shared Apple `os.Logger` implementation |
@@ -51,12 +50,20 @@ Status legend:
 | `Performance` | `constructor` | `works` | Shared Apple monotonic clock |
 | `Performance` | `timeOrigin` | `works` | Shared Apple monotonic clock |
 | `Performance` | `now()` | `works` | Shared Apple monotonic clock |
-| `Platform` | `static OS` | `Mac equivalent` | Native spec returns `.ios` for unmodified 0.4.0 dev server protocol; JS bundler plugin replaces static and runtime `Platform.OS` with `'macos'` |
+| `Platform` | `static OS` | `Mac equivalent` | Native spec returns `.ios` for unmodified 0.5.0 dev server protocol; JS bundler plugin replaces static and runtime `Platform.OS` with `'macos'` |
 | `Timers` | `constructor` | `works` | Shared Apple dispatch timers |
 | `Timers` | `setTimeout()` | `works` | Shared Apple dispatch timers |
 | `Timers` | `clearTimeout()` | `works` | Shared Apple dispatch timers |
 | `Timers` | `setInterval()` | `works` | Shared Apple dispatch timers |
 | `Timers` | `clearInterval()` | `works` | Shared Apple dispatch timers |
+
+## nitro-links
+
+`Linking` moved here from `nitro-ui-core` in NitroUI 0.5.0. `prepare` links the package when the app depends on it, with an AppKit `HybridLinking` in place of its UIKit one.
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `Linking` | `static openURL()` | `works` | Opens URLs through `NSWorkspace.shared.open(_:configuration:)` without blocking the main thread; rejects `file:` URLs (use `DesktopShell.openPath`) and scheme-less strings, like iOS rejects URLs no app can open |
 
 ## nitro-ui-runtime
 
@@ -64,7 +71,7 @@ Status legend:
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| `JSRuntime` / `PreparedJavaScript` / `NitroUIRuntimeCxx` | `works` | Linked directly from upstream `nitro-ui-runtime@0.4.0` |
+| `JSRuntime` / `PreparedJavaScript` / `NitroUIRuntimeCxx` | `works` | Linked directly from upstream `nitro-ui-runtime@0.5.0` |
 | `NitroUIAppDelegate` | `Mac equivalent` | AppKit `NSApplicationDelegate` lifecycle, standard main menu (About, Services, Hide, Zoom, Full Screen, Bring All to Front), reopen, opened URLs kept until a handler is set, memory pressure, runtime reload that keeps the window frame, and Debug `DevLoader` hook |
 | JS globals (`console`, `URL`, `fetch`, `WebSocket`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed identically via upstream `nitro-ui-runtime` JS entry |
 
@@ -75,7 +82,7 @@ Status legend:
 | `FetchCancellation` | `constructor` | `works` | Shared Apple `URLSession` networking |
 | `FetchCancellation` | `cancelled` | `works` | Shared Apple `URLSession` networking |
 | `FetchCancellation` | `cancel()` | `works` | Shared Apple `URLSession` networking |
-| `Networking` | `static fetch()` | `works` | Shared Apple `URLSession` networking |
+| `Networking` | `static fetch()` | `works` | Shared Apple `URLSession` networking; responses store cookies in `HTTPCookieStorage.shared` and later requests send them, `handleCookies: false` (`credentials: 'omit'` in `fetch`) does neither, and a redirect to another origin drops caller-supplied `Authorization` and `Cookie` headers |
 | `Response` | `headers` | `works` | Shared Apple `URLSession` networking |
 | `Response` | `headerEntries` | `works` | Shared Apple `URLSession` networking |
 | `Response` | `status` | `works` | Shared Apple `URLSession` networking |
@@ -346,7 +353,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `View` | `cornerCurve` | `works` | Supports `circular` and `continuous` corner curves |
 | `View` | `setTranslation()` | `works` | Sets and animates 3D translation |
 | `View` | `translation` | `works` | Reads current translation |
-| `View` | `setScale()` | `works` | Sets and animates 3D scale |
+| `View` | `setScale()` | `works` | Sets and animates 3D scale; a Liquid Glass view keeps its scale after its opacity returns from 0, which iOS fixed in NitroUI 0.5.0 |
 | `View` | `scale` | `works` | Reads current scale |
 | `View` | `setRotation()` | `works` | Sets and animates Z rotation in degrees |
 | `View` | `rotation` | `works` | Reads current rotation in degrees |
