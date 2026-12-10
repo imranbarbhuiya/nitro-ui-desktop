@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import project from 'virtual:project-data';
 
 export function WhereItRuns() {
@@ -17,9 +18,9 @@ export function WhereItRuns() {
 						builds, signing, notarization and <code>.dmg</code> packaging from the CLI.
 					</p>
 					<p>
-						<a className="textlink" href="/docs/parity">
+						<Link className="textlink" params={{ _splat: 'parity' }} to="/docs/$">
 							See what works on macOS
-						</a>
+						</Link>
 					</p>
 				</div>
 				<div>

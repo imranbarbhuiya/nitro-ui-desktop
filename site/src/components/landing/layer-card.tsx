@@ -1,3 +1,5 @@
+import { Link } from '@tanstack/react-router';
+
 import { hues, layersByKey } from './data';
 import { Code } from './highlight';
 import { Inline, listOf } from './inline';
@@ -51,7 +53,7 @@ export function LayerCard({
 				<Inline text={layer.note} />
 			</p>
 			<div className="card-foot">
-				<a href={layer.href}>Read the guide</a>
+				<Link to={layer.href}>Read the guide</Link>
 				<div className="step">
 					<button aria-label="Previous part" onClick={() => onStep(-1)} type="button">
 						Previous

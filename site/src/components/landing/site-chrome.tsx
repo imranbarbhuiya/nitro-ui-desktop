@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import { ThemeSwitch } from 'fumadocs-ui/layouts/shared/slots/theme-switch';
 
 import { LogoMark } from '@/components/logo';
@@ -15,7 +16,11 @@ export function SiteHeader() {
 				{site.name}
 			</a>
 			<nav aria-label="Main" className="nav">
-				<a href="/docs">Docs</a>
+				{/* Most visitors go to the docs next. A docs page renders only once its code has loaded, so fetch it as soon
+				as the page shows rather than when the link is hovered. */}
+				<Link params={{ _splat: '' }} preload="render" to="/docs/$">
+					Docs
+				</Link>
 				<a href={repositoryUrl}>GitHub</a>
 				<ThemeSwitch />
 			</nav>
@@ -31,7 +36,9 @@ export function SiteFooter() {
 					<a href={site.nitroUi}>NitroUI</a> is made by Margelo. NitroUI Desktop is maintained independently.
 				</p>
 				<nav aria-label="Footer">
-					<a href="/docs">Docs</a>
+					<Link params={{ _splat: '' }} to="/docs/$">
+						Docs
+					</Link>
 					<a href={repositoryUrl}>GitHub</a>
 					<a href={site.npm.macos}>nitro-ui-macos on npm</a>
 					<a href={site.npm.desktop}>nitro-ui-desktop on npm</a>

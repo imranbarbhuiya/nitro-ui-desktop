@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import project from 'virtual:project-data';
 
 import { CopyBlock } from './copy-command';
@@ -50,13 +51,13 @@ export function GetStarted() {
 			<p className="agent">
 				<code>create</code> and <code>init</code> also install an agent skill and add a macOS section to{' '}
 				<code>AGENTS.md</code>, so coding agents know how the target works. With{' '}
-				<a className="textlink" href="/docs/agent-driven-testing">
+				<Link className="textlink" params={{ _splat: 'agent-driven-testing' }} to="/docs/$">
 					agent-driven testing
-				</a>
+				</Link>
 				, an agent or an end-to-end test can drive the running app.{' '}
-				<a className="textlink" href="/docs/getting-started">
+				<Link className="textlink" params={{ _splat: 'getting-started' }} to="/docs/$">
 					Read the getting started guide
-				</a>
+				</Link>
 			</p>
 		</section>
 	);

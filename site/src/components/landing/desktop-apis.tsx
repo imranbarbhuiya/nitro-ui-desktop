@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { apiGroups } from './data';
@@ -64,9 +65,9 @@ export function DesktopApis() {
 					<SceneFrame href={item.href} key={item.href} />
 					<div className="file">
 						<code>{`import { ${item.imports} } from 'nitro-ui-desktop'`}</code>
-						<a className="textlink" href={item.href}>
+						<Link className="textlink" to={item.href}>
 							Read the guide
-						</a>
+						</Link>
 					</div>
 					<pre className="code">
 						<Code source={item.code} />
@@ -76,13 +77,13 @@ export function DesktopApis() {
 			<p className="controls-line">
 				It also ships AppKit controls as React components, from <code>Button</code> and <code>Slider</code> to{' '}
 				<code>DatePicker</code>, <code>SourceList</code> and <code>WindowToolbar</code>.{' '}
-				<a className="textlink" href="/docs/controls">
+				<Link className="textlink" params={{ _splat: 'controls' }} to="/docs/$">
 					See all controls
-				</a>{' '}
+				</Link>{' '}
 				or{' '}
-				<a className="textlink" href="/docs/parity">
+				<Link className="textlink" params={{ _splat: 'parity' }} to="/docs/$">
 					check feature parity
-				</a>
+				</Link>
 			</p>
 		</section>
 	);
