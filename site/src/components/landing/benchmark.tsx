@@ -4,7 +4,8 @@ import { site } from '@/lib/site';
 
 import { MediaDialog } from './media-dialog';
 
-export const benchAlt = 'Benchmark chart comparing NitroUI with AppKit, SwiftUI, GPUI, Electron, Tauri and Electrobun';
+export const benchAlt =
+	'Benchmark chart comparing NitroUI with AppKit, SwiftUI, GPUI, Rune, Electron, Tauri and Electrobun';
 
 /** The measured version, the machine and the date, such as "nitro-ui-macos 0.0.4, 14-inch MacBook Pro, Apple M3, measured 2026-12-09". */
 export function benchCaption() {
@@ -21,7 +22,7 @@ export function Benchmark() {
 				<div>
 					<h2 id="perf-title">Measured in the open</h2>
 					<p>
-						A separate benchmark builds the same list app with NitroUI, AppKit, SwiftUI, GPUI, Electron, Tauri and
+						A separate benchmark builds the same list app with NitroUI, AppKit, SwiftUI, GPUI, Rune, Electron, Tauri and
 						Electrobun in Release mode, measures each one with the same external runner, and says where NitroUI loses.
 					</p>
 					<a className="textlink" href={site.bench}>
