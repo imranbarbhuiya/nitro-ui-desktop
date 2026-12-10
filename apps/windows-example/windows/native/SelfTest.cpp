@@ -4,8 +4,9 @@
 // Starlight, a tap (a XAML hit test at the button's centre must reach the button, then the tap runs through the same
 // call a pointer release inside the view makes) and a UI Automation Invoke, an appearance change, an emulated display
 // scale change, a resize, the Gallery tab (selected through UI Automation: an SVG image, a Liquid Glass card, and
-// Linking refusing file: and shell: URLs), and finally the teardown. It sends no desktop input: UIA calls go to the
-// app's own automation peers. Every "after X, expect Y" check polls for Y (up to 5 s) instead of sleeping.
+// Linking refusing file: and shell: URLs), Linking opening a test URL scheme, and finally the teardown. It sends no
+// desktop input: UIA calls go to the app's own automation peers. Every "after X, expect Y" check polls for Y (up to 5 s)
+// instead of sleeping.
 //
 // Prints `SELF_TEST_RESULT:` and a JSON report (also written to NITRO_WINDOWS_SELF_TEST_OUTPUT when set), then exits
 // 0 when every check passed and 2 otherwise. NITRO_WINDOWS_SELF_TEST_SCREENSHOTS=<directory> saves light and dark
@@ -20,6 +21,7 @@
 #include <NitroWindows/AppHost.hpp>
 #include <UIAutomation.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 // The link launch check registers a test URL scheme under HKCU.
 #pragma comment(lib, "advapi32")
@@ -745,55 +747,60 @@ private:
   }
 
   void checkRefusals(Done done) {
-    // Spellings that try to get a file, a share, a shell folder or a system tool past Linking's checks. Checked natively
-    // with the refusal function itself, so nothing is launched even if one got through.
-    const std::vector<std::string> refused = {
-        " file:///C:/nitro-selftest-missing.exe",
-        "\tfile:///C:/nitro-selftest-missing.exe",
-        "%66ile:///C:/nitro-selftest-missing.exe",
-        "FILE:///C:/nitro-selftest-missing.exe",
-        "FiLe:///C:/nitro-selftest-missing.exe",
-        "\\\\host\\share\\nitro-selftest-missing.exe",
-        "//host/share/nitro-selftest-missing.exe",
-        "C:\\nitro-selftest-missing.exe",
-        "C:nitro-selftest-missing.exe",
-        "c|/nitro-selftest-missing.exe",
-        "fi\tle:///C:/nitro-selftest-missing.exe",
-        std::string("fi\0le:///C:/nitro-selftest-missing.exe", 39),
-        std::string("https://example.com/\0.exe", 25),
-        "\xef\xbd\x86ile:///C:/nitro-selftest-missing.exe",
-        "shell:startup",
-        "SHELL:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
-        "search-ms:query=nitro",
-        "search:query=nitro",
-        "ms-msdt:-id%20PCWDiagnostic",
-        "ms-officecmd:%7B%7D",
-        "its:C:/nitro-selftest-missing.chm::/x.htm",
-        "ms-its:C:/nitro-selftest-missing.chm::/x.htm",
-        "mk:@MSITStore:C:/nitro-selftest-missing.chm::/x.htm",
-        "hcp://system/nitro-selftest-missing",
+    // Spellings that try to get a file, a share, a shell folder, a system tool or an argument past Linking's checks, each
+    // with the reason it must be refused for. Checked natively with the refusal function itself, so nothing is launched
+    // even if one got through.
+    using namespace std::string_literals;
+    const std::string control = "spaces or control characters", noScheme = "has no scheme", file = "does not open file URLs";
+    const std::vector<std::pair<std::string, std::string>> refused = {
+        {" file:///C:/nitro-selftest-missing.exe", control},
+        {"\tfile:///C:/nitro-selftest-missing.exe", control},
+        {"%66ile:///C:/nitro-selftest-missing.exe", noScheme},
+        {"FILE:///C:/nitro-selftest-missing.exe", file},
+        {"FiLe:///C:/nitro-selftest-missing.exe", file},
+        {"\\\\host\\share\\nitro-selftest-missing.exe", noScheme},
+        {"//host/share/nitro-selftest-missing.exe", noScheme},
+        {"C:\\nitro-selftest-missing.exe", noScheme},
+        {"C:nitro-selftest-missing.exe", noScheme},
+        {"c|/nitro-selftest-missing.exe", noScheme},
+        {"fi\tle:///C:/nitro-selftest-missing.exe", control},
+        {"fi\0le:///C:/nitro-selftest-missing.exe"s, control},
+        {"https://example.com/\0.exe"s, control},
+        {"\xef\xbd\x86ile:///C:/nitro-selftest-missing.exe", noScheme},
+        {"shell:startup", "does not open shell: URLs"},
+        {"SHELL:::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "does not open shell: URLs"},
+        {"search-ms:query=nitro", "does not open search-ms: URLs"},
+        {"search:query=nitro", "does not open search: URLs"},
+        {"ms-msdt:-id%20PCWDiagnostic", "does not open ms-msdt: URLs"},
+        {"ms-officecmd:%7B%7D", "does not open ms-officecmd: URLs"},
+        {"its:C:/nitro-selftest-missing.chm::/x.htm", "does not open its: URLs"},
+        {"ms-its:C:/nitro-selftest-missing.chm::/x.htm", "does not open ms-its: URLs"},
+        {"mk:@MSITStore:C:/nitro-selftest-missing.chm::/x.htm", "does not open mk: URLs"},
+        {"hcp://system/nitro-selftest-missing", "does not open hcp: URLs"},
+        {"ms-appinstaller:?source=https://example.com/nitro-selftest-missing.appinstaller", "does not open ms-appinstaller: URLs"},
+        {"MS-CXH://nitro-selftest-missing", "does not open ms-cxh: URLs"},
+        {"ms-cxh-full://nitro-selftest-missing", "does not open ms-cxh-full: URLs"},
+        {"nitro-selftest:x=\"--flag=evil\"", "raw quote"},
+        {"https://example.com/?q=\"", "raw quote"},
+        {"mailto:someone@example.com?attach=C:/nitro-selftest-missing.txt", "attach files"},
+        {"mailto:someone@example.com?subject=x&Attachment=C:/nitro-selftest-missing.txt", "attach files"},
+        {"MAILTO:someone@example.com?ATTACH=C:/nitro-selftest-missing.txt", "attach files"},
+        {"mailto:someone@example.com?%61ttach=C:/nitro-selftest-missing.txt", "attach files"},
+        {"mailto:someone@example.com?subject=x;attach=C:/nitro-selftest-missing.txt", "attach files"},
+        {"https://example.com/" + std::string(32 * 1024, 'a'), "longer than 32 KB"},
     };
-    for (const auto& url : refused) {
+    for (const auto& [url, expected] : refused) {
       const auto reason = margelo::nitro::links::HybridLinking::refusalFor(url);
-      record("links: refuses " + printable(url), !reason.empty(), reason.empty() ? "allowed" : printable(reason));
+      const auto shown = url.size() > 80 ? printable(url.substr(0, 40)) + format("... (%zu bytes)", url.size()) : printable(url);
+      record("links: refuses " + shown + " (" + expected + ")", reason.find(expected) != std::string::npos,
+             reason.empty() ? "allowed" : printable(reason.size() > 200 ? reason.substr(0, 200) + "..." : reason));
     }
-    for (const std::string url : {"https://example.com/path?q=1", "mailto:someone@example.com"}) {
+    for (const std::string url : {"https://example.com/path?q=1", "mailto:someone@example.com", "mailto:someone@example.com?subject=attachment%20notes&body=attach",
+                                  "https://example.com/?attach=1"}) {
       const auto reason = margelo::nitro::links::HybridLinking::refusalFor(url);
       record("links: allows " + url, reason.empty(), reason.empty() ? "allowed" : reason);
     }
     done();
-  }
-
-  static bool elevated() {
-    HANDLE token = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
-      return false;
-    }
-    TOKEN_ELEVATION elevation{};
-    DWORD size = 0;
-    const bool result = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) && elevation.TokenIsElevated != 0;
-    CloseHandle(token);
-    return result;
   }
 
   static constexpr const wchar_t* kTestSchemeKey = L"Software\\Classes\\nitro-selftest";
@@ -826,72 +833,131 @@ private:
     return lines;
   }
 
+  /** Whether process `pid` runs elevated, or nullopt when its token cannot be read. */
+  static std::optional<bool> processElevated(DWORD pid) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (process == nullptr) {
+      return std::nullopt;
+    }
+    HANDLE token = nullptr;
+    std::optional<bool> result;
+    if (OpenProcessToken(process, TOKEN_QUERY, &token)) {
+      TOKEN_ELEVATION elevation{};
+      DWORD size = 0;
+      if (GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size)) {
+        result = elevation.TokenIsElevated != 0;
+      }
+      CloseHandle(token);
+    }
+    CloseHandle(process);
+    return result;
+  }
+
+  /** The process of Explorer's desktop (the desktop shell window), or 0 without one. */
+  static DWORD explorerProcess() {
+    DWORD pid = 0;
+    const HWND shell = GetShellWindow();
+    return shell != nullptr && GetWindowThreadProcessId(shell, &pid) != 0 ? pid : 0;
+  }
+
   /**
-   Opens `url` with Linking (natively, as JS would) and waits for the test scheme's handler: it must get exactly
-   `expected` as its one argument (a raw quote in the URL would have ended the argument early). `opens` false: the call
-   must be refused instead.
+   Opens `url` with Linking (natively, as JS would). `opens`: the test scheme's handler must get exactly `expected` as its
+   one argument (a raw quote in the URL would have ended the argument early); with `explorer`, Explorer must have started
+   it, with its own elevation rather than this process's. Otherwise the call must be refused with `expected` in its
+   message, and the handler must not run.
    */
   void launchTestUrl(const std::string& name, const std::string& url, const std::string& expected, const std::filesystem::path& output, bool opens,
-                     Done done) {
+                     bool explorer, Done done) {
     std::error_code ignored;
     std::filesystem::remove(output, ignored);
     auto promise = margelo::nitro::links::HybridLinking::openURL(url);
     waitUntil(
         [promise, output, opens] {
-          // The handler writes and closes the file before it exits; a complete file has its count and one line per URL.
-          return !promise.isPending() && (!opens || !promise.isResolved() || readLines(output).size() >= 2);
+          // The handler writes and closes the file before it exits; a complete file ends with its elevation line.
+          if (promise.isPending()) {
+            return false;
+          }
+          const auto lines = readLines(output);
+          return !opens || !promise.isResolved() || (!lines.empty() && lines.back().rfind("elevated=", 0) == 0);
         },
-        [this, promise, name, expected, output, opens, done](bool met) {
+        [this, promise, name, expected, output, opens, explorer, done](bool met) {
           std::string error;
           if (const auto* failure = promise.getErrorOrNull(); failure != nullptr && *failure != nullptr) {
             error = describe(*failure);
           }
+          const auto lines = readLines(output);
           if (!opens) {
-            record(name, !promise.isPending() && !promise.isResolved() && error.find("only http, https and mailto") != std::string::npos,
-                   (error.empty() ? std::string("not refused") : error) + waited(met));
+            record(name, !promise.isPending() && !promise.isResolved() && error.find(expected) != std::string::npos && lines.empty(),
+                   (error.empty() ? std::string("not refused") : error) + (lines.empty() ? "" : "; the handler ran") + waited(met));
             done();
             return;
           }
-          const auto lines = readLines(output);
-          const bool oneArgument = lines.size() == 2 && lines[0] == "1";
+          // Lines: the number of URL arguments, each of them, `parent=<pid>`, then `elevated=0|1`.
+          const bool oneArgument = lines.size() == 4 && lines[0] == "1";
           const std::string received = lines.size() >= 2 ? lines[1] : "";
-          record(name, promise.isResolved() && oneArgument && received == expected,
+          const std::string handler = lines.size() >= 2 ? lines[lines.size() - 2] + ", " + lines.back() : "";
+          std::string started = "handler " + handler;
+          bool startedOk = true;
+          if (explorer) {
+            const DWORD shell = explorerProcess();
+            const auto shellElevated = shell == 0 ? std::nullopt : processElevated(shell);
+            started += format("; Explorer pid %lu", static_cast<unsigned long>(shell)) +
+                       (shellElevated ? format(", elevated=%d", *shellElevated ? 1 : 0) : std::string(", token unreadable"));
+            startedOk = shell != 0 && handler == format("parent=%lu, ", static_cast<unsigned long>(shell)) +
+                                                     (shellElevated ? format("elevated=%d", *shellElevated ? 1 : 0) : lines.back());
+          }
+          record(name, promise.isResolved() && oneArgument && received == expected && startedOk,
                  promise.isPending() ? "still pending" + waited(met)
                  : !error.empty()    ? error
-                                     : format("the handler got %zu line(s), URL %s, expected %s", lines.size(), received.c_str(), expected.c_str()) + waited(met));
+                                     : format("the handler got %zu line(s), URL %s, expected %s; ", lines.size(), received.c_str(), expected.c_str()) +
+                                         started + waited(met));
           done();
         });
   }
 
   void checkLinkLaunch(Done done) {
-    // A URL actually opened, through a test scheme registered for this user and removed afterwards. Its handler is this
-    // executable, which writes what it received and exits without a window. Non-elevated, Linking uses the launcher;
-    // elevated (CI runners), it refuses schemes other than http, https and mailto. The shell path, forced with the test
-    // hook NITRO_WINDOWS_LINKING_SHELL_SCHEME, runs in both.
+    // URLs actually opened, through a test scheme registered for this user and removed afterwards (a stale key from an
+    // earlier run that timed out is removed first). Its handler is this executable, which writes what it received and
+    // exits without a window. Not elevated, Linking uses the launcher; elevated (CI runners), it refuses schemes other
+    // than http, https and mailto. The Explorer path, forced with setShellSchemeForTesting, runs in both; without a
+    // desktop shell (Explorer not running) it must refuse instead.
+    using margelo::nitro::links::HybridLinking;
     const auto output = std::filesystem::temp_directory_path() / ("nitro-selftest-link-" + std::to_string(GetCurrentProcessId()) + ".txt");
+    RegDeleteTreeW(HKEY_CURRENT_USER, kTestSchemeKey);
     if (!registerTestScheme(output)) {
       record("links: register the test scheme", false, "RegCreateKeyEx or RegSetValueEx failed");
       done();
       return;
     }
-    const bool isElevated = elevated();
+    const bool isElevated = HybridLinking::isElevated();
+    const bool hasExplorer = GetShellWindow() != nullptr;
     const auto finish = [output, done] {
-      SetEnvironmentVariableW(L"NITRO_WINDOWS_LINKING_SHELL_SCHEME", nullptr);
+      HybridLinking::setShellSchemeForTesting("");
       RegDeleteTreeW(HKEY_CURRENT_USER, kTestSchemeKey);
       std::error_code ignored;
       std::filesystem::remove(output, ignored);
       done();
     };
-    launchTestUrl(isElevated ? "links: elevated, a custom scheme is refused" : "links: the launcher opens a URL with its handler",
-                  "nitro-selftest:launcher?a=1&b=%22x%22", "nitro-selftest:launcher?a=1&b=%22x%22", output, !isElevated, [this, output, finish] {
-                    SetEnvironmentVariableW(L"NITRO_WINDOWS_LINKING_SHELL_SCHEME", L"nitro-selftest");
-                    // A raw quote must reach the handler encoded, not end its "%1" argument; encoded ones stay encoded.
-                    launchTestUrl("links: the shell path encodes a raw quote", "nitro-selftest:shell?x=\"--flag=evil\"", "nitro-selftest:shell?x=%22--flag=evil%22",
-                                  output, true, [this, output, finish] {
-                                    launchTestUrl("links: the shell path keeps encoded quotes and spaces encoded",
-                                                  "nitro-selftest:shell?x=%22%20--flag=evil%20%22", "nitro-selftest:shell?x=%22%20--flag=evil%20%22", output,
-                                                  true, finish);
-                                  });
+    const auto viaExplorer = [this, output, finish, hasExplorer] {
+      HybridLinking::setShellSchemeForTesting("nitro-selftest");
+      // Encoded quotes and spaces must reach the handler as they are, as one argument.
+      const std::string url = "nitro-selftest:explorer?x=%22%20--flag=evil%20%22";
+      if (hasExplorer) {
+        launchTestUrl("links: the Explorer path opens a URL with its handler, with Explorer's token", url, url, output, true, true, finish);
+      } else {
+        launchTestUrl("links: the Explorer path refuses without a desktop shell", url, "Explorer is not running", output, false, true, finish);
+      }
+    };
+    // Refused for every path before anything is launched; the launcher (not elevated) would pass it on as it is.
+    launchTestUrl(isElevated ? "links: a raw quote is refused (elevated)" : "links: a raw quote is refused before the launcher",
+                  "nitro-selftest:launcher?x=\"--flag=evil\"", "raw quote", output, false, false, [this, output, isElevated, viaExplorer] {
+                    if (isElevated) {
+                      launchTestUrl("links: elevated, a custom scheme is refused", "nitro-selftest:launcher?a=1&b=%22x%22", "only http, https and mailto", output,
+                                    false, false, viaExplorer);
+                    } else {
+                      launchTestUrl("links: the launcher opens a URL with its handler", "nitro-selftest:launcher?a=1&b=%22x%22",
+                                    "nitro-selftest:launcher?a=1&b=%22x%22", output, true, false, viaExplorer);
+                    }
                   });
   }
 
@@ -974,9 +1040,29 @@ private:
   bool _finished = false;
 };
 
+/** The process that started this one, or 0. */
+DWORD parentProcess() {
+  const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) {
+    return 0;
+  }
+  PROCESSENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+  DWORD parent = 0;
+  for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+    if (entry.th32ProcessID == GetCurrentProcessId()) {
+      parent = entry.th32ParentProcessID;
+      break;
+    }
+  }
+  CloseHandle(snapshot);
+  return parent;
+}
+
 /**
  The handler of the self-test's URL scheme (see checkLinkLaunch): `--nitro-selftest-link-received <output> <url...>`
- writes the number of URL arguments and each of them to <output>, then exits before the app starts.
+ writes the number of URL arguments, each of them, `parent=<pid>` (the process that started it) and `elevated=0|1`
+ (whether it runs elevated) to <output>, then exits before the app starts.
  */
 const bool linkHandler = [] {
   int count = 0;
@@ -991,6 +1077,8 @@ const bool linkHandler = [] {
     for (int index = 3; index < count; ++index) {
       output << winrt::to_string(arguments[index]) << "\n";
     }
+    output << "parent=" << parentProcess() << "\n";
+    output << "elevated=" << (margelo::nitro::links::HybridLinking::isElevated() ? 1 : 0) << "\n";
   }
   LocalFree(arguments);
   ExitProcess(0);
