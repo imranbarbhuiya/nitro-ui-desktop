@@ -10,6 +10,7 @@ extension SelfTestRunner {
     }
     defer { server.stop() }
     await runCookieChecks(port: server.port)
+    await runRedirectOmitsStoredCookiesCheck(port: server.port)
     await runCrossOriginCookieHeaderCheck(port: server.port)
   }
 
@@ -35,6 +36,26 @@ extension SelfTestRunner {
       "networkingFixes.cookies",
       passed: result["setOmitted"] == "ok" && result["afterOmittedSet"] == "none" && result["set"] == "ok"
         && result["afterSet"] == cookie && result["omitted"] == "none",
+      detail: "\(result.sorted { $0.key < $1.key })"
+    )
+  }
+
+  /// `credentials: 'omit'` also holds after a redirect: the redirected request doesn't send stored cookies either.
+  private func runRedirectOmitsStoredCookiesCheck(port: UInt16) async {
+    let base = "http://localhost:\(port)"
+    clearCookies(port: port)
+    defer { clearCookies(port: port) }
+    let result = await fetchSequence(
+      """
+      results.set = await (await fetch('\(base)/set')).text()
+      results.redirected = await (await fetch('\(base)/redirect?to=/echo')).text()
+      results.omitted = await (await fetch('\(base)/redirect?to=/echo', { credentials: 'omit' })).text()
+      """,
+      expectedKeys: 3
+    )
+    record(
+      "networkingFixes.redirectOmitsStoredCookies",
+      passed: result["set"] == "ok" && result["redirected"] == "nitro_selftest=1" && result["omitted"] == "none",
       detail: "\(result.sorted { $0.key < $1.key })"
     )
   }
