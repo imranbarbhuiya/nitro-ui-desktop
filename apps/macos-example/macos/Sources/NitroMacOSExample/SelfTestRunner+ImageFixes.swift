@@ -18,6 +18,7 @@ extension SelfTestRunner {
     await runUntintedSymbolAppearanceChecks(window: window, contentView: contentView)
     await runImageDecodeTimingChecks(window: window, contentView: contentView)
     await runGlassEffectFadeChecks(window: window, contentView: contentView)
+    await runGlassTransformAfterOpacityChecks(window: window, contentView: contentView)
   }
 
   // MARK: - Linking
@@ -480,6 +481,48 @@ extension SelfTestRunner {
     _ = evalJS("\(bridge).setTint('#3b82f644'); \(bridge).setAnimated(false); 'ok'")
     await sleepMs(100)
     record("imageFixes.glass.noneFades", passed: ok, detail: "reduceMotion=\(reduceMotion) " + steps.joined(separator: " "))
+  }
+
+  /// A glass view keeps the scale it reports and draws after its opacity goes to 0 and back, and setting the scale
+  /// back to 1 resets what it draws. On iOS, glass reset its layer's transform when its alpha returned from 0.
+  private func runGlassTransformAfterOpacityChecks(window: NSWindow, contentView: NSView) async {
+    guard #available(macOS 26.0, *) else { return }
+    guard await clickTab("Tab:Glass", in: window, contentView: contentView) else { return }
+    await sleepMs(100)
+    guard evalJS("String(globalThis.__nitroGlassBridge.isSupported())") == "true" else { return }
+    let bridge = "globalThis.__nitroGlassBridge"
+    // The orb's host view: the parent of the NSGlassEffectView that holds the orb's label.
+    var ancestor = findTextView(in: contentView, prefix: "Glass Orb")?.superview
+    while let view = ancestor, !(view is NSGlassEffectView) {
+      ancestor = view.superview
+    }
+    guard let host = ancestor?.superview, let layer = host.layer else {
+      record("imageFixes.glass.scaleAfterOpacity", passed: false, detail: "Glass Orb host view not found")
+      return
+    }
+    let reportedScale = { Double(self.evalJS("String(\(bridge).getOrbScale())") ?? "") ?? -1 }
+
+    _ = evalJS("\(bridge).setOrbScale(1.25); 'ok'")
+    await sleepMs(50)
+    _ = evalJS("\(bridge).setOrbOpacity(0); 'ok'")
+    await sleepMs(100)
+    _ = evalJS("\(bridge).setOrbOpacity(1); 'ok'")
+    await sleepMs(100)
+    let scaledReport = reportedScale()
+    let scaledDrawn = Double(layer.transform.m11)
+    let alpha = Double(host.alphaValue)
+
+    _ = evalJS("\(bridge).setOrbScale(1); 'ok'")
+    await sleepMs(50)
+    let resetReport = reportedScale()
+    let resetIdentity = CATransform3DIsIdentity(layer.transform)
+
+    record(
+      "imageFixes.glass.scaleAfterOpacity",
+      passed: abs(scaledReport - 1.25) < 0.001 && abs(scaledDrawn - 1.25) < 0.001 && alpha == 1
+        && abs(resetReport - 1) < 0.001 && resetIdentity,
+      detail: "scaled report=\(scaledReport) drawn=\(scaledDrawn) alpha=\(alpha) | reset report=\(resetReport) identity=\(resetIdentity)"
+    )
   }
 
   private func waitForText(_ text: String, in contentView: NSView) async -> Bool {
