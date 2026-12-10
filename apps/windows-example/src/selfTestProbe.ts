@@ -1,3 +1,4 @@
+import { Linking } from 'nitro-links'
 import { Platform } from 'nitro-ui-core'
 import { Appearance, type ViewController } from 'nitro-ui-renderer'
 
@@ -13,10 +14,25 @@ export interface ProbeReport {
   /** Every color scheme `Appearance` reported to its listener, in order. */
   appearanceEvents: string[]
   colorScheme: string
+  /** Linking.openURL outcomes for URLs it must refuse, once `checkLinks` ran. */
+  links: LinkOutcome[]
 }
 
+/** What Linking.openURL did with a URL: `refused` with its message, or `opened` (a failure for these URLs). */
+export interface LinkOutcome {
+  url: string
+  outcome: 'pending' | 'refused' | 'opened'
+  message: string
+}
+
+/**
+ * URLs Linking.openURL must refuse without opening anything: a file URL to an executable (any case), a shell: URL, and
+ * a bare command.
+ */
+const refusedUrls = ['file:///C:/Windows/System32/cmd.exe', 'FILE:///C:/Windows/System32/cmd.exe', 'shell:startup', 'cmd.exe']
+
 interface ProbeGlobal {
-  nitroWindowsExample?: { report: () => ProbeReport }
+  nitroWindowsExample?: { report: () => ProbeReport; checkLinks: () => void }
 }
 
 /**
@@ -39,6 +55,24 @@ export function installSelfTestProbe(controller: ViewController): void {
     timerFired = true
   }, 10)
 
+  let links: LinkOutcome[] = []
+  const checkLinks = (): void => {
+    links = refusedUrls.map((url) => ({ url: url, outcome: 'pending', message: '' }))
+    for (const entry of links) {
+      const refuse = (error: unknown) => {
+        entry.outcome = 'refused'
+        entry.message = error instanceof Error ? error.message : String(error)
+      }
+      try {
+        Linking.openURL(entry.url).then(() => {
+          entry.outcome = 'opened'
+        }, refuse)
+      } catch (error) {
+        refuse(error)
+      }
+    }
+  }
+
   const report = (): ProbeReport => {
     const frame = controller.view.getFrame()
     const colorScheme = Appearance.getColorScheme()
@@ -57,7 +91,8 @@ export function installSelfTestProbe(controller: ViewController): void {
       ],
       appearanceEvents: [...appearanceEvents],
       colorScheme: colorScheme,
+      links: links.map((entry) => ({ ...entry })),
     }
   }
-  ;(globalThis as ProbeGlobal).nitroWindowsExample = { report: report }
+  ;(globalThis as ProbeGlobal).nitroWindowsExample = { report: report, checkLinks: checkLinks }
 }

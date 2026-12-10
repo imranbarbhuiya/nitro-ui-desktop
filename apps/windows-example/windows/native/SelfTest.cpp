@@ -1,8 +1,11 @@
 // In-process self-test of the Windows example, compiled into the app from windows/native.
 //
 // NITRO_WINDOWS_SELF_TEST=1 runs it after launch: it checks the JS probe (src/selfTestProbe.ts), the layout against
-// Starlight, taps through the pointer path and UI Automation, an appearance change, an emulated display scale change,
-// a resize, and finally the teardown. It sends no desktop input: UIA Invoke goes to the app's own automation peer.
+// Starlight, a tap (a XAML hit test at the button's centre must reach the button, then the tap runs through the same
+// call a pointer release inside the view makes) and a UI Automation Invoke, an appearance change, an emulated display
+// scale change, a resize, the Gallery tab (selected through UI Automation: an SVG image, a Liquid Glass card, and
+// Linking refusing file: and shell: URLs), and finally the teardown. It sends no desktop input: UIA calls go to the
+// app's own automation peers. Every "after X, expect Y" check polls for Y (up to 5 s) instead of sleeping.
 //
 // Prints `SELF_TEST_RESULT:` and a JSON report (also written to NITRO_WINDOWS_SELF_TEST_OUTPUT when set), then exits
 // 0 when every check passed and 2 otherwise. NITRO_WINDOWS_SELF_TEST_SCREENSHOTS=<directory> saves light and dark
@@ -16,6 +19,7 @@
 #include <NitroWindows/AppHost.hpp>
 #include <UIAutomation.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -169,12 +173,28 @@ std::string narrow(BSTR text) {
   return winrt::to_string(std::wstring_view(text, SysStringLen(text)));
 }
 
+/** A caught exception's message: std::exception, winrt::hresult_error, or anything else. */
+std::string describe(std::exception_ptr error) {
+  try {
+    std::rethrow_exception(error);
+  } catch (const std::exception& exception) {
+    return exception.what();
+  } catch (const winrt::hresult_error& exception) {
+    return format("0x%08lx %s", static_cast<unsigned long>(exception.code()), winrt::to_string(exception.message()).c_str());
+  } catch (...) {
+    return "unknown exception";
+  }
+}
+
+enum class UiaAction { Invoke, Select };
+
 /**
  UI Automation client calls on a worker thread: a client on the UI thread would wait for the provider it is calling,
- which runs on that same thread. Finds the Button named `name` in the window and invokes it.
+ which runs on that same thread. Finds the element named `name` in the window (a Button, when `button`) and invokes or
+ selects it.
  */
-void invokeThroughUia(HWND window, std::wstring name, std::function<void(UiaResult)> done) {
-  std::thread([window, name, done = std::move(done)] {
+void actThroughUia(HWND window, std::wstring name, bool button, UiaAction action, std::function<void(UiaResult)> done) {
+  std::thread([window, name, button, action, done = std::move(done)] {
     UiaResult result;
     const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     try {
@@ -196,19 +216,28 @@ void invokeThroughUia(HWND window, std::wstring name, std::function<void(UiaResu
       winrt::check_hresult(nameCondition);
       winrt::com_ptr<IUIAutomationCondition> both;
       winrt::check_hresult(automation->CreateAndCondition(byType.get(), byName.get(), both.put()));
-      winrt::com_ptr<IUIAutomationElement> button;
-      winrt::check_hresult(root->FindFirst(TreeScope_Descendants, both.get(), button.put()));
-      if (button != nullptr) {
+      winrt::com_ptr<IUIAutomationElement> element;
+      winrt::check_hresult(root->FindFirst(TreeScope_Descendants, button ? both.get() : byName.get(), element.put()));
+      if (element != nullptr) {
         result.found = true;
         BSTR className = nullptr;
-        if (SUCCEEDED(button->get_CurrentClassName(&className))) {
+        if (SUCCEEDED(element->get_CurrentClassName(&className))) {
           result.className = narrow(className);
           SysFreeString(className);
         }
-        winrt::com_ptr<IUIAutomationInvokePattern> invoke;
-        if (SUCCEEDED(button->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
-          result.hasInvoke = true;
-          result.invoked = invoke->Invoke();
+        if (action == UiaAction::Select) {
+          winrt::com_ptr<IUIAutomationSelectionItemPattern> select;
+          if (SUCCEEDED(element->GetCurrentPatternAs(UIA_SelectionItemPatternId, __uuidof(IUIAutomationSelectionItemPattern), select.put_void())) &&
+              select != nullptr) {
+            result.hasInvoke = true;
+            result.invoked = select->Select();
+          }
+        } else {
+          winrt::com_ptr<IUIAutomationInvokePattern> invoke;
+          if (SUCCEEDED(element->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
+            result.hasInvoke = true;
+            result.invoked = invoke->Invoke();
+          }
         }
       }
       result.status = S_OK;
@@ -232,8 +261,31 @@ struct JsReport {
   std::vector<Check> checks;
   std::vector<std::string> appearanceEvents;
   std::string colorScheme;
+  struct Link {
+    std::string url;
+    std::string outcome;
+    std::string message;
+  };
+  std::vector<Link> links;
   std::string error;
 };
+
+/** Calls `globalThis.nitroWindowsExample.<name>()`. Returns the error, or empty. */
+std::string callJsProbe(const char* name) {
+  auto* runtime = AppHost::runtime();
+  if (runtime == nullptr) {
+    return "no JS runtime";
+  }
+  jsi::Runtime& rt = runtime->runtime();
+  try {
+    rt.global().getPropertyAsObject(rt, "nitroWindowsExample").getPropertyAsFunction(rt, name).call(rt);
+    // A call from native code, not from a runtime task: run the promise reactions it queued, as the runtime does after its tasks.
+    rt.drainMicrotasks();
+    return {};
+  } catch (const std::exception& error) {
+    return error.what();
+  }
+}
 
 JsReport readJsReport() {
   JsReport report;
@@ -244,6 +296,7 @@ JsReport readJsReport() {
   }
   jsi::Runtime& rt = runtime->runtime();
   try {
+    rt.drainMicrotasks();
     auto probe = rt.global().getProperty(rt, "nitroWindowsExample");
     if (!probe.isObject()) {
       report.error = "globalThis.nitroWindowsExample is missing";
@@ -261,6 +314,12 @@ JsReport readJsReport() {
       report.appearanceEvents.push_back(events.getValueAtIndex(rt, index).asString(rt).utf8(rt));
     }
     report.colorScheme = value.getProperty(rt, "colorScheme").asString(rt).utf8(rt);
+    auto links = value.getPropertyAsObject(rt, "links").asArray(rt);
+    for (size_t index = 0; index < links.size(rt); ++index) {
+      auto link = links.getValueAtIndex(rt, index).asObject(rt);
+      report.links.push_back({link.getProperty(rt, "url").asString(rt).utf8(rt), link.getProperty(rt, "outcome").asString(rt).utf8(rt),
+                              link.getProperty(rt, "message").asString(rt).utf8(rt)});
+    }
   } catch (const std::exception& error) {
     report.error = error.what();
   }
@@ -275,13 +334,15 @@ public:
   void start() {
     _screenshots = env(L"NITRO_WINDOWS_SELF_TEST_SCREENSHOTS");
     _steps = {
-        [this](Done done) { after(800, std::move(done)); },
+        [this](Done done) { waitForLaunch(std::move(done)); },
         [this](Done done) { checkLaunch(std::move(done)); },
         [this](Done done) { checkTap(std::move(done)); },
         [this](Done done) { checkUia(std::move(done)); },
         [this](Done done) { checkAppearance(std::move(done)); },
         [this](Done done) { checkScale(std::move(done)); },
         [this](Done done) { checkResize(std::move(done)); },
+        [this](Done done) { checkGallery(std::move(done)); },
+        [this](Done done) { checkLinks(std::move(done)); },
         [this](Done done) { checkJs(std::move(done)); },
     };
     // A step that never calls back (a hung UIA call) still ends the run.
@@ -302,8 +363,35 @@ private:
     std::string detail;
   };
 
-  void after(double milliseconds, Done done) {
-    AppHost::after(milliseconds, std::move(done));
+  static constexpr double kWaitTimeout = 5000;
+  static constexpr double kWaitPoll = 50;
+
+  /**
+   Calls `then(true)` as soon as `predicate` holds, polling every 50 ms on the UI thread, or `then(false)` after 5 s. The
+   checks after it still look at the real state, so a timeout shows up as the failing check with what it saw.
+   */
+  void waitUntil(std::function<bool()> predicate, std::function<void(bool)> then) {
+    poll(std::move(predicate), std::move(then), GetTickCount64() + static_cast<ULONGLONG>(kWaitTimeout));
+  }
+
+  void poll(std::function<bool()> predicate, std::function<void(bool)> then, ULONGLONG deadline) {
+    bool met = false;
+    try {
+      met = predicate();
+    } catch (...) {
+      met = false;
+    }
+    if (met || GetTickCount64() >= deadline) {
+      then(met);
+      return;
+    }
+    AppHost::after(kWaitPoll, [this, predicate = std::move(predicate), then = std::move(then), deadline]() mutable {
+      poll(std::move(predicate), std::move(then), deadline);
+    });
+  }
+
+  static std::string waited(bool met) {
+    return met ? "" : " (still not there after 5 s)";
   }
 
   void runNext() {
@@ -317,8 +405,9 @@ private:
     auto step = _steps[_next++];
     try {
       step([this] { AppHost::after(0, [this] { runNext(); }); });
-    } catch (const std::exception& error) {
-      record("step " + std::to_string(_next) + " runs", false, error.what());
+    } catch (...) {
+      // std::exception, winrt::hresult_error (a XAML call) or anything else: the step fails, the run goes on.
+      record("step " + std::to_string(_next) + " runs", false, describe(std::current_exception()));
       AppHost::after(0, [this] { runNext(); });
     }
   }
@@ -347,6 +436,20 @@ private:
     AppHost::saveScreenshot((std::filesystem::path(_screenshots) / name).wstring(), [done](bool) { done(); });
   }
 
+  static bool nearSize(const Frame& frame, double width, double height) {
+    return std::abs(frame.width - width) <= 1 && std::abs(frame.height - height) <= 1;
+  }
+
+  void waitForLaunch(Done done) {
+    // The screen rendered and was laid out: the title measured, the JS probe saw its animation frames.
+    waitUntil(
+        [] {
+          auto* title = findLabel("NitroUI for Windows");
+          return title != nullptr && title->native().text.ActualWidth() > 50 && WinContext::liveViewCount() >= 10 && layoutMismatches().empty();
+        },
+        [done](bool) { done(); });
+  }
+
   void checkLaunch(Done done) {
     auto window = AppHost::rootWindow();
     record("launch: root window and views", window != nullptr && WinContext::liveViewCount() >= 10,
@@ -372,6 +475,16 @@ private:
     return view == nullptr ? std::nullopt : backgroundColor(*view);
   }
 
+  /** Whether `view` or an ancestor is collapsed (a tab that is not selected). */
+  static bool hiddenInTree(WinView& view) {
+    for (auto current = view.sharedView(); current != nullptr; current = current->parentView()) {
+      if (current->native().element.Visibility() != winrt::Microsoft::UI::Xaml::Visibility::Visible) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void checkTap(Done done) {
     auto* button = findView([](WinView& view) { return view.isTappable(); });
     if (button == nullptr) {
@@ -380,55 +493,84 @@ private:
       return;
     }
     record("tap: the button's accessible name", button->accessibleText() == "Increment Counter", button->accessibleText());
-    // The pointer-release path (the same call a press and release inside the view make), without injecting input.
+    // Where a pointer press at the button's centre would land: the topmost hit-testable element there must be the button
+    // or inside it, so the press and release route to its handlers. No input is injected.
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    auto element = button->native().element;
+    const auto size = element.ActualSize();
+    const auto centre = element.TransformToVisual(nullptr).TransformPoint({size.x / 2, size.y / 2});
+    std::string topmost = "nothing";
+    bool routes = false;
+    for (auto hit : xaml::Media::VisualTreeHelper::FindElementsInHostCoordinates(centre, AppHost::rootWindow()->native().host, false)) {
+      topmost = winrt::to_string(winrt::get_class_name(hit));
+      for (xaml::DependencyObject node = hit; node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
+        if (node == element) {
+          routes = true;
+          break;
+        }
+      }
+      break;
+    }
+    record("tap: a pointer at the button's centre hits the button", routes, format("topmost at %.1f,%.1f: %s", centre.X, centre.Y, topmost.c_str()));
+    // What the pointer release inside the view runs (WinView's PointerReleased handler).
     button->fireTap();
-    after(300, [this, done] {
-      record("tap: Increment Counter increments the count", findLabel("Count: 1") != nullptr, labelText("Count: "));
-      done();
-    });
+    waitUntil([] { return findLabel("Count: 1") != nullptr; },
+              [this, done](bool met) {
+                record("tap: Increment Counter increments the count", findLabel("Count: 1") != nullptr, labelText("Count: ") + waited(met));
+                done();
+              });
   }
 
   void checkUia(Done done) {
     auto window = AppHost::rootWindow();
-    invokeThroughUia(window->native().hwnd, L"Increment Counter", [this, done](UiaResult result) {
+    actThroughUia(window->native().hwnd, L"Increment Counter", true, UiaAction::Invoke, [this, done](UiaResult result) {
       record("uia: Increment Counter is a Button", result.found,
              result.found ? "class " + result.className : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
       record("uia: the button supports Invoke", result.hasInvoke && SUCCEEDED(result.invoked),
              format("Invoke returned 0x%08lx", static_cast<unsigned long>(result.invoked)));
-      after(300, [this, done] {
-        record("uia: Invoke increments the count", findLabel("Count: 2") != nullptr, labelText("Count: "));
-        done();
-      });
+      waitUntil([] { return findLabel("Count: 2") != nullptr; },
+                [this, done](bool met) {
+                  record("uia: Invoke increments the count", findLabel("Count: 2") != nullptr, labelText("Count: ") + waited(met));
+                  done();
+                });
     });
   }
 
   void checkAppearance(Done done) {
     const bool target = !WinContext::isDark();
     const size_t eventsBefore = readJsReport().appearanceEvents.size();
+    const std::string expected = target ? "dark" : "light";
+    const uint32_t expectedColor = target ? kDarkCard : kLightCard;
     HybridWindow::setThemeOverride(target);
-    after(500, [this, done, target, eventsBefore] {
-      const auto report = readJsReport();
-      const std::string expected = target ? "dark" : "light";
-      record("appearance: native views follow the theme", WinContext::isDark() == target, target ? "dark" : "light");
-      const bool listenerFired = report.appearanceEvents.size() > eventsBefore && report.appearanceEvents.back() == expected;
-      record("appearance: JS listener and getColorScheme follow", listenerFired && report.colorScheme == expected,
-             format("%zu events, last %s, getColorScheme %s", report.appearanceEvents.size(),
-                    report.appearanceEvents.empty() ? "none" : report.appearanceEvents.back().c_str(), report.colorScheme.c_str()));
-      const auto color = cardColor();
-      const uint32_t expectedColor = target ? kDarkCard : kLightCard;
-      record("appearance: the card's background follows the theme", color == expectedColor,
-             color.has_value() ? format("#%08x, expected #%08x", *color, expectedColor) : std::string("no solid background"));
-      record("appearance: the theme label re-renders", findLabel("Theme: " + expected) != nullptr, labelText("Theme: "));
-      screenshot(target ? L"counter-dark.png" : L"counter-light.png", [this, done] {
-        // Back to the system theme.
-        HybridWindow::setThemeOverride(std::nullopt);
-        after(500, [this, done] {
-          record("appearance: following the system again restores the theme", WinContext::isDark() == _darkAtLaunch && cardColor() == _cardColorAtLaunch,
-                 WinContext::isDark() ? "dark" : "light");
-          done();
+    waitUntil(
+        [this, target, expected, expectedColor, eventsBefore] {
+          const auto report = readJsReport();
+          return WinContext::isDark() == target && cardColor() == expectedColor && findLabel("Theme: " + expected) != nullptr &&
+                 report.appearanceEvents.size() > eventsBefore && report.colorScheme == expected;
+        },
+        [this, done, target, expected, expectedColor, eventsBefore](bool met) {
+          const auto report = readJsReport();
+          record("appearance: native views follow the theme", WinContext::isDark() == target, expected + waited(met));
+          const bool listenerFired = report.appearanceEvents.size() > eventsBefore && report.appearanceEvents.back() == expected;
+          record("appearance: JS listener and getColorScheme follow", listenerFired && report.colorScheme == expected,
+                 format("%zu events, last %s, getColorScheme %s", report.appearanceEvents.size(),
+                        report.appearanceEvents.empty() ? "none" : report.appearanceEvents.back().c_str(), report.colorScheme.c_str()));
+          const auto color = cardColor();
+          record("appearance: the card's background follows the theme", color == expectedColor,
+                 color.has_value() ? format("#%08x, expected #%08x", *color, expectedColor) : std::string("no solid background"));
+          record("appearance: the theme label re-renders", findLabel("Theme: " + expected) != nullptr, labelText("Theme: "));
+          screenshot(target ? L"counter-dark.png" : L"counter-light.png", [this, done] {
+            // Back to the system theme.
+            HybridWindow::setThemeOverride(std::nullopt);
+            waitUntil([this] { return WinContext::isDark() == _darkAtLaunch && cardColor() == _cardColorAtLaunch; },
+                      [this, done](bool met) {
+                        record("appearance: following the system again restores the theme",
+                               WinContext::isDark() == _darkAtLaunch && cardColor() == _cardColorAtLaunch,
+                               std::string(WinContext::isDark() ? "dark" : "light") + waited(met));
+                        done();
+                      });
+          });
         });
-      });
-    });
   }
 
   void checkScale(Done done) {
@@ -437,7 +579,8 @@ private:
     auto window = AppHost::rootWindow();
     const auto original = AppHost::rootView()->frame();
     window->resizeClient(560, 420);
-    after(500, [this, done, original] { scaleUp(original, done); });
+    waitUntil([] { return nearSize(AppHost::rootView()->frame(), 560, 420) && layoutMismatches().empty(); },
+              [this, done, original](bool) { scaleUp(original, done); });
   }
 
   void scaleUp(Frame original, Done done) {
@@ -447,37 +590,44 @@ private:
     const double hostBefore = window->native().host.ActualWidth();
     const double systemScale = window->systemScale();
     window->setTestScale(1.5);
-    after(700, [this, done, window, root, before, hostBefore, systemScale, original] {
-      const double scale = WinContext::scale();
-      record("scale: the emulated display scale applies", std::abs(scale - systemScale * 1.5) < 0.001, format("scale %.3f", scale));
-      const auto& now = root->frame();
-      record("scale: the window keeps its size in points", std::abs(now.width - before.width) <= 1 && std::abs(now.height - before.height) <= 1,
-             format("%.2fx%.2f, before %.2fx%.2f; window %.0f -> %.0f px", now.width, now.height, before.width, before.height, hostBefore,
-                    window->native().host.ActualWidth()));
-      // Starlight snaps every edge to the new pixel grid.
-      size_t offGrid = 0;
-      size_t edges = 0;
-      visit(*root, [&](WinView& view, double x, double y) {
-        for (double edge : {x, y, x + view.frame().width, y + view.frame().height}) {
-          edges++;
-          const double pixels = edge * scale;
-          if (std::abs(pixels - std::round(pixels)) > 0.02) {
-            offGrid++;
-          }
-        }
-      });
-      record("scale: Starlight lays out again on the new pixel grid", offGrid == 0, format("%zu of %zu edges off the grid", offGrid, edges));
-      recordLayout("scale: frames match Starlight after the change");
-      window->setTestScale(1.0);
-      after(700, [this, done, window, root, before, original] {
-        const auto& restored = root->frame();
-        record("scale: back to the system scale", std::abs(restored.width - before.width) <= 1 && std::abs(restored.height - before.height) <= 1,
-               format("%.2fx%.2f", restored.width, restored.height));
-        recordLayout("scale: frames match Starlight after restoring");
-        window->resizeClient(original.width, original.height);
-        after(500, std::move(done));
-      });
-    });
+    waitUntil(
+        [root, before, systemScale] {
+          return std::abs(WinContext::scale() - systemScale * 1.5) < 0.001 && nearSize(root->frame(), before.width, before.height) && layoutMismatches().empty();
+        },
+        [this, done, window, root, before, hostBefore, systemScale, original](bool met) {
+          const double scale = WinContext::scale();
+          record("scale: the emulated display scale applies", std::abs(scale - systemScale * 1.5) < 0.001, format("scale %.3f", scale) + waited(met));
+          const auto& now = root->frame();
+          record("scale: the window keeps its size in points", nearSize(now, before.width, before.height),
+                 format("%.2fx%.2f, before %.2fx%.2f; window %.0f -> %.0f px", now.width, now.height, before.width, before.height, hostBefore,
+                        window->native().host.ActualWidth()));
+          // Starlight snaps every edge to the new pixel grid.
+          size_t offGrid = 0;
+          size_t edges = 0;
+          visit(*root, [&](WinView& view, double x, double y) {
+            for (double edge : {x, y, x + view.frame().width, y + view.frame().height}) {
+              edges++;
+              const double pixels = edge * scale;
+              if (std::abs(pixels - std::round(pixels)) > 0.02) {
+                offGrid++;
+              }
+            }
+          });
+          record("scale: Starlight lays out again on the new pixel grid", offGrid == 0, format("%zu of %zu edges off the grid", offGrid, edges));
+          recordLayout("scale: frames match Starlight after the change");
+          window->setTestScale(1.0);
+          waitUntil(
+              [root, before, systemScale] {
+                return std::abs(WinContext::scale() - systemScale) < 0.001 && nearSize(root->frame(), before.width, before.height) && layoutMismatches().empty();
+              },
+              [this, done, window, root, original](bool met) {
+                const auto& restored = root->frame();
+                record("scale: back to the system scale", nearSize(restored, 560, 420), format("%.2fx%.2f", restored.width, restored.height) + waited(met));
+                recordLayout("scale: frames match Starlight after restoring");
+                window->resizeClient(original.width, original.height);
+                waitUntil([root, original] { return nearSize(root->frame(), original.width, original.height); }, [done](bool) { done(); });
+              });
+        });
   }
 
   void checkResize(Done done) {
@@ -485,17 +635,92 @@ private:
     auto root = AppHost::rootView();
     const auto before = root->frame();
     window->resizeClient(640, 520);
-    after(700, [this, done, window, root, before] {
-      const auto& now = root->frame();
-      record("resize: the root view takes the new size", std::abs(now.width - 640) <= 1 && std::abs(now.height - 520) <= 1,
-             format("%.2fx%.2f", now.width, now.height));
-      auto* view = card();
-      const double cardWidth = view == nullptr ? 0 : view->frame().width;
-      record("resize: flex children lay out again", std::abs(cardWidth - (now.width - 48)) <= 1, format("card %.2f wide", cardWidth));
-      recordLayout("resize: frames match Starlight after the resize");
-      window->resizeClient(before.width, before.height);
-      after(500, std::move(done));
+    waitUntil(
+        [this, root] {
+          auto* view = card();
+          return nearSize(root->frame(), 640, 520) && view != nullptr && std::abs(view->frame().width - (root->frame().width - 48)) <= 1 &&
+                 layoutMismatches().empty();
+        },
+        [this, done, window, root, before](bool met) {
+          const auto& now = root->frame();
+          record("resize: the root view takes the new size", nearSize(now, 640, 520), format("%.2fx%.2f", now.width, now.height) + waited(met));
+          auto* view = card();
+          const double cardWidth = view == nullptr ? 0 : view->frame().width;
+          record("resize: flex children lay out again", std::abs(cardWidth - (now.width - 48)) <= 1, format("card %.2f wide", cardWidth));
+          recordLayout("resize: frames match Starlight after the resize");
+          window->resizeClient(before.width, before.height);
+          waitUntil([root, before] { return nearSize(root->frame(), before.width, before.height); }, [done](bool) { done(); });
+        });
+  }
+
+  static WinView* findType(const char* type) {
+    return findView([type](WinView& view) { return std::string_view(view.typeName()) == type; });
+  }
+
+  void checkGallery(Done done) {
+    // The tab bar item, selected through UI Automation's SelectionItem pattern (SelectorBarItem's peer).
+    auto window = AppHost::rootWindow();
+    actThroughUia(window->native().hwnd, L"Gallery", false, UiaAction::Select, [this, done](UiaResult result) {
+      record("tabs: UI Automation selects the Gallery tab", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
+             result.found ? format("%s, Select returned 0x%08lx", result.className.c_str(), static_cast<unsigned long>(result.invoked))
+                          : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
+      waitUntil(
+          [] {
+            auto* image = findType("ImageView");
+            auto* glass = findType("LiquidGlassView");
+            auto* title = findLabel("NitroUI for Windows");
+            return image != nullptr && glass != nullptr && title != nullptr && !hiddenInTree(*image) && hiddenInTree(*title) &&
+                   image->native().image.Source() != nullptr && image->native().image.ActualWidth() > 0 && glass->native().element.ActualWidth() > 0;
+          },
+          [this, done](bool met) {
+            auto* image = findType("ImageView");
+            auto* glass = findType("LiquidGlassView");
+            auto* title = findLabel("NitroUI for Windows");
+            record("tabs: the Gallery screen shows and the Counter screen hides",
+                   image != nullptr && !hiddenInTree(*image) && title != nullptr && hiddenInTree(*title), waited(met));
+            const bool imageRendered = image != nullptr && image->native().image.Source() != nullptr && image->native().image.ActualWidth() > 0;
+            record("image: the SVG image loads and renders", imageRendered,
+                   image == nullptr ? "no ImageView"
+                                    : format("frame %.1fx%.1f, rendered %.1f wide", image->frame().width, image->frame().height,
+                                             image->native().image.ActualWidth()));
+            const auto radius = glass == nullptr || glass->native().surface == nullptr ? 0.0 : glass->native().surface.CornerRadius().TopLeft;
+            record("glass: the Liquid Glass card lays out with its corner radius",
+                   glass != nullptr && glass->frame().width > 0 && glass->native().element.ActualWidth() > 0 && std::abs(radius - 22) < 0.01 &&
+                       findLabel("Glass card") != nullptr,
+                   glass == nullptr ? "no LiquidGlassView" : format("%.1fx%.1f, corner radius %.1f", glass->frame().width, glass->frame().height, radius));
+            recordLayout("layout: the Gallery screen matches Starlight");
+            screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", std::move(done));
+          });
     });
+  }
+
+  void checkLinks(Done done) {
+    // Linking.openURL from JS with URLs it must refuse before anything is launched (src/selfTestProbe.ts).
+    if (const auto error = callJsProbe("checkLinks"); !error.empty()) {
+      record("links: the probe starts", false, error);
+      done();
+      return;
+    }
+    waitUntil(
+        [] {
+          const auto report = readJsReport();
+          return !report.links.empty() &&
+                 std::all_of(report.links.begin(), report.links.end(), [](const JsReport::Link& link) { return link.outcome != "pending"; });
+        },
+        [this, done](bool met) {
+          const auto report = readJsReport();
+          for (const auto& link : report.links) {
+            const char* expected = link.url.rfind("shell:", 0) == 0 ? "does not open shell: URLs"
+                                   : link.url.find(':') == std::string::npos ? "has no scheme"
+                                                                             : "does not open file URLs";
+            record("links: openURL refuses " + link.url, link.outcome == "refused" && link.message.find(expected) != std::string::npos,
+                   link.outcome + ": " + link.message + waited(met));
+          }
+          if (report.links.empty()) {
+            record("links: openURL refuses file: and shell: URLs", false, "no outcomes" + waited(met));
+          }
+          done();
+        });
   }
 
   void checkJs(Done done) {

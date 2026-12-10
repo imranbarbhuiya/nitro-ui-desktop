@@ -1,9 +1,41 @@
 import { useMemo, useState } from 'react'
-import { TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
+import { createBottomTabNavigator, NavigationContainer } from 'nitro-ui-navigation'
+import { Image, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import logo from './assets/logo.svg'
 import { useExampleTheme } from './theme'
 
-/** The Counter screen: a light/dark-aware card, a count label, and a tappable "Increment Counter" button. */
+const Tab = createBottomTabNavigator()
+
+/** Two tabs: the Counter screen, and a Gallery screen with an image and a glass card. */
 export function App() {
+  return (
+    <NavigationContainer>
+      <Tab.Navigator>
+        <Tab.Screen name="Counter" component={CounterScreen} />
+        <Tab.Screen name="Gallery" component={GalleryScreen} />
+      </Tab.Navigator>
+    </NavigationContainer>
+  )
+}
+
+/** An SVG image and a Liquid Glass card (a plain rounded card where glass is unsupported, as on Windows), which the self-test checks render. */
+function GalleryScreen() {
+  const theme = useExampleTheme()
+  return (
+    <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: 24, gap: 16 }}>
+      <Image image={logo} layout={{ width: 112, height: 50 }} />
+      <LiquidGlassView style={{ cornerRadius: 22, background: isLiquidGlassSupported ? undefined : theme.chip }} layout={{ paddingVertical: 12, paddingHorizontal: 20 }}>
+        <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
+          Glass card
+        </Text>
+      </LiquidGlassView>
+    </View>
+  )
+}
+
+/** The Counter screen: a light/dark-aware card, a count label, and a tappable "Increment Counter" button. */
+function CounterScreen() {
   const theme = useExampleTheme()
   const [count, setCount] = useState(0)
 
