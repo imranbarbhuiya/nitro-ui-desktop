@@ -418,6 +418,9 @@ bool WinView::getIsUserInteractionEnabled() {
 void WinView::setIsUserInteractionEnabled(bool enabled) {
   _userInteractionEnabled = enabled;
   _native->element.IsHitTestVisible(enabled);
+  if (_native->panel != nullptr) {
+    winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(_native->panel)->tappabilityChanged(isTappable());
+  }
 }
 
 void WinView::setHidden(bool hidden) {
@@ -577,10 +580,15 @@ void WinView::updateHitTesting() {
   if (_native->panel == nullptr) {
     return;
   }
-  winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(_native->panel)->setHandCursor(!_taps.empty());
+  auto* panel = winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(_native->panel);
+  panel->setHandCursor(!_taps.empty());
   if (!_taps.empty()) {
     mux::Automation::AutomationProperties::SetName(_native->panel, toHString(accessibleText()));
+  } else {
+    _native->panel.ClearValue(mux::Automation::AutomationProperties::NameProperty());
   }
+  // The panel's automation peer reads the tappability when UIA asks; tell clients that cached the old answer.
+  panel->tappabilityChanged(isTappable());
 }
 
 bool WinView::isTappable() const {
@@ -620,8 +628,19 @@ std::string WinView::accessibleText() const {
 
 void WinView::accessibleTextChanged() {
   for (auto view = sharedView(); view != nullptr; view = view->_parent.lock()) {
-    if (view->isTappable()) {
-      mux::Automation::AutomationProperties::SetName(view->_native->element, toHString(view->accessibleText()));
+    if (!view->isTappable()) {
+      continue;
+    }
+    const auto element = view->_native->element;
+    const auto previous = mux::Automation::AutomationProperties::GetName(element);
+    const auto name = toHString(view->accessibleText());
+    if (name == previous) {
+      continue;
+    }
+    mux::Automation::AutomationProperties::SetName(element, name);
+    // Screen readers that show the button's name learn about the new text.
+    if (auto peer = mux::Automation::Peers::FrameworkElementAutomationPeer::FromElement(element)) {
+      peer.RaisePropertyChangedEvent(mux::Automation::AutomationElementIdentifiers::NameProperty(), winrt::box_value(previous), winrt::box_value(name));
     }
   }
 }

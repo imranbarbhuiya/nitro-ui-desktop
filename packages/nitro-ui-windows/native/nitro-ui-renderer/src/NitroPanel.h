@@ -23,6 +23,11 @@ struct NitroPanel : NitroPanelT<NitroPanel> {
   std::atomic<margelo::nitro::renderer::WinView*> owner{nullptr};
   /** UIElement.ProtectedCursor is protected: only the element itself may set it. */
   void setHandCursor(bool hand);
+  /** Tells UIA clients that the view gained or lost its tap recognizers or its interaction. UI thread. */
+  void tappabilityChanged(bool tappable);
+
+private:
+  bool _tappable = false;
 };
 
 } // namespace winrt::NitroWin::implementation

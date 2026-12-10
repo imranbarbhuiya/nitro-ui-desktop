@@ -9,34 +9,38 @@ using winrt::Windows::Foundation::Size;
 
 namespace {
 
-/** The UIA peer of a tappable view: a Button with the Invoke pattern, named after the text inside it. */
+/**
+ The UIA peer of a container. A tappable one is a Button with the Invoke pattern, named after the text inside it; any
+ other is a group that is neither a control nor content, so the control view skips it and shows its children. It asks
+ the view every time, so it follows tappability changes (NitroPanel::tappabilityChanged tells UIA clients about them).
+ */
 struct NitroAutomationPeer : peers::FrameworkElementAutomationPeerT<NitroAutomationPeer, provider::IInvokeProvider> {
   using Base = peers::FrameworkElementAutomationPeerT<NitroAutomationPeer, provider::IInvokeProvider>;
   explicit NitroAutomationPeer(winrt::NitroWin::NitroPanel const& panel) : Base(panel), _panel(panel) {}
 
   peers::AutomationControlType GetAutomationControlTypeCore() const {
-    return peers::AutomationControlType::Button;
+    return tappable() ? peers::AutomationControlType::Button : peers::AutomationControlType::Group;
   }
   winrt::hstring GetClassNameCore() const {
     return L"NitroUI.View";
   }
   winrt::hstring GetLocalizedControlTypeCore() const {
-    return L"button";
+    return tappable() ? L"button" : L"group";
   }
   winrt::hstring GetNameCore() const {
-    if (auto* view = owner()) {
+    if (auto* view = owner(); view != nullptr && view->isTappable()) {
       return winrt::to_hstring(view->accessibleText());
     }
     return {};
   }
   bool IsControlElementCore() const {
-    return true;
+    return tappable();
   }
   bool IsContentElementCore() const {
-    return true;
+    return tappable();
   }
   winrt::Windows::Foundation::IInspectable GetPatternCore(peers::PatternInterface const& pattern) {
-    if (pattern == peers::PatternInterface::Invoke) {
+    if (pattern == peers::PatternInterface::Invoke && tappable()) {
       return *this;
     }
     return Base::GetPatternCore(pattern);
@@ -48,6 +52,10 @@ struct NitroAutomationPeer : peers::FrameworkElementAutomationPeerT<NitroAutomat
   }
 
 private:
+  bool tappable() const {
+    auto* view = owner();
+    return view != nullptr && view->isTappable();
+  }
   margelo::nitro::renderer::WinView* owner() const {
     auto panel = _panel.get();
     return panel == nullptr ? nullptr : winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(panel)->owner.load();
@@ -93,11 +101,31 @@ Size NitroPanel::ArrangeOverride(Size const& finalSize) {
 }
 
 winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationPeer NitroPanel::OnCreateAutomationPeer() {
-  if (auto* view = owner.load(); view != nullptr && view->isTappable()) {
-    return winrt::make<NitroAutomationPeer>(*this);
+  // Every container gets a peer, tappable or not: XAML asks for it once, and the view may become tappable later.
+  return winrt::make<NitroAutomationPeer>(*this);
+}
+
+void NitroPanel::tappabilityChanged(bool tappable) {
+  if (tappable == _tappable) {
+    return;
   }
-  // No peer: UIA skips this container and exposes its children (labels) directly.
-  return nullptr;
+  const bool was = _tappable;
+  _tappable = tappable;
+  auto peer = peers::FrameworkElementAutomationPeer::FromElement(*this);
+  if (peer == nullptr) {
+    // No UIA client asked for this element yet: there is nothing cached to update.
+    return;
+  }
+  using winrt::Microsoft::UI::Xaml::Automation::AutomationElementIdentifiers;
+  const auto type = [](bool button) {
+    return static_cast<int32_t>(button ? peers::AutomationControlType::Button : peers::AutomationControlType::Group);
+  };
+  peer.RaisePropertyChangedEvent(AutomationElementIdentifiers::ControlTypeProperty(), winrt::box_value(type(was)), winrt::box_value(type(tappable)));
+  peer.RaisePropertyChangedEvent(AutomationElementIdentifiers::IsControlElementProperty(), winrt::box_value(was), winrt::box_value(tappable));
+  if (auto parent = peer.Navigate(peers::AutomationNavigationDirection::Parent).try_as<peers::AutomationPeer>()) {
+    // The control view now shows (or hides) this element instead of its children.
+    parent.RaiseStructureChangedEvent(peers::AutomationStructureChangeType::ChildrenInvalidated, nullptr);
+  }
 }
 
 void NitroPanel::setHandCursor(bool hand) {
