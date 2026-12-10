@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { runCapture } from '#tooling/run'
 import { initMacOS } from '../src/init'
-import { runCapture } from '../src/run'
 
 const binPath = resolve(import.meta.dir, '../src/bin.js')
 const templateSkillPath = resolve(import.meta.dir, '../templates/agents/skills/nitro-ui-macos/SKILL.md')

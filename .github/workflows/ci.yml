@@ -41,7 +41,11 @@ jobs:
 
       - run: bun run typecheck
 
-      - name: Run nitro-ui-macos unit tests (parity, config, platform, cross-platform)
+      - name: Run shared desktop tooling unit tests
+        working-directory: packages/desktop-tooling
+        run: bun test test
+
+      - name: Run nitro-ui-macos unit tests (parity, config, platform, cross-platform, packed tarball)
         working-directory: packages/nitro-ui-macos
         run: bun test test
 
@@ -208,8 +212,8 @@ jobs:
       - name: Pack nitro-ui-macos and nitro-ui-desktop tarballs
         run: |
           mkdir -p "$RUNNER_TEMP/tarballs"
-          (cd packages/nitro-ui-macos && bun pm pack --destination "$RUNNER_TEMP/tarballs")
-          (cd packages/nitro-ui-desktop && bun pm pack --destination "$RUNNER_TEMP/tarballs")
+          bun scripts/pack.ts packages/nitro-ui-macos --destination "$RUNNER_TEMP/tarballs"
+          bun scripts/pack.ts packages/nitro-ui-desktop --destination "$RUNNER_TEMP/tarballs"
           ls -la "$RUNNER_TEMP/tarballs"
 
       - name: Scaffold consumer app from create-nitro-ui@0.5.0 and install tarballs
@@ -271,8 +275,8 @@ jobs:
       - name: Create an app that imports nitro-ui-macos and nitro-ui-desktop
         run: |
           mkdir -p "$RUNNER_TEMP/tarballs"
-          (cd packages/nitro-ui-macos && bun pm pack --destination "$RUNNER_TEMP/tarballs")
-          (cd packages/nitro-ui-desktop && bun pm pack --destination "$RUNNER_TEMP/tarballs")
+          bun scripts/pack.ts packages/nitro-ui-macos --destination "$RUNNER_TEMP/tarballs"
+          bun scripts/pack.ts packages/nitro-ui-desktop --destination "$RUNNER_TEMP/tarballs"
           bunx create-nitro-ui@0.5.0 "$RUNNER_TEMP/ConsumerApp" --no-install
           cd "$RUNNER_TEMP/ConsumerApp"
           bun add "$RUNNER_TEMP"/tarballs/nitro-ui-macos-*.tgz "$RUNNER_TEMP"/tarballs/nitro-ui-desktop-*.tgz

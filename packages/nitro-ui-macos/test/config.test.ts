@@ -3,6 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { fileExists } from '#tooling/files'
+import { runCapture } from '#tooling/run'
 import { parseJobs } from '../src/build'
 import {
   deriveBundleId,
@@ -15,10 +17,8 @@ import {
   macOSVersionsMatch,
   readMacOSConfig,
 } from '../src/config'
-import { fileExists } from '../src/files'
 import { initMacOS } from '../src/init'
 import { prepareMacOS } from '../src/prepare'
-import { runCapture } from '../src/run'
 
 describe('macOS config validation', () => {
   test('applies defaults for optional fields', () => {

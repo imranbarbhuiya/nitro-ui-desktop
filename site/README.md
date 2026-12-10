@@ -32,7 +32,7 @@ Code samples that import a package get type hovers (Fumadocs Twoslash), checked 
 ## How it fits together
 
 - Fumadocs on TanStack Start, prerendered to static files. Search runs in the browser from `/api/search.json`.
-- `vite/project-data.ts` reads the supported NitroUI version and the default macOS minimum from `packages/nitro-ui-macos/src`, and downloads the latest benchmark chart from the bench repository at build time. If the download fails, the benchmark section links to the repository only.
+- `vite/project-data.ts` reads the supported NitroUI version from `packages/desktop-tooling/src/versions.ts` and the default macOS minimum from `packages/nitro-ui-macos/src/config.ts`, and downloads the latest benchmark chart from the bench repository at build time. If the download fails, the benchmark section links to the repository only.
 - OG images, the favicon and the touch icon are rendered at build time with Takumi.
 - `/docs/<page>.md` serves a page as Markdown, and `/llms.txt` and `/llms-full.txt` list the docs for language models.
 - `worker.ts` serves the Markdown version of a docs page to clients that send `Accept: text/markdown`, and every other request from the static assets.

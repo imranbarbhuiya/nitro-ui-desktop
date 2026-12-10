@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseSync } from 'rolldown/utils'
-import { packageDirectory, packageRoot } from '../src/packageDirectory'
+import { packageDirectory } from '#tooling/packageDirectory'
+import { packageRoot } from '../src/packageDirectory'
 
 const VALID_STATUSES = new Set(['works', 'Mac equivalent', 'no-op by design', 'missing'])
 

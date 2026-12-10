@@ -1,16 +1,15 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { tmpdir } from 'node:os'
+import { run, runLines, runQuiet, toolName } from '#tooling/run'
+import { showNothing, withoutLines } from '#tooling/toolOutput'
 import { prepareSummary } from '../src/prepare'
-import { run, runLines, runQuiet, toolName } from '../src/run'
 import {
   actoolOutput,
   binaryEditOutput,
   codesignOutput,
   compilerDiagnostics,
   hdiutilOutput,
-  showNothing,
   staplerOutput,
-  withoutLines,
 } from '../src/toolOutput'
 
 describe('tool output filters', () => {

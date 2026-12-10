@@ -5,12 +5,14 @@ Bun workspace containing the native macOS (AppKit) target and desktop API packag
 ## Layout
 
 - `packages/nitro-ui-macos/` — macOS renderer overlays (`native/`), Rolldown platform transform (`src/inlinePlatform.ts`, `src/preload.ts`), CLI (`src/cli.ts`: `create`, `init`, `prepare`, `start`, `build`, `run`, `package`), unit tests (`test/`), shipped user guides (`docs/`), shipped templates including the app agent skill (`templates/`), and `PARITY.md`.
+- `packages/desktop-tooling/` — private `@nitro-ui-desktop/tooling`, never published: the CLI code that isn't specific to one desktop platform (`inlinePlatform.ts`, the bundler override, `versions.ts` pins, `files`, `packageDirectory`, `run`, `toolOutput`, `init` helpers). CLIs import it as `#tooling/*` (the `imports` field resolves it from the workspace), and `scripts/pack.ts` copies it into each CLI's tarball as `src/shared/`.
 - `packages/nitro-ui-desktop/` — desktop APIs and native AppKit controls (`src/`, `macos/`, generated bindings in `nitrogen/generated/`).
 - `apps/macos-example/` — 16-screen gallery and in-process self-test host (`SelfTestRunner`).
 - `apps/macos-demo/` — NitroUI Desktop Lab demo app and autopilot tour (`DemoAutopilot`).
 - `apps/cross-platform-example/` — upstream `create-nitro-ui` app initialized with `nitro-ui-macos init`, sharing one `src/` tree across iOS and macOS.
 - `site/` — the nitrodesktop.com website (Fumadocs on TanStack Start, deployed as a Cloudflare Worker). A standalone package with its own `bun.lock`, not part of the root workspace. It renders the guides in `packages/nitro-ui-macos/docs/` and `PARITY.md` in place; the sidebar lives in `site/src/lib/guides.ts`.
-- `scripts/macos/check-upstream.ts` — compares upstream NitroUI npm tarballs against the pinned version in `packages/nitro-ui-macos/src/versions.ts`.
+- `scripts/pack.ts` — packs (`--destination`) or stages (`--stage`, for `npm publish`) a package; CI and releases pack through it. `nitro-ui-macos`'s `prepack` refuses a direct `npm pack` or `bun pm pack`, which would miss the shared tooling.
+- `scripts/macos/check-upstream.ts` — compares upstream NitroUI npm tarballs against the pinned version in `packages/desktop-tooling/src/versions.ts`.
 - `config/` — shared TypeScript configs (`tsconfig.json`, `tsconfig.hermes.json`).
 - `.github/workflows/` — actions pinned by commit SHA; `ci.yml` (checks, example Debug/Release self-tests, consumer tarball builds, iOS simulator consumer check; skipped for fork pull requests so they don't run on the self-hosted Mac; maintainers push a reviewed fork change to a branch here and run it with `workflow_dispatch`), `continuous-delivery.yml` (npm publish, GitHub Release and website deploy on `v*` tags), `upstream.yml` (daily npm check), `site.yml` (website lint, typecheck and build when `site/` or the guides change; on `main` it also deploys the website, with the guides, `PARITY.md` and API types from the latest `v*` tag).
 
@@ -26,7 +28,7 @@ Run from the repository root:
 ```sh
 bun install
 bun run typecheck        # typechecks packages/*, apps/*, and scripts/
-bun run test             # runs `bun test test` in packages/nitro-ui-macos
+bun run test             # runs `bun test test` in packages/desktop-tooling and packages/nitro-ui-macos
 bun run check-upstream <version>
 ```
 
@@ -60,15 +62,15 @@ A new guide in `packages/nitro-ui-macos/docs/` must be added to the sidebar in `
 Inspect what will ship on npm before releasing:
 
 ```sh
-(cd packages/nitro-ui-macos && npm pack --dry-run)
-(cd packages/nitro-ui-desktop && npm pack --dry-run)
+bun scripts/pack.ts packages/nitro-ui-macos --dry-run
+bun scripts/pack.ts packages/nitro-ui-desktop --dry-run
 ```
 
 ## How the native renderer relates to upstream
 
-- `packages/nitro-ui-macos/src/versions.ts` pins exact supported `nitro-ui-*` (`SUPPORTED_NITRO_UI_VERSION`) and `nitro-core` (`SUPPORTED_NITRO_CORE_VERSION`) versions. `prepare` and `start` enforce them against installed `node_modules`.
+- `packages/desktop-tooling/src/versions.ts` pins exact supported `nitro-ui-*` (`SUPPORTED_NITRO_UI_VERSION`) and `nitro-core` (`SUPPORTED_NITRO_CORE_VERSION`) versions. `prepare` and `start` enforce them against installed `node_modules`.
 - `packages/nitro-ui-macos/src/prepare.ts` stages symlinks to shared C++, Nitrogen-generated bridges, and cross-platform Swift sources from installed upstream packages into `.nitro/macos/native/`, then overlays AppKit implementations from `packages/nitro-ui-macos/native/`. Upstream files in `node_modules` are never modified.
-- `start` and `build` preload `packages/nitro-ui-macos/src/preload.ts` into the installed `nitro-ui-bundler` to swap in `src/inlinePlatform.ts` so `Platform.OS` and `Platform.select` resolve for `'macos'` without forking the bundler.
+- `start` and `build` preload `packages/nitro-ui-macos/src/preload.ts` into the installed `nitro-ui-bundler` to swap in `src/inlinePlatform.ts` (the shared `inlineDesktopPlatform` bound to `'macos'`) so `Platform.OS` and `Platform.select` resolve for `'macos'` without forking the bundler.
 - `scripts/macos/check-upstream.ts` downloads upstream npm tarballs and exits non-zero when relevant spec, shared-native, iOS-counterpart, `Package.swift`, `nitro-core`, or overridden bundler changes exist. `.github/workflows/upstream.yml` runs it daily.
 - `packages/nitro-ui-macos/PARITY.md` lists every member of every `.nitro.ts` spec across the tracked upstream NitroUI packages. `packages/nitro-ui-macos/test/parity.test.ts` fails if any spec member drifts.
 - Follow `packages/nitro-ui-macos/CONTRIBUTING.md` when upgrading to a new NitroUI release.
@@ -78,7 +80,7 @@ Inspect what will ship on npm before releasing:
 
 1. Set the same `"version"` in both `packages/nitro-ui-macos/package.json` and `packages/nitro-ui-desktop/package.json`, and set `peerDependencies["nitro-ui-macos"]` in `packages/nitro-ui-desktop/package.json` to that version (`prepare` refuses a mismatched pair; `test/desktopVersion.test.ts` checks the workspace). Commit and push to `main`.
 2. Wait for the `CI` workflow on `main` to pass.
-3. Push the tag `v<version>`. `.github/workflows/continuous-delivery.yml` checks that both `package.json` versions and the peer dependency match the tag, that the tagged commit is on `main` with a passing `CI` run, then (in the protected `release` environment) runs `npm publish --access public --provenance` for each package, creates a GitHub Release with generated notes, and deploys the website to Cloudflare.
+3. Push the tag `v<version>`. `.github/workflows/continuous-delivery.yml` checks that both `package.json` versions and the peer dependency match the tag, that the tagged commit is on `main` with a passing `CI` run, then (in the protected `release` environment) stages each package with `scripts/pack.ts --stage` and runs `npm publish <stage> --access public --provenance`, creates a GitHub Release with generated notes, and deploys the website to Cloudflare.
 
 ## Rules
 
@@ -86,4 +88,5 @@ Inspect what will ship on npm before releasing:
 - Do not hand-edit generated files: `packages/nitro-ui-desktop/nitrogen/generated/` (run `bun run --cwd packages/nitro-ui-desktop specs` instead) or disposable `.nitro/` directories.
 - Do not add top-level desktop HybridObject lookups in `packages/nitro-ui-desktop` or break iOS/Android import safety in `packages/nitro-ui-macos` (`test/crossPlatformImport.test.ts` verifies this).
 - Keep Debug dev tools (`NitroUIDev`) completely excluded from Release builds (CI checks the built binary with `nm`).
-- Add unit tests in `packages/nitro-ui-macos/test/` for CLI, config, autolinking, and bundler changes, and self-tests in `apps/macos-example` for native behavior changes.
+- Add unit tests in `packages/nitro-ui-macos/test/` for CLI, config, autolinking, and bundler changes, and self-tests in `apps/macos-example` for native behavior changes. Test platform-neutral tooling in `packages/desktop-tooling/test/`.
+- Keep `packages/desktop-tooling` free of platform-specific code, and its `dependencies` at the same versions in every CLI that imports it (`test/cliPackages.test.ts` checks this); the copy in a CLI's tarball resolves the CLI's dependencies.

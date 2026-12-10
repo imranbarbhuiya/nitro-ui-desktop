@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { directoryExists, fileExists } from '#tooling/files'
 import { cleanScratchDirectory } from '../src/build'
-import { directoryExists, fileExists } from '../src/files'
 
 describe('build --clean with --scratch-path', () => {
   test('deletes a SwiftPM build directory, and refuses anything else', async () => {

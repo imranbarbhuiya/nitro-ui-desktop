@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fileExists } from '#tooling/files'
+import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
 import { createMacOSApp } from '../src/create'
-import { fileExists } from '../src/files'
-import { SUPPORTED_NITRO_UI_VERSION } from '../src/versions'
 
 let directory: string
 let originalPath: string | undefined

@@ -7,7 +7,7 @@ on:
       - site/**
       - packages/nitro-ui-macos/docs/**
       - packages/nitro-ui-macos/PARITY.md
-      - packages/nitro-ui-macos/src/versions.ts
+      - packages/desktop-tooling/src/versions.ts
       - packages/nitro-ui-macos/src/config.ts
       - packages/nitro-ui-desktop/src/**
       - bun.lock
@@ -17,7 +17,7 @@ on:
       - site/**
       - packages/nitro-ui-macos/docs/**
       - packages/nitro-ui-macos/PARITY.md
-      - packages/nitro-ui-macos/src/versions.ts
+      - packages/desktop-tooling/src/versions.ts
       - packages/nitro-ui-macos/src/config.ts
       - packages/nitro-ui-desktop/src/**
       - bun.lock
@@ -89,9 +89,16 @@ jobs:
         working-directory: .
         run: |
           tag=$(git describe --tags --abbrev=0 --match 'v*')
-          paths=(packages/nitro-ui-macos/docs packages/nitro-ui-macos/PARITY.md packages/nitro-ui-macos/src/versions.ts packages/nitro-ui-macos/src/config.ts packages/nitro-ui-desktop/src)
-          rm -rf "${paths[@]}"
+          paths=(packages/nitro-ui-macos/docs packages/nitro-ui-macos/PARITY.md packages/nitro-ui-macos/src/config.ts packages/nitro-ui-desktop/src)
+          # The NitroUI pin moved from nitro-ui-macos to desktop-tooling after 0.0.6; take whichever the release has.
+          pins=(packages/desktop-tooling/src/versions.ts packages/nitro-ui-macos/src/versions.ts)
+          rm -rf "${paths[@]}" "${pins[@]}"
           git checkout "$tag" -- "${paths[@]}"
+          found=0
+          for pin in "${pins[@]}"; do
+            if git cat-file -e "$tag:$pin" 2>/dev/null; then git checkout "$tag" -- "$pin"; found=1; fi
+          done
+          if [ "$found" -eq 0 ]; then echo "::error::$tag has no versions.ts with the NitroUI pin"; exit 1; fi
           echo "Guides and types from $tag"
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0

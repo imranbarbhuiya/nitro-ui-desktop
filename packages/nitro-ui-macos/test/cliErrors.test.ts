@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { runCapture } from '../src/run'
+import { runCapture } from '#tooling/run'
 import { assertDevServerReachable, buildLaunchArgs } from '../src/runApp'
 import { assertPortAvailable } from '../src/start'
 

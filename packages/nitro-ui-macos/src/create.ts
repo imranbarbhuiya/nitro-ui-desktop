@@ -1,11 +1,12 @@
 import { writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { z } from 'zod'
+import { readPackageManifest } from '#tooling/packageDirectory'
+import { run } from '#tooling/run'
+import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
 import { initMacOS } from './init'
-import { packageRoot, readPackageManifest } from './packageDirectory'
+import { packageRoot } from './packageDirectory'
 import { prepareMacOS } from './prepare'
-import { run } from './run'
-import { SUPPORTED_NITRO_UI_VERSION } from './versions'
 
 const selfManifestSchema = z.object({
   version: z.string(),

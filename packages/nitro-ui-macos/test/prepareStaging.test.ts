@@ -2,8 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { assertInsideStage, linkPath } from '../src/files'
-import { packageDirectory, packageRoot } from '../src/packageDirectory'
+import { assertInsideStage, linkPath } from '#tooling/files'
+import { packageDirectory } from '#tooling/packageDirectory'
+import { packageRoot } from '../src/packageDirectory'
 import { prepareMacOS } from '../src/prepare'
 
 let root: string

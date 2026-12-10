@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { displayPath, isMissingFile } from './files'
+import { displayPath, isMissingFile } from '#tooling/files'
 
 export function escapeSwiftString(value: string): string {
   return value

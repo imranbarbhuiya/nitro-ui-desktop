@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { isMissingFile } from './files'
+import { isMissingFile } from '#tooling/files'
 
 const markerSchema = z.object({ pid: z.number().int().positive(), port: z.number().int().positive() })
 

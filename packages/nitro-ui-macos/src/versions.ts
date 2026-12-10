@@ -1,129 +1,20 @@
-import { join } from 'node:path'
-import { z } from 'zod'
-import { packageRoot, readPackageManifest, tryPackageDirectory } from './packageDirectory'
+import {
+  verifyDesktopPackageVersion as verifySharedDesktopPackageVersion,
+  verifyInstalledVersions as verifySharedInstalledVersions,
+  type ResolvedVersion,
+} from '#tooling/versions'
+import { packageRoot } from './packageDirectory'
 
-export const SUPPORTED_NITRO_UI_VERSION = '0.5.0'
-export const SUPPORTED_NITRO_CORE_VERSION = '1.0.0-alpha.nightly.137.gd4793c40b8b8'
+const CLI = 'nitro-ui-macos'
 
-export const REQUIRED_NITRO_UI_PACKAGES = [
-  'nitro-hermes',
-  'nitro-networking',
-  'nitro-ui-bundler',
-  'nitro-ui-core',
-  'nitro-ui-dev',
-  'nitro-ui-layout',
-  'nitro-ui-navigation',
-  'nitro-ui-renderer',
-  'nitro-ui-runtime',
-] as const
-
-const OPTIONAL_CHECKED_NITRO_UI_PACKAGES = [
-  'nitro-links',
-  'nitro-mmkv',
-  'nitro-ui-cli',
-  'nitro-ui-glass',
-  'nitro-ui-layout-starlight',
-  'nitro-ui-layout-yoga',
-] as const
-
-const versionManifestSchema = z.object({
-  name: z.string(),
-  version: z.string(),
-})
-
-const desktopManifestSchema = z.object({
-  version: z.string(),
-  peerDependencies: z.record(z.string(), z.string()).optional(),
-})
-
-export interface ResolvedVersion {
-  name: string
-  version: string
-  directory: string
-}
-
-export function expectedVersionForPackage(name: string): string | undefined {
-  if (name === 'nitro-core' || name === 'nitrogen') {
-    return SUPPORTED_NITRO_CORE_VERSION
-  }
-  if (
-    name === 'nitro-hermes' ||
-    name === 'nitro-links' ||
-    name === 'nitro-mmkv' ||
-    name === 'nitro-networking' ||
-    name.startsWith('nitro-ui-')
-  ) {
-    if (name === 'nitro-ui-macos' || name === 'nitro-ui-desktop') {
-      return undefined
-    }
-    return SUPPORTED_NITRO_UI_VERSION
-  }
-  return undefined
-}
-
-export function assertExactSupportedVersion(name: string, actualVersion: string, expectedVersion: string): void {
-  if (actualVersion !== expectedVersion) {
-    throw new Error(
-      `Unsupported ${name} version ${actualVersion} (expected ${expectedVersion}). ` +
-      `nitro-ui-macos only supports NitroUI ${SUPPORTED_NITRO_UI_VERSION} and nitro-core ${SUPPORTED_NITRO_CORE_VERSION}.`,
-    )
-  }
-}
-
-export async function verifyInstalledVersions(options: {
+export function verifyInstalledVersions(options: {
   root: string
   searchRoots: string[]
   layoutEngine: string
 }): Promise<Map<string, ResolvedVersion>> {
-  const { root, searchRoots, layoutEngine } = options
-  const resolved = new Map<string, ResolvedVersion>()
-
-  const verify = async (name: string, directory: string): Promise<void> => {
-    const manifestContents = await readPackageManifest(join(directory, 'package.json'))
-    const manifest = versionManifestSchema.parse(manifestContents)
-    const expected = expectedVersionForPackage(name)
-    if (expected !== undefined) {
-      assertExactSupportedVersion(name, manifest.version, expected)
-    }
-    resolved.set(name, { name: name, version: manifest.version, directory: directory })
-  }
-
-  const requiredNames: string[] = [...REQUIRED_NITRO_UI_PACKAGES, layoutEngine, 'nitro-core']
-  for (const name of requiredNames) {
-    const directory = tryPackageDirectory(name, searchRoots)
-    if (directory === undefined) {
-      throw new Error(
-        `Cannot find required package "${name}" from ${root}. Run \`bun install\` and ensure NitroUI ${SUPPORTED_NITRO_UI_VERSION} is installed.`,
-      )
-    }
-    await verify(name, directory)
-  }
-
-  for (const name of OPTIONAL_CHECKED_NITRO_UI_PACKAGES) {
-    if (resolved.has(name)) continue
-    const directory = tryPackageDirectory(name, [root])
-    if (directory !== undefined) await verify(name, directory)
-  }
-
-  return resolved
+  return verifySharedInstalledVersions({ ...options, cli: CLI })
 }
 
-/**
- * nitro-ui-desktop's Swift compiles against this package's native overlays, so both must come from the same release;
- * a mismatched pair fails later as Swift compiler errors that don't name the cause.
- */
-export async function verifyDesktopPackageVersion(desktopDirectory: string): Promise<void> {
-  const [desktopContents, macosContents] = await Promise.all([
-    readPackageManifest(join(desktopDirectory, 'package.json')),
-    readPackageManifest(join(packageRoot(), 'package.json')),
-  ])
-  const desktop = desktopManifestSchema.parse(desktopContents)
-  const macos = versionManifestSchema.parse(macosContents)
-  const required = desktop.peerDependencies?.['nitro-ui-macos'] ?? desktop.version
-  if (required !== macos.version) {
-    throw new Error(
-      `nitro-ui-desktop ${desktop.version} needs nitro-ui-macos ${required}, but nitro-ui-macos ${macos.version} is installed. ` +
-      `Install the same version of both, for example \`bun add nitro-ui-macos@${required} nitro-ui-desktop@${required}\`.`,
-    )
-  }
+export function verifyDesktopPackageVersion(desktopDirectory: string): Promise<void> {
+  return verifySharedDesktopPackageVersion(desktopDirectory, { name: CLI, directory: packageRoot() })
 }
