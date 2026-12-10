@@ -1,6 +1,6 @@
 # Agent-driven testing
 
-Drive the macOS app from a coding agent or an end-to-end test through the accessibility tree, with agent-device or e2e.
+Drive the macOS app from a coding agent or an end-to-end test through the accessibility tree, with agent-device, Argent or e2e.
 
 NitroUI renders AppKit views that report themselves to macOS accessibility: a view with a tap gesture is a button named by the text inside it, `Text` is static text, a `TextInput` is a text field, and a `List` is a list of rows. Tools that read the accessibility tree can find those elements by role and name, press them, type into them, and read text back, the same way they drive other Mac apps.
 
@@ -8,7 +8,7 @@ NitroUI renders AppKit views that report themselves to macOS accessibility: a vi
 
 - **A name on everything you press.** A pressable view is named by the text inside it, such as `Increment Counter`, and that text isn't listed again on its own. Text in a pressable nested inside it, or in a control, text input, scroll view or list inside it, isn't part of its name. A pressable that doesn't take clicks, because it or a view around it has `isUserInteractionEnabled={false}`, is listed as a disabled button. A pressable with only an icon has no name, so tools can only reach it by position. Put text in it.
 - **The build you mean.** Debug and Release builds share the bundle ID from [`bundleId`](configuration.md#bundleid), and so do other checkouts of the app. A tool that opens the app by bundle ID gets whichever copy macOS picks, so start the build you mean by its path, as below.
-- **Accessibility permission** for the app that starts the tool, such as your terminal, IDE, or CI agent, in System Settings > Privacy & Security > Accessibility. Screenshots also need Screen Recording.
+- **Accessibility permission**, for agent-device and e2e, for the app that starts the tool, such as your terminal, IDE, or CI agent, in System Settings > Privacy & Security > Accessibility. Screenshots also need Screen Recording. Argent needs neither.
 
 ## agent-device
 
@@ -60,6 +60,62 @@ npx -y agent-device press "Tab:List" --session myapp
 npx -y agent-device scroll down --session myapp
 npx -y agent-device close --session myapp
 ```
+
+## Argent
+
+[Argent](https://argent.swmansion.com) ([docs](https://docs.swmansion.com/argent/docs/features/mac-apps/), [GitHub](https://github.com/software-mansion/argent)) is a CLI and MCP server that lets coding agents read an app's accessibility tree, click and type in it, and take screenshots. On macOS it starts the app itself and loads a library into it, so it needs no Accessibility or Screen Recording permission and leaves your pointer and the frontmost app alone. Tested with Argent 0.38.0 on macOS 27. It needs macOS 14.4 or newer.
+
+```sh
+npm install --save-dev --save-exact @swmansion/argent
+```
+
+`argent init` also registers the MCP server with your editors and installs agent skills; the commands below need only the CLI. Telemetry is on by default: turn it off with `npx argent telemetry disable` or `DO_NOT_TRACK=1`. The first `argent run` starts a background tool-server that keeps running; stop it with `npx argent server stop`.
+
+Build the app, then let Argent start the build you mean by its path. A Debug build needs `-NitroUINoDevServer YES` to run without a dev server. The device ID is `macos-app-` and the bundle ID:
+
+```sh
+bunx nitro-ui-macos build
+export ARGENT_UDID=macos-app-com.example.myapp
+npx argent run boot-device --macosAppPath "$PWD/macos/build/debug/MyApp.app" --macosAppArgs -NitroUINoDevServer --macosAppArgs YES
+```
+
+Then read the tree and click a point from it. Points are fractions of the window, so read them from a fresh `describe` after the layout changes. In the repository's example app:
+
+```sh
+npx argent run describe
+# AXStaticText "Count: 0" @(0.5,0.608)
+# AXButton "Increment Counter" [clickable] @(0.394,0.709)
+npx argent run gesture-tap --x 0.394 --y 0.709
+npx argent run await-ui-element --condition exists --selector-json '{"text":"Count: 1"}'
+```
+
+| Command | What it does |
+| --- | --- |
+| `describe` | Lists the elements of the app's frontmost window with their names and the point to click. Open menus and context menus are listed too. |
+| `gesture-tap --x --y` | Clicks that point of the window. |
+| `await-ui-element --condition exists --selector-json '{"text":"…"}'` | Waits until an element whose name or value contains the text appears. The match is case-insensitive and partial, so `Count` also matches `Tab:Counter`. |
+| `keyboard --text "…"`, `keyboard --key command+a` | Types into the focused field, or presses a key. Click the field first. |
+| `menu-bar --action list`, `menu-bar --action choose --path Actions --path "Ping from Menu"` | Lists or chooses the app's menu bar items, including menus set with the desktop menu APIs. |
+| `screenshot --out shot.png` | Saves a PNG of the app window. |
+| `run-sequence` | Runs several steps in one call, such as opening a context menu and choosing an item before anything else closes it. |
+
+The example app's Inputs tab and a text field in it, then quitting the app:
+
+```sh
+npx argent run gesture-tap --x 0.508 --y 0.099   # Tab:Inputs
+npx argent run gesture-tap --x 0.5 --y 0.586     # Second single-line input
+npx argent run keyboard --text "hello agent"
+npx argent run screenshot --out inputs.png
+npx argent run menu-bar --action choose --path MyApp --path "Quit MyApp"
+```
+
+Limits:
+
+- Argent can't drive a build signed with the hardened runtime, which `package --sign` produces; `boot-device` refuses it. Debug builds and `build --release` builds, which are signed without it, work.
+- It drives only a copy it started. While another copy with the same bundle ID runs, such as one you opened yourself or another checkout's build, `boot-device` and `describe` refuse. Quit that copy first.
+- `describe` lists one window at a time: a new window, such as one from `DesktopWindow`, replaces the main window in the tree until it closes.
+- `fill` and `terminate-app` aren't supported for Mac apps. Select the text with `keyboard --key command+a` and type over it, and quit through the menu bar.
+- A real click elsewhere closes an open menu, so open a context menu and choose its item in one `run-sequence`.
 
 ## e2e
 
