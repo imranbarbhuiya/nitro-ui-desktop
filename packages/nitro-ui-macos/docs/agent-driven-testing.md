@@ -69,13 +69,13 @@ npx -y agent-device@0.22.0 close --session myapp
 
 ## Argent
 
-[Argent](https://argent.swmansion.com) ([docs](https://docs.swmansion.com/argent/docs/features/mac-apps/), [GitHub](https://github.com/software-mansion/argent)) is a CLI and MCP server that lets coding agents read an app's accessibility tree, click and type in it, and take screenshots. On macOS it starts the app itself and loads a library into it, so it needs no Accessibility or Screen Recording permission and leaves your pointer and the frontmost app alone. Tested with Argent 0.38.0 on macOS 27. It needs macOS 14.4 or newer.
+[Argent](https://argent.swmansion.com) ([docs](https://docs.swmansion.com/argent/docs/features/mac-apps/), [GitHub](https://github.com/software-mansion/argent)) is a CLI and MCP server that lets coding agents read an app's accessibility tree, click and type in it, and take screenshots. On macOS it starts the app itself and loads a library into it, so it needs no Accessibility or Screen Recording permission and leaves your pointer and the frontmost app alone. Tested with Argent 0.38.0 on macOS 27. It needs macOS 14.4 or newer and Node 22.18 or newer. The library and its helper tools are proprietary binaries from Software Mansion; the rest of Argent is Apache-2.0.
 
 ```sh
 npm install --save-dev --save-exact @swmansion/argent
 ```
 
-`argent init` also registers the MCP server with your editors and installs agent skills; the commands below need only the CLI. Telemetry is on by default: turn it off with `npx argent telemetry disable` or `DO_NOT_TRACK=1`. The first `argent run` starts a background tool-server that keeps running; stop it with `npx argent server stop`.
+`argent init` also registers the MCP server with your editors and installs agent skills; the commands below need only the CLI. Telemetry is on by default: turn it off with `DO_NOT_TRACK=1`, or with `npx argent telemetry disable`, which writes to your user config (add `--scope project` to write a `.argent/config.json` you can commit). The first `argent run` starts a background tool-server that keeps running; stop it with `npx argent server stop`.
 
 Build the app, then let Argent start the build you mean by its path. A Debug build needs `-NitroUINoDevServer YES` to run without a dev server. The device ID is `macos-app-` and the bundle ID:
 
@@ -105,11 +105,13 @@ npx argent run await-ui-element --condition exists --selector-json '{"text":"Cou
 | `screenshot --out shot.png` | Saves a PNG of the app window. |
 | `run-sequence` | Runs several steps in one call, such as opening a context menu and choosing an item before anything else closes it. |
 
-The example app's Inputs tab and a text field in it, then quitting the app:
+The example app's Inputs tab and a text field in it, then quitting the app. The points come from `describe` in the example app at its default window size; read your own:
 
 ```sh
-npx argent run gesture-tap --x 0.508 --y 0.099   # Tab:Inputs
-npx argent run gesture-tap --x 0.5 --y 0.586     # Second single-line input
+npx argent run describe                          # the point of "Tab:Inputs"
+npx argent run gesture-tap --x 0.508 --y 0.099
+npx argent run describe                          # the point of the second single-line input
+npx argent run gesture-tap --x 0.5 --y 0.586
 npx argent run keyboard --text "hello agent"
 npx argent run screenshot --out inputs.png
 npx argent run menu-bar --action choose --path MyApp --path "Quit MyApp"
