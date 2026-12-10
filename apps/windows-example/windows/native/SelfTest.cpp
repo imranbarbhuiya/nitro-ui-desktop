@@ -903,6 +903,7 @@ private:
             return;
           }
           // Lines: the number of URL arguments, each of them, `parent=<pid>`, then `elevated=0|1`.
+          const auto lines = readLines(output);
           const bool oneArgument = lines.size() == 4 && lines[0] == "1";
           const std::string received = lines.size() >= 2 ? lines[1] : "";
           const std::string handler = lines.size() >= 2 ? lines[lines.size() - 2] + ", " + lines.back() : "";
@@ -914,7 +915,7 @@ private:
             started += format("; Explorer pid %lu", static_cast<unsigned long>(shell)) +
                        (shellElevated ? format(", elevated=%d", *shellElevated ? 1 : 0) : std::string(", token unreadable"));
             startedOk = shell != 0 && handler == format("parent=%lu, ", static_cast<unsigned long>(shell)) +
-                                                     (shellElevated ? format("elevated=%d", *shellElevated ? 1 : 0) : lines.back());
+                                                     (shellElevated ? format("elevated=%d", *shellElevated ? 1 : 0) : lines.empty() ? std::string() : lines.back());
           }
           record(name, promise.isResolved() && oneArgument && received == expected && startedOk,
                  promise.isPending() ? "still pending" + waited(met)
