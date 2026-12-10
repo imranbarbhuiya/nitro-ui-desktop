@@ -235,6 +235,27 @@ std::vector<std::function<void()>>& tornDownHooks() {
   return hooks;
 }
 
+// The console the app shares with `run --attach` (see attachParentConsole), its UI thread, and a signal set once the
+// runtime is torn down.
+bool consoleAttached = false;
+winrt::Microsoft::UI::Dispatching::DispatcherQueue consoleQueue{nullptr};
+HANDLE consoleTornDown = nullptr;
+void requestHostClose();
+
+// The first Ctrl+C (or closing the console) closes the window on the UI thread, so the runtime shuts down as it does
+// when the user closes the window; a second one, while JS is still busy, terminates the process.
+BOOL WINAPI onConsoleControl(DWORD event) {
+  static std::atomic<bool> requested{false};
+  if (requested.exchange(true) || !enqueueGuarded(consoleQueue, [] { requestHostClose(); })) {
+    return FALSE;
+  }
+  if (event == CTRL_CLOSE_EVENT) {
+    // Windows ends the process once this returns: let the teardown finish first.
+    WaitForSingleObject(consoleTornDown, 4000);
+  }
+  return TRUE;
+}
+
 /** Owns the JS runtime and the root window. Lives on the UI thread. */
 struct Host {
   std::unique_ptr<margelo::nitro::runtime::JSRuntime> runtime;
@@ -250,6 +271,11 @@ struct Host {
   void start() {
     queue = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
     margelo::nitro::windows::registerUIThread([dispatcher = queue](std::function<void()>&& task) { return enqueueGuarded(dispatcher, std::move(task)); });
+    if (consoleAttached) {
+      consoleQueue = queue;
+      consoleTornDown = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+      SetConsoleCtrlHandler(onConsoleControl, TRUE);
+    }
     // requestAnimationFrame ticks on CompositionTarget::Rendering.
     auto source = std::make_shared<margelo::nitro::core::FrameSource>();
     auto revoker = std::make_shared<mux::Media::CompositionTarget::Rendering_revoker>();
@@ -416,10 +442,26 @@ struct Host {
     for (auto& hook : tornDownHooks()) {
       hook();
     }
+    if (consoleTornDown != nullptr) {
+      SetEvent(consoleTornDown);
+    }
   }
 };
 
 Host* host = nullptr;
+
+void requestHostClose() {
+  if (host == nullptr || host->shutDown) {
+    return;
+  }
+  line("NITRO_HOST %s\n", "console control: closing the window");
+  if (host->window != nullptr) {
+    host->window->close();
+  } else {
+    host->shutdown();
+    host->exitAfterReleases();
+  }
+}
 
 struct App : mux::ApplicationT<App, mux::Markup::IXamlMetadataProvider> {
   void OnLaunched(mux::LaunchActivatedEventArgs const&) {
@@ -455,17 +497,26 @@ void quietCrashes() {
 #endif
 }
 
-/** A GUI-subsystem app has no console. When started from one without redirected output, print there. */
-void attachParentConsole() {
+/**
+ A GUI-subsystem app has no console. Started from one without redirected output, it joins it and prints there. `run
+ --attach` redirects the output to its log and sets NITRO_WINDOWS_ATTACH_CONSOLE=1: the app joins the CLI's console
+ only so that Ctrl+C there reaches it. Returns whether the app joined a console.
+ */
+bool attachParentConsole() {
   const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
-  if (output != nullptr && output != INVALID_HANDLE_VALUE) {
-    return;
+  const bool redirected = output != nullptr && output != INVALID_HANDLE_VALUE;
+  if (redirected && env(L"NITRO_WINDOWS_ATTACH_CONSOLE") != L"1") {
+    return false;
   }
-  if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+  if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
+    return false;
+  }
+  if (!redirected) {
     FILE* ignored = nullptr;
     freopen_s(&ignored, "CONOUT$", "w", stdout);
     freopen_s(&ignored, "CONOUT$", "w", stderr);
   }
+  return true;
 }
 
 /** The runtime without a window, on a Windows.System DispatcherQueue thread. */
@@ -601,7 +652,7 @@ void AppHost::exit(int code) {
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   quietCrashes();
-  attachParentConsole();
+  consoleAttached = attachParentConsole();
   SetConsoleOutputCP(CP_UTF8);
   SetThreadDescription(GetCurrentThread(), L"Main Thread");
 
