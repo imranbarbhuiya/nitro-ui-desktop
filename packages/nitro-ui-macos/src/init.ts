@@ -157,7 +157,10 @@ final class AppDelegate: NitroUIAppDelegate {
       registerDevLoader()
     #endif
     super.applicationDidFinishLaunching(notification)
-    NSApp.activate(ignoringOtherApps: true)
+    // A \`nitro-ui-macos test\` run stays in the background.
+    if Self.isTestRun == false {
+      NSApp.activate(ignoringOtherApps: true)
+    }
   }
 }
 
@@ -166,7 +169,7 @@ struct ${product}Main {
   @MainActor
   static func main() {
     let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
+    app.setActivationPolicy(NitroUIAppDelegate.isTestRun ? .accessory : .regular)
     let delegate = AppDelegate()
     app.delegate = delegate
     withExtendedLifetime(delegate) {

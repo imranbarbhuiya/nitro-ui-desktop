@@ -22,6 +22,7 @@ const OPTIONAL_CHECKED_NITRO_UI_PACKAGES = [
   'nitro-mmkv',
   'nitro-ui-cli',
   'nitro-ui-glass',
+  'nitro-ui-harness',
   'nitro-ui-layout-starlight',
   'nitro-ui-layout-yoga',
 ] as const

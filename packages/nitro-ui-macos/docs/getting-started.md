@@ -160,6 +160,10 @@ JavaScript `console` output is logged at the info and debug levels, which `log s
 log stream --level debug --predicate 'subsystem == "com.example.myapp"'
 ```
 
+### Tests
+
+`bunx nitro-ui-macos test` runs `*.harness.ts(x)` files written with `nitro-ui-harness` inside the Debug app, in the background. See [`test`](cli.md#test).
+
 ### Debug tools
 
 Debug builds include NitroUI's dev tools. Release builds leave them out completely.

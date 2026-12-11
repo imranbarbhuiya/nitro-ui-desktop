@@ -1,0 +1,14 @@
+// Tests of upstream NitroUI's harness suite that `bun scripts/macos/upstream-harness.ts run` skips on macOS.
+//
+// Each entry names one test by its describe names and its own name, outermost first, and says why it can't pass
+// here: a by-design AppKit difference or an assumption of the test, never a bug of ours that should be fixed
+// instead. An entry that skips no test fails the run, so the list can't go stale. So does an entry that skips more
+// than one: tests are matched by name in every file, and each skipped test needs its own reason. Re-triage the
+// list for each NitroUI upgrade (packages/nitro-ui-macos/CONTRIBUTING.md).
+//
+//   { "path": ["WebSocket - Close", "close() fires the closed listener"], "reason": "..." }
+//
+// At NitroUI 0.5.0 all 185 tests pass on macOS, so nothing is skipped.
+{
+  "skip": []
+}

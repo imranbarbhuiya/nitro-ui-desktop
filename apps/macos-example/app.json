@@ -1,0 +1,14 @@
+{
+  "harness": {
+    "servers": [
+      {
+        "command": ["bun", "upstream/test-server/server.ts"],
+        "port": 9876
+      },
+      {
+        "command": ["bun", "upstream/test-server/rawHeaders.ts"],
+        "port": 9877
+      }
+    ]
+  }
+}

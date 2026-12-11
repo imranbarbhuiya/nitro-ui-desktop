@@ -11,6 +11,17 @@ public import NitroUIRenderer
 @MainActor
 open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor RuntimeReloadableAppDelegate, @MainActor NitroDesktopHostDelegate {
   public static var devLoader: (any DevLoader)?
+  /// Whether this launch is a harness test run: `nitro-ui-macos test` launches the Debug app with `-NitroUITestRun YES`.
+  /// A test run should stay in the background, so `main.swift` uses the `.accessory` activation policy and skips
+  /// `NSApp.activate` for it. Always `false` in Release builds.
+  public static let isTestRun: Bool = {
+    #if DEBUG
+      let launchArguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+      return launchArguments["NitroUITestRun"] as? String == "YES"
+    #else
+      return false
+    #endif
+  }()
   private var runtime: JSRuntime?
   public var activeRuntime: JSRuntime? { runtime }
   public private(set) var window: NSWindow?
