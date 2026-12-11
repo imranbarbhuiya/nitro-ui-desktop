@@ -864,6 +864,82 @@ std::vector<std::filesystem::path> allowedFolders() {
   return {executableDirectory(), temporaryDirectory()};
 }
 
+/** The user's temporary folder (`GetTempPath2W`) and the three folders of the app's own in it. */
+struct TemporaryLayout {
+  std::filesystem::path base;
+  std::array<std::wstring, 3> folders;
+};
+
+const TemporaryLayout& temporaryLayout() {
+  static const TemporaryLayout layout = [] {
+    wchar_t buffer[MAX_PATH + 1];
+    // GetTempPath2W (Windows 11, and Windows 10 with its 2022 updates) gives SYSTEM processes their own folder; older
+    // systems have only GetTempPathW.
+    using GetTempPath2 = DWORD(WINAPI*)(DWORD, LPWSTR);
+    static const auto getTempPath2 = reinterpret_cast<GetTempPath2>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTempPath2W"));
+    const DWORD length = getTempPath2 != nullptr ? getTempPath2(MAX_PATH + 1, buffer) : GetTempPathW(MAX_PATH + 1, buffer);
+    std::wstring executable(MAX_PATH, L'\0');
+    for (;;) {
+      const DWORD written = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+      if (written < executable.size()) {
+        executable.resize(written);
+        break;
+      }
+      executable.resize(executable.size() * 2);
+    }
+    // Two apps whose executables have the same name do not share a folder: its name has a hash of the full path.
+    uint32_t hash = 2166136261u;
+    for (const wchar_t character : executable) {
+      hash = (hash ^ static_cast<uint32_t>(std::towlower(character))) * 16777619u;
+    }
+    wchar_t suffix[16];
+    std::swprintf(suffix, std::size(suffix), L"-%08x", hash);
+    const std::filesystem::path base = length == 0 || length > MAX_PATH ? executableDirectory() : std::filesystem::path(std::wstring(buffer, length));
+    return TemporaryLayout{base, {L"NitroUI", std::filesystem::path(executable).stem().native() + suffix, L"images"}};
+  }();
+  return layout;
+}
+
+/** Whether `folder` is a folder itself, not a link or junction to one (or to anything else). */
+bool isPlainFolder(const std::filesystem::path& folder) {
+  Handle handle(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  BY_HANDLE_FILE_INFORMATION information{};
+  return handle.valid() && GetFileInformationByHandle(handle.value, &information) && (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+         (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+}
+
+/**
+ The final path of the app's temporary folder, when its three folders are plain folders in the user's temporary folder
+ (whose own final path is taken as it is); nothing when it does not exist or a link or junction is on the way, so that
+ one planted there cannot send the app's reads and writes elsewhere.
+ */
+std::optional<std::wstring> trustedTemporaryFinalPath() {
+  const auto& layout = temporaryLayout();
+  std::error_code error;
+  if (!std::filesystem::is_directory(layout.base, error)) {
+    return std::nullopt;
+  }
+  std::wstring expected = finalFolderPath(layout.base);
+  std::filesystem::path folder = layout.base;
+  for (const auto& name : layout.folders) {
+    folder /= name;
+    if (!isPlainFolder(folder)) {
+      return std::nullopt;
+    }
+    if (expected.empty() || expected.back() != L'\\') {
+      expected += L'\\';
+    }
+    expected += name;
+  }
+  const std::wstring actual = finalFolderPath(folder);
+  if (actual.size() != expected.size() ||
+      CompareStringOrdinal(actual.c_str(), static_cast<int>(actual.size()), expected.c_str(), static_cast<int>(expected.size()), TRUE) != CSTR_EQUAL) {
+    return std::nullopt;
+  }
+  return actual;
+}
+
 } // namespace
 
 bool isDeviceName(std::wstring component) {
@@ -940,19 +1016,36 @@ std::pair<std::filesystem::path, std::filesystem::path> lexicalPath(const std::s
   throw refused(path, "image files must be inside the app's folder or its temporary folder (" + temporaryDirectory().string() + ").");
 }
 
-/** Whether the final path of `handle` is inside one of the allowed folders, by their final paths too. */
+/**
+ Whether the final path of `handle` is inside one of the allowed folders: the app's folder by its final path (an app
+ may be installed behind a link), the temporary folder only while no link is on its way (`trustedTemporaryFinalPath`).
+ */
 bool finalPathAllowed(HANDLE handle) {
   const std::wstring path = finalPath(handle);
-  for (const auto& folder : allowedFolders()) {
-    std::error_code error;
-    if (!std::filesystem::is_directory(folder, error)) {
-      continue;
+  std::error_code error;
+  if (std::filesystem::is_directory(executableDirectory(), error) && isInside(path, finalFolderPath(executableDirectory()))) {
+    return true;
+  }
+  const auto temporary = trustedTemporaryFinalPath();
+  return temporary.has_value() && isInside(path, *temporary);
+}
+
+/**
+ Makes the app's temporary folder, one folder at a time from the user's temporary folder, refusing to go on through a
+ link or junction (none is followed to make a folder elsewhere).
+ */
+void makeTemporaryDirectory(const std::string& path) {
+  const auto& layout = temporaryLayout();
+  std::filesystem::path folder = layout.base;
+  for (const auto& name : layout.folders) {
+    folder /= name;
+    if (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
+      throw std::runtime_error("Cannot create the folder for \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
     }
-    if (isInside(path, finalFolderPath(folder))) {
-      return true;
+    if (!isPlainFolder(folder)) {
+      throw refused(path, "the app's temporary folder leads elsewhere through a link or junction.");
     }
   }
-  return false;
 }
 
 } // namespace
@@ -963,24 +1056,8 @@ std::filesystem::path appDirectory() {
 
 std::filesystem::path temporaryDirectory() {
   static const std::filesystem::path folder = [] {
-    wchar_t buffer[MAX_PATH + 1];
-    // GetTempPath2W (Windows 11, and Windows 10 with its 2022 updates) gives SYSTEM processes their own folder; older
-    // systems have only GetTempPathW.
-    using GetTempPath2 = DWORD(WINAPI*)(DWORD, LPWSTR);
-    static const auto getTempPath2 = reinterpret_cast<GetTempPath2>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTempPath2W"));
-    const DWORD length = getTempPath2 != nullptr ? getTempPath2(MAX_PATH + 1, buffer) : GetTempPathW(MAX_PATH + 1, buffer);
-    wchar_t executable[MAX_PATH * 4];
-    const DWORD executableLength = GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(std::size(executable)));
-    const std::wstring path(executable, executableLength);
-    // Two apps whose executables have the same name do not share a folder: its name has a hash of the full path.
-    uint32_t hash = 2166136261u;
-    for (const wchar_t character : path) {
-      hash = (hash ^ static_cast<uint32_t>(std::towlower(character))) * 16777619u;
-    }
-    wchar_t suffix[16];
-    std::swprintf(suffix, std::size(suffix), L"-%08x", hash);
-    const std::filesystem::path base = length == 0 || length > MAX_PATH ? executableDirectory() : std::filesystem::path(std::wstring(buffer, length));
-    return base / L"NitroUI" / (std::filesystem::path(path).stem().native() + suffix) / L"images";
+    const auto& layout = temporaryLayout();
+    return layout.base / layout.folders[0] / layout.folders[1] / layout.folders[2];
   }();
   return folder;
 }
@@ -1023,11 +1100,10 @@ void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
   if (absolute.filename().empty() || isInside(folder.lexically_normal().native(), absolute.native())) {
     throw refused(path, "it names a folder, not a file.");
   }
-  // The folders on the way, from the allowed one down, each checked before anything is made inside it: one that is a
-  // link or junction to elsewhere must not get a new folder made through it.
+  // The folders on the way, from the user's temporary folder down, each checked before anything is made inside it: one
+  // that is a link or junction to elsewhere must not get a new folder made through it.
+  makeTemporaryDirectory(path);
   std::filesystem::path folderSoFar = folder.lexically_normal();
-  std::error_code error;
-  std::filesystem::create_directories(folderSoFar, error);
   const auto relative = absolute.parent_path().lexically_relative(folderSoFar);
   auto checkFolder = [&](const std::filesystem::path& candidate) {
     Handle handle(CreateFileW(candidate.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
@@ -1047,12 +1123,32 @@ void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
     }
     checkFolder(folderSoFar);
   }
-  const DWORD attributes = GetFileAttributesW(absolute.c_str());
-  if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0) {
-    throw refused(path, (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? "it is a folder." : "it is a link or junction.");
-  }
-  Handle file(CreateFileW(absolute.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  // Opened without truncating it (and without following a link at its name), then checked by the handle: only a file
+  // whose final path is inside the folders is emptied and written. One this call made elsewhere (a folder swapped for a
+  // junction after its check) is deleted again.
+  Handle file(CreateFileW(absolute.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
   if (!file.valid()) {
+    const DWORD code = GetLastError();
+    if (code == ERROR_ACCESS_DENIED && (GetFileAttributesW(absolute.c_str()) & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+        GetFileAttributesW(absolute.c_str()) != INVALID_FILE_ATTRIBUTES) {
+      throw refused(path, "it is a folder.");
+    }
+    throw std::runtime_error("Cannot write the image file \"" + path + "\" (error " + std::to_string(code) + ").");
+  }
+  const bool created = GetLastError() != ERROR_ALREADY_EXISTS;
+  BY_HANDLE_FILE_INFORMATION information{};
+  const bool plainFile = GetFileInformationByHandle(file.value, &information) &&
+                         (information.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) == 0;
+  const bool allowed = plainFile && finalPathAllowed(file.value);
+  if (!allowed) {
+    if (created) {
+      FILE_DISPOSITION_INFO disposition{TRUE};
+      SetFileInformationByHandle(file.value, FileDispositionInfo, &disposition, sizeof(disposition));
+    }
+    throw refused(path, !plainFile ? "it is a link or junction." : "it leads outside the app's folders through a link or junction.");
+  }
+  LARGE_INTEGER start{};
+  if (!SetFilePointerEx(file.value, start, nullptr, FILE_BEGIN) || !SetEndOfFile(file.value)) {
     throw std::runtime_error("Cannot write the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
   }
   DWORD written = 0;
