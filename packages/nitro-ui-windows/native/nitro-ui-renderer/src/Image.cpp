@@ -11,7 +11,9 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <stdexcept>
+#include <unordered_map>
 #include <winrt/Microsoft.UI.Composition.h>
 #include <winrt/Microsoft.UI.Xaml.Hosting.h>
 
@@ -27,6 +29,9 @@ std::atomic<size_t> loadCount{0};
 std::atomic<size_t> decodeCount{0};
 std::atomic<size_t> decodeOnUIThreadCount{0};
 std::atomic<size_t> failureCount{0};
+std::atomic<size_t> runningCount{0};
+std::atomic<size_t> abandonedCount{0};
+std::atomic<size_t> failPutsForTesting{0};
 
 using SharedBitmap = std::shared_ptr<const images::Bitmap>;
 
@@ -69,21 +74,21 @@ LoadedSource loaded(const HybridImageLoader::Source& source) {
   return result;
 }
 
-/** Decodes what `load` gave for `target` (or at full size). Nitro's thread pool. */
-SharedBitmap decodeSource(const LoadedSource& source, const std::optional<images::DecodeTarget>& target, double scale) {
-  if (source.image != nullptr) {
-    // As on iOS: an Image is shown as it is.
-    return std::make_shared<const images::Bitmap>(images::Bitmap{source.image->pixels(), source.image->scale()});
-  }
+/**
+ Decodes the bytes `load` gave (or the bundled resource it named) for `target` (or at full size), for the runtime of
+ `generation`. Nitro's thread pool: it holds no JavaScript object, only bytes and names.
+ */
+SharedBitmap decodeSource(const std::shared_ptr<const std::vector<uint8_t>>& bytes, const std::string& resourceName,
+                          const std::optional<images::DecodeTarget>& target, double scale, uint64_t generation) {
   decodeCount++;
   if (onUIThread()) {
     decodeOnUIThreadCount++;
   }
-  if (source.bytes != nullptr) {
-    return std::make_shared<const images::Bitmap>(images::decode(source.bytes->data(), source.bytes->size(), target, scale));
+  if (bytes != nullptr) {
+    return std::make_shared<const images::Bitmap>(images::decode(bytes->data(), bytes->size(), target, scale, false, generation));
   }
-  auto resource = HybridImageLoader::readResource(source.resource, scale);
-  auto bitmap = images::decode(resource.bytes.data(), resource.bytes.size(), target, scale);
+  auto resource = HybridImageLoader::readResource(resourceName, scale);
+  auto bitmap = images::decode(resource.bytes.data(), resource.bytes.size(), target, scale, resource.vector, generation);
   if (!resource.vector && !target.has_value()) {
     // A bitmap variant has the density of its file (`@2x`).
     bitmap.scale = resource.scale;
@@ -185,6 +190,96 @@ std::optional<std::tuple<std::filesystem::path, double, bool>> resourceFile(cons
 } // namespace
 
 // ------------------------------------------------------------------------------------------- ImageLoader
+namespace {
+
+/**
+ A decode running on the thread pool. What it settles stays here, on the UI thread, found by the decode's id: the pool
+ task holds only bytes, so a promise (and the JavaScript callbacks behind it) is only ever released on the UI thread.
+ */
+struct Job {
+  Promise<SharedBitmap> result;
+  std::function<void(const SharedBitmap&, const std::exception_ptr&)> settled;
+};
+
+/** UI thread. */
+std::unordered_map<uint64_t, Job>& jobs() {
+  static auto* const shared = new std::unordered_map<uint64_t, Job>();
+  return *shared;
+}
+
+uint64_t nextJobId = 0;
+
+/**
+ On each runtime teardown (a reload or the exit), on the UI thread while the runtime still exists: decodes started for
+ it are abandoned (one waiting for memory stops waiting, one running drops its result), and what they would have
+ settled is released here.
+ */
+void installTeardownHook() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    windows::addRuntimeTeardownHook([] {
+      images::nextGeneration();
+      auto pending = std::move(jobs());
+      jobs().clear();
+      pending.clear();
+    });
+  });
+}
+
+/** Settles decode `id` with its bitmap or its error, unless a teardown abandoned it. UI thread. */
+void settle(uint64_t id, const SharedBitmap& bitmap, const std::exception_ptr& error) {
+  const auto found = jobs().find(id);
+  if (found == jobs().end()) {
+    abandonedCount++;
+    return;
+  }
+  auto job = std::move(found->second);
+  jobs().erase(found);
+  job.settled(bitmap, error);
+  if (bitmap != nullptr) {
+    job.result.resolve(SharedBitmap(bitmap));
+  } else {
+    job.result.reject(std::exception_ptr(error));
+  }
+}
+
+/** Decodes on the thread pool and settles `id` on the UI thread; drops the result if its runtime was torn down. */
+void startDecode(uint64_t id, std::shared_ptr<const std::vector<uint8_t>> bytes, std::string resourceName, std::optional<images::DecodeTarget> target,
+                 double scale) {
+  const uint64_t generation = images::generation();
+  runningCount++;
+  ThreadPool::shared().run([id, bytes = std::move(bytes), resourceName = std::move(resourceName), target, scale, generation] {
+    struct Running {
+      ~Running() {
+        runningCount--;
+      }
+    } running;
+    const auto stale = [generation] { return images::generation() != generation; };
+    if (stale()) {
+      abandonedCount++;
+      return;
+    }
+    try {
+      auto bitmap = decodeSource(bytes, resourceName, target, scale, generation);
+      if (stale()) {
+        abandonedCount++;
+        return;
+      }
+      windows::enqueueOnUIThread([id, bitmap] { settle(id, bitmap, nullptr); });
+    } catch (const images::Abandoned&) {
+      abandonedCount++;
+    } catch (...) {
+      if (stale()) {
+        abandonedCount++;
+        return;
+      }
+      windows::enqueueOnUIThread([id, error = std::current_exception()] { settle(id, nullptr, error); });
+    }
+  });
+}
+
+} // namespace
+
 struct HybridImageLoader::State : std::enable_shared_from_this<HybridImageLoader::State> {
   struct Cached {
     std::optional<images::DecodeTarget> target;
@@ -245,26 +340,38 @@ struct HybridImageLoader::State : std::enable_shared_from_this<HybridImageLoader
       }
       result.reject(std::exception_ptr(error));
     };
-    input.addOnResolvedListener([weak, token, result, fail, target, scale](const LoadedSource& value) {
+    // Keeps the decoded image for the next view asking at this size, or forgets the source after a failure. UI thread.
+    auto settled = [weak, token](const SharedBitmap& bitmap, const std::exception_ptr&) {
+      auto self = weak.lock();
+      if (self == nullptr || self->cacheToken != token) {
+        return;
+      }
+      if (bitmap != nullptr) {
+        if (self->cached.has_value()) {
+          self->cached->image = bitmap;
+        }
+      } else {
+        // Try again next time.
+        self->source.reset();
+        self->cached.reset();
+      }
+    };
+    input.addOnResolvedListener([weak, token, result, settled, target, scale](const LoadedSource& value) {
       if (value.image != nullptr) {
+        // As on iOS: an Image is shown as it is (nothing to decode), and a caller-supplied Image is asked for again next
+        // time.
         if (auto self = weak.lock(); self != nullptr && self->cacheToken == token) {
-          // As on iOS: a caller-supplied Image is asked for again next time.
           self->source.reset();
         }
+        auto bitmap = std::make_shared<const images::Bitmap>(images::Bitmap{value.image->pixels(), value.image->scale()});
+        settled(bitmap, nullptr);
+        result.resolve(SharedBitmap(bitmap));
+        return;
       }
-      ThreadPool::shared().run([value, target, scale, result, weak, token, fail] {
-        try {
-          auto bitmap = decodeSource(value, target, scale);
-          windows::enqueueOnUIThread([bitmap, result, weak, token] {
-            if (auto self = weak.lock(); self != nullptr && self->cacheToken == token && self->cached.has_value()) {
-              self->cached->image = bitmap;
-            }
-            result.resolve(SharedBitmap(bitmap));
-          });
-        } catch (...) {
-          windows::enqueueOnUIThread([fail, error = std::current_exception()] { fail(error); });
-        }
-      });
+      installTeardownHook();
+      const uint64_t id = ++nextJobId;
+      jobs().emplace(id, Job{result, settled});
+      startDecode(id, value.bytes, value.resource, target, scale);
     });
     input.addOnRejectedListener(fail);
     if (allowCaching) {
@@ -283,8 +390,19 @@ HybridImageLoader::HybridImageLoader(const Load& load, const std::optional<Image
 
 HybridImageLoader::~HybridImageLoader() = default;
 
+void HybridImageLoader::dispose() {
+  ++_state->cacheToken;
+  _state->source.reset();
+  _state->cached.reset();
+}
+
 HybridImageLoader::Stats HybridImageLoader::stats() {
-  return {loadCount.load(), decodeCount.load(), decodeOnUIThreadCount.load(), failureCount.load()};
+  return {loadCount.load(),    decodeCount.load(),     decodeOnUIThreadCount.load(), failureCount.load(),
+          runningCount.load(), abandonedCount.load(), images::budgetWaits()};
+}
+
+std::wstring HybridImageLoader::temporaryFolder() {
+  return images::temporaryDirectory().native();
 }
 
 HybridImageLoader::Resource HybridImageLoader::readResource(const std::string& name, double scale) {

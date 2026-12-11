@@ -67,11 +67,11 @@ double displayScale() {
   return WinContext::scale() > 0 ? WinContext::scale() : 1.0;
 }
 
-std::shared_ptr<HybridImageSpec> resourceImage(const std::string& name, double scale) {
+std::shared_ptr<HybridImageSpec> resourceImage(const std::string& name, double scale, uint64_t generation) {
   auto resource = HybridImageLoader::readResource(name, scale);
   // A bundled SVG renders at its own size at the display's density; a bitmap variant keeps the density of its file.
-  auto bitmap = images::decode(resource.bytes.data(), resource.bytes.size(), std::nullopt, scale);
-  return made(std::move(bitmap.pixels), images::isSvg(resource.bytes.data(), resource.bytes.size()) ? bitmap.scale : resource.scale);
+  auto bitmap = images::decode(resource.bytes.data(), resource.bytes.size(), std::nullopt, scale, resource.vector, generation);
+  return made(std::move(bitmap.pixels), resource.vector ? bitmap.scale : resource.scale);
 }
 
 } // namespace
@@ -230,8 +230,9 @@ std::vector<uint8_t> copyBytes(const ArrayBuffer& data) {
   return std::vector<uint8_t>(bytes, bytes + data.size());
 }
 
-std::shared_ptr<HybridImageSpec> decoded(const std::vector<uint8_t>& bytes, double scale) {
-  auto bitmap = images::decode(bytes.data(), bytes.size(), std::nullopt, scale);
+/** Decodes data from JavaScript or a file: bitmaps only (SVG renders only from bundled images). */
+std::shared_ptr<HybridImageSpec> decoded(const std::vector<uint8_t>& bytes, double scale, uint64_t generation) {
+  auto bitmap = images::decode(bytes.data(), bytes.size(), std::nullopt, scale, false, generation);
   return made(std::move(bitmap.pixels), bitmap.scale);
 }
 } // namespace
@@ -245,19 +246,21 @@ Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::createBlankImageAs
 }
 
 std::shared_ptr<HybridImageSpec> HybridImageFactory::loadFromFile(const std::string& filePath) {
-  return decoded(images::readFile(filePath), displayScale());
+  return decoded(images::readFile(filePath), displayScale(), images::generation());
 }
 Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::loadFromFileAsync(const std::string& filePath) {
   const double scale = displayScale();
-  return Promise<std::shared_ptr<HybridImageSpec>>::async([filePath, scale] { return decoded(images::readFile(filePath), scale); });
+  const uint64_t generation = images::generation();
+  return Promise<std::shared_ptr<HybridImageSpec>>::async([filePath, scale, generation] { return decoded(images::readFile(filePath), scale, generation); });
 }
 
 std::shared_ptr<HybridImageSpec> HybridImageFactory::loadFromResources(const std::string& name) {
-  return resourceImage(name, displayScale());
+  return resourceImage(name, displayScale(), images::generation());
 }
 Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::loadFromResourcesAsync(const std::string& name) {
   const double scale = displayScale();
-  return Promise<std::shared_ptr<HybridImageSpec>>::async([name, scale] { return resourceImage(name, scale); });
+  const uint64_t generation = images::generation();
+  return Promise<std::shared_ptr<HybridImageSpec>>::async([name, scale, generation] { return resourceImage(name, scale, generation); });
 }
 bool HybridImageFactory::hasResource(const std::string& name) {
   return HybridImageLoader::hasResource(name);
@@ -283,12 +286,13 @@ Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::loadFromRawPixelDa
 }
 
 std::shared_ptr<HybridImageSpec> HybridImageFactory::loadFromEncodedImageData(const ArrayBuffer& data) {
-  return decoded(copyBytes(data), displayScale());
+  return decoded(copyBytes(data), displayScale(), images::generation());
 }
 Promise<std::shared_ptr<HybridImageSpec>> HybridImageFactory::loadFromEncodedImageDataAsync(const ArrayBuffer& data) {
   auto bytes = std::make_shared<std::vector<uint8_t>>(copyBytes(data));
   const double scale = displayScale();
-  return Promise<std::shared_ptr<HybridImageSpec>>::async([bytes, scale] { return decoded(*bytes, scale); });
+  const uint64_t generation = images::generation();
+  return Promise<std::shared_ptr<HybridImageSpec>>::async([bytes, scale, generation] { return decoded(*bytes, scale, generation); });
 }
 
 } // namespace margelo::nitro::renderer

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -20,17 +21,36 @@ namespace margelo::nitro::renderer::images {
  Android decode whatever the system decoders accept, at the view's size when a view asks (ImageIO thumbnails on iOS,
  `inSampleSize` on Android) and at full size otherwise, so a huge image fails there by running out of memory, and
  Android refuses to draw a bitmap over 100 MB. Here:
- - every bitmap made or decoded has at most `kMaxSide` pixels a side and `kMaxPixels` pixels (256 MiB);
- - a bitmap's header is read before its pixels, and one that claims more than `kMaxSourcePixels` is refused; between
-   `kMaxPixels` and that, it is decoded only at a view's (smaller) size;
- - encoded data over `kMaxEncodedBytes`, and SVG documents over `kMaxSvgBytes`, are refused; an SVG document renders
-   at most `kMaxPixels` large whatever size it claims.
+ - every bitmap made or decoded has at most `kMaxSide` pixels a side and `kMaxPixels` pixels (so at most 256 MiB of
+   BGRA pixels);
+ - a bitmap's header is read before its pixels: one that claims more than `kMaxPixels` pixels, or more than
+   `kMaxSourceBytes` in its own pixel format (a 16-bit RGBA PNG has 8 bytes a pixel), is refused, whatever size a view
+   would decode it at;
+ - every decode first reserves what it may need while it runs (its source pixels, twice for a progressive JPEG, whose
+   decoder keeps every coefficient, and its output) from `kDecodeBudgetBytes` shared by all decodes, waiting while
+   others hold it: a few large images decode one after another instead of all at once;
+ - encoded data over `kMaxEncodedBytes` is refused; SVG renders only from the app's bundled images (as upstream, which
+   never parses SVG from data), at most `kMaxPixels` large whatever size the document claims.
 */
 constexpr uint32_t kMaxSide = 32768;
 constexpr uint64_t kMaxPixels = 64ull * 1024 * 1024;
-constexpr uint64_t kMaxSourcePixels = 128ull * 1024 * 1024;
+constexpr uint64_t kMaxSourceBytes = 256ull * 1024 * 1024;
+constexpr uint64_t kDecodeBudgetBytes = 1024ull * 1024 * 1024;
 constexpr size_t kMaxEncodedBytes = 256u * 1024 * 1024;
 constexpr size_t kMaxSvgBytes = 16u * 1024 * 1024;
+
+/**
+ The decodes' generation: the renderer's runtime teardown hook moves it on (`nextGeneration`), and a decode started for
+ an earlier one stops waiting for memory and throws `Abandoned`. Any thread.
+ */
+uint64_t generation();
+void nextGeneration();
+struct Abandoned : std::runtime_error {
+  Abandoned() : std::runtime_error("The image decode was abandoned: its JavaScript runtime was torn down.") {}
+};
+
+/** How many decodes waited for memory another decode held (for the self-test). */
+size_t budgetWaits();
 
 /** 32-bit BGRA pixels with premultiplied alpha, `width * 4` bytes a row. */
 struct Pixels {
@@ -67,15 +87,17 @@ struct DecodeTarget {
   bool operator==(const DecodeTarget&) const = default;
 };
 
-/** Whether `bytes` hold an SVG document rather than a bitmap (its first non-space character is `<`). */
+/** Whether `bytes` look like an SVG (or other XML) document rather than a bitmap: the first non-space character is `<`. */
 bool isSvg(const uint8_t* bytes, size_t size);
 
 /**
- Decodes PNG, JPEG, GIF (first frame), BMP, TIFF, ICO, WebP and HEIF (where Windows has a codec) and SVG, applying a
- photo's EXIF orientation. An SVG document without a target renders at its own size (`width` and `height`, or its
- view box) times `svgScale`. Throws std::invalid_argument for data that is not an image.
+ Decodes PNG, JPEG, GIF (first frame), BMP, TIFF, ICO (first image) and WebP with Windows' own codecs, chosen by the
+ data's first bytes (no other codec installed on the machine is reached), applying a photo's EXIF orientation; and SVG
+ when `bundledSvg` (the bytes are one of the app's bundled images). An SVG document without a target renders at its own
+ size (`width` and `height`, or its view box) times `svgScale`. `generation` is `generation()` when the decode was
+ asked for. Throws std::invalid_argument for data that is not an image or is refused, and `Abandoned`.
  */
-Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarget>& target, double svgScale);
+Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarget>& target, double svgScale, bool bundledSvg, uint64_t generation);
 
 /** A copy of `bitmap` scaled down to `target`, or `bitmap` itself when it is not larger. */
 Bitmap fitted(const Bitmap& bitmap, const DecodeTarget& target);

@@ -2,9 +2,14 @@
 #include "ImagePixels.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
+#include <cstring>
 #include <cwctype>
 #include <d2d1_3.h>
+#include <functional>
+#include <mutex>
 #include <shlwapi.h>
 #include <stdexcept>
 #include <wincodec.h>
@@ -158,25 +163,42 @@ uint16_t orientationOf(IWICBitmapFrameDecode& frame) {
   return orientation;
 }
 
-WICBitmapTransformOptions transformFor(uint16_t orientation) {
-  switch (orientation) {
-    case 2:
-      return WICBitmapTransformFlipHorizontal;
-    case 3:
-      return WICBitmapTransformRotate180;
-    case 4:
-      return WICBitmapTransformFlipVertical;
-    case 5:
-      return static_cast<WICBitmapTransformOptions>(WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal);
-    case 6:
-      return WICBitmapTransformRotate90;
-    case 7:
-      return static_cast<WICBitmapTransformOptions>(WICBitmapTransformRotate270 | WICBitmapTransformFlipHorizontal);
-    case 8:
-      return WICBitmapTransformRotate270;
-    default:
-      return WICBitmapTransformRotate0;
+/**
+ `pixels` turned and mirrored as EXIF `orientation` (2 to 8) says, in memory: WIC's flip-rotator reads its source a
+ pixel at a time, which makes a codec that delivers rows decode the image once for every column.
+ */
+SharedPixels oriented(const Pixels& pixels, uint16_t orientation) {
+  const uint32_t width = pixels.width;
+  const uint32_t height = pixels.height;
+  const bool swapsAxes = orientation >= 5;
+  auto result = allocate(swapsAxes ? height : width, swapsAxes ? width : height);
+  const auto* from = reinterpret_cast<const uint32_t*>(pixels.data.data());
+  auto* to = reinterpret_cast<uint32_t*>(result->data.data());
+  // Where the pixel shown at (x, y) is in the stored image.
+  const auto source = [&](uint32_t x, uint32_t y) -> size_t {
+    switch (orientation) {
+      case 2: return static_cast<size_t>(y) * width + (width - 1 - x);                      // mirrored
+      case 3: return static_cast<size_t>(height - 1 - y) * width + (width - 1 - x);         // turned 180 degrees
+      case 4: return static_cast<size_t>(height - 1 - y) * width + x;                       // flipped
+      case 5: return static_cast<size_t>(x) * width + y;                                    // transposed
+      case 6: return static_cast<size_t>(height - 1 - x) * width + y;                       // turned 90 degrees clockwise
+      case 7: return static_cast<size_t>(height - 1 - x) * width + (width - 1 - y);         // transversed
+      case 8: return static_cast<size_t>(x) * width + (width - 1 - y);                      // turned 90 degrees counterclockwise
+      default: return static_cast<size_t>(y) * width + x;
+    }
+  };
+  // In tiles, so the reads that cross rows stay in the cache.
+  constexpr uint32_t kTile = 64;
+  for (uint32_t tileY = 0; tileY < result->height; tileY += kTile) {
+    for (uint32_t tileX = 0; tileX < result->width; tileX += kTile) {
+      for (uint32_t y = tileY; y < std::min(tileY + kTile, result->height); y++) {
+        for (uint32_t x = tileX; x < std::min(tileX + kTile, result->width); x++) {
+          to[static_cast<size_t>(y) * result->width + x] = from[source(x, y)];
+        }
+      }
+    }
   }
+  return result;
 }
 
 /** The factor that fits `width` by `height` to `target`: below 1 when it is larger. */
@@ -253,7 +275,8 @@ winrt::com_ptr<ID2D1SvgDocument> parseSvg(ID2D1DeviceContext5& context, const ui
   return document;
 }
 
-Bitmap renderSvg(IWICImagingFactory2& factory, const uint8_t* bytes, size_t size, const std::optional<DecodeTarget>& target, double svgScale) {
+Bitmap renderSvg(IWICImagingFactory2& factory, const uint8_t* bytes, size_t size, const std::optional<DecodeTarget>& target, double svgScale,
+                 const std::function<std::shared_ptr<void>(uint64_t)>& reserve) {
   if (size > kMaxSvgBytes) {
     throw std::invalid_argument("The SVG document has " + std::to_string(size) + " bytes; at most " + std::to_string(kMaxSvgBytes) + " are read.");
   }
@@ -268,6 +291,8 @@ Bitmap renderSvg(IWICImagingFactory2& factory, const uint8_t* bytes, size_t size
   const double factor = limitedFactor(own.width, own.height, target.has_value() ? fitFactor(own.width, own.height, *target) : svgScale);
   const uint32_t width = ceilSide(own.width * factor);
   const uint32_t height = ceilSide(own.height * factor);
+  // The bitmap drawn into and its copy.
+  const auto reservation = reserve(static_cast<uint64_t>(width) * height * 4 * 2);
   auto bitmap = emptyWicBitmap(factory, width, height);
   auto context = drawingInto(*bitmap);
   auto document = parseSvg(*context, bytes, size, D2D1::SizeF(static_cast<float>(width), static_cast<float>(height)));
@@ -294,6 +319,147 @@ Bitmap renderSvg(IWICImagingFactory2& factory, const uint8_t* bytes, size_t size
 } // namespace
 
 // ------------------------------------------------------------------------------------------- Decoding
+namespace {
+
+/** The working memory decodes reserve while they run, and the generation that abandons them. */
+struct Budget {
+  std::mutex mutex;
+  std::condition_variable changed;
+  uint64_t used = 0;
+  uint64_t generation = 0;
+  size_t waits = 0;
+};
+
+Budget& budget() {
+  static Budget* const shared = new Budget();  // never destroyed: pool threads may use it while the process exits
+  return *shared;
+}
+
+/** `bytes` reserved from the budget until it goes out of scope. */
+class Reservation {
+public:
+  Reservation(uint64_t bytes, uint64_t generation) : _bytes(bytes) {
+    auto& shared = budget();
+    std::unique_lock lock(shared.mutex);
+    const auto fits = [&] { return shared.used == 0 || shared.used + bytes <= kDecodeBudgetBytes || shared.generation != generation; };
+    if (!fits()) {
+      shared.waits++;
+      shared.changed.wait(lock, fits);
+    }
+    if (shared.generation != generation) {
+      throw Abandoned();
+    }
+    shared.used += bytes;
+  }
+  ~Reservation() {
+    auto& shared = budget();
+    {
+      std::scoped_lock lock(shared.mutex);
+      shared.used -= _bytes;
+    }
+    shared.changed.notify_all();
+  }
+  Reservation(const Reservation&) = delete;
+  Reservation& operator=(const Reservation&) = delete;
+
+private:
+  uint64_t _bytes;
+};
+
+/** The built-in WIC decoder for data that starts as `bytes` do, or nothing. */
+std::optional<CLSID> builtInDecoder(const uint8_t* bytes, size_t size) {
+  const auto startsWith = [&](std::initializer_list<uint8_t> prefix, size_t offset = 0) {
+    return size >= offset + prefix.size() && std::equal(prefix.begin(), prefix.end(), bytes + offset);
+  };
+  if (startsWith({0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})) {
+    return CLSID_WICPngDecoder2;
+  }
+  if (startsWith({0xff, 0xd8, 0xff})) {
+    return CLSID_WICJpegDecoder;
+  }
+  if (startsWith({'G', 'I', 'F', '8', '7', 'a'}) || startsWith({'G', 'I', 'F', '8', '9', 'a'})) {
+    return CLSID_WICGifDecoder;
+  }
+  if (startsWith({'B', 'M'})) {
+    return CLSID_WICBmpDecoder;
+  }
+  if (startsWith({'I', 'I', 0x2a, 0x00}) || startsWith({'M', 'M', 0x00, 0x2a})) {
+    return CLSID_WICTiffDecoder;
+  }
+  if (startsWith({0x00, 0x00, 0x01, 0x00})) {
+    return CLSID_WICIcoDecoder;
+  }
+  // WebP: part of Windows since 1809 (bundled images may be WebP, as upstream's Android assets are).
+  if (startsWith({'R', 'I', 'F', 'F'}) && startsWith({'W', 'E', 'B', 'P'}, 8)) {
+    return CLSID_WICWebpDecoder;
+  }
+  return std::nullopt;
+}
+
+/** Whether a JPEG is progressive (its frame header is SOF2, SOF6, SOF10 or SOF14), read from its markers. */
+bool isProgressiveJpeg(const uint8_t* bytes, size_t size) {
+  size_t at = 2;
+  while (at + 4 <= size) {
+    if (bytes[at] != 0xff) {
+      return false;
+    }
+    const uint8_t marker = bytes[at + 1];
+    if (marker == 0xff) {
+      at++;  // fill byte
+      continue;
+    }
+    if (marker == 0xc2 || marker == 0xc6 || marker == 0xca || marker == 0xce) {
+      return true;
+    }
+    if ((marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc) || marker == 0xda) {
+      return false;  // another frame header, or the first scan
+    }
+    at += 2 + ((static_cast<size_t>(bytes[at + 2]) << 8) | bytes[at + 3]);
+  }
+  return false;
+}
+
+/** The bits a pixel takes in WIC pixel format `format`, or 128 (the most any has) when Windows does not say. */
+uint32_t bitsPerPixel(IWICImagingFactory2& factory, const WICPixelFormatGUID& format) {
+  winrt::com_ptr<IWICComponentInfo> info;
+  if (FAILED(factory.CreateComponentInfo(format, info.put())) || info == nullptr) {
+    return 128;
+  }
+  auto pixelInfo = info.try_as<IWICPixelFormatInfo>();
+  UINT bits = 0;
+  if (pixelInfo == nullptr || FAILED(pixelInfo->GetBitsPerPixel(&bits)) || bits == 0) {
+    return 128;
+  }
+  return bits;
+}
+
+std::string mebibytes(uint64_t bytes) {
+  return std::to_string((bytes + 1024 * 1024 - 1) / (1024 * 1024)) + " MiB";
+}
+
+} // namespace
+
+uint64_t generation() {
+  auto& shared = budget();
+  std::scoped_lock lock(shared.mutex);
+  return shared.generation;
+}
+
+void nextGeneration() {
+  auto& shared = budget();
+  {
+    std::scoped_lock lock(shared.mutex);
+    shared.generation++;
+  }
+  shared.changed.notify_all();
+}
+
+size_t budgetWaits() {
+  auto& shared = budget();
+  std::scoped_lock lock(shared.mutex);
+  return shared.waits;
+}
+
 bool isSvg(const uint8_t* bytes, size_t size) {
   size_t index = 0;
   if (size >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf) {
@@ -305,7 +471,7 @@ bool isSvg(const uint8_t* bytes, size_t size) {
   return index < size && bytes[index] == '<';
 }
 
-Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarget>& target, double svgScale) {
+Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarget>& target, double svgScale, bool bundledSvg, uint64_t generation) {
   if (bytes == nullptr || size == 0) {
     throw std::invalid_argument("The image data is empty.");
   }
@@ -315,14 +481,27 @@ Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarge
   ComScope com;
   auto factory = wic();
   if (isSvg(bytes, size)) {
-    return renderSvg(*factory, bytes, size, target, svgScale);
+    if (!bundledSvg) {
+      throw std::invalid_argument("SVG documents render only from the app's bundled images; SVG data from a server, a file or memory is refused "
+                                  "(as on iOS and Android, which decode only bitmaps from data).");
+    }
+    // An SVG of the app's own may claim any size: it renders within kMaxPixels, its memory reserved like a decode's.
+    return renderSvg(*factory, bytes, size, target, svgScale,
+                     [generation](uint64_t bytes) -> std::shared_ptr<void> { return std::make_shared<Reservation>(bytes, generation); });
+  }
+  const auto decoderClass = builtInDecoder(bytes, size);
+  if (!decoderClass.has_value()) {
+    throw std::invalid_argument("The data is not an image Windows can decode: expected PNG, JPEG, GIF, BMP, TIFF, ICO or WebP.");
   }
   winrt::com_ptr<IWICStream> stream;
   check(factory->CreateStream(stream.put()), "Creating a stream");
   // The bytes outlive the decoder: this call is synchronous.
   check(stream->InitializeFromMemory(const_cast<BYTE*>(bytes), static_cast<DWORD>(size)), "Reading the image data");
   winrt::com_ptr<IWICBitmapDecoder> decoder;
-  if (const HRESULT result = factory->CreateDecoderFromStream(stream.get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.put()); FAILED(result)) {
+  if (const HRESULT result = CoCreateInstance(*decoderClass, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(decoder.put())); FAILED(result)) {
+    throw std::invalid_argument("Windows' own decoder for this image format is not available (" + hresultText(result) + ").");
+  }
+  if (const HRESULT result = decoder->Initialize(stream.get(), WICDecodeMetadataCacheOnDemand); FAILED(result)) {
     throw std::invalid_argument("The data is not an image Windows can decode (" + hresultText(result) + ").");
   }
   winrt::com_ptr<IWICBitmapFrameDecode> frame;
@@ -336,39 +515,47 @@ Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarge
     throw std::invalid_argument("The image has no pixels.");
   }
   // Refused from the header, before any pixel is decoded: a small file can claim a huge image.
-  if (width > kMaxSide || height > kMaxSide || static_cast<uint64_t>(width) * height > kMaxSourcePixels) {
+  const uint64_t pixels = static_cast<uint64_t>(width) * height;
+  if (width > kMaxSide || height > kMaxSide || pixels > kMaxPixels) {
     throw std::invalid_argument("The image is " + sizeText(width, height) + "; at most " + std::to_string(kMaxSide) + " a side and " +
-                                std::to_string(kMaxSourcePixels) + " pixels are decoded.");
+                                std::to_string(kMaxPixels) + " pixels are decoded.");
   }
-  if (!target.has_value() && static_cast<uint64_t>(width) * height > kMaxPixels) {
-    throw std::invalid_argument("The image is " + sizeText(width, height) + "; at most " + std::to_string(kMaxPixels) +
-                                " pixels are decoded at full size (an image view decodes it at its own size).");
+  WICPixelFormatGUID sourceFormat{};
+  check(frame->GetPixelFormat(&sourceFormat), "Reading the pixel format");
+  const uint64_t sourceBytes = (pixels * bitsPerPixel(*factory, sourceFormat) + 7) / 8;
+  if (sourceBytes > kMaxSourceBytes) {
+    throw std::invalid_argument("The image is " + sizeText(width, height) + " of " + std::to_string(bitsPerPixel(*factory, sourceFormat)) +
+                                " bits each, " + mebibytes(sourceBytes) + " for the decoder; at most " + mebibytes(kMaxSourceBytes) + " are decoded.");
   }
   const uint16_t orientation = orientationOf(*frame);
   const bool swapsAxes = orientation >= 5;
   winrt::com_ptr<IWICBitmapSource> source = frame.as<IWICBitmapSource>();
+  uint64_t outputPixels = pixels;
   if (target.has_value()) {
     const double factor = limitedFactor(width, height, std::min(1.0, fitFactor(swapsAxes ? height : width, swapsAxes ? width : height, *target)));
     if (factor < 1) {
+      const uint32_t scaledWidth = ceilSide(width * factor);
+      const uint32_t scaledHeight = ceilSide(height * factor);
       winrt::com_ptr<IWICBitmapScaler> scaler;
       check(factory->CreateBitmapScaler(scaler.put()), "Creating a scaler");
-      check(scaler->Initialize(source.get(), ceilSide(width * factor), ceilSide(height * factor), WICBitmapInterpolationModeHighQualityCubic),
-            "Scaling the image");
+      check(scaler->Initialize(source.get(), scaledWidth, scaledHeight, WICBitmapInterpolationModeHighQualityCubic), "Scaling the image");
       source = scaler.as<IWICBitmapSource>();
+      outputPixels = static_cast<uint64_t>(scaledWidth) * scaledHeight;
     }
   }
-  if (orientation != 1) {
-    winrt::com_ptr<IWICBitmapFlipRotator> rotator;
-    check(factory->CreateBitmapFlipRotator(rotator.put()), "Creating a rotator");
-    check(rotator->Initialize(source.get(), transformFor(orientation)), "Orienting the image");
-    source = rotator.as<IWICBitmapSource>();
-  }
+  // What the decode may hold while it runs: the source pixels (a progressive JPEG keeps a 16-bit coefficient for every
+  // sample until its last scan), the BGRA output, and a turned copy of it.
+  const bool progressive = *decoderClass == CLSID_WICJpegDecoder && isProgressiveJpeg(bytes, size);
+  const uint64_t working = sourceBytes * (progressive ? 2 : 1) + outputPixels * 4 * (orientation != 1 ? 2 : 1);
+  Reservation reservation(working, generation);
+  SharedPixels decoded;
   try {
-    return {copyPixels(*factory, *source), 1};
+    decoded = copyPixels(*factory, *source);
   } catch (const std::runtime_error& error) {
     // A truncated or corrupt file fails here, when its pixels are read.
     throw std::invalid_argument(std::string("The image data could not be decoded: ") + error.what());
   }
+  return {orientation == 1 ? decoded : oriented(*decoded, orientation), 1};
 }
 
 Bitmap fitted(const Bitmap& bitmap, const DecodeTarget& target) {

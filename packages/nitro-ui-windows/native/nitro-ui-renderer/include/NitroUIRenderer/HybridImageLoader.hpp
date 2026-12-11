@@ -32,6 +32,8 @@ public:
   Promise<std::shared_ptr<HybridImageSpec>> loadImage() override;
   void requestImage(const std::shared_ptr<HybridImageViewSpec>& forView) override;
   void dropImage(const std::shared_ptr<HybridImageViewSpec>& forView) override;
+  /** As on iOS: forgets the source and the decoded image (a decode on its way is not kept). */
+  void dispose() override;
 
   /** Shows the image in `view`, or starts loading it; `clearOnMiss` empties the view until it arrives. */
   void requestImage(HybridImageView& view, bool clearOnMiss);
@@ -55,15 +57,22 @@ public:
 
   /**
    How many times loaders ran `load`, how many images they decoded and how many of those on the UI thread (none, unless
-   something is broken), and how many view requests failed (reported to the error handler, as on iOS).
+   something is broken), how many view requests failed (reported to the error handler, as on iOS), how many decodes
+   are running on the thread pool, how many a runtime teardown abandoned (their results were dropped, not delivered),
+   and how many waited for memory another decode held.
    */
   struct Stats {
     size_t loads = 0;
     size_t decodes = 0;
     size_t decodesOnUIThread = 0;
     size_t failures = 0;
+    size_t running = 0;
+    size_t abandoned = 0;
+    size_t budgetWaits = 0;
   };
   static Stats stats();
+  /** The folder images are saved in and may be read from besides the app's own (`saveToTemporaryFileAsync`). */
+  static std::wstring temporaryFolder();
 
   struct State;
 
