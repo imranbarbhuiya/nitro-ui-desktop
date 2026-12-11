@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
 import { createBottomTabNavigator, NavigationContainer } from 'nitro-ui-navigation'
 import { Image, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
 import { GesturesScreen } from './GesturesScreen'
 import { InputScreen } from './InputScreen'
@@ -27,7 +28,10 @@ export function App() {
   )
 }
 
-/** An SVG image and a Liquid Glass card (a plain rounded card where glass is unsupported, as on Windows), which the self-test checks render. */
+/**
+ * An SVG image, a Liquid Glass card (a plain rounded card where glass is unsupported, as on Windows), a label in a
+ * bundled font and a paragraph cut at three lines, which the self-test checks render.
+ */
 function GalleryScreen() {
   const theme = useExampleTheme()
   return (
@@ -38,6 +42,13 @@ function GalleryScreen() {
           Glass card
         </Text>
       </LiquidGlassView>
+      <Text font={abelFont} fontSize={22} color={theme.textStrong}>
+        Abel Regular
+      </Text>
+      <Text fontSize={13} numberOfLines={3} color={theme.textMuted} layout={{ width: 220 }}>
+        A bundled font from the app's assets, and a paragraph that wraps onto more lines than the three it may show, so it
+        ends in an ellipsis.
+      </Text>
     </View>
   )
 }

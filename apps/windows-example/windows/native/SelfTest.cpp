@@ -17,6 +17,8 @@
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
+#include <NitroUIRenderer/HybridFonts.hpp>
+#include <NitroUIRenderer/HybridLabel.hpp>
 #include <NitroUIRenderer/HybridTextInput.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRenderer/WinView.hpp>
@@ -46,6 +48,8 @@ namespace {
 
 using margelo::nitro::renderer::Frame;
 using margelo::nitro::renderer::HybridAnimator;
+using margelo::nitro::renderer::HybridFonts;
+using margelo::nitro::renderer::HybridLabel;
 using margelo::nitro::renderer::HybridWindow;
 using margelo::nitro::renderer::WinContext;
 using margelo::nitro::renderer::WinView;
@@ -974,9 +978,74 @@ private:
                        findLabel("Glass card") != nullptr,
                    glass == nullptr ? "no LiquidGlassView" : format("%.1fx%.1f, corner radius %.1f", glass->frame().width, glass->frame().height, radius));
             recordLayout("layout: the Gallery screen matches Starlight");
-            screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", std::move(done));
+            screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts(done); });
           });
     });
+  }
+
+  /** How wide `text` is at `size` in XAML's system font. */
+  static float systemTextWidth(const wchar_t* text, double size) {
+    winrt::Microsoft::UI::Xaml::Controls::TextBlock block;
+    block.Text(text);
+    block.FontSize(size);
+    block.Measure({std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()});
+    return block.DesiredSize().Width;
+  }
+
+  void checkFonts(Done done) {
+    // Text.font with an imported .ttf: the bundler packaged it next to the executable, the label's XAML family is that
+    // file, and the text measures narrower than in the system font (Abel is condensed), so XAML really loaded it.
+    auto* abel = dynamic_cast<HybridLabel*>(findLabel("Abel Regular"));
+    const std::wstring family = abel == nullptr ? L"" : std::wstring(abel->native().text.FontFamily().Source());
+    const float abelWidth = abel == nullptr ? 0 : abel->native().text.DesiredSize().Width;
+    const float systemWidth = systemTextWidth(L"Abel Regular", 22);
+    record("fonts: a bundled .ttf loads from the executable's assets and renders",
+           abel != nullptr && family.find(L"/assets/") != std::wstring::npos && family.ends_with(L".dataset/font.ttf#Abel") && abelWidth > 20 &&
+               abelWidth < systemWidth * 0.95,
+           format("family %s, %.1f wide (the system font: %.1f)", winrt::to_string(family).c_str(), abelWidth, systemWidth));
+
+    // Label.lineCount: one line for the title, the paragraph cut at its three lines.
+    auto* paragraph = dynamic_cast<HybridLabel*>(findView([](WinView& view) { return view.ownText().rfind("A bundled font", 0) == 0 && !hiddenInTree(view); }));
+    const double titleLines = abel == nullptr ? -1 : abel->getLineCount();
+    const double paragraphLines = paragraph == nullptr ? -1 : paragraph->getLineCount();
+    record("text: Label.lineCount counts the laid-out lines, up to numberOfLines", titleLines == 1 && paragraphLines == 3,
+           format("title %.0f, paragraph %.0f (numberOfLines 3)", titleLines, paragraphLines));
+
+    // Fonts.registerFont with the same bytes under another name, then an unknown name, which throws and changes nothing.
+    std::string registered = "not run";
+    bool registeredApplies = false;
+    std::string unknown = "did not throw";
+    if (abel != nullptr) {
+      try {
+        // The bundled file itself, next to the executable.
+        wchar_t executable[MAX_PATH];
+        GetModuleFileNameW(nullptr, executable, MAX_PATH);
+        const auto source = std::filesystem::path(executable).parent_path() / L"assets" / (std::filesystem::u8path(abel->getFont().value_or("")).native() + L".dataset") / L"font.ttf";
+        std::ifstream file(source, std::ios::binary);
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        HybridFonts::registerFont("nitro-selftest-abel", margelo::nitro::ArrayBuffer::copy(bytes));
+        const auto original = abel->getFont();
+        abel->setFont(std::string("nitro-selftest-abel"));
+        const std::wstring now(abel->native().text.FontFamily().Source());
+        auto text = abel->native().text;
+        text.Measure({std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()});
+        const float width = text.DesiredSize().Width;
+        registeredApplies = now.ends_with(L"#Abel") && now.find(L"registered-fonts/") != std::wstring::npos && width > 20 && width < systemWidth * 0.95;
+        registered = winrt::to_string(now) + format(", %.1f wide", width);
+        try {
+          abel->setFont(std::string("nitro-selftest-missing"));
+        } catch (const std::exception& error) {
+          unknown = error.what();
+        }
+        registeredApplies = registeredApplies && abel->getFont() == std::optional<std::string>("nitro-selftest-abel");
+        abel->setFont(original);
+      } catch (const std::exception& error) {
+        registered = error.what();
+      }
+    }
+    record("fonts: Fonts.registerFont makes a font available to Text by name; an unknown name throws", registeredApplies && unknown.find("No font named") == 0,
+           format("registered family %s; unknown name: %s", registered.c_str(), unknown.c_str()));
+    done();
   }
 
   void checkLinks(Done done) {
