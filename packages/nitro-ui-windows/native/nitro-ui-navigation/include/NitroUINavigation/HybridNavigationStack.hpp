@@ -23,8 +23,12 @@ class HybridNavigationScreen;
  sheet or its Close button dismiss it and the sheets above it.
 
  Back: the Back button (also through UI Automation's Invoke), Alt+Left or the Back key while keyboard focus is in the
- stack, and the mouse's back button over it. As on iOS, the stack pops its top screen itself, then the pop listeners hear
- how many screens went, so JS removes them too.
+ stack, and the mouse's back button over it (once per press, by the innermost navigator that can pop). As on iOS, the
+ stack pops its top screen itself, then the pop listeners hear how many screens went, so JS removes them too. Nothing
+ pops while a sheet over the window covers the stack.
+
+ Keyboard focus in a screen that goes under a pushed one, or out, moves to the screen that comes (its Back button, or
+ its first focusable element); a screen that comes back gets the element that had focus in it before.
  */
 class HybridNavigationStack final : public HybridNavigationStackStub, public renderer::WinView {
 public:
@@ -40,7 +44,7 @@ public:
   }
   /** A screen's title, header, presentation or sheet options changed. */
   void screenMetadataChanged();
-  /** The back action. Returns whether it popped a screen. UI thread. */
+  /** The back action. Returns whether it popped a screen (not while a sheet covers the stack). UI thread. */
   bool goBack();
   /** The card screens shown or kept, bottom first (without one popped natively that JS has not removed yet). */
   std::vector<std::shared_ptr<HybridNavigationScreen>> cards() const;
@@ -57,6 +61,8 @@ public:
     size_t animated = 0;
     size_t running = 0;
     size_t shared = 0;
+    /** Transitions that started with a screen they move missing from the content area (one taken out too early). */
+    size_t detached = 0;
   };
   static TransitionStats transitionStats();
   /** The last shared element transition's ID and where its view moved from and to, in the content area. For tests. */
@@ -95,7 +101,13 @@ private:
   void updateBar();
   void contentSizeChanged(double width, double height);
   void startTransition(const std::shared_ptr<HybridNavigationScreen>& incoming, const std::shared_ptr<HybridNavigationScreen>& outgoing, bool push);
+  /** Ends a running transition and puts the cards in order. */
   void finishTransition();
+  /** Ends a running transition where it was going, without placing the cards. Returns whether one was running. */
+  bool endTransition();
+  /** Whether the cards in the content area are `desired`, in order. */
+  bool placedAre(const std::vector<std::shared_ptr<HybridNavigationScreen>>& desired) const;
+
   /** Starts moving the shared element once the destination is laid out. Returns whether it started. */
   bool startSharedMove();
   void userDismissedModal(const std::shared_ptr<HybridNavigationScreen>& screen);
@@ -104,11 +116,12 @@ private:
 
   /** The card screens in the content area, bottom first, as last placed. */
   std::vector<std::weak_ptr<HybridNavigationScreen>> _placed;
-  /** The top card the user popped, until JS removes it or the children change. */
-  std::weak_ptr<HybridNavigationScreen> _popped;
+  /** The cards the user popped, until JS removes them (or keeps them: a change of the children that removes none). */
+  std::vector<std::weak_ptr<HybridNavigationScreen>> _popped;
   std::vector<Modal> _modals;
   double _contentWidth = 0;
   double _contentHeight = 0;
+  /** Between `attachTo` and `removeFromParent`: a removal followed by an attach (an effect run again) keeps the sheets. */
   bool _attached = false;
   bool _updateScheduled = false;
   std::shared_ptr<std::map<int, Callback<void(double)>>> _listeners;

@@ -1,4 +1,5 @@
 #include "NativeElement.hpp"
+#include "BackInput.hpp"
 #include "SheetHost.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
@@ -31,6 +32,7 @@ size_t runningTransitions = 0;
 size_t startedTransitions = 0;
 size_t animatedTransitions = 0;
 size_t sharedTransitions = 0;
+size_t detachedTransitions = 0;
 HybridNavigationStack::SharedTransition lastShared;
 
 void report() {
@@ -45,7 +47,7 @@ constexpr wchar_t kBarMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/w
   </Grid.ColumnDefinitions>
   <Button x:Name="Back" Width="40" Height="36" Padding="0" Background="Transparent" BorderThickness="0"
           AutomationProperties.Name="Back" ToolTipService.ToolTip="Back" Visibility="Collapsed">
-    <FontIcon x:Name="BackIcon" FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE72B;" FontSize="14"/>
+    <FontIcon x:Name="BackIcon" FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE72B;" FontSize="14" MirroredWhenRightToLeft="True"/>
   </Button>
   <TextBlock x:Name="Title" Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0" FontSize="16" FontWeight="SemiBold"
              TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1"/>
@@ -64,11 +66,15 @@ struct StackNative {
   /** The boxed PointerPressed handler, added for handled presses too. */
   winrt::Windows::Foundation::IInspectable pointerPressed{nullptr};
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer timer{nullptr};
+  /** Which transition the timer belongs to: a tick queued before it was stopped does not end the next one. */
+  uint64_t transition = 0;
   /** The screens a running transition moves: the one coming in and the one going out (removed at the end if it left). */
   mux::FrameworkElement incoming{nullptr};
   mux::FrameworkElement outgoing{nullptr};
-  /** The screen that slides, and its animations, stopped when the transition ends early. */
+  /** The screen that slides, its own opacity and translation (put back at the end), and its animations. */
   mux::FrameworkElement moving{nullptr};
+  double movingOpacity = 1;
+  winrt::Windows::Foundation::Numerics::float3 movingTranslation{};
   winrt::Microsoft::UI::Composition::CompositionAnimation slide{nullptr};
   winrt::Microsoft::UI::Composition::CompositionAnimation fade{nullptr};
   /**
@@ -85,6 +91,8 @@ struct StackNative {
   winrt::Windows::Foundation::Numerics::float3 targetCenter{};
   winrt::Microsoft::UI::Composition::CompositionAnimation sharedMove{nullptr};
   winrt::Microsoft::UI::Composition::CompositionAnimation sharedScale{nullptr};
+  /** The element that had focus in a card when it went under a pushed one, focused again when the card comes back. */
+  std::vector<std::pair<winrt::weak_ref<mux::UIElement>, winrt::weak_ref<mux::DependencyObject>>> rememberedFocus;
   /** Cleared by `~HybridNavigationStack` (any thread), so handlers stop reaching the view. */
   std::atomic<HybridNavigationStack*> owner{nullptr};
 
@@ -137,6 +145,101 @@ mux::FrameworkElement sharedElement(HybridNavigationScreen& screen, const std::s
 
 bool contains(const std::vector<std::shared_ptr<HybridNavigationScreen>>& list, const std::shared_ptr<HybridNavigationScreen>& screen) {
   return std::find(list.begin(), list.end(), screen) != list.end();
+}
+
+bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
+  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (node == ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Where keyboard focus is in a stack: the card it is in (or the bar), and the element. */
+struct FocusSpot {
+  mux::UIElement card{nullptr};
+  bool inBar = false;
+  mux::DependencyObject element{nullptr};
+};
+
+FocusSpot focusSpot(renderer::NativeElement& native) {
+  auto& state = stackNative(native);
+  auto root = native.element.XamlRoot();
+  auto focused = root == nullptr ? nullptr : mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::DependencyObject>();
+  if (focused == nullptr) {
+    return {};
+  }
+  mux::DependencyObject child = focused;
+  for (auto node = focused; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (node == native.panel) {
+      return {child.try_as<mux::UIElement>(), false, focused};
+    }
+    if (node == state.bar) {
+      return {nullptr, true, focused};
+    }
+    if (node == native.element) {
+      return {};
+    }
+    child = node;
+  }
+  return {};
+}
+
+/** Focus into the top card: the element it had when it went under, its Back button, or its first focusable element. */
+void focusTop(HybridNavigationStack& stack) {
+  auto& native = stack.native();
+  auto& state = stackNative(native);
+  const auto cards = stack.cards();
+  if (cards.empty()) {
+    return;
+  }
+  const auto top = cards.back()->native().element;
+  std::erase_if(state.rememberedFocus, [](const auto& entry) { return entry.first.get() == nullptr || entry.second.get() == nullptr; });
+  for (auto it = state.rememberedFocus.begin(); it != state.rememberedFocus.end(); ++it) {
+    if (it->first.get() == top) {
+      auto element = it->second.get().try_as<mux::UIElement>();
+      state.rememberedFocus.erase(it);
+      if (element != nullptr && within(element, top) && element.Focus(mux::FocusState::Programmatic)) {
+        return;
+      }
+      break;
+    }
+  }
+  if (state.bar.Visibility() == mux::Visibility::Visible && state.back.Visibility() == mux::Visibility::Visible &&
+      state.back.Focus(mux::FocusState::Programmatic)) {
+    return;
+  }
+  if (auto first = mux::Input::FocusManager::FindFirstFocusableElement(top).try_as<mux::UIElement>()) {
+    first.Focus(mux::FocusState::Programmatic);
+  }
+}
+
+/**
+ After the cards or the bar changed: focus that was at `spot` and is going away (in a card no longer on top, or on a Back
+ button now hidden) moves to the top card, rather than out of the stack where the back keys do nothing.
+ */
+void keepFocus(HybridNavigationStack& stack, const FocusSpot& spot) {
+  if (spot.element == nullptr) {
+    return;
+  }
+  auto& native = stack.native();
+  auto& state = stackNative(native);
+  const auto cards = stack.cards();
+  const auto top = cards.empty() ? nullptr : cards.back()->native().element;
+  if (spot.card != nullptr) {
+    if (spot.card == top) {
+      return;
+    }
+    // Under a pushed card: its focus comes back with it.
+    if (std::any_of(cards.begin(), cards.end(), [&](const auto& screen) { return screen->native().element == spot.card; })) {
+      std::erase_if(state.rememberedFocus, [&](const auto& entry) { return entry.first.get() == spot.card || entry.first.get() == nullptr; });
+      state.rememberedFocus.emplace_back(winrt::make_weak(spot.card), winrt::make_weak(spot.element));
+    }
+  } else if (!spot.inBar || (state.back.Visibility() == mux::Visibility::Visible && state.bar.Visibility() == mux::Visibility::Visible)) {
+    return;
+  }
+  focusTop(stack);
 }
 
 } // namespace
@@ -201,7 +304,7 @@ HybridNavigationStack::HybridNavigationStack() : WinView(Kind::Container), _list
       report();
     }
   });
-  // The mouse's back button, also over views that handle presses themselves.
+  // The mouse's back button, also over views that handle presses themselves; once per press (BackInput.hpp).
   state->pointerPressed = winrt::box_value(mux::Input::PointerEventHandler([raw](winrt::Windows::Foundation::IInspectable const& sender,
                                                                 mux::Input::PointerRoutedEventArgs const& args) {
     auto* self = raw->owner.load();
@@ -209,9 +312,9 @@ HybridNavigationStack::HybridNavigationStack() : WinView(Kind::Container), _list
       return;
     }
     try {
-      const auto point = args.GetCurrentPoint(sender.as<mux::UIElement>());
-      if (point.Properties().IsXButton1Pressed() && self->goBack()) {
-        args.Handled(true);
+      const auto element = sender.as<mux::UIElement>();
+      if (MouseBack::untaken(args, element) && self->goBack()) {
+        MouseBack::take(args, element);
       }
     } catch (...) {
       report();
@@ -249,8 +352,19 @@ void HybridNavigationStack::attachTo(const std::shared_ptr<renderer::HybridViewC
 }
 
 void HybridNavigationStack::removeFromParent() {
+  // The sheets close unless the stack is attached again first (React running the effect again), so they do not close
+  // and open again.
   _attached = false;
-  closeModals(0, false);
+  std::weak_ptr<HybridNavigationStack> weak = std::dynamic_pointer_cast<HybridNavigationStack>(shared_from_this());
+  winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue([weak] {
+    if (auto self = weak.lock(); self != nullptr && !self->_attached) {
+      try {
+        self->closeModals(0, false);
+      } catch (...) {
+        report();
+      }
+    }
+  });
 }
 
 ListenerSubscription HybridNavigationStack::addOnPopListener(const Callback<void(double)>& listener) {
@@ -276,11 +390,11 @@ std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationStack::scre
 
 std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationStack::cards() const {
   const auto all = screens();
-  const auto popped = _popped.lock();
   std::vector<std::shared_ptr<HybridNavigationScreen>> result;
   for (size_t index = 0; index < all.size(); ++index) {
     // The first screen is a card whatever its presentation, as on iOS.
-    if ((index == 0 || all[index]->getPresentation() == ScreenPresentation::CARD) && all[index] != popped) {
+    const bool popped = std::any_of(_popped.begin(), _popped.end(), [&](const auto& weak) { return weak.lock() == all[index]; });
+    if ((index == 0 || all[index]->getPresentation() == ScreenPresentation::CARD) && !popped) {
       result.push_back(all[index]);
     }
   }
@@ -302,7 +416,7 @@ bool HybridNavigationStack::transitioning() const {
 }
 
 HybridNavigationStack::TransitionStats HybridNavigationStack::transitionStats() {
-  return {startedTransitions, animatedTransitions, runningTransitions, sharedTransitions};
+  return {startedTransitions, animatedTransitions, runningTransitions, sharedTransitions, detachedTransitions};
 }
 
 HybridNavigationStack::SharedTransition HybridNavigationStack::lastSharedTransition() {
@@ -310,8 +424,17 @@ HybridNavigationStack::SharedTransition HybridNavigationStack::lastSharedTransit
 }
 
 void HybridNavigationStack::childrenChanged() {
-  // JS's list is the truth again: a screen popped natively is gone from it, or JS kept it and it shows again.
-  _popped.reset();
+  // JS's list is the truth again: the screens popped natively that it removed are gone from it. When it removed none of
+  // them, JS kept them and they show again. Two quick backs pop two screens, which JS may remove one commit at a time.
+  const auto all = screens();
+  const size_t before = _popped.size();
+  std::erase_if(_popped, [&](const auto& weak) {
+    auto screen = weak.lock();
+    return screen == nullptr || std::find(all.begin(), all.end(), screen) == all.end();
+  });
+  if (_popped.size() == before) {
+    _popped.clear();
+  }
   scheduleUpdate();
 }
 
@@ -327,6 +450,10 @@ void HybridNavigationStack::scheduleUpdate() {
       self->_updateScheduled = false;
       try {
         self->update(true);
+      } catch (const winrt::hresult_error& e) {
+        report();
+      } catch (const std::exception& e) {
+        report();
       } catch (...) {
         report();
       }
@@ -347,7 +474,7 @@ void HybridNavigationStack::removeChildElement(uint32_t, WinView& child) {
     const auto current = cards();
     const bool stillCard = std::any_of(current.begin(), current.end(), [&](const auto& screen) { return screen->native().element == element; });
     // The top card stays for its transition out (childrenChanged starts it).
-    const bool leavingTop = _native->element.XamlRoot() != nullptr && !_placed.empty() && _placed.back().lock().get() == &child;
+    const bool leavingTop = SheetHost::inWindow(_native->element) && !_placed.empty() && _placed.back().lock().get() == &child;
     if (!stillCard && !leavingTop) {
       _native->panel.Children().RemoveAt(index);
     }
@@ -359,15 +486,34 @@ void HybridNavigationStack::screenMetadataChanged() {
 }
 
 void HybridNavigationStack::update(bool animated) {
+  const auto spot = focusSpot(*_native);
   updateCards(animated);
   updateModals();
   updateBar();
+  keepFocus(*this, spot);
+}
+
+bool HybridNavigationStack::placedAre(const std::vector<std::shared_ptr<HybridNavigationScreen>>& desired) const {
+  if (_placed.size() != desired.size()) {
+    return false;
+  }
+  for (size_t index = 0; index < desired.size(); ++index) {
+    if (_placed[index].lock() != desired[index]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void HybridNavigationStack::updateCards(bool animated) {
   auto& state = stackNative(*_native);
   auto panel = _native->panel;
   const auto desired = cards();
+  if (state.timer != nullptr && !placedAre(desired)) {
+    // A pop or replace while a transition runs: that one ends where it was going first, so this one starts from there and
+    // moves the card that leaves (rather than placing the cards at once, which would take it out unanimated).
+    endTransition();
+  }
   std::shared_ptr<HybridNavigationScreen> previousTop;
   for (auto it = _placed.rbegin(); it != _placed.rend() && previousTop == nullptr; ++it) {
     previousTop = it->lock();
@@ -375,7 +521,7 @@ void HybridNavigationStack::updateCards(bool animated) {
   const auto newTop = desired.empty() ? nullptr : desired.back();
   const bool leaving = previousTop != nullptr && !contains(desired, previousTop);
   // Transitions need the window (sizes, the compositor); without it the stack changes at once.
-  animated = animated && _native->element.XamlRoot() != nullptr;
+  animated = animated && SheetHost::inWindow(_native->element);
 
   // The cards in the content area in stack order; the one leaving stays above them until its transition ends.
   auto children = panel.Children();
@@ -434,7 +580,8 @@ void HybridNavigationStack::updateCards(bool animated) {
 
 void HybridNavigationStack::startTransition(const std::shared_ptr<HybridNavigationScreen>& incoming,
                                             const std::shared_ptr<HybridNavigationScreen>& outgoing, bool push) {
-  finishTransition();
+  // Without placing the cards: that would take out the card this transition moves.
+  endTransition();
   auto& state = stackNative(*_native);
   const auto in = incoming->native().element;
   const auto out = outgoing->native().element;
@@ -450,7 +597,11 @@ void HybridNavigationStack::startTransition(const std::shared_ptr<HybridNavigati
     } else if (!push && outIndex < inIndex) {
       children.Move(outIndex, children.Size() - 1);
     }
+  } else {
+    ++detachedTransitions;
   }
+  std::weak_ptr<HybridNavigationStack> weak = std::dynamic_pointer_cast<HybridNavigationStack>(shared_from_this());
+  const uint64_t transition = ++state.transition;
   const bool animate = renderer::HybridAnimator::animationsEnabled() && _contentWidth > 0;
   ++startedTransitions;
   animatedTransitions += animate ? 1 : 0;
@@ -478,18 +629,24 @@ void HybridNavigationStack::startTransition(const std::shared_ptr<HybridNavigati
       // Not shown in place before it moves.
       target.Opacity(0);
       state.timer = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
-      auto* raw = &state;
-      state.timer.Tick([raw](auto&&, auto&&) {
-        if (auto* self = raw->owner.load()) {
-          try {
-            if (raw->sharedMoving || !self->startSharedMove()) {
-              if (raw->sharedMoving || ++raw->sharedAttempts >= kSharedAttempts) {
-                self->finishTransition();
-              }
+      // Through a weak reference: a stack out of the tree may be finalized on another thread meanwhile.
+      state.timer.Tick([weak, transition](auto&&, auto&&) {
+        auto self = weak.lock();
+        if (self == nullptr) {
+          return;
+        }
+        auto& state = stackNative(*self->_native);
+        if (state.transition != transition) {
+          return;
+        }
+        try {
+          if (state.sharedMoving || !self->startSharedMove()) {
+            if (state.sharedMoving || ++state.sharedAttempts >= kSharedAttempts) {
+              self->finishTransition();
             }
-          } catch (...) {
-            report();
           }
+        } catch (...) {
+          report();
         }
       });
       ++runningTransitions;
@@ -506,22 +663,28 @@ void HybridNavigationStack::startTransition(const std::shared_ptr<HybridNavigati
 
   if (animate) {
     // The screen coming in (pushed) or going out (popped) slides along the trailing edge and fades; the other stays.
-    // Its own values are the final ones at once; the animations show the way there on top of them.
+    // The final values are set at once; the animations show the way there on top of them. Its own opacity and
+    // translation (JS's) are where a pushed one arrives, and are put back on a popped one at the end.
     auto moving = push ? in : out;
     const float distance = static_cast<float>(_contentWidth * kSlideFraction);
-    moving.Translation({push ? 0.0f : distance, 0, 0});
-    moving.Opacity(push ? 1.0 : 0.0);
+    const auto own = moving.Translation();
+    const auto ownOpacity = static_cast<float>(moving.Opacity());
+    state.movingOpacity = moving.Opacity();
+    state.movingTranslation = own;
+    const winrt::Windows::Foundation::Numerics::float3 away{own.x + distance, own.y, own.z};
+    moving.Translation(push ? own : away);
+    moving.Opacity(push ? ownOpacity : 0.0);
     const auto compositor = mux::Media::CompositionTarget::GetCompositorForCurrentThread();
     const auto ease = compositor.CreateCubicBezierEasingFunction({0.1f, 0.9f}, {0.2f, 1.0f});
     const auto duration = winrt::Windows::Foundation::TimeSpan(static_cast<int64_t>(kTransitionSeconds * 10'000'000));
     auto slide = compositor.CreateVector3KeyFrameAnimation();
-    slide.InsertKeyFrame(0, {push ? distance : 0.0f, 0, 0});
-    slide.InsertKeyFrame(1, {push ? 0.0f : distance, 0, 0}, ease);
+    slide.InsertKeyFrame(0, push ? away : own);
+    slide.InsertKeyFrame(1, push ? own : away, ease);
     slide.Duration(duration);
     slide.Target(L"Translation");
     auto fade = compositor.CreateScalarKeyFrameAnimation();
-    fade.InsertKeyFrame(0, push ? 0.0f : 1.0f);
-    fade.InsertKeyFrame(1, push ? 1.0f : 0.0f, ease);
+    fade.InsertKeyFrame(0, push ? 0.0f : ownOpacity);
+    fade.InsertKeyFrame(1, push ? ownOpacity : 0.0f, ease);
     fade.Duration(duration);
     fade.Target(L"Opacity");
     moving.StartAnimation(slide);
@@ -533,14 +696,15 @@ void HybridNavigationStack::startTransition(const std::shared_ptr<HybridNavigati
   state.timer = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
   state.timer.Interval(std::chrono::milliseconds(animate ? static_cast<int64_t>(kTransitionSeconds * 1000) : 0));
   state.timer.IsRepeating(false);
-  auto* raw = &state;
-  state.timer.Tick([raw](auto&&, auto&&) {
-    if (auto* self = raw->owner.load()) {
-      try {
-        self->finishTransition();
-      } catch (...) {
-        report();
-      }
+  state.timer.Tick([weak, transition](auto&&, auto&&) {
+    auto self = weak.lock();
+    if (self == nullptr || stackNative(*self->_native).transition != transition) {
+      return;
+    }
+    try {
+      self->finishTransition();
+    } catch (...) {
+      report();
     }
   });
   ++runningTransitions;
@@ -586,12 +750,23 @@ bool HybridNavigationStack::startSharedMove() {
 }
 
 void HybridNavigationStack::finishTransition() {
+  const auto spot = focusSpot(*_native);
+  if (!endTransition()) {
+    return;
+  }
+  // Back in stack order, the top shown and the rest collapsed.
+  updateCards(false);
+  keepFocus(*this, spot);
+}
+
+bool HybridNavigationStack::endTransition() {
   auto& state = stackNative(*_native);
   if (state.timer == nullptr) {
-    return;
+    return false;
   }
   state.timer.Stop();
   state.timer = nullptr;
+  ++state.transition;
   --runningTransitions;
   if (state.sharedTarget != nullptr) {
     if (state.sharedMove != nullptr) {
@@ -610,9 +785,9 @@ void HybridNavigationStack::finishTransition() {
   if (state.moving != nullptr) {
     state.moving.StopAnimation(state.slide);
     state.moving.StopAnimation(state.fade);
-    // At rest again, whether it stays (pushed) or is kept below (popped, if JS keeps it).
-    state.moving.Translation({0, 0, 0});
-    state.moving.Opacity(1);
+    // At rest again with its own values, whether it stays (pushed) or is kept below (popped, if JS keeps it).
+    state.moving.Translation(state.movingTranslation);
+    state.moving.Opacity(state.movingOpacity);
   }
   state.moving = nullptr;
   state.slide = nullptr;
@@ -629,25 +804,36 @@ void HybridNavigationStack::finishTransition() {
       _native->panel.Children().RemoveAt(index);
     }
   }
-  // Back in stack order, the top shown and the rest collapsed.
-  updateCards(false);
+  return true;
 }
 
 bool HybridNavigationStack::goBack() {
-  const auto current = cards();
-  if (current.size() < 2 || !_modals.empty()) {
+  // Not under a sheet: what it covers is out of reach (a present()ed controller's, or a split's inspector).
+  if (!_modals.empty() || SheetHost::covered(_native->element)) {
     return false;
   }
+  // A transition still running ends first (a second back during a pop), so the cards are where they were going.
+  finishTransition();
+  const auto current = cards();
+  if (current.size() < 2) {
+    return false;
+  }
+  const auto spot = focusSpot(*_native);
   const auto top = current.back();
   // Popped here first, as iOS pops before telling JS; JS then removes the screen.
-  _popped = top;
-  _placed.pop_back();
-  if (_native->element.XamlRoot() != nullptr) {
+  _popped.push_back(top);
+  // The top card is placed unless an update is pending (JS pushed it in the commit just made): then it just goes.
+  const bool placed = !_placed.empty() && _placed.back().lock() == top;
+  if (placed) {
+    _placed.pop_back();
+  }
+  if (placed && SheetHost::inWindow(_native->element)) {
     startTransition(current[current.size() - 2], top, false);
   } else {
     updateCards(false);
   }
   updateBar();
+  keepFocus(*this, spot);
   notifyPop(1);
   return true;
 }
@@ -671,7 +857,7 @@ void HybridNavigationStack::updateModals() {
                                    screen->getSheetGrabberVisible().value_or(false), screen->getSheetCornerRadius()};
     _modals[index].sheet->setOptions(options);
   }
-  if (_native->element.XamlRoot() == nullptr) {
+  if (!SheetHost::inWindow(_native->element)) {
     return;
   }
   std::weak_ptr<HybridNavigationStack> weakStack = std::dynamic_pointer_cast<HybridNavigationStack>(shared_from_this());
