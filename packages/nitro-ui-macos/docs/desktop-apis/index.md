@@ -73,7 +73,10 @@ export function App() {
 
 ## Guard calls on iOS and Android
 
-Importing `nitro-ui-desktop` is safe in code shared with iOS and Android. Calling it there throws. Check the platform before each call, and render [native controls](../controls/index.md) only on desktop:
+> [!WARNING]
+> Importing `nitro-ui-desktop` is safe in code shared with iOS and Android. Calling it there throws.
+
+Check the platform before each call, and render [native controls](../controls/index.md) only on desktop:
 
 ```ts
 import { DesktopApp, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'

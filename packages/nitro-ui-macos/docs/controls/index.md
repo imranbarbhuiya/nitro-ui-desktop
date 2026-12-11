@@ -108,7 +108,10 @@ Props named `symbolName` take an [SF Symbol](https://developer.apple.com/sf-symb
 
 ## On iOS and Android
 
-The native classes behind these components only exist in the macOS app. Rendering one on iOS or Android fails when NitroUI creates the view. Render them only on desktop, and render a shared NitroUI component on mobile:
+> [!WARNING]
+> The native classes behind these components only exist in the macOS app. Rendering one on iOS or Android fails when NitroUI creates the view.
+
+Render them only on desktop, and render a shared NitroUI component on mobile:
 
 ```tsx
 import { Switch, isDesktopSupported } from 'nitro-ui-desktop'
