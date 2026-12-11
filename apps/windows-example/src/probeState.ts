@@ -90,6 +90,17 @@ export const probeState = {
     /** What `Text.font` said to a name too long for a path. */
     longName: '',
   },
+  network: {
+    /** The networking suite (src/networkTests): whether it runs or ran, its test count and the tests finished so far. */
+    running: false,
+    done: false,
+    total: 0,
+    completed: 0,
+    /** One line per finished test: `PASS` or `FAIL`, milliseconds, name and failure, separated by tabs. */
+    results: '',
+    /** The request, stream and socket `startInFlightNetworking` left open: `fetch:pending,stream:reading,socket:open`. */
+    inFlight: '',
+  },
 }
 
 /**

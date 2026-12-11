@@ -5,8 +5,10 @@
 // call a pointer release inside the view makes) and a UI Automation Invoke, an appearance change, an emulated display
 // scale change, a resize, the Gallery tab (selected through UI Automation: an SVG image, a Liquid Glass card, a
 // bundled font, masked views read back from the composed window, and Linking refusing file: and shell: URLs),
-// Linking opening a test URL scheme, the Scroll, Input, Gestures, Nesting and Motion tabs, key listeners, a runtime
-// reload from the Counter tab, and finally the teardown. It sends no input to other windows: UIA calls go to the app's
+// Linking opening a test URL scheme, the Scroll, Input, Gestures, Nesting and Motion tabs, key listeners, the
+// networking tests ported from upstream (src/networkTests) against test-server/server.ts, which it starts with Bun on
+// free loopback ports, a runtime reload from the Counter tab, and finally the teardown (with requests and sockets that
+// the reload and the exit must cancel). It sends no input to other windows: UIA calls go to the app's
 // own automation peers, keyboard messages to its own window, synthetic touch and pen input only where its own window is
 // on top, and real mouse input (SendInput, which moves the pointer: it is put back after each run) only while its
 // window is in the foreground and under the pointer. A check that cannot run because another window covers the app is
@@ -18,6 +20,7 @@
 // screenshots rendered in-process.
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
+#include "TestServer.hpp"
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
@@ -392,6 +395,19 @@ double probeNumber(const std::string& path) {
     return value.isNumber() ? value.getNumber() : std::nan("");
   } catch (const std::exception&) {
     return std::nan("");
+  }
+}
+
+bool probeBool(const std::string& path) {
+  auto* runtime = AppHost::runtime();
+  if (runtime == nullptr) {
+    return false;
+  }
+  try {
+    const auto value = probeValue(runtime->runtime(), path);
+    return value.isBool() && value.getBool();
+  } catch (const std::exception&) {
+    return false;
   }
 }
 
@@ -798,6 +814,7 @@ public:
     _steps = {
         [this](Done done) { waitForLaunch(std::move(done)); },
         [this](Done done) { checkLaunch(std::move(done)); },
+        [this](Done done) { startTestServer(std::move(done)); },
         [this](Done done) { checkTap(std::move(done)); },
         [this](Done done) { checkUia(std::move(done)); },
         [this](Done done) { checkAppearance(std::move(done)); },
@@ -814,13 +831,17 @@ public:
         [this](Done done) { checkNesting(std::move(done)); },
         [this](Done done) { checkMotion(std::move(done)); },
         [this](Done done) { checkJs(std::move(done)); },
+        [this](Done done) { checkNetworking(std::move(done)); },
+        [this](Done done) { checkNetworkInFlight(1, "reload", std::move(done)); },
         [this](Done done) { checkReload(std::move(done)); },
+        [this](Done done) { checkNetworkCancelled(1, "the reload", std::move(done)); },
+        [this](Done done) { checkNetworkInFlight(2, "exit", std::move(done)); },
         [this](Done done) { checkMotionShutdown(std::move(done)); },
     };
     // A step that never calls back (a hung UIA call) still ends the run.
-    AppHost::after(240'000, [this] {
+    AppHost::after(kRunLimit, [this] {
       if (!_finished) {
-        record("self-test finishes within 240 s", false, "timed out in step " + std::to_string(_next));
+        record(format("self-test finishes within %.0f s", kRunLimit / 1000), false, "timed out in step " + std::to_string(_next));
         finish();
       }
     });
@@ -836,6 +857,8 @@ private:
   };
 
   static constexpr double kWaitTimeout = 5000;
+  /** The whole run's limit: the networking suite takes about a minute of it. */
+  static constexpr double kRunLimit = 480'000;
   static constexpr double kWaitPoll = 50;
 
   /**
@@ -3942,6 +3965,157 @@ private:
     });
   }
 
+
+  // ------------------------------------------------------------------------------------------- Networking
+  /** The in-flight ids `startInFlightNetworking` (src/networkTests/index.ts) gives the server, for its /aborted endpoint. */
+  static std::vector<std::wstring> inFlightIds(int tag) {
+    std::vector<std::wstring> ids;
+    for (const wchar_t* kind : {L"fetch", L"stream", L"socket"}) {
+      ids.push_back(L"inflight-" + std::to_wstring(tag) + L"-" + kind);
+    }
+    return ids;
+  }
+
+  /** What the server says about each in-flight id: `{"aborted":false}`, `{"aborted":true}`, or an error. */
+  std::vector<std::string> abortedStates(int tag) const {
+    std::vector<std::string> states;
+    for (const auto& id : inFlightIds(tag)) {
+      const auto response = selftest::loopbackGet(_serverPorts.first, L"/aborted?id=" + id, 2000);
+      states.push_back(response.error.empty() ? response.body : response.error);
+    }
+    return states;
+  }
+
+  static bool allStates(const std::vector<std::string>& states, const std::string& expected) {
+    return !states.empty() && std::all_of(states.begin(), states.end(), [&](const std::string& state) { return state == expected; });
+  }
+
+  static std::string joined(const std::vector<std::string>& states) {
+    std::string out;
+    for (const auto& state : states) {
+      out += (out.empty() ? "" : ", ") + state;
+    }
+    return out;
+  }
+
+  void startTestServer(Done done) {
+    // Started early: Bun is up long before the suite runs. Loopback only; it exits with the app (TestServer.cpp).
+    const auto error = _server.start();
+    if (!error.empty()) {
+      record("networking: the loopback test server starts", false, error);
+      done();
+      return;
+    }
+    waitUntilFor(
+        20000, [this] { return _server.ports().has_value() || !_server.running(); },
+        [this, done](bool) {
+          std::string output;
+          const auto ports = _server.ports(&output);
+          if (ports.has_value()) {
+            _serverPorts = *ports;
+          }
+          record("networking: the loopback test server starts", ports.has_value(),
+                 ports.has_value() ? format("ports %d and %d", ports->first, ports->second)
+                                   : "no ports after 20 s; " + std::string(_server.running() ? "running" : "exited") + ", output: " + output);
+          done();
+        });
+  }
+
+  /** The ported networking suite (src/networkTests), each test a check of its own, recorded as it finishes. */
+  void checkNetworking(Done done) {
+    if (_serverPorts.first == 0) {
+      record("networking: the ported suite runs", false, "the test server did not start");
+      done();
+      return;
+    }
+    const auto error = actInJs("networkTests", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
+    if (!error.empty()) {
+      record("networking: the ported suite runs", false, error);
+      done();
+      return;
+    }
+    const auto started = clockMs();
+    auto seen = std::make_shared<size_t>(0);
+    const auto collect = [this, seen] {
+      const std::string results = probeString("network.results");
+      size_t end = 0;
+      while ((end = results.find('\n', *seen)) != std::string::npos) {
+        const std::string line = results.substr(*seen, end - *seen);
+        *seen = end + 1;
+        // PASS|FAIL, milliseconds, name, detail
+        std::vector<std::string> fields;
+        size_t start = 0;
+        for (size_t tab; fields.size() < 3 && (tab = line.find('\t', start)) != std::string::npos; start = tab + 1) {
+          fields.push_back(line.substr(start, tab - start));
+        }
+        fields.push_back(line.substr(start));
+        if (fields.size() < 4) {
+          record("networking: a result line", false, line);
+          continue;
+        }
+        record("networking: " + fields[2], fields[0] == "PASS", fields[1] + " ms" + (fields[3].empty() ? "" : "; " + fields[3]));
+      }
+    };
+    waitUntilFor(
+        300000,
+        [collect] {
+          collect();
+          return probeBool("network.done");
+        },
+        [this, done, collect, started](bool met) {
+          collect();
+          const double total = probeNumber("network.total");
+          const double completed = probeNumber("network.completed");
+          record("networking: the ported suite ran all its tests", met && total == 142 && completed == total,
+                 format("%.0f of %.0f tests finished in %.0f s", completed, total, (clockMs() - started) / 1000) +
+                     (met ? "" : " (still running after 300 s)"));
+          done();
+        });
+  }
+
+  /** A request, a stream and a socket left open in JS, for the `what` (a reload or the exit) to cancel. */
+  void checkNetworkInFlight(int tag, const std::string& what, Done done) {
+    const std::string name = "networking: a request, a stream and a socket are open before the " + what;
+    if (_serverPorts.first == 0) {
+      record(name, false, "the test server did not start");
+      done();
+      return;
+    }
+    const auto error = actInJs("networkInFlight", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second),
+                                                   static_cast<double>(tag)});
+    if (!error.empty()) {
+      record(name, false, error);
+      done();
+      return;
+    }
+    waitUntilFor(
+        10000,
+        [this, tag] {
+          return probeString("network.inFlight") == "fetch:pending,stream:reading,socket:open" && allStates(abortedStates(tag), "{\"aborted\":false}");
+        },
+        [this, done, name, tag](bool met) {
+          record(name, met, "JS " + probeString("network.inFlight") + "; server " + joined(abortedStates(tag)) + (met ? "" : " (not yet after 10 s)"));
+          _inFlightTag = met ? tag : 0;
+          done();
+        });
+  }
+
+  /** The server saw the in-flight request, stream and socket of `tag` go once `what` happened. */
+  void checkNetworkCancelled(int tag, const std::string& what, Done done) {
+    const std::string name = "networking: " + what + " cancels the open request, stream and socket";
+    if (_inFlightTag != tag) {
+      record(name, false, "they were not open");
+      done();
+      return;
+    }
+    waitUntilFor(
+        10000, [this, tag] { return allStates(abortedStates(tag), "{\"aborted\":true}"); },
+        [this, done, name, tag](bool met) {
+          record(name, met, "server " + joined(abortedStates(tag)) + (met ? "" : " (not yet after 10 s)"));
+          done();
+        });
+  }
+
   void checkJs(Done done) {
     const auto report = readJsReport();
     if (!report.error.empty()) {
@@ -3977,8 +4151,28 @@ private:
            format("runs %zu, completed %zu, still held %zu", animations.started, animations.completed, animations.active));
     record("teardown: a reload queued as the window closed did not run", _reloadAtExitError.empty() && AppHost::reloadCount() == _reloadsAtExit,
            _reloadAtExitError.empty() ? format("reloads %zu -> %zu", _reloadsAtExit, AppHost::reloadCount()) : _reloadAtExitError);
+    checkExitCancelledNetworking();
     report();
     AppHost::setExitCode(failures() == 0 ? 0 : 2);
+  }
+
+  void checkExitCancelledNetworking() {
+    // The runtime is gone: the request, stream and socket left open before the exit were cancelled, not just dropped
+    // when the process ends. Then the server stops.
+    if (_inFlightTag == 2) {
+      std::vector<std::string> states;
+      for (int attempt = 0; attempt < 50; ++attempt) {
+        states = abortedStates(2);
+        if (allStates(states, "{\"aborted\":true}")) {
+          break;
+        }
+        Sleep(100);
+      }
+      record("teardown: the exit cancelled the open request, stream and socket", allStates(states, "{\"aborted\":true}"), "server " + joined(states));
+    } else {
+      record("teardown: the exit cancelled the open request, stream and socket", false, "they were not open");
+    }
+    _server.stop();
   }
 
   size_t failures() const {
@@ -4027,6 +4221,11 @@ private:
 
   std::vector<Step> _steps;
   size_t _next = 0;
+  selftest::TestServer _server;
+  /** The test server's HTTP and raw-headers ports; 0 until it started. */
+  std::pair<int, int> _serverPorts{0, 0};
+  /** The tag of the in-flight work last seen open (checkNetworkInFlight). */
+  int _inFlightTag = 0;
   std::vector<Result> _results;
   std::wstring _screenshots;
   std::optional<uint32_t> _cardColorAtLaunch;

@@ -1,6 +1,7 @@
 import { Linking } from 'nitro-links'
 import { Platform } from 'nitro-ui-core'
 import { Appearance, Application, type ViewController } from 'nitro-ui-renderer'
+import { runNetworkTests, startInFlightNetworking } from './networkTests'
 import { probeActions, probeState } from './probeState'
 
 /** One JS-side check, read by the native self-test (windows/native/SelfTest.cpp) through `globalThis.nitroWindowsExample`. */
@@ -115,6 +116,13 @@ export function installSelfTestProbe(controller: ViewController): void {
   probeActions.reloadTwice = () => {
     Application.reloadRuntime()
     Application.reloadRuntime()
+  }
+  // The networking suite against the test server's ports, and work left open for a reload or the exit to cancel.
+  probeActions.networkTests = (port = 0, rawHeadersPort = 0) => {
+    runNetworkTests(port, rawHeadersPort)
+  }
+  probeActions.networkInFlight = (port = 0, rawHeadersPort = 0, tag = 0) => {
+    startInFlightNetworking(port, rawHeadersPort, tag)
   }
   const act = (name: string, ...args: number[]): void => {
     const action = probeActions[name]
