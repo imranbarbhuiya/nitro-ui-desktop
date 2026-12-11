@@ -239,13 +239,18 @@ extension SelfTestRunner {
       // Registering/unregistering the global shortcut must not drop the active tray item.
       if let regBtn = findViewContainingText(in: contentView, exact: "Register Global Shortcut") {
         sendClick(in: window, view: regBtn)
-        _ = await rendersButton("Unregister Global Shortcut")
+        let registered = await rendersButton("Unregister Global Shortcut")
         let duringShortcut = DesktopDiagnostics.activeTrayCount == 1
+        var unregistered = false
         if let unregBtn = findViewContainingText(in: contentView, exact: "Unregister Global Shortcut") {
           sendClick(in: window, view: unregBtn)
-          _ = await rendersButton("Register Global Shortcut")
+          unregistered = await rendersButton("Register Global Shortcut")
         }
-        traySurvivedShortcutToggle = duringShortcut && DesktopDiagnostics.activeTrayCount == 1
+        // None of the clicks since the last tray click were on the tray: a tray click delivered a second time shows
+        // as a fourth here.
+        let clicksUnchanged = findText(in: contentView, prefix: "App Menu:")?.contains("clicks: 3") ?? false
+        traySurvivedShortcutToggle =
+          registered && unregistered && duringShortcut && DesktopDiagnostics.activeTrayCount == 1 && clicksUnchanged
       }
 
       if let removeTrayBtn = findViewContainingText(in: contentView, exact: "Remove Tray Item") {

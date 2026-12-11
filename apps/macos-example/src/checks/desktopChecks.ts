@@ -246,7 +246,9 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       blockClose = false
       win.close()
       await waitUntil(() => closedCount === 1 && childUnmounted === 1)
-      const closedOk = closedCount === 1 && childMounted === 1 && childUnmounted === 1
+      // The counts as the check read them, for the detail: they can still change before the report is built.
+      const atClose = { closed: closedCount, mounted: childMounted, unmounted: childUnmounted }
+      const closedOk = atClose.closed === 1 && atClose.mounted === 1 && atClose.unmounted === 1
 
       subMove.remove()
       subResize.remove()
@@ -304,7 +306,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       outcomes.push({
         name: 'desktop.window.lifecycleAndProps',
         passed: passed,
-        detail: `title=${titleOk} size=${sizeOk} moved=${moved} resized=${resized} onTop=${alwaysOnTopOk} styleFlags=${resizableOk && minimizableOk && closableOk} titleBar=${titleBarHiddenInsetOk && titleBarTransparentOk && titleBarHiddenOk} vib=${vibrancySidebarOk && vibrancyHudOk && vibrancyNoneOk} vis=${hiddenOk && shownOk} blockClose=${blockedCloseOk} closed=${closedOk}(m=${childMounted},u=${childUnmounted}) autosave=${autosaveRestoredOk}(${Math.round(frameBeforeClose.width)}x${Math.round(frameBeforeClose.height)}->${Math.round(frame2.width)}x${Math.round(frame2.height)})`,
+        detail: `title=${titleOk} size=${sizeOk} moved=${moved} resized=${resized} onTop=${alwaysOnTopOk} styleFlags=${resizableOk && minimizableOk && closableOk} titleBar=${titleBarHiddenInsetOk && titleBarTransparentOk && titleBarHiddenOk} vib=${vibrancySidebarOk && vibrancyHudOk && vibrancyNoneOk} vis=${hiddenOk && shownOk} blockClose=${blockedCloseOk} closed=${closedOk}(events=${atClose.closed},m=${atClose.mounted},u=${atClose.unmounted}) autosave=${autosaveRestoredOk}(${Math.round(frameBeforeClose.width)}x${Math.round(frameBeforeClose.height)}->${Math.round(frame2.width)}x${Math.round(frame2.height)})`,
       })
     } catch (error) {
       outcomes.push({
@@ -348,10 +350,31 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       const laterMountedOk = await waitUntil(() => laterMounted === 1)
       const settled = await waitUntil(() => earlyMounted === earlyUnmounted)
       later.destroy()
+
+      // The other order: the content destroys its own window from a mount effect, which runs after the first render
+      // and before the window's own effect. It mounted once, so it must unmount once.
+      let selfMounted = 0
+      let selfUnmounted = 0
+      const closesItself: { window?: DesktopWindow } = {}
+      function ClosesItself() {
+        useEffect(() => {
+          selfMounted += 1
+          closesItself.window?.destroy()
+          return () => {
+            selfUnmounted += 1
+          }
+        }, [])
+        return null
+      }
+      closesItself.window = createDesktopWindow({ title: 'SelfTest Closes Itself', width: 240, height: 160, show: false }, () =>
+        createElement(ClosesItself),
+      )
+      const selfSettled = await waitUntil(() => selfMounted === 1 && selfUnmounted === 1)
+
       outcomes.push({
         name: 'desktop.window.closedBeforeMountLeavesNothingMounted',
-        passed: laterMountedOk && settled,
-        detail: `laterMounted=${laterMounted} earlyMounted=${earlyMounted} earlyUnmounted=${earlyUnmounted}`,
+        passed: laterMountedOk && settled && selfSettled,
+        detail: `laterMounted=${laterMounted} earlyMounted=${earlyMounted} earlyUnmounted=${earlyUnmounted} closesItself=${selfMounted}/${selfUnmounted}`,
       })
     } catch (error) {
       outcomes.push({
