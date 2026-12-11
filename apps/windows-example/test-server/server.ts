@@ -11,8 +11,9 @@ import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
 import { type AddressInfo, createServer as createNetServer, type Socket } from 'node:net'
 import { createServer as createTlsServer } from 'node:tls'
-import { crc32, deflateSync } from 'node:zlib'
+import { deflateSync } from 'node:zlib'
 import { selfSignedCertificate } from './certificate'
+import { makeBmp, makeDeepPng, makeGif, makeIco, makeJpeg, makePng, makeTiff } from './images'
 
 const port = Number(process.env.PORT ?? 0)
 const rawHeadersPort = Number(process.env.RAW_HEADERS_PORT ?? 0)
@@ -238,41 +239,18 @@ stallServer.listen(0, '127.0.0.1', () => {
   stall.port = (stallServer.address() as AddressInfo).port
 })
 
-// Windows: images for the image checks. `/image/png` makes a PNG of one color (`w` by `h`, grayscale when `gray`),
-// counting requests by `id`; `/image/header` is a PNG whose header claims `w` by `h` but holds almost no pixel data (a
-// decompression bomb has the same header); `/image/truncated` is a PNG cut in the middle of its pixels; `/image/corrupt` is
-// a well-formed PNG whose pixel data is not a zlib stream; `/image/garbage` is not an image at all.
+// Windows: images for the image checks (test-server/images.ts makes them), each request counted by `id`:
+// - `/image/png`: one color (`r`, `g`, `b`), `w` by `h`, grayscale when `gray`;
+// - `/image/header`: a PNG whose header claims `w` by `h` but holds almost no pixel data (as a decompression bomb does);
+// - `/image/truncated`: a PNG cut in the middle of its pixels; `/image/corrupt`: pixel data that is not a zlib stream;
+//   `/image/garbage`: not an image at all;
+// - `/image/tiff`: deflate (or `raw`) RGB in one strip, with an `orientation` tag, one color or the `quadrants`;
+// - `/image/jpeg`: one color, baseline or `progressive`, with an EXIF `orientation`;
+// - `/image/gif`, `/image/bmp`: the quadrants; `/image/ico`: one PNG of one color;
+// - `/image/deep`: a transparent 16-bit RGBA PNG, `interlaced` or not, about a thousandth of its size in zeros.
+// Each is capped in size, so a request cannot make this loopback server allocate without bound.
 const imageRequests = new Map<string, number>()
-const pngCache = new Map<string, Buffer>()
-
-function pngChunk(type: string, data: Buffer): Buffer {
-  const length = Buffer.alloc(4)
-  length.writeUInt32BE(data.length)
-  const body = Buffer.concat([Buffer.from(type, 'latin1'), data])
-  const checksum = Buffer.alloc(4)
-  checksum.writeUInt32BE(crc32(body) >>> 0)
-  return Buffer.concat([length, body, checksum])
-}
-
-function makePng(width: number, height: number, gray: boolean, rgb: readonly [number, number, number], pixels?: Buffer): Buffer {
-  const header = Buffer.alloc(13)
-  header.writeUInt32BE(width, 0)
-  header.writeUInt32BE(height, 4)
-  header[8] = 8
-  header[9] = gray ? 0 : 2
-  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-  let data = pixels
-  if (data === undefined) {
-    const channels = gray ? 1 : 3
-    const row = Buffer.alloc(1 + width * channels)
-    for (let x = 0; x < width; x++) {
-      if (gray) row[1 + x] = rgb[0]
-      else row.set(rgb, 1 + x * 3)
-    }
-    data = deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))
-  }
-  return Buffer.concat([signature, pngChunk('IHDR', header), pngChunk('IDAT', data), pngChunk('IEND', Buffer.alloc(0))])
-}
+const imageCache = new Map<string, Buffer>()
 
 function image(url: URL, kind: string | undefined): Response {
   const id = url.searchParams.get('id') ?? ''
@@ -283,12 +261,23 @@ function image(url: URL, kind: string | undefined): Response {
   const gray = url.searchParams.has('gray')
   const rgb = [Number(url.searchParams.get('r') ?? 0), Number(url.searchParams.get('g') ?? 0), Number(url.searchParams.get('b') ?? 0)] as const
   const headers = { 'Content-Type': 'image/png' }
-  if (kind === 'png') {
-    const key = url.search
-    const cached = pngCache.get(key) ?? makePng(width, height, gray, rgb)
-    pngCache.set(key, cached)
-    return new Response(cached, { headers: headers })
+  const pixels = width * height
+  if (!(Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0)) return new Response('Bad size', { status: 400 })
+  const generated = (limit: number, make: () => Buffer, type: string) => {
+    if (pixels > limit) return new Response(`At most ${limit} pixels`, { status: 400 })
+    const key = `${kind}${url.search.replace(/[?&]id=[^&]*/, '')}`
+    const cached = imageCache.get(key) ?? make()
+    imageCache.set(key, cached)
+    return new Response(cached, { headers: { 'Content-Type': type } })
   }
+  const orientation = url.searchParams.has('orientation') ? Number(url.searchParams.get('orientation')) : undefined
+  if (kind === 'png') return generated(100_000_000, () => makePng(width, height, gray, rgb), 'image/png')
+  if (kind === 'tiff') return generated(64 * 1024 * 1024, () => makeTiff(width, height, orientation, url.searchParams.has('quadrants'), rgb, url.searchParams.has('raw')), 'image/tiff')
+  if (kind === 'jpeg') return generated(16384 * 16384, () => makeJpeg(width, height, rgb, url.searchParams.has('progressive'), orientation), 'image/jpeg')
+  if (kind === 'gif') return generated(1024 * 1024, () => makeGif(width, height), 'image/gif')
+  if (kind === 'bmp') return generated(4096 * 4096, () => makeBmp(width, height), 'image/bmp')
+  if (kind === 'ico') return generated(256 * 256, () => makeIco(width, height, rgb), 'image/x-icon')
+  if (kind === 'deep') return generated(16384 * 16384, () => makeDeepPng(width, height, url.searchParams.has('interlaced')), 'image/png')
   if (kind === 'header') return new Response(makePng(width, height, true, [0, 0, 0], deflateSync(Buffer.alloc(64))), { headers: headers })
   if (kind === 'truncated') {
     // Noise, so the pixel data does not compress away and the cut lands in its middle.
