@@ -97,10 +97,11 @@ final class SelfTestRunner {
     }
   }
 
-  /// Polls until `probe` returns a value, for about two seconds. Use it instead of a fixed wait for anything the
-  /// app does some time after a call, such as React rendering.
-  func waitFor<T>(_ probe: () -> T?) async -> T? {
-    for _ in 0 ..< 80 {
+  /// Polls until `probe` returns a value, every 25 ms for `attempts` tries: about two seconds unless a caller asks
+  /// for longer. Use it instead of a fixed wait for anything the app does some time after a call, such as React
+  /// rendering.
+  func waitFor<T>(attempts: Int = 80, _ probe: () -> T?) async -> T? {
+    for _ in 0 ..< attempts {
       if let value = probe() {
         return value
       }
