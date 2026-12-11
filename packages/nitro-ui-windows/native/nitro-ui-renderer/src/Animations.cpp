@@ -598,6 +598,10 @@ void HybridAnimator::finishAll(bool reopen) {
   AnimationRegistry::closed = !reopen;
 }
 
+bool HybridAnimator::animationsEnabled() {
+  return AnimationRegistry::enabled();
+}
+
 HybridAnimator::Stats HybridAnimator::stats() {
   return {AnimationRegistry::started, AnimationRegistry::completed, AnimationRegistry::held().size()};
 }

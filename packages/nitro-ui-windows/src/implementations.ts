@@ -77,6 +77,7 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
       'MaskedView.cpp',
       'NitroPanel.cpp',
       'ScrollView.cpp',
+      'Sheet.cpp',
       'TextInput.cpp',
       'ViewController.cpp',
       'Window.cpp',

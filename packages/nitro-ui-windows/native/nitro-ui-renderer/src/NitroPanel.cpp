@@ -84,12 +84,17 @@ Size NitroPanel::MeasureOverride(Size const& availableSize) {
   if (view == nullptr) {
     return {0, 0};
   }
+  const winrt::NitroWin::NitroPanel self = *this;
   const auto& children = view->children();
   for (size_t index = 0; index < children.size(); ++index) {
     if (!arrangesChild(index)) {
       continue;
     }
     const auto& child = children[index];
+    // A child shown elsewhere (a stack's modal screen, in its sheet) is not this panel's to lay out.
+    if (child->native().element.Parent() != self) {
+      continue;
+    }
     const auto& frame = child->frame();
     child->native().element.Measure(Size{static_cast<float>(frame.width), static_cast<float>(frame.height)});
   }
@@ -116,12 +121,16 @@ Size NitroPanel::ArrangeOverride(Size const& finalSize) {
   if (view == nullptr) {
     return finalSize;
   }
+  const winrt::NitroWin::NitroPanel self = *this;
   const auto& children = view->children();
   for (size_t index = 0; index < children.size(); ++index) {
     if (!arrangesChild(index)) {
       continue;
     }
     const auto& child = children[index];
+    if (child->native().element.Parent() != self) {
+      continue;
+    }
     const auto& frame = child->frame();
     child->native().element.Arrange(
         Rect{static_cast<float>(frame.x), static_cast<float>(frame.y), static_cast<float>(frame.width), static_cast<float>(frame.height)});
