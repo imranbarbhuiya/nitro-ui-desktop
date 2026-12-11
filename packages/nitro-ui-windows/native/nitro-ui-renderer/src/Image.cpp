@@ -468,8 +468,14 @@ void HybridImageLoader::requestImage(HybridImageView& view, bool clearOnMiss) {
   std::weak_ptr<HybridImageView> weakView = std::dynamic_pointer_cast<HybridImageView>(view.shared_from_this());
   auto result = state.image(target, scale);
   result.addOnResolvedListener([weakView, request](const SharedBitmap& bitmap) {
-    if (auto target = weakView.lock(); target != nullptr && target->currentRequest() == request) {
-      target->show(*bitmap);
+    // Other views wait on the same result: one that fails to show it must not keep it from them.
+    try {
+      if (auto target = weakView.lock(); target != nullptr && target->currentRequest() == request) {
+        target->show(*bitmap);
+      }
+    } catch (...) {
+      failureCount++;
+      report(std::current_exception());
     }
   });
   result.addOnRejectedListener([weakView, request](const std::exception_ptr& error) {
@@ -506,7 +512,7 @@ bool sameShadows(const std::vector<DropShadowOptions>& a, const std::vector<Drop
   });
 }
 
-/** Tinting runs where it is: on the UI thread for small images (no flash of the untinted image), else on the pool. */
+/** Tinting and scaling run where it is: on the UI thread for small images (no flash of the untinted image), else on the pool. */
 constexpr size_t kInlineTintPixels = 512 * 512;
 
 } // namespace
@@ -727,33 +733,62 @@ void HybridImageView::present() {
   if (_shown == nullptr) {
     return;
   }
-  if (!_tint.has_value()) {
-    put(_shown->pixels);
+  auto pixels = _shown->pixels;
+  const auto tint = _tint;
+  const bool oversized = pixels->width > kMaxShownSide || pixels->height > kMaxShownSide;
+  if (!tint.has_value() && !oversized) {
+    put(pixels);
     return;
   }
-  auto pixels = _shown->pixels;
-  const uint32_t tint = *_tint;
+  // Scaled down to a size Direct3D can show (the view still shows the image at its size in points), then tinted.
+  auto prepare = [pixels, tint, oversized] {
+    auto result = pixels;
+    if (oversized) {
+      const double factor = std::min(static_cast<double>(kMaxShownSide) / result->width, static_cast<double>(kMaxShownSide) / result->height);
+      result = images::scaled(*result, std::max(1u, static_cast<uint32_t>(std::floor(result->width * factor))),
+                              std::max(1u, static_cast<uint32_t>(std::floor(result->height * factor))));
+    }
+    if (tint.has_value()) {
+      result = images::tinted(*result, *tint);
+    }
+    return result;
+  };
   if (static_cast<size_t>(pixels->width) * pixels->height <= kInlineTintPixels) {
-    put(images::tinted(*pixels, tint));
+    put(prepare());
     return;
   }
   std::weak_ptr<HybridObject> weak = weak_from_this();
-  ThreadPool::shared().run([pixels, tint, weak, presentation] {
+  ThreadPool::shared().run([prepare, weak, presentation] {
     try {
-      auto tinted = images::tinted(*pixels, tint);
-      windows::enqueueOnUIThread([tinted, weak, presentation] {
-        auto view = std::dynamic_pointer_cast<HybridImageView>(weak.lock());
-        if (view != nullptr && view->_presentation == presentation) {
-          view->put(tinted);
+      auto prepared = prepare();
+      windows::enqueueOnUIThread([prepared, weak, presentation] {
+        try {
+          auto view = std::dynamic_pointer_cast<HybridImageView>(weak.lock());
+          if (view != nullptr && view->_presentation == presentation) {
+            view->put(prepared);
+          }
+        } catch (...) {
+          failureCount++;
+          report(std::current_exception());
         }
       });
     } catch (...) {
-      report(std::current_exception());
+      failureCount++;
+      windows::enqueueOnUIThread([error = std::current_exception()] { report(error); });
     }
   });
 }
 
+void HybridImageView::failNextPutsForTesting(size_t count) {
+  failPutsForTesting = count;
+}
+
 void HybridImageView::put(const std::shared_ptr<const images::Pixels>& pixels) {
+  for (size_t left = failPutsForTesting.load(); left > 0;) {
+    if (failPutsForTesting.compare_exchange_weak(left, left - 1)) {
+      throw std::runtime_error("The self-test made this image view fail to show its image.");
+    }
+  }
   imaging::WriteableBitmap bitmap(static_cast<int32_t>(pixels->width), static_cast<int32_t>(pixels->height));
   auto buffer = bitmap.PixelBuffer();
   if (buffer.Length() < pixels->data.size()) {
