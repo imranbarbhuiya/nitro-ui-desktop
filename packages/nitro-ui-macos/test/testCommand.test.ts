@@ -154,7 +154,7 @@ describe('test command arguments', () => {
   })
 
   test("the app's output goes to its own log", () => {
-    expect(testOutputPath('/app')).toBe('/app/.nitro/macos/logs/test.log')
+    expect(testOutputPath('/app')).toBe(join('/app', '.nitro/macos/logs/test.log'))
   })
 })
 
