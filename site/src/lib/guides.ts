@@ -25,6 +25,14 @@ export const descriptions: Partial<Record<string, string>> = {
 		'Every member of every Nitrogen spec in NitroUI, and how nitro-ui-macos supports it compared with iOS.',
 };
 
+/**
+ * Names the sidebar, the overview's cards and the previous and next links use instead of a page's title, where the
+ * title is much longer than its neighbours'. Keyed by the page's path under `/docs/`.
+ */
+export const navTitles: Partial<Record<string, string>> = {
+	parity: 'Feature parity',
+};
+
 /** The slugs of a guide from its path relative to the repository root, or `undefined` when it isn't a guide. */
 export function guideSlugs(repoPath: string): string[] | undefined {
 	const extra = extraGuides[repoPath];
@@ -107,6 +115,11 @@ export const folders: Partial<Record<string, { title: string; pages: string[] }>
 		],
 	},
 };
+
+/** What the navigation calls the page at `path` (its path under `/docs/`), given the page's own title. */
+export function navTitle(path: string, title: string) {
+	return folders[path]?.title ?? navTitles[path] ?? title;
+}
 
 /** Every URL path (without `/docs/`) that the sidebar lists, pages and folder pages alike. */
 export function sidebarPaths(): Set<string> {

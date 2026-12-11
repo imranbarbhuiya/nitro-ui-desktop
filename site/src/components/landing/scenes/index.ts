@@ -1,14 +1,4 @@
-import ClipboardScene from './clipboard';
-import DialogsScene from './dialogs';
-import DockScene from './dock';
-import DropScene from './drop';
-import MenusScene from './menus';
-import NotificationsScene from './notifications';
-import ShellScene from './shell';
-import ShortcutsScene from './shortcuts';
-import ToolbarsScene from './toolbars';
-import TrayScene from './tray';
-import WindowsScene from './windows';
+import { lazy } from 'react';
 
 import type { SceneProps } from './kit';
 import type { ComponentType } from 'react';
@@ -21,60 +11,63 @@ interface SceneEntry {
 	readonly hint: string;
 }
 
-/** Each Desktop APIs entry's scene, keyed by its guide's path. */
+/**
+ * Each Desktop APIs entry's scene, keyed by its guide's path. Every scene is its own chunk, fetched when its entry
+ * is first shown, so the page doesn't load eleven drawn desktops to show one.
+ */
 export const scenes: Partial<Record<string, SceneEntry>> = {
 	'/docs/desktop-apis/windows': {
-		Scene: WindowsScene,
+		Scene: lazy(() => import('./windows')),
 		run: 'Open a window',
 		hint: 'Drag a window by its title bar. Click one to bring it forward.',
 	},
 	'/docs/desktop-apis/menus': {
-		Scene: MenusScene,
+		Scene: lazy(() => import('./menus')),
 		run: 'Set the menu',
 		hint: 'Set the menu, then open File or press ⌘S. Right-click the window for a context menu.',
 	},
 	'/docs/controls/window-toolbar': {
-		Scene: ToolbarsScene,
+		Scene: lazy(() => import('./toolbars')),
 		run: 'Search for Orion',
 		hint: 'Pick a list in the sidebar, type in the search field, or hide the sidebar.',
 	},
 	'/docs/desktop-apis/tray': {
-		Scene: TrayScene,
+		Scene: lazy(() => import('./tray')),
 		run: 'Add the menu bar item',
 		hint: 'Add the menu bar item, then click Sync in the menu bar.',
 	},
 	'/docs/desktop-apis/notifications': {
-		Scene: NotificationsScene,
+		Scene: lazy(() => import('./notifications')),
 		run: 'Send a notification',
 		hint: 'The first notification asks for permission. Click a banner to open it, or hover it to close it.',
 	},
 	'/docs/desktop-apis/app': {
-		Scene: DockScene,
+		Scene: lazy(() => import('./dock')),
 		run: 'Set the badge',
 		hint: 'Drag orion.md onto Skylog in the Dock (its Info.plist declares Markdown files). Right-click Skylog for its Dock menu.',
 	},
 	'/docs/desktop-apis/shortcuts': {
-		Scene: ShortcutsScene,
+		Scene: lazy(() => import('./shortcuts')),
 		run: 'Register the shortcut',
 		hint: 'Register the shortcut, then press ⌘⇧K while Notes is in front, or click the keys.',
 	},
 	'/docs/desktop-apis/dialogs': {
-		Scene: DialogsScene,
+		Scene: lazy(() => import('./dialogs')),
 		run: 'Show the open panel',
 		hint: 'Choose Open… in the window. ⌘- or Shift-click to pick several files.',
 	},
 	'/docs/desktop-apis/clipboard': {
-		Scene: ClipboardScene,
+		Scene: lazy(() => import('./clipboard')),
 		run: 'Copy HTML, read files',
 		hint: 'Copy the note or files in Finder, then look at the Clipboard window.',
 	},
 	'/docs/desktop-apis/interactions': {
-		Scene: DropScene,
+		Scene: lazy(() => import('./drop')),
 		run: 'Drop a file',
 		hint: 'Drag a file onto Import. Files from your own Finder work too.',
 	},
 	'/docs/desktop-apis/shell': {
-		Scene: ShellScene,
+		Scene: lazy(() => import('./shell')),
 		run: 'Run the code',
 		hint: 'Open the link, show a file in Finder, or move one to the Trash.',
 	},

@@ -1,0 +1,691 @@
+/* Docs-only styles: reading measure, callouts, tables and the pieces around a guide. */
+
+#nd-docs-layout {
+	/* Running text stops here, about 74 characters of body text; code, tables and drawings use the whole column. */
+	--nd-measure: 41rem;
+	--nd-radius: var(--radius-md, 10px);
+	--nd-ease: var(--ease-out, cubic-bezier(0.2, 0.7, 0.2, 1));
+	--nd-fast: var(--dur-fast, 120ms);
+	/* A hairline a step stronger than the border, for hover and focus edges. */
+	--nd-edge: color-mix(in srgb, var(--color-fd-foreground) 28%, var(--color-fd-border));
+}
+
+/* Reading measure. Fumadocs caps the whole article at 65ch; the cap here is on running text only. */
+
+#nd-page .prose {
+	max-width: none;
+}
+
+#nd-page .prose > :where(p, ul, ol, dl, blockquote, h2, h3, h4, h5, h6, .nd-alert):not(.not-prose) {
+	max-width: var(--nd-measure);
+}
+
+#nd-page .prose :where(h2, h3, h4, h5, h6) {
+	text-wrap: balance;
+}
+
+#nd-page .prose :where(p, li) {
+	text-wrap: pretty;
+}
+
+/*
+	A link to a heading lands just under whatever sticks to the top: nothing on a wide screen, the top bar and the
+	"On this page" bar on a narrow one.
+*/
+#nd-page :where(h1, h2, h3, h4, h5, h6, [id]) {
+	scroll-margin-top: calc(var(--fd-docs-row-3, 0px) + 1.5rem);
+}
+
+/* Inline code: a long string wraps as whole chips, and a short name never breaks in the middle. */
+
+#nd-page .prose :not(pre) > code {
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+	overflow-wrap: break-word;
+}
+
+#nd-page .prose :where(p, li, dd, blockquote) > code:not(.nd-code-atom) {
+	overflow-wrap: anywhere;
+}
+
+.nd-code-atom {
+	white-space: nowrap;
+}
+
+/* In a heading, and in the "On this page" list, code is set in the mono face without the chip. */
+#nd-page .prose :where(h1, h2, h3, h4, h5, h6) code,
+#nd-toc a code,
+[data-toc-popover] a code {
+	padding: 0;
+	border: 0;
+	background: none;
+	font-size: 0.92em;
+	font-weight: inherit;
+	color: inherit;
+	overflow-wrap: anywhere;
+}
+
+#nd-toc a,
+[data-toc-popover] a {
+	text-wrap: pretty;
+}
+
+/* Code blocks. */
+
+/* The copy button covers what is under it instead of sitting on top of the end of the first line. */
+#nd-page figure.shiki > .absolute:has(> button) {
+	border-radius: 8px;
+	background: var(--color-fd-card);
+	box-shadow:
+		0 0 0 4px var(--color-fd-card),
+		-14px 0 10px 2px var(--color-fd-card);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+
+/* A scrollbar that is always drawn, so a line that runs past the edge shows it can be scrolled to. */
+#nd-page .fd-scroll-container::-webkit-scrollbar,
+#nd-page .prose div:has(> table)::-webkit-scrollbar,
+.nd-scroll::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+
+#nd-page .fd-scroll-container::-webkit-scrollbar-thumb,
+#nd-page .prose div:has(> table)::-webkit-scrollbar-thumb,
+.nd-scroll::-webkit-scrollbar-thumb {
+	border: 2px solid transparent;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--color-fd-muted-foreground) 55%, transparent);
+	background-clip: content-box;
+}
+
+#nd-page .fd-scroll-container::-webkit-scrollbar-thumb:hover,
+#nd-page .prose div:has(> table)::-webkit-scrollbar-thumb:hover,
+.nd-scroll::-webkit-scrollbar-thumb:hover {
+	background: var(--color-fd-muted-foreground);
+	background-clip: content-box;
+}
+
+#nd-page .fd-scroll-container::-webkit-scrollbar-track,
+#nd-page .prose div:has(> table)::-webkit-scrollbar-track,
+.nd-scroll::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+	#nd-page .fd-scroll-container,
+	#nd-page .prose div:has(> table),
+	.nd-scroll {
+		scrollbar-width: thin;
+		scrollbar-color: color-mix(in srgb, var(--color-fd-muted-foreground) 55%, transparent) transparent;
+	}
+}
+
+/* Type hovers: a dotted line under each symbol that has one, and a ring for the keyboard. */
+
+.twoslash .twoslash-hover {
+	border-bottom-color: color-mix(in srgb, currentColor 45%, transparent);
+	cursor: help;
+}
+
+.twoslash .twoslash-hover:hover,
+.twoslash .twoslash-hover:focus-visible,
+.twoslash .twoslash-hover[data-popup-open] {
+	border-bottom-style: solid;
+	border-bottom-color: currentColor;
+}
+
+.twoslash .twoslash-hover:focus-visible {
+	border-radius: 2px;
+	outline: 2px solid var(--color-fd-ring);
+	outline-offset: 2px;
+}
+
+.fd-twoslash-popover {
+	max-width: min(40rem, calc(100vw - 2rem));
+}
+
+/* Tables. */
+
+#nd-page .prose :where(th) {
+	white-space: nowrap;
+}
+
+/* Callouts, from GitHub alerts in the guides. */
+
+.nd-alert {
+	--nd-alert: var(--stripe-1, #3350c8);
+
+	margin-block: 1.5rem;
+	padding: 0.85rem 1rem 0.85rem 0.5rem;
+	border-color: color-mix(in srgb, var(--nd-alert) 32%, var(--color-fd-border));
+	border-radius: var(--nd-radius);
+	background: color-mix(in srgb, var(--nd-alert) 7%, var(--color-fd-card));
+	font-size: 0.9375rem;
+}
+
+.nd-alert-tip {
+	--nd-alert: var(--stripe-5, #0e8669);
+}
+
+.nd-alert-important {
+	--nd-alert: var(--stripe-2, #6a49d6);
+}
+
+.nd-alert-warning {
+	--nd-alert: var(--stripe-4, #a05f00);
+}
+
+.nd-alert-caution {
+	--nd-alert: #b3302a;
+}
+
+.dark .nd-alert-caution {
+	--nd-alert: #ff9c94;
+}
+
+/* The bar Fumadocs draws on the left, at full strength. */
+.nd-alert > [role='none'] {
+	width: 3px;
+	border-radius: 999px;
+	background: var(--nd-alert);
+}
+
+.nd-alert-icon {
+	width: 1.125rem;
+	height: 1.125rem;
+	flex: none;
+	margin-top: 0.15rem;
+	color: var(--nd-alert);
+}
+
+.nd-alert-title {
+	font-family: var(--font-display);
+	font-weight: 600;
+	letter-spacing: -0.005em;
+	color: var(--nd-alert);
+}
+
+.nd-alert .nd-alert-body {
+	color: var(--color-fd-foreground);
+}
+
+.nd-alert-body > :where(p, ul, ol) {
+	margin-block: 0.5rem;
+}
+
+/* Under a guide: when it last changed, and the link to edit it. */
+
+.nd-page-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.25rem 1rem;
+	margin-top: 1rem;
+	padding-top: 1rem;
+	border-top: 1px solid var(--color-fd-border);
+	font-size: 0.875rem;
+	color: var(--color-fd-muted-foreground);
+}
+
+.nd-page-meta time {
+	color: var(--color-fd-foreground);
+}
+
+/* The previous and next links: one alone keeps its half instead of stretching across the page. */
+
+#nd-page .nd-page-nav {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#nd-page .nd-page-nav > a:only-child.text-end {
+	grid-column: 2;
+}
+
+#nd-page .nd-page-nav > a {
+	border-radius: var(--nd-radius);
+	transition:
+		border-color var(--nd-fast) var(--nd-ease),
+		background-color var(--nd-fast) var(--nd-ease);
+}
+
+#nd-page .nd-page-nav > a:hover {
+	border-color: var(--nd-edge);
+}
+
+#nd-page .nd-page-nav > a:focus-visible,
+.nd-docs-footer a:focus-visible,
+.nd-card:focus-visible,
+.nd-docs-404 a:focus-visible {
+	outline: 2px solid var(--color-fd-ring);
+	outline-offset: 2px;
+}
+
+@container (max-width: 32rem) {
+	#nd-page .nd-page-nav > a:only-child.text-end {
+		grid-column: 1 / -1;
+	}
+}
+
+/* The site footer under every docs page: the same links and credit as the landing page's. */
+
+.nd-docs-footer {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.5rem 1.5rem;
+	width: 100%;
+	max-width: 900px;
+	margin-inline: auto;
+	padding: 1.25rem 1rem 2rem;
+	border-top: 1px solid var(--color-fd-border);
+	font-size: 0.8125rem;
+	color: var(--color-fd-muted-foreground);
+}
+
+.nd-docs-footer p {
+	margin: 0;
+}
+
+.nd-docs-footer nav {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem 1.1rem;
+}
+
+.nd-docs-footer a {
+	border-radius: 3px;
+	color: var(--color-fd-foreground);
+	text-decoration: underline;
+	text-decoration-color: color-mix(in srgb, currentColor 30%, transparent);
+	text-underline-offset: 3px;
+}
+
+.nd-docs-footer a:hover {
+	text-decoration-color: currentColor;
+}
+
+@media (min-width: 768px) {
+	.nd-docs-footer {
+		padding-inline: 1.5rem;
+	}
+}
+
+@media (min-width: 1280px) {
+	.nd-docs-footer {
+		padding-inline: 2rem;
+	}
+}
+
+/*
+	The sidebar's list fades out where the footer cuts it off. The long fade is tied to the list's own scroll
+	position, so it is there only while more of the list is below, and the last link is never dimmed.
+*/
+@property --nd-sidebar-fade {
+	syntax: '<length>';
+	inherits: false;
+	initial-value: 12px;
+}
+
+@keyframes nd-sidebar-fade {
+	from {
+		--nd-sidebar-fade: 3.5rem;
+	}
+
+	to {
+		--nd-sidebar-fade: 12px;
+	}
+}
+
+@supports (animation-timeline: scroll()) {
+	#nd-sidebar [data-radix-scroll-area-viewport] {
+		-webkit-mask-image: linear-gradient(
+			to bottom,
+			transparent,
+			#000 12px,
+			#000 calc(100% - var(--nd-sidebar-fade)),
+			transparent
+		);
+		mask-image: linear-gradient(
+			to bottom,
+			transparent,
+			#000 12px,
+			#000 calc(100% - var(--nd-sidebar-fade)),
+			transparent
+		);
+		animation: nd-sidebar-fade linear both;
+		animation-timeline: scroll(self);
+		animation-range: calc(100% - 3.5rem) 100%;
+	}
+}
+
+/*
+	The navigation landmark around the sidebar takes no box of its own. Fumadocs sizes the sidebar's column from a
+	direct child of the layout, which the sidebar no longer is, so the column's width is set here instead.
+*/
+.nd-docs-nav {
+	display: contents;
+}
+
+@media (min-width: 768px) {
+	#nd-docs-layout:has(> .nd-docs-nav) {
+		--fd-sidebar-width: 268px;
+	}
+}
+
+/* The overview: the quick start, then cards for each group of pages. */
+
+.nd-quick {
+	position: relative;
+	margin-block: 1.75rem 2rem;
+	padding: 1.5rem;
+	border: 1px solid var(--color-fd-border);
+	border-radius: var(--radius-lg, 14px);
+	overflow: hidden;
+	background: var(--color-fd-card);
+}
+
+/* The brand's stripe along the top edge. */
+.nd-quick::before {
+	position: absolute;
+	inset: 0 0 auto;
+	height: 3px;
+	background: var(--stripe, var(--color-fd-primary));
+	content: '';
+}
+
+.nd-quick-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.25rem 0.9rem;
+}
+
+.nd-quick-head h2 {
+	font-family: var(--font-display);
+	font-size: 1.375rem;
+	font-weight: 600;
+	letter-spacing: -0.02em;
+}
+
+.nd-quick-head p {
+	color: var(--color-fd-muted-foreground);
+}
+
+.nd-quick-steps {
+	display: grid;
+	gap: 0.9rem;
+	margin: 1.25rem 0 0;
+	padding: 0;
+	list-style: none;
+	counter-reset: quick;
+}
+
+.nd-quick-step {
+	display: grid;
+	grid-template-columns: 1.75rem minmax(0, 1fr);
+	gap: 0.4rem 0.85rem;
+	align-items: start;
+	counter-increment: quick;
+}
+
+.nd-quick-step::before {
+	display: grid;
+	place-items: center;
+	width: 1.75rem;
+	height: 1.75rem;
+	grid-row: 1 / span 2;
+	border: 1px solid var(--color-fd-border);
+	border-radius: 999px;
+	background: var(--color-fd-background);
+	font: 600 0.8125rem/1 var(--font-mono);
+	color: var(--color-fd-primary);
+	content: counter(quick);
+}
+
+.nd-quick-title {
+	display: grid;
+	padding-top: 0.2rem;
+	font-weight: 600;
+}
+
+.nd-quick-title small {
+	font-size: 0.8125rem;
+	font-weight: 400;
+	color: var(--color-fd-muted-foreground);
+}
+
+.nd-quick-code {
+	grid-column: 2;
+	min-width: 0;
+	max-width: none;
+}
+
+.nd-quick-code > figure {
+	margin: 0;
+	background: var(--color-fd-background);
+}
+
+#nd-page .nd-quick-code figure.shiki > .absolute:has(> button) {
+	background: var(--color-fd-background);
+	box-shadow:
+		0 0 0 4px var(--color-fd-background),
+		-14px 0 10px 2px var(--color-fd-background);
+}
+
+.nd-quick-foot {
+	margin-top: 1.25rem;
+	padding-top: 1rem;
+	border-top: 1px solid var(--color-fd-border);
+	font-size: 0.9375rem;
+	color: var(--color-fd-muted-foreground);
+}
+
+.nd-quick-foot a,
+.nd-docs-404 p a {
+	border-radius: 3px;
+	font-weight: 500;
+	color: var(--color-fd-primary);
+	text-decoration: underline;
+	text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+	text-underline-offset: 3px;
+}
+
+.nd-quick-foot a:hover,
+.nd-docs-404 p a:hover {
+	text-decoration-color: currentColor;
+}
+
+.nd-quick-foot a:focus-visible {
+	outline: 2px solid var(--color-fd-ring);
+	outline-offset: 2px;
+}
+
+@media (min-width: 900px) {
+	.nd-quick-step {
+		grid-template-columns: 1.75rem minmax(0, 15rem) minmax(0, 1fr);
+		align-items: center;
+	}
+
+	.nd-quick-step::before {
+		grid-row: auto;
+	}
+
+	.nd-quick-title {
+		padding-top: 0;
+	}
+
+	.nd-quick-code {
+		grid-column: 3;
+	}
+}
+
+.nd-cards {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 0.75rem;
+	margin: 1rem 0 2.25rem;
+	padding: 0;
+	list-style: none;
+}
+
+/* Three pages get a row of three, so none is left alone on a second row. */
+@media (min-width: 900px) {
+	.nd-cards[data-count='3'] {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 560px) {
+	.nd-cards {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+.nd-cards > li {
+	display: grid;
+}
+
+.nd-card {
+	display: flex;
+	flex-direction: column;
+	gap: 0.35rem;
+	padding: 1rem 1.1rem;
+	border: 1px solid var(--color-fd-border);
+	border-radius: var(--nd-radius);
+	background: var(--color-fd-card);
+	transition:
+		border-color var(--nd-fast) var(--nd-ease),
+		background-color var(--nd-fast) var(--nd-ease);
+}
+
+.nd-card:hover {
+	border-color: var(--nd-edge);
+	background: color-mix(in srgb, var(--color-fd-accent) 45%, var(--color-fd-card));
+}
+
+.nd-card-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	font-family: var(--font-display);
+	font-size: 1.0625rem;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.nd-card-title svg {
+	width: 1rem;
+	height: 1rem;
+	flex: none;
+	color: var(--color-fd-muted-foreground);
+	transition:
+		transform var(--nd-fast) var(--nd-ease),
+		color var(--nd-fast) var(--nd-ease);
+}
+
+.nd-card:hover .nd-card-title svg {
+	color: var(--color-fd-primary);
+	transform: translateX(3px);
+}
+
+.nd-card-text {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	line-clamp: 3;
+	font-size: 0.875rem;
+	line-height: 1.5;
+	color: var(--color-fd-muted-foreground);
+}
+
+/* A docs path with no page, inside the docs layout. */
+
+.nd-docs-404 h1 {
+	font-family: var(--font-display);
+	font-size: 2rem;
+	font-weight: 600;
+	letter-spacing: -0.025em;
+}
+
+.nd-docs-404 > p {
+	max-width: var(--nd-measure);
+	margin-top: 0.75rem;
+	color: var(--color-fd-muted-foreground);
+}
+
+.nd-docs-404 > p code {
+	padding: 0.1rem 0.35rem;
+	border: 1px solid var(--color-fd-border);
+	border-radius: 5px;
+	background: var(--color-fd-muted);
+	font-size: 0.875em;
+	color: var(--color-fd-foreground);
+	overflow-wrap: anywhere;
+}
+
+.nd-docs-404 h2 {
+	margin-top: 2rem;
+	font-size: 0.8125rem;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--color-fd-muted-foreground);
+}
+
+.nd-docs-404-search {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+	margin-top: 1.25rem;
+	padding: 0.5rem 0.85rem;
+	border: 1px solid var(--color-fd-border);
+	border-radius: var(--nd-radius);
+	background: var(--color-fd-card);
+	font-size: 0.9375rem;
+	font-weight: 500;
+	transition: border-color var(--nd-fast) var(--nd-ease);
+}
+
+.nd-docs-404-search:hover {
+	border-color: var(--nd-edge);
+}
+
+.nd-docs-404-search:focus-visible {
+	outline: 2px solid var(--color-fd-ring);
+	outline-offset: 2px;
+}
+
+.nd-docs-404-search svg {
+	width: 1rem;
+	height: 1rem;
+	color: var(--color-fd-muted-foreground);
+}
+
+/* Search: the links shown before anything is typed. */
+
+.nd-search-hint {
+	padding: 0.6rem 0.75rem 0.25rem;
+	font-size: 0.75rem;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--color-fd-muted-foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.nd-card,
+	.nd-card-title svg,
+	#nd-page .nd-page-nav > a,
+	.nd-docs-404-search {
+		transition: none;
+	}
+
+	.nd-card:hover .nd-card-title svg {
+		transform: none;
+	}
+}

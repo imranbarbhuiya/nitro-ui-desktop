@@ -13,7 +13,13 @@ export function CopyButton({ text, label }: { readonly text: string; readonly la
 		setTimeout(() => setState('Copy'), 1_600);
 	};
 	return (
-		<button aria-label={label} className="copy" onClick={copy} type="button">
+		<button
+			aria-label={state === 'Copy' ? label : state}
+			className="copy"
+			data-state={state === 'Copied' ? 'copied' : undefined}
+			onClick={copy}
+			type="button"
+		>
 			{state}
 		</button>
 	);

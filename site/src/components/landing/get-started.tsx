@@ -7,7 +7,10 @@ export function GetStarted() {
 	return (
 		<section aria-labelledby="start-title" className="wrap block" id="start">
 			<div className="head">
-				<h2 id="start-title">Start in three steps</h2>
+				<div>
+					<p className="eyebrow">Get started</p>
+					<h2 id="start-title">Start in three steps</h2>
+				</div>
 				<p>
 					You need macOS with Xcode 27 or newer, and{' '}
 					<a className="textlink" href="https://bun.com/docs/installation">

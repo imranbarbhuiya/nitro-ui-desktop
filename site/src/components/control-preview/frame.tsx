@@ -1,6 +1,14 @@
-import { useCallback, useState } from 'react';
+import { createContext, Fragment, use, useCallback, useState } from 'react';
+
+import { controlCapture } from './capture';
 
 import type { CSSProperties, ReactNode } from 'react';
+
+/** The control guide a preview is on, like `button`: the key of its real capture, when there is one. */
+export const PreviewNameContext = createContext<string | undefined>(undefined);
+
+/** Draws only the control, without its knobs, code or calls, and ignores input: a thumbnail for the gallery. */
+export const PreviewThumbContext = createContext(false);
 
 export const controlSizes = ['mini', 'small', 'regular', 'large'] as const;
 export type ControlSize = (typeof controlSizes)[number];
@@ -21,22 +29,37 @@ export type Knob<P extends Props<P>> = { prop: keyof P & string } & (
 	| { kind: 'color' }
 );
 
+/** A call the control made, with a note for an argument that is hard to read, like a timestamp. */
+interface PreviewEvent {
+	call: string;
+	note?: string;
+}
+
+/** Explains a call's arguments. Define it outside the component, so it stays the same function. */
+type EventNote = (name: string, args: unknown[]) => string | undefined;
+
 export interface PreviewState<P extends Props<P>> {
 	props: P;
 	set: (patch: Partial<P>) => void;
-	events: string[];
+	events: PreviewEvent[];
 	/** Records a callback the control called, the way the app would receive it. */
 	emit: (name: string, ...args: unknown[]) => void;
 }
 
-export function usePreview<P extends Props<P>>(initial: P): PreviewState<P> {
+/** How many calls the log keeps; its height is reserved for this many, so a call never moves the page. */
+const shownEvents = 4;
+
+export function usePreview<P extends Props<P>>(initial: P, note?: EventNote): PreviewState<P> {
 	const [props, setProps] = useState(initial);
-	const [events, setEvents] = useState<string[]>([]);
+	const [events, setEvents] = useState<PreviewEvent[]>([]);
 	const set = useCallback((patch: Partial<P>) => setProps((current) => ({ ...current, ...patch })), []);
-	const emit = useCallback((name: string, ...args: unknown[]) => {
-		const call = `${name}(${args.map((arg) => (arg === undefined ? 'undefined' : JSON.stringify(arg))).join(', ')})`;
-		setEvents((current) => [call, ...current].slice(0, 4));
-	}, []);
+	const emit = useCallback(
+		(name: string, ...args: unknown[]) => {
+			const call = `${name}(${args.map((arg) => (arg === undefined ? 'undefined' : JSON.stringify(arg))).join(', ')})`;
+			setEvents((current) => [{ call, note: note?.(name, args) }, ...current].slice(0, shownEvents));
+		},
+		[note],
+	);
 	return { props, set, events, emit };
 }
 
@@ -54,11 +77,13 @@ interface FrameProps<P extends Props<P>> {
 	readonly omit?: (keyof P & string)[];
 	/** Code shown above the element, such as the array a fixed prop names. */
 	readonly preamble?: string;
+	/** `wide` gives the drawing the full width, for a window or a sidebar; the knobs go under it. */
+	readonly layout?: 'split' | 'wide';
 	readonly stageStyle?: CSSProperties;
 	readonly children: ReactNode;
 }
 
-/** The stage with the drawn control, the knobs that edit its props, the code for them, and the calls it made. */
+/** The stage with the drawn control, the knobs that edit its props, the calls it made, and the code for them. */
 export function PreviewFrame<P extends Props<P>>({
 	component,
 	state,
@@ -68,60 +93,87 @@ export function PreviewFrame<P extends Props<P>>({
 	handlers = {},
 	omit = [],
 	preamble,
+	layout = 'split',
 	stageStyle,
 	children,
 }: FrameProps<P>) {
+	const thumb = use(PreviewThumbContext);
+	const capture = controlCapture(use(PreviewNameContext));
+	if (thumb) {
+		return (
+			<div aria-hidden className="cp cp-thumb" inert>
+				<div className="cp-stage">{children}</div>
+			</div>
+		);
+	}
+
 	const { props, set, events } = state;
+	// A long list of knobs is taller than the drawing needs to be, so the call log goes under the drawing instead.
+	const callsUnderStage = layout === 'split' && knobs.length >= 6;
 	const names = Object.keys(props) as (keyof P & string)[];
 	const shown = names.filter(
 		(name) => !omit.includes(name) && props[name] !== undefined && !sameValue(props[name], defaults[name]),
 	);
 
 	return (
-		<figure className="cp not-prose">
+		<figure className={`cp cp-${layout}${callsUnderStage ? ' cp-calls-left' : ''} not-prose`}>
+			{capture ? (
+				<figure className="cp-capture">
+					{/* One of the two is hidden by the theme, so both carry the description. */}
+					{(['light', 'dark'] as const).map((theme) => (
+						<img
+							alt={`The ${component} control in a Mac app`}
+							className={`cp-capture-${theme}`}
+							height={capture.height}
+							key={theme}
+							src={capture[theme]}
+							width={capture.width}
+						/>
+					))}
+					<figcaption>{`The real AppKit control, captured from nitro-ui-macos ${capture.version} on macOS ${capture.macOS}`}</figcaption>
+				</figure>
+			) : null}
 			<div className="cp-stage" style={stageStyle}>
 				{children}
 			</div>
+			<div className="cp-knobs">
+				{knobs.map((knob) => (
+					<KnobRow key={knob.prop} knob={knob} set={set} value={props[knob.prop]} />
+				))}
+			</div>
+			<div aria-live="polite" className="cp-events">
+				<span className="cp-events-title">Calls</span>
+				{events.length === 0 ? (
+					<span className="cp-events-empty">Use the control to see its callbacks.</span>
+				) : (
+					events.map((event, index) => (
+						<span className="cp-event" key={`${events.length - index}-${event.call}`}>
+							<code>{event.call}</code>
+							{event.note ? <span className="cp-event-note">{event.note}</span> : null}
+						</span>
+					))
+				)}
+			</div>
+			{/* Focusable, so the code can be scrolled with the keyboard when a line is longer than the box. */}
+			<pre aria-label={`Code for this ${component}`} className="cp-code" tabIndex={0}>
+				<code>
+					{preamble ? <span className="cp-t-plain">{`${preamble}\n\n`}</span> : null}
+					<JsxCode
+						attributes={[
+							...fixed.map((code) => {
+								const [name = code, rest = ''] = code.split(/=(.*)/s);
+								return { name, value: <>={rest}</> };
+							}),
+							...shown.map((name) => ({ name, value: attributeValue(props[name]) })),
+							...Object.entries(handlers).map(([name, handler]) => ({ name, value: <>={`{${handler}}`}</> })),
+						]}
+						component={component}
+					/>
+				</code>
+			</pre>
 			<figcaption className="cp-caption">
 				Drawn in the browser to try the props. In an app, this is the real AppKit control.
 			</figcaption>
-			<div className="cp-panel">
-				<div className="cp-knobs">
-					{knobs.map((knob) => (
-						<KnobRow key={knob.prop} knob={knob} set={set} value={props[knob.prop]} />
-					))}
-				</div>
-				<div className="cp-side">
-					<pre className="cp-code">
-						<code>
-							{preamble ? <span className="cp-t-plain">{`${preamble}\n\n`}</span> : null}
-							<JsxCode
-								attributes={[
-									...fixed.map((code) => {
-										const [name = code, rest = ''] = code.split(/=(.*)/s);
-										return { name, value: <>={rest}</> };
-									}),
-									...shown.map((name) => ({ name, value: attributeValue(props[name]) })),
-									...Object.entries(handlers).map(([name, handler]) => ({ name, value: <>={`{${handler}}`}</> })),
-								]}
-								component={component}
-							/>
-						</code>
-					</pre>
-					<div aria-live="polite" className="cp-events">
-						<span className="cp-events-title">Calls</span>
-						{events.length === 0 ? (
-							<span className="cp-events-empty">Use the control to see its callbacks.</span>
-						) : (
-							events.map((event, index) => (
-								<code className="cp-event" key={`${index}-${event}`}>
-									{event}
-								</code>
-							))
-						)}
-					</div>
-				</div>
-			</div>
 		</figure>
 	);
 }
@@ -288,8 +340,14 @@ function KnobRow<P extends Props<P>>({
 
 	return (
 		<div className="cp-knob">
+			{/* A long name wraps between its words rather than being cut off. */}
 			<code className="cp-knob-name" id={id}>
-				{knob.prop}
+				{knob.prop.split(/(?=[A-Z])/).map((word, index) => (
+					<Fragment key={index}>
+						{index > 0 ? <wbr /> : null}
+						{word}
+					</Fragment>
+				))}
 			</code>
 			{control}
 		</div>

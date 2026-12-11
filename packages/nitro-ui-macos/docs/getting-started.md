@@ -13,6 +13,18 @@ Create a NitroUI app with a native macOS target, or add macOS to an app you alre
 | NitroUI | The exact version `nitro-ui-macos` supports. This release supports NitroUI 0.5.0. New to NitroUI? Start with [its docs](https://nitro-ui.com/docs). |
 | Deployment target | macOS 13.0 or newer. Set it with [`minimumMacOS`](configuration.md#minimummacos). |
 
+Check what you have before you start:
+
+```sh
+xcode-select -p        # /Applications/Xcode.app/Contents/Developer
+xcodebuild -version    # Xcode 27.0 or newer
+swift --version        # Apple Swift version 6.4 or newer
+bun --version          # 1.4.4 or newer
+```
+
+> [!IMPORTANT]
+> Install Xcode itself and select it. `xcode-select -p` prints the developer directory in use: if it prints `/Library/Developer/CommandLineTools`, the Command Line Tools are selected instead of Xcode. Select Xcode with `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`. `build` checks the macOS SDK and the Swift version, and stops with the errors listed under [Swift or Xcode not found](troubleshooting.md#swift-or-xcode-not-found).
+
 `prepare`, `start`, and `build` check the installed NitroUI packages and `nitro-core` against the versions in `node_modules/nitro-ui-macos/package.json` and stop with an error when they differ. See [Troubleshooting](troubleshooting.md#unsupported-package-version-or-cannot-find-required-package).
 
 ## Create a new app
@@ -30,7 +42,20 @@ Start the dev server:
 bun run macos:start
 ```
 
-Press `d` in that terminal to build and launch the app. The first build compiles Hermes and takes several minutes. Later builds are incremental.
+Press `d` in that terminal to build and launch the app.
+
+> [!NOTE]
+> The first build compiles Hermes and takes several minutes. Later builds are incremental.
+
+### What you should see
+
+`create` ends with `Created MyApp with macOS support.` and the commands to run next. When the build finishes, the Debug app launches and opens a window, 960×640 points by default, on the template's Home screen: the NitroUI logo, the word NitroUI, and the line `Edit src/App.tsx to get started.`
+
+To see a change, open `src/App.tsx`, edit that line, and save. The Debug app loads its JavaScript from the dev server and reloads when you save, so the window updates without another build. `console.log` output shows up in the `macos:start` terminal as `[JS] info ...` lines.
+
+If the build stops or no window opens, see [Troubleshooting](troubleshooting.md).
+
+### Naming the app
 
 The app name must start with a letter and contain only ASCII letters and digits. `create` uses the last path segment as the name, so `bunx nitro-ui-macos create apps/Notes` creates `apps/Notes` with the name `Notes`.
 
@@ -132,7 +157,15 @@ You can also set `NITRO_DEV_SERVER_URL=http://localhost:8082` for both commands.
 
 ### macOS and iOS dev servers
 
-`macos:start` and upstream `nitro-ui start` both default to port `8081` and both advertise themselves over Bonjour, but each builds bundles for its own platforms. A Mac app connected to `nitro-ui start` gets the iOS bundle, so `Platform.OS` is `'ios'` and every desktop API throws. An iOS app opened from the `macos:start` terminal with `i` gets the macOS bundle. Android requests to `macos:start` still get Android bundles. To work on both at once, run them on different ports:
+`macos:start` and upstream `nitro-ui start` both default to port `8081` and both advertise themselves over Bonjour, but each builds bundles for its own platforms. An app connected to the other server gets that server's bundle:
+
+| App | Dev server | Bundle it gets |
+| --- | --- | --- |
+| Mac app | `nitro-ui start` | iOS. `Platform.OS` is `'ios'` and every desktop API throws. |
+| iOS app, opened from the `macos:start` terminal with `i` | `macos:start` | macOS. |
+| Android app | `macos:start` | Android, as usual. |
+
+To work on both at once, run them on different ports:
 
 ```sh
 bunx nitro-ui start                                     # iOS and Android, port 8081
@@ -142,7 +175,8 @@ bunx nitro-ui-macos run --server http://localhost:8082
 
 While it runs, `start` records its process and port in `.nitro/macos/dev-server.json`. `run` warns when the dev server it is about to use wasn't started by `nitro-ui-macos start` for this app.
 
-Like `nitro-ui start`, the dev server listens on every network interface so apps on other devices can reach it. Its endpoints have no authentication: anyone on the same network can download your app's JavaScript bundle and make it open your app's source files in your editor. Run it on networks you trust.
+> [!WARNING]
+> Like `nitro-ui start`, the dev server listens on every network interface so apps on other devices can reach it. Its endpoints have no authentication: anyone on the same network can download your app's JavaScript bundle and make it open your app's source files in your editor. Run it on networks you trust.
 
 ### Logs
 
@@ -194,9 +228,19 @@ The app is written to `macos/build/release/<Name>.app`. To sign it, package a `.
 
 ## How the macOS target fits together
 
-1. `prepare` links shared C++, Nitrogen-generated bridges, and cross-platform Swift sources from your installed NitroUI packages into `.nitro/macos/native/`, then adds the AppKit implementations that ship in `nitro-ui-macos`. It also autolinks [native modules](native-modules.md) and generates the `.nitro/macos/NitroUIApp` Swift package.
-2. `start` and `build` run the installed `nitro-ui-bundler` with a preload that makes `Platform.OS` and `Platform.select` resolve for `'macos'`. Your iOS and Android builds keep using the bundler unchanged. See [macOS-only code](macos-only-code.md).
-3. `swift build` compiles `macos/` against the generated package. `build` then assembles `macos/build/<config>/<Name>.app`.
+Three steps turn your app into a Mac app. Each one reads what the step before it wrote:
+
+```text
+node_modules/nitro-ui-*  --  prepare  ------>  .nitro/macos/native/ and .nitro/macos/NitroUIApp
+src/                     --  start, build  ->  a JavaScript bundle for 'macos'
+macos/ + NitroUIApp      --  swift build  -->  macos/build/<config>/<Name>.app
+```
+
+| Step | Command | What happens |
+| --- | --- | --- |
+| 1. Stage the native sources | `prepare` | Links shared C++, Nitrogen-generated bridges, and cross-platform Swift sources from your installed NitroUI packages into `.nitro/macos/native/`, then adds the AppKit implementations that ship in `nitro-ui-macos`. It also autolinks [native modules](native-modules.md) and generates the `.nitro/macos/NitroUIApp` Swift package. |
+| 2. Bundle the JavaScript | `start`, `build` | Run the installed `nitro-ui-bundler` with a preload that makes `Platform.OS` and `Platform.select` resolve for `'macos'`. Your iOS and Android builds keep using the bundler unchanged. See [macOS-only code](macos-only-code.md). |
+| 3. Compile and assemble | `build` | `swift build` compiles `macos/` against the generated package. `build` then assembles `macos/build/<config>/<Name>.app`. |
 
 ## Next steps
 

@@ -111,6 +111,7 @@ export function SourceListPreview() {
 				{ prop: 'size', kind: 'enum', options: controlSizes },
 				{ prop: 'tintColor', kind: 'color' },
 			]}
+			layout="wide"
 			preamble={sourceListPreamble}
 			stageStyle={{ padding: 0, alignItems: 'stretch', justifyItems: 'start' }}
 			state={state}
@@ -329,6 +330,7 @@ export function WindowToolbarPreview() {
 				{ prop: 'displayMode', kind: 'enum', options: ['iconOnly', 'iconAndLabel', 'labelOnly'] },
 				{ prop: 'showsBaselineSeparator', kind: 'boolean' },
 			]}
+			layout="wide"
 			preamble={toolbarPreamble}
 			stageStyle={{ padding: '1.5rem 1rem', alignItems: 'start' }}
 			state={state}

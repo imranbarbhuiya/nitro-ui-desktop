@@ -1,4 +1,18 @@
-# Vite names these files after their content, so a changed file always gets a new URL.
+# Every response. The worker builds its own responses (docs pages, Markdown, the 404 page, video ranges) on one from
+# the assets, so they carry these too.
+#
+# The policy allows what the site loads and nothing else: its own files, the inline scripts the prerender writes
+# (hydration data, the theme) and the Cloudflare Web Analytics beacon, which Cloudflare adds to the page and which
+# reports to /cdn-cgi/rum. A page that needs another host has to be added here, or the browser blocks it.
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: accelerometer=(), bluetooth=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=(), xr-spatial-tracking=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'
+
+# Vite names these files after their content, so a changed file always gets a new URL. A path here that is no file
+# gets the worker's 404 instead, which is never cached.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
@@ -7,5 +21,11 @@
   Cache-Control: public, max-age=86400
 /og.png
   Cache-Control: public, max-age=86400
-/bench/*
-  Cache-Control: public, max-age=86400
+
+# Text files are served without a charset, and these hold more than ASCII.
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+/robots.txt
+  Content-Type: text/plain; charset=utf-8

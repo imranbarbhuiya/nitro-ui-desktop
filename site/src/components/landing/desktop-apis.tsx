@@ -1,77 +1,118 @@
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, useTransition } from 'react';
 
 import { apiGroups } from './data';
-import { Code } from './highlight';
-import { SceneFrame } from './scenes/frame';
+import { CodeLines, lineFor } from './highlight';
+import { SceneFrame, ScenePlaceholder } from './scenes/frame';
 
-import type { KeyboardEvent } from 'react';
+const items = apiGroups.flatMap((group) => group.items);
 
 export function DesktopApis() {
-	const [groupIndex, setGroupIndex] = useState(0);
-	const [itemIndex, setItemIndex] = useState(0);
-	const group = apiGroups[groupIndex];
-	const item = group.items[itemIndex] ?? group.items[0];
+	const [href, setHref] = useState(items[0].href);
+	/** The entry the reader chose. `href` follows it once that entry's scene has loaded, so the desk never goes blank. */
+	const [picked, setPicked] = useState(items[0].href);
+	const [, startTransition] = useTransition();
+	/** Entries shown so far: their scenes stay mounted, so a badge set or a window opened is still there later. */
+	const [visited, setVisited] = useState([items[0].href]);
+	/** Close enough to the screen to load a scene, and far enough onto it to play one. */
+	const [near, setNear] = useState(false);
+	const [seen, setSeen] = useState(false);
+	/** The line of the example a scene's callback last ran, and a count that changes each time one does. */
+	const [hit, setHit] = useState<{ line: number; beat: number }>();
+	const stageRef = useRef<HTMLDivElement>(null);
+	const item = items.find((entry) => entry.href === href) ?? items[0];
 
-	const showGroup = (index: number) => {
-		setGroupIndex(index);
-		setItemIndex(0);
+	useEffect(() => {
+		const stage = stageRef.current;
+		if (!stage) return;
+		const load = new IntersectionObserver(([entry]) => entry.isIntersecting && setNear(true), {
+			rootMargin: '800px 0px',
+		});
+		const play = new IntersectionObserver(([entry]) => entry.isIntersecting && setSeen(true), { threshold: 0.6 });
+		load.observe(stage);
+		play.observe(stage);
+		return () => {
+			load.disconnect();
+			play.disconnect();
+		};
+	}, []);
+
+	const show = (next: string) => {
+		setPicked(next);
+		startTransition(() => {
+			setHref(next);
+			setHit(undefined);
+			setVisited((list) => (list.includes(next) ? list : [...list, next]));
+		});
 	};
-	const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-		if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-		const next = (index + (event.key === 'ArrowRight' ? 1 : apiGroups.length - 1)) % apiGroups.length;
-		showGroup(next);
-		event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus();
-	};
+
+	const code = item.code;
+	const onLog = useCallback(
+		(text: string) => {
+			const line = lineFor(code, text);
+			if (line !== undefined) setHit((last) => ({ line, beat: (last?.beat ?? 0) + 1 }));
+		},
+		[code],
+	);
 
 	return (
 		<section aria-labelledby="apis-title" className="wrap block" id="apis">
 			<div className="head">
-				<h2 id="apis-title">What a desktop app needs beyond views</h2>
+				<div>
+					<p className="eyebrow">Desktop APIs</p>
+					<h2 id="apis-title">What a desktop app needs beyond views</h2>
+				</div>
 				<p>
-					<code>nitro-ui-desktop</code> is safe to import in shared code. Guard calls with{' '}
-					<code>isDesktopSupported()</code> and they never run on iOS or Android.
+					Windows, menus, the Dock, the clipboard, global shortcuts. <code>nitro-ui-desktop</code> is safe to import in
+					shared code: guard calls with <code>isDesktopSupported()</code> and they never run on iOS or Android.
 				</p>
 			</div>
-			<div aria-label="Desktop API groups" className="tabs-row" role="tablist">
-				{apiGroups.map((entry, index) => (
-					<button
-						aria-controls="api-panel"
-						aria-selected={index === groupIndex}
-						id={`api-tab-${index}`}
-						key={entry.group}
-						onClick={() => showGroup(index)}
-						onKeyDown={(event) => onTabKey(event, index)}
-						role="tab"
-						tabIndex={index === groupIndex ? 0 : -1}
-						type="button"
-					>
-						{entry.group}
-					</button>
-				))}
-			</div>
-			<div aria-labelledby={`api-tab-${groupIndex}`} className="api-panel" id="api-panel" role="tabpanel">
-				<ul className="api-list">
-					{group.items.map((entry, index) => (
-						<li key={entry.name}>
-							<button aria-pressed={entry === item} onClick={() => setItemIndex(index)} type="button">
-								<b>{entry.name}</b>
-								<span>{entry.what}</span>
-							</button>
-						</li>
-					))}
-				</ul>
-				<div className="api-code">
-					<SceneFrame href={item.href} key={item.href} />
-					<div className="file">
-						<code>{`import { ${item.imports} } from 'nitro-ui-desktop'`}</code>
-						<Link className="textlink" to={item.href}>
-							Read the guide
-						</Link>
+			<div className="api">
+				<div className="api-stage" ref={stageRef}>
+					{near ? (
+						// One boundary for every scene: choosing another keeps the current one up until the next has loaded.
+						<Suspense fallback={<ScenePlaceholder />}>
+							{visited.map((entry) => (
+								<SceneFrame active={entry === href} autoPlay={seen} href={entry} key={entry} onLog={onLog} />
+							))}
+						</Suspense>
+					) : (
+						<ScenePlaceholder />
+					)}
+				</div>
+				<div className="api-side">
+					<div className="api-pick">
+						{apiGroups.map((group) => (
+							<div aria-label={group.group} key={group.group} role="group">
+								<p>{group.group}</p>
+								<div>
+									{group.items.map((entry) => (
+										<button
+											aria-pressed={entry.href === picked}
+											key={entry.href}
+											onClick={() => show(entry.href)}
+											type="button"
+										>
+											{entry.name}
+										</button>
+									))}
+								</div>
+							</div>
+						))}
 					</div>
-					<pre className="code">
-						<Code source={item.code} />
-					</pre>
+					<div aria-live="polite" className="api-detail">
+						<div className="api-title">
+							<h3>{item.name}</h3>
+							<Link className="textlink" to={item.href}>
+								Read the guide
+							</Link>
+						</div>
+						<p>{item.what}</p>
+						<code className="file">{`import { ${item.imports} } from 'nitro-ui-desktop'`}</code>
+						<pre className="code api-code">
+							<CodeLines beat={hit?.beat} hit={hit?.line} source={item.code} />
+						</pre>
+					</div>
 				</div>
 			</div>
 			<p className="controls-line">

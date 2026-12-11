@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { hues, layers, layersByKey, tags } from './data';
-import { captureFrames, SkyDefs, SkylogMac, SkylogPhone } from './skylog';
-import { WindowsGhost } from './windows-ghost';
+import { hues, layersByKey, tags } from './data';
+import { captureFrames, SkyDefs, SkylogMac, SkylogPhone, SkylogWindows } from './skylog';
 
 import type { LayerKey, TargetKey } from './data';
 import type { SkylogState } from './skylog';
@@ -29,7 +28,7 @@ const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** The drawn app's operable controls, in document order. Only the Mac's take focus. */
+/** The drawn app's operable controls, in document order. Only the desktop device's take focus. */
 function appControls(rig: HTMLElement | null) {
 	return [...(rig?.querySelectorAll<HTMLElement>('[role="button"], [role="switch"]') ?? [])];
 }
@@ -48,42 +47,49 @@ function shownBy(app: SkylogState, change: keyof SkylogState) {
 	}
 }
 
+/** The desktop device on the stage: the Mac, or the Windows preview in its place. */
+export type Desktop = 'mac' | 'win';
+
 interface ExplorerProps {
 	readonly app: SkylogState;
 	readonly onApp: Dispatch<SetStateAction<SkylogState>>;
-	/** A part the reader points at in the code panel: shown outlined even while the layers are together. */
-	readonly preview?: LayerKey;
-	readonly selected: LayerKey;
+	/** The parts to light up. With the layers together, each is outlined and tagged with the view it becomes. */
+	readonly active: readonly LayerKey[];
+	/** Fade the layers that aren't active, while they are apart. */
 	readonly dim: boolean;
-	readonly onSelect: (key: LayerKey, dim: boolean) => void;
-	readonly onReset: () => void;
+	/** Whether the layers should be apart. The stage animates to it. */
+	readonly layered: boolean;
+	readonly desktop: Desktop;
+	readonly onDesktop: (desktop: Desktop) => void;
+	/** The reader pressed the view switch. */
+	readonly onLayered: (layered: boolean) => void;
+	/** The reader picked a part, on a device or by its tag. */
+	readonly onPick: (key: LayerKey) => void;
 }
 
 /**
- * The hero's stage: Skylog on a Mac and an iPhone, drawn at real size, that comes apart into the layers each
- * component renders. Separation, orbit and tag placement run outside React state, frame by frame; the rest is React.
+ * The stage: Skylog on a desktop and an iPhone, drawn at real size, that comes apart into the layers each component
+ * renders. Separation, orbit and tag placement run outside React state, frame by frame; the rest is React.
  */
 export function Explorer({
 	app,
 	onApp: setApp,
-	preview,
-	selected: chosen,
-	dim: dimmed,
-	onSelect,
-	onReset,
+	active,
+	dim,
+	layered,
+	desktop,
+	onDesktop,
+	onLayered,
+	onPick,
 }: ExplorerProps) {
-	const selected = preview ?? chosen;
 	const lastApp = useRef(app);
-	const [layered, setLayered] = useState(false);
-	const [windows, setWindows] = useState(false);
+	const [turned, setTurned] = useState(false);
 
 	const stageRef = useRef<HTMLDivElement>(null);
 	const rigRef = useRef<HTMLDivElement>(null);
 	const tagsRef = useRef<HTMLDivElement>(null);
 	const wiresRef = useRef<SVGSVGElement>(null);
-	const sliderRef = useRef<HTMLInputElement>(null);
 	const deviceTagRef = useRef<HTMLSpanElement>(null);
-	const windowsTagRef = useRef<HTMLSpanElement>(null);
 	const tagRefs = useRef(new Map<LayerKey, HTMLButtonElement>());
 	const lineRefs = useRef(new Map<LayerKey, SVGGElement>());
 	const geometry = useRef({ e: 0, yaw: 0, pitch: 0 });
@@ -95,10 +101,15 @@ export function Explorer({
 		const tagLayer = tagsRef.current;
 		if (!stage || !rig || !tagLayer || getComputedStyle(tagLayer).display === 'none') return;
 		const box = stage.getBoundingClientRect();
+		const together = geometry.current.e < 0.6;
 		const placed = new Map<LayerKey, Placed>();
 		for (const tag of tags) {
 			const element = tagRefs.current.get(tag.key);
+			const wire = lineRefs.current.get(tag.key);
 			const anchor = rig.querySelector(`[data-anchor="${tag.key}"]`);
+			// A part this device doesn't draw has no anchor, and so no tag.
+			if (element) element.hidden = !anchor;
+			if (wire) wire.style.display = anchor ? '' : 'none';
 			if (!element || !anchor) continue;
 			const a = anchor.getBoundingClientRect();
 			const ax = a.left - box.left;
@@ -111,14 +122,20 @@ export function Explorer({
 			let ly: number;
 			if (tag.dir === 'up') {
 				tx = ax - tw / 2;
-				ty = ay - (tag.off ?? 30) - th;
+				ty = ay - (together ? 18 : (tag.off ?? 30)) - th;
 				lx = ax;
 				ly = ty + th;
 			} else if (tag.dir === 'down') {
 				tx = ax - tw / 2;
-				ty = ay + 30;
+				ty = ay + (together ? 18 : 30);
 				lx = ax;
 				ly = ty;
+			} else if (together) {
+				// With the layers together the window fills the stage's width, so a side tag hangs below its corner.
+				tx = ax + 10;
+				ty = ay + 14;
+				lx = ax + 10;
+				ly = ty + th / 2;
 			} else {
 				tx = ax - 30 - tw;
 				ty = ay - th / 2;
@@ -127,7 +144,7 @@ export function Explorer({
 			}
 			tx = Math.max(4, Math.min(box.width - tw - 4, tx));
 			ty = Math.max(4, Math.min(box.height - th - 4, ty));
-			if (tag.dir === 'left') lx = tx + tw;
+			if (tag.dir === 'left' && !together) lx = tx + tw;
 			placed.set(tag.key, { tx, ty, tw, th, lx, ly, ax, ay });
 		}
 		// The side tags share one column: push them apart so they never overlap.
@@ -156,17 +173,12 @@ export function Explorer({
 			dot.setAttribute('cx', String(item.ax));
 			dot.setAttribute('cy', String(item.ay));
 		}
-		for (const [deviceTag, name] of [
-			[deviceTagRef.current, 'dev-phone'],
-			[windowsTagRef.current, 'dev-win'],
-		] as const) {
-			const anchor = rig.querySelector(`[data-anchor="${name}"]`);
-			if (!deviceTag || !anchor) continue;
-			const a = anchor.getBoundingClientRect();
-			// The phone's tag hangs below it; the Windows outline's sits above its far corner, clear of the side tags.
-			const y = name === 'dev-win' ? a.top - box.top - deviceTag.offsetHeight - 12 : a.top - box.top + 22;
+		const deviceTag = deviceTagRef.current;
+		const phone = rig.querySelector('[data-anchor="dev-phone"]');
+		if (deviceTag && phone) {
+			const a = phone.getBoundingClientRect();
 			const x = Math.max(4, a.left - box.left - deviceTag.offsetWidth / 2);
-			deviceTag.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+			deviceTag.style.transform = `translate(${x.toFixed(1)}px,${(a.top - box.top + 22).toFixed(1)}px)`;
 		}
 	}, []);
 
@@ -211,86 +223,39 @@ export function Explorer({
 		compose(tx, ty, scale, true);
 		stage.style.perspectiveOrigin = `${centre.x.toFixed(0)}px ${(centre.y - 120).toFixed(0)}px`;
 		tagsRef.current?.classList.toggle('off', e < 0.6);
-		if (wiresRef.current) wiresRef.current.style.opacity = Math.max(0, (e - 0.5) * 2).toFixed(3);
+		wiresRef.current?.classList.toggle('off', e < 0.6);
 		placeTags();
 	}, [placeTags]);
 
-	const syncControls = useCallback(() => {
-		const { e } = geometry.current;
-		setLayered(e >= 0.5);
-		if (sliderRef.current) sliderRef.current.value = String(Math.round(e * 100));
-	}, []);
-
 	const animateTo = useCallback(
-		(target: number, duration = 1_300) => {
+		(target: number, duration = 1_100) => {
 			cancelAnimationFrame(animation.current);
 			const rig = rigRef.current;
+			const from = geometry.current.e;
+			if (from === target) return;
 			if (duration === 0 || reducedMotion()) {
 				geometry.current.e = target;
 				layout();
-				syncControls();
 				return;
 			}
-			const from = geometry.current.e;
 			const started = performance.now();
 			rig?.classList.add('scrubbing');
 			const step = (now: number) => {
 				const t = Math.min(1, (now - started) / duration);
 				geometry.current.e = from + (target - from) * easeInOut(t);
 				layout();
-				syncControls();
 				if (t < 1) animation.current = requestAnimationFrame(step);
 				else rig?.classList.remove('scrubbing');
 			};
 			animation.current = requestAnimationFrame(step);
 		},
-		[layout, syncControls],
+		[layout],
 	);
 
-	// Until the reader takes the controls, scrolling drives the separation: the layers come apart as the stage
-	// rises into view and close up again as it leaves. `intro` plays the opening once on wide screens.
-	const scrollDriven = useRef(false);
-	const intro = useRef(1);
-	const introFrame = useRef(0);
-	const scrubEnd = useRef<ReturnType<typeof setTimeout>>(undefined);
-
-	const follow = useCallback(() => {
-		const stage = stageRef.current;
-		if (!scrollDriven.current || !stage) return;
-		const rect = stage.getBoundingClientRect();
-		const centre = (rect.top + rect.height / 2) / innerHeight;
-		const clamp = (value: number) => Math.min(1, Math.max(0, value));
-		const open = easeInOut(clamp((0.75 - centre) / 0.15));
-		const close = easeInOut(clamp((centre + 0.1) / 0.35));
-		const e = intro.current * open * close;
-		if (Math.abs(e - geometry.current.e) < 0.001) return;
-		geometry.current.e = e;
-		rigRef.current?.classList.add('scrubbing');
-		clearTimeout(scrubEnd.current);
-		scrubEnd.current = setTimeout(() => rigRef.current?.classList.remove('scrubbing'), 200);
-		layout();
-		syncControls();
-	}, [layout, syncControls]);
-
-	/** The reader moved a control: scrolling no longer changes the separation. */
-	const takeOver = useCallback(() => {
-		scrollDriven.current = false;
-		cancelAnimationFrame(introFrame.current);
-	}, []);
-
+	// The page decides whether the layers are apart: the story's steps open them, the code panel closes them.
 	useEffect(() => {
-		let frame = 0;
-		const onScroll = () => {
-			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(follow);
-		};
-		addEventListener('scroll', onScroll, { passive: true });
-		return () => {
-			cancelAnimationFrame(frame);
-			clearTimeout(scrubEnd.current);
-			removeEventListener('scroll', onScroll);
-		};
-	}, [follow]);
+		animateTo(layered ? 1 : 0);
+	}, [layered, animateTo]);
 
 	// Tags follow the planes while a selection lifts them.
 	useEffect(() => {
@@ -302,52 +267,29 @@ export function Explorer({
 		};
 		frame = requestAnimationFrame(tick);
 		return () => cancelAnimationFrame(frame);
-	}, [selected, app, placeTags]);
+	}, [active, app, desktop, placeTags]);
 
 	useEffect(() => {
 		layout();
-		syncControls();
-		const onResize = () => layout();
-		addEventListener('resize', onResize);
+		const stage = stageRef.current;
+		// The stage is sized by the page's layout, which changes at breakpoints and when its column does.
+		const observer = new ResizeObserver(() => layout());
+		if (stage) observer.observe(stage);
 		const fontsLoaded = async () => {
 			await document.fonts.ready;
 			layout();
 		};
 		void fontsLoaded();
-		// On a phone the layers are too small to read at first sight; start assembled and let scrolling open them.
-		const phone = matchMedia('(max-width: 760px)').matches;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		if (reducedMotion()) {
-			if (!phone) timer = setTimeout(() => animateTo(1), 600);
-		} else {
-			scrollDriven.current = true;
-			intro.current = phone ? 1 : 0;
-			follow();
-			if (!phone) {
-				timer = setTimeout(() => {
-					const started = performance.now();
-					const step = (now: number) => {
-						const t = Math.min(1, (now - started) / 1_300);
-						intro.current = easeInOut(t);
-						follow();
-						if (t < 1) introFrame.current = requestAnimationFrame(step);
-					};
-					introFrame.current = requestAnimationFrame(step);
-				}, 600);
-			}
-		}
 		return () => {
-			clearTimeout(timer);
-			cancelAnimationFrame(introFrame.current);
+			observer.disconnect();
 			cancelAnimationFrame(animation.current);
-			removeEventListener('resize', onResize);
 		};
-	}, [layout, syncControls, animateTo, follow]);
+	}, [layout]);
 
-	// The Windows outline widens the scene: fit it again.
+	// The other desktop has other planes: fit them.
 	useEffect(() => {
 		layout();
-	}, [windows, layout]);
+	}, [desktop, layout]);
 
 	// The drawn app's controls are one tab stop: keep exactly one of them focusable with Tab.
 	useEffect(() => {
@@ -390,7 +332,7 @@ export function Explorer({
 	const drag = useRef<{ x: number; y: number; yaw: number; pitch: number; moved: boolean; id: number } | null>(null);
 
 	const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-		if (event.button !== 0 || (event.target as Element).closest('.tag')) return;
+		if (event.button !== 0 || (event.target as Element).closest('.tag, .stage-ui')) return;
 		const { yaw, pitch } = geometry.current;
 		drag.current = { x: event.clientX, y: event.clientY, yaw, pitch, moved: false, id: event.pointerId };
 	};
@@ -415,17 +357,18 @@ export function Explorer({
 		if (!current.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
 		if (!current.moved) {
 			current.moved = true;
-			takeOver();
+			cancelAnimationFrame(animation.current);
 			event.currentTarget.setPointerCapture(event.pointerId);
 			event.currentTarget.classList.add('dragging');
 			rigRef.current?.classList.add('scrubbing');
+			setTurned(true);
 		}
 		geometry.current.yaw = Math.max(-32, Math.min(32, current.yaw + dx * 0.22));
 		geometry.current.pitch = Math.max(-22, Math.min(18, current.pitch - dy * 0.18));
 		layout();
 	};
 
-	/** A click (not a drag) operates the app like a user would, and selects the part under the pointer. */
+	/** A click (not a drag) operates the app like a user would, and picks the part under the pointer. */
 	const operate = (element: Element) => {
 		const segment = element.closest<HTMLElement>('[data-seg] > span');
 		if (segment) {
@@ -439,7 +382,7 @@ export function Explorer({
 			setApp((state) => ({ ...state, capturing: !state.capturing, frame: state.capturing ? 0 : 1 }));
 		}
 		const part = element.closest<HTMLElement>('[data-key]');
-		if (part) onSelect(part.dataset.key as LayerKey, geometry.current.e > 0.5);
+		if (part) onPick(part.dataset.key as LayerKey);
 	};
 
 	const onPointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -486,64 +429,43 @@ export function Explorer({
 		for (const control of controls) control.tabIndex = control === event.target ? 0 : -1;
 	};
 
-	const setMode = (layers: boolean) => {
-		takeOver();
-		if (!layers) onSelect(chosen, false);
-		animateTo(layers ? 1 : 0);
-	};
-
-	const reset = () => {
-		takeOver();
-		geometry.current.yaw = 0;
-		geometry.current.pitch = 0;
-		onReset();
-		animateTo(1, 900);
+	/** Turns the stage back to face the reader, over a few frames rather than in one. */
+	const resetView = () => {
+		setTurned(false);
+		const from = { ...geometry.current };
+		if (reducedMotion()) {
+			geometry.current.yaw = 0;
+			geometry.current.pitch = 0;
+			layout();
+			return;
+		}
+		cancelAnimationFrame(animation.current);
+		const started = performance.now();
+		rigRef.current?.classList.add('scrubbing');
+		const step = (now: number) => {
+			const t = easeInOut(Math.min(1, (now - started) / 450));
+			geometry.current.yaw = from.yaw * (1 - t);
+			geometry.current.pitch = from.pitch * (1 - t);
+			layout();
+			if (t < 1) animation.current = requestAnimationFrame(step);
+			else rigRef.current?.classList.remove('scrubbing');
+		};
+		animation.current = requestAnimationFrame(step);
 	};
 
 	const onTagKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, key: LayerKey) => {
 		if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key)) return;
 		event.preventDefault();
-		const keys = tags.map((tag) => tag.key);
+		const keys = tags.filter((tag) => !tagRefs.current.get(tag.key)?.hidden && !tag.inner).map((tag) => tag.key);
 		const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown';
 		const next = keys[(keys.indexOf(key) + (forward ? 1 : keys.length - 1)) % keys.length];
 		tagRefs.current.get(next)?.focus();
-		onSelect(next, true);
+		onPick(next);
 	};
 
+	const Device = desktop === 'win' ? SkylogWindows : SkylogMac;
 	return (
 		<div className="explorer">
-			<div className="bar">
-				<div aria-label="Show Skylog as" className="switcher" role="group">
-					<button aria-pressed={!layered} onClick={() => setMode(false)} type="button">
-						Assembled
-					</button>
-					<button aria-pressed={layered} onClick={() => setMode(true)} type="button">
-						Layers
-					</button>
-				</div>
-				<label className="range">
-					Separation
-					<input
-						defaultValue="0"
-						max="100"
-						min="0"
-						onChange={() => rigRef.current?.classList.remove('scrubbing')}
-						onInput={(event) => {
-							takeOver();
-							cancelAnimationFrame(animation.current);
-							rigRef.current?.classList.add('scrubbing');
-							geometry.current.e = Number(event.currentTarget.value) / 100;
-							layout();
-							setLayered(geometry.current.e >= 0.5);
-						}}
-						ref={sliderRef}
-						type="range"
-					/>
-				</label>
-				<button className="reset" onClick={reset} type="button">
-					Reset view
-				</button>
-			</div>
 			<div
 				className="stage"
 				onFocus={onStageFocus}
@@ -556,21 +478,20 @@ export function Explorer({
 				ref={stageRef}
 			>
 				<div
-					className={`rig app skylog${(preview ? layered : dimmed) ? ' dim' : ''}${preview ? ' peek' : ''}`}
+					className={`rig app skylog${active.length > 0 ? (dim ? ' dim' : ' peek') : ''}`}
 					data-view={app.view}
 					ref={rigRef}
 				>
 					{/* A lit drafting grid in the planes' own tilt: it shows only while the layers are apart. */}
 					<div aria-hidden="true" className="floor" />
-					{/* Drawn first, so it sits behind the Mac while the layers are together. */}
-					{windows ? <WindowsGhost /> : null}
-					<SkylogMac app={app} selected={selected} />
-					<SkylogPhone app={app} selected={selected} />
+					<Device active={active} app={app} key={desktop} />
+					<SkylogPhone active={active} app={app} />
 				</div>
-				<svg aria-hidden="true" className="wires" ref={wiresRef}>
+				<svg aria-hidden="true" className="wires off" ref={wiresRef}>
 					{tags.map((tag) => (
 						<g
-							className={selected === tag.key ? 'on' : undefined}
+							className={active.includes(tag.key) ? 'on' : undefined}
+							data-inner={tag.inner ? '' : undefined}
 							key={tag.key}
 							ref={(node) => {
 								if (node) lineRefs.current.set(tag.key, node);
@@ -584,11 +505,12 @@ export function Explorer({
 				<div className="tags off" ref={tagsRef}>
 					{tags.map((tag) => {
 						const layer = layersByKey[tag.key];
+						const becomes = layer[desktop];
 						return (
 							<button
-								className={`tag ${tag.dir}${selected === tag.key ? ' on' : ''}`}
+								className={`tag ${tag.dir}${active.includes(tag.key) ? ' on' : ''}${tag.inner ? ' inner' : ''}`}
 								key={tag.key}
-								onClick={() => onSelect(tag.key, true)}
+								onClick={() => onPick(tag.key)}
 								onKeyDown={(event) => onTagKeyDown(event, tag.key)}
 								ref={(node) => {
 									if (node) tagRefs.current.set(tag.key, node);
@@ -597,59 +519,46 @@ export function Explorer({
 								type="button"
 							>
 								<b className={layer.plain ? 'plain' : undefined}>{layer.name}</b>
-								<span>{layer.mac.text}</span>
-								<span className="sr-only">{' on macOS'}</span>
+								<span className={becomes.kind}>{becomes.text}</span>
+								<span className="sr-only">{desktop === 'win' ? ' in the Windows preview' : ' on macOS'}</span>
 							</button>
 						);
 					})}
 					<span className="tag device" ref={deviceTagRef}>
 						iOS, same src/
 					</span>
-					{windows ? (
-						<span className="tag device" ref={windowsTagRef}>
-							Windows, planned
-						</span>
-					) : null}
+				</div>
+				<div className="stage-ui">
+					<div aria-label="Desktop" className="switcher" role="group">
+						<button aria-pressed={desktop === 'mac'} onClick={() => onDesktop('mac')} type="button">
+							macOS
+						</button>
+						<button aria-pressed={desktop === 'win'} onClick={() => onDesktop('win')} type="button">
+							Windows <i>preview</i>
+						</button>
+					</div>
+					<div className="stage-ui-end">
+						{turned ? (
+							<button className="reset" onClick={resetView} type="button">
+								Reset view
+							</button>
+						) : null}
+						<div aria-label="Show Skylog as" className="switcher" role="group">
+							<button aria-pressed={!layered} onClick={() => onLayered(false)} type="button">
+								App
+							</button>
+							<button aria-pressed={layered} onClick={() => onLayered(true)} type="button">
+								Layers
+							</button>
+						</div>
+					</div>
 				</div>
 			</div>
-			<div className="stage-foot">
-				<p className="hint">Drag to turn it. Use Skylog on either device, or select a layer.</p>
-				<ul aria-label="Platforms" className="legend">
-					<li>
-						macOS <span>AppKit</span>
-					</li>
-					<li>
-						iOS <span>UIKit</span>
-					</li>
-					<li>
-						<button
-							aria-pressed={windows}
-							className="planned"
-							onClick={() => setWindows((shown) => !shown)}
-							type="button"
-						>
-							Windows <span>Planned</span>
-							<span className="sr-only">(show where Windows will go)</span>
-						</button>
-					</li>
-				</ul>
-			</div>
-			<ul aria-label="Parts of Skylog" className="chips">
-				{layers.map((layer) => (
-					<li key={layer.key}>
-						<button
-							aria-pressed={selected === layer.key}
-							className={layer.plain ? 'plain' : undefined}
-							onClick={() => onSelect(layer.key, true)}
-							style={{ '--hue': hues[layer.key] }}
-							type="button"
-						>
-							<i />
-							{layer.name}
-						</button>
-					</li>
-				))}
-			</ul>
+			<p className="hint">
+				{desktop === 'win'
+					? 'The Windows target is a preview: windows, tabs, views, text, images, scrolling and gestures render today.'
+					: 'Skylog is drawn here to show the mapping. Use its controls, or drag to turn it: both devices share one state.'}
+			</p>
 			<SkyDefs />
 		</div>
 	);

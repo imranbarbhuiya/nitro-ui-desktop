@@ -863,7 +863,7 @@ export function platformChips() {
 			{[
 				['macOS', 'AppKit'],
 				['iOS', 'UIKit'],
-				['Windows', 'Planned'],
+				['Windows', 'Preview'],
 			].map(([name, detail]) => (
 				<div
 					key={name}
@@ -873,7 +873,7 @@ export function platformChips() {
 						gap: 8,
 						padding: '7px 14px',
 						borderRadius: 10,
-						border: `1.5px ${detail === 'Planned' ? 'dashed' : 'solid'} ${colors.line}`,
+						border: `1.5px ${detail === 'Preview' ? 'dashed' : 'solid'} ${colors.line}`,
 						fontSize: 21,
 						color: colors.ink,
 					}}

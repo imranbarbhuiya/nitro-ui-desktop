@@ -27,9 +27,31 @@ Run from `apps/macos-demo`:
 - `bun run build:release`: build Release with Static Hermes, `AppIcon.icns`, and ad-hoc signing (`macos/build/release/NitroUI Desktop Lab.app`).
 - `bun run package`: build Release `.app` and `.dmg` via `nitro-ui-macos package`.
 - `bun run demo`: build Release and run the env-gated (`NITRO_DEMO_AUTOPILOT=1`) ~45-second in-process autopilot tour using real AppKit/`NSEvent` actions, printing section timestamps and restoring previous appearance, tray, badge, and clipboard state.
+- `bun run captures`: build Release, run the capture run, and refresh the website's images of the app in `site/src/assets/captures/` (see [Website captures](#website-captures)).
 
 Optional environment variables when running the built `.app` directly with `NITRO_DEMO_AUTOPILOT=1`:
 
-- `NITRO_DEMO_CAPTURE_DIR=/path/to/dir`: saves in-process light and dark PNG captures of all 6 screens at `1200x800` and `900x600`.
+- `NITRO_DEMO_CAPTURE_DIR=/path/to/dir`: runs the capture run instead of the tour. It saves 2x PNGs of the whole window for all 6 screens and a padded crop of each documented control, in Light and Dark, plus `capture-info.json`, then quits.
 - `NITRO_DEMO_HEADLESS=1`: runs with `.accessory` activation policy to avoid stealing focus.
 - `NITRO_DEMO_FAST=1`: compresses tour pacing for quick verification.
+
+## Website captures
+
+The images of the app on nitrodesktop.com are captures of this app, not drawings. Refresh them on a Mac when a release changes how the app or a control looks:
+
+```sh
+bun install                # at the repository root
+(cd site && bun install)   # the converter uses the website's dependencies
+cd apps/macos-demo
+bun run captures           # --skip-build reuses macos/build/release; --jobs and --scratch-path go to the build
+```
+
+The command builds Release, runs the app with `NITRO_DEMO_AUTOPILOT=1 NITRO_DEMO_HEADLESS=1 NITRO_DEMO_CAPTURE_DIR=<temp dir>` in US English, and passes the PNGs to `site/scripts/captures.ts`, which writes the WebP files and `manifest.json`. The run takes about 20 seconds after the build, shows no Dock icon, takes no focus, moves its window behind every other window, and needs no system permission. Look at the changed images, then commit them. The `Captures` workflow runs the same command on the CI Mac and uploads the result as an artifact.
+
+What the capture run saves:
+
+- `screen-<name>-<light|dark>.png` for `overview`, `inbox`, `controls`, `liquid-glass`, `composer` and `desktop`: the whole 1200x800 window at 2x (2400x1600 pixels), with the title bar, toolbar and sidebar, transparent outside the window's rounded corners.
+- `control-<slug>-<light|dark>.png` for each guide in `packages/nitro-ui-macos/docs/controls/`: the control at 2x with 14 points of window background around it. They are cropped from a screen that only exists during a capture run (`src/screens/CaptureStageScreen.tsx`), where each control sits alone, so a crop never shows a neighbour. A new control guide needs a specimen there and its slug in `DemoAutopilot+Captures.swift`; `site/scripts/captures.ts` fails when a guide has no capture.
+- `control-window-toolbar-*` is the top strip of a 900-point-wide window on the Inbox screen, because the toolbar belongs to the window frame. Pop-up buttons, combo boxes and color wells are captured closed: their menus and pickers are separate windows.
+
+The window is rendered in-process by Core Animation from its own layer tree (`CARenderer`), which keeps Liquid Glass, the sidebar material and glass bezels; nothing is recorded from the screen. The window's corners come from AppKit's private `NSWindow._cornerMask`, and the run fails if a future macOS drops it. The captures use the accent color of the Mac they are made on, and readouts such as the Inbox's measured FPS show what that Mac measured.
