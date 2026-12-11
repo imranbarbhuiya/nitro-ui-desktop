@@ -11,8 +11,9 @@ export function getRouter() {
 		routeTree,
 		defaultPreload: 'intent',
 		scrollRestoration: true,
-		// Docs pages cross-fade with the sidebar held still; see styles/transitions.css.
-		defaultViewTransition: true,
+		// Docs pages cross-fade with the sidebar held still; see styles/transitions.css. A link to a heading on the same
+		// page only scrolls: a cross-fade there shows the page twice for a moment.
+		defaultViewTransition: { types: ({ pathChanged }) => (pathChanged ? [] : false) },
 		defaultNotFoundComponent: NotFound,
 		// A docs page's body is its own chunk. Load it before hydrating: a body still loading when the page hydrates
 		// is dropped by the first update React gets (a saved theme, say), which empties the page and loses the scroll
