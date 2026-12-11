@@ -17,6 +17,7 @@ Commands:
       Verify NitroUI/nitro-core versions and stage .nitro/macos native packages and autolinking.
   start [--port <port>]
       Start the NitroUI dev server with the macOS platform transform. Debug apps' JS logs stream here.
+      In its terminal, d builds and launches the macOS app and shift+d launches the last build.
   build [--release] [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>] [--clean]
       Bundle JS/assets and build macos/build/<config>/<Name>.app.
   run [--release] [--attach] [--build-only | --skip-build] [--server <url>] [--no-dev-server] [-- <app args...>]
