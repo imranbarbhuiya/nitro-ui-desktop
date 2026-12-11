@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 239 `works`, 21 `Windows equivalent`, 33 `missing`, 14 `partial`, 18 `no-op by design`.
+Totals: 250 `works`, 22 `Windows equivalent`, 21 `missing`, 14 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -301,18 +301,18 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `Label` | `ellipsizeMode` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `iosRenderer` | `no-op by design` | iOS-only |
 | `Label` | `lineCount` | `works` | Lines of the last layout, counted from where the `TextBlock` laid out its characters, up to `numberOfLines`; 0 for empty text. Release builds count too |
-| `ListView` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `setHorizontal()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `setRefreshControl()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `clearRefreshControl()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `setEstimatedItemSize()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `setAnchorItemId()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `setContentPadding()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `showsVerticalScrollIndicator` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `showsHorizontalScrollIndicator` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `applySnapshot()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `clearDataSource()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `setOnScroll()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `constructor` | `works` | A ScrollViewer over a Canvas in which only the rows in and near view have cells, recycled by row type; updates are coalesced into one microtask as on iOS. A List control for UI Automation, its rows list items named after their text with their position in the list |
+| `ListView` | `setHorizontal()` | `works` | Rows lay out left to right; only the scroll axis scrolls |
+| `ListView` | `setRefreshControl()` | `Windows equivalent` | F5 with focus in the list, and a pull on touch (WinUI's RefreshContainer), call `onRefresh`; a ProgressRing at the top (moved down by `offset`, tinted) shows while `refreshing`. Ignored on horizontal lists, as on macOS |
+| `ListView` | `clearRefreshControl()` | `works` | Removes the pull and the indicator |
+| `ListView` | `setEstimatedItemSize()` | `works` | The extent of rows not measured yet (44 by default); measured extents are kept by row id |
+| `ListView` | `setAnchorItemId()` | `works` | Keeps the row at the alignment in the padded viewport until the user scrolls (wheel, touch, keys or a scroll bar); upstream's `list-scroll-offset` harness tests pass in the self-test |
+| `ListView` | `setContentPadding()` | `works` | Space inside the scrolled content; rows fill the cross axis inside it |
+| `ListView` | `showsVerticalScrollIndicator` | `works` | Hidden keeps the list scrollable without its indicator |
+| `ListView` | `showsHorizontalScrollIndicator` | `works` | As `showsVerticalScrollIndicator`, for horizontal lists |
+| `ListView` | `applySnapshot()` | `works` | Diffs by row id: kept rows bind again when their version, index or size changed. Animated snapshots fade inserted and deleted rows and slide moved ones (0.2 s, following Windows' animation effects); `onApplied` runs once after |
+| `ListView` | `clearDataSource()` | `works` | Disconnects the renderer at once and releases the cells on the next apply |
+| `ListView` | `setOnScroll()` | `works` | The ScrollViewer's offset on every change, on the UI thread, never below zero |
 | `MaskedView` | `constructor` | `works` | The first child is an alpha mask for the rest and the view's own background: a Composition mask brush over visual surfaces of both. The content stays in the XAML tree for input and UI Automation; the mask element takes no input and is not exposed to UI Automation |
 | `Screen` | `size` | `works` | The window's monitor size in points |
 | `Screen` | `displayScale` | `works` | The window's `RasterizationScale` |
