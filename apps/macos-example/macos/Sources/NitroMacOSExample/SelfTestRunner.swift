@@ -215,6 +215,14 @@ final class SelfTestRunner {
     // 7. Visuals & Animations screen (BoxShadows, MaskedView, Animator curve/spring/interruption).
     await runVisualsAndAnimationsChecks(window: window, contentView: contentView)
 
+    // The entry imports `checks/earlyGlobals` ahead of nitro-ui-runtime; the runtime's globals must be there by then.
+    let earlyGlobals = evalJS("String(globalThis.__nitroEarlyGlobals)") ?? "<no value>"
+    record(
+      "runtime.globalsBeforeFirstImport",
+      passed: earlyGlobals == "object,function,function",
+      detail: "console,setTimeout,fetch=\(earlyGlobals)"
+    )
+
     // 8. Gestures & Keys screen (Tap edge cases, Pan, LongPress, ViewController.addOnKeyPressedListener).
     await runGesturesAndKeysChecks(window: window, contentView: contentView)
 
