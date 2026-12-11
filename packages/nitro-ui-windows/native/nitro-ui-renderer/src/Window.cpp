@@ -58,6 +58,68 @@ bool onUIThread() {
   return GetCurrentThreadId() == nitro::windows::uiThreadId();
 }
 
+/**
+ The name a key listener registers for, as on macOS: the lowercase character the key types without modifiers (in the
+ current keyboard layout), iOS's `UIKeyInput*` names (lowercase) for arrows, paging, Escape and F1 to F12, and "\b",
+ "\r", "\t" and " " for Backspace, Enter, Tab and Space. Empty for keys with no name (modifiers alone, for example).
+ */
+std::string keyName(winrt::Windows::System::VirtualKey key) {
+  using winrt::Windows::System::VirtualKey;
+  const auto code = static_cast<int32_t>(key);
+  switch (key) {
+    case VirtualKey::Up:
+      return "uikeyinputuparrow";
+    case VirtualKey::Down:
+      return "uikeyinputdownarrow";
+    case VirtualKey::Left:
+      return "uikeyinputleftarrow";
+    case VirtualKey::Right:
+      return "uikeyinputrightarrow";
+    case VirtualKey::PageUp:
+      return "uikeyinputpageup";
+    case VirtualKey::PageDown:
+      return "uikeyinputpagedown";
+    case VirtualKey::Home:
+      return "uikeyinputhome";
+    case VirtualKey::End:
+      return "uikeyinputend";
+    case VirtualKey::Escape:
+      return "uikeyinputescape";
+    case VirtualKey::Back:
+      return "\b";
+    case VirtualKey::Enter:
+      return "\r";
+    case VirtualKey::Tab:
+      return "\t";
+    case VirtualKey::Space:
+      return " ";
+    default:
+      break;
+  }
+  if (code >= VK_F1 && code <= VK_F12) {
+    return "uikeyinputf" + std::to_string(code - VK_F1 + 1);
+  }
+  if (code >= VK_NUMPAD0 && code <= VK_NUMPAD9) {
+    return std::string(1, static_cast<char>('0' + code - VK_NUMPAD0));
+  }
+  // The unshifted character in the current layout; dead keys report theirs with the top bit set.
+  const UINT character = MapVirtualKeyW(static_cast<UINT>(code), MAPVK_VK_TO_CHAR) & 0x7fffffff;
+  if (character < 0x20 || character == 0x7f) {
+    return {};
+  }
+  wchar_t lower = static_cast<wchar_t>(character);
+  CharLowerBuffW(&lower, 1);
+  char utf8[8] = {};
+  const int length = WideCharToMultiByte(CP_UTF8, 0, &lower, 1, utf8, sizeof(utf8), nullptr, nullptr);
+  return std::string(utf8, length > 0 ? length : 0);
+}
+
+uint8_t keyModifiers() {
+  const auto down = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
+  return static_cast<uint8_t>((down(VK_CONTROL) ? HybridViewController::kControl : 0) | (down(VK_MENU) ? HybridViewController::kAlt : 0) |
+                              (down(VK_SHIFT) ? HybridViewController::kShift : 0));
+}
+
 } // namespace
 
 bool systemPrefersDark() {
@@ -142,6 +204,33 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
     BOOL darkTitleBar = dark ? TRUE : FALSE;
     DwmSetWindowAttribute(native->hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkTitleBar, sizeof(darkTitleBar));
     WinContext::setDark(dark);
+  });
+  // Key listeners see a key before the focused control does (a tunneling event), and a match takes it. While a text
+  // input has focus, only shortcuts with Ctrl or Alt reach them, so typing stays typing.
+  _native->previewKeyDown = host.PreviewKeyDown(winrt::auto_revoke, [native](auto&&, const mux::Input::KeyRoutedEventArgs& args) {
+    auto* self = native->owner.load();
+    if (self == nullptr || args.Handled()) {
+      return;
+    }
+    try {
+      const auto name = keyName(args.Key());
+      const uint8_t modifiers = keyModifiers();
+      if (name.empty()) {
+        return;
+      }
+      const auto focused = mux::Input::FocusManager::GetFocusedElement(native->host.XamlRoot());
+      const bool typing = focused != nullptr && (focused.try_as<mux::Controls::TextBox>() != nullptr ||
+                                                 focused.try_as<mux::Controls::PasswordBox>() != nullptr ||
+                                                 focused.try_as<mux::Controls::RichEditBox>() != nullptr);
+      if (typing && (modifiers & (HybridViewController::kControl | HybridViewController::kAlt)) == 0) {
+        return;
+      }
+      if (HybridViewController::dispatchKey(*self, name, modifiers)) {
+        args.Handled(true);
+      }
+    } catch (...) {
+      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    }
   });
   // The system app mode changed: follow it unless Appearance.setColorScheme overrides it. Fires on a background thread.
   _native->settings = winrt::Windows::UI::ViewManagement::UISettings();

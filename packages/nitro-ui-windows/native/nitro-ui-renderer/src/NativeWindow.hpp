@@ -20,6 +20,7 @@ struct NativeWindow {
   mux::FrameworkElement::SizeChanged_revoker sizeChanged;
   mux::FrameworkElement::Loaded_revoker loaded;
   mux::FrameworkElement::ActualThemeChanged_revoker actualThemeChanged;
+  mux::UIElement::PreviewKeyDown_revoker previewKeyDown;
   mux::XamlRoot::Changed_revoker xamlRootChanged;
   winrt::Windows::UI::ViewManagement::UISettings settings{nullptr};
   winrt::event_token colorValuesChanged{};
