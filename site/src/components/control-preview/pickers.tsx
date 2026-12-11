@@ -323,6 +323,12 @@ const dateFormat = new Intl.DateTimeFormat('en-US', {
 });
 const timeFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' });
 const monthFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+const readableFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' });
+
+/** A timestamp as a date, next to the milliseconds a call or the code shows. */
+const readable = (timestamp: number) => `${readableFormat.format(timestamp)} UTC`;
+const timestampNote = (_name: string, [timestamp]: unknown[]) =>
+	typeof timestamp === 'number' ? readable(timestamp) : undefined;
 const day = 86_400_000;
 
 type DateUnit = 'month' | 'day' | 'year' | 'hour' | 'minute';
@@ -345,14 +351,17 @@ export function DatePickerPreview() {
 		disabled: boolean;
 		size: ControlSize;
 		tintColor: string | undefined;
-	}>({
-		timestampMs: startTimestamp,
-		mode: 'date',
-		pickerStyle: 'field',
-		disabled: false,
-		size: 'regular',
-		tintColor: undefined,
-	});
+	}>(
+		{
+			timestampMs: startTimestamp,
+			mode: 'date',
+			pickerStyle: 'field',
+			disabled: false,
+			size: 'regular',
+			tintColor: undefined,
+		},
+		timestampNote,
+	);
 	const { props, set, emit } = state;
 	const [unit, setUnit] = useState<DateUnit>('day');
 	const propose = (next: number) => {

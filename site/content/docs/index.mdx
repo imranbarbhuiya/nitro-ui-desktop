@@ -5,7 +5,32 @@ description: Guides and API reference for running NitroUI apps on the desktop.
 
 import project from 'virtual:project-data';
 
-NitroUI Desktop adds a desktop target to a [NitroUI](https://nitro-ui.com) app. Today that is macOS, where your components render as AppKit views; Windows is planned. Your `ios/` and `android/` projects stay as they are.
+NitroUI Desktop adds a desktop target to a [NitroUI](https://nitro-ui.com) app. Today that is macOS, where your components render as AppKit views. A Windows target is in preview and not released yet. Your `ios/` and `android/` projects stay as they are.
+
+<QuickStart>
+<QuickStep title="Create an app">
+
+```sh
+bunx nitro-ui-macos create MyApp
+cd MyApp
+```
+
+</QuickStep>
+<QuickStep title="Start the dev server">
+
+```sh
+bun run macos:start
+```
+
+</QuickStep>
+<QuickStep title="Build and launch the app" note="In a second terminal">
+
+```sh
+bun run macos
+```
+
+</QuickStep>
+</QuickStart>
 
 New to NitroUI? It builds native iOS and Android apps with React and TypeScript. Start with [its docs](https://nitro-ui.com/docs), then add the desktop target with the guides here.
 
@@ -32,6 +57,6 @@ Two packages do the work. `nitro-ui-macos` is the macOS renderer, the bundler pl
 
 ## Reference
 
-<GuideCards urls={['/docs/parity', '/docs/benchmark', '/docs/troubleshooting']} />
+<GuideCards urls={['/docs/parity', '/docs/benchmark', '/docs/packages', '/docs/troubleshooting']} />
 
 These guides also ship inside the package, at `node_modules/nitro-ui-macos/docs/`, so coding agents can read the version you have installed.

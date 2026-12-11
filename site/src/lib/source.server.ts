@@ -2,7 +2,7 @@ import { llms, loader } from 'fumadocs-core/source';
 
 import { guides, sitePages } from './collections';
 import { rewriteGuideMarkdown } from './guide-links';
-import { descriptions, folders, guidesDir, guidesPackage, guideSlugs, sidebar } from './guides';
+import { descriptions, folders, guidesDir, guidesPackage, guideSlugs, navTitles, sidebar } from './guides';
 import { guideMeta, parseMarkdown } from './markdown-meta';
 import { docsRoute, site } from './site';
 import { markdownUrl } from './urls';
@@ -104,6 +104,17 @@ const files: StaticSource<{ pageData: DocsPageData; metaData: MetaData }> = {
 export const source = loader({
 	source: files,
 	baseUrl: docsRoute,
+	pageTree: {
+		transformers: [
+			{
+				// A page with a long title gets its short name in the sidebar and in the previous and next links.
+				file(node) {
+					const name = navTitles[node.url.slice(docsRoute.length + 1)];
+					return name ? { ...node, name } : node;
+				},
+			},
+		],
+	},
 });
 
 export type DocsPage = NonNullable<ReturnType<typeof source.getPage>>;

@@ -1,11 +1,19 @@
 import { toString } from 'mdast-util-to-string';
 
-import { parseMarkdown } from './markdown-meta';
+import { parseMarkdown } from './markdown-meta.ts';
 
 import type { Table } from 'mdast';
 
 export const parityStatuses = ['works', 'Mac equivalent', 'no-op by design', 'missing'] as const;
 export type ParityStatus = (typeof parityStatuses)[number];
+
+/** The class that colours a status, on the map and in the tables. */
+export const parityStatusClass: Record<ParityStatus, string> = {
+	works: 'is-works',
+	'Mac equivalent': 'is-equivalent',
+	'no-op by design': 'is-noop',
+	missing: 'is-missing',
+};
 
 export interface ParityRow {
 	/** The `##` section the row is in, a NitroUI package. */

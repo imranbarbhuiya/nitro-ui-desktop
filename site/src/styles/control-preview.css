@@ -46,13 +46,59 @@
 	--mac-bar: #303033;
 }
 
+/*
+	The frame is a grid: the drawing beside its knobs and the calls it made, with the code across the full width
+	under them. The drawing is as tall as the knobs and the call log, whose height is fixed, so a control that grows
+	(a date picker's calendar) or a new call doesn't move the page.
+*/
+.cp-split,
+.cp-wide {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 26rem);
+	grid-template-areas:
+		'capture capture'
+		'stage knobs'
+		'stage events'
+		'code code'
+		'caption caption';
+	grid-template-rows: auto auto 1fr auto auto;
+}
+
+/* Beside a long list of knobs, the calls go under the drawing, so the two columns end together. */
+.cp-calls-left {
+	grid-template-areas:
+		'capture capture'
+		'stage knobs'
+		'events knobs'
+		'code code'
+		'caption caption';
+	grid-template-rows: auto 1fr auto auto auto;
+}
+
+.cp-calls-left .cp-events {
+	border-left: 0;
+}
+
+/* A window or a sidebar gets the full width; its knobs and calls sit under it. */
+.cp-wide {
+	grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+	grid-template-areas:
+		'capture capture'
+		'stage stage'
+		'knobs events'
+		'code code'
+		'caption caption';
+	grid-template-rows: auto;
+}
+
 .cp-stage {
 	position: relative;
 	display: grid;
+	grid-area: stage;
 	grid-auto-flow: column;
 	place-items: center;
-	min-height: 190px;
-	padding: 2rem 1rem;
+	min-height: 11rem;
+	padding: 1.5rem 1rem;
 	background: var(--mac-window);
 	color: var(--mac-text);
 	font: 400 13px/1.25 var(--mac-sys);
@@ -61,47 +107,79 @@
 
 /* Real AppKit sizes read small next to body text; the larger drawings stay at 1x. */
 @media (min-width: 720px) {
-	.cp-stage:not(:has(.mac-window, .mac-sidebar)) > * {
+	.cp-stage:not(:has(.mac-window, .mac-sidebar, .mac-date-graphical)) > * {
 		zoom: 1.3;
 	}
 }
 
 .cp-caption {
-	padding: 0.55rem 1rem;
-	border-block: 1px solid var(--color-fd-border);
-	font-size: 0.8rem;
+	grid-area: caption;
+	padding: 0.6rem 1rem;
+	border-top: 1px solid var(--color-fd-border);
+	font-size: 0.8125rem;
 	color: var(--color-fd-muted-foreground);
 }
 
-.cp-panel {
+/* A real capture of the control, when the demo app has produced one. */
+.cp-capture {
 	display: grid;
-	grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+	grid-area: capture;
+	justify-items: center;
+	gap: 0.6rem;
+	margin: 0;
+	padding: 1.25rem 1rem 0.75rem;
+	border-bottom: 1px solid var(--color-fd-border);
+	background: var(--color-fd-background);
 }
 
-@media (max-width: 720px) {
-	.cp-panel {
-		grid-template-columns: minmax(0, 1fr);
-	}
+.cp-capture img {
+	max-width: 100%;
+	max-height: 15rem;
+	height: auto;
+}
+
+.cp-capture-dark,
+.dark .cp-capture-light {
+	display: none;
+}
+
+.dark .cp-capture-dark {
+	display: block;
+}
+
+.cp-capture figcaption {
+	font-size: 0.8125rem;
+	color: var(--color-fd-muted-foreground);
 }
 
 .cp-knobs {
 	display: grid;
+	grid-area: knobs;
+	grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
 	align-content: start;
-	gap: 0.6rem;
+	gap: 0.6rem 0.9rem;
 	padding: 1rem;
+	border-left: 1px solid var(--color-fd-border);
+	font-size: 0.8125rem;
+	line-height: 1.3;
 }
 
+.cp-wide .cp-knobs {
+	border-top: 1px solid var(--color-fd-border);
+	border-left: 0;
+}
+
+/* Each knob's name and control are cells of the panel's grid, so the names share one column. */
 .cp-knob {
 	display: grid;
-	grid-template-columns: 8.25rem minmax(0, 1fr);
+	grid-column: 1 / -1;
+	grid-template-columns: subgrid;
 	align-items: center;
-	gap: 0.75rem;
-	font-size: 0.8rem;
+	min-height: 1.75rem;
 }
 
 .cp-knob-name {
-	overflow: hidden;
-	text-overflow: ellipsis;
+	max-width: 9rem;
 	font-family: var(--font-mono);
 	font-size: 0.78rem;
 	color: var(--color-fd-muted-foreground);
@@ -111,6 +189,7 @@
 .cp-swatches {
 	display: flex;
 	flex-wrap: wrap;
+	align-items: center;
 	gap: 0.25rem;
 }
 
@@ -118,7 +197,7 @@
 .cp-swatches button:not(.cp-swatch),
 .cp-knob select,
 .cp-text {
-	min-height: 1.65rem;
+	min-height: 1.75rem;
 	padding: 0.1rem 0.4rem;
 	border: 1px solid var(--color-fd-border);
 	border-radius: 7px;
@@ -126,6 +205,13 @@
 	font-family: var(--font-mono);
 	font-size: 0.75rem;
 	color: var(--color-fd-foreground);
+}
+
+.cp-choice button:hover,
+.cp-swatches button:not(.cp-swatch):hover,
+.cp-knob select:hover,
+.cp-text:hover {
+	border-color: color-mix(in srgb, var(--color-fd-foreground) 28%, var(--color-fd-border));
 }
 
 .cp-choice button[aria-checked='true'],
@@ -149,7 +235,15 @@
 }
 
 .cp-swatch[aria-checked='true'] {
-	outline: 2px solid var(--color-fd-primary);
+	box-shadow:
+		0 0 0 2px var(--color-fd-card),
+		0 0 0 4px var(--color-fd-foreground);
+}
+
+/* Every knob, the log and the code show the same ring for the keyboard. */
+.cp-knobs :is(button, select, input):focus-visible,
+.cp-code:focus-visible {
+	outline: 2px solid var(--color-fd-ring);
 	outline-offset: 2px;
 }
 
@@ -158,7 +252,7 @@
 	width: 2.1rem;
 	height: 1.2rem;
 	border-radius: 999px;
-	background: var(--color-fd-border);
+	background: color-mix(in srgb, var(--color-fd-foreground) 30%, var(--color-fd-border));
 	transition: background-color 0.15s;
 }
 
@@ -188,38 +282,128 @@
 	gap: 0.6rem;
 }
 
+/*
+	The number knobs are drawn in the page's greys, not the browser's accent colour: a tinted slider here read as a
+	second control next to the blue AppKit slider on the stage.
+*/
 .cp-number input {
 	flex: 1;
-	max-width: 10rem;
-	accent-color: var(--color-fd-primary);
+	min-width: 0;
+	max-width: 11rem;
+	height: 1.25rem;
+	margin: 0;
+	background: transparent;
+	-webkit-appearance: none;
+	appearance: none;
+	cursor: pointer;
+}
+
+.cp-number input::-webkit-slider-runnable-track {
+	height: 4px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--color-fd-foreground) 22%, var(--color-fd-border));
+}
+
+.cp-number input::-moz-range-track {
+	height: 4px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--color-fd-foreground) 22%, var(--color-fd-border));
+}
+
+.cp-number input::-webkit-slider-thumb {
+	width: 14px;
+	height: 14px;
+	margin-top: -5px;
+	border: 0;
+	border-radius: 999px;
+	background: var(--color-fd-foreground);
+	-webkit-appearance: none;
+	appearance: none;
+}
+
+.cp-number input::-moz-range-thumb {
+	width: 14px;
+	height: 14px;
+	border: 0;
+	border-radius: 999px;
+	background: var(--color-fd-foreground);
 }
 
 .cp-number output {
-	min-width: 2.5rem;
+	min-width: 2.25rem;
 	font-family: var(--font-mono);
 	font-size: 0.75rem;
+	font-variant-numeric: tabular-nums;
 }
 
-.cp-side {
-	display: grid;
-	grid-template-rows: auto 1fr;
-	min-width: 0;
+/* The log keeps room for its four calls, so the first one doesn't push the page down. */
+.cp-events {
+	display: flex;
+	grid-area: events;
+	flex-direction: column;
+	gap: 0.3rem;
+	min-height: 8.75rem;
+	padding: 0.75rem 1rem 1rem;
+	border-top: 1px solid var(--color-fd-border);
 	border-left: 1px solid var(--color-fd-border);
+	font-size: 0.78rem;
 }
 
-@media (max-width: 720px) {
-	.cp-side {
-		border-top: 1px solid var(--color-fd-border);
-		border-left: 0;
-	}
+.cp-events-title {
+	font-weight: 600;
+	color: var(--color-fd-muted-foreground);
+}
+
+.cp-events-empty {
+	color: var(--color-fd-muted-foreground);
+}
+
+.cp-event {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 0.6rem;
+	overflow-wrap: anywhere;
+}
+
+.cp-event code {
+	font-family: var(--font-mono);
+}
+
+.cp-event:first-of-type code {
+	color: var(--color-fd-primary);
+}
+
+.cp-event-note {
+	color: var(--color-fd-muted-foreground);
+}
+
+.cp-event-note::before {
+	content: '// ';
 }
 
 .cp-code {
+	grid-area: code;
 	margin: 0;
 	padding: 1rem;
+	border-top: 1px solid var(--color-fd-border);
 	overflow-x: auto;
 	font: 0.78rem/1.6 var(--font-mono);
 	color: var(--color-fd-foreground);
+}
+
+.cp-code::-webkit-scrollbar {
+	height: 8px;
+}
+
+.cp-code::-webkit-scrollbar-thumb {
+	border: 2px solid transparent;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--color-fd-muted-foreground) 55%, transparent);
+	background-clip: content-box;
+}
+
+.cp-code::-webkit-scrollbar-track {
+	background: transparent;
 }
 
 .cp-t-tag {
@@ -255,31 +439,233 @@
 	color: #fdba74;
 }
 
-.cp-events {
-	display: flex;
-	flex-direction: column;
+/* On a narrow screen everything stacks, each knob's name sits above its control, and targets are finger-sized. */
+@media (max-width: 720px) {
+	.cp-split,
+	.cp-wide {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-areas: 'capture' 'stage' 'knobs' 'events' 'code' 'caption';
+		grid-template-rows: auto;
+	}
+
+	.cp-knobs {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.85rem;
+		border-top: 1px solid var(--color-fd-border);
+		border-left: 0;
+	}
+
+	.cp-knob {
+		gap: 0.35rem;
+	}
+
+	.cp-knob-name {
+		max-width: none;
+	}
+
+	.cp-choice,
+	.cp-swatches {
+		gap: 0.4rem;
+	}
+
+	.cp-choice button,
+	.cp-swatches button:not(.cp-swatch),
+	.cp-knob select,
+	.cp-text {
+		min-height: 2.5rem;
+		padding-inline: 0.75rem;
+		font-size: 0.8125rem;
+	}
+
+	.cp-knob select,
+	.cp-text {
+		max-width: none;
+	}
+
+	.cp-swatch {
+		width: 2.5rem;
+		height: 2.5rem;
+	}
+
+	/* The switch keeps its size and gets a taller box to hit. */
+	.cp-toggle {
+		width: 2.75rem;
+		height: 1.6rem;
+		margin-block: 0.45rem;
+	}
+
+	.cp-toggle::before {
+		position: absolute;
+		inset: -0.45rem 0;
+		content: '';
+	}
+
+	.cp-toggle span {
+		top: 0.2rem;
+		left: 0.2rem;
+		width: 1.2rem;
+		height: 1.2rem;
+	}
+
+	.cp-toggle[aria-checked='true'] span {
+		transform: translateX(1.15rem);
+	}
+
+	.cp-number input {
+		max-width: none;
+		height: 2.5rem;
+	}
+
+	.cp-number input::-webkit-slider-thumb {
+		width: 22px;
+		height: 22px;
+		margin-top: -9px;
+	}
+
+	.cp-number input::-moz-range-thumb {
+		width: 22px;
+		height: 22px;
+	}
+
+	.cp-events {
+		border-left: 0;
+	}
+}
+
+/* The gallery in the controls overview: a card per control, with its drawing. */
+.cg {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+	gap: 0.75rem;
+	margin: 1.25rem 0 2rem;
+	padding: 0;
+	list-style: none;
+}
+
+.cg > li {
+	display: grid;
+}
+
+.cg-card {
+	display: grid;
+	grid-template-rows: auto 1fr;
+	border: 1px solid var(--color-fd-border);
+	border-radius: var(--radius-md, 10px);
+	overflow: hidden;
+	background: var(--color-fd-card);
+	transition:
+		border-color var(--dur-fast, 120ms),
+		transform var(--dur-fast, 120ms);
+}
+
+.cg-card:hover {
+	border-color: color-mix(in srgb, var(--color-fd-foreground) 28%, var(--color-fd-border));
+}
+
+.cg-card:focus-visible {
+	outline: 2px solid var(--color-fd-ring);
+	outline-offset: 2px;
+}
+
+.cg-text {
+	display: grid;
+	align-content: start;
 	gap: 0.3rem;
-	padding: 0.75rem 1rem 1rem;
+	padding: 0.8rem 0.95rem 0.95rem;
 	border-top: 1px solid var(--color-fd-border);
-	font-size: 0.78rem;
 }
 
-.cp-events-title {
-	font-weight: 600;
-	color: var(--color-fd-muted-foreground);
-}
-
-.cp-events-empty {
-	color: var(--color-fd-muted-foreground);
-}
-
-.cp-event {
-	overflow-wrap: anywhere;
+.cg-name {
 	font-family: var(--font-mono);
+	font-size: 0.9375rem;
+	font-weight: 600;
+	color: var(--color-fd-foreground);
 }
 
-.cp-event:first-of-type {
+.cg-card:hover .cg-name {
 	color: var(--color-fd-primary);
+}
+
+.cg-use {
+	font-size: 0.875rem;
+	line-height: 1.45;
+	color: var(--color-fd-muted-foreground);
+}
+
+.cg-class {
+	margin-top: 0.15rem;
+	font-size: 0.75rem;
+	line-height: 1.45;
+	color: var(--color-fd-muted-foreground);
+}
+
+.cg-class code {
+	font-family: var(--font-mono);
+	color: var(--color-fd-foreground);
+}
+
+/* A drawing in a card: the control only, at its real size, cropped to the card. */
+.cp-thumb {
+	margin: 0;
+	border: 0;
+	border-radius: 0;
+	pointer-events: none;
+}
+
+.cp-thumb .cp-stage {
+	display: grid;
+	height: 8.5rem;
+	min-height: 0;
+	padding: 0.75rem;
+	overflow: hidden;
+}
+
+.cp-thumb .cp-stage > * {
+	zoom: 1;
+}
+
+/* A window and a sidebar are far wider than a card, so they are drawn smaller and cut off at its edge. */
+.cp-thumb .cp-stage:has(.mac-window) {
+	place-items: start;
+	padding: 0.9rem 0 0 0.9rem;
+}
+
+.cp-thumb .mac-window {
+	width: 640px;
+	max-width: none;
+	zoom: 0.62;
+}
+
+.cp-thumb .cp-stage:has(.mac-sidebar) {
+	grid-template-columns: auto 1fr;
+	place-items: stretch;
+	min-height: 0;
+	padding: 0;
+}
+
+.cp-thumb .mac-sidebar-content {
+	place-self: center;
+}
+
+/* Controls that are as wide as their box are drawn at a width that fits a card. */
+.cp-thumb :is(.mac-slider, .mac-progress, .mac-search) {
+	width: 11rem;
+}
+
+.cp-thumb .mac-sidebar {
+	zoom: 0.8;
+}
+
+.cp-thumb .mac-date-graphical {
+	zoom: 0.62;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cg-card,
+	.cp-toggle,
+	.cp-toggle span {
+		transition: none;
+	}
 }
 
 /* AppKit control sizes. */
@@ -576,12 +962,14 @@
 	position: relative;
 	width: min(280px, 70vw);
 	padding-block: calc(var(--knob) / 2);
+	border-radius: 6px;
 	touch-action: none;
-	outline: none;
 }
 
-.mac-slider:focus-visible .mac-slider-knob {
-	outline: 3px solid color-mix(in srgb, var(--mac-accent) 50%, transparent);
+/* AppKit rings the whole slider when it has the keyboard. */
+.mac-slider:focus-visible {
+	outline: 3px solid color-mix(in srgb, var(--mac-accent) 70%, transparent);
+	outline-offset: 5px;
 }
 
 .mac-slider-track {
@@ -1126,6 +1514,10 @@
 .cp-stage:has(.mac-sidebar) {
 	grid-template-columns: auto 1fr;
 	min-height: 260px;
+}
+
+.mac-sidebar:focus-visible {
+	box-shadow: inset 0 0 0 2px var(--mac-accent);
 }
 
 .mac-sidebar {
