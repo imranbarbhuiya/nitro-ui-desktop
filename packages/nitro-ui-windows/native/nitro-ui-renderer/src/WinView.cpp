@@ -1,6 +1,9 @@
+#include "Gestures.hpp"
 #include "NativeElement.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUIRenderer/HybridLongPressGestureRecognizer.hpp>
+#include <NitroUIRenderer/HybridPanGestureRecognizer.hpp>
 #include <NitroUIRenderer/HybridTapGestureRecognizer.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <algorithm>
@@ -231,10 +234,8 @@ WinView::~WinView() {
     WinContext::noteRelease(hopped, onUIThread());
     NLSetFrameCallback(node, nullptr, nullptr);
     NLSetMeasureCallback(node, nullptr, nullptr);
-    native->pressed.revoke();
-    native->released.revoke();
-    native->captureLost.revoke();
-    native->canceled.revoke();
+    // Removes the pointer handlers and stops the long-press timer.
+    native->gestures.reset();
     if (native->panel != nullptr) {
       native->panel.Children().Clear();
     }
@@ -333,12 +334,12 @@ void WinView::updateBackground() {
   if (_native->surface == nullptr) {
     return;
   }
-  // A null background is not hit-testable in XAML, so tappable views get a transparent one.
+  // A null background is not hit-testable in XAML, so views with gesture recognizers get a transparent one.
   if (_backgroundColor.has_value()) {
     _native->surface.Background(toBrush(*_backgroundColor));
   } else if (_usesSystemBackground) {
     _native->surface.Background(toBrush(systemBackgroundColor(WinContext::isDark())));
-  } else if (!_taps.empty()) {
+  } else if (hasGestures()) {
     _native->surface.Background(media::SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
   } else {
     _native->surface.Background(nullptr);
@@ -557,68 +558,28 @@ void WinView::afterUpdate() {}
 
 void WinView::setGestureRecognizers(const std::optional<std::vector<std::shared_ptr<HybridGestureRecognizerSpec>>>& recognizers) {
   std::vector<std::shared_ptr<HybridTapGestureRecognizer>> taps;
+  std::vector<std::shared_ptr<HybridLongPressGestureRecognizer>> longPresses;
+  std::vector<std::shared_ptr<HybridPanGestureRecognizer>> pans;
   if (recognizers.has_value()) {
     for (const auto& recognizer : *recognizers) {
-      auto tap = std::dynamic_pointer_cast<HybridTapGestureRecognizer>(recognizer);
-      if (tap == nullptr) {
-        throw std::runtime_error("Only TapGestureRecognizer is implemented on Windows yet");
+      if (auto tap = std::dynamic_pointer_cast<HybridTapGestureRecognizer>(recognizer)) {
+        taps.push_back(tap);
+      } else if (auto longPress = std::dynamic_pointer_cast<HybridLongPressGestureRecognizer>(recognizer)) {
+        longPresses.push_back(longPress);
+      } else if (auto pan = std::dynamic_pointer_cast<HybridPanGestureRecognizer>(recognizer)) {
+        pans.push_back(pan);
+      } else {
+        throw std::runtime_error("This gesture recognizer is not implemented on Windows yet");
       }
-      taps.push_back(tap);
     }
   }
   _taps = std::move(taps);
+  _longPresses = std::move(longPresses);
+  _pans = std::move(pans);
   updateHitTesting();
-  if (!_taps.empty() && !_native->pressed) {
-    attachPointerHandlers();
+  if (hasGestures()) {
+    GestureTracker::attach(*this);
   }
-}
-
-void WinView::attachPointerHandlers() {
-  // Handlers hold the view weakly: a view finalized on another thread keeps its XAML until the UI thread releases it.
-  std::weak_ptr<WinView> weak = sharedView();
-  auto element = _native->element;
-  _native->pressed = element.PointerPressed(winrt::auto_revoke, [weak](auto&&, mux::Input::PointerRoutedEventArgs const& args) {
-    auto self = weak.lock();
-    if (self == nullptr || !self->isTappable()) {
-      return;
-    }
-    // A tap is the primary button (touch and pen contacts report as it); right and middle clicks are not taps.
-    if (args.GetCurrentPoint(self->_native->element).Properties().PointerUpdateKind() != winrt::Microsoft::UI::Input::PointerUpdateKind::LeftButtonPressed) {
-      return;
-    }
-    self->_native->isPressed = self->_native->element.CapturePointer(args.Pointer());
-    for (auto& tap : self->_taps) {
-      tap->setPressed(true);
-    }
-    args.Handled(true);
-  });
-  _native->released = element.PointerReleased(winrt::auto_revoke, [weak](auto&&, mux::Input::PointerRoutedEventArgs const& args) {
-    auto self = weak.lock();
-    if (self == nullptr || !self->_native->isPressed) {
-      return;
-    }
-    self->_native->isPressed = false;
-    self->_native->element.ReleasePointerCapture(args.Pointer());
-    for (auto& tap : self->_taps) {
-      tap->setPressed(false);
-    }
-    const auto point = args.GetCurrentPoint(self->_native->element).Position();
-    const auto size = self->_native->element.ActualSize();
-    if (point.X >= 0 && point.Y >= 0 && point.X <= size.x && point.Y <= size.y) {
-      self->fireTap();
-    }
-    args.Handled(true);
-  });
-  auto cancel = [weak](auto&&, auto&&) {
-    if (auto self = weak.lock()) {
-      self->_native->isPressed = false;
-      for (auto& tap : self->_taps) {
-        tap->setPressed(false);
-      }
-    }
-  };
-  _native->captureLost = element.PointerCaptureLost(winrt::auto_revoke, cancel);
-  _native->canceled = element.PointerCanceled(winrt::auto_revoke, cancel);
 }
 
 void WinView::updateHitTesting() {

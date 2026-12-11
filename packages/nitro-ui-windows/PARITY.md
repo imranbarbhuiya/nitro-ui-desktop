@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 134 `works`, 6 `Windows equivalent`, 144 `missing`, 25 `partial`, 16 `no-op by design`.
+Totals: 151 `works`, 6 `Windows equivalent`, 130 `missing`, 22 `partial`, 16 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -223,26 +223,26 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ContainerView` | `setBackgroundGradient()` | `works` | WinUI `LinearGradientBrush` |
 | `ContainerView` | `setBoxShadows()` | `partial` | An empty list works; shadows throw |
 | `Fonts` | `static registerFont()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `GestureRecognizer` | `numberOfTouches` | `works` | Tap recognizers only |
-| `GestureRecognizer` | `isEnabled` | `works` | Tap recognizers only |
-| `GestureRecognizer` | `state` | `works` | Tap recognizers only |
-| `LongPressGestureRecognizer` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `LongPressGestureRecognizer` | `minimumPressDuration` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `LongPressGestureRecognizer` | `allowableMovement` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `LongPressGestureRecognizer` | `numberOfTapsRequired` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `LongPressGestureRecognizer` | `numberOfTouchesRequired` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `LongPressGestureRecognizer` | `gestureRecognizerShouldBegin` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `LongPressGestureRecognizer` | `onLongPress` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `maximumNumberOfTouches` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `minimumNumberOfTouches` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `translation()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `velocity()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `onPan` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `GestureRecognizer` | `numberOfTouches` | `works` | Contacts down in the current sequence: the finger count for touch, 1 for a mouse or pen, 0 between sequences |
+| `GestureRecognizer` | `isEnabled` | `works` | A disabled recognizer does not begin or fire; checked when it would, so one that already began runs to its end |
+| `GestureRecognizer` | `state` | `works` | Possible, Began, Changed, Ended, Cancelled and Failed as on iOS; a tap reads Ended inside its callback |
+| `LongPressGestureRecognizer` | `constructor` | `works` | Begins once the contacts have rested for the delay; the primary mouse button, touch or the pen tip (a right click or the pen's barrel button starts nothing); the view captures the pointer. A scroll view that takes a touch over (DirectManipulation) cancels it. Not exposed to UI Automation, as on iOS |
+| `LongPressGestureRecognizer` | `minimumPressDuration` | `works` | Seconds before it begins (default 0.5), on a UI-thread timer |
+| `LongPressGestureRecognizer` | `allowableMovement` | `works` | Points the contacts may stray before it begins (default 10); further, it fails. Once begun, movement is Changed |
+| `LongPressGestureRecognizer` | `numberOfTapsRequired` | `works` | Full taps just before the held press, counted within the system double-click time and distance |
+| `LongPressGestureRecognizer` | `numberOfTouchesRequired` | `works` | Fingers that must be down together; more fails it |
+| `LongPressGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Called synchronously as the delay ends; false fails it; a throw is reported and counts as false |
+| `LongPressGestureRecognizer` | `onLongPress` | `works` | Began, Changed on movement, then Ended on release or Cancelled when the pointer is lost; on the UI thread, and a throwing callback is reported, not rethrown into XAML |
+| `PanGestureRecognizer` | `constructor` | `works` | Begins after 10 points of movement; the primary mouse button, touch or the pen tip; the view captures the pointer, so a drag that leaves the view keeps panning. The innermost view whose gesture begins first wins; the others are cancelled or fail. Not exposed to UI Automation, as on iOS |
+| `PanGestureRecognizer` | `maximumNumberOfTouches` | `works` | More fingers than this and it does not begin |
+| `PanGestureRecognizer` | `minimumNumberOfTouches` | `works` | Fewer fingers than this and it does not begin |
+| `PanGestureRecognizer` | `translation()` | `works` | Movement of the contacts' centroid since the gesture started, in the given view's coordinates (through its transforms), or in the window's with no view; a finger added or lifted does not make it jump |
+| `PanGestureRecognizer` | `velocity()` | `works` | Points per second in the given view's coordinates, from the latest movement; zero when the contacts rested before lifting |
+| `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Called synchronously before Began, with `translation()` and `velocity()` already set; false fails it |
+| `PanGestureRecognizer` | `onPan` | `works` | Began, Changed on each movement, then Ended or Cancelled; on the UI thread, and a throwing callback is reported |
 | `TapGestureRecognizer` | `constructor` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke. Only container views get a UIA Button peer: a tappable `Text` or `Image` has none yet |
-| `TapGestureRecognizer` | `numberOfTapsRequired` | `partial` | Accepted, but every tap fires as a single tap: double taps are not counted yet |
-| `TapGestureRecognizer` | `numberOfTouchesRequired` | `partial` | Accepted, but every tap fires as a one-finger tap: touch counts are not checked yet |
+| `TapGestureRecognizer` | `numberOfTapsRequired` | `works` | Counts quick taps at one spot within the system double-click time and distance (a little more distance for touch and pen); fires on every Nth tap of a run, while a one-tap recognizer on the same view fires on each |
+| `TapGestureRecognizer` | `numberOfTouchesRequired` | `works` | Fires only when that many fingers were down together; a mouse or pen tap is a one-touch tap |
 | `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
 | `TapGestureRecognizer` | `onTap` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
 | `Image` | `width` | `missing` | Generated stub: throws `not implemented on Windows yet` |
@@ -365,7 +365,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `View` | `insertBefore()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `removeChild()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `afterUpdate()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
-| `View` | `setGestureRecognizers()` | `partial` | Tap recognizers only, exposed to UI Automation as Buttons with Invoke and a hand cursor; other recognizers throw |
+| `View` | `setGestureRecognizers()` | `works` | Tap, long-press and pan recognizers; a view with a tap is a UIA Button with Invoke and a hand cursor |
 | `View` | `isUserInteractionEnabled` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `animate()` | `missing` | Throws (generated stub member) |
 | `View` | `animateSpring()` | `missing` | Throws (generated stub member) |

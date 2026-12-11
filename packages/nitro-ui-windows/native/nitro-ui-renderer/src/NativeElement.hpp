@@ -9,6 +9,8 @@
 
 namespace margelo::nitro::renderer {
 
+struct GestureTracker;
+
 /**
  The XAML side of a `WinView`. Lives on the UI thread: `~WinView` moves it into a UI-thread task, so everything that
  references XAML (elements, brushes, event revokers) belongs here, never in a view's own members.
@@ -28,11 +30,8 @@ struct NativeElement {
   mux::Controls::Border overlay{nullptr};
   /** A text input's TextBox. */
   mux::Controls::TextBox textBox{nullptr};
-  mux::UIElement::PointerPressed_revoker pressed;
-  mux::UIElement::PointerReleased_revoker released;
-  mux::UIElement::PointerCaptureLost_revoker captureLost;
-  mux::UIElement::PointerCanceled_revoker canceled;
-  bool isPressed = false;
+  /** Pointer tracking for the view's gesture recognizers (Gestures.cpp), created with the first recognizer. */
+  std::shared_ptr<GestureTracker> gestures;
   /** Subclass state that holds XAML (a tab bar, image loads), released with the rest on the UI thread. */
   std::shared_ptr<void> extension;
 };

@@ -1,7 +1,6 @@
 #include "NativeElement.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUIRenderer/HybridLabel.hpp>
-#include <NitroUIRenderer/HybridTapGestureRecognizer.hpp>
 #include <cmath>
 #include <limits>
 
@@ -9,20 +8,6 @@ namespace margelo::nitro::renderer {
 
 using winrt::Windows::Foundation::Size;
 namespace media = mux::Media;
-
-// ------------------------------------------------------------------------------------------- Tap
-void HybridTapGestureRecognizer::fire(const std::shared_ptr<WinView>& view) {
-  auto self = std::dynamic_pointer_cast<HybridTapGestureRecognizerSpec>(shared_from_this());
-  if (_shouldBegin.has_value() && !_shouldBegin->callSync(self, view)) {
-    // Declined: nothing fires, and the recognizer is ready for the next tap.
-    return;
-  }
-  _state = GestureRecognizerState::ENDED;
-  if (_onTap.has_value()) {
-    _onTap->callSync(self, view);
-  }
-  _state = GestureRecognizerState::POSSIBLE;
-}
 
 // ------------------------------------------------------------------------------------------- Label
 HybridLabel::HybridLabel(const std::optional<IOSTextRenderer>& iosRenderer)

@@ -11,6 +11,9 @@
 namespace margelo::nitro::renderer {
 
 struct NativeElement;
+struct GestureTracker;
+class HybridLongPressGestureRecognizer;
+class HybridPanGestureRecognizer;
 class HybridTapGestureRecognizer;
 
 /**
@@ -92,6 +95,8 @@ public:
     return _node;
   }
   bool isTappable() const;
+  /** Whether any recognizer is attached: the view then takes pointer input (Gestures.cpp). */
+  bool hasGestures() const;
   /** Fires every enabled tap recognizer, as a pointer release inside the view or a UIA Invoke does. */
   void fireTap();
   /** Text of this view and its descendants, the UIA name of tappable views. */
@@ -147,13 +152,16 @@ private:
   /** Removes this view from its parent, if it has one. */
   void detachFromParent();
   void updateHitTesting();
-  void attachPointerHandlers();
+
+  friend struct GestureTracker;
 
   Kind _kind;
   NLNodeRef _node;
   std::weak_ptr<WinView> _parent;
   std::vector<std::shared_ptr<WinView>> _children;
   std::vector<std::shared_ptr<HybridTapGestureRecognizer>> _taps;
+  std::vector<std::shared_ptr<HybridLongPressGestureRecognizer>> _longPresses;
+  std::vector<std::shared_ptr<HybridPanGestureRecognizer>> _pans;
   Frame _frame{0, 0, 0, 0};
   std::optional<double> _backgroundColor;
   std::optional<double> _borderWidth;
