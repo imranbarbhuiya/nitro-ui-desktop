@@ -962,10 +962,27 @@ std::filesystem::path appDirectory() {
 }
 
 std::filesystem::path temporaryDirectory() {
-  wchar_t buffer[MAX_PATH + 1];
-  const DWORD length = GetTempPathW(MAX_PATH + 1, buffer);
-  const std::filesystem::path base = length == 0 ? executableDirectory() : std::filesystem::path(std::wstring(buffer, length));
-  return base / L"NitroUI" / executableDirectory().filename().native() / L"images";
+  static const std::filesystem::path folder = [] {
+    wchar_t buffer[MAX_PATH + 1];
+    // GetTempPath2W (Windows 11, and Windows 10 with its 2022 updates) gives SYSTEM processes their own folder; older
+    // systems have only GetTempPathW.
+    using GetTempPath2 = DWORD(WINAPI*)(DWORD, LPWSTR);
+    static const auto getTempPath2 = reinterpret_cast<GetTempPath2>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTempPath2W"));
+    const DWORD length = getTempPath2 != nullptr ? getTempPath2(MAX_PATH + 1, buffer) : GetTempPathW(MAX_PATH + 1, buffer);
+    wchar_t executable[MAX_PATH * 4];
+    const DWORD executableLength = GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(std::size(executable)));
+    const std::wstring path(executable, executableLength);
+    // Two apps whose executables have the same name do not share a folder: its name has a hash of the full path.
+    uint32_t hash = 2166136261u;
+    for (const wchar_t character : path) {
+      hash = (hash ^ static_cast<uint32_t>(std::towlower(character))) * 16777619u;
+    }
+    wchar_t suffix[16];
+    std::swprintf(suffix, std::size(suffix), L"-%08x", hash);
+    const std::filesystem::path base = length == 0 || length > MAX_PATH ? executableDirectory() : std::filesystem::path(std::wstring(buffer, length));
+    return base / L"NitroUI" / (std::filesystem::path(path).stem().native() + suffix) / L"images";
+  }();
+  return folder;
 }
 
 std::vector<uint8_t> readFile(const std::string& path) {

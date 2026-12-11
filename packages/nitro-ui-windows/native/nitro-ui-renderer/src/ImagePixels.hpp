@@ -134,8 +134,9 @@ bool isDeviceName(std::wstring name);
 
 /**
  Where JavaScript may read and write image files: the folder of the executable (and everything under it), and the
- app's own temporary folder (`temporaryDirectory()`). Upstream's iOS and Android implementations take any path the
- app's sandbox allows; a Windows desktop app has no sandbox, so a path outside these folders is refused.
+ app's own temporary folder, `NitroUI\<executable name>-<hash of its path>\images` in the user's temporary folder
+ (`GetTempPath2W`). Upstream's iOS and Android implementations take any path the app's sandbox allows; a Windows
+ desktop app has no sandbox, so a path outside these folders is refused.
  */
 std::filesystem::path temporaryDirectory();
 
