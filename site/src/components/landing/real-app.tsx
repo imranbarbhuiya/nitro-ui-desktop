@@ -29,11 +29,17 @@ const manifest = Object.values(
 ).at(0);
 const files = import.meta.glob<string>('@/assets/captures/*.webp', { eager: true, query: '?url', import: 'default' });
 const urlOf = (name: string) => Object.entries(files).find(([path]) => path.endsWith(`/${name}`))?.[1];
+/** A capture at both sizes the converter writes: the full one, and the half-size copy next to it. */
+function sources(name: string) {
+	const full = urlOf(name);
+	const half = urlOf(name.replace(/\.webp$/, '@1x.webp'));
+	return { src: full, srcSet: full && half ? `${half} 1200w, ${full} 2400w` : undefined };
+}
 
 /** The demo app's screens in the order the page shows them, with what each one proves. */
 const screens: { key: string; name: string; what: string }[] = [
-	{ key: 'controls', name: 'Controls', what: 'Every native control in nitro-ui-desktop, in one window.' },
 	{ key: 'inbox', name: 'Inbox', what: 'A 100,000-row list with live search from the toolbar.' },
+	{ key: 'controls', name: 'Controls', what: 'Every native control in nitro-ui-desktop, in one window.' },
 	{ key: 'liquid-glass', name: 'Liquid Glass', what: 'Liquid Glass lenses that morph and merge over moving colour.' },
 	{ key: 'overview', name: 'Overview', what: 'A split view with a source list, a unified toolbar and an inspector.' },
 	{ key: 'composer', name: 'Composer', what: 'Native text editing with IME input, undo and redo.' },
@@ -116,7 +122,8 @@ export function RealApp() {
 									height={shown.capture.height}
 									key={theme}
 									loading="lazy"
-									src={urlOf(shown.capture[theme])}
+									sizes="(max-width: 1340px) calc(100vw - 80px), 1160px"
+									{...sources(shown.capture[theme])}
 									width={shown.capture.width}
 								/>
 							))}

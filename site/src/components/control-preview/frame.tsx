@@ -120,8 +120,16 @@ export function PreviewFrame<P extends Props<P>>({
 			{capture ? (
 				<figure className="cp-capture">
 					{/* One of the two is hidden by the theme, so both carry the description. */}
-					<img alt={`The ${component} control in a Mac app`} className="cp-capture-light" src={capture.light} />
-					<img alt={`The ${component} control in a Mac app`} className="cp-capture-dark" src={capture.dark} />
+					{(['light', 'dark'] as const).map((theme) => (
+						<img
+							alt={`The ${component} control in a Mac app`}
+							className={`cp-capture-${theme}`}
+							height={capture.height}
+							key={theme}
+							src={capture[theme]}
+							width={capture.width}
+						/>
+					))}
 					<figcaption>{`The real AppKit control, captured from nitro-ui-macos ${capture.version} on macOS ${capture.macOS}`}</figcaption>
 				</figure>
 			) : null}

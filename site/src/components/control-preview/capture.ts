@@ -7,8 +7,8 @@ interface CaptureManifest {
 	version: string;
 	/** The macOS version the captures were taken on, like `27.2`. */
 	macOS: string;
-	/** Image paths relative to `src/assets/captures/`, by control guide, like `button`. */
-	controls?: Partial<Record<string, { light: string; dark: string }>>;
+	/** Image paths relative to `src/assets/captures/` and the images' size in pixels, by control guide, like `button`. */
+	controls?: Partial<Record<string, { light: string; dark: string; width: number; height: number }>>;
 	screens?: unknown;
 }
 
@@ -32,6 +32,9 @@ function image(file: string) {
 export interface ControlCapture {
 	version: string;
 	macOS: string;
+	/** The control's size in points: the images are captured at 2x. */
+	width: number;
+	height: number;
 	light: string;
 	dark: string;
 }
@@ -42,5 +45,13 @@ export function controlCapture(name: string | undefined): ControlCapture | undef
 	if (!manifest || !entry) return undefined;
 	const light = image(entry.light);
 	const dark = image(entry.dark);
-	return light && dark ? { version: manifest.version, macOS: manifest.macOS, light, dark } : undefined;
+	if (!light || !dark) return undefined;
+	return {
+		version: manifest.version,
+		macOS: manifest.macOS,
+		width: entry.width / 2,
+		height: entry.height / 2,
+		light,
+		dark,
+	};
 }

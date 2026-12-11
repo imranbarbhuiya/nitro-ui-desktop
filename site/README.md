@@ -57,3 +57,20 @@ Two workflows deploy it, using the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUN
 
 - A push to `main` that runs `.github/workflows/site.yml` (a change to `site/`, the guides or the files they read) deploys the website. The guides, `PARITY.md`, the API types, and the NitroUI version and macOS minimum the site reads from `versions.ts` and `config.ts` are taken from the latest `v*` tag, so the docs never describe changes that aren't on npm yet. If the site needs a guide that the latest release doesn't have, this deploy fails and the next release deploys it.
 - Pushing a `v*` tag deploys the website with that release's guides, after the npm packages publish (`.github/workflows/continuous-delivery.yml`). `wrangler.jsonc` attaches the Worker to `nitrodesktop.com` as a custom domain.
+
+## Real captures
+
+`src/assets/captures/` holds images of the demo app (`apps/macos-demo`) running natively on macOS, rendered by the app itself. They are committed, because the site builds on Linux and can't run the app.
+
+- `screen-<name>-<light|dark>.webp`: the whole window at 2x (2400x1600), transparent outside its rounded corners, and `screen-<name>-<light|dark>@1x.webp` at half that.
+- `control-<slug>-<light|dark>.webp`: each control the guides document, at 2x, with 14 points of window background around it.
+- `manifest.json`: every screen and control with its two files and the pixel size of the 2x file, plus the `nitro-ui-macos` version, the macOS version and the date of the capture.
+
+Refresh them on a Mac when a release changes how the app or a control looks, then review and commit the changed files:
+
+```sh
+cd apps/macos-demo
+bun run captures     # builds Release, captures the app, then runs site/scripts/captures.ts on the PNGs
+```
+
+`scripts/captures.ts <dir>` converts a directory of PNGs the app saved, and fails when a control guide has no capture. The `Captures` workflow (`.github/workflows/captures.yml`, started by hand) runs the same command on the CI Mac and uploads the directory as an artifact; it doesn't commit. See `apps/macos-demo/README.md` for how the app captures itself.
