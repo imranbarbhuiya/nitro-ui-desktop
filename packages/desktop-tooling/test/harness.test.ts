@@ -90,7 +90,7 @@ async function waitUntilExited(pid: number): Promise<boolean> {
   return isRunning(pid) === false
 }
 
-const posixOnly = process.platform === 'win32'
+const notPosix = process.platform === 'win32'
 
 describe('startHarnessServers', () => {
   test('starts each server, waits for its port, and stops them', async () => {
@@ -164,22 +164,28 @@ describe('startHarnessServers', () => {
   test('fails when the server exits and something else answers on its port', async () => {
     const cwd = await temporaryDirectory()
     const port = freePort()
-    // The server gives up without listening (as when it can't bind), just after another process takes the port.
-    const command = [process.execPath, '-e', 'await Bun.sleep(30)']
+    const marker = join(cwd, 'started')
+    // The server never listens (as when it can't bind) and exits once another process has taken the port.
+    const command = [
+      process.execPath,
+      '-e',
+      `await Bun.write(${JSON.stringify(marker)}, 'x'); for (;;) { try { (await Bun.connect({ hostname: '127.0.0.1', port: ${port}, socket: { data() {} } })).end(); break } catch { await Bun.sleep(20) } }`,
+    ]
     const starting = startHarnessServers([{ command: command, port: port }], { cwd: cwd, reuse: false })
     const outcome = starting.then(() => 'started', (error: unknown) => (error instanceof Error ? error.message : String(error)))
-    await Bun.sleep(5)
+    // The server is started after the port was found free, so the other process takes the port only now.
+    for (let attempt = 0; attempt < 400 && (await Bun.file(marker).exists()) === false; attempt += 1) await Bun.sleep(25)
     const foreign = Bun.listen({ hostname: '127.0.0.1', port: port, socket: { data() {} } })
     try {
       expect(await outcome).toBe(
-        `\`${command.join(' ')}\` exited with status 0, and something else answers on port ${port}. ` +
+        `\`${command.join(' ')}\` exited with status 0 (or went to the background), and something else answers on port ${port}. ` +
         `Stop that process, or pass --reuse-servers to run the tests against it.`,
       )
       expect(await isListening(port)).toBe(true)
     } finally {
       foreign.stop(true)
     }
-  })
+  }, 20_000)
 
   test('records a server that exits while the tests run', async () => {
     const cwd = await temporaryDirectory()
@@ -193,6 +199,8 @@ describe('startHarnessServers', () => {
       for (let attempt = 0; attempt < 200 && servers.failure() === undefined; attempt += 1) await Bun.sleep(25)
       expect(servers.failure()).toBe(expected)
       expect(error.mock.calls).toEqual([[expected]])
+      // Its process group is over, so nothing may signal that id again.
+      expect(servers.groups()).toEqual([])
       await servers.stop()
     } finally {
       error.mockRestore()
@@ -208,7 +216,7 @@ describe('startHarnessServers', () => {
     expect(servers.failure()).toBeUndefined()
   })
 
-  test.skipIf(posixOnly)('kills a server that ignores SIGTERM, about two seconds after asking', async () => {
+  test.skipIf(notPosix)('kills a server that ignores SIGTERM, about two seconds after asking', async () => {
     const cwd = await temporaryDirectory()
     const port = freePort()
     const pidFile = join(cwd, 'server.pid')
@@ -224,7 +232,7 @@ describe('startHarnessServers', () => {
     expect(took).toBeLessThan(6000)
   }, 15_000)
 
-  test.skipIf(posixOnly)('stops the processes a server started, and reports its process group', async () => {
+  test.skipIf(notPosix)('stops the processes a server started, and reports its process group', async () => {
     const cwd = await temporaryDirectory()
     const port = freePort()
     const pidFile = join(cwd, 'listener.pid')
@@ -244,7 +252,7 @@ describe('startHarnessServers', () => {
     expect(await waitUntilExited(pid)).toBe(true)
   })
 
-  test.skipIf(posixOnly)('kills the servers when the process exits without stopping them, even while one is still starting', async () => {
+  test.skipIf(notPosix)('kills the servers when the process exits without stopping them, even while one is still starting', async () => {
     const cwd = await temporaryDirectory()
     const port = freePort()
     const neverListens = freePort()

@@ -92,7 +92,8 @@ export async function downloadArchive(url: string, options: { attempts?: number;
   for (let attempt = 1; ; attempt += 1) {
     let failure: string
     try {
-      const response = await fetch(url)
+      // The archive comes from this host or not at all.
+      const response = await fetch(url, { redirect: 'error' })
       if (response.status === 404) return undefined
       if (response.ok) return new Uint8Array(await response.arrayBuffer())
       failure = `HTTP ${response.status}`

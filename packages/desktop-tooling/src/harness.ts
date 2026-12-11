@@ -53,13 +53,15 @@ const hostModuleSchema = z.object({
 })
 
 export async function isListening(port: number): Promise<boolean> {
-  try {
-    const socket = await Bun.connect({ hostname: '127.0.0.1', port: port, socket: { data() {} } })
-    socket.end()
-    return true
-  } catch {
-    return false
-  }
+  const connecting = Bun.connect({ hostname: '127.0.0.1', port: port, socket: { data() {} } }).then(
+    (socket) => {
+      socket.end()
+      return true
+    },
+    () => false,
+  )
+  // A connect that neither succeeds nor is refused means something holds the port.
+  return Promise.race([connecting, Bun.sleep(1000).then(() => true)])
 }
 
 /** The test servers a run started. */
@@ -108,32 +110,41 @@ export async function startHarnessServers(
   }
 
   const ownGroup = process.platform !== 'win32'
-  const started: { child: ChildProcess; port: number; ended(): string | undefined }[] = []
+  interface Started {
+    child: ChildProcess
+    port: number
+    ended(): string | undefined
+    /** Nothing is left of the server's process group. Its id can go to another process, so it is never signalled again. */
+    released: boolean
+  }
+  const started: Started[] = []
   let stopping = false
   let failure: string | undefined
 
-  const signal = (child: ChildProcess, name: NodeJS.Signals | 0): boolean => {
-    if (child.pid === undefined) return false
+  const signal = (server: Started, name: NodeJS.Signals | 0): boolean => {
+    const { child } = server
+    if (child.pid === undefined || server.released) return false
     try {
       if (ownGroup) process.kill(-child.pid, name)
       else if (name === 0) return child.exitCode === null && child.signalCode === null
       else child.kill(name)
       return true
     } catch {
-      // Nothing is left in the group.
+      // Nothing is left in the group. A group outlives its leader while it has members, so only then is it over.
+      if (server.ended() !== undefined) server.released = true
       return false
     }
   }
   // A process that is exiting leaves its group a moment before its port closes, so each of the three is checked.
   const gone = async (): Promise<boolean> => {
     for (const server of started) {
-      if (signal(server.child, 0) || server.ended() === undefined || (await isListening(server.port))) return false
+      if (signal(server, 0) || server.ended() === undefined || (await isListening(server.port))) return false
     }
     return true
   }
   // `exit` listeners can't wait, and a server may ignore SIGTERM.
   const killAll = (): void => {
-    for (const { child } of started) signal(child, 'SIGKILL')
+    for (const server of started) signal(server, 'SIGKILL')
   }
   const waitUntilGone = async (timeout: number): Promise<void> => {
     const deadline = Date.now() + timeout
@@ -141,7 +152,7 @@ export async function startHarnessServers(
   }
   const stop = async (): Promise<void> => {
     stopping = true
-    for (const { child } of started) signal(child, 'SIGTERM')
+    for (const server of started) signal(server, 'SIGTERM')
     await waitUntilGone(STOP_GRACE)
     killAll()
     // Once they are gone, their ports and working directory are free.
@@ -161,9 +172,16 @@ export async function startHarnessServers(
       child.unref()
       let ended: string | undefined
       let listening = false
+      const entry: Started = { child: child, port: server.port, ended: () => ended, released: false }
+      started.push(entry)
       const exited = new Promise<void>((resolve) => {
         const finish = (how: string): void => {
           ended ??= how
+          // The server ended on its own: what it started goes now, while the group's id is still its own.
+          if (stopping === false) {
+            signal(entry, 'SIGKILL')
+            entry.released = true
+          }
           if (listening && stopping === false) {
             failure ??= `\`${command}\` ${how} while the tests were running, so they ran without the server on port ${server.port}.`
             console.error(failure)
@@ -173,7 +191,6 @@ export async function startHarnessServers(
         child.once('exit', (code, signalName) => finish(`exited with ${signalName ?? `status ${code}`}`))
         child.once('error', (error) => finish(`could not be started (${error.message})`))
       })
-      started.push({ child: child, port: server.port, ended: () => ended })
 
       const deadline = Date.now() + startTimeout
       while ((await isListening(server.port)) === false) {
@@ -185,7 +202,7 @@ export async function startHarnessServers(
       await Promise.race([exited, Bun.sleep(BIND_SETTLE)])
       if (ended !== undefined) {
         throw new Error(
-          `\`${command}\` ${ended}, and something else answers on port ${server.port}. ` +
+          `\`${command}\` ${ended} (or went to the background), and something else answers on port ${server.port}. ` +
           `Stop that process, or pass --reuse-servers to run the tests against it.`,
         )
       }
@@ -198,7 +215,7 @@ export async function startHarnessServers(
   return {
     stop: stop,
     failure: () => failure,
-    groups: () => (ownGroup ? started.flatMap(({ child }) => (child.pid === undefined ? [] : [child.pid])) : []),
+    groups: () => (ownGroup ? started.flatMap(({ child, released }) => (child.pid === undefined || released ? [] : [child.pid])) : []),
   }
 }
 
