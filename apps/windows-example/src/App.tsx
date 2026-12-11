@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
 import { createBottomTabNavigator, NavigationContainer } from 'nitro-ui-navigation'
 import { Application, Image, MaskedView, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { Fonts, type Label } from 'nitro-ui-renderer/hybrids'
 import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
 import { GesturesScreen } from './GesturesScreen'
 import { InputScreen } from './InputScreen'
 import { MotionScreen } from './MotionScreen'
+import { probeActions, probeState } from './probeState'
 import { ScrollScreen } from './ScrollScreen'
 import { useExampleTheme } from './theme'
 
@@ -40,8 +42,43 @@ const maskGradient = {
   end: { x: 1, y: 0.5 },
 }
 
+/** Names `Text.font` must refuse before touching the file system: path separators, a drive, a UNC host (one that cannot exist). */
+const notFontNames = ['..\\..\\nitro-selftest', 'C:\\nitro-selftest', '\\\\nitro-selftest.invalid\\share\\font', 'fonts/nitro-selftest', '..']
+
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
 function GalleryScreen() {
   const theme = useExampleTheme()
+  const abelRef = useRef<Label | null>(null)
+  useEffect(() => {
+    // Through the JS bindings, for the native self-test: names that are not font names, and bytes that are not a font.
+    probeActions.galleryFonts = () => {
+      const label = abelRef.current
+      if (label == null) {
+        throw new Error('The Abel label is not mounted.')
+      }
+      const original = label.font
+      const refusals = notFontNames.map((name) => {
+        try {
+          label.font = name
+          return `${name}: accepted`
+        } catch (error) {
+          return `${name}: ${errorMessage(error)}`
+        }
+      })
+      label.font = original
+      probeState.fonts.refusals = refusals.join('\n')
+      try {
+        Fonts.registerFont('nitro-selftest-invalid', new Uint8Array(64).fill(7).buffer)
+        probeState.fonts.invalid = 'accepted'
+      } catch (error) {
+        probeState.fonts.invalid = errorMessage(error)
+      }
+    }
+    return () => {
+      delete probeActions.galleryFonts
+    }
+  }, [])
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: 24, gap: 16 }}>
       <Image image={logo} layout={{ width: 112, height: 50 }} />
@@ -50,7 +87,7 @@ function GalleryScreen() {
           Glass card
         </Text>
       </LiquidGlassView>
-      <Text font={abelFont} fontSize={22} color={theme.textStrong}>
+      <Text ref={abelRef} font={abelFont} fontSize={22} color={theme.textStrong}>
         Abel Regular
       </Text>
       <Text fontSize={13} numberOfLines={3} color={theme.textMuted} layout={{ width: 220 }}>

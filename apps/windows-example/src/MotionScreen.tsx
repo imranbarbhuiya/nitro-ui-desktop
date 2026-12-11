@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimationCurve, type Animator, TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer'
-import { probeState } from './probeState'
+import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
 
 /** A tappable chip that calls the latest `onPress`. */
@@ -67,13 +67,13 @@ export function MotionScreen() {
     report()
   }
 
-  const spring = () => {
+  const spring = (duration = 0.8) => {
     const box = boxRef.current
     if (box == null) {
       return
     }
     moved.current = !moved.current
-    const next = box.animateSpring(0.8, 0.5, () => {
+    const next = box.animateSpring(duration, 0.5, () => {
       box.setTranslation(moved.current ? 160 : 0, 0, 0)
       box.setScale(moved.current ? 1.25 : 1, moved.current ? 1.25 : 1, 1)
     })
@@ -97,6 +97,46 @@ export function MotionScreen() {
     report()
   }
 
+  const stop = (keepPosition: boolean) => {
+    animator.current?.stopAnimation(keepPosition)
+    report()
+  }
+
+  /** A 2 s fade whose animations callback stops its own animator: the fade applies at once, or with `keepPosition` not at all. */
+  const stopInside = (keepPosition: boolean) => {
+    const box = boxRef.current
+    if (box == null) {
+      return
+    }
+    const target = faded.current ? 1 : 0.25
+    const next = box.animate(2, AnimationCurve.Linear, () => {
+      box.opacity = target
+      next.stopAnimation(keepPosition)
+    })
+    next.startAnimation()
+    animator.current = next
+    if (!keepPosition) {
+      faded.current = !faded.current
+    }
+    report()
+  }
+
+  // What the buttons do, for the native self-test: pausing or stopping a run partway through UI Automation can land late on a slow machine.
+  probeActions.motionFade = (duration, delay) => fade(duration, delay)
+  probeActions.motionSpring = (duration) => spring(duration)
+  probeActions.motionPause = () => animator.current?.pauseAnimation()
+  probeActions.motionResume = () => animator.current?.startAnimation()
+  probeActions.motionStop = (keepPosition) => stop(keepPosition !== 0)
+  probeActions.motionStopInside = (keepPosition) => stopInside(keepPosition !== 0)
+  useEffect(
+    () => () => {
+      for (const name of ['motionFade', 'motionSpring', 'motionPause', 'motionResume', 'motionStop', 'motionStopInside']) {
+        delete probeActions[name]
+      }
+    },
+    [],
+  )
+
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12 }}>
       <View style={{ background: theme.card, cornerRadius: 12, borderColor: theme.border }} layout={{ height: 150, padding: 16, gap: 8, borderWidth: 1 }}>
@@ -114,24 +154,12 @@ export function MotionScreen() {
       <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Action label="Fade" onPress={() => fade(0.6)} />
         <Action label="Fade later" onPress={() => fade(0.6, 0.4)} />
-        <Action label="Spring" onPress={spring} />
+        <Action label="Spring" onPress={() => spring()} />
         <Action label="Spin (throws)" onPress={spinThrowing} />
         <Action label="Pause" onPress={() => animator.current?.pauseAnimation()} />
         <Action label="Resume" onPress={() => animator.current?.startAnimation()} />
-        <Action
-          label="Stop here"
-          onPress={() => {
-            animator.current?.stopAnimation(true)
-            report()
-          }}
-        />
-        <Action
-          label="Finish now"
-          onPress={() => {
-            animator.current?.stopAnimation(false)
-            report()
-          }}
-        />
+        <Action label="Stop here" onPress={() => stop(true)} />
+        <Action label="Finish now" onPress={() => stop(false)} />
         <Action label={boxShown ? 'Remove box' : 'Show box'} onPress={() => setBoxShown((shown) => !shown)} />
         <Action label="Slow fade" onPress={() => fade(30)} />
       </View>

@@ -30,21 +30,29 @@ export const probeState = {
     press: '',
     pan: '',
     row: '',
+    /** The pan of the area around the puck, and the long press of its "Hold to hide" chip. */
+    area: '',
+    hold: '',
+    /** Taps on the "Tap to dismiss" chip, which hides it for a moment. */
+    dismissTaps: 0,
     /** Taps on the long-press card and on the puck, the card's double taps and the puck's two-finger taps. */
     cardTaps: 0,
     puckTaps: 0,
     cardDoubleTaps: 0,
     puckPairTaps: 0,
-    /** The pan's latest translation in the pan area, its top speed (points per second) and most contacts. */
+    /** The pan's latest translation in the pan area, its top speed in the latest drag (points per second) and most contacts. */
     panX: 0,
     panY: 0,
     panSpeed: 0,
     panTouches: 0,
+    /** The pan's speed (points per second) when it ended. */
+    panEndSpeed: 0,
   },
   keys: {
-    /** Presses the root controller's key listeners saw: K, Ctrl+K (`command`), Escape. */
+    /** Presses the root controller's key listeners saw: K, Ctrl+K (`command`), Ctrl+Alt+K, Escape. */
     k: 0,
     commandK: 0,
+    controlAltK: 0,
     escape: 0,
   },
   motion: {
@@ -54,4 +62,16 @@ export const probeState = {
     scale: 1,
     rotation: 0,
   },
+  fonts: {
+    /** What `Text.font` said to each name that is not a font name, one line each, once `galleryFonts` ran. */
+    refusals: '',
+    /** What `Fonts.registerFont` said to bytes that are not a font. */
+    invalid: '',
+  },
 }
+
+/**
+ Actions the native self-test runs through `globalThis.nitroWindowsExample.act(name, ...args)`, registered by the
+ screens while they are shown: what a button does, without the latency of pressing it through UI Automation.
+ */
+export const probeActions: Record<string, (...args: number[]) => void> = {}

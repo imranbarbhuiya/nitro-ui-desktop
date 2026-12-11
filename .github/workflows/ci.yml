@@ -276,7 +276,7 @@ jobs:
 
       - name: Run Debug self-test
         working-directory: apps/windows-example
-        # The self-test ends itself within 90 s; this bounds a hang before it starts (a launch that never shows a window).
+        # The self-test ends itself within 240 s; this bounds a hang before it starts (a launch that never shows a window).
         timeout-minutes: 10
         run: |
           NITRO_WINDOWS_SELF_TEST=1 \
@@ -284,19 +284,43 @@ jobs:
             NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-debug-screenshots" \
             bun run nitro-ui-windows run --attach --skip-build
 
+      - name: Fail on skipped Debug self-test checks
+        # A skip means injected input could not reach the window (another window covered it, or it was not in front).
+        run: |
+          bun -e '
+            const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            console.log(`Debug self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
+            if (data.checksSkipped !== 0) {
+              console.error("::error::Skipped self-test checks:\n" + data.skipped.join("\n"));
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/windows-debug-selftest.json"
+
       - name: Build Release windows-example
         working-directory: apps/windows-example
         run: bun run nitro-ui-windows build --release
 
       - name: Run Release self-test
         working-directory: apps/windows-example
-        # The self-test ends itself within 90 s; this bounds a hang before it starts (a launch that never shows a window).
+        # The self-test ends itself within 240 s; this bounds a hang before it starts (a launch that never shows a window).
         timeout-minutes: 10
         run: |
           NITRO_WINDOWS_SELF_TEST=1 \
             NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-release-selftest.json" \
             NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-release-screenshots" \
             bun run nitro-ui-windows run --attach --skip-build --release
+
+      - name: Fail on skipped Release self-test checks
+        # A skip means injected input could not reach the window (another window covered it, or it was not in front).
+        run: |
+          bun -e '
+            const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            console.log(`Release self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
+            if (data.checksSkipped !== 0) {
+              console.error("::error::Skipped self-test checks:\n" + data.skipped.join("\n"));
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/windows-release-selftest.json"
 
       - name: Verify the Release build has no development-only code
         working-directory: apps/windows-example

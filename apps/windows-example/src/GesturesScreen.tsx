@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   GestureRecognizerState,
   LongPressGestureRecognizer,
@@ -7,10 +7,11 @@ import {
   ScrollViewContent,
   TapGestureRecognizer,
   Text,
+  TextInput,
   View,
   type ViewRef,
 } from 'nitro-ui-renderer'
-import { probeState } from './probeState'
+import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
 
 const stateNames: Record<GestureRecognizerState, string> = {
@@ -23,7 +24,7 @@ const stateNames: Record<GestureRecognizerState, string> = {
 }
 
 /** Appends a reported state to one of the probe's state lists. */
-function record(list: 'press' | 'pan' | 'row', state: GestureRecognizerState) {
+function record(list: 'press' | 'pan' | 'row' | 'area' | 'hold', state: GestureRecognizerState) {
   const gestures = probeState.gestures
   gestures[list] = gestures[list] === '' ? stateNames[state] : `${gestures[list]},${stateNames[state]}`
 }
@@ -32,7 +33,8 @@ const rows = Array.from({ length: 12 }, (_, index) => index + 1)
 
 /**
  * A card with a long press, a tap and a double tap, a puck to drag (a pan, a tap and a two-finger tap) around its area, and a scroll view whose first
- * row has a long press, which the scroll view cancels when a touch drag scrolls it.
+ * row has a long press, which the scroll view cancels when a touch drag scrolls it. The area has a pan of its own, and holds a chip that a tap hides,
+ * one that a long press hides (each comes back after a moment) and a text field: their gestures and text selection take the pointer from the area's pan.
  */
 export function GesturesScreen() {
   const theme = useExampleTheme()
@@ -41,6 +43,8 @@ export function GesturesScreen() {
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const [pressLabel, setPressLabel] = useState('Hold, tap or double-tap me')
   const [panLabel, setPanLabel] = useState('Drag the puck')
+  const [dismissShown, setDismissShown] = useState(true)
+  const [holdShown, setHoldShown] = useState(true)
 
   const cardGestures = useMemo(() => {
     const press = new LongPressGestureRecognizer()
@@ -74,10 +78,16 @@ export function GesturesScreen() {
       const velocity = recognizer.velocity(area)
       const gestures = probeState.gestures
       record('pan', recognizer.state)
+      if (recognizer.state === GestureRecognizerState.Began) {
+        gestures.panSpeed = 0
+      }
       gestures.panX = translation.x
       gestures.panY = translation.y
       gestures.panSpeed = Math.max(gestures.panSpeed, Math.hypot(velocity.x, velocity.y))
       gestures.panTouches = Math.max(gestures.panTouches, recognizer.numberOfTouches)
+      if (recognizer.state === GestureRecognizerState.Ended) {
+        gestures.panEndSpeed = Math.hypot(velocity.x, velocity.y)
+      }
       const next = { x: restingOffset.current.x + translation.x, y: restingOffset.current.y + translation.y }
       if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
         restingOffset.current = next
@@ -96,6 +106,54 @@ export function GesturesScreen() {
       setPanLabel(`Two-finger taps: ${probeState.gestures.puckPairTaps}`)
     }
     return [pan, tap, pairTap]
+  }, [])
+
+  // With `replaceArea` armed, the area's pan beginning makes React give the area a new pan while the old one is active.
+  const replaceArea = useRef(false)
+  const [areaVersion, setAreaVersion] = useState(0)
+  const areaGestures = useMemo(() => {
+    const pan = new PanGestureRecognizer()
+    pan.onPan = (recognizer) => {
+      record('area', recognizer.state)
+      if (recognizer.state === GestureRecognizerState.Began && replaceArea.current) {
+        replaceArea.current = false
+        setAreaVersion((version) => version + 1)
+      }
+    }
+    return [pan]
+  }, [areaVersion])
+  useEffect(() => {
+    probeActions.gesturesReplaceArea = () => {
+      replaceArea.current = true
+    }
+    return () => {
+      delete probeActions.gesturesReplaceArea
+    }
+  }, [])
+
+  const dismissGestures = useMemo(() => {
+    const tap = new TapGestureRecognizer()
+    tap.onTap = (_recognizer, view) => {
+      probeState.gestures.dismissTaps++
+      // Out of the tree at once, inside the callback, as imperative code would; React's removal follows.
+      view.parent?.removeChild(view)
+      setDismissShown(false)
+      setTimeout(() => setDismissShown(true), 600)
+    }
+    return [tap]
+  }, [])
+
+  const holdGestures = useMemo(() => {
+    const press = new LongPressGestureRecognizer()
+    press.onLongPress = (recognizer, view) => {
+      record('hold', recognizer.state)
+      if (recognizer.state === GestureRecognizerState.Began) {
+        view.parent?.removeChild(view)
+        setHoldShown(false)
+        setTimeout(() => setHoldShown(true), 600)
+      }
+    }
+    return [press]
   }, [])
 
   const rowGestures = useMemo(() => {
@@ -117,18 +175,48 @@ export function GesturesScreen() {
           {pressLabel}
         </Text>
       </View>
-      <View ref={areaRef} style={{ background: theme.card, cornerRadius: 12, borderColor: theme.border }} layout={{ flex: 1, padding: 12, gap: 8, borderWidth: 1 }}>
+      <View
+        ref={areaRef}
+        style={{ background: theme.card, cornerRadius: 12, borderColor: theme.border }}
+        layout={{ flex: 1, padding: 12, gap: 8, borderWidth: 1 }}
+        gestureRecognizers={areaGestures}
+      >
         <Text fontSize={13} color={theme.textMuted}>
           {panLabel}
         </Text>
-        <View
-          style={{ background: '#6366f1', cornerRadius: 28, translateX: offset.x, translateY: offset.y }}
-          layout={{ width: 112, height: 56, justifyContent: 'center', alignItems: 'center' }}
-          gestureRecognizers={puckGestures}
-        >
-          <Text fontSize={13} fontWeight="semibold" color="#ffffff">
-            Drag me
-          </Text>
+        <View layout={{ flex: 1, flexDirection: 'row', gap: 12 }}>
+          <View layout={{ flex: 1 }}>
+            <View
+              style={{ background: '#6366f1', cornerRadius: 28, translateX: offset.x, translateY: offset.y }}
+              layout={{ width: 112, height: 56, justifyContent: 'center', alignItems: 'center' }}
+              gestureRecognizers={puckGestures}
+            >
+              <Text fontSize={13} fontWeight="semibold" color="#ffffff">
+                Drag me
+              </Text>
+            </View>
+          </View>
+          <View layout={{ width: 240, gap: 8 }}>
+            <View layout={{ height: 36 }}>
+              {dismissShown ? (
+                <View style={{ background: theme.chip, cornerRadius: 8 }} layout={{ height: 36, justifyContent: 'center', alignItems: 'center' }} gestureRecognizers={dismissGestures}>
+                  <Text fontSize={13} color={theme.textStrong}>
+                    Tap to dismiss
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <View layout={{ height: 36 }}>
+              {holdShown ? (
+                <View style={{ background: theme.chip, cornerRadius: 8 }} layout={{ height: 36, justifyContent: 'center', alignItems: 'center' }} gestureRecognizers={holdGestures}>
+                  <Text fontSize={13} color={theme.textStrong}>
+                    Hold to hide
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <TextInput defaultValue="Drag across this text to select it" />
+          </View>
         </View>
       </View>
       <ScrollView style={{ background: theme.card, cornerRadius: 12, borderColor: theme.border }} layout={{ flex: 0, height: 120, borderWidth: 1 }}>
