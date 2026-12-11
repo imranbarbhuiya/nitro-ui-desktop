@@ -75,8 +75,9 @@ export const probeState = {
     reorders: 0,
     order: '',
     itemTaps: 0,
-    /** Taps of the text field's own tap recognizer. */
+    /** Taps of the text field's own tap recognizer, and the pan states of the view around the text field. */
     inputTaps: 0,
+    inputAreaPan: '',
     /** Taps and pan states of the view around the scroll view. */
     outerTaps: 0,
     outerPan: '',

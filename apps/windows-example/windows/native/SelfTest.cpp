@@ -36,6 +36,7 @@
 #pragma comment(lib, "advapi32")
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -2879,8 +2880,12 @@ private:
         });
   }
 
-  /** A drag of the list's first item, which React moves to the end while the list's pan is on: the pan carries on. */
-  void checkReorder(const std::string& device, const std::string& expectedOrder, std::function<void(Done, std::function<void(Done)>)> drag, Done next) {
+  /**
+   A drag of the list's first item (`moved`), which React moves to the end while the list's pan is on, ending below the
+   list: the pan carries on and ends where the pointer lifts, which only the moved item's capture sees. Then the moved
+   item still takes a tap (no contact of the drag is left on it).
+   */
+  void checkReorder(const std::string& device, bool mouse, const std::string& moved, const std::string& expectedOrder, Done next) {
     const std::string before = probeString("nesting.listPan");
     const double reorders = probeNumber("nesting.reorders");
     const auto error = actInJs("nestingReorderOnPan", {});
@@ -2890,47 +2895,83 @@ private:
       next();
       return;
     }
-    drag(next, [this, name, before, reorders, expectedOrder](Done next) {
+    // Whether the moved item holds the pointer capture once it is back in the list, sampled while the drag goes on.
+    auto capture = std::make_shared<std::pair<bool, bool>>(false, false);  // sampled after the move, captured then
+    auto polling = std::make_shared<bool>(true);
+    std::shared_ptr<std::function<void()>> poll = std::make_shared<std::function<void()>>();
+    *poll = [capture, polling, poll, moved, reorders] {
+      if (!*polling) {
+        return;
+      }
+      if (probeNumber("nesting.reorders") > reorders) {
+        if (auto* item = nestingItem(moved)) {
+          const auto captures = item->native().element.PointerCaptures();
+          capture->first = true;
+          capture->second = capture->second || (captures != nullptr && captures.Size() > 0);
+        }
+      }
+      AppHost::after(16, [poll] { (*poll)(); });
+    };
+    (*poll)();
+    const auto start = pointIn(*nestingItem(moved), 0.3, 0.5);
+    const POINT end{start.x + pixels(120), start.y + pixels(200)};
+    const auto then = [this, name, before, reorders, expectedOrder, moved, mouse, device, capture, polling](Done next) {
       waitUntil([before] {
         const auto states = appended("nesting.listPan", before);
         return states.ends_with("ended") || states.ends_with("cancelled");
       },
-                [this, next, name, before, reorders, expectedOrder](bool met) {
+                [this, next, name, before, reorders, expectedOrder, moved, mouse, device, capture, polling](bool met) {
+                  *polling = false;
                   const auto states = appended("nesting.listPan", before);
                   record(name,
                          met && probeNumber("nesting.reorders") == reorders + 1 && probeString("nesting.order") == expectedOrder &&
                              states.starts_with("began,changed") && states.ends_with("ended") && states.find("cancelled") == std::string::npos &&
-                             closeTo(probeNumber("nesting.listPanX"), 120) && closeTo(probeNumber("nesting.listPanY"), 30),
-                         format("pan states \"%s\", translation %.1f, %.1f, reorders %.0f -> %.0f, order %s", states.c_str(), probeNumber("nesting.listPanX"),
-                                probeNumber("nesting.listPanY"), reorders, probeNumber("nesting.reorders"), probeString("nesting.order").c_str()) +
+                             closeTo(probeNumber("nesting.listPanX"), 120) && closeTo(probeNumber("nesting.listPanY"), 200),
+                         format("pan states \"%s\", translation %.1f, %.1f, reorders %.0f -> %.0f, order %s; the moved item %s the pointer captured",
+                                states.c_str(), probeNumber("nesting.listPanX"), probeNumber("nesting.listPanY"), reorders,
+                                probeNumber("nesting.reorders"), probeString("nesting.order").c_str(),
+                                !capture->first ? "was not sampled with" : capture->second ? "had" : "did not have") +
                              waited(met));
-                  next();
+                  checkMovedItemTap(device, mouse, moved, next);
                 });
-    });
+    };
+    if (mouse) {
+      mouseStep("nesting: a mouse drag on a list item that React moves", mouseDrag(start, end, 20), next, then);
+    } else {
+      gestureStep("nesting: a touch drag on a list item that React moves", pointerScript(PT_TOUCH, {start}, {end.x - start.x, end.y - start.y}, 0, 20),
+                  next, then);
+    }
+  }
+
+  void checkMovedItemTap(const std::string& device, bool mouse, const std::string& moved, Done next) {
+    const std::string name = "nesting: the moved item takes a " + device + " tap after the drag";
+    auto* item = nestingItem(moved);
+    if (item == nullptr) {
+      record(name, false, "the item is not shown");
+      next();
+      return;
+    }
+    const double taps = probeNumber("nesting.itemTaps");
+    const auto point = pointIn(*item, 0.5, 0.5);
+    const auto then = [this, name, taps](Done next) {
+      waitUntil([taps] { return probeNumber("nesting.itemTaps") == taps + 1; }, [this, next, name, taps](bool met) {
+        record(name, met, format("taps %.0f -> %.0f", taps, probeNumber("nesting.itemTaps")) + waited(met));
+        next();
+      });
+    };
+    if (mouse) {
+      mouseStep(name, mouseClick(point), next, then);
+    } else {
+      gestureStep(name, pointerScript(PT_TOUCH, {point}, {0, 0}, 2, 0), next, then);
+    }
   }
 
   void checkReorderTouch(Done done) {
-    auto* item = nestingItem("A");
-    const auto start = pointIn(*item, 0.3, 0.5);
-    checkReorder(
-        "touch", "BCA",
-        [this, start](Done next, std::function<void(Done)> then) {
-          gestureStep("nesting: a touch drag on a list item that React moves", pointerScript(PT_TOUCH, {start}, {pixels(120), pixels(30)}, 0, 20), next,
-                      then);
-        },
-        [this, done] { checkReorderMouse(done); });
+    checkReorder("touch", false, "A", "BCA", [this, done] { checkReorderMouse(done); });
   }
 
   void checkReorderMouse(Done done) {
-    auto* item = nestingItem("B");
-    const auto start = pointIn(*item, 0.3, 0.5);
-    const POINT end{start.x + pixels(120), start.y + pixels(30)};
-    checkReorder(
-        "mouse", "CAB",
-        [this, start, end](Done next, std::function<void(Done)> then) {
-          mouseStep("nesting: a mouse drag on a list item that React moves", mouseDrag(start, end, 20), next, then);
-        },
-        [this, done] { checkInputOwnTap(done); });
+    checkReorder("mouse", true, "B", "CAB", [this, done] { checkInputOwnTap(done); });
   }
 
   void checkInputOwnTap(Done done) {
@@ -2968,7 +3009,7 @@ private:
     for (const auto& [event, handler] : handlers) {
       element.AddHandler(event, handler, true);
     }
-    mouseStep(name, mouseClick(pointIn(*input, 0.5, 0.5)), [this, done] { checkOuterTouchTap(done); }, [this, name, taps, events, element, handlers](Done next) {
+    mouseStep(name, mouseClick(pointIn(*input, 0.5, 0.5)), [this, done] { checkInputAreaDrag(done); }, [this, name, taps, events, element, handlers](Done next) {
       waitUntil([taps] { return probeNumber("nesting.inputTaps") == taps + 1; }, [this, next, name, taps, events, element, handlers](bool met) {
         for (const auto& [event, handler] : handlers) {
           element.RemoveHandler(event, handler);
@@ -2976,6 +3017,53 @@ private:
         record(name, met, format("taps %.0f -> %.0f; events %s", taps, probeNumber("nesting.inputTaps"), events->c_str()) + waited(met));
         next();
       });
+    });
+  }
+
+  void checkInputSlideOff(Done done) {
+    // A touch pressed on the text field (its text box takes the press, so no view captures it) slides off the field and
+    // lifts there: the next tap on the field is a one-finger tap, with nothing left of the first touch.
+    auto* input = nestingInput();
+    const auto start = pointIn(*input, 0.5, 0.5);
+    const std::string name = "nesting: after a touch slid off the text field and lifted, a tap on the field fires its tap";
+    gestureStep("nesting: a touch drag off the text field", pointerScript(PT_TOUCH, {start}, {0, pixels(200)}, 0, 20), [this, done] { checkOuterTouchTap(done); },
+                [this, name](Done next) {
+                  auto* input = nestingInput();
+                  const double taps = probeNumber("nesting.inputTaps");
+                  gestureStep(name, pointerScript(PT_TOUCH, {pointIn(*input, 0.5, 0.5)}, {0, 0}, 2, 0), next, [this, name, taps](Done next) {
+                    waitUntil([taps] { return probeNumber("nesting.inputTaps") == taps + 1; }, [this, next, name, taps](bool met) {
+                      // A touch selection in a text box shows its command flyout: closed, so it takes no later input.
+                      size_t popups = 0;
+                      for (auto popup : winrt::Microsoft::UI::Xaml::Media::VisualTreeHelper::GetOpenPopupsForXamlRoot(
+                               AppHost::rootView()->native().element.XamlRoot())) {
+                        popup.IsOpen(false);
+                        ++popups;
+                      }
+                      record(name, met, format("taps %.0f -> %.0f; %zu popups closed after", taps, probeNumber("nesting.inputTaps"), popups) + waited(met));
+                      next();
+                    });
+                  });
+                });
+  }
+
+  void checkInputAreaDrag(Done done) {
+    // A mouse drag from inside the text field (which has a tap) pans the view around the field; the text box lets the
+    // mouse capture go as the button comes up, which does not cancel that pan.
+    auto* input = nestingInput();
+    const auto start = pointIn(*input, 0.3, 0.5);
+    const POINT end{start.x + pixels(30), start.y};
+    const std::string before = probeString("nesting.inputAreaPan");
+    const std::string name = "nesting: a mouse drag from inside a text field with a tap pans the view around it, to Ended";
+    mouseStep(name, mouseDrag(start, end, 10), [this, done] { checkInputSlideOff(done); }, [this, name, before](Done next) {
+      waitUntil([before] {
+        const auto states = appended("nesting.inputAreaPan", before);
+        return states.ends_with("ended") || states.ends_with("cancelled");
+      },
+                [this, next, name, before](bool met) {
+                  const auto states = appended("nesting.inputAreaPan", before);
+                  record(name, met && states.starts_with("began,changed") && states.ends_with("ended"), format("pan states \"%s\"", states.c_str()) + waited(met));
+                  next();
+                });
     });
   }
 
@@ -3024,7 +3112,97 @@ private:
   void checkOuterTouchTap(Done done) {
     checkOuterTap("touch", false, [this, done] {
       checkOuterTap("mouse", true, [this, done] {
-        checkOuterPan("touch", false, [this, done] { checkOuterPan("mouse", true, done); });
+        checkOuterPan("touch", false, [this, done] { checkOuterPan("mouse", true, [this, done] { checkNestedScrolls(done); }); });
+      });
+    });
+  }
+
+
+  // A scroll view inside one that scrolls the other way: a carousel in a feed, a list in a pager.
+  static WinView* enclosingScroll(WinView* view) {
+    for (auto node = view == nullptr ? nullptr : view->parentView(); node != nullptr; node = node->parentView()) {
+      if (std::string_view(node->typeName()) == "ScrollView") {
+        return node.get();
+      }
+    }
+    return nullptr;
+  }
+  static WinView* labelled(const std::string& text) {
+    auto* label = findLabel(text);
+    return label == nullptr || hiddenInTree(*label) ? nullptr : label->parentView().get();
+  }
+
+  struct ScrollPair {
+    WinView* start;
+    WinView* inner;
+    WinView* outer;
+  };
+  static ScrollPair carouselInFeed() {
+    auto* slide = labelled("Slide 2");
+    auto* carousel = enclosingScroll(slide);
+    return {slide, carousel, enclosingScroll(carousel)};
+  }
+  static ScrollPair listInPager() {
+    auto* entry = labelled("Entry 2");
+    auto* list = enclosingScroll(entry);
+    return {entry, list, enclosingScroll(list)};
+  }
+
+  /**
+   A touch drag by `delta` points from the middle of `pair.start`: `outerAxis` expects the outer scroll view to scroll
+   (the drag runs across the inner one's axis), otherwise the inner one.
+   */
+  void checkNestedScroll(const std::string& name, std::function<ScrollPair()> find, POINT delta, bool outerAxis, Done next) {
+    const auto pair = find();
+    if (pair.start == nullptr || pair.inner == nullptr || pair.outer == nullptr) {
+      record(name, false, "the scroll views are not shown");
+      next();
+      return;
+    }
+    for (auto* view : {pair.inner, pair.outer}) {
+      view->native().scroller.ChangeView(0.0, 0.0, nullptr, true);
+    }
+    const auto offsets = [find] {
+      const auto pair = find();
+      const auto& inner = pair.inner->native().scroller;
+      const auto& outer = pair.outer->native().scroller;
+      return std::array<double, 4>{inner.HorizontalOffset(), inner.VerticalOffset(), outer.HorizontalOffset(), outer.VerticalOffset()};
+    };
+    waitUntil(
+        [offsets] {
+          const auto now = offsets();
+          return now[0] == 0 && now[1] == 0 && now[2] == 0 && now[3] == 0;
+        },
+        [this, name, find, delta, outerAxis, offsets, next](bool) {
+          const auto pair = find();
+          const auto start = pointIn(*pair.start, 0.5, 0.5);
+          gestureStep(name, pointerScript(PT_TOUCH, {start}, {pixels(delta.x), pixels(delta.y)}, 0, 20), next,
+                      [this, name, outerAxis, offsets](Done next) {
+                        // The scrolled offset: the axis the drag ran along, on the scroll view expected to take it.
+                        const auto scrolled = [offsets, outerAxis] {
+                          const auto now = offsets();
+                          return outerAxis ? std::max(now[2], now[3]) : std::max(now[0], now[1]);
+                        };
+                        waitUntil([scrolled] { return scrolled() > 100; }, [this, name, offsets, next](bool met) {
+                          const auto now = offsets();
+                          record(name, met,
+                                 format("inner offset %.0f, %.0f; outer offset %.0f, %.0f", now[0], now[1], now[2], now[3]) + waited(met));
+                          next();
+                        });
+                      });
+        });
+  }
+
+  void checkNestedScrolls(Done done) {
+    checkNestedScroll("nesting: a vertical touch drag on a horizontal scroll view inside a vertical one scrolls the outer one", carouselInFeed,
+                      {0, -160}, true, [this, done] {
+      checkNestedScroll("nesting: a horizontal touch drag on a vertical scroll view inside a horizontal one scrolls the outer one", listInPager,
+                        {-160, 0}, true, [this, done] {
+        checkNestedScroll("nesting: a horizontal touch drag on a horizontal scroll view inside a vertical one scrolls the inner one",
+                          carouselInFeed, {-160, 0}, false, [this, done] {
+          checkNestedScroll("nesting: a vertical touch drag on a vertical scroll view inside a horizontal one scrolls the inner one", listInPager,
+                            {0, -160}, false, done);
+        });
       });
     });
   }
@@ -3358,33 +3536,78 @@ private:
     });
   }
 
-  void checkInputCompositionOrder(Done done, std::shared_ptr<margelo::nitro::renderer::HybridTextInput> name) {
-    // Composing keystrokes in the order XAML raises their events: TextChanged, then the TextCompositionChanged with the
-    // new marked range (simulated: no IME is installed). Each keystroke reaches selection listeners with its marked range,
-    // then text listeners once, with the same range, as on iOS.
-    const auto original = name->getText();
+  /**
+   Composing keystrokes, simulated (no IME is installed): each reaches text listeners once, then selection listeners,
+   both with its marked range, as on iOS. `textFirst` raises each keystroke's TextChanged before its
+   TextCompositionChanged, otherwise after it; which order XAML uses is not something this test can see without an IME,
+   so both are checked. Calls `then` with the events of the two keystrokes once queued tasks ran.
+   */
+  void composeTwoKeystrokes(std::shared_ptr<margelo::nitro::renderer::HybridTextInput> name, bool textFirst,
+                            std::function<void(std::string, std::string)> then) {
     auto box = name->native().textBox;
+    const auto since = [](const std::string& now, const std::string& before) { return now.rfind(before, 0) == 0 ? now.substr(before.size()) : now; };
     name->compositionStarted(0, 0);
     const std::string started = probeString("input.nameEvents");
-    box.Text(L"k");
+    const auto keystroke = [this, name, box, textFirst](const wchar_t* text, int32_t length, std::function<void()> next) {
+      box.Text(text);
+      if (textFirst) {
+        name->textChanged();
+        name->compositionChanged(0, length);
+      } else {
+        name->compositionChanged(0, length);
+        name->textChanged();
+      }
+      // Any task the keystroke queued runs before this one.
+      auto settled = std::make_shared<bool>(false);
+      margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
+      waitUntil([settled] { return *settled; }, [next](bool) { next(); });
+    };
+    keystroke(L"k", 1, [this, name, keystroke, started, since, then] {
+      const std::string first = probeString("input.nameEvents");
+      keystroke(L"ka", 2, [this, name, started, first, since, then] {
+        const std::string second = probeString("input.nameEvents");
+        name->compositionEnded();
+        auto settled = std::make_shared<bool>(false);
+        margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
+        waitUntil([settled] { return *settled; }, [started, first, second, since, then](bool) { then(since(first, started), since(second, first)); });
+      });
+    });
+  }
+
+  void checkInputCompositionOrder(Done done, std::shared_ptr<margelo::nitro::renderer::HybridTextInput> name) {
+    const auto original = name->getText();
+    composeTwoKeystrokes(name, true, [this, done, name, original](std::string first, std::string second) {
+      record("input: a composing keystroke reaches text listeners once, then selection listeners, with its marked range (TextChanged first)",
+             first == "text 0-1;selection 0-1;" && second == "text 0-2;selection 0-2;", "first keystroke \"" + first + "\", second \"" + second + "\"");
+      name->setText(original);
+      composeTwoKeystrokes(name, false, [this, done, name, original](std::string first, std::string second) {
+        record("input: a composing keystroke reaches text listeners once, then selection listeners, with its marked range (TextCompositionChanged first)",
+               first == "text 0-1;selection 0-1;" && second == "text 0-2;selection 0-2;", "first keystroke \"" + first + "\", second \"" + second + "\"");
+        name->setText(original);
+        checkInputCompositionFlush(done, name, original);
+      });
+    });
+  }
+
+  void checkInputCompositionFlush(Done done, std::shared_ptr<margelo::nitro::renderer::HybridTextInput> name, std::string original) {
+    // A composing keystroke whose TextCompositionChanged does not come: the change is held, then reported once from a
+    // queued task.
+    name->compositionStarted(0, 0);
+    const std::string before = probeString("input.nameEvents");
+    name->native().textBox.Text(L"k");
     name->textChanged();
-    name->compositionChanged(0, 1);
-    const std::string first = probeString("input.nameEvents");
-    box.Text(L"ka");
-    name->textChanged();
-    name->compositionChanged(0, 2);
-    const std::string second = probeString("input.nameEvents");
-    name->compositionEnded();
-    const auto since = [](const std::string& now, const std::string& before) { return now.rfind(before, 0) == 0 ? now.substr(before.size()) : now; };
-    const std::string firstEvents = since(first, started);
-    const std::string secondEvents = since(second, first);
-    record("input: a composing keystroke reaches selection listeners with its marked range, and text listeners once",
-           firstEvents == "selection 0-1;text 0-1;" && secondEvents == "selection 0-2;text 0-2;",
-           "first keystroke \"" + firstEvents + "\", second \"" + secondEvents + "\"");
-    // The composition's end settles from UI-thread tasks: this one runs after them.
+    const std::string held = probeString("input.nameEvents").substr(before.size());
     auto settled = std::make_shared<bool>(false);
     margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
-    waitUntil([settled] { return *settled; }, [this, done, name, original](bool) {
+    waitUntil([settled] { return *settled; }, [this, done, name, original, before, held](bool) {
+      const std::string after = probeString("input.nameEvents").substr(before.size());
+      size_t texts = 0;
+      for (size_t at = after.find("text "); at != std::string::npos; at = after.find("text ", at + 1)) {
+        ++texts;
+      }
+      record("input: a composing keystroke with no TextCompositionChanged after it is reported once, from a queued task",
+             held.empty() && after.rfind("text 0-0;", 0) == 0 && texts == 1, "during the event \"" + held + "\", after the queued task \"" + after + "\"");
+      name->compositionEnded();
       name->setText(original);
       checkInputComposition(done, name);
     });
