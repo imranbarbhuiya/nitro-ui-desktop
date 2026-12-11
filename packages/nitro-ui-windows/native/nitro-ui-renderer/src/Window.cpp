@@ -377,7 +377,10 @@ void HybridWindow::updateScale() {
     return;
   }
   WinContext::setScale(scale);
-  WinContext::forEachView([scale](WinView& view) { NLSetScale(view.node(), static_cast<float>(scale)); });
+  WinContext::forEachView([scale](WinView& view) {
+    NLSetScale(view.node(), static_cast<float>(scale));
+    view.scaleChanged();
+  });
   // Starlight snaps frames to the new pixel grid on the next layout pass.
   _controller->notifySizeChanged();
 }

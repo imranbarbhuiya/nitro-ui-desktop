@@ -133,6 +133,11 @@ public:
   void setUsesSystemBackground(bool uses);
   /** Re-applies theme-dependent colors after the app's light/dark theme changed. */
   virtual void themeChanged();
+  /**
+   Called after the display scale (`WinContext::scale()`) changed, while the view registry is locked: it must not create
+   or destroy views (queue such work instead).
+   */
+  virtual void scaleChanged() {}
   /** Sets the frame from layout, invalidating the XAML layout of the parent when it changed. */
   void applyLayoutFrame(double x, double y, double width, double height);
   /** Keeps the UIA names of tappable ancestors in sync after a descendant's text changed. */
