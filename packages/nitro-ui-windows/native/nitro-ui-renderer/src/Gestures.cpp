@@ -61,7 +61,15 @@ struct PointerSession {
   std::weak_ptr<WinView> owner;
   std::vector<std::weak_ptr<WinView>> views;
   uint32_t frame = 0;
+  /** The view that captured the pointer, and the pointer, to capture it again after that view moved in the tree. */
+  std::weak_ptr<WinView> capturer;
+  input::Pointer pointer{nullptr};
+  /** XAML ended the capture as a view of the press left the tree: capture again if that view was only moved. */
+  bool captureLost = false;
 };
+
+/** How many view removals are under way (see GestureTracker::Removal). */
+int removals = 0;
 
 std::unordered_map<uint32_t, PointerSession>& sessions() {
   static std::unordered_map<uint32_t, PointerSession> map;
@@ -208,7 +216,7 @@ void GestureTracker::attach(WinView& view) {
   tracker->movedHandler = handler(&GestureTracker::moved);
   tracker->releasedHandler = handler(&GestureTracker::released);
   tracker->lostHandler = handler(&GestureTracker::lost);
-  tracker->canceledHandler = handler(&GestureTracker::lost);
+  tracker->canceledHandler = handler(&GestureTracker::canceled);
   // handledEventsToo: an ancestor still follows a press a descendant (a tappable child, a control) took.
   auto element = tracker->element;
   element.AddHandler(mux::UIElement::PointerPressedEvent(), tracker->pressedHandler, true);
@@ -251,6 +259,24 @@ wf::Point GestureTracker::centroid() const {
   return {static_cast<float>(x / count), static_cast<float>(y / count)};
 }
 
+/**
+ Whether the pointer event comes from `view`'s own text box (a text input's): its recognizers see the presses the text box
+ takes, as a UITextField's do on iOS.
+ */
+bool GestureTracker::fromOwnTextBox(WinView& view, const input::PointerRoutedEventArgs& args) {
+  const auto textBox = view._native->textBox;
+  if (textBox == nullptr) {
+    return false;
+  }
+  for (auto node = args.OriginalSource().try_as<mux::DependencyObject>(); node != nullptr && node != view._native->element;
+       node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (node == textBox) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void GestureTracker::pressed(WinView& view, const input::PointerRoutedEventArgs& args) {
   const auto point = args.GetCurrentPoint(nullptr);
   // Only the primary button, a touch contact or the pen tip: a right click or the pen's barrel button starts nothing.
@@ -269,8 +295,10 @@ void GestureTracker::pressed(WinView& view, const input::PointerRoutedEventArgs&
     return;
   }
   // A XAML control inside the view took the press (a text box selecting text, a scroll bar's thumb): it is not a
-  // gesture's. A press a descendant's gesture took is handled too, but that view is already in the pointer's session.
-  if (const auto session = sessions().find(id); args.Handled() && (session == sessions().end() || session->second.views.empty())) {
+  // gesture's. A press a descendant's gesture took is handled too, but that view is already in the pointer's session; and
+  // a text input's own text box is the view itself.
+  if (const auto session = sessions().find(id);
+      args.Handled() && !fromOwnTextBox(view, args) && (session == sessions().end() || session->second.views.empty())) {
     return;
   }
   if (tracker.contacts.contains(id)) {
@@ -300,11 +328,15 @@ void GestureTracker::pressed(WinView& view, const input::PointerRoutedEventArgs&
   });
   if (session.views.empty()) {
     session.owner.reset();
+    session.capturer.reset();
+    session.captureLost = false;
   }
   session.views.push_back(view.sharedView());
   // The innermost view with recognizers captures the pointer; ancestors follow the events that bubble from it.
   if (!args.Handled()) {
     view._native->element.CapturePointer(args.Pointer());
+    session.capturer = view.sharedView();
+    session.pointer = args.Pointer();
   }
   args.Handled(true);
   if (tracker.yielded) {
@@ -395,6 +427,8 @@ void GestureTracker::released(WinView& view, const input::PointerRoutedEventArgs
   const auto point = args.GetCurrentPoint(nullptr);
   contact->second = point.Position();
   tracker.current = tracker.centroid();
+  // A release away from the press (with no move event before it) counts against a tap's movement limit too.
+  tracker.farthest = std::max(tracker.farthest, distance(tracker.current, tracker.start));
 
   if (tracker.contacts.size() > 1) {
     // One finger of several lifts: the rest carry on, without a jump in the translation.
@@ -476,8 +510,36 @@ void GestureTracker::released(WinView& view, const input::PointerRoutedEventArgs
 }
 
 void GestureTracker::lost(WinView& view, const input::PointerRoutedEventArgs& args) {
-  // A scroll view took the touch over, or the system cancelled the pointer: no gesture comes of this sequence.
+  const uint32_t id = args.Pointer().PointerId();
+  // A text input's own text box captures the mouse (or pen) while it selects, and lets it go as the button comes up,
+  // before the release reaches the view: that ends none of the text input's gestures. A touch its scroller takes over
+  // still ends them.
+  if (args.Pointer().PointerDeviceType() != PointerDeviceType::Touch && fromOwnTextBox(view, args)) {
+    return;
+  }
+  // A view of the press is leaving the tree (removed, or moved: React reorders keyed children with insertBefore, which
+  // detaches first). Not the press's end: detached() ends it, or captures again, once the removal is over.
+  if (removals > 0) {
+    if (const auto session = sessions().find(id); session != sessions().end()) {
+      session->second.captureLost = true;
+    }
+    return;
+  }
+  // A scroll view took the touch over: no gesture comes of this sequence.
+  drop(view, id);
+}
+
+void GestureTracker::canceled(WinView& view, const input::PointerRoutedEventArgs& args) {
+  // The system cancelled the pointer: no gesture comes of this sequence.
   drop(view, args.Pointer().PointerId());
+}
+
+GestureTracker::Removal::Removal() {
+  ++removals;
+}
+
+GestureTracker::Removal::~Removal() {
+  --removals;
 }
 
 void GestureTracker::drop(WinView& view, uint32_t pointerId) {
@@ -532,8 +594,29 @@ void GestureTracker::detached(WinView& view) {
     return;
   }
   // After the call that removed the view (no JS callback runs inside it), and only if that press has not ended by then:
-  // the views that stay may still see its release.
-  nitro::windows::enqueueOnUIThread([pressed] {
+  // the views that stay may still see its release. A view put back in the tree by then was moved, not removed (React
+  // reorders keyed children with insertBefore, which detaches first): as on iOS, its presses carry on.
+  std::weak_ptr<WinView> root = view.sharedView();
+  nitro::windows::enqueueOnUIThread([pressed, root] {
+    if (auto moved = root.lock(); moved != nullptr && !moved->_parent.expired()) {
+      // The press goes on, as on iOS; the view that had the pointer captured takes it back (false once it is up).
+      for (const auto& [id, frame] : pressed) {
+        const auto session = sessions().find(id);
+        if (session == sessions().end() || session->second.frame != frame || !session->second.captureLost) {
+          continue;
+        }
+        session->second.captureLost = false;
+        auto capturer = session->second.capturer.lock();
+        if (capturer != nullptr && capturer->_native != nullptr && capturer->_native->element.XamlRoot() != nullptr) {
+          try {
+            capturer->_native->element.CapturePointer(session->second.pointer);
+          } catch (...) {
+            report();
+          }
+        }
+      }
+      return;
+    }
     for (const auto& [id, frame] : pressed) {
       if (const auto session = sessions().find(id); session != sessions().end() && session->second.frame == frame) {
         try {
@@ -557,8 +640,14 @@ void GestureTracker::recognizersReplaced(WinView& view, const std::vector<std::s
   const auto contains = [](const auto& list, const std::shared_ptr<WinGestureRecognizer>& recognizer) {
     return std::find(list.begin(), list.end(), recognizer) != list.end();
   };
+  // Recognizers that were active and are set again in the same turn (removed, then added back): JS saw them begin, so
+  // they end with Cancelled before sitting out the rest of the sequence.
+  std::vector<std::shared_ptr<WinGestureRecognizer>> rejoined;
   for (const auto& recognizer : current) {
     if (!contains(previous, recognizer)) {
+      if (recognizer->isActive()) {
+        rejoined.push_back(recognizer);
+      }
       // Joined mid-sequence: it sees the next one (endSequence makes it Possible again).
       recognizer->_state = State::FAILED;
     }
@@ -569,12 +658,12 @@ void GestureTracker::recognizersReplaced(WinView& view, const std::vector<std::s
       removed.push_back(recognizer);
     }
   }
-  if (removed.empty()) {
+  if (removed.empty() && rejoined.empty()) {
     return;
   }
   // Not inside setGestureRecognizers, which JS is calling.
   std::weak_ptr<WinView> weak = view.sharedView();
-  nitro::windows::enqueueOnUIThread([weak, removed] {
+  nitro::windows::enqueueOnUIThread([weak, removed, rejoined] {
     auto self = weak.lock();
     for (const auto& recognizer : removed) {
       if (!recognizer->isActive()) {
@@ -585,6 +674,15 @@ void GestureTracker::recognizersReplaced(WinView& view, const std::vector<std::s
       } else {
         recognizer->_state = State::CANCELLED;
       }
+    }
+    for (const auto& recognizer : rejoined) {
+      if (recognizer->_state != State::FAILED) {
+        continue;  // the sequence ended already, and the recognizer is Possible again
+      }
+      if (self != nullptr) {
+        deliver(*recognizer, State::CANCELLED, self);
+      }
+      recognizer->_state = State::FAILED;
     }
   });
 }

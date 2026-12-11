@@ -30,15 +30,28 @@ struct GestureTracker {
   static void attach(WinView& view);
 
   static void pressed(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
+  /** Whether the pointer event comes from `view`'s own text box (see Gestures.cpp). */
+  static bool fromOwnTextBox(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
   static void moved(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
   static void released(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
   static void lost(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
+  static void canceled(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
   static void timerFired(WinView& view);
   /**
    `view` left its parent. The pointer sessions that views of its subtree track end for every view in them (active
    recognizers are Cancelled), after the current event: the removed views would never see their release.
    */
   static void detached(WinView& view);
+  /**
+   Alive while a view's element is taken out of the XAML tree. XAML ends a pointer capture inside it there and then; that
+   is not the end of the press: `detached` decides, once the call that removed the view is over.
+   */
+  struct Removal {
+    Removal();
+    ~Removal();
+    Removal(const Removal&) = delete;
+    Removal& operator=(const Removal&) = delete;
+  };
   /**
    `view`'s recognizers were replaced (`previous` were its recognizers before) while a sequence is under way: the active
    ones that went are Cancelled (after the current call), and the new ones sit the rest of it out, as UIKit's do.

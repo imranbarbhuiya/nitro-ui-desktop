@@ -19,10 +19,33 @@ struct ScrollHandlers {
 
 HybridScrollView::HybridScrollView() : WinView(Kind::Scroll) {
   auto scroller = _native->scroller;
-  // Both axes scroll when the content is larger than the view, as UIScrollView does; no pinch zoom.
-  scroller.HorizontalScrollMode(controls::ScrollMode::Enabled);
-  scroller.VerticalScrollMode(controls::ScrollMode::Enabled);
+  // An axis scrolls when the content is larger than the view along it, as UIScrollView does; no pinch zoom. An axis
+  // with nothing to scroll does not take touch drags: along it the content's manipulation is the app's, not Direct
+  // Manipulation's, so the pointer stays with a pan recognizer around the scroll view (a sideways drag in a vertical
+  // list), as on iOS.
   scroller.ZoomMode(controls::ZoomMode::Disabled);
+  const auto follow = [](const mux::DependencyObject& sender, const mux::DependencyProperty&) {
+    const auto viewer = sender.try_as<controls::ScrollViewer>();
+    if (viewer == nullptr) {
+      return;
+    }
+    const bool horizontal = viewer.ScrollableWidth() > 0.5;
+    const bool vertical = viewer.ScrollableHeight() > 0.5;
+    viewer.HorizontalScrollMode(horizontal ? controls::ScrollMode::Enabled : controls::ScrollMode::Disabled);
+    viewer.VerticalScrollMode(vertical ? controls::ScrollMode::Enabled : controls::ScrollMode::Disabled);
+    if (const auto content = viewer.Content().try_as<mux::UIElement>()) {
+      using mux::Input::ManipulationModes;
+      auto modes = ManipulationModes::System;
+      if (horizontal != vertical) {
+        modes = modes | (horizontal ? ManipulationModes::TranslateY : ManipulationModes::TranslateX);
+      }
+      content.ManipulationMode(modes);
+    }
+  };
+  // The sender, not a capture: the ScrollViewer keeps the callbacks, and must not keep itself alive.
+  scroller.RegisterPropertyChangedCallback(controls::ScrollViewer::ScrollableWidthProperty(), follow);
+  scroller.RegisterPropertyChangedCallback(controls::ScrollViewer::ScrollableHeightProperty(), follow);
+  follow(scroller, nullptr);
   // A tab stop, so the keyboard (arrows, Page Up/Down, Home/End, Space) scrolls it once it has focus.
   scroller.IsTabStop(true);
   // Hit-testable everywhere, so the wheel and touch pan it over empty space between children too.
