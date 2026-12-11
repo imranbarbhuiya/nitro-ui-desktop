@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 216 `works`, 21 `Windows equivalent`, 57 `missing`, 13 `partial`, 18 `no-op by design`.
+Totals: 239 `works`, 21 `Windows equivalent`, 33 `missing`, 14 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -161,7 +161,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `NavigationScreen` | `androidBackTransition` | `no-op by design` | Android-only |
 | `NavigationScreen` | `title` | `works` | The tab title, the stack's navigation bar title, and a sheet's header title and UI Automation name |
 | `NavigationScreen` | `headerTintColor` | `works` | The navigation bar's title and Back button color, and a sheet header's; unset, the theme's |
-| `NavigationScreen` | `sharedElementId` | `partial` | Stored: no shared element transitions on Windows yet |
+| `NavigationScreen` | `sharedElementId` | `works` | On a stack, pushing or popping this screen moves the `SharedElement` with this ID from where it is on one screen to where it is on the other (Translation and Scale, 0.24 s), and the screens change at once as on macOS; without animation effects nothing moves |
 | `NavigationScreen` | `tabBarImage` | `partial` | Stored; the tab bar shows titles only |
 | `NavigationScreen` | `tabBarSFSymbol` | `no-op by design` | iOS-only |
 | `NavigationScreen` | `tabBarBadge` | `Windows equivalent` | Shown after the tab title, as `Title (badge)` |
@@ -169,30 +169,30 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `NavigationScreen` | `sheetInitialDetentIndex` | `works` | The detent the sheet opens at; `-1` (`'last'`) or an index out of range is the highest |
 | `NavigationScreen` | `sheetGrabberVisible` | `Windows equivalent` | Shows a grabber at the sheet's top edge; it shows the sheet can be dismissed but does not drag (the sheet has no detents to drag between) |
 | `NavigationScreen` | `sheetCornerRadius` | `works` | The sheet's top corners' radius; unset, the system's overlay corner radius |
-| `NavigationSharedElement` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSharedElement` | `sharedElementId` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `attachTo()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `removeFromParent()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `isCollapsed` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `addOnCollapsedChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `addOnPopListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `restoreScreens()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `prefersCollapsed` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `preferredDisplayMode` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `displayMode` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `addOnDisplayModeChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `showSidebar()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `hideSidebar()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `preferredSplitBehavior` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `showsSidebarToggle` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `preferredSidebarWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `minimumSidebarWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `maximumSidebarWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `inspectorVisible` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `addOnInspectorHiddenListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `preferredInspectorWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `minimumDetailWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSharedElement` | `constructor` | `works` | A container around the view that moves; a hidden one does not take part |
+| `NavigationSharedElement` | `sharedElementId` | `works` | Matched against the pushed or popped screen's `sharedElementId` |
+| `NavigationSplit` | `constructor` | `works` | A sidebar column, the detail (with a bar: sidebar toggle, Back and title) and an inspector column, as UI Automation landmarks named Sidebar, Detail and Inspector |
+| `NavigationSplit` | `attachTo()` | `works` | As other views |
+| `NavigationSplit` | `removeFromParent()` | `works` | As other views |
+| `NavigationSplit` | `isCollapsed` | `works` | Collapsed when `prefersCollapsed`, or when the split is narrower than the minimum sidebar and detail widths: one column with the sidebar screen at the bottom of its stack |
+| `NavigationSplit` | `addOnCollapsedChangedListener()` | `works` | Called when the split collapses or expands, also on resize |
+| `NavigationSplit` | `addOnPopListener()` | `works` | Called with the count after the Back button, Alt+Left, the Back key or the mouse's back button pops the top detail screen |
+| `NavigationSplit` | `restoreScreens()` | `works` | Shows the screens popped natively again when JS keeps them |
+| `NavigationSplit` | `prefersCollapsed` | `works` | One column at any width |
+| `NavigationSplit` | `preferredDisplayMode` | `partial` | `detailOnly` hides the sidebar, `sidebarBesideDetail` and `automatic` show it beside the detail; `sidebarOverDetail` shows it beside the detail too (no overlay sidebar on Windows yet) |
+| `NavigationSplit` | `displayMode` | `works` | `detailOnly` or `sidebarBesideDetail`; not changed while collapsed |
+| `NavigationSplit` | `addOnDisplayModeChangedListener()` | `works` | Called when the sidebar is shown or hidden, by the toggle or `showSidebar()`/`hideSidebar()`, and on expanding |
+| `NavigationSplit` | `showSidebar()` | `works` | No effect while collapsed |
+| `NavigationSplit` | `hideSidebar()` | `works` | No effect while collapsed |
+| `NavigationSplit` | `preferredSplitBehavior` | `partial` | Stored: the sidebar is always beside the detail, never over it |
+| `NavigationSplit` | `showsSidebarToggle` | `works` | The toggle button in the detail's bar, named Hide sidebar or Show sidebar for UI Automation |
+| `NavigationSplit` | `preferredSidebarWidth` | `works` | The sidebar column's width within the minimum and maximum; the column cannot be dragged |
+| `NavigationSplit` | `minimumSidebarWidth` | `works` | Also sets the width the split collapses below, with `minimumDetailWidth` |
+| `NavigationSplit` | `maximumSidebarWidth` | `works` | Caps the sidebar column's width |
+| `NavigationSplit` | `inspectorVisible` | `works` | An inspector column at the trailing edge; while collapsed, a sheet over the window that light dismiss and Escape close |
+| `NavigationSplit` | `addOnInspectorHiddenListener()` | `works` | Called when the user closes the inspector's sheet |
+| `NavigationSplit` | `preferredInspectorWidth` | `works` | The inspector column's width, at least 180 |
+| `NavigationSplit` | `minimumDetailWidth` | `works` | With the minimum sidebar width, the width the split collapses below |
 | `NavigationStack` | `constructor` | `Windows equivalent` | A navigation bar (Back button and the top screen's title) above the card screens: the top one shown, the ones below kept with their state. A pushed screen slides in from the trailing edge and a popped one slides out (250 ms), at once when Windows' animation effects are off. Back: the Back button (also UI Automation's Invoke), Alt+Left or the Back key while focus is in the stack, and the mouse's back button over it. Modal screens show in sheets: Escape, a click outside the sheet or its Close button dismiss them |
 | `NavigationStack` | `attachTo()` | `no-op by design` | The stack is already in the parent controller's view tree; its modal sheets open once it is in a window |
 | `NavigationStack` | `removeFromParent()` | `works` | Closes the stack's sheets at once |
