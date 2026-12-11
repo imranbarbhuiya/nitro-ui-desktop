@@ -915,6 +915,10 @@ public:
         {"splitCollapse", [this](Done done) { checkSplitCollapse(std::move(done)); }},
         {"splitInspector", [this](Done done) { checkSplitInspector(std::move(done)); }},
         {"splitPreferences", [this](Done done) { checkSplitPreferences(std::move(done)); }},
+        {"splitInspectorFits", [this](Done done) { checkSplitInspectorFits(std::move(done)); }},
+        {"splitHeaderlessBack", [this](Done done) { checkSplitHeaderlessBack(std::move(done)); }},
+        {"splitKeyBack", [this](Done done) { checkSplitKeyBack(std::move(done)); }},
+        {"splitCollapseFocus", [this](Done done) { checkSplitCollapseFocus(std::move(done)); }},
         {"inFlightReload", [this](Done done) { checkNetworkInFlight(1, "reload", std::move(done)); }},
         {"imagesAheadOfQueue", [this](Done done) { checkAheadOfQueue(std::move(done)); }},
         {"imagesInFlightReload", [this](Done done) { checkImagesInFlight(1, "reload", std::move(done)); }},
@@ -4359,7 +4363,11 @@ private:
   }
 
   void checkSplitInspector(Done done) {
-    splitStart([this, done](bool ready) {
+    splitStart([this, done](bool start) {
+      // The sidebar hidden, so the inspector's column leaves the detail its minimum width (checkSplitInspectorFits).
+      actAndWait("splitHideSidebar", {}, [] { auto* split = splitView(); return split != nullptr && split->sidebarWidth() == 0 && split->detailWidth() >= split->frame().width - 1; },
+                 [this, done, start](bool hidden, std::string) {
+      const bool ready = start && hidden;
       const double detailBefore = splitView() == nullptr ? 0 : splitView()->detailWidth();
       actAndWait("splitShowInspector", {}, [] { return splitView() != nullptr && splitView()->inspectorInColumn() && probeBool("split.inspector"); },
                  [this, done, ready, detailBefore](bool shown, std::string error) {
@@ -4387,6 +4395,7 @@ private:
                                });
                    });
                  });
+      });
     });
   }
 
@@ -4406,6 +4415,149 @@ private:
                                     done();
                                   });
                      });
+        });
+      });
+    });
+  }
+
+  void checkSplitInspectorFits(Done done) {
+    // 760 points: the sidebar (224) and the detail (320) fit, so it does not collapse; with the inspector's column (300)
+    // too the detail would get 234. The inspector goes in a sheet; with the sidebar hidden its column fits again.
+    splitStart([this, done](bool ready) {
+      resizeTo(760, _splitWide.height, [this, done, ready](bool) {
+        actAndWait("splitShowInspector", {}, [] {
+          auto* split = splitView();
+          return split != nullptr && !split->getIsCollapsed() && split->inspectorInSheet() && !split->inspectorInColumn() && probeBool("split.inspector") &&
+                 SheetHost::transitionCount() == 0;
+        },
+                   [this, done, ready](bool met, std::string error) {
+                     auto* split = splitView();
+                     record("split: where the inspector's column would leave the detail narrower than its minimum, the inspector shows in a sheet",
+                            ready && met && split != nullptr && split->detailWidth() >= 319,
+                            format("split %.0f wide; ", split == nullptr ? 0.0 : split->frame().width) + splitState() + error + waited(met));
+                     actAndWait("splitHideSidebar", {}, [] {
+                       auto* split = splitView();
+                       return split != nullptr && split->sidebarWidth() == 0 && split->inspectorInColumn() && !split->inspectorInSheet() && SheetHost::openCount() == 0 &&
+                              SheetHost::transitionCount() == 0;
+                     },
+                                [this, done](bool met, std::string error) {
+                                  auto* split = splitView();
+                                  record("split: with the sidebar hidden the inspector's column fits, and the inspector moves back into it",
+                                         met && split != nullptr && split->detailWidth() >= 319 && std::abs(split->inspectorWidth() - 300) <= 1,
+                                         splitState() + error + waited(met));
+                                  actInJs("splitShowSidebar", {});
+                                  waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() > 0 && splitView()->inspectorInSheet() && SheetHost::transitionCount() == 0; },
+                                            [this, done](bool met) {
+                                              record("split: the sidebar shown again, the inspector goes back into a sheet", met, splitState() + waited(met));
+                                              splitStart([done](bool) { done(); });
+                                            });
+                                });
+                   });
+      });
+    });
+  }
+
+  /** The detail column's top screen is placed in the window and shown (the split updates once React's commit is over). */
+  static bool splitTopPlaced() {
+    auto* split = splitView();
+    const auto details = split == nullptr ? std::vector<std::shared_ptr<margelo::nitro::navigation::HybridNavigationScreen>>{} : split->detailScreens();
+    if (details.empty()) {
+      return false;
+    }
+    const auto element = details.back()->native().element;
+    return SheetHost::inWindow(element) && element.Visibility() == winrt::Microsoft::UI::Xaml::Visibility::Visible;
+  }
+
+  void checkSplitHeaderlessBack(Done done) {
+    splitStart([this, done](bool ready) {
+      actAndWait("splitPushHeaderless", {}, [] { return splitDetails().starts_with("Item 1,Item 9") && !splitBackShown() && splitTopPlaced(); },
+                 [this, done, ready](bool pushed, std::string error) {
+                   const std::string name = "split: the mouse's back button pops a detail screen whose header is hidden (no Back button shown)";
+                   auto* split = splitView();
+                   const auto details = split == nullptr ? std::vector<std::shared_ptr<margelo::nitro::navigation::HybridNavigationScreen>>{} : split->detailScreens();
+                   if (!ready || !pushed || details.size() != 2) {
+                     record(name, false, splitState() + error);
+                     splitStart([done](bool) { done(); });
+                     return;
+                   }
+                   const POINT point = pointIn(*details.back(), 0.5, 0.6);
+                   mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}}, done, [this, name](Done next) {
+                     waitUntil([] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1"; }, [this, name, next](bool met) {
+                       record(name, met, splitState() + waited(met));
+                       next();
+                     });
+                   });
+                 });
+    });
+  }
+
+  void checkSplitKeyBack(Done done) {
+    splitStart([this, done](bool ready) {
+      press(L"Open related item", [this, done, ready](bool pressed) {
+        waitUntil([] { return splitDetails().starts_with("Item 1,Item 1") && splitDetails().size() > 7 && splitBackShown(); }, [this, done, ready, pressed](bool pushed) {
+          bringToFront();
+          const std::string unready = clearTextFocus();
+          auto root = splitRoot();
+          auto back = root == nullptr ? nullptr : root.FindName(L"Back").try_as<winrt::Microsoft::UI::Xaml::Controls::Button>();
+          const bool focused = back != nullptr && back.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard);
+          pressHolding(inputSite(AppHost::rootWindow()->native().hwnd), VK_LEFT, {VK_MENU, VK_LMENU},
+                       [] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1"; },
+                       [this, done, ready, pressed, pushed, focused, unready](bool met) {
+                         record("split: Alt+Left with focus in the detail column pops its top screen", ready && pressed && pushed && focused && met,
+                                format("focus moved in %s; ", focused ? "yes" : "no") + splitState() + failureDetail(met, unready) + waited(met));
+                         done();
+                       });
+        });
+      });
+    });
+  }
+
+  /** The scroll view in the split's sidebar screen, or null. */
+  static winrt::Microsoft::UI::Xaml::Controls::ScrollViewer sidebarScroller() {
+    auto* split = splitView();
+    auto screen = split == nullptr ? nullptr : split->sidebarScreen();
+    winrt::Microsoft::UI::Xaml::Controls::ScrollViewer found{nullptr};
+    if (screen != nullptr) {
+      visit(*screen, [&](WinView& view, double, double) {
+        if (found == nullptr && view.native().scroller != nullptr) {
+          found = view.native().scroller;
+        }
+      });
+    }
+    return found;
+  }
+
+  void checkSplitCollapseFocus(Done done) {
+    // A field being edited and a scroll offset in the sidebar, across a collapse and an expansion.
+    splitStart([this, done](bool ready) {
+      auto scroller = sidebarScroller();
+      auto filter = inputWithPlaceholder("Library filter");
+      if (scroller != nullptr) {
+        scroller.ChangeView(nullptr, winrt::Windows::Foundation::IReference<double>{120.0}, nullptr, true);
+      }
+      waitUntil([scroller] { return scroller != nullptr && std::abs(scroller.VerticalOffset() - 120) < 1; }, [this, done, ready, scroller, filter](bool scrolled) {
+        bringToFront();
+        const bool focused = filter != nullptr && filter->focus() && filter->getIsFocused();
+        resizeTo(440, _splitWide.height, [this, done, ready, scroller, filter, scrolled, focused](bool) {
+          waitUntil([] { return splitAt("none", "Library,Item 1", true); }, [this, done, ready, scroller, filter, scrolled, focused](bool collapsed) {
+            const std::string whileCollapsed = focusDescription();
+            resizeTo(_splitWide.width, _splitWide.height, [this, done, ready, scroller, filter, scrolled, focused, collapsed, whileCollapsed](bool) {
+              waitUntil([filter] { return splitAt("Library", "Item 1", false) && splitNamedShown(L"Sidebar") && filter != nullptr && filter->getIsFocused(); },
+                        [this, done, ready, scroller, filter, scrolled, focused, collapsed, whileCollapsed](bool met) {
+                          const double offset = scroller == nullptr ? -1 : scroller.VerticalOffset();
+                          record("split: a field being edited in the sidebar has focus again once the split collapsed and expanded",
+                                 ready && focused && collapsed && met,
+                                 format("focused before %s; while collapsed focus on %s; now ", focused ? "yes" : "no", whileCollapsed.c_str()) + focusDescription() +
+                                     "; " + splitState() + waited(met));
+                          record("split: the sidebar's scroll offset survives collapsing and expanding", ready && scrolled && collapsed && std::abs(offset - 120) < 1,
+                                 format("offset 120 -> %.0f (scrolled %s)", offset, scrolled ? "yes" : "no"));
+                          if (filter != nullptr) {
+                            filter->blur();
+                          }
+                          done();
+                        });
+            });
+          });
         });
       });
     });
