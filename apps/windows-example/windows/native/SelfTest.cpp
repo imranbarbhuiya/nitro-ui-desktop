@@ -944,6 +944,19 @@ private:
     record("label: text renders and measures", measured,
            title == nullptr ? "title label not found" : format("%.1fx%.1f", title->frame().width, title->frame().height));
     record("label: Count: 0", findLabel("Count: 0") != nullptr, labelText("Count: "));
+    // src/earlyGlobals.ts, which the entry imports ahead of nitro-ui-runtime, found the runtime's globals.
+    std::string earlyGlobals = "<no runtime>";
+    if (auto* runtime = AppHost::runtime()) {
+      try {
+        auto& rt = runtime->runtime();
+        const auto value = rt.global().getProperty(rt, "__nitroEarlyGlobals");
+        earlyGlobals = value.isString() ? value.getString(rt).utf8(rt) : "<not set>";
+      } catch (const std::exception& error) {
+        earlyGlobals = error.what();
+      }
+    }
+    record("runtime: a module imported ahead of nitro-ui-runtime finds console, setTimeout and fetch", earlyGlobals == "object,function,function",
+           "typeof console, setTimeout, fetch: " + earlyGlobals);
     _cardColorAtLaunch = cardColor();
     _darkAtLaunch = WinContext::isDark();
     screenshot(_darkAtLaunch ? L"counter-dark.png" : L"counter-light.png", std::move(done));
