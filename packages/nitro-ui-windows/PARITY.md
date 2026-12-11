@@ -218,18 +218,18 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `Application` | `static createView()` | `works` | Creates a `ContainerView` |
 | `Application` | `static createTextInput()` | `works` | Creates a single-line or multiline `HybridTextInput` (a WinUI `TextBox`) |
 | `Application` | `static registerRoot()` | `works` | The host launches the root scene after the bundle ran |
-| `Application` | `static reloadRuntime()` | `works` | After the call returns, the host destroys the runtime and its root window and runs the bundle again; the new window takes the old one's place and maximized state |
+| `Application` | `static reloadRuntime()` | `works` | After the call returns, the host destroys the runtime and its root window and, once the old views released their XAML, runs the bundle again; more calls before then are the same reload, and none runs once the window closed. The new window takes the old one's frame (also when snapped) and its maximized or minimized state (a minimized one is not activated); the theme override and test scale start over |
 | `ContainerView` | `constructor` | `works` | `NitroPanel` (a WinUI `Grid` subclass) placing children at their Starlight frames |
 | `ContainerView` | `setBackgroundGradient()` | `works` | WinUI `LinearGradientBrush` |
 | `ContainerView` | `setBoxShadows()` | `partial` | An empty list works; shadows throw |
-| `Fonts` | `static registerFont()` | `Windows equivalent` | Checks the data is a TrueType or OpenType font with DirectWrite (throws otherwise) and keeps a copy, named by its contents, in a `registered-fonts` folder next to the executable: an unpackaged app's XAML loads font files only from under its own folder. Throws when that folder cannot be created |
+| `Fonts` | `static registerFont()` | `Windows equivalent` | Checks the data is a TrueType or OpenType font with DirectWrite (throws otherwise) and keeps a copy, named by its contents, in a `registered-fonts` folder next to the executable: an unpackaged app's XAML loads font files only from under its own folder. Throws when that folder cannot be created; data that is not a font leaves no copy |
 | `GestureRecognizer` | `numberOfTouches` | `works` | Contacts down in the current sequence: the finger count for touch, 1 for a mouse or pen, 0 between sequences |
 | `GestureRecognizer` | `isEnabled` | `works` | A disabled recognizer does not begin or fire; checked when it would, so one that already began runs to its end |
 | `GestureRecognizer` | `state` | `works` | Possible, Began, Changed, Ended, Cancelled and Failed as on iOS; a tap reads Ended inside its callback |
 | `LongPressGestureRecognizer` | `constructor` | `works` | Begins once the contacts have rested for the delay; the primary mouse button, touch or the pen tip (a right click or the pen's barrel button starts nothing); the view captures the pointer. A scroll view that takes a touch over (DirectManipulation) cancels it. Not exposed to UI Automation, as on iOS |
 | `LongPressGestureRecognizer` | `minimumPressDuration` | `works` | Seconds before it begins (default 0.5), on a UI-thread timer |
 | `LongPressGestureRecognizer` | `allowableMovement` | `works` | Points the contacts may stray before it begins (default 10); further, it fails. Once begun, movement is Changed |
-| `LongPressGestureRecognizer` | `numberOfTapsRequired` | `works` | Full taps just before the held press, counted within the system double-click time and distance |
+| `LongPressGestureRecognizer` | `numberOfTapsRequired` | `works` | Quick taps at one spot just before the held press, counted within the system double-click time and distance. As in UIKit, where a failed recognizer starts over, a run of presses goes in groups of N + 1 and the hold must be the last press of its group: with the default 0 every hold begins, a tap just before it included |
 | `LongPressGestureRecognizer` | `numberOfTouchesRequired` | `works` | Fingers that must be down together; more fails it |
 | `LongPressGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Called synchronously as the delay ends; false fails it; a throw is reported and counts as false |
 | `LongPressGestureRecognizer` | `onLongPress` | `works` | Began, Changed on movement, then Ended on release or Cancelled when the pointer is lost; on the UI thread, and a throwing callback is reported, not rethrown into XAML |
@@ -237,10 +237,10 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `PanGestureRecognizer` | `maximumNumberOfTouches` | `works` | More fingers than this and it does not begin |
 | `PanGestureRecognizer` | `minimumNumberOfTouches` | `works` | Fewer fingers than this and it does not begin |
 | `PanGestureRecognizer` | `translation()` | `works` | Movement of the contacts' centroid since the gesture started, in the given view's coordinates (through its transforms), or in the window's with no view; a finger added or lifted does not make it jump |
-| `PanGestureRecognizer` | `velocity()` | `works` | Points per second in the given view's coordinates, from the latest movement; zero when the contacts rested before lifting |
+| `PanGestureRecognizer` | `velocity()` | `works` | Points per second in the given view's coordinates, from the contacts' centroid over the last 100 ms (one sample per input frame, so several fingers moving count once); zero when the contacts rested before lifting |
 | `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Called synchronously before Began, with `translation()` and `velocity()` already set; false fails it |
 | `PanGestureRecognizer` | `onPan` | `works` | Began, Changed on each movement, then Ended or Cancelled; on the UI thread, and a throwing callback is reported |
-| `TapGestureRecognizer` | `constructor` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke. Only container views get a UIA Button peer: a tappable `Text` or `Image` has none yet |
+| `TapGestureRecognizer` | `constructor` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view that moved at most 45 points (UIKit's tap tolerance), or a UI Automation Invoke. Only container views get a UIA Button peer: a tappable `Text` or `Image` has none yet |
 | `TapGestureRecognizer` | `numberOfTapsRequired` | `works` | Counts quick taps at one spot within the system double-click time and distance (a little more distance for touch and pen); fires on every Nth tap of a run, while a one-tap recognizer on the same view fires on each |
 | `TapGestureRecognizer` | `numberOfTouchesRequired` | `works` | Fires only when that many fingers were down together; a mouse or pen tap is a one-touch tap |
 | `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
@@ -294,7 +294,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `Label` | `color` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `fontSize` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `fontWeight` | `works` | WinUI `TextBlock`, measured for Starlight |
-| `Label` | `font` | `works` | An imported `.ttf` or `.otf` (packaged as `assets/<name>.dataset/font.<ext>` next to the executable, in Debug and Release) or a registered font, as the `TextBlock`'s `FontFamily` (`ms-appx:///…#<family>`) with the face's own weight and style, so `fontWeight` does not apply; an unknown name throws and leaves the label as it was; removing it selects the system font again |
+| `Label` | `font` | `works` | An imported `.ttf` or `.otf` (packaged as `assets/<name>.dataset/font.<ext>` next to the executable, in Debug and Release) or a registered font, as the `TextBlock`'s `FontFamily` (`ms-appx:///…#<family>`) with the face's own weight and style, so `fontWeight` does not apply; an unknown name throws and leaves the label as it was, and a name with a path separator, a drive or `..` throws before any file is looked up; removing it selects the system font again |
 | `Label` | `lineHeight` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `textAlign` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `numberOfLines` | `works` | WinUI `TextBlock`, measured for Starlight |
@@ -313,7 +313,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ListView` | `applySnapshot()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `ListView` | `clearDataSource()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `ListView` | `setOnScroll()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `MaskedView` | `constructor` | `works` | The first child is an alpha mask for the rest and the view's own background: a Composition mask brush over visual surfaces of both. The content stays in the XAML tree for input and UI Automation; the mask element takes no input |
+| `MaskedView` | `constructor` | `works` | The first child is an alpha mask for the rest and the view's own background: a Composition mask brush over visual surfaces of both. The content stays in the XAML tree for input and UI Automation; the mask element takes no input and is not exposed to UI Automation |
 | `Screen` | `size` | `works` | The window's monitor size in points |
 | `Screen` | `displayScale` | `works` | The window's `RasterizationScale` |
 | `Screen` | `brightness` | `no-op by design` | Returns `1` |
@@ -330,11 +330,11 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `TextInput` | `markedTextRange` | `works` | Active IME composition range, from the `TextBox` composition events; not driven by the self-test (no way to inject IME input) |
 | `TextInput` | `placeholder` | `works` | `PlaceholderText`, which UI Automation also reads as the field's name |
 | `TextInput` | `isFocused` | `works` | Whether the `TextBox` has keyboard focus |
-| `TextInput` | `setText()` | `works` | Replaces the text without a change event, keeps the selection within the new bounds, ignores equal values, and waits for an IME composition to end before applying |
+| `TextInput` | `setText()` | `works` | Replaces the text without a change event and keeps the selection within the new bounds. A value equal to the text shown (provisional IME text included) changes nothing and drops a value queued earlier in the composition; any other value during an IME composition is applied once it ends |
 | `TextInput` | `setOnBeforeTextChange()` | `works` | Synchronous filter from `BeforeTextChanging`: accept, reject (cancels the edit) or transform (applied with the caret moved to match); a composition is filtered once confirmed; programmatic `setText` bypasses it; a throwing filter rejects the edit and is reported |
 | `TextInput` | `focus()` | `works` | Programmatic keyboard focus; false when the input cannot take focus (hidden, disabled, not in a window) |
 | `TextInput` | `blur()` | `works` | Moves focus to the window's root view, so no input keeps it |
-| `TextInput` | `addOnTextChangedListener()` | `works` | Emits each user edit once, after any filter; programmatic `setText` does not emit |
+| `TextInput` | `addOnTextChangedListener()` | `works` | Emits each user edit once, after any filter, and a change of the marked (composition) range alone; programmatic `setText` does not emit |
 | `TextInput` | `addOnSelectionChangedListener()` | `works` | Emits selection, caret and composition range changes, including ones without an edit (UI Automation selection too); repeats are dropped |
 | `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits when text or placeholder changes could change the measured size |
 | `View` | `constructor` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
@@ -380,7 +380,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ViewController` | `addOnKeyPressedListener()` | `Windows equivalent` | Keys pressed while the controller is shown, deepest controller first. `command` and `control` both mean Ctrl; while a text input has focus only Ctrl and Alt shortcuts arrive |
 | `Window` | `constructor` | `works` | A WinUI 3 `Window` whose content is the controller's view; the default size is 800 × 600 points |
 | `Window` | `screen` | `works` | The window's monitor |
-| `Window` | `makeKeyAndVisible()` | `works` | Calls `Window.Activate()` |
+| `Window` | `makeKeyAndVisible()` | `works` | Calls `Window.Activate()`; a window replacing a minimized one at a runtime reload is shown minimized instead, without activation |
 | `Window` | `showSplashScreen()` | `no-op by design` | Accepted without showing a splash screen |
 | `Window` | `hideSplashScreen()` | `no-op by design` | Accepted |
 | `WindowScene` | `windows` | `works` | The windows the scene created |
