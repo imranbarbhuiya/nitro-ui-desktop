@@ -5,9 +5,10 @@
 // call a pointer release inside the view makes) and a UI Automation Invoke, an appearance change, an emulated display
 // scale change, a resize, the Gallery tab (selected through UI Automation: an SVG image, a Liquid Glass card, and
 // Linking refusing file: and shell: URLs), Linking opening a test URL scheme, the Scroll, Input, Gestures and Motion
-// tabs, and finally the teardown. It sends no input to other windows: UIA calls go to the app's own automation peers,
-// keyboard messages to its own window, and synthetic touch and pen input only where its own window is on top. Every
-// "after X, expect Y" check polls for Y (up to 5 s) instead of sleeping.
+// tabs, key listeners, a runtime reload from the Counter tab, and finally the teardown. It sends no input to other
+// windows: UIA calls go to the app's own automation peers, keyboard messages to its own window, and synthetic touch and
+// pen input only where its own window is on top. Every "after X, expect Y" check polls for Y (up to 5 s) instead of
+// sleeping.
 //
 // Prints `SELF_TEST_RESULT:` and a JSON report (also written to NITRO_WINDOWS_SELF_TEST_OUTPUT when set), then exits
 // 0 when every check passed and 2 otherwise. NITRO_WINDOWS_SELF_TEST_SCREENSHOTS=<directory> saves light and dark
@@ -630,6 +631,8 @@ public:
         [this](Done done) { checkGestures(std::move(done)); },
         [this](Done done) { checkMotion(std::move(done)); },
         [this](Done done) { checkJs(std::move(done)); },
+        [this](Done done) { checkReload(std::move(done)); },
+        [this](Done done) { checkMotionShutdown(std::move(done)); },
     };
     // A step that never calls back (a hung UIA call) still ends the run.
     AppHost::after(90'000, [this] {
@@ -1914,18 +1917,23 @@ private:
       record("motion: with animation effects off, the changes apply at once and the run completes as it starts",
              pressed && counts && std::abs(model - shown) < 1e-4 && (model == 0.25 || model == 1),
              format("pressed %s; getter %.2f, shown %.2f; ", pressed ? "yes" : "no", model, shown) + animationCounts(before));
-      checkMotionShutdown(done);
+      done();
     });
   }
 
   void checkMotionShutdown(Done done) {
-    // A 30 s fade still runs when the self-test ends: the teardown check expects the shutdown to complete it.
-    const auto before = HybridAnimator::stats();
-    press(L"Slow fade", [this, done, before](bool pressed) {
-      record("motion: a 30 s fade is running as the app exits (the teardown completes it)", pressed && countsAre(before, 1, 0, 1),
-             format("pressed %s; ", pressed ? "yes" : "no") + animationCounts(before));
-      done();
-    });
+    // A 30 s fade still runs when the self-test ends (in the reloaded runtime): the teardown check expects the shutdown
+    // to complete it.
+    selectTab(
+        L"Motion", [] { return motionBox() != nullptr && motionBox()->frame().width > 0; },
+        [this, done](bool) {
+          const auto before = HybridAnimator::stats();
+          press(L"Slow fade", [this, done, before](bool pressed) {
+            record("motion: a 30 s fade is running as the app exits (the teardown completes it)", pressed && countsAre(before, 1, 0, 1),
+                   format("pressed %s; ", pressed ? "yes" : "no") + animationCounts(before));
+            done();
+          });
+        });
   }
 
   static WinView* findVisible(const char* type, size_t index = 0) {
@@ -2366,6 +2374,73 @@ private:
             name->blur();
             done();
           });
+    });
+  }
+
+  // ------------------------------------------------------------------------------------------- reloadRuntime
+  void checkReload(Done done) {
+    selectTab(
+        L"Counter", [] { return findLabel("Reload Runtime") != nullptr; },
+        [this, done](bool met) {
+          auto window = AppHost::rootWindow();
+          if (!met || window == nullptr) {
+            record("reload: Reload Runtime replaces the runtime and the window", false, "the Counter screen is not shown" + waited(met));
+            done();
+            return;
+          }
+          // Only weak references: the old window and its views must go away with the old runtime.
+          std::weak_ptr<HybridWindow> old = window;
+          const auto placement = window->placement();
+          const size_t reloads = AppHost::reloadCount();
+          const auto releasedBefore = WinContext::releaseStats();
+          const HWND hwnd = window->native().hwnd;
+          window.reset();
+          actThroughUia(hwnd, L"Reload Runtime", true, UiaAction::Invoke, [this, done, old, placement, reloads, releasedBefore](UiaResult result) {
+            record("reload: Reload Runtime is a Button with the Invoke pattern", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
+                   result.found ? format("Invoke returned 0x%08lx", static_cast<unsigned long>(result.invoked))
+                                : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
+            waitUntil(
+                [reloads, old] {
+                  auto window = AppHost::rootWindow();
+                  return AppHost::reloadCount() == reloads + 1 && old.expired() && window != nullptr && findLabel("Count: 0") != nullptr &&
+                         window->native().host.ActualWidth() > 0;
+                },
+                [this, done, old, placement, reloads, releasedBefore](bool met) {
+                  auto window = AppHost::rootWindow();
+                  const auto now = window != nullptr ? window->placement() : HybridWindow::Placement{};
+                  const auto released = WinContext::releaseStats();
+                  record("reload: a new runtime runs the bundle again in a new window, and the old window is released",
+                         met && AppHost::reloadCount() == reloads + 1 && old.expired() && findLabel("Count: 0") != nullptr,
+                         format("reloads %zu -> %zu, old window %s, %s", reloads, AppHost::reloadCount(), old.expired() ? "released" : "still alive",
+                                labelText("Count: ").c_str()) +
+                             waited(met));
+                  record("reload: the new window takes the old one's place", now.left == placement.left && now.top == placement.top &&
+                                                                                  now.right == placement.right && now.bottom == placement.bottom &&
+                                                                                  now.maximized == placement.maximized,
+                         format("(%d, %d, %d, %d) -> (%d, %d, %d, %d)", placement.left, placement.top, placement.right, placement.bottom, now.left,
+                                now.top, now.right, now.bottom));
+                  record("reload: the old runtime's views released their XAML on the UI thread",
+                         released.released > releasedBefore.released && released.wrongThread == 0 && released.leaked == 0,
+                         format("released %zu -> %zu, off the UI thread %zu, leaked %zu", releasedBefore.released, released.released,
+                                released.wrongThread, released.leaked));
+                  checkAfterReload(done);
+                });
+          });
+        });
+  }
+
+  void checkAfterReload(Done done) {
+    // The new runtime is live: its probe registered its key listeners again, from zero.
+    auto window = AppHost::rootWindow();
+    if (window == nullptr) {
+      done();
+      return;
+    }
+    const double before = probeNumber("keys.k");
+    postKey(inputSite(window->native().hwnd), 'K');
+    waitUntil([before] { return before == 0 && probeNumber("keys.k") == 1; }, [this, done, before](bool met) {
+      record("reload: the new runtime's key listener gets K", met, format("K %.0f -> %.0f", before, probeNumber("keys.k")) + waited(met));
+      done();
     });
   }
 

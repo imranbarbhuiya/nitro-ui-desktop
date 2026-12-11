@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
 import { createBottomTabNavigator, NavigationContainer } from 'nitro-ui-navigation'
-import { Image, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { Application, Image, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
 import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
 import { GesturesScreen } from './GesturesScreen'
@@ -66,6 +66,14 @@ function CounterScreen() {
     return [gesture]
   }, [])
 
+  const reloadTap = useMemo(() => {
+    const gesture = new TapGestureRecognizer()
+    gesture.onTap = () => {
+      Application.reloadRuntime()
+    }
+    return [gesture]
+  }, [])
+
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 16 }}>
       <View
@@ -86,6 +94,11 @@ function CounterScreen() {
         <View style={{ background: '#2563eb', cornerRadius: 10 }} layout={{ paddingVertical: 10, paddingHorizontal: 20 }} gestureRecognizers={incrementTap}>
           <Text fontSize={14} fontWeight="semibold" color="#ffffff">
             Increment Counter
+          </Text>
+        </View>
+        <View style={{ background: theme.chip, cornerRadius: 10, borderColor: theme.border }} layout={{ paddingVertical: 10, paddingHorizontal: 20, borderWidth: 1 }} gestureRecognizers={reloadTap}>
+          <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
+            Reload Runtime
           </Text>
         </View>
       </View>
