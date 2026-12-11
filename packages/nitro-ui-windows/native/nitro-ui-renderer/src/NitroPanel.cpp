@@ -46,6 +46,13 @@ struct NitroAutomationPeer : peers::FrameworkElementAutomationPeerT<NitroAutomat
     }
     return Base::GetPatternCore(pattern);
   }
+  winrt::Windows::Foundation::Collections::IVector<peers::AutomationPeer> GetChildrenCore() {
+    auto panel = _panel.get();
+    if (panel != nullptr && winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(panel)->hidesChildrenFromAutomation) {
+      return winrt::single_threaded_vector<peers::AutomationPeer>();
+    }
+    return Base::GetChildrenCore();
+  }
   void Invoke() {
     if (auto* view = owner(); view != nullptr && view->isTappable()) {
       view->fireTap();

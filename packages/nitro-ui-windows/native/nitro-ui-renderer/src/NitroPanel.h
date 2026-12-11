@@ -25,6 +25,8 @@ struct NitroPanel : NitroPanelT<NitroPanel> {
   /** Which of the view's children this panel measures and arranges: a masked view splits them over two panels. */
   enum class Children : uint8_t { All, FirstOnly, AllButFirst };
   Children arranges = Children::All;
+  /** A masked view's mask: drawn only as a mask, so its contents are not UI Automation content either. */
+  bool hidesChildrenFromAutomation = false;
   bool arrangesChild(size_t index) const {
     return arranges == Children::All || (arranges == Children::FirstOnly) == (index == 0);
   }

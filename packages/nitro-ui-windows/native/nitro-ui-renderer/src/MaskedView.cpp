@@ -2,6 +2,7 @@
 #include <NitroUIRenderer/HybridMaskedView.hpp>
 #include <winrt/Microsoft.UI.Composition.h>
 #include <winrt/Microsoft.UI.Xaml.Hosting.h>
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -35,18 +36,33 @@ namespace {
     return *std::static_pointer_cast<MaskLayers>(native.extension);
   }
 
-  /** Whether `panel` holds exactly `elements`, in order. */
-  bool matches(const mux::Controls::Panel& panel, const std::vector<mux::UIElement>& elements) {
+  /** Takes out of `panel` the elements that are not in `wanted`. */
+  void removeOthers(const mux::Controls::Panel& panel, const std::vector<mux::UIElement>& wanted) {
     const auto children = panel.Children();
-    if (children.Size() != elements.size()) {
-      return false;
-    }
-    for (uint32_t index = 0; index < children.Size(); ++index) {
-      if (children.GetAt(index) != elements[index]) {
-        return false;
+    for (uint32_t index = children.Size(); index-- > 0;) {
+      if (std::find(wanted.begin(), wanted.end(), children.GetAt(index)) == wanted.end()) {
+        children.RemoveAt(index);
       }
     }
-    return true;
+  }
+
+  /**
+   Puts `wanted` into `panel` in order, moving or inserting only what is out of place: the elements that stay keep their
+   focus and pointer capture. Every element of `wanted` is in this panel or in none.
+   */
+  void place(const mux::Controls::Panel& panel, const std::vector<mux::UIElement>& wanted) {
+    const auto children = panel.Children();
+    for (uint32_t index = 0; index < wanted.size(); ++index) {
+      if (index < children.Size() && children.GetAt(index) == wanted[index]) {
+        continue;
+      }
+      uint32_t at = 0;
+      if (children.IndexOf(wanted[index], at)) {
+        children.Move(at, index);
+      } else {
+        children.InsertAt(index, wanted[index]);
+      }
+    }
   }
 
 } // namespace
@@ -60,7 +76,9 @@ HybridMaskedView::HybridMaskedView() : WinView(Kind::Container) {
   winrt::get_self<Panel>(mask)->owner = this;
   winrt::get_self<Panel>(mask)->arranges = Panel::Children::FirstOnly;
   mask.IsHitTestVisible(false);
+  // Neither the mask panel nor what it holds (the mask's text, say) is UI Automation content.
   mux::Automation::AutomationProperties::SetAccessibilityView(mask, mux::Automation::Peers::AccessibilityView::Raw);
+  winrt::get_self<Panel>(mask)->hidesChildrenFromAutomation = true;
 
   mux::Controls::Grid holder;
   holder.Children().Append(native.panel);
@@ -119,18 +137,11 @@ void HybridMaskedView::childrenChanged() {
   for (const auto& child : children()) {
     (maskElements.empty() ? maskElements : contentElements).push_back(child->native().element);
   }
-  if (matches(state.mask, maskElements) && matches(native().panel, contentElements)) {
-    return;
-  }
-  // An element has one parent: take every child out of both panels before putting it back.
-  state.mask.Children().Clear();
-  native().panel.Children().Clear();
-  for (const auto& element : maskElements) {
-    state.mask.Children().Append(element);
-  }
-  for (const auto& element : contentElements) {
-    native().panel.Children().Append(element);
-  }
+  // An element has one parent: first out of the panel it no longer belongs in, then into place.
+  removeOthers(state.mask, maskElements);
+  removeOthers(native().panel, contentElements);
+  place(state.mask, maskElements);
+  place(native().panel, contentElements);
 }
 
 void HybridMaskedView::childLayoutChanged() {
