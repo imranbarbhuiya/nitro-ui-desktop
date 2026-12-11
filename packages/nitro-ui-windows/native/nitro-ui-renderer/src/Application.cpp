@@ -20,6 +20,8 @@ namespace {
     static std::function<void()> handler;
     return handler;
   }
+  /** A reload is queued: more calls before it runs are the same reload. UI thread only. */
+  bool reloadQueued = false;
 } // namespace
 
 std::shared_ptr<HybridContainerViewSpec> HybridApplication::createView() {
@@ -38,8 +40,16 @@ void HybridApplication::reloadRuntime() {
   if (!reloadHandler()) {
     throw std::runtime_error("Application.reloadRuntime: this host cannot reload the runtime.");
   }
+  if (reloadQueued) {
+    return;
+  }
   // JS is running: the runtime is replaced after this call returned.
-  if (!nitro::windows::enqueueOnUIThread([handler = reloadHandler()] { handler(); })) {
+  reloadQueued = true;
+  if (!nitro::windows::enqueueOnUIThread([handler = reloadHandler()] {
+        reloadQueued = false;
+        handler();
+      })) {
+    reloadQueued = false;
     throw std::runtime_error("Application.reloadRuntime: the app is shutting down.");
   }
 }

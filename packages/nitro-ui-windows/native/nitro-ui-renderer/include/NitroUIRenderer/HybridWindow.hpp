@@ -37,13 +37,22 @@ public:
   /** The display scale the window's XamlRoot reports (1.0 = 96 DPI). */
   double systemScale() const;
 
-  /** Where a window is on the desktop: its restored frame in physical pixels and whether it is maximized. */
+  /**
+   Where a window is on the desktop: its restored frame (workspace coordinates, physical pixels), whether it is maximized
+   (or, minimized, restores to maximized), whether it is minimized, and the frame it actually has on screen (screen
+   coordinates; differs from the restored one when the window is snapped).
+   */
   struct Placement {
     int32_t left = 0;
     int32_t top = 0;
     int32_t right = 0;
     int32_t bottom = 0;
     bool maximized = false;
+    bool minimized = false;
+    int32_t shownLeft = 0;
+    int32_t shownTop = 0;
+    int32_t shownRight = 0;
+    int32_t shownBottom = 0;
   };
   Placement placement() const;
   /** The next window shown (`makeKeyAndVisible`) takes this placement, such as the window a runtime reload replaced. */

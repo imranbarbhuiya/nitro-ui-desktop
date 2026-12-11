@@ -356,7 +356,17 @@ HybridWindow::Placement HybridWindow::placement() const {
     return {};
   }
   const auto& frame = current.rcNormalPosition;
-  return {frame.left, frame.top, frame.right, frame.bottom, current.showCmd == SW_SHOWMAXIMIZED};
+  Placement placement{frame.left, frame.top, frame.right, frame.bottom};
+  placement.minimized = current.showCmd == SW_SHOWMINIMIZED || IsIconic(_native->hwnd);
+  placement.maximized = placement.minimized ? (current.flags & WPF_RESTORETOMAXIMIZED) != 0 : current.showCmd == SW_SHOWMAXIMIZED;
+  RECT shown{};
+  if (GetWindowRect(_native->hwnd, &shown)) {
+    placement.shownLeft = shown.left;
+    placement.shownTop = shown.top;
+    placement.shownRight = shown.right;
+    placement.shownBottom = shown.bottom;
+  }
+  return placement;
 }
 
 void HybridWindow::setNextPlacement(std::optional<Placement> placement) {
@@ -367,9 +377,21 @@ void HybridWindow::makeKeyAndVisible() {
   if (auto placement = std::exchange(nextPlacement, std::nullopt); placement.has_value() && placement->right > placement->left) {
     // Shown in place, not first at the default position. The frame is in workspace coordinates, as it was read.
     WINDOWPLACEMENT target{sizeof(WINDOWPLACEMENT)};
-    target.showCmd = placement->maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    target.showCmd = placement->minimized ? SW_SHOWMINNOACTIVE : placement->maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    target.flags = placement->minimized && placement->maximized ? WPF_RESTORETOMAXIMIZED : 0;
     target.rcNormalPosition = {placement->left, placement->top, placement->right, placement->bottom};
     SetWindowPlacement(_native->hwnd, &target);
+    const RECT shown{placement->shownLeft, placement->shownTop, placement->shownRight, placement->shownBottom};
+    if (!placement->minimized && !placement->maximized && shown.right > shown.left) {
+      // Again, now that the window is on its monitor: moving it there from one with another DPI rescaled the frame
+      // (WM_DPICHANGED). A snapped window also returns to its snapped frame, which is not its restored one.
+      SetWindowPos(_native->hwnd, nullptr, shown.left, shown.top, shown.right - shown.left, shown.bottom - shown.top,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (placement->minimized) {
+      // A minimized window stays minimized and in the background: activating it would restore it.
+      return;
+    }
   }
   _native->window.Activate();
 }

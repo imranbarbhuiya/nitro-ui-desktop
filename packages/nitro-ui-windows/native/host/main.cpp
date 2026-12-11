@@ -288,6 +288,8 @@ struct Host {
   int exitCode = 0;
   bool shutDown = false;
   bool reloading = false;
+  /** The root window closed: the host is about to shut down, and a reload queued before that does not run. */
+  bool closing = false;
   size_t reloads = 0;
   bool reported = false;
 
@@ -357,34 +359,69 @@ struct Host {
   /**
    `Application.reloadRuntime`, on the UI thread after the JS call returned: the root window closes, the runtime is
    destroyed (its views release their XAML on this thread, as at shutdown), and the bundle runs again in a new runtime
-   whose root window takes the old one's place. Host timers (the test script, the self-test) keep running.
+   whose root window takes the old one's place. Host timers (the test script, the self-test) keep running. The new
+   runtime launches after the old one's views released their XAML; the theme override and the test scale are the old
+   runtime's and do not carry over.
    */
   void reload() {
-    if (shutDown || reloading) {
+    if (shutDown || reloading || closing || (window != nullptr && window->native().closed)) {
       return;
     }
     line("NITRO_HOST %s\n", "reloading the runtime");
-    reloading = true;
-    // Animations complete while the old runtime can still run their callbacks; new ones run in the next runtime.
-    renderer::HybridAnimator::finishAll(true);
-    firstFrame.revoke();
     std::optional<renderer::HybridWindow::Placement> placement;
-    if (window != nullptr) {
-      placement = window->placement();
-      // Closed runs synchronously and is ignored while reloading (onWindowClosed); it consumed the close callback.
-      window->close();
-      if (!window->native().closed) {
-        line("NITRO_HOST %s\n", "warning: the old window did not close during the reload");
+    try {
+      reloading = true;
+      struct Reloading {
+        bool& flag;
+        ~Reloading() {
+          flag = false;
+        }
+      } reloadingUntilReturn{reloading};
+      // Animations complete while the old runtime can still run their callbacks; new ones run in the next runtime.
+      renderer::HybridAnimator::finishAll(true);
+      firstFrame.revoke();
+      if (window != nullptr) {
+        placement = window->placement();
+        // Closed runs synchronously and is ignored while reloading (onWindowClosed); it consumed the close callback.
+        window->close();
+        if (!window->native().closed) {
+          line("NITRO_HOST %s\n", "warning: the old window did not close during the reload");
+        }
       }
+      window.reset();
+      renderer::HybridApplication::reset();
+      runtime.reset();
+      renderer::HybridWindow::setThemeOverride(std::nullopt);
+      renderer::WinContext::setTestScale(1.0);
+    } catch (const std::exception& error) {
+      failReload(error.what());
+      return;
+    } catch (const winrt::hresult_error& error) {
+      failReload(utf8(std::wstring(error.message())));
+      return;
     }
-    window.reset();
-    renderer::HybridApplication::reset();
-    runtime.reset();
-    reloading = false;
     renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
-    renderer::HybridWindow::setNextPlacement(placement);
-    ++reloads;
-    launch();
+    // The old runtime's views queued their XAML releases while it was destroyed: launch after they ran.
+    const bool queued = queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this, placement] {
+      if (shutDown) {
+        return;
+      }
+      renderer::HybridWindow::setNextPlacement(placement);
+      ++reloads;
+      launch();
+    });
+    if (!queued) {
+      shutdown();
+    }
+  }
+
+  /** The old runtime could not be torn down: the host exits as after a failed launch. */
+  void failReload(const std::string& error) {
+    std::fprintf(stderr, "NITRO_RELOAD_ERROR: %s\n", error.c_str());
+    std::fflush(stderr);
+    exitCode = 1;
+    shutdown();
+    exitAfterReleases();
   }
 
   void after(double milliseconds, std::function<void()> task) {
@@ -468,6 +505,7 @@ struct Host {
     if (reloading) {
       return;
     }
+    closing = true;
     // Tear down after the Closed handler returned: the runtime owns the HybridWindow whose handler is running.
     queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this] {
       shutdown();
