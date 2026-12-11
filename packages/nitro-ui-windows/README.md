@@ -7,6 +7,7 @@ Out-of-tree native Windows target and CLI for NitroUI `0.5.0` apps. It builds yo
 What works today:
 
 - **Views**: `View` (background, border, corner radius, clipping, opacity, transforms), `Text`, `Image` with bundled SVG, PNG and JPEG assets.
+- **Scrolling**: `ScrollView` on a WinUI `ScrollViewer`, vertical and horizontal, with `onScroll` every frame. Mouse wheel, precision touchpad, touch, and Page Up/Down and arrow keys once focused; the Scroll pattern in UI Automation. Indicators can be hidden; WinUI has no overscroll bounce.
 - **Layout**: Starlight. NitroUI points are WinUI DIPs: the window lays out again when it is resized or moved to a display with another scale.
 - **Input**: `TapGestureRecognizer` (the primary button, touch or pen). Tappable container views are Buttons with the Invoke pattern in UI Automation, so screen readers and UI test tools can press them.
 - **Appearance**: light and dark, following the system setting or `Appearance.setColorScheme`.

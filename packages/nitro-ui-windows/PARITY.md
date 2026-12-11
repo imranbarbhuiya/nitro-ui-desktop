@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 115 `works`, 5 `Windows equivalent`, 166 `missing`, 25 `partial`, 14 `no-op by design`.
+Totals: 120 `works`, 5 `Windows equivalent`, 159 `missing`, 25 `partial`, 16 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -317,13 +317,13 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `Screen` | `size` | `works` | The window's monitor size in points |
 | `Screen` | `displayScale` | `works` | The window's `RasterizationScale` |
 | `Screen` | `brightness` | `no-op by design` | Returns `1` |
-| `ScrollView` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ScrollView` | `showsVerticalScrollIndicator` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ScrollView` | `showsHorizontalScrollIndicator` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ScrollView` | `contentInsetAdjustmentBehavior` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ScrollView` | `isNestedScrollingEnabled` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ScrollView` | `setOnScroll()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ScrollViewContent` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ScrollView` | `constructor` | `works` | WinUI `ScrollViewer` covering the whole frame (a border does not shrink the viewport, as on iOS), both axes enabled, zoom off; mouse wheel, precision touchpad and touch through DirectManipulation; Page Up/Down, Home/End and arrow keys when focused (clicking the content focuses it); the Scroll pattern for UI Automation; nested scroll views chain to their parent at the edge |
+| `ScrollView` | `showsVerticalScrollIndicator` | `works` | Vertical scroll bar `Auto` (an overlay indicator while scrolling, expanding on hover) or `Hidden`; scrolling still works when hidden |
+| `ScrollView` | `showsHorizontalScrollIndicator` | `works` | Horizontal scroll bar `Auto` or `Hidden`; scrolling still works when hidden |
+| `ScrollView` | `contentInsetAdjustmentBehavior` | `no-op by design` | Stored; a Windows window has no safe area to inset for, so every value scrolls the content from zero |
+| `ScrollView` | `isNestedScrollingEnabled` | `no-op by design` | Android-only nested scroll flag (same as iOS) |
+| `ScrollView` | `setOnScroll()` | `works` | Calls back synchronously on the UI thread with the offset as `contentOffset` each time the `ScrollViewer`'s view changes (every frame of a drag, an inertia glide or an animated page), like `scrollViewDidScroll` on iOS; repeated offsets are dropped; a throwing callback is reported, not rethrown into XAML; `undefined` removes the callback. WinUI has no overscroll bounce, so offsets stay within the scrollable range |
+| `ScrollViewContent` | `constructor` | `works` | The `ScrollViewer`'s content panel; the scroll range runs from zero to the content's far edge, as on iOS. Starlight (0.5.0) fits an auto height to the content but caps an auto width at the scroll view's, so a horizontal row needs an explicit width, as on every platform |
 | `TextInput` | `multiline` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `TextInput` | `text` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `TextInput` | `selectedTextRange` | `missing` | Generated stub: throws `not implemented on Windows yet` |

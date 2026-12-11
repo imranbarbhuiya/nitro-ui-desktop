@@ -22,7 +22,11 @@ class HybridTapGestureRecognizer;
  */
 class WinView : public HybridViewStub {
 public:
-  enum class Kind { Container, Label, Image };
+  /**
+   The XAML behind the view. `Scroll` is a ScrollViewer (in a Grid that draws the background, under a border overlay)
+   whose content is the panel the children go into.
+   */
+  enum class Kind { Container, Label, Image, Scroll };
   explicit WinView(Kind kind);
   ~WinView() override;
 
@@ -109,6 +113,13 @@ public:
   bool fillsAvailableSize() const {
     return _fillsAvailableSize;
   }
+  /**
+   Whether the panel takes the size its children reach (the far edges of their frames, from zero) instead of the
+   view's frame: a scroll view's content area, whose size is the scrollable extent.
+   */
+  bool sizesToChildren() const {
+    return _kind == Kind::Scroll;
+  }
   /** Paints the system window background (light or dark with the theme) while no background color is set. */
   void setUsesSystemBackground(bool uses);
   /** Re-applies theme-dependent colors after the app's light/dark theme changed. */
@@ -131,6 +142,8 @@ private:
   static void onFrame(void* context, float x, float y, float width, float height);
   void invalidateParentLayout();
   void updateCenterPoint();
+  /** The corner radius on the surface, and on a scroll view's border overlay. */
+  void applyCornerRadius();
   /** Removes this view from its parent, if it has one. */
   void detachFromParent();
   void updateHitTesting();

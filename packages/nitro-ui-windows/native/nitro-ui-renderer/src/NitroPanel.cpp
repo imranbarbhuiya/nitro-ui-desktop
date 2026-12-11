@@ -1,5 +1,6 @@
 #include "NativeElement.hpp"
 #include <NitroUIRenderer/WinView.hpp>
+#include <algorithm>
 #include <cmath>
 
 namespace peers = winrt::Microsoft::UI::Xaml::Automation::Peers;
@@ -82,6 +83,17 @@ Size NitroPanel::MeasureOverride(Size const& availableSize) {
   }
   if (view->fillsAvailableSize()) {
     return {finiteOr(availableSize.Width, 0), finiteOr(availableSize.Height, 0)};
+  }
+  if (view->sizesToChildren()) {
+    // The scrollable extent, as UIScrollView's contentSize: from zero to the content's far edges.
+    double width = 0;
+    double height = 0;
+    for (const auto& child : view->children()) {
+      const auto& frame = child->frame();
+      width = std::max(width, frame.x + frame.width);
+      height = std::max(height, frame.y + frame.height);
+    }
+    return {static_cast<float>(width), static_cast<float>(height)};
   }
   const auto& frame = view->frame();
   return {static_cast<float>(frame.width), static_cast<float>(frame.height)};

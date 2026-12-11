@@ -177,6 +177,27 @@ WinView::WinView(Kind kind) : _native(std::make_unique<NativeElement>()), _kind(
       _native->element = surface;
       break;
     }
+    case Kind::Scroll: {
+      // The children go into a panel as large as their frames reach, which the ScrollViewer scrolls.
+      auto panel = winrt::make<winrt::NitroWin::implementation::NitroPanel>();
+      winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(panel)->owner = this;
+      panel.HorizontalAlignment(mux::HorizontalAlignment::Left);
+      panel.VerticalAlignment(mux::VerticalAlignment::Top);
+      controls::ScrollViewer scroller;
+      scroller.Content(panel);
+      // The border goes on top, as a layer border does on iOS: content scrolls under it, never over it.
+      controls::Border overlay;
+      overlay.IsHitTestVisible(false);
+      controls::Grid surface;
+      surface.Children().Append(scroller);
+      surface.Children().Append(overlay);
+      _native->panel = panel;
+      _native->scroller = scroller;
+      _native->overlay = overlay;
+      _native->surface = surface;
+      _native->element = surface;
+      break;
+    }
   }
   // Stretch: the parent panel arranges the element in its frame, and it takes that whole frame even when its content
   // wants less (a label stretched wider than its text keeps its background and alignment across the frame).
@@ -325,8 +346,11 @@ std::optional<double> WinView::getBorderWidth() {
 }
 void WinView::setBorderWidth(const std::optional<double>& borderWidth) {
   _borderWidth = borderWidth;
-  if (_native->surface != nullptr) {
-    _native->surface.BorderThickness(mux::ThicknessHelper::FromUniformLength(borderWidth.value_or(0)));
+  const auto thickness = mux::ThicknessHelper::FromUniformLength(borderWidth.value_or(0));
+  if (_native->overlay != nullptr) {
+    _native->overlay.BorderThickness(thickness);
+  } else if (_native->surface != nullptr) {
+    _native->surface.BorderThickness(thickness);
   }
 }
 
@@ -335,8 +359,11 @@ std::optional<double> WinView::getBorderColor() {
 }
 void WinView::setBorderColor(const std::optional<double>& color) {
   _borderColor = color;
-  if (_native->surface != nullptr) {
-    _native->surface.BorderBrush(color.has_value() ? toBrush(*color) : nullptr);
+  const auto brush = color.has_value() ? toBrush(*color) : nullptr;
+  if (_native->overlay != nullptr) {
+    _native->overlay.BorderBrush(brush);
+  } else if (_native->surface != nullptr) {
+    _native->surface.BorderBrush(brush);
   }
 }
 
@@ -348,14 +375,22 @@ static mux::CornerRadius cornerRadiusFor(double radius, const std::vector<Corner
   return mux::CornerRadiusHelper::FromRadii(has(Corner::TOPLEFT), has(Corner::TOPRIGHT), has(Corner::BOTTOMRIGHT), has(Corner::BOTTOMLEFT));
 }
 
+void WinView::applyCornerRadius() {
+  const auto radius = cornerRadiusFor(_cornerRadius, _maskedCorners);
+  if (_native->surface != nullptr) {
+    _native->surface.CornerRadius(radius);
+  }
+  if (_native->overlay != nullptr) {
+    _native->overlay.CornerRadius(radius);
+  }
+}
+
 double WinView::getCornerRadius() {
   return _cornerRadius;
 }
 void WinView::setCornerRadius(double cornerRadius) {
   _cornerRadius = cornerRadius;
-  if (_native->surface != nullptr) {
-    _native->surface.CornerRadius(cornerRadiusFor(cornerRadius, _maskedCorners));
-  }
+  applyCornerRadius();
 }
 
 std::vector<Corner> WinView::getMaskedCorners() {
@@ -363,9 +398,7 @@ std::vector<Corner> WinView::getMaskedCorners() {
 }
 void WinView::setMaskedCorners(const std::vector<Corner>& maskedCorners) {
   _maskedCorners = maskedCorners;
-  if (_native->surface != nullptr) {
-    _native->surface.CornerRadius(cornerRadiusFor(_cornerRadius, _maskedCorners));
-  }
+  applyCornerRadius();
 }
 CornerCurve WinView::getCornerCurve() {
   return _cornerCurve;

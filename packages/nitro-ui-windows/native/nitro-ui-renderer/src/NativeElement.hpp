@@ -22,6 +22,10 @@ struct NativeElement {
   mux::Controls::Grid surface{nullptr};
   mux::Controls::TextBlock text{nullptr};
   mux::Controls::Image image{nullptr};
+  /** A scroll view's ScrollViewer, around `panel` (which holds the content). */
+  mux::Controls::ScrollViewer scroller{nullptr};
+  /** A scroll view's border, drawn above the scrolled content (`surface` keeps none, so it does not inset the viewport). */
+  mux::Controls::Border overlay{nullptr};
   mux::UIElement::PointerPressed_revoker pressed;
   mux::UIElement::PointerReleased_revoker released;
   mux::UIElement::PointerCaptureLost_revoker captureLost;
