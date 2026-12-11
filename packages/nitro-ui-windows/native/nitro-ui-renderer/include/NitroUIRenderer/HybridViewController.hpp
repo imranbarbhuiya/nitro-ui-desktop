@@ -46,6 +46,15 @@ public:
   const std::shared_ptr<HybridContainerView>& rootView() const {
     return _view;
   }
+  /**
+   The view this controller is shown as, when that is not its root view: a navigator's screen, the view in the window
+   (the root view only carries the size the navigator gives the screen). Key listeners and `present` go by it.
+   */
+  void setShownAs(const std::shared_ptr<WinView>& view) {
+    _shownAs = view;
+  }
+  /** The view the controller is shown as: the one set with `setShownAs` while it exists, or the root view. */
+  std::shared_ptr<WinView> shownView() const;
   /** Sets the root view's size in points and notifies size listeners when it changed. UI thread. */
   void setSize(double width, double height);
   /** Runs the size listeners again, such as after the display scale changed. */
@@ -73,6 +82,7 @@ private:
   static void closeChain(const std::shared_ptr<HybridViewController>& bottom, bool animated, std::function<void()> done);
 
   std::shared_ptr<HybridContainerView> _view;
+  std::weak_ptr<WinView> _shownAs;
   /** The sheet this controller is shown in while presented. */
   std::shared_ptr<SheetHost> _sheet;
   std::shared_ptr<HybridViewController> _presented;

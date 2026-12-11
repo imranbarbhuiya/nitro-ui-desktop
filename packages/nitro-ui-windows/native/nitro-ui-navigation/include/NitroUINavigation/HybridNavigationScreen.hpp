@@ -6,9 +6,9 @@
 namespace margelo::nitro::navigation {
 
 /**
- A screen of a tab navigator: a container painting the system background, with its own view controller whose size the
- navigator sets to its content area. Stack presentation, sheets, header and Android back options are stored but have
- no effect yet (NavigationStack is not implemented on Windows).
+ A screen of a tab navigator or a stack: a container painting the system background, with its own view controller whose
+ size the navigator sets to its content area (or a stack's sheet, for a modal screen). Android's back options have no
+ effect on Windows.
  */
 class HybridNavigationScreen final : public HybridNavigationScreenStub, public renderer::WinView {
 public:
@@ -17,20 +17,16 @@ public:
   HybridNavigationScreen();
 
   std::shared_ptr<renderer::HybridViewControllerSpec> getViewController() override {
-    return _viewController;
+    return controller();
   }
   bool getHeaderShown() override {
     return _headerShown;
   }
-  void setHeaderShown(bool headerShown) override {
-    _headerShown = headerShown;
-  }
+  void setHeaderShown(bool headerShown) override;
   ScreenPresentation getPresentation() override {
     return _presentation;
   }
-  void setPresentation(ScreenPresentation presentation) override {
-    _presentation = presentation;
-  }
+  void setPresentation(ScreenPresentation presentation) override;
   std::optional<Callback<void()>> getOnAndroidBackPress() override {
     return std::nullopt;
   }
@@ -46,9 +42,7 @@ public:
   std::optional<double> getHeaderTintColor() override {
     return _headerTintColor;
   }
-  void setHeaderTintColor(const std::optional<double>& color) override {
-    _headerTintColor = color;
-  }
+  void setHeaderTintColor(const std::optional<double>& color) override;
   std::optional<std::string> getSharedElementId() override {
     return _sharedElementId;
   }
@@ -74,41 +68,35 @@ public:
   std::optional<std::vector<double>> getSheetAllowedDetents() override {
     return _sheetAllowedDetents;
   }
-  void setSheetAllowedDetents(const std::optional<std::vector<double>>& detents) override {
-    _sheetAllowedDetents = detents;
-  }
+  void setSheetAllowedDetents(const std::optional<std::vector<double>>& detents) override;
   std::optional<double> getSheetInitialDetentIndex() override {
     return _sheetInitialDetentIndex;
   }
-  void setSheetInitialDetentIndex(const std::optional<double>& index) override {
-    _sheetInitialDetentIndex = index;
-  }
+  void setSheetInitialDetentIndex(const std::optional<double>& index) override;
   std::optional<bool> getSheetGrabberVisible() override {
     return _sheetGrabberVisible;
   }
-  void setSheetGrabberVisible(const std::optional<bool>& visible) override {
-    _sheetGrabberVisible = visible;
-  }
+  void setSheetGrabberVisible(const std::optional<bool>& visible) override;
   std::optional<double> getSheetCornerRadius() override {
     return _sheetCornerRadius;
   }
-  void setSheetCornerRadius(const std::optional<double>& radius) override {
-    _sheetCornerRadius = radius;
-  }
+  void setSheetCornerRadius(const std::optional<double>& radius) override;
 
   const char* typeName() const override {
     return "NavigationScreen";
   }
-  const std::shared_ptr<renderer::HybridViewController>& controller() const {
-    return _viewController;
-  }
+  /** The screen's view controller, shown as this screen (its key listeners and `present` go by where the screen is). */
+  const std::shared_ptr<renderer::HybridViewController>& controller();
   /** The tab title: the title, with the badge in parentheses. */
   std::string tabLabel() const;
+  /** The height a modal sheet opens at, as a fraction of the window's: the initial detent, or the large one. */
+  std::optional<double> sheetDetent() const;
 
 private:
   void metadataChanged();
 
   std::shared_ptr<renderer::HybridViewController> _viewController;
+  bool _controllerLinked = false;
   bool _headerShown = true;
   ScreenPresentation _presentation = ScreenPresentation::CARD;
   std::optional<std::string> _title;

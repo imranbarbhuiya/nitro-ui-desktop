@@ -36,7 +36,7 @@ export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>
     'HybridViewController',
     'HybridWindow',
   ],
-  NitroUINavigation: ['HybridNavigationScreen', 'HybridNavigationTabs'],
+  NitroUINavigation: ['HybridNavigationScreen', 'HybridNavigationStack', 'HybridNavigationTabs'],
   NitroGlass: ['HybridLiquidGlass', 'HybridNativeLiquidGlassContainerView', 'HybridNativeLiquidGlassView'],
   NitroLinks: ['HybridLinking'],
   NitroUINetworking: ['HybridFetchCancellation', 'HybridNetworking', 'HybridResponse', 'HybridWebSocket'],
@@ -86,7 +86,7 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
     // WIC and Direct2D for decoding, encoding and transforming images; shlwapi for in-memory streams.
     libraries: ['windowscodecs', 'd2d1', 'shlwapi'],
   },
-  NitroUINavigation: { directory: 'nitro-ui-navigation', sources: ['Navigation.cpp'] },
+  NitroUINavigation: { directory: 'nitro-ui-navigation', sources: ['Navigation.cpp', 'Stack.cpp'] },
   NitroGlass: { directory: 'nitro-ui-glass', sources: [] },
   NitroLinks: { directory: 'nitro-links', sources: ['HybridLinking.cpp'] },
   // WinHTTP for fetch and WebSocket; shlwapi for file: URLs in FormData.

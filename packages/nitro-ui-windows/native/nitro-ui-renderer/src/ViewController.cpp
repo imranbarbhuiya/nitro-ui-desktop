@@ -102,7 +102,7 @@ bool HybridViewController::dispatchKey(HybridWindow& window, const std::string& 
     if (controller == nullptr || controller->_keyListeners->empty()) {
       continue;
     }
-    const auto element = controller->_view->native().element;
+    const auto element = controller->shownView()->native().element;
     if (element.XamlRoot() != xamlRoot) {
       continue;
     }
@@ -198,6 +198,13 @@ std::function<void()> settle(const Callback<void()>& completion) {
 
 } // namespace
 
+std::shared_ptr<WinView> HybridViewController::shownView() const {
+  if (auto shown = _shownAs.lock()) {
+    return shown;
+  }
+  return _view;
+}
+
 HybridViewController::CompletionStats HybridViewController::completionStats() {
   return completionCounts;
 }
@@ -222,7 +229,7 @@ void HybridViewController::present(const std::shared_ptr<HybridViewControllerSpe
   if (presenter == presented) {
     throw std::invalid_argument("The view controller is already presented.");
   }
-  auto sheet = SheetHost::create(presenter->_view->native().element);
+  auto sheet = SheetHost::create(presenter->shownView()->native().element);
   if (sheet == nullptr) {
     throw std::logic_error("ViewController.present needs the presenting view controller to be shown in a window.");
   }
