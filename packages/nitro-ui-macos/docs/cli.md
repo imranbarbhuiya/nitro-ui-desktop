@@ -172,6 +172,70 @@ Without `--attach`, `run` waits one second after launch. If the app has exited b
 bunx nitro-ui-macos run -- --my-flag value
 ```
 
+## `test`
+
+Build the Debug app and run the app's harness tests inside it, like upstream `nitro-ui test` does on iOS and Android.
+
+```sh
+nitro-ui-macos test [file patterns...] [--skip-build] [-t <regex>] [--test-timeout <ms>] [--launch-timeout <ms>] [--reuse-servers] [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>]
+```
+
+Tests are written with [`nitro-ui-harness`](https://www.npmjs.com/package/nitro-ui-harness) in files named `*.harness.ts` or `*.harness.tsx`. They run in the app's Hermes runtime, so they can call native modules and render real AppKit views. Add the harness at the NitroUI version `nitro-ui-macos` supports:
+
+```sh
+bun add -d nitro-ui-harness@0.5.0
+```
+
+```tsx title="src/platform.harness.ts"
+import { describe, expect, it } from 'nitro-ui-harness'
+import { Platform } from 'nitro-ui-core'
+
+describe('platform', () => {
+  it('is macOS', () => {
+    expect(Platform.OS).toBe('macos')
+  })
+})
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `[file patterns...]` | Every test file | Regular expressions. Only files whose path relative to the app root matches one of them run. |
+| `--skip-build` | Off | Run the last Debug build without building. Fails if there is no build yet. |
+| `-t <regex>`, `--test-name-pattern <regex>` | Every test | Run only tests whose full name (the `describe` names and the test name, joined with spaces) matches. The others are reported as skipped. |
+| `--test-timeout <ms>` | `5000` | Default timeout for each test and hook. |
+| `--launch-timeout <ms>` | `120000` | How long to wait for the app to connect after a launch. |
+| `--reuse-servers` | Off | Use a test server that is already listening on its port, and leave it running. |
+| `--arch`, `--jobs`, `--scratch-path` | See [`build`](#build) | Passed to the build. |
+
+`test` builds the Debug app, starts the app's test servers, and hands the run to the installed harness. The harness bundles the test files for macOS, launches the app, runs one file at a time in a fresh JavaScript runtime, and prints each test's result with a summary. `test` exits with status `1` when a test or a file failed.
+
+- **Launches.** The app starts with `-NitroUIDevServerURL <harness address> -NitroUITestRun YES`, which makes the Debug launcher open that address without remembering it. A running Debug or Release copy of the app is quit first, as with [`run`](#run). If the app crashes or stops responding, the test that was running fails, the app is relaunched, and the run continues with the next file. The app is quit when the run ends.
+- **Focus.** A test run stays in the background: the `main.swift` that `init` writes uses the accessory activation policy and doesn't activate the app when `NitroUIAppDelegate.isTestRun` is true, so the app doesn't take focus or get a Dock icon, and its window opens behind the window you are working in. In an app created before this, make the same two changes in `macos/Sources/<Product>/main.swift`, or test runs take focus:
+
+  ```swift
+  // In applicationDidFinishLaunching:
+  if Self.isTestRun == false {
+    NSApp.activate(ignoringOtherApps: true)
+  }
+  // In main():
+  app.setActivationPolicy(NitroUIAppDelegate.isTestRun ? .accessory : .regular)
+  ```
+
+- **Output.** JavaScript `console` output is printed with the results of the file that logged it. The app's stdout and stderr go to `.nitro/macos/logs/test.log`.
+- **Test servers.** Host processes the tests call, such as a local HTTP server, are listed in `app.json` as upstream reads them. `test` starts each one from the app root, waits until its port accepts connections, and stops it after the run. If something is already listening on a port, `test` stops with `Port <port> is already in use` instead of running the tests against an unknown server; pass `--reuse-servers` to use it.
+
+  ```json title="app.json"
+  {
+    "harness": {
+      "servers": [{ "command": ["bun", "test-server/server.ts"], "port": 9876 }]
+    }
+  }
+  ```
+
+- **Platform files.** The harness runs `name.ios.harness.ts` only on iOS and `name.android.harness.ts` only on Android, and it asks for the iOS files here, because the Mac app loads the iOS bundle built for macOS. A file that should run on iOS but not on macOS has to check `Platform.OS` itself. `Platform.OS` is `'macos'` in the tests, as in the app.
+
+Without `nitro-ui-harness` installed, `test` stops with `nitro-ui-harness is not installed in <app>` before it builds. Snapshots and module mocking are not supported by the harness.
+
 ## `package`
 
 Build a Release app and a `.dmg`, and optionally sign and notarize them.

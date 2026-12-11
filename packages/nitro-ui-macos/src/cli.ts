@@ -25,6 +25,10 @@ Commands:
       --attach stays attached, streaming the app's output and JS logs, and exits with its exit code.
       --build-only builds without launching; --skip-build (or --launch-only) launches the last build.
       Also takes build's --arch, --jobs, and --scratch-path.
+  test [file patterns...] [--skip-build] [-t, --test-name-pattern <regex>] [--test-timeout <ms>] [--launch-timeout <ms>] [--reuse-servers]
+      Build the Debug app and run the app's *.harness.ts(x) files inside it with nitro-ui-harness.
+      Starts the servers in app.json's harness.servers; --reuse-servers uses one that is already listening.
+      Also takes build's --arch, --jobs, and --scratch-path.
   package [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]
       Build a Release .app and .dmg (ad-hoc signed by default; hardened runtime with --sign).
 
@@ -48,6 +52,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   build: ['release', 'clean', ...BUILD_OPTIONS],
   run: RUN_OPTIONS,
   macos: RUN_OPTIONS,
+  test: ['skip-build', 'test-name-pattern', 'test-timeout', 'launch-timeout', 'reuse-servers', ...BUILD_OPTIONS],
   package: ['sign', 'notarize', 'output', 'no-dmg', ...BUILD_OPTIONS],
 }
 
@@ -87,6 +92,10 @@ try {
       server: { type: 'string' },
       'no-dev-server': { type: 'boolean', default: false },
       port: { type: 'string' },
+      'test-name-pattern': { type: 'string', short: 't' },
+      'test-timeout': { type: 'string' },
+      'launch-timeout': { type: 'string' },
+      'reuse-servers': { type: 'boolean', default: false },
       sign: { type: 'string' },
       notarize: { type: 'string' },
       output: { type: 'string' },
@@ -108,7 +117,8 @@ try {
         throw new Error(`${command} doesn't take ${token.rawName}. Run \`nitro-ui-macos --help\` for each command's options.`)
       }
     }
-    const unexpected = command === 'create' ? extra : [target, ...extra].filter((value) => value !== undefined)
+    // test takes any number of file patterns, and create a destination.
+    const unexpected = command === 'test' ? [] : command === 'create' ? extra : [target, ...extra].filter((value) => value !== undefined)
     if (unexpected.length > 0) throw new Error(`Unexpected argument for ${command}: ${unexpected.join(' ')}`)
     if (passthroughArgs.length > 0 && command !== 'run' && command !== 'macos') {
       throw new Error('Only run takes app arguments after --.')
@@ -181,6 +191,25 @@ try {
           serverURL: values.server,
           noDevServer: values['no-dev-server'],
           appArgs: passthroughArgs,
+          verbose: verbose,
+        })
+        break
+      }
+      case 'test': {
+        const { testMacOS } = await import('./test')
+        const arch = parseArch(values.arch)
+        const jobs = parseJobs(values.jobs)
+        await testMacOS({
+          root: root,
+          patterns: [target, ...extra].filter((value) => value !== undefined),
+          skipBuild: values['skip-build'],
+          testNamePattern: values['test-name-pattern'],
+          testTimeout: values['test-timeout'],
+          launchTimeout: values['launch-timeout'],
+          reuseServers: values['reuse-servers'],
+          arch: arch,
+          jobs: jobs,
+          scratchPath: values['scratch-path'],
           verbose: verbose,
         })
         break
