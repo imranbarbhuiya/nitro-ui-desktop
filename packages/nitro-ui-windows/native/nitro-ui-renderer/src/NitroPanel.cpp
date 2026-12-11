@@ -77,7 +77,12 @@ Size NitroPanel::MeasureOverride(Size const& availableSize) {
   if (view == nullptr) {
     return {0, 0};
   }
-  for (const auto& child : view->children()) {
+  const auto& children = view->children();
+  for (size_t index = 0; index < children.size(); ++index) {
+    if (!arrangesChild(index)) {
+      continue;
+    }
+    const auto& child = children[index];
     const auto& frame = child->frame();
     child->native().element.Measure(Size{static_cast<float>(frame.width), static_cast<float>(frame.height)});
   }
@@ -104,7 +109,12 @@ Size NitroPanel::ArrangeOverride(Size const& finalSize) {
   if (view == nullptr) {
     return finalSize;
   }
-  for (const auto& child : view->children()) {
+  const auto& children = view->children();
+  for (size_t index = 0; index < children.size(); ++index) {
+    if (!arrangesChild(index)) {
+      continue;
+    }
+    const auto& child = children[index];
     const auto& frame = child->frame();
     child->native().element.Arrange(
         Rect{static_cast<float>(frame.x), static_cast<float>(frame.y), static_cast<float>(frame.width), static_cast<float>(frame.height)});

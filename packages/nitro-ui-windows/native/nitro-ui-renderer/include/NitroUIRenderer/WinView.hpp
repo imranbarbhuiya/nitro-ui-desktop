@@ -145,6 +145,12 @@ protected:
   virtual void frameChanged() {}
   /** Called after a child was added, moved or removed. */
   virtual void childrenChanged() {}
+  /** Puts a child's element into the XAML tree at `index` among the children. Containers: into the panel. */
+  virtual void insertChildElement(uint32_t index, WinView& child);
+  /** Takes the element of the child at `index` out of the XAML tree. */
+  virtual void removeChildElement(uint32_t index, WinView& child);
+  /** A child's frame changed: the panels that arrange children measure and arrange again. */
+  virtual void childLayoutChanged();
   void updateBackground();
 
   std::unique_ptr<NativeElement> _native;

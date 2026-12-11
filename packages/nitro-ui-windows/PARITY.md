@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 158 `works`, 8 `Windows equivalent`, 121 `missing`, 22 `partial`, 16 `no-op by design`.
+Totals: 159 `works`, 8 `Windows equivalent`, 120 `missing`, 22 `partial`, 16 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -313,7 +313,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ListView` | `applySnapshot()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `ListView` | `clearDataSource()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `ListView` | `setOnScroll()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `MaskedView` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `MaskedView` | `constructor` | `works` | The first child is an alpha mask for the rest and the view's own background: a Composition mask brush over visual surfaces of both. The content stays in the XAML tree for input and UI Automation; the mask element takes no input |
 | `Screen` | `size` | `works` | The window's monitor size in points |
 | `Screen` | `displayScale` | `works` | The window's `RasterizationScale` |
 | `Screen` | `brightness` | `no-op by design` | Returns `1` |

@@ -274,12 +274,26 @@ void WinView::applyLayoutFrame(double x, double y, double width, double height) 
 }
 
 void WinView::invalidateParentLayout() {
-  if (auto parent = _parent.lock(); parent != nullptr && parent->_native->panel != nullptr) {
-    parent->_native->panel.InvalidateMeasure();
+  if (auto parent = _parent.lock()) {
+    parent->childLayoutChanged();
   }
   if (_native->panel != nullptr) {
     _native->panel.InvalidateMeasure();
   }
+}
+
+void WinView::childLayoutChanged() {
+  if (_native->panel != nullptr) {
+    _native->panel.InvalidateMeasure();
+  }
+}
+
+void WinView::insertChildElement(uint32_t index, WinView& child) {
+  _native->panel.Children().InsertAt(index, child._native->element);
+}
+
+void WinView::removeChildElement(uint32_t index, WinView&) {
+  _native->panel.Children().RemoveAt(index);
 }
 
 std::optional<std::shared_ptr<HybridViewSpec>> WinView::getParent() {
@@ -511,7 +525,7 @@ void WinView::appendChild(const std::shared_ptr<HybridViewSpec>& child) {
   view->detachFromParent();
   view->_parent = sharedView();
   _children.push_back(view);
-  _native->panel.Children().Append(view->_native->element);
+  insertChildElement(static_cast<uint32_t>(_children.size() - 1), *view);
   childrenChanged();
 }
 
@@ -533,7 +547,7 @@ void WinView::insertBefore(const std::shared_ptr<HybridViewSpec>& child, const s
   const auto index = static_cast<uint32_t>(position - _children.begin());
   view->_parent = sharedView();
   _children.insert(position, view);
-  _native->panel.Children().InsertAt(index, view->_native->element);
+  insertChildElement(index, *view);
   childrenChanged();
 }
 
@@ -545,7 +559,7 @@ void WinView::removeChild(const std::shared_ptr<HybridViewSpec>& child) {
   }
   const auto index = static_cast<uint32_t>(position - _children.begin());
   _children.erase(position);
-  _native->panel.Children().RemoveAt(index);
+  removeChildElement(index, *view);
   view->_parent.reset();
   childrenChanged();
 }
