@@ -25,4 +25,20 @@ export const probeState = {
     /** Keyboard.dismiss() calls that resolved. */
     dismissed: 0,
   },
+  gestures: {
+    /** The states each recognizer reported, comma-separated (`began,changed,ended`). */
+    press: '',
+    pan: '',
+    row: '',
+    /** Taps on the long-press card and on the puck, the card's double taps and the puck's two-finger taps. */
+    cardTaps: 0,
+    puckTaps: 0,
+    cardDoubleTaps: 0,
+    puckPairTaps: 0,
+    /** The pan's latest translation in the pan area, its top speed (points per second) and most contacts. */
+    panX: 0,
+    panY: 0,
+    panSpeed: 0,
+    panTouches: 0,
+  },
 }

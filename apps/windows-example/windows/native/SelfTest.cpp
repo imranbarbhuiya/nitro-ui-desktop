@@ -532,6 +532,72 @@ POINTER_TYPE_INFO touchFrame(UINT32 id, POINT point, POINTER_FLAGS flags) {
   return info;
 }
 
+/** One frame of a synthetic pen; with `barrel` the barrel button is held, which presses as a right click. */
+POINTER_TYPE_INFO penFrame(POINT point, POINTER_FLAGS flags, bool barrel) {
+  POINTER_TYPE_INFO info{};
+  info.type = PT_PEN;
+  auto& pen = info.penInfo;
+  pen.pointerInfo.pointerType = PT_PEN;
+  pen.pointerInfo.ptPixelLocation = point;
+  const bool contact = (flags & POINTER_FLAG_INCONTACT) != 0;
+  pen.pointerInfo.pointerFlags = flags | (contact ? (barrel ? POINTER_FLAG_SECONDBUTTON : POINTER_FLAG_FIRSTBUTTON) : POINTER_FLAG_NONE);
+  if ((flags & POINTER_FLAG_DOWN) != 0) {
+    pen.pointerInfo.ButtonChangeType = barrel ? POINTER_CHANGE_SECONDBUTTON_DOWN : POINTER_CHANGE_FIRSTBUTTON_DOWN;
+  } else if ((flags & POINTER_FLAG_UP) != 0) {
+    pen.pointerInfo.ButtonChangeType = barrel ? POINTER_CHANGE_SECONDBUTTON_UP : POINTER_CHANGE_FIRSTBUTTON_UP;
+  }
+  pen.penFlags = barrel ? PEN_FLAG_BARREL : PEN_FLAG_NONE;
+  pen.penMask = PEN_MASK_PRESSURE;
+  pen.pressure = contact ? 512 : 0;
+  return info;
+}
+
+/** Synthetic pointer frames for one device, injected 16 ms apart: each frame has every contact's state. */
+struct PointerScript {
+  POINTER_INPUT_TYPE type = PT_TOUCH;
+  std::vector<std::vector<POINTER_TYPE_INFO>> frames;
+  /** Every position the script touches, to check the window is on top there first. */
+  std::vector<POINT> points;
+};
+
+/**
+ The `contacts` (screen pixels) press, hold still for `holdFrames`, move by `delta` over `moveFrames` and lift. A touch
+ script has a contact per point; a pen script uses the first point, holding the barrel button if `barrel`.
+ */
+PointerScript pointerScript(POINTER_INPUT_TYPE type, const std::vector<POINT>& contacts, POINT delta, int holdFrames, int moveFrames,
+                            bool barrel = false) {
+  PointerScript script;
+  script.type = type;
+  const size_t count = type == PT_PEN ? 1 : contacts.size();
+  const auto frame = [&](double progress, POINTER_FLAGS flags) {
+    std::vector<POINTER_TYPE_INFO> infos;
+    for (size_t index = 0; index < count; ++index) {
+      const POINT point{contacts[index].x + static_cast<LONG>(std::lround(delta.x * progress)),
+                        contacts[index].y + static_cast<LONG>(std::lround(delta.y * progress))};
+      script.points.push_back(point);
+      infos.push_back(type == PT_PEN ? penFrame(point, flags, barrel) : touchFrame(static_cast<UINT32>(index), point, flags));
+    }
+    script.frames.push_back(std::move(infos));
+  };
+  constexpr POINTER_FLAGS held = POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+  if (type == PT_PEN) {
+    frame(0, POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE);  // hovers into range first
+  }
+  frame(0, POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT);
+  for (int index = 0; index < holdFrames; ++index) {
+    frame(0, held);
+  }
+  for (int index = 1; index <= moveFrames; ++index) {
+    frame(static_cast<double>(index) / moveFrames, held);
+  }
+  const double end = moveFrames > 0 ? 1 : 0;
+  frame(end, type == PT_PEN ? POINTER_FLAG_UP | POINTER_FLAG_INRANGE : POINTER_FLAG_UP);
+  if (type == PT_PEN) {
+    frame(end, POINTER_FLAG_UPDATE);  // and out of range
+  }
+  return script;
+}
+
 class SelfTest {
 public:
   using Done = std::function<void()>;
@@ -553,6 +619,7 @@ public:
         [this](Done done) { checkLinkLaunch(std::move(done)); },
         [this](Done done) { checkScroll(std::move(done)); },
         [this](Done done) { checkInput(std::move(done)); },
+        [this](Done done) { checkGestures(std::move(done)); },
         [this](Done done) { checkJs(std::move(done)); },
     };
     // A step that never calls back (a hung UIA call) still ends the run.
@@ -1210,6 +1277,346 @@ private:
       auto move = touchFrame(0, point, POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT);
       InjectSyntheticPointerInput(device, &move, 1);
       touchMove(device, from, to, step + 1, steps, std::move(done));
+    });
+  }
+
+  /** Injects `script` a frame every 16 ms, then `done(injected, detail)`. Injects nothing where another window covers ours. */
+  void inject(PointerScript script, std::function<void(bool, std::string)> done) {
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    for (const auto& point : script.points) {
+      if (!pointReachesWindow(point, window)) {
+        done(false, "the window is covered there, so no pointer input was injected");
+        return;
+      }
+    }
+    const auto contacts = static_cast<UINT32>(script.frames.front().size());
+    const HSYNTHETICPOINTERDEVICE device = CreateSyntheticPointerDevice(script.type, contacts, POINTER_FEEDBACK_NONE);
+    if (device == nullptr) {
+      done(false, format("CreateSyntheticPointerDevice failed (%lu)", GetLastError()));
+      return;
+    }
+    injectFrame(device, std::make_shared<PointerScript>(std::move(script)), 0, std::move(done));
+  }
+
+  void injectFrame(HSYNTHETICPOINTERDEVICE device, std::shared_ptr<PointerScript> script, size_t index, std::function<void(bool, std::string)> done) {
+    auto& frame = script->frames[index];
+    if (!InjectSyntheticPointerInput(device, frame.data(), static_cast<UINT32>(frame.size()))) {
+      const DWORD error = GetLastError();
+      DestroySyntheticPointerDevice(device);
+      done(false, format("InjectSyntheticPointerInput failed at frame %zu (%lu)", index, error));
+      return;
+    }
+    if (index + 1 == script->frames.size()) {
+      DestroySyntheticPointerDevice(device);
+      done(true, std::string());
+      return;
+    }
+    AppHost::after(16, [this, device, script, index, done = std::move(done)]() mutable { injectFrame(device, script, index + 1, std::move(done)); });
+  }
+
+  // ------------------------------------------------------------------------------------------- Gestures
+  static WinView* visibleView(const std::function<bool(WinView&)>& predicate) {
+    return findView([&](WinView& view) { return predicate(view) && !hiddenInTree(view); });
+  }
+  /** The long-press card (it has a tap too, so it is a UIA button), the puck and the scroll view's first row. */
+  static WinView* gestureCard() {
+    return visibleView([](WinView& view) { return view.isTappable() && view.accessibleText() != "Drag me"; });
+  }
+  static WinView* gesturePuck() {
+    return visibleView([](WinView& view) { return view.isTappable() && view.accessibleText() == "Drag me"; });
+  }
+  static WinView* gestureRow() {
+    return visibleView([](WinView& view) {
+      return view.children().size() == 1 && view.children().front()->ownText().rfind("Row 1:", 0) == 0;
+    });
+  }
+  /** The screen pixel at the fraction (fx, fy) of `view`'s size: (0.5, 0.5) is its center. */
+  static POINT pointIn(WinView& view, double fx, double fy) {
+    return screenPoint(view.native().element, AppHost::rootWindow()->native().hwnd,
+                       {static_cast<float>(view.frame().width * fx), static_cast<float>(view.frame().height * fy)});
+  }
+  /** `points` as screen pixels at the window's scale. */
+  static LONG pixels(double points) {
+    return static_cast<LONG>(std::lround(points * AppHost::rootView()->native().element.XamlRoot().RasterizationScale()));
+  }
+  /** What a probe state list gained since it read `before`. */
+  static std::string appended(const std::string& path, const std::string& before) {
+    const auto now = probeString(path);
+    return now.rfind(before, 0) == 0 ? now.substr(before.size() + (before.empty() || now.size() == before.size() ? 0 : 1)) : now;
+  }
+  static bool closeTo(double value, double expected) {
+    return std::abs(value - expected) < 2.5;
+  }
+
+  /** Runs `script`; a covered window skips the check named `name`, otherwise `then` checks the result. */
+  void gestureStep(const std::string& name, PointerScript script, Done done, std::function<void(Done)> then) {
+    inject(std::move(script), [this, name, done, then](bool injected, std::string detail) {
+      if (!injected) {
+        record(name + " (skipped)", true, detail);
+        done();
+        return;
+      }
+      then(done);
+    });
+  }
+
+  void checkGestures(Done done) {
+    selectTab(
+        L"Gestures",
+        [] {
+          auto* puck = gesturePuck();
+          return gestureCard() != nullptr && puck != nullptr && gestureRow() != nullptr && puck->frame().width > 0;
+        },
+        [this, done](bool met) {
+          if (gestureCard() == nullptr || gesturePuck() == nullptr || gestureRow() == nullptr) {
+            record("gestures: the Gestures screen shows a card, a puck and a scrolling row", false, "missing" + waited(met));
+            done();
+            return;
+          }
+          screenshot(WinContext::isDark() ? L"gestures-dark.png" : L"gestures-light.png", [this, done] { checkLongPressTouch(done); });
+        });
+  }
+
+  void checkLongPressTouch(Done done) {
+    // A finger held still on the card for about 0.7 s: Began once the 0.5 s delay ends, Ended as it lifts, and no tap.
+    const std::string before = probeString("gestures.press");
+    const double taps = probeNumber("gestures.cardTaps");
+    const ULONGLONG start = GetTickCount64();
+    auto beganAfter = std::make_shared<ULONGLONG>(0);
+    waitUntil(
+        [before, start, beganAfter] {
+          if (*beganAfter == 0 && appended("gestures.press", before).find("began") != std::string::npos) {
+            *beganAfter = GetTickCount64() - start;
+          }
+          return *beganAfter != 0;
+        },
+        [](bool) {});
+    gestureStep("gestures: a touch held on the card is a long press", pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 45, 0),
+                done, [this, before, taps, beganAfter](Done done) {
+                  waitUntil([before] { return appended("gestures.press", before) == "began,ended"; },
+                            [this, done, before, taps, beganAfter](bool met) {
+                              record("gestures: a touch held on the card is a long press, and no tap",
+                                     met && *beganAfter >= 450 && *beganAfter < 1000 && probeNumber("gestures.cardTaps") == taps,
+                                     format("states \"%s\", Began %llu ms after the touch, taps %.0f -> %.0f", appended("gestures.press", before).c_str(),
+                                            *beganAfter, taps, probeNumber("gestures.cardTaps")) +
+                                         waited(met));
+                              checkDoubleTap(done);
+                            });
+                });
+  }
+
+  void checkDoubleTap(Done done) {
+    // Two quick touches at one spot: the card's one-tap recognizer fires twice, its double tap once (on the second).
+    // The long press just before does not count as a first tap.
+    const double taps = probeNumber("gestures.cardTaps");
+    const double doubleTaps = probeNumber("gestures.cardDoubleTaps");
+    auto script = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
+    auto second = pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0);
+    script.frames.insert(script.frames.end(), second.frames.begin(), second.frames.end());
+    gestureStep("gestures: a double tap on the card", std::move(script), done, [this, taps, doubleTaps](Done done) {
+      waitUntil([taps] { return probeNumber("gestures.cardTaps") == taps + 2; }, [this, done, taps, doubleTaps](bool met) {
+        record("gestures: a double tap on the card fires numberOfTapsRequired 2 once, and the one-tap recognizer twice",
+               met && probeNumber("gestures.cardDoubleTaps") == doubleTaps + 1,
+               format("taps %.0f -> %.0f, double taps %.0f -> %.0f", taps, probeNumber("gestures.cardTaps"), doubleTaps,
+                      probeNumber("gestures.cardDoubleTaps")) +
+                   waited(met));
+        checkTapTouch(done);
+      });
+    });
+  }
+
+  void checkTapTouch(Done done) {
+    // A quick touch on the same card is a tap, and starts no long press.
+    const std::string before = probeString("gestures.press");
+    const double taps = probeNumber("gestures.cardTaps");
+    gestureStep("gestures: a quick touch on the card is a tap", pointerScript(PT_TOUCH, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 2, 0), done,
+                [this, before, taps](Done done) {
+                  waitUntil([taps] { return probeNumber("gestures.cardTaps") == taps + 1; }, [this, done, before, taps](bool met) {
+                    record("gestures: a quick touch on the card is a tap, not a long press", met && appended("gestures.press", before).empty(),
+                           format("taps %.0f -> %.0f, long-press states \"%s\"", taps, probeNumber("gestures.cardTaps"), appended("gestures.press", before).c_str()) +
+                               waited(met));
+                    checkPanTouch(done);
+                  });
+                });
+  }
+
+  void checkLongPressBarrel(Done done) {
+    // The pen held with its barrel button down presses as a right click: 0.8 s of it is neither a long press nor a tap.
+    const std::string before = probeString("gestures.press");
+    const double taps = probeNumber("gestures.cardTaps");
+    gestureStep("gestures: a right-click press (pen barrel button) starts no long press",
+                pointerScript(PT_PEN, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 50, 0, true), done, [this, before, taps](Done done) {
+                  // The hold outlasted the 0.5 s delay, so a long press would have begun by now.
+                  record("gestures: a right-click press (pen barrel button) starts no long press, and no tap",
+                         appended("gestures.press", before).empty() && probeNumber("gestures.cardTaps") == taps,
+                         format("long-press states \"%s\", taps %.0f -> %.0f", appended("gestures.press", before).c_str(), taps, probeNumber("gestures.cardTaps")));
+                  checkLongPressPen(done);
+                });
+  }
+
+  void checkLongPressPen(Done done) {
+    const std::string before = probeString("gestures.press");
+    gestureStep("gestures: the pen tip held on the card is a long press", pointerScript(PT_PEN, {pointIn(*gestureCard(), 0.5, 0.5)}, {0, 0}, 45, 0), done,
+                [this, before](Done done) {
+                  waitUntil([before] { return appended("gestures.press", before) == "began,ended"; }, [this, done, before](bool met) {
+                    record("gestures: the pen tip held on the card is a long press", met,
+                           format("states \"%s\"", appended("gestures.press", before).c_str()) + waited(met));
+                    checkPanPen(done);
+                  });
+                });
+  }
+
+  void checkPanTouch(Done done) {
+    // A finger drags the puck 120 points right and 40 down: Began after 10 points, Changed as it moves, Ended on lifting.
+    const std::string before = probeString("gestures.pan");
+    const double taps = probeNumber("gestures.puckTaps");
+    gestureStep("gestures: a touch drag pans the puck", pointerScript(PT_TOUCH, {pointIn(*gesturePuck(), 0.5, 0.5)}, {pixels(120), pixels(40)}, 0, 20), done,
+                [this, before, taps](Done done) {
+                  waitUntil([before] { return appended("gestures.pan", before).ends_with("ended"); }, [this, done, before, taps](bool met) {
+                    const auto states = appended("gestures.pan", before);
+                    auto* puck = gesturePuck();
+                    const auto moved = puck == nullptr ? margelo::nitro::renderer::Point3D(0, 0, 0) : puck->getTranslation();
+                    record("gestures: a touch drag pans the puck, with translation and velocity in the area's points",
+                           met && states.starts_with("began,changed") && closeTo(probeNumber("gestures.panX"), 120) && closeTo(probeNumber("gestures.panY"), 40) &&
+                               probeNumber("gestures.panSpeed") > 100 && probeNumber("gestures.puckTaps") == taps && closeTo(moved.x, 120) && closeTo(moved.y, 40),
+                           format("states \"%s\", translation %.1f, %.1f, top speed %.0f pt/s, puck at %.1f, %.1f, taps %.0f -> %.0f", states.c_str(),
+                                  probeNumber("gestures.panX"), probeNumber("gestures.panY"), probeNumber("gestures.panSpeed"), moved.x, moved.y, taps,
+                                  probeNumber("gestures.puckTaps")) +
+                               waited(met));
+                    checkPanTwoFingers(done);
+                  });
+                });
+  }
+
+  void checkPanTwoFingers(Done done) {
+    // Two fingers on the (moved) puck drag it 60 points down: numberOfTouches is 2, the translation is the centroid's.
+    const std::string before = probeString("gestures.pan");
+    auto* puck = gesturePuck();
+    gestureStep("gestures: a two-finger drag pans the puck",
+                pointerScript(PT_TOUCH, {pointIn(*puck, 0.3, 0.5), pointIn(*puck, 0.7, 0.5)}, {0, pixels(60)}, 0, 16), done, [this, before](Done done) {
+                  waitUntil([before] { return appended("gestures.pan", before).ends_with("ended"); }, [this, done, before](bool met) {
+                    record("gestures: a two-finger drag pans the puck with numberOfTouches 2",
+                           met && probeNumber("gestures.panTouches") == 2 && closeTo(probeNumber("gestures.panX"), 0) && closeTo(probeNumber("gestures.panY"), 60),
+                           format("states \"%s\", most touches %.0f, translation %.1f, %.1f", appended("gestures.pan", before).c_str(),
+                                  probeNumber("gestures.panTouches"), probeNumber("gestures.panX"), probeNumber("gestures.panY")) +
+                               waited(met));
+                    checkPuckTap(done);
+                  });
+                });
+  }
+
+  void checkPanPen(Done done) {
+    // The pen drags the puck back up and left.
+    const std::string before = probeString("gestures.pan");
+    gestureStep("gestures: a pen drag pans the puck", pointerScript(PT_PEN, {pointIn(*gesturePuck(), 0.5, 0.5)}, {pixels(-100), pixels(-80)}, 0, 16), done,
+                [this, before](Done done) {
+                  waitUntil([before] { return appended("gestures.pan", before).ends_with("ended"); }, [this, done, before](bool met) {
+                    record("gestures: a pen drag pans the puck", met && closeTo(probeNumber("gestures.panX"), -100) && closeTo(probeNumber("gestures.panY"), -80),
+                           format("states \"%s\", translation %.1f, %.1f", appended("gestures.pan", before).c_str(), probeNumber("gestures.panX"),
+                                  probeNumber("gestures.panY")) +
+                               waited(met));
+                    screenshot(WinContext::isDark() ? L"gestures-after-dark.png" : L"gestures-after-light.png", [done] { done(); });
+                  });
+                });
+  }
+
+  void checkPuckTap(Done done) {
+    // A touch that does not move is the puck's tap, not a pan.
+    const std::string before = probeString("gestures.pan");
+    const double taps = probeNumber("gestures.puckTaps");
+    gestureStep("gestures: a touch on the puck is a tap", pointerScript(PT_TOUCH, {pointIn(*gesturePuck(), 0.5, 0.5)}, {0, 0}, 2, 0), done,
+                [this, before, taps](Done done) {
+                  waitUntil([taps] { return probeNumber("gestures.puckTaps") == taps + 1; }, [this, done, before, taps](bool met) {
+                    record("gestures: a touch on the puck is its tap, not a pan", met && appended("gestures.pan", before).empty(),
+                           format("taps %.0f -> %.0f, pan states \"%s\"", taps, probeNumber("gestures.puckTaps"), appended("gestures.pan", before).c_str()) +
+                               waited(met));
+                    checkPairTap(done);
+                  });
+                });
+  }
+
+  void checkPairTap(Done done) {
+    // Two fingers tapping the puck together: its two-finger tap fires, its one-finger tap and its pan do not.
+    const std::string before = probeString("gestures.pan");
+    const double taps = probeNumber("gestures.puckTaps");
+    const double pairTaps = probeNumber("gestures.puckPairTaps");
+    auto* puck = gesturePuck();
+    gestureStep("gestures: a two-finger tap on the puck", pointerScript(PT_TOUCH, {pointIn(*puck, 0.3, 0.5), pointIn(*puck, 0.7, 0.5)}, {0, 0}, 2, 0),
+                done, [this, before, taps, pairTaps](Done done) {
+                  waitUntil([pairTaps] { return probeNumber("gestures.puckPairTaps") == pairTaps + 1; }, [this, done, before, taps, pairTaps](bool met) {
+                    record("gestures: a two-finger tap on the puck fires numberOfTouchesRequired 2, not the one-finger tap",
+                           met && probeNumber("gestures.puckTaps") == taps && appended("gestures.pan", before).empty(),
+                           format("two-finger taps %.0f -> %.0f, one-finger taps %.0f -> %.0f, pan states \"%s\"", pairTaps,
+                                  probeNumber("gestures.puckPairTaps"), taps, probeNumber("gestures.puckTaps"), appended("gestures.pan", before).c_str()) +
+                               waited(met));
+                    checkRowScroll(done);
+                  });
+                });
+  }
+
+  static winrt::Microsoft::UI::Xaml::Controls::ScrollViewer rowScroller() {
+    auto* row = gestureRow();
+    auto content = row == nullptr ? nullptr : row->parentView();
+    auto scroll = content == nullptr ? nullptr : content->parentView();
+    return scroll == nullptr ? nullptr : scroll->native().scroller;
+  }
+
+  void checkRowScroll(Done done) {
+    // A finger dragging the long-press row upward right away scrolls the list: the scroll view takes the touch, and
+    // the long press never begins.
+    const std::string before = probeString("gestures.row");
+    auto* row = gestureRow();
+    gestureStep("gestures: a touch drag on a long-press row scrolls its list", pointerScript(PT_TOUCH, {pointIn(*row, 0.5, 0.5)}, {0, -pixels(80)}, 0, 12),
+                done, [this, before](Done done) {
+                  // Until it has scrolled and come to rest: a touch that lands while the list still glides only catches it, and
+                  // never reaches the row.
+                  auto last = std::make_shared<std::pair<double, int>>(-1.0, 0);
+                  waitUntil(
+                      [last] {
+                        const double offset = rowScroller() == nullptr ? 0 : rowScroller().VerticalOffset();
+                        last->second = offset == last->first ? last->second + 1 : 0;
+                        last->first = offset;
+                        return offset > 20 && last->second >= 5;
+                      },
+                      [this, done, before](bool met) {
+                    const double offset = rowScroller() == nullptr ? 0 : rowScroller().VerticalOffset();
+                    record("gestures: a touch drag on a long-press row scrolls its list, and no long press begins",
+                           met && appended("gestures.row", before).empty(),
+                           format("list offset %.1f, long-press states \"%s\"", offset, appended("gestures.row", before).c_str()) + waited(met));
+                    checkRowCancel(done);
+                  });
+                });
+  }
+
+  void checkRowCancel(Done done) {
+    // Held until the long press begins, then dragged: when the scroll view takes the touch over, the long press is
+    // Cancelled. If WinUI leaves the touch with the row instead, it is Changed and Ended, and the list stays put.
+    auto scroller = rowScroller();
+    if (scroller == nullptr) {
+      record("gestures: a long press on a row, then a drag", false, "no scroll view around the row");
+      done();
+      return;
+    }
+    scroller.ChangeView(nullptr, 0.0, nullptr, true);
+    waitUntil([] { return rowScroller() != nullptr && rowScroller().VerticalOffset() == 0; }, [this, done](bool) {
+      const std::string before = probeString("gestures.row");
+      gestureStep("gestures: a long press on a row, then a drag", pointerScript(PT_TOUCH, {pointIn(*gestureRow(), 0.5, 0.5)}, {0, -pixels(80)}, 40, 12), done,
+                  [this, before](Done done) {
+                    waitUntil(
+                        [before] {
+                          const auto states = appended("gestures.row", before);
+                          return states.ends_with("cancelled") || states.ends_with("ended");
+                        },
+                        [this, done, before](bool met) {
+                          const auto states = appended("gestures.row", before);
+                          const double offset = rowScroller() == nullptr ? 0 : rowScroller().VerticalOffset();
+                          record("gestures: a long press on a row ends one way: Cancelled when its list scrolls, Ended when it does not",
+                                 met && states.starts_with("began") && (states.ends_with("cancelled") ? offset > 0 : offset == 0),
+                                 format("states \"%s\", list offset %.1f", states.c_str(), offset) + waited(met));
+                          // The pen last: Windows ignores touch for a moment after a pen was in range (palm rejection).
+                          checkLongPressBarrel(done);
+                        });
+                  });
     });
   }
 
