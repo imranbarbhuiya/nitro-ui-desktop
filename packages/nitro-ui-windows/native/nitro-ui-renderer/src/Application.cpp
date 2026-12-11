@@ -1,8 +1,10 @@
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
+#include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridApplication.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRenderer/HybridContainerView.hpp>
+#include <NitroUIRenderer/HybridTextInput.hpp>
 #include <NitroUIRenderer/HybridWindowScene.hpp>
 #include <optional>
 #include <stdexcept>
@@ -14,14 +16,20 @@ namespace {
     static std::optional<HybridApplication::RootCallback> callback;
     return callback;
   }
+  std::function<void()>& reloadHandler() {
+    static std::function<void()> handler;
+    return handler;
+  }
+  /** A reload is queued: more calls before it runs are the same reload. UI thread only. */
+  bool reloadQueued = false;
 } // namespace
 
 std::shared_ptr<HybridContainerViewSpec> HybridApplication::createView() {
   return std::make_shared<HybridContainerView>();
 }
 
-std::shared_ptr<HybridTextInputSpec> HybridApplication::createTextInput(bool) {
-  windows::notImplemented("Application.createTextInput");
+std::shared_ptr<HybridTextInputSpec> HybridApplication::createTextInput(bool multiline) {
+  return std::make_shared<HybridTextInput>(multiline);
 }
 
 void HybridApplication::registerRoot(const RootCallback& onSceneCreated) {
@@ -29,7 +37,25 @@ void HybridApplication::registerRoot(const RootCallback& onSceneCreated) {
 }
 
 void HybridApplication::reloadRuntime() {
-  windows::notImplemented("Application.reloadRuntime");
+  if (!reloadHandler()) {
+    throw std::runtime_error("Application.reloadRuntime: this host cannot reload the runtime.");
+  }
+  if (reloadQueued) {
+    return;
+  }
+  // JS is running: the runtime is replaced after this call returned.
+  reloadQueued = true;
+  if (!nitro::windows::enqueueOnUIThread([handler = reloadHandler()] {
+        reloadQueued = false;
+        handler();
+      })) {
+    reloadQueued = false;
+    throw std::runtime_error("Application.reloadRuntime: the app is shutting down.");
+  }
+}
+
+void HybridApplication::setReloadHandler(std::function<void()> handler) {
+  reloadHandler() = std::move(handler);
 }
 
 std::shared_ptr<HybridWindowSpec> HybridApplication::launchRootScene() {

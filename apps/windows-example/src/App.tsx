@@ -1,35 +1,127 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
 import { createBottomTabNavigator, NavigationContainer } from 'nitro-ui-navigation'
-import { Image, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { Application, Image, MaskedView, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { Fonts, type Label } from 'nitro-ui-renderer/hybrids'
+import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
+import { GesturesScreen } from './GesturesScreen'
+import { InputScreen } from './InputScreen'
+import { MotionScreen } from './MotionScreen'
+import { NestingScreen } from './NestingScreen'
+import { probeActions, probeState } from './probeState'
+import { ScrollScreen } from './ScrollScreen'
 import { useExampleTheme } from './theme'
 
 const Tab = createBottomTabNavigator()
 
-/** Two tabs: the Counter screen, and a Gallery screen with an image and a glass card. */
+/** The Counter screen, a Gallery screen with an image and a glass card, and the Scroll, Input, Gestures and Motion screens. */
 export function App() {
   return (
     <NavigationContainer>
       <Tab.Navigator>
         <Tab.Screen name="Counter" component={CounterScreen} />
         <Tab.Screen name="Gallery" component={GalleryScreen} />
+        <Tab.Screen name="Scroll" component={ScrollScreen} />
+        <Tab.Screen name="Input" component={InputScreen} />
+        <Tab.Screen name="Gestures" component={GesturesScreen} />
+        <Tab.Screen name="Motion" component={MotionScreen} />
+        <Tab.Screen name="Nesting" component={NestingScreen} />
       </Tab.Navigator>
     </NavigationContainer>
   )
 }
 
-/** An SVG image and a Liquid Glass card (a plain rounded card where glass is unsupported, as on Windows), which the self-test checks render. */
+/**
+ * An SVG image, a Liquid Glass card (a plain rounded card where glass is unsupported, as on Windows), a label in a
+ * bundled font and a paragraph cut at three lines, which the self-test checks render.
+ */
+/** The gradient the Gallery's masked views show through a pill and through text. */
+const maskGradient = {
+  type: 'linear-gradient' as const,
+  colors: ['#2563eb', '#9333ea', '#ec4899'],
+  start: { x: 0, y: 0.5 },
+  end: { x: 1, y: 0.5 },
+}
+
+/** Names `Text.font` must refuse before touching the file system: path separators, a drive, a UNC host (one that cannot exist). */
+const notFontNames = ['..\\..\\nitro-selftest', 'C:\\nitro-selftest', '\\\\nitro-selftest.invalid\\share\\font', 'fonts/nitro-selftest', '..', 'Abel,nitro-selftest', 'Abel#nitro-selftest']
+/** A name too long for a path: no font has it (and looking for one must not throw a file system error). */
+const longFontName = 'n'.repeat(5000)
+
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
 function GalleryScreen() {
   const theme = useExampleTheme()
+  const abelRef = useRef<Label | null>(null)
+  useEffect(() => {
+    // Through the JS bindings, for the native self-test: names that are not font names, and bytes that are not a font.
+    probeActions.galleryFonts = () => {
+      const label = abelRef.current
+      if (label == null) {
+        throw new Error('The Abel label is not mounted.')
+      }
+      const original = label.font
+      const refusals = notFontNames.map((name) => {
+        try {
+          label.font = name
+          return `${name}: accepted`
+        } catch (error) {
+          return `${name}: ${errorMessage(error)}`
+        }
+      })
+      try {
+        label.font = longFontName
+        probeState.fonts.longName = 'accepted'
+      } catch (error) {
+        probeState.fonts.longName = errorMessage(error)
+      }
+      label.font = original
+      probeState.fonts.refusals = refusals.join('\n')
+      try {
+        Fonts.registerFont('nitro-selftest-invalid', new Uint8Array(64).fill(7).buffer)
+        probeState.fonts.invalid = 'accepted'
+      } catch (error) {
+        probeState.fonts.invalid = errorMessage(error)
+      }
+    }
+    return () => {
+      delete probeActions.galleryFonts
+    }
+  }, [])
   return (
-    <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: 24, gap: 16 }}>
+    <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', alignItems: 'center', padding: 24, gap: 16 }}>
+      {/* The masked views first, from the top: the self-test samples them at an emulated 200% in a 1024x768 display's space. */}
+      <View layout={{ flexDirection: 'row', gap: 20, alignItems: 'center' }}>
+        <MaskedView layout={{ width: 140, height: 54 }} maskElement={<View style={{ background: '#000000', cornerRadius: 27 }} layout={{ flex: 1 }} />}>
+          <View style={{ background: maskGradient }} layout={{ flex: 1 }} />
+        </MaskedView>
+        <MaskedView
+          layout={{ width: 220, height: 54 }}
+          maskElement={
+            <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+              <Text fontSize={32} fontWeight="bold" color="#000000">
+                NITRO UI
+              </Text>
+            </View>
+          }
+        >
+          <View style={{ background: maskGradient }} layout={{ flex: 1 }} />
+        </MaskedView>
+      </View>
       <Image image={logo} layout={{ width: 112, height: 50 }} />
       <LiquidGlassView style={{ cornerRadius: 22, background: isLiquidGlassSupported ? undefined : theme.chip }} layout={{ paddingVertical: 12, paddingHorizontal: 20 }}>
         <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
           Glass card
         </Text>
       </LiquidGlassView>
+      <Text ref={abelRef} font={abelFont} fontSize={22} color={theme.textStrong}>
+        Abel Regular
+      </Text>
+      <Text fontSize={13} numberOfLines={3} color={theme.textMuted} layout={{ width: 220 }}>
+        A bundled font from the app's assets, and a paragraph that wraps onto more lines than the three it may show, so it
+        ends in an ellipsis.
+      </Text>
     </View>
   )
 }
@@ -43,6 +135,14 @@ function CounterScreen() {
     const gesture = new TapGestureRecognizer()
     gesture.onTap = () => {
       setCount((current) => current + 1)
+    }
+    return [gesture]
+  }, [])
+
+  const reloadTap = useMemo(() => {
+    const gesture = new TapGestureRecognizer()
+    gesture.onTap = () => {
+      Application.reloadRuntime()
     }
     return [gesture]
   }, [])
@@ -67,6 +167,11 @@ function CounterScreen() {
         <View style={{ background: '#2563eb', cornerRadius: 10 }} layout={{ paddingVertical: 10, paddingHorizontal: 20 }} gestureRecognizers={incrementTap}>
           <Text fontSize={14} fontWeight="semibold" color="#ffffff">
             Increment Counter
+          </Text>
+        </View>
+        <View style={{ background: theme.chip, cornerRadius: 10, borderColor: theme.border }} layout={{ paddingVertical: 10, paddingHorizontal: 20, borderWidth: 1 }} gestureRecognizers={reloadTap}>
+          <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
+            Reload Runtime
           </Text>
         </View>
       </View>

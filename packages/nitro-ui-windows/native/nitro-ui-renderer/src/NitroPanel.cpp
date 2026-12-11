@@ -1,5 +1,6 @@
 #include "NativeElement.hpp"
 #include <NitroUIRenderer/WinView.hpp>
+#include <algorithm>
 #include <cmath>
 
 namespace peers = winrt::Microsoft::UI::Xaml::Automation::Peers;
@@ -45,6 +46,13 @@ struct NitroAutomationPeer : peers::FrameworkElementAutomationPeerT<NitroAutomat
     }
     return Base::GetPatternCore(pattern);
   }
+  winrt::Windows::Foundation::Collections::IVector<peers::AutomationPeer> GetChildrenCore() {
+    auto panel = _panel.get();
+    if (panel != nullptr && winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(panel)->hidesChildrenFromAutomation) {
+      return winrt::single_threaded_vector<peers::AutomationPeer>();
+    }
+    return Base::GetChildrenCore();
+  }
   void Invoke() {
     if (auto* view = owner(); view != nullptr && view->isTappable()) {
       view->fireTap();
@@ -76,12 +84,28 @@ Size NitroPanel::MeasureOverride(Size const& availableSize) {
   if (view == nullptr) {
     return {0, 0};
   }
-  for (const auto& child : view->children()) {
+  const auto& children = view->children();
+  for (size_t index = 0; index < children.size(); ++index) {
+    if (!arrangesChild(index)) {
+      continue;
+    }
+    const auto& child = children[index];
     const auto& frame = child->frame();
     child->native().element.Measure(Size{static_cast<float>(frame.width), static_cast<float>(frame.height)});
   }
   if (view->fillsAvailableSize()) {
     return {finiteOr(availableSize.Width, 0), finiteOr(availableSize.Height, 0)};
+  }
+  if (view->sizesToChildren()) {
+    // The scrollable extent, as UIScrollView's contentSize: from zero to the content's far edges.
+    double width = 0;
+    double height = 0;
+    for (const auto& child : view->children()) {
+      const auto& frame = child->frame();
+      width = std::max(width, frame.x + frame.width);
+      height = std::max(height, frame.y + frame.height);
+    }
+    return {static_cast<float>(width), static_cast<float>(height)};
   }
   const auto& frame = view->frame();
   return {static_cast<float>(frame.width), static_cast<float>(frame.height)};
@@ -92,7 +116,12 @@ Size NitroPanel::ArrangeOverride(Size const& finalSize) {
   if (view == nullptr) {
     return finalSize;
   }
-  for (const auto& child : view->children()) {
+  const auto& children = view->children();
+  for (size_t index = 0; index < children.size(); ++index) {
+    if (!arrangesChild(index)) {
+      continue;
+    }
+    const auto& child = children[index];
     const auto& frame = child->frame();
     child->native().element.Arrange(
         Rect{static_cast<float>(frame.x), static_cast<float>(frame.y), static_cast<float>(frame.width), static_cast<float>(frame.height)});

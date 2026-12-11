@@ -2,6 +2,7 @@
 
 #include "NitroPanel.g.h"
 #include <atomic>
+#include <cstdint>
 
 namespace margelo::nitro::renderer {
 class WinView;
@@ -21,6 +22,14 @@ struct NitroPanel : NitroPanelT<NitroPanel> {
    thread finalizes the view (an atomic store, no XAML call), so layout and UIA never see a destroyed view.
    */
   std::atomic<margelo::nitro::renderer::WinView*> owner{nullptr};
+  /** Which of the view's children this panel measures and arranges: a masked view splits them over two panels. */
+  enum class Children : uint8_t { All, FirstOnly, AllButFirst };
+  Children arranges = Children::All;
+  /** A masked view's mask: drawn only as a mask, so its contents are not UI Automation content either. */
+  bool hidesChildrenFromAutomation = false;
+  bool arrangesChild(size_t index) const {
+    return arranges == Children::All || (arranges == Children::FirstOnly) == (index == 0);
+  }
   /** UIElement.ProtectedCursor is protected: only the element itself may set it. */
   void setHandCursor(bool hand);
   /** Tells UIA clients that the view gained or lost its tap recognizers or its interaction. UI thread. */

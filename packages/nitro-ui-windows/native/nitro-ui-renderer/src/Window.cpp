@@ -1,3 +1,4 @@
+#include "Gestures.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <dwmapi.h>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace margelo::nitro::renderer {
@@ -42,6 +44,7 @@ double defaultWidth = 800;
 double defaultHeight = 600;
 std::function<void()> onFirstWindowClosed;
 std::optional<bool> currentThemeOverride;
+std::optional<HybridWindow::Placement> nextPlacement;
 // Open windows, for theme changes. UI thread only. NativeWindow outlives its HybridWindow until the UI thread
 // releases it, which also removes it here.
 std::vector<NativeWindow*>& openWindows() {
@@ -56,6 +59,73 @@ void applyTheme(NativeWindow& native) {
 
 bool onUIThread() {
   return GetCurrentThreadId() == nitro::windows::uiThreadId();
+}
+
+/**
+ The name a key listener registers for, as on macOS: the lowercase character the key types without modifiers (in the
+ current keyboard layout), iOS's `UIKeyInput*` names (lowercase) for arrows, paging, Escape and F1 to F12, and "\b",
+ "\r", "\t" and " " for Backspace, Enter, Tab and Space. Empty for keys with no name (modifiers alone, for example).
+ */
+std::string keyName(winrt::Windows::System::VirtualKey key) {
+  using winrt::Windows::System::VirtualKey;
+  const auto code = static_cast<int32_t>(key);
+  switch (key) {
+    case VirtualKey::Up:
+      return "uikeyinputuparrow";
+    case VirtualKey::Down:
+      return "uikeyinputdownarrow";
+    case VirtualKey::Left:
+      return "uikeyinputleftarrow";
+    case VirtualKey::Right:
+      return "uikeyinputrightarrow";
+    case VirtualKey::PageUp:
+      return "uikeyinputpageup";
+    case VirtualKey::PageDown:
+      return "uikeyinputpagedown";
+    case VirtualKey::Home:
+      return "uikeyinputhome";
+    case VirtualKey::End:
+      return "uikeyinputend";
+    case VirtualKey::Escape:
+      return "uikeyinputescape";
+    case VirtualKey::Back:
+      return "\b";
+    case VirtualKey::Enter:
+      return "\r";
+    case VirtualKey::Tab:
+      return "\t";
+    case VirtualKey::Space:
+      return " ";
+    default:
+      break;
+  }
+  if (code >= VK_F1 && code <= VK_F12) {
+    return "uikeyinputf" + std::to_string(code - VK_F1 + 1);
+  }
+  if (code >= VK_NUMPAD0 && code <= VK_NUMPAD9) {
+    return std::string(1, static_cast<char>('0' + code - VK_NUMPAD0));
+  }
+  // The unshifted character in the current layout; dead keys report theirs with the top bit set.
+  const UINT character = MapVirtualKeyW(static_cast<UINT>(code), MAPVK_VK_TO_CHAR) & 0x7fffffff;
+  if (character < 0x20 || character == 0x7f) {
+    return {};
+  }
+  wchar_t lower = static_cast<wchar_t>(character);
+  CharLowerBuffW(&lower, 1);
+  char utf8[8] = {};
+  const int length = WideCharToMultiByte(CP_UTF8, 0, &lower, 1, utf8, sizeof(utf8), nullptr, nullptr);
+  return std::string(utf8, length > 0 ? length : 0);
+}
+
+std::optional<bool> testLayoutHasAltGr;
+
+uint8_t keyModifiers() {
+  const auto down = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
+  // AltGr (right Alt on layouts that have it) arrives as left Ctrl and right Alt: it types characters (`@` on a German
+  // layout), it is not a Ctrl+Alt shortcut. On a layout without AltGr (US English), left Ctrl with right Alt is Ctrl+Alt.
+  const bool altGr = down(VK_RMENU) && down(VK_LCONTROL) && !down(VK_RCONTROL) && !down(VK_LMENU) && HybridWindow::layoutHasAltGr();
+  return static_cast<uint8_t>((down(VK_CONTROL) && !altGr ? HybridViewController::kControl : 0) |
+                              (down(VK_MENU) && !altGr ? HybridViewController::kAlt : 0) | (down(VK_SHIFT) ? HybridViewController::kShift : 0));
 }
 
 } // namespace
@@ -79,6 +149,29 @@ void HybridWindow::setDefaults(std::wstring title, double width, double height) 
 
 void HybridWindow::setOnClosed(std::function<void()> onClosed) {
   onFirstWindowClosed = std::move(onClosed);
+}
+
+void HybridWindow::setTestLayoutHasAltGr(std::optional<bool> hasAltGr) {
+  testLayoutHasAltGr = hasAltGr;
+}
+
+bool HybridWindow::layoutHasAltGr() {
+  if (testLayoutHasAltGr.has_value()) {
+    return *testLayoutHasAltGr;
+  }
+  // Cached per layout: whether any character the layout types needs Ctrl+Alt (VkKeyScanEx's high byte 2 | 4).
+  static HKL checkedLayout = nullptr;
+  static bool hasAltGr = false;
+  const HKL layout = GetKeyboardLayout(0);
+  if (layout != checkedLayout) {
+    checkedLayout = layout;
+    hasAltGr = false;
+    for (wchar_t character = 0x21; character < 0x3000 && !hasAltGr; ++character) {
+      const SHORT key = VkKeyScanExW(character, layout);
+      hasAltGr = key != -1 && ((key >> 8) & 6) == 6;
+    }
+  }
+  return hasAltGr;
 }
 
 std::optional<bool> HybridWindow::themeOverride() {
@@ -110,6 +203,8 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
   root.VerticalAlignment(mux::VerticalAlignment::Top);
   root.RenderTransformOrigin({0, 0});
   host.Children().Append(root);
+  // Every release in the window reaches the host last: presses some of whose views missed it end there.
+  GestureTracker::watchWindow(host);
   window.Content(host);
   _native->window = window;
   _native->host = host;
@@ -142,6 +237,33 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
     BOOL darkTitleBar = dark ? TRUE : FALSE;
     DwmSetWindowAttribute(native->hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkTitleBar, sizeof(darkTitleBar));
     WinContext::setDark(dark);
+  });
+  // Key listeners see a key before the focused control does (a tunneling event), and a match takes it. While a text
+  // input has focus, only shortcuts with Ctrl or Alt reach them, so typing stays typing.
+  _native->previewKeyDown = host.PreviewKeyDown(winrt::auto_revoke, [native](auto&&, const mux::Input::KeyRoutedEventArgs& args) {
+    auto* self = native->owner.load();
+    if (self == nullptr || args.Handled()) {
+      return;
+    }
+    try {
+      const auto name = keyName(args.Key());
+      const uint8_t modifiers = keyModifiers();
+      if (name.empty()) {
+        return;
+      }
+      const auto focused = mux::Input::FocusManager::GetFocusedElement(native->host.XamlRoot());
+      const bool typing = focused != nullptr && (focused.try_as<mux::Controls::TextBox>() != nullptr ||
+                                                 focused.try_as<mux::Controls::PasswordBox>() != nullptr ||
+                                                 focused.try_as<mux::Controls::RichEditBox>() != nullptr);
+      if (typing && (modifiers & (HybridViewController::kControl | HybridViewController::kAlt)) == 0) {
+        return;
+      }
+      if (HybridViewController::dispatchKey(*self, name, modifiers)) {
+        args.Handled(true);
+      }
+    } catch (...) {
+      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    }
   });
   // The system app mode changed: follow it unless Appearance.setColorScheme overrides it. Fires on a background thread.
   _native->settings = winrt::Windows::UI::ViewManagement::UISettings();
@@ -191,6 +313,9 @@ HybridWindow::~HybridWindow() {
       native->window.Close();
     }
     native.reset();
+    if (openWindows().empty()) {
+      GestureTracker::forgetPresses();
+    }
   };
   if (onUIThread()) {
     release();
@@ -232,6 +357,11 @@ void HybridWindow::setTestScale(double scale) {
   }
   updateScale();
   resizeClient(width, height);
+  // The root's size in points follows the new scale now: if the window cannot grow (a capped or maximized window, or one
+  // already that size in pixels), no SizeChanged comes to do it.
+  if (laidOut) {
+    hostSizeChanged();
+  }
 }
 
 void HybridWindow::updateScale() {
@@ -256,7 +386,49 @@ std::shared_ptr<HybridScreenSpec> HybridWindow::getScreen() {
   return std::make_shared<WinScreen>(_native->hwnd, WinContext::scale());
 }
 
+HybridWindow::Placement HybridWindow::placement() const {
+  WINDOWPLACEMENT current{sizeof(WINDOWPLACEMENT)};
+  if (!GetWindowPlacement(_native->hwnd, &current)) {
+    return {};
+  }
+  const auto& frame = current.rcNormalPosition;
+  Placement placement{frame.left, frame.top, frame.right, frame.bottom};
+  placement.minimized = current.showCmd == SW_SHOWMINIMIZED || IsIconic(_native->hwnd);
+  placement.maximized = placement.minimized ? (current.flags & WPF_RESTORETOMAXIMIZED) != 0 : current.showCmd == SW_SHOWMAXIMIZED;
+  RECT shown{};
+  if (GetWindowRect(_native->hwnd, &shown)) {
+    placement.shownLeft = shown.left;
+    placement.shownTop = shown.top;
+    placement.shownRight = shown.right;
+    placement.shownBottom = shown.bottom;
+  }
+  return placement;
+}
+
+void HybridWindow::setNextPlacement(std::optional<Placement> placement) {
+  nextPlacement = placement;
+}
+
 void HybridWindow::makeKeyAndVisible() {
+  if (auto placement = std::exchange(nextPlacement, std::nullopt); placement.has_value() && placement->right > placement->left) {
+    // Shown in place, not first at the default position. The frame is in workspace coordinates, as it was read.
+    WINDOWPLACEMENT target{sizeof(WINDOWPLACEMENT)};
+    target.showCmd = placement->minimized ? SW_SHOWMINNOACTIVE : placement->maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    target.flags = placement->minimized && placement->maximized ? WPF_RESTORETOMAXIMIZED : 0;
+    target.rcNormalPosition = {placement->left, placement->top, placement->right, placement->bottom};
+    SetWindowPlacement(_native->hwnd, &target);
+    const RECT shown{placement->shownLeft, placement->shownTop, placement->shownRight, placement->shownBottom};
+    if (!placement->minimized && !placement->maximized && shown.right > shown.left) {
+      // Again, now that the window is on its monitor: moving it there from one with another DPI rescaled the frame
+      // (WM_DPICHANGED). A snapped window also returns to its snapped frame, which is not its restored one.
+      SetWindowPos(_native->hwnd, nullptr, shown.left, shown.top, shown.right - shown.left, shown.bottom - shown.top,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (placement->minimized) {
+      // A minimized window stays minimized and in the background: activating it would restore it.
+      return;
+    }
+  }
   _native->window.Activate();
 }
 

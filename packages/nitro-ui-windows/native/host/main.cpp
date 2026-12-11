@@ -20,6 +20,7 @@
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUICore/HybridAnimationFrameScheduler.hpp>
+#include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridApplication.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
@@ -37,6 +38,7 @@
 #include <fstream>
 #include <io.h>
 #include <memory>
+#include <optional>
 #include <psapi.h>
 #include <sstream>
 #include <string>
@@ -285,6 +287,10 @@ struct Host {
   double launchStarted = 0;
   int exitCode = 0;
   bool shutDown = false;
+  bool reloading = false;
+  /** The root window closed: the host is about to shut down, and a reload queued before that does not run. */
+  bool closing = false;
+  size_t reloads = 0;
   bool reported = false;
 
   void start() {
@@ -305,7 +311,25 @@ struct Host {
     margelo::nitro::core::setFrameSource(source);
     renderer::HybridWindow::setDefaults(nitroWindowsAppDisplayName(), 800, 600);
     renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
+    renderer::HybridApplication::setReloadHandler([this] { reload(); });
+    if (!launch()) {
+      return;
+    }
+    firstFrame = mux::Media::CompositionTarget::Rendering(winrt::auto_revoke, [this](auto&&, auto&&) {
+      firstFrame.revoke();
+      const double now = millisecondsSinceProcessStart();
+      std::printf("NITRO_FIRST_FRAME process_start_to_first_frame_ms=%.1f launch_to_first_frame_ms=%.1f working_set_mb=%zu\n", now,
+                  now - launchStarted, workingSetMB());
+      std::fflush(stdout);
+    });
+    scheduleTestScript(utf8(env(L"NITRO_TEST_SCRIPT")));
+    for (auto& hook : launchHooks()) {
+      hook();
+    }
+  }
 
+  /** Runs the bundle in a new runtime and shows the root window it creates. False if that failed: the host exits. */
+  bool launch() {
     const bool release = margelo::nitro::runtime::JSRuntime::hasStaticFramework();
     std::filesystem::path bundle = env(L"NITRO_BUNDLE");
     if (bundle.empty()) {
@@ -322,24 +346,91 @@ struct Host {
                   millisecondsSinceProcessStart());
       std::fflush(stdout);
     } catch (const std::exception& error) {
-      std::fprintf(stderr, "NITRO_LAUNCH_ERROR: %s\n", error.what());
-      std::fflush(stderr);
-      exitCode = 1;
-      shutdown();
-      exitAfterReleases();
+      return failLaunch(error.what());
+    } catch (const winrt::hresult_error& error) {
+      // A XAML call failed (creating the window, its content): after a reload this runs from a queued task, where
+      // nothing else would report it.
+      return failLaunch(utf8(std::wstring(error.message())));
+    }
+    return true;
+  }
+
+  /** The bundle could not run or show its window: the host reports it and exits with 1. */
+  bool failLaunch(const std::string& error) {
+    std::fprintf(stderr, "NITRO_LAUNCH_ERROR: %s\n", error.c_str());
+    std::fflush(stderr);
+    exitCode = 1;
+    shutdown();
+    exitAfterReleases();
+    return false;
+  }
+
+  /**
+   `Application.reloadRuntime`, on the UI thread after the JS call returned: the root window closes, the runtime is
+   destroyed (its views release their XAML on this thread, as at shutdown), and the bundle runs again in a new runtime
+   whose root window takes the old one's place. Host timers (the test script, the self-test) keep running. The new
+   runtime launches after the old one's views released their XAML; the theme override and the test scale are the old
+   runtime's and do not carry over.
+   */
+  void reload() {
+    if (shutDown || reloading || closing || (window != nullptr && window->native().closed)) {
       return;
     }
-    firstFrame = mux::Media::CompositionTarget::Rendering(winrt::auto_revoke, [this](auto&&, auto&&) {
+    line("NITRO_HOST %s\n", "reloading the runtime");
+    std::optional<renderer::HybridWindow::Placement> placement;
+    try {
+      reloading = true;
+      struct Reloading {
+        bool& flag;
+        ~Reloading() {
+          flag = false;
+        }
+      } reloadingUntilReturn{reloading};
+      // Animations complete while the old runtime can still run their callbacks; new ones run in the next runtime.
+      renderer::HybridAnimator::finishAll(true);
       firstFrame.revoke();
-      const double now = millisecondsSinceProcessStart();
-      std::printf("NITRO_FIRST_FRAME process_start_to_first_frame_ms=%.1f launch_to_first_frame_ms=%.1f working_set_mb=%zu\n", now,
-                  now - launchStarted, workingSetMB());
-      std::fflush(stdout);
-    });
-    scheduleTestScript(utf8(env(L"NITRO_TEST_SCRIPT")));
-    for (auto& hook : launchHooks()) {
-      hook();
+      if (window != nullptr) {
+        placement = window->placement();
+        // Closed runs synchronously and is ignored while reloading (onWindowClosed); it consumed the close callback.
+        window->close();
+        if (!window->native().closed) {
+          line("NITRO_HOST %s\n", "warning: the old window did not close during the reload");
+        }
+      }
+      window.reset();
+      renderer::HybridApplication::reset();
+      runtime.reset();
+      renderer::HybridWindow::setThemeOverride(std::nullopt);
+      renderer::WinContext::setTestScale(1.0);
+    } catch (const std::exception& error) {
+      failReload(error.what());
+      return;
+    } catch (const winrt::hresult_error& error) {
+      failReload(utf8(std::wstring(error.message())));
+      return;
     }
+    renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
+    // The old runtime's views queued their XAML releases while it was destroyed: launch after they ran.
+    const bool queued = queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this, placement] {
+      if (shutDown) {
+        return;
+      }
+      renderer::HybridWindow::setNextPlacement(placement);
+      ++reloads;
+      launch();
+    });
+    if (!queued) {
+      shutdown();
+    }
+  }
+
+  /** The old runtime could not be torn down: the host exits as after a failed launch. */
+  void failReload(const std::string& error) {
+    std::fprintf(stderr, "NITRO_RELOAD_ERROR: %s\n", error.c_str());
+    std::fflush(stderr);
+    exitCode = 1;
+    shutdown();
+    exitAfterReleases();
   }
 
   void after(double milliseconds, std::function<void()> task) {
@@ -420,6 +511,10 @@ struct Host {
   }
 
   void onWindowClosed() {
+    if (reloading) {
+      return;
+    }
+    closing = true;
     // Tear down after the Closed handler returned: the runtime owns the HybridWindow whose handler is running.
     queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this] {
       shutdown();
@@ -447,6 +542,8 @@ struct Host {
       timer.Stop();
     }
     timers.clear();
+    // Running, paused and delayed animations complete now, while the views and the runtime are still there.
+    renderer::HybridAnimator::finishAll();
     firstFrame.revoke();
     margelo::nitro::core::setFrameSource(nullptr);
     window.reset();
@@ -620,6 +717,10 @@ std::shared_ptr<renderer::WinView> AppHost::rootView() {
 
 runtime::JSRuntime* AppHost::runtime() {
   return host == nullptr ? nullptr : host->runtime.get();
+}
+
+size_t AppHost::reloadCount() {
+  return host == nullptr ? 0 : host->reloads;
 }
 
 void AppHost::after(double milliseconds, std::function<void()> task) {

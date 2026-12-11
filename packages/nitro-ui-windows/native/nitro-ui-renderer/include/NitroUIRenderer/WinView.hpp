@@ -11,7 +11,12 @@
 namespace margelo::nitro::renderer {
 
 struct NativeElement;
+struct GestureTracker;
+class HybridLongPressGestureRecognizer;
+class HybridPanGestureRecognizer;
 class HybridTapGestureRecognizer;
+enum class AnimatedProperty;
+struct AnimatedValue;
 
 /**
  Shared base of every WinUI-backed NitroUI view. A container is a `NitroWin.NitroPanel` (a Grid subclass placing its
@@ -22,7 +27,11 @@ class HybridTapGestureRecognizer;
  */
 class WinView : public HybridViewStub {
 public:
-  enum class Kind { Container, Label, Image };
+  /**
+   The XAML behind the view. `Scroll` is a ScrollViewer (in a Grid that draws background and border) whose content is
+   the panel the children go into; `TextInput` is a TextBox in such a Grid.
+   */
+  enum class Kind { Container, Label, Image, Scroll, TextInput };
   explicit WinView(Kind kind);
   ~WinView() override;
 
@@ -63,6 +72,8 @@ public:
   void removeChild(const std::shared_ptr<HybridViewSpec>& child) override;
   void afterUpdate() override;
   void setGestureRecognizers(const std::optional<std::vector<std::shared_ptr<HybridGestureRecognizerSpec>>>& gestureRecognizers) override;
+  std::shared_ptr<HybridAnimatorSpec> animate(double duration, AnimationCurve curve, const Callback<void()>& animations) override;
+  std::shared_ptr<HybridAnimatorSpec> animateSpring(double duration, double dampingRatio, const Callback<void()>& animations) override;
 
   // Windows side. UI thread only.
   NativeElement& native() {
@@ -88,6 +99,8 @@ public:
     return _node;
   }
   bool isTappable() const;
+  /** Whether any recognizer is attached: the view then takes pointer input (Gestures.cpp). */
+  bool hasGestures() const;
   /** Fires every enabled tap recognizer, as a pointer release inside the view or a UIA Invoke does. */
   void fireTap();
   /** Text of this view and its descendants, the UIA name of tappable views. */
@@ -109,6 +122,13 @@ public:
   bool fillsAvailableSize() const {
     return _fillsAvailableSize;
   }
+  /**
+   Whether the panel takes the size its children reach (the far edges of their frames, from zero) instead of the
+   view's frame: a scroll view's content area, whose size is the scrollable extent.
+   */
+  bool sizesToChildren() const {
+    return _kind == Kind::Scroll;
+  }
   /** Paints the system window background (light or dark with the theme) while no background color is set. */
   void setUsesSystemBackground(bool uses);
   /** Re-applies theme-dependent colors after the app's light/dark theme changed. */
@@ -117,12 +137,20 @@ public:
   void applyLayoutFrame(double x, double y, double width, double height);
   /** Keeps the UIA names of tappable ancestors in sync after a descendant's text changed. */
   void accessibleTextChanged();
+  /** Sets the model value of an animated property without touching the element: a run stopped in place (Animations.cpp). */
+  void setAnimatedModel(AnimatedProperty property, const AnimatedValue& value);
 
 protected:
   /** Called after the frame changed. */
   virtual void frameChanged() {}
   /** Called after a child was added, moved or removed. */
   virtual void childrenChanged() {}
+  /** Puts a child's element into the XAML tree at `index` among the children. Containers: into the panel. */
+  virtual void insertChildElement(uint32_t index, WinView& child);
+  /** Takes the element of the child at `index` out of the XAML tree. */
+  virtual void removeChildElement(uint32_t index, WinView& child);
+  /** A child's frame changed: the panels that arrange children measure and arrange again. */
+  virtual void childLayoutChanged();
   void updateBackground();
 
   std::unique_ptr<NativeElement> _native;
@@ -131,16 +159,21 @@ private:
   static void onFrame(void* context, float x, float y, float width, float height);
   void invalidateParentLayout();
   void updateCenterPoint();
+  /** The corner radius on the surface, and on a scroll view's border overlay. */
+  void applyCornerRadius();
   /** Removes this view from its parent, if it has one. */
   void detachFromParent();
   void updateHitTesting();
-  void attachPointerHandlers();
+
+  friend struct GestureTracker;
 
   Kind _kind;
   NLNodeRef _node;
   std::weak_ptr<WinView> _parent;
   std::vector<std::shared_ptr<WinView>> _children;
   std::vector<std::shared_ptr<HybridTapGestureRecognizer>> _taps;
+  std::vector<std::shared_ptr<HybridLongPressGestureRecognizer>> _longPresses;
+  std::vector<std::shared_ptr<HybridPanGestureRecognizer>> _pans;
   Frame _frame{0, 0, 0, 0};
   std::optional<double> _backgroundColor;
   std::optional<double> _borderWidth;
@@ -150,6 +183,7 @@ private:
   CornerCurve _cornerCurve = CornerCurve::CIRCULAR;
   Point3D _translation{0, 0, 0};
   Point3D _scale{1, 1, 1};
+  double _opacity = 1;
   double _rotation = 0;
   bool _clipsToBounds = false;
   bool _userInteractionEnabled = true;

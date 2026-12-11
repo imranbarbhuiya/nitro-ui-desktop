@@ -4,6 +4,7 @@
 #include <NitroUIRenderer/HybridWindowStub.hpp>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace margelo::nitro::renderer {
@@ -29,12 +30,37 @@ public:
   }
   /** Emulates another display scale (content scale + RasterizationScale), growing the window like WM_DPICHANGED. */
   void setTestScale(double scale);
+  /** For tests: treats the keyboard layout as having AltGr (true) or not (false), or as it is (nullopt). */
+  static void setTestLayoutHasAltGr(std::optional<bool> hasAltGr);
+  /** Whether the current keyboard layout has AltGr: a character it types with Ctrl+Alt (right Alt). */
+  static bool layoutHasAltGr();
   /** Resizes the client area, in points at the current scale. */
   void resizeClient(double width, double height);
   /** Closes the native window. The host tears the runtime down after it closed. */
   void close();
   /** The display scale the window's XamlRoot reports (1.0 = 96 DPI). */
   double systemScale() const;
+
+  /**
+   Where a window is on the desktop: its restored frame (workspace coordinates, physical pixels), whether it is maximized
+   (or, minimized, restores to maximized), whether it is minimized, and the frame it actually has on screen (screen
+   coordinates; differs from the restored one when the window is snapped).
+   */
+  struct Placement {
+    int32_t left = 0;
+    int32_t top = 0;
+    int32_t right = 0;
+    int32_t bottom = 0;
+    bool maximized = false;
+    bool minimized = false;
+    int32_t shownLeft = 0;
+    int32_t shownTop = 0;
+    int32_t shownRight = 0;
+    int32_t shownBottom = 0;
+  };
+  Placement placement() const;
+  /** The next window shown (`makeKeyAndVisible`) takes this placement, such as the window a runtime reload replaced. */
+  static void setNextPlacement(std::optional<Placement> placement);
 
   /** The title and the initial client size (points) of windows created from now on. Set by the host. */
   static void setDefaults(std::wstring title, double width, double height);

@@ -1,6 +1,10 @@
+#include "Gestures.hpp"
 #include "NativeElement.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUIRenderer/HybridAnimator.hpp>
+#include <NitroUIRenderer/HybridLongPressGestureRecognizer.hpp>
+#include <NitroUIRenderer/HybridPanGestureRecognizer.hpp>
 #include <NitroUIRenderer/HybridTapGestureRecognizer.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <algorithm>
@@ -177,9 +181,43 @@ WinView::WinView(Kind kind) : _native(std::make_unique<NativeElement>()), _kind(
       _native->element = surface;
       break;
     }
+    case Kind::Scroll: {
+      // The children go into a panel as large as their frames reach, which the ScrollViewer scrolls.
+      auto panel = winrt::make<winrt::NitroWin::implementation::NitroPanel>();
+      winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(panel)->owner = this;
+      panel.HorizontalAlignment(mux::HorizontalAlignment::Left);
+      panel.VerticalAlignment(mux::VerticalAlignment::Top);
+      controls::ScrollViewer scroller;
+      scroller.Content(panel);
+      // The border goes on top, as a layer border does on iOS: content scrolls under it, never over it.
+      controls::Border overlay;
+      overlay.IsHitTestVisible(false);
+      controls::Grid surface;
+      surface.Children().Append(scroller);
+      surface.Children().Append(overlay);
+      _native->panel = panel;
+      _native->scroller = scroller;
+      _native->overlay = overlay;
+      _native->surface = surface;
+      _native->element = surface;
+      break;
+    }
+    case Kind::TextInput: {
+      controls::TextBox textBox;
+      textBox.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
+      textBox.VerticalAlignment(mux::VerticalAlignment::Stretch);
+      controls::Grid surface;
+      surface.Children().Append(textBox);
+      _native->textBox = textBox;
+      _native->surface = surface;
+      _native->element = surface;
+      break;
+    }
   }
-  _native->element.HorizontalAlignment(mux::HorizontalAlignment::Left);
-  _native->element.VerticalAlignment(mux::VerticalAlignment::Top);
+  // Stretch: the parent panel arranges the element in its frame, and it takes that whole frame even when its content
+  // wants less (a label stretched wider than its text keeps its background and alignment across the frame).
+  _native->element.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
+  _native->element.VerticalAlignment(mux::VerticalAlignment::Stretch);
   WinContext::registerView(this);
 }
 
@@ -197,10 +235,8 @@ WinView::~WinView() {
     WinContext::noteRelease(hopped, onUIThread());
     NLSetFrameCallback(node, nullptr, nullptr);
     NLSetMeasureCallback(node, nullptr, nullptr);
-    native->pressed.revoke();
-    native->released.revoke();
-    native->captureLost.revoke();
-    native->canceled.revoke();
+    // Removes the pointer handlers and stops the long-press timer.
+    native->gestures.reset();
     if (native->panel != nullptr) {
       native->panel.Children().Clear();
     }
@@ -238,12 +274,26 @@ void WinView::applyLayoutFrame(double x, double y, double width, double height) 
 }
 
 void WinView::invalidateParentLayout() {
-  if (auto parent = _parent.lock(); parent != nullptr && parent->_native->panel != nullptr) {
-    parent->_native->panel.InvalidateMeasure();
+  if (auto parent = _parent.lock()) {
+    parent->childLayoutChanged();
   }
   if (_native->panel != nullptr) {
     _native->panel.InvalidateMeasure();
   }
+}
+
+void WinView::childLayoutChanged() {
+  if (_native->panel != nullptr) {
+    _native->panel.InvalidateMeasure();
+  }
+}
+
+void WinView::insertChildElement(uint32_t index, WinView& child) {
+  _native->panel.Children().InsertAt(index, child._native->element);
+}
+
+void WinView::removeChildElement(uint32_t index, WinView&) {
+  _native->panel.Children().RemoveAt(index);
 }
 
 std::optional<std::shared_ptr<HybridViewSpec>> WinView::getParent() {
@@ -299,12 +349,12 @@ void WinView::updateBackground() {
   if (_native->surface == nullptr) {
     return;
   }
-  // A null background is not hit-testable in XAML, so tappable views get a transparent one.
+  // A null background is not hit-testable in XAML, so views with gesture recognizers get a transparent one.
   if (_backgroundColor.has_value()) {
     _native->surface.Background(toBrush(*_backgroundColor));
   } else if (_usesSystemBackground) {
     _native->surface.Background(toBrush(systemBackgroundColor(WinContext::isDark())));
-  } else if (!_taps.empty()) {
+  } else if (hasGestures()) {
     _native->surface.Background(media::SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
   } else {
     _native->surface.Background(nullptr);
@@ -312,10 +362,11 @@ void WinView::updateBackground() {
 }
 
 double WinView::getOpacity() {
-  return _native->element.Opacity();
+  return _opacity;
 }
 void WinView::setOpacity(double opacity) {
-  _native->element.Opacity(opacity);
+  _opacity = opacity;
+  HybridAnimator::change(*this, AnimatedProperty::Opacity, {opacity, 0, 0});
 }
 
 std::optional<double> WinView::getBorderWidth() {
@@ -323,8 +374,11 @@ std::optional<double> WinView::getBorderWidth() {
 }
 void WinView::setBorderWidth(const std::optional<double>& borderWidth) {
   _borderWidth = borderWidth;
-  if (_native->surface != nullptr) {
-    _native->surface.BorderThickness(mux::ThicknessHelper::FromUniformLength(borderWidth.value_or(0)));
+  const auto thickness = mux::ThicknessHelper::FromUniformLength(borderWidth.value_or(0));
+  if (_native->overlay != nullptr) {
+    _native->overlay.BorderThickness(thickness);
+  } else if (_native->surface != nullptr) {
+    _native->surface.BorderThickness(thickness);
   }
 }
 
@@ -333,8 +387,11 @@ std::optional<double> WinView::getBorderColor() {
 }
 void WinView::setBorderColor(const std::optional<double>& color) {
   _borderColor = color;
-  if (_native->surface != nullptr) {
-    _native->surface.BorderBrush(color.has_value() ? toBrush(*color) : nullptr);
+  const auto brush = color.has_value() ? toBrush(*color) : nullptr;
+  if (_native->overlay != nullptr) {
+    _native->overlay.BorderBrush(brush);
+  } else if (_native->surface != nullptr) {
+    _native->surface.BorderBrush(brush);
   }
 }
 
@@ -346,14 +403,22 @@ static mux::CornerRadius cornerRadiusFor(double radius, const std::vector<Corner
   return mux::CornerRadiusHelper::FromRadii(has(Corner::TOPLEFT), has(Corner::TOPRIGHT), has(Corner::BOTTOMRIGHT), has(Corner::BOTTOMLEFT));
 }
 
+void WinView::applyCornerRadius() {
+  const auto radius = cornerRadiusFor(_cornerRadius, _maskedCorners);
+  if (_native->surface != nullptr) {
+    _native->surface.CornerRadius(radius);
+  }
+  if (_native->overlay != nullptr) {
+    _native->overlay.CornerRadius(radius);
+  }
+}
+
 double WinView::getCornerRadius() {
   return _cornerRadius;
 }
 void WinView::setCornerRadius(double cornerRadius) {
   _cornerRadius = cornerRadius;
-  if (_native->surface != nullptr) {
-    _native->surface.CornerRadius(cornerRadiusFor(cornerRadius, _maskedCorners));
-  }
+  applyCornerRadius();
 }
 
 std::vector<Corner> WinView::getMaskedCorners() {
@@ -361,9 +426,7 @@ std::vector<Corner> WinView::getMaskedCorners() {
 }
 void WinView::setMaskedCorners(const std::vector<Corner>& maskedCorners) {
   _maskedCorners = maskedCorners;
-  if (_native->surface != nullptr) {
-    _native->surface.CornerRadius(cornerRadiusFor(_cornerRadius, _maskedCorners));
-  }
+  applyCornerRadius();
 }
 CornerCurve WinView::getCornerCurve() {
   return _cornerCurve;
@@ -378,7 +441,7 @@ Point3D WinView::getTranslation() {
 }
 void WinView::setTranslation(double x, double y, double z) {
   _translation = Point3D(x, y, z);
-  _native->element.Translation(winrt::Windows::Foundation::Numerics::float3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)});
+  HybridAnimator::change(*this, AnimatedProperty::Translation, {x, y, z});
 }
 Point3D WinView::getScale() {
   return _scale;
@@ -390,7 +453,7 @@ void WinView::setScale(double x, double y, double z) {
   }
   _scale = Point3D(x, y, z);
   updateCenterPoint();
-  _native->element.Scale(winrt::Windows::Foundation::Numerics::float3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)});
+  HybridAnimator::change(*this, AnimatedProperty::Scale, {x, y, z});
 }
 double WinView::getRotation() {
   return _rotation;
@@ -401,7 +464,7 @@ void WinView::setRotation(double degrees) {
   }
   _rotation = degrees;
   updateCenterPoint();
-  _native->element.Rotation(static_cast<float>(degrees));
+  HybridAnimator::change(*this, AnimatedProperty::Rotation, {degrees, 0, 0});
 }
 void WinView::updateCenterPoint() {
   // Scale and rotate around the center, like UIKit's default anchor point. Only views that are transformed need it.
@@ -462,7 +525,7 @@ void WinView::appendChild(const std::shared_ptr<HybridViewSpec>& child) {
   view->detachFromParent();
   view->_parent = sharedView();
   _children.push_back(view);
-  _native->panel.Children().Append(view->_native->element);
+  insertChildElement(static_cast<uint32_t>(_children.size() - 1), *view);
   childrenChanged();
 }
 
@@ -484,7 +547,7 @@ void WinView::insertBefore(const std::shared_ptr<HybridViewSpec>& child, const s
   const auto index = static_cast<uint32_t>(position - _children.begin());
   view->_parent = sharedView();
   _children.insert(position, view);
-  _native->panel.Children().InsertAt(index, view->_native->element);
+  insertChildElement(index, *view);
   childrenChanged();
 }
 
@@ -496,8 +559,14 @@ void WinView::removeChild(const std::shared_ptr<HybridViewSpec>& child) {
   }
   const auto index = static_cast<uint32_t>(position - _children.begin());
   _children.erase(position);
-  _native->panel.Children().RemoveAt(index);
+  {
+    const GestureTracker::Removal removal;
+    removeChildElement(index, *view);
+  }
   view->_parent.reset();
+  // A press on the removed views never ends for them: their pointers' sequences end (Cancelled) for every view, from a
+  // task queued now, before anything below can throw.
+  GestureTracker::detached(*view);
   childrenChanged();
 }
 
@@ -511,68 +580,33 @@ void WinView::afterUpdate() {}
 
 void WinView::setGestureRecognizers(const std::optional<std::vector<std::shared_ptr<HybridGestureRecognizerSpec>>>& recognizers) {
   std::vector<std::shared_ptr<HybridTapGestureRecognizer>> taps;
+  std::vector<std::shared_ptr<HybridLongPressGestureRecognizer>> longPresses;
+  std::vector<std::shared_ptr<HybridPanGestureRecognizer>> pans;
   if (recognizers.has_value()) {
     for (const auto& recognizer : *recognizers) {
-      auto tap = std::dynamic_pointer_cast<HybridTapGestureRecognizer>(recognizer);
-      if (tap == nullptr) {
-        throw std::runtime_error("Only TapGestureRecognizer is implemented on Windows yet");
+      if (auto tap = std::dynamic_pointer_cast<HybridTapGestureRecognizer>(recognizer)) {
+        taps.push_back(tap);
+      } else if (auto longPress = std::dynamic_pointer_cast<HybridLongPressGestureRecognizer>(recognizer)) {
+        longPresses.push_back(longPress);
+      } else if (auto pan = std::dynamic_pointer_cast<HybridPanGestureRecognizer>(recognizer)) {
+        pans.push_back(pan);
+      } else {
+        throw std::runtime_error("This gesture recognizer is not implemented on Windows yet");
       }
-      taps.push_back(tap);
     }
   }
+  std::vector<std::shared_ptr<WinGestureRecognizer>> previous;
+  previous.insert(previous.end(), _taps.begin(), _taps.end());
+  previous.insert(previous.end(), _longPresses.begin(), _longPresses.end());
+  previous.insert(previous.end(), _pans.begin(), _pans.end());
   _taps = std::move(taps);
+  _longPresses = std::move(longPresses);
+  _pans = std::move(pans);
+  GestureTracker::recognizersReplaced(*this, previous);
   updateHitTesting();
-  if (!_taps.empty() && !_native->pressed) {
-    attachPointerHandlers();
+  if (hasGestures()) {
+    GestureTracker::attach(*this);
   }
-}
-
-void WinView::attachPointerHandlers() {
-  // Handlers hold the view weakly: a view finalized on another thread keeps its XAML until the UI thread releases it.
-  std::weak_ptr<WinView> weak = sharedView();
-  auto element = _native->element;
-  _native->pressed = element.PointerPressed(winrt::auto_revoke, [weak](auto&&, mux::Input::PointerRoutedEventArgs const& args) {
-    auto self = weak.lock();
-    if (self == nullptr || !self->isTappable()) {
-      return;
-    }
-    // A tap is the primary button (touch and pen contacts report as it); right and middle clicks are not taps.
-    if (args.GetCurrentPoint(self->_native->element).Properties().PointerUpdateKind() != winrt::Microsoft::UI::Input::PointerUpdateKind::LeftButtonPressed) {
-      return;
-    }
-    self->_native->isPressed = self->_native->element.CapturePointer(args.Pointer());
-    for (auto& tap : self->_taps) {
-      tap->setPressed(true);
-    }
-    args.Handled(true);
-  });
-  _native->released = element.PointerReleased(winrt::auto_revoke, [weak](auto&&, mux::Input::PointerRoutedEventArgs const& args) {
-    auto self = weak.lock();
-    if (self == nullptr || !self->_native->isPressed) {
-      return;
-    }
-    self->_native->isPressed = false;
-    self->_native->element.ReleasePointerCapture(args.Pointer());
-    for (auto& tap : self->_taps) {
-      tap->setPressed(false);
-    }
-    const auto point = args.GetCurrentPoint(self->_native->element).Position();
-    const auto size = self->_native->element.ActualSize();
-    if (point.X >= 0 && point.Y >= 0 && point.X <= size.x && point.Y <= size.y) {
-      self->fireTap();
-    }
-    args.Handled(true);
-  });
-  auto cancel = [weak](auto&&, auto&&) {
-    if (auto self = weak.lock()) {
-      self->_native->isPressed = false;
-      for (auto& tap : self->_taps) {
-        tap->setPressed(false);
-      }
-    }
-  };
-  _native->captureLost = element.PointerCaptureLost(winrt::auto_revoke, cancel);
-  _native->canceled = element.PointerCanceled(winrt::auto_revoke, cancel);
 }
 
 void WinView::updateHitTesting() {

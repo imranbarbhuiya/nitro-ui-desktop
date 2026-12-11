@@ -1,0 +1,99 @@
+/**
+ * What the example's screens observed, read by the native self-test (windows/native/SelfTest.cpp) through
+ * `globalThis.nitroWindowsExample.state`. Plain counters, so recording costs nothing in a normal run.
+ */
+export const probeState = {
+  scroll: {
+    /** onScroll calls of the vertical list. */
+    events: 0,
+    x: 0,
+    y: 0,
+    /** onScroll calls of the horizontal chip row. */
+    rowEvents: 0,
+    rowX: 0,
+  },
+  input: {
+    /** onTextChanged calls of the name field, and the text it last reported. */
+    nameChanges: 0,
+    name: '',
+    /** onSelectionChanged calls of the name field. */
+    nameSelections: 0,
+    /** The name field's events in order, with the marked range each reported: `selection 0-2;text 0-2;`. */
+    nameEvents: '',
+    /** onBeforeTextChange calls of the code field, and its last reported text. */
+    codeEdits: 0,
+    code: '',
+    notes: '',
+    /** Keyboard.dismiss() calls that resolved. */
+    dismissed: 0,
+  },
+  gestures: {
+    /** The states each recognizer reported, comma-separated (`began,changed,ended`). */
+    press: '',
+    pan: '',
+    row: '',
+    /** The pan of the area around the puck, and the long press of its "Hold to hide" chip. */
+    area: '',
+    hold: '',
+    /** Taps on the "Tap to dismiss" chip, which hides it for a moment. */
+    dismissTaps: 0,
+    /** Taps on the long-press card and on the puck, the card's double taps and the puck's two-finger taps. */
+    cardTaps: 0,
+    puckTaps: 0,
+    cardDoubleTaps: 0,
+    puckPairTaps: 0,
+    /** The pan's latest translation in the pan area, its top speed in the latest drag (points per second) and most contacts. */
+    panX: 0,
+    panY: 0,
+    panSpeed: 0,
+    panTouches: 0,
+    /** The pan's speed (points per second) when it ended. */
+    panEndSpeed: 0,
+    /** The area pan's top speed (points per second) in its latest drag. */
+    areaSpeed: 0,
+  },
+  keys: {
+    /** Presses the root controller's key listeners saw: K, Ctrl+K (`command`), Ctrl+Alt+K, Escape. */
+    k: 0,
+    commandK: 0,
+    controlAltK: 0,
+    escape: 0,
+  },
+  motion: {
+    /** The Motion box's model values after the latest action. */
+    opacity: 1,
+    x: 0,
+    scale: 1,
+    rotation: 0,
+  },
+  nesting: {
+    /** The states the list's pan reported, comma-separated, and its latest translation. */
+    listPan: '',
+    listPanX: 0,
+    listPanY: 0,
+    /** Reorders the list's pan made (see `nestingReorderOnPan`), the item order shown (`ABC`) and taps on the items. */
+    reorders: 0,
+    order: '',
+    itemTaps: 0,
+    /** Taps of the text field's own tap recognizer, and the pan states of the view around the text field. */
+    inputTaps: 0,
+    inputAreaPan: '',
+    /** Taps and pan states of the view around the scroll view. */
+    outerTaps: 0,
+    outerPan: '',
+  },
+  fonts: {
+    /** What `Text.font` said to each name that is not a font name, one line each, once `galleryFonts` ran. */
+    refusals: '',
+    /** What `Fonts.registerFont` said to bytes that are not a font. */
+    invalid: '',
+    /** What `Text.font` said to a name too long for a path. */
+    longName: '',
+  },
+}
+
+/**
+ Actions the native self-test runs through `globalThis.nitroWindowsExample.act(name, ...args)`, registered by the
+ screens while they are shown: what a button does, without the latency of pressing it through UI Automation.
+ */
+export const probeActions: Record<string, (...args: number[]) => void> = {}

@@ -1,46 +1,33 @@
 #pragma once
-#include <NitroUIRenderer/HybridGestureRecognizerStub.hpp>
 #include <NitroUIRenderer/HybridTapGestureRecognizerStub.hpp>
+#include <NitroUIRenderer/WinGestureRecognizer.hpp>
 #include <memory>
 
 namespace margelo::nitro::renderer {
 
-class WinView;
-
-/** Fired by WinView on a pointer release inside the view, or by the UIA Invoke pattern. Single taps only. */
-class HybridTapGestureRecognizer final : public HybridTapGestureRecognizerStub, public HybridGestureRecognizerStub {
+/**
+ Recognized on the release of a primary press (left button, touch or pen) inside the view, when no other gesture
+ claimed the pointer, or by the UI Automation Invoke pattern. Counts clicks within the system double-click time, and
+ touch contacts, against `numberOfTapsRequired` and `numberOfTouchesRequired`.
+ */
+class HybridTapGestureRecognizer final : public HybridTapGestureRecognizerStub, public WinGestureRecognizer {
 public:
   using ShouldBegin = Callback<bool(const std::shared_ptr<HybridTapGestureRecognizerSpec>&, const std::shared_ptr<HybridViewSpec>&)>;
   using OnTap = Callback<void(const std::shared_ptr<HybridTapGestureRecognizerSpec>&, const std::shared_ptr<HybridViewSpec>&)>;
 
   HybridTapGestureRecognizer() = default;
 
-  // GestureRecognizer
-  double getNumberOfTouches() override {
-    return _touches;
-  }
-  bool getIsEnabled() override {
-    return _enabled;
-  }
-  void setIsEnabled(bool isEnabled) override {
-    _enabled = isEnabled;
-  }
-  GestureRecognizerState getState() override {
-    return _state;
-  }
-
-  // TapGestureRecognizer
   double getNumberOfTapsRequired() override {
     return _tapsRequired;
   }
   void setNumberOfTapsRequired(double value) override {
-    _tapsRequired = value;
+    _tapsRequired = checked(value, 1, "numberOfTapsRequired", _tapsRequired);
   }
   double getNumberOfTouchesRequired() override {
     return _touchesRequired;
   }
   void setNumberOfTouchesRequired(double value) override {
-    _touchesRequired = value;
+    _touchesRequired = checked(value, 1, "numberOfTouchesRequired", _touchesRequired);
   }
   std::optional<ShouldBegin> getGestureRecognizerShouldBegin() override {
     return _shouldBegin;
@@ -55,18 +42,19 @@ public:
     _onTap = value;
   }
 
-  void setPressed(bool pressed) {
-    _touches = pressed ? 1 : 0;
-    if (pressed) {
-      _state = GestureRecognizerState::POSSIBLE;
-    }
-  }
-  void fire(const std::shared_ptr<WinView>& view);
+  /**
+   Asks shouldBegin, then calls onTap with the state Ended. Returns whether it fired; throws what the JS callbacks
+   throw.
+   */
+  bool fire(const std::shared_ptr<WinView>& view);
+
+protected:
+  bool allowsBegin(const std::shared_ptr<WinView>& view) override;
+  void notify(const std::shared_ptr<WinView>& view) override;
 
 private:
-  double _touches = 0;
-  bool _enabled = true;
-  GestureRecognizerState _state = GestureRecognizerState::POSSIBLE;
+  friend struct GestureTracker;
+
   double _tapsRequired = 1;
   double _touchesRequired = 1;
   std::optional<ShouldBegin> _shouldBegin;

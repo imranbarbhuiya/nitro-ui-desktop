@@ -1,6 +1,7 @@
 import { Linking } from 'nitro-links'
 import { Platform } from 'nitro-ui-core'
-import { Appearance, type ViewController } from 'nitro-ui-renderer'
+import { Appearance, Application, type ViewController } from 'nitro-ui-renderer'
+import { probeActions, probeState } from './probeState'
 
 /** One JS-side check, read by the native self-test (windows/native/SelfTest.cpp) through `globalThis.nitroWindowsExample`. */
 export interface ProbeCheck {
@@ -32,7 +33,7 @@ export interface LinkOutcome {
 const refusedUrls = ['file:///C:/nitro-selftest-missing.exe', 'FILE:///C:/nitro-selftest-missing.exe', 'shell:startup', 'nitro-selftest-missing.exe', 'search-ms:query=nitro']
 
 interface ProbeGlobal {
-  nitroWindowsExample?: { report: () => ProbeReport; checkLinks: () => void }
+  nitroWindowsExample?: { report: () => ProbeReport; checkLinks: () => void; act: (name: string, ...args: number[]) => void; state: typeof probeState }
 }
 
 /**
@@ -54,6 +55,19 @@ export function installSelfTestProbe(controller: ViewController): void {
   setTimeout(() => {
     timerFired = true
   }, 10)
+  // Key listeners on the root controller, which the native self-test presses through the window.
+  controller.addOnKeyPressedListener('K', [], () => {
+    probeState.keys.k++
+  })
+  controller.addOnKeyPressedListener('k', ['command'], () => {
+    probeState.keys.commandK++
+  })
+  controller.addOnKeyPressedListener('k', ['control', 'alternate'], () => {
+    probeState.keys.controlAltK++
+  })
+  controller.addOnKeyPressedListener('UIKeyInputEscape', [], () => {
+    probeState.keys.escape++
+  })
 
   let links: LinkOutcome[] = []
   const checkLinks = (): void => {
@@ -94,5 +108,20 @@ export function installSelfTestProbe(controller: ViewController): void {
       links: links.map((entry) => ({ ...entry })),
     }
   }
-  ;(globalThis as ProbeGlobal).nitroWindowsExample = { report: report, checkLinks: checkLinks }
+  // Application.reloadRuntime through its JS binding: twice in one call is one reload.
+  probeActions.reload = () => {
+    Application.reloadRuntime()
+  }
+  probeActions.reloadTwice = () => {
+    Application.reloadRuntime()
+    Application.reloadRuntime()
+  }
+  const act = (name: string, ...args: number[]): void => {
+    const action = probeActions[name]
+    if (action === undefined) {
+      throw new Error(`No probe action "${name}" is registered: is its screen shown?`)
+    }
+    action(...args)
+  }
+  ;(globalThis as ProbeGlobal).nitroWindowsExample = { report: report, checkLinks: checkLinks, act: act, state: probeState }
 }

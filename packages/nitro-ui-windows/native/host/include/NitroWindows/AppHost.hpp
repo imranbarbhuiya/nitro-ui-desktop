@@ -40,6 +40,8 @@ public:
   static std::shared_ptr<renderer::WinView> rootView();
   /** The JS runtime, or nullptr before launch and after teardown. */
   static runtime::JSRuntime* runtime();
+  /** How many times `Application.reloadRuntime` replaced the runtime (and the root window). */
+  static size_t reloadCount();
 
   /** Runs `task` on the UI thread after `milliseconds`. */
   static void after(double milliseconds, std::function<void()> task);

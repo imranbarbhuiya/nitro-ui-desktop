@@ -1,0 +1,123 @@
+#pragma once
+#include <NitroUIRenderer/HybridTextInputStub.hpp>
+#include <NitroUIRenderer/WinView.hpp>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace margelo::nitro::renderer {
+
+/**
+ A WinUI `TextBox` (single-line, or multiline with wrapping and Enter for new lines), created by
+ `Application.createTextInput`. Text, selection and composition ranges are in UTF-16 code units, with `\n` line breaks
+ (the TextBox stores `\r`, one unit as well).
+
+ IME composition is left alone: `setText` waits until the composition ends, and the edit filter
+ (`setOnBeforeTextChange`) sees the confirmed text instead of each provisional step. `setText` does not emit a text
+ change, like iOS.
+ */
+class HybridTextInput final : public HybridTextInputStub, public WinView {
+public:
+  using BeforeTextChange = Callback<std::string(const TextInputEdit&)>;
+  using ChangeListener = Callback<void(const TextInputChange&)>;
+  using LayoutListener = Callback<void()>;
+
+  explicit HybridTextInput(bool multiline);
+
+  bool getMultiline() override {
+    return _multiline;
+  }
+  std::string getText() override;
+  std::optional<TextRange> getSelectedTextRange() override;
+  std::optional<TextRange> getMarkedTextRange() override;
+  std::optional<std::string> getPlaceholder() override {
+    return _placeholder;
+  }
+  void setPlaceholder(const std::optional<std::string>& placeholder) override;
+  bool getIsFocused() override;
+  /** Also makes the TextBox read-only and takes it out of the Tab order, so it is not editable at all. */
+  void setIsUserInteractionEnabled(bool enabled) override;
+  void setText(const std::string& text) override;
+  void setOnBeforeTextChange(const std::optional<BeforeTextChange>& callback) override;
+  bool focus() override;
+  bool blur() override;
+  ListenerSubscription addOnTextChangedListener(const ChangeListener& listener) override;
+  ListenerSubscription addOnSelectionChangedListener(const ChangeListener& listener) override;
+  ListenerSubscription addOnLayoutInvalidatedListener(const LayoutListener& listener) override;
+
+  const char* typeName() const override {
+    return "TextInput";
+  }
+  std::string ownText() const override {
+    return {};
+  }
+  /** The text input that has keyboard focus, or null. UI thread. */
+  static std::shared_ptr<HybridTextInput> focused();
+
+  // XAML event handlers (TextInput.cpp). UI thread.
+  /** Returns whether to cancel the edit to `proposed` (the full text it would leave, with `\n` line breaks). */
+  bool beforeTextChanging(const std::string& proposed);
+  void textChanging();
+  void textChanged();
+  void selectionChanged();
+  void compositionStarted(int32_t start, int32_t length);
+  void compositionChanged(int32_t start, int32_t length);
+  void compositionEnded();
+  void focusChanged(bool focused);
+
+protected:
+  void frameChanged() override;
+
+private:
+  template <typename T>
+  using Listeners = std::shared_ptr<std::map<int, T>>;
+
+  static NLSize measure(void* context, float width, NLConstraintMode widthMode, float height, NLConstraintMode heightMode);
+  void attachHandlers();
+  /** Sets the TextBox text without running the edit filter or emitting a change, keeping the selection in bounds. */
+  void replaceText(const std::string& text, std::optional<int32_t> caret = std::nullopt);
+  /** Runs the edit filter on `proposed` (the full text). Returns the text to keep, or nullopt to accept `proposed`. */
+  std::optional<std::string> filter(const std::string& before, const std::string& proposed);
+  TextInputChange snapshot();
+  void emitText();
+  void emitSelection();
+  void invalidateLayout();
+  template <typename T>
+  ListenerSubscription addListener(const Listeners<T>& listeners, const T& listener);
+
+  bool _multiline;
+  std::optional<std::string> _placeholder;
+  std::optional<BeforeTextChange> _onBeforeTextChange;
+  Listeners<ChangeListener> _textListeners = std::make_shared<std::map<int, ChangeListener>>();
+  Listeners<ChangeListener> _selectionListeners = std::make_shared<std::map<int, ChangeListener>>();
+  Listeners<LayoutListener> _layoutListeners = std::make_shared<std::map<int, LayoutListener>>();
+  int _nextListener = 1;
+  /** The text JS last saw: set by setText or emitted. A TextChanged that leaves it equal is not reported. */
+  std::string _knownText;
+  std::optional<TextRange> _knownSelection;
+  std::optional<TextRange> _knownMarked;
+  /** Programmatic replacements in progress: the TextBox events they raise are not user edits. */
+  int _programmatic = 0;
+  bool _composing = false;
+  int32_t _compositionStart = 0;
+  int32_t _compositionLength = 0;
+  /** The text before the composition began, the `text` of the edit the filter sees when it is confirmed. */
+  std::string _textBeforeComposition;
+  /** A setText that arrived during composition, applied when it ends. */
+  std::optional<std::string> _pendingText;
+  /**
+   A text change during a composition not reported yet: it waits for the TextCompositionChanged that carries its marked
+   range, or for a UI-thread task (of this generation) if none comes.
+   */
+  bool _compositionTextPending = false;
+  uint64_t _compositionGeneration = 0;
+  /** Reports a pending composition text change (emitTextAndSelection). */
+  void flushCompositionText();
+  /** Text listeners hear of the current change, then selection listeners if their ranges changed, as on iOS. */
+  void emitTextAndSelection();
+  /** The filter's transformation of the edit in progress, applied in TextChanging (before it renders). */
+  std::optional<std::string> _transform;
+};
+
+} // namespace margelo::nitro::renderer

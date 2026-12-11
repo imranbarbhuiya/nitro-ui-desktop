@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 115 `works`, 5 `Windows equivalent`, 166 `missing`, 25 `partial`, 14 `no-op by design`.
+Totals: 159 `works`, 8 `Windows equivalent`, 120 `missing`, 22 `partial`, 16 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -207,42 +207,42 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `Animator` | `startAnimation()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Animator` | `pauseAnimation()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Animator` | `stopAnimation()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Animator` | `startAnimation()` | `works` | Runs the `animations` callback, now or after `afterDelay` seconds (a nonnegative finite number), or resumes a paused run from where it stopped. Opacity, translation, scale and rotation changes animate with Composition from where the views are on screen; other changes apply at once. The getters return the new values at once. A newer animation of the same property takes over from the on-screen value. With Windows' Animation effects off, the changes apply at once. The renderer holds a pending, running or paused animator, so JS may drop it; each run completes exactly once, on the UI thread: at its end, when stopped, when newer animations took all its properties over, or when the app shuts down (a removed view's run too). A throwing callback is reported; the changes before the throw still animate |
+| `Animator` | `pauseAnimation()` | `works` | Holds the views where they are on screen (the getters keep the new values) until `startAnimation` resumes or `stopAnimation` ends the run |
+| `Animator` | `stopAnimation()` | `works` | Completes the run at once: the views end at the new values, or with `withoutFinishing` stay where they are, and the getters then return those values. Before the run started, the callback never runs |
 | `Appearance` | `constructor` | `works` | Follows the window theme (`ActualThemeChanged`) and the system setting (`UISettings.ColorValuesChanged`) |
 | `Appearance` | `getColorScheme()` | `works` | Returns `'light'` or `'dark'` |
 | `Appearance` | `addOnColorSchemeChangedListener()` | `works` | Emits after the app theme changed, on the UI thread |
 | `Appearance` | `setColorScheme()` | `works` | Sets `RequestedTheme` on every window (`light`, `dark`, or `auto` for the system setting) |
 | `Application` | `static supportsShadows` | `Windows equivalent` | Returns `false` |
 | `Application` | `static createView()` | `works` | Creates a `ContainerView` |
-| `Application` | `static createTextInput()` | `missing` | Throws: `TextInput` is not implemented on Windows yet |
+| `Application` | `static createTextInput()` | `works` | Creates a single-line or multiline `HybridTextInput` (a WinUI `TextBox`) |
 | `Application` | `static registerRoot()` | `works` | The host launches the root scene after the bundle ran |
-| `Application` | `static reloadRuntime()` | `missing` | Throws: no runtime reload on Windows yet |
+| `Application` | `static reloadRuntime()` | `works` | After the call returns, the host destroys the runtime and its root window and, once the old views released their XAML, runs the bundle again; more calls before then are the same reload, and none runs once the window closed. The new window takes the old one's frame (also when snapped) and its maximized or minimized state (a minimized one is not activated); the theme override and test scale start over. Known limit: a snapped window comes back at its snapped frame but as a normal window, so restoring it (dragging it off the edge) keeps that size instead of the size it had before it was snapped |
 | `ContainerView` | `constructor` | `works` | `NitroPanel` (a WinUI `Grid` subclass) placing children at their Starlight frames |
 | `ContainerView` | `setBackgroundGradient()` | `works` | WinUI `LinearGradientBrush` |
 | `ContainerView` | `setBoxShadows()` | `partial` | An empty list works; shadows throw |
-| `Fonts` | `static registerFont()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `GestureRecognizer` | `numberOfTouches` | `works` | Tap recognizers only |
-| `GestureRecognizer` | `isEnabled` | `works` | Tap recognizers only |
-| `GestureRecognizer` | `state` | `works` | Tap recognizers only |
-| `LongPressGestureRecognizer` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `LongPressGestureRecognizer` | `minimumPressDuration` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `LongPressGestureRecognizer` | `allowableMovement` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `LongPressGestureRecognizer` | `numberOfTapsRequired` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `LongPressGestureRecognizer` | `numberOfTouchesRequired` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `LongPressGestureRecognizer` | `gestureRecognizerShouldBegin` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `LongPressGestureRecognizer` | `onLongPress` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `maximumNumberOfTouches` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `minimumNumberOfTouches` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `translation()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `velocity()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `PanGestureRecognizer` | `onPan` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TapGestureRecognizer` | `constructor` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke. Only container views get a UIA Button peer: a tappable `Text` or `Image` has none yet |
-| `TapGestureRecognizer` | `numberOfTapsRequired` | `partial` | Accepted, but every tap fires as a single tap: double taps are not counted yet |
-| `TapGestureRecognizer` | `numberOfTouchesRequired` | `partial` | Accepted, but every tap fires as a one-finger tap: touch counts are not checked yet |
+| `Fonts` | `static registerFont()` | `Windows equivalent` | Checks the data is a TrueType or OpenType font with DirectWrite (throws otherwise) and keeps a copy, named by its contents, in a `registered-fonts` folder next to the executable: an unpackaged app's XAML loads font files only from under its own folder. Throws when that folder cannot be created, and when the font's family name has a `,`, `#`, `"` or control character (XAML's `FontFamily` source has no escapes for them); data that is refused leaves no copy |
+| `GestureRecognizer` | `numberOfTouches` | `works` | Contacts down in the current sequence: the finger count for touch, 1 for a mouse or pen, 0 between sequences |
+| `GestureRecognizer` | `isEnabled` | `works` | A disabled recognizer does not begin or fire; checked when it would, so one that already began runs to its end |
+| `GestureRecognizer` | `state` | `works` | Possible, Began, Changed, Ended, Cancelled and Failed as on iOS; a tap reads Ended inside its callback |
+| `LongPressGestureRecognizer` | `constructor` | `works` | Begins once the contacts have rested for the delay; the primary mouse button, touch or the pen tip (a right click or the pen's barrel button starts nothing); the view captures the pointer. A scroll view that takes a touch over (DirectManipulation) cancels it. Not exposed to UI Automation, as on iOS |
+| `LongPressGestureRecognizer` | `minimumPressDuration` | `works` | Seconds before it begins (default 0.5), on a UI-thread timer |
+| `LongPressGestureRecognizer` | `allowableMovement` | `works` | Points the contacts may stray before it begins (default 10); further, it fails. Once begun, movement is Changed |
+| `LongPressGestureRecognizer` | `numberOfTapsRequired` | `works` | Quick taps at one spot just before the held press, counted within the system double-click time and distance. As in UIKit, where a failed recognizer starts over, a run of presses goes in groups of N + 1 and the hold must be the last press of its group: with the default 0 every hold begins, a tap just before it included |
+| `LongPressGestureRecognizer` | `numberOfTouchesRequired` | `works` | Fingers that must be down together; more fails it |
+| `LongPressGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Called synchronously as the delay ends; false fails it; a throw is reported and counts as false |
+| `LongPressGestureRecognizer` | `onLongPress` | `works` | Began, Changed on movement, then Ended on release or Cancelled when the pointer is lost; on the UI thread, and a throwing callback is reported, not rethrown into XAML |
+| `PanGestureRecognizer` | `constructor` | `works` | Begins after 10 points of movement; the primary mouse button, touch or the pen tip; the view captures the pointer, so a drag that leaves the view keeps panning; a mouse drag that starts in a text input pans a recognizer on the input or around it (the text box taking the mouse for its selection does not end the press), and a press always ends when its pointer is released or cancelled anywhere in the window. The innermost view whose gesture begins first wins; the others are cancelled or fail. Not exposed to UI Automation, as on iOS |
+| `PanGestureRecognizer` | `maximumNumberOfTouches` | `works` | More fingers than this and it does not begin |
+| `PanGestureRecognizer` | `minimumNumberOfTouches` | `works` | Fewer fingers than this and it does not begin |
+| `PanGestureRecognizer` | `translation()` | `works` | Movement of the contacts' centroid since the gesture started, in the given view's coordinates (through its transforms), or in the window's with no view; a finger added or lifted does not make it jump |
+| `PanGestureRecognizer` | `velocity()` | `works` | Points per second in the given view's coordinates, from the contacts' centroid over the last 100 ms (one sample per input frame, so several fingers moving count once); zero when the contacts rested before lifting |
+| `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Called synchronously before Began, with `translation()` and `velocity()` already set; false fails it |
+| `PanGestureRecognizer` | `onPan` | `works` | Began, Changed on each movement, then Ended or Cancelled; on the UI thread, and a throwing callback is reported |
+| `TapGestureRecognizer` | `constructor` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view that moved at most 45 points (UIKit's tap tolerance), or a UI Automation Invoke. Only container views get a UIA Button peer: a tappable `Text` or `Image` has none yet |
+| `TapGestureRecognizer` | `numberOfTapsRequired` | `works` | Counts quick taps at one spot within the system double-click time and distance (a little more distance for touch and pen); fires on every Nth tap of a run, while a one-tap recognizer on the same view fires on each |
+| `TapGestureRecognizer` | `numberOfTouchesRequired` | `works` | Fires only when that many fingers were down together; a mouse or pen tap is a one-touch tap |
 | `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
 | `TapGestureRecognizer` | `onTap` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
 | `Image` | `width` | `missing` | Generated stub: throws `not implemented on Windows yet` |
@@ -288,19 +288,19 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ImageView` | `decodeSize` | `works` | WinUI `Image` |
 | `ImageView` | `recyclingKey` | `works` | WinUI `Image` |
 | `ImageView` | `androidEnableHardwareBitmap` | `no-op by design` | Android-only |
-| `Keyboard` | `static dismiss()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Keyboard` | `static dismiss()` | `Windows equivalent` | Moves keyboard focus out of the focused input when `keepFocus` is false, which also hides the touch keyboard; resolves without changes when `keepFocus` is true (hardware keyboard) |
 | `Label` | `constructor` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `text` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `color` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `fontSize` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `fontWeight` | `works` | WinUI `TextBlock`, measured for Starlight |
-| `Label` | `font` | `partial` | The system font (Segoe UI Variable) with `fontSize` and `fontWeight`; a font asset throws |
+| `Label` | `font` | `works` | An imported `.ttf` or `.otf` (packaged as `assets/<name>.dataset/font.<ext>` next to the executable, in Debug and Release) or a registered font, as the `TextBlock`'s `FontFamily` (`ms-appx:///…#<family>`) with the face's own weight and style, so `fontWeight` does not apply; an unknown name throws and leaves the label as it was, a name with a path separator, a drive, `..`, `,` or `#` throws before any file is looked up, and so does a font whose family name has a `,`, `#`, `"` or control character; removing it selects the system font again |
 | `Label` | `lineHeight` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `textAlign` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `numberOfLines` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `ellipsizeMode` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `iosRenderer` | `no-op by design` | iOS-only |
-| `Label` | `lineCount` | `missing` | Throws |
+| `Label` | `lineCount` | `works` | Lines of the last layout, counted from where the `TextBlock` laid out its characters, up to `numberOfLines`; 0 for empty text. Release builds count too |
 | `ListView` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `ListView` | `setHorizontal()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `ListView` | `setRefreshControl()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
@@ -313,30 +313,30 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ListView` | `applySnapshot()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `ListView` | `clearDataSource()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `ListView` | `setOnScroll()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `MaskedView` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `MaskedView` | `constructor` | `works` | The first child is an alpha mask for the rest and the view's own background: a Composition mask brush over visual surfaces of both. The content stays in the XAML tree for input and UI Automation; the mask element takes no input and is not exposed to UI Automation |
 | `Screen` | `size` | `works` | The window's monitor size in points |
 | `Screen` | `displayScale` | `works` | The window's `RasterizationScale` |
 | `Screen` | `brightness` | `no-op by design` | Returns `1` |
-| `ScrollView` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ScrollView` | `showsVerticalScrollIndicator` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ScrollView` | `showsHorizontalScrollIndicator` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ScrollView` | `contentInsetAdjustmentBehavior` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ScrollView` | `isNestedScrollingEnabled` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ScrollView` | `setOnScroll()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ScrollViewContent` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `multiline` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `text` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `selectedTextRange` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `markedTextRange` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `placeholder` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `isFocused` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `setText()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `setOnBeforeTextChange()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `focus()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `blur()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `addOnTextChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `addOnSelectionChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `addOnLayoutInvalidatedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ScrollView` | `constructor` | `works` | WinUI `ScrollViewer` covering the whole frame (a border does not shrink the viewport, as on iOS), an axis enabled while the content is larger than the view along it, zoom off; a touch drag along an axis with nothing to scroll is not the scroll view's (its content's manipulation along that axis is the app's), so a pan recognizer around it gets a sideways drag in a vertical list, as on iOS; mouse wheel, precision touchpad and touch through DirectManipulation; Page Up/Down, Home/End and arrow keys when focused (clicking the content focuses it); the Scroll pattern for UI Automation; nested scroll views chain to their parent at the edge. Nested on the other axis (a horizontal carousel in a vertical feed, a vertical list in a horizontal pager), a touch drag along the outer axis scrolls the outer view: the inner view leaves that axis to the app only while no enclosing scroll view can scroll along it, re-checked when it loads and when an enclosing view's content size changes |
+| `ScrollView` | `showsVerticalScrollIndicator` | `works` | Vertical scroll bar `Auto` (an overlay indicator while scrolling, expanding on hover) or `Hidden`; scrolling still works when hidden |
+| `ScrollView` | `showsHorizontalScrollIndicator` | `works` | Horizontal scroll bar `Auto` or `Hidden`; scrolling still works when hidden |
+| `ScrollView` | `contentInsetAdjustmentBehavior` | `no-op by design` | Stored; a Windows window has no safe area to inset for, so every value scrolls the content from zero |
+| `ScrollView` | `isNestedScrollingEnabled` | `no-op by design` | Android-only nested scroll flag (same as iOS) |
+| `ScrollView` | `setOnScroll()` | `works` | Calls back synchronously on the UI thread with the offset as `contentOffset` each time the `ScrollViewer`'s view changes (every frame of a drag, an inertia glide or an animated page), like `scrollViewDidScroll` on iOS; repeated offsets are dropped; a throwing callback is reported, not rethrown into XAML; `undefined` removes the callback. WinUI has no overscroll bounce, so offsets stay within the scrollable range |
+| `ScrollViewContent` | `constructor` | `works` | The `ScrollViewer`'s content panel; the scroll range runs from zero to the content's far edge, as on iOS. Starlight (0.5.0) fits an auto height to the content but caps an auto width at the scroll view's, so a horizontal row needs an explicit width, as on every platform |
+| `TextInput` | `multiline` | `works` | Single-line `TextBox` (text centered vertically) or multiline with `AcceptsReturn`, wrapping and a vertical scroll bar; fixed at construction |
+| `TextInput` | `text` | `works` | Current text with `\n` line breaks (the `TextBox` stores `\r`), including provisional IME text |
+| `TextInput` | `selectedTextRange` | `works` | UTF-16 selection or caret from `SelectionStart` and `SelectionLength` |
+| `TextInput` | `markedTextRange` | `works` | Active IME composition range, from the `TextBox` composition events. The emitted values do not depend on whether XAML raises TextChanged or TextCompositionChanged first for a keystroke: the self-test calls the handlers in both orders and gets the same events. The order XAML really uses is not proven: no IME is installed on the test machine, and plain typing and paste raise TextChanged only |
+| `TextInput` | `placeholder` | `works` | `PlaceholderText`, which UI Automation also reads as the field's name |
+| `TextInput` | `isFocused` | `works` | Whether the `TextBox` has keyboard focus |
+| `TextInput` | `setText()` | `works` | Replaces the text without a change event and keeps the selection within the new bounds. A value equal to the text shown (provisional IME text included) changes nothing and drops a value queued earlier in the composition; any other value during an IME composition is applied once it ends |
+| `TextInput` | `setOnBeforeTextChange()` | `works` | Synchronous filter from `BeforeTextChanging`: accept, reject (cancels the edit) or transform (applied with the caret moved to match); a composition is filtered once confirmed; programmatic `setText` bypasses it; a throwing filter rejects the edit and is reported |
+| `TextInput` | `focus()` | `works` | Programmatic keyboard focus; false when the input cannot take focus (hidden, disabled, not in a window) |
+| `TextInput` | `blur()` | `works` | Moves focus to the window's root view, so no input keeps it |
+| `TextInput` | `addOnTextChangedListener()` | `works` | Emits each user edit once, after any filter, and a change of the marked (composition) range alone, before the selection listeners get the same change (as on iOS); a composing keystroke emits once, with its new marked range, and so does a commit that only ends the marked range (Korean); programmatic `setText` does not emit |
+| `TextInput` | `addOnSelectionChangedListener()` | `works` | Emits selection, caret and composition range changes, including ones without an edit (UI Automation selection too); each composing keystroke emits its marked range, after the text listeners got the edit (as on iOS); repeats are dropped |
+| `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits when text or placeholder changes could change the measured size |
 | `View` | `constructor` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `parent` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `safeAreaInsets` | `no-op by design` | Always zero |
@@ -359,16 +359,16 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `View` | `setRotation()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `rotation` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `getFrame()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
-| `View` | `getFrameInWindow()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `getFrameInWindow()` | `partial` | On the view's WinUI element, through its transforms and its ancestors'; during an animation it reports where the view ends up, not where it is on screen |
 | `View` | `setFrame()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `appendChild()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
-| `View` | `insertBefore()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `insertBefore()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`). Moving a view that is pressed (React reordering keyed children) keeps its press: its recognizers and its ancestors' carry on, and the view captures the pointer again, as on iOS (if the capture is refused, the press ends instead of staying open) |
 | `View` | `removeChild()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `afterUpdate()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
-| `View` | `setGestureRecognizers()` | `partial` | Tap recognizers only, exposed to UI Automation as Buttons with Invoke and a hand cursor; other recognizers throw |
+| `View` | `setGestureRecognizers()` | `works` | Tap, long-press and pan recognizers; a view with a tap is a UIA Button with Invoke and a hand cursor |
 | `View` | `isUserInteractionEnabled` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
-| `View` | `animate()` | `missing` | Throws (generated stub member) |
-| `View` | `animateSpring()` | `missing` | Throws (generated stub member) |
+| `View` | `animate()` | `works` | Returns an `Animator` with the curve as the matching cubic Bézier (linear, ease in, ease out, ease in-out); the duration must be a nonnegative finite number, and 0 applies the changes at once |
+| `View` | `animateSpring()` | `works` | Returns an `Animator` whose spring settles by the end of `duration`, as UIKit's `UIViewPropertyAnimator(duration:dampingRatio:)` does (ratios above 1 act as 1); played as Composition keyframes along the spring's path |
 | `ViewController` | `constructor` | `works` | Owns the root view, sized to the window content |
 | `ViewController` | `view` | `works` | The root `ContainerView` |
 | `ViewController` | `keyboardInset` | `no-op by design` | Always `0`: no docked software keyboard |
@@ -377,10 +377,10 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ViewController` | `addOnSizeChangedListener()` | `works` | Emits the window content size in points (DIPs) on resize and display scale changes |
 | `ViewController` | `present()` | `missing` | Throws (generated stub member) |
 | `ViewController` | `dismiss()` | `missing` | Throws (generated stub member) |
-| `ViewController` | `addOnKeyPressedListener()` | `missing` | Throws |
+| `ViewController` | `addOnKeyPressedListener()` | `Windows equivalent` | Keys pressed while the controller is shown, deepest controller first. `command` and `control` both mean Ctrl; while a text input has focus only Ctrl and Alt shortcuts arrive. AltGr (right Alt, which Windows reports with left Ctrl) is no modifier on layouts that have it, so AltGr+K is K; on layouts without it (US English) left Ctrl with right Alt is Ctrl+Alt |
 | `Window` | `constructor` | `works` | A WinUI 3 `Window` whose content is the controller's view; the default size is 800 × 600 points |
 | `Window` | `screen` | `works` | The window's monitor |
-| `Window` | `makeKeyAndVisible()` | `works` | Calls `Window.Activate()` |
+| `Window` | `makeKeyAndVisible()` | `works` | Calls `Window.Activate()`; a window replacing a minimized one at a runtime reload is shown minimized instead, without activation |
 | `Window` | `showSplashScreen()` | `no-op by design` | Accepted without showing a splash screen |
 | `Window` | `hideSplashScreen()` | `no-op by design` | Accepted |
 | `WindowScene` | `windows` | `works` | The windows the scene created |

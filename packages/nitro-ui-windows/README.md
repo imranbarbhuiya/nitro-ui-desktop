@@ -6,12 +6,15 @@ Out-of-tree native Windows target and CLI for NitroUI `0.5.0` apps. It builds yo
 
 What works today:
 
-- **Views**: `View` (background, border, corner radius, clipping, opacity, transforms), `Text`, `Image` with bundled SVG, PNG and JPEG assets.
+- **Views**: `View` (background, border, corner radius, clipping, opacity, transforms), `MaskedView`, `Text` (with imported `.ttf` and `.otf` fonts, `Fonts.registerFont` and `lineCount`), `Image` with bundled SVG, PNG and JPEG assets.
+- **Scrolling**: `ScrollView` on a WinUI `ScrollViewer`, vertical and horizontal, with `onScroll` every frame. Mouse wheel, precision touchpad, touch, and Page Up/Down and arrow keys once focused; the Scroll pattern in UI Automation. Indicators can be hidden; WinUI has no overscroll bounce.
+- **Text input**: `TextInput` on a WinUI `TextBox`, single-line or multiline, with placeholder, selection, focus and blur, `onBeforeTextChange` filters, and `setText` that leaves an IME composition alone. UI Automation sees an Edit with the Value and Text patterns, named by its placeholder. `Keyboard.dismiss` ends editing.
 - **Layout**: Starlight. NitroUI points are WinUI DIPs: the window lays out again when it is resized or moved to a display with another scale.
-- **Input**: `TapGestureRecognizer` (the primary button, touch or pen). Tappable container views are Buttons with the Invoke pattern in UI Automation, so screen readers and UI test tools can press them.
+- **Input**: `TapGestureRecognizer` (double taps and multi-finger taps too), `LongPressGestureRecognizer` and `PanGestureRecognizer` with the primary mouse button, touch (with `numberOfTouches`) or the pen tip. The view captures the pointer; translation and velocity come in any view's coordinates; a scroll view that takes a touch over cancels the gesture; a right click starts nothing. Tappable container views are Buttons with the Invoke pattern in UI Automation, so screen readers and UI test tools can press them. `ViewController.addOnKeyPressedListener` gets keys while its view is shown, with `command` and `control` both meaning Ctrl.
+- **Animation**: `View.animate` (linear and ease curves) and `View.animateSpring` animate opacity, translation, scale and rotation with Composition; the returned `Animator` starts (after a delay too), pauses, resumes and stops, in place or at the end. Every run completes once, also when its view is removed or the app quits. With Windows' Animation effects off, changes apply at once.
 - **Appearance**: light and dark, following the system setting or `Appearance.setColorScheme`.
 - **Navigation**: `createBottomTabNavigator`. Stacks, splits and sheets are not implemented yet.
-- **Also**: `Linking.openURL` (refuses file URLs like macOS, and `shell:` and other dangerous Windows schemes, a best-effort list, so allowlist the schemes you expect in untrusted input; an elevated app opens only web and mail URLs, through Explorer so they open unelevated), timers, `requestAnimationFrame`, `performance`, URL.
+- **Also**: `Application.reloadRuntime` (a new runtime and root window in the old window's place), `Linking.openURL` (refuses file URLs like macOS, and `shell:` and other dangerous Windows schemes, a best-effort list, so allowlist the schemes you expect in untrusted input; an elevated app opens only web and mail URLs, through Explorer so they open unelevated), timers, `requestAnimationFrame`, `performance`, URL.
 
 Every other class is a generated stub that throws `<Class>.<member> is not implemented on Windows yet`. [PARITY.md](PARITY.md) lists every spec member.
 
