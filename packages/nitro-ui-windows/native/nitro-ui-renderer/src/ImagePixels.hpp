@@ -142,7 +142,8 @@ std::filesystem::path temporaryDirectory();
 /**
  The bytes of the file `path` names: absolute, or relative to the executable's folder; not a `file://` URL, a device or
  UNC path, an alternate data stream or a reserved device name. Its final path (after links and junctions), read from
- the open file, must be inside the folders above. Throws std::invalid_argument naming the refusal.
+ the open file, must be inside the folders above, and it must be a file on a disk (not a pipe or a device), at most
+ `kMaxEncodedBytes` long. Throws std::invalid_argument naming the refusal.
  */
 std::vector<uint8_t> readFile(const std::string& path);
 

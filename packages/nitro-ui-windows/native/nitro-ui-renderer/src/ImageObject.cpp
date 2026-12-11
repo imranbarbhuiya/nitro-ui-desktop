@@ -22,7 +22,14 @@ uint32_t pixelSide(double points, double scale, const char* what) {
   if (!std::isfinite(pixels) || pixels <= 0) {
     throw std::invalid_argument(std::string("Invalid ") + what + " " + std::to_string(points) + ": expected a positive number.");
   }
-  return static_cast<uint32_t>(std::max(1.0, std::ceil(pixels - 0.001)));
+  // Clamped before the conversion (a double past uint32_t's range has no defined conversion): one past the limit is
+  // refused by the size check with the size asked for.
+  const double side = std::min(std::max(1.0, std::ceil(pixels - 0.001)), static_cast<double>(images::kMaxSide) + 1);
+  if (side > images::kMaxSide) {
+    throw std::invalid_argument(std::string("Invalid ") + what + " " + std::to_string(points) + ": an image is at most " + std::to_string(images::kMaxSide) +
+                                " pixels a side.");
+  }
+  return static_cast<uint32_t>(side);
 }
 
 std::string base64(const std::vector<uint8_t>& bytes) {

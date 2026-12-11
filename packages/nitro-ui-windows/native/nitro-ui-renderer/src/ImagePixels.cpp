@@ -76,14 +76,19 @@ std::string sizeText(uint64_t width, uint64_t height) {
   return std::to_string(width) + " by " + std::to_string(height) + " pixels";
 }
 
-std::shared_ptr<Pixels> allocate(uint32_t width, uint32_t height) {
+/** Throws unless a bitmap of `width` by `height` is within the size limits. Allocates nothing. */
+void checkSize(uint64_t width, uint64_t height) {
   if (width == 0 || height == 0 || width > kMaxSide || height > kMaxSide) {
     throw std::invalid_argument("An image must be 1 to " + std::to_string(kMaxSide) + " pixels wide and high, not " + sizeText(width, height) + ".");
   }
-  if (static_cast<uint64_t>(width) * height > kMaxPixels) {
-    throw std::invalid_argument("An image of " + sizeText(width, height) + " is larger than the " + std::to_string(kMaxPixels) +
-                                " pixels (" + std::to_string(kMaxPixels * 4 / (1024 * 1024)) + " MiB) an image may have.");
+  if (width * height > kMaxPixels) {
+    throw std::invalid_argument("An image of " + sizeText(width, height) + " is larger than the " + std::to_string(kMaxPixels) + " pixels (" +
+                                std::to_string(kMaxPixels * 4 / (1024 * 1024)) + " MiB of BGRA pixels) an image may have.");
   }
+}
+
+std::shared_ptr<Pixels> allocate(uint32_t width, uint32_t height) {
+  checkSize(width, height);
   auto pixels = std::make_shared<Pixels>();
   pixels->width = width;
   pixels->height = height;
@@ -123,7 +128,7 @@ winrt::com_ptr<IWICBitmap> wicBitmap(IWICImagingFactory2& factory, const Pixels&
 }
 
 winrt::com_ptr<IWICBitmap> emptyWicBitmap(IWICImagingFactory2& factory, uint32_t width, uint32_t height) {
-  allocate(width, height);  // checks the size
+  checkSize(width, height);
   winrt::com_ptr<IWICBitmap> bitmap;
   check(factory.CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, bitmap.put()), "Creating a bitmap");
   return bitmap;
@@ -638,7 +643,7 @@ SharedPixels blank(uint32_t width, uint32_t height, bool alpha, double red, doub
 }
 
 SharedPixels scaled(const Pixels& pixels, uint32_t width, uint32_t height) {
-  allocate(width, height);  // checks the size
+  checkSize(width, height);
   ComScope com;
   auto factory = wic();
   auto bitmap = wicBitmap(*factory, pixels);
@@ -761,12 +766,16 @@ SharedPixels fromRaw(const uint8_t* bytes, size_t size, double width, double hei
     case PixelFormat::UNKNOWN:
       throw std::invalid_argument("Raw pixel data in an unknown pixel format cannot be read.");
   }
-  auto pixels = allocate(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
-  const size_t count = static_cast<size_t>(pixels->width) * pixels->height;
+  const auto pixelWidth = static_cast<uint32_t>(width);
+  const auto pixelHeight = static_cast<uint32_t>(height);
+  checkSize(pixelWidth, pixelHeight);
+  // The buffer is checked before anything is allocated.
+  const size_t count = static_cast<size_t>(pixelWidth) * pixelHeight;
   if (bytes == nullptr || size < count * layout.size) {
-    throw std::invalid_argument("The raw pixel buffer has " + std::to_string(size) + " bytes; " + std::to_string(pixels->width) + " by " +
-                                std::to_string(pixels->height) + " pixels need " + std::to_string(count * layout.size) + ".");
+    throw std::invalid_argument("The raw pixel buffer has " + std::to_string(size) + " bytes; " + std::to_string(pixelWidth) + " by " +
+                                std::to_string(pixelHeight) + " pixels need " + std::to_string(count * layout.size) + ".");
   }
+  auto pixels = allocate(pixelWidth, pixelHeight);
   for (size_t index = 0; index < count; index++) {
     const uint8_t* from = bytes + index * layout.size;
     uint8_t* to = pixels->data.data() + index * 4;
@@ -969,9 +978,16 @@ std::vector<uint8_t> readFile(const std::string& path) {
   if (!finalPathAllowed(file.value)) {
     throw refused(path, "it leads outside the app's folders through a link or junction.");
   }
+  if (GetFileType(file.value) != FILE_TYPE_DISK) {
+    throw refused(path, "it is not a file on a disk.");
+  }
   LARGE_INTEGER size{};
-  if (!GetFileSizeEx(file.value, &size) || size.QuadPart > (1ll << 31)) {
-    throw std::invalid_argument("The image file \"" + path + "\" is too large to read.");
+  if (!GetFileSizeEx(file.value, &size)) {
+    throw std::runtime_error("Cannot read the size of the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
+  }
+  if (static_cast<uint64_t>(size.QuadPart) > kMaxEncodedBytes) {
+    throw std::invalid_argument("The image file \"" + path + "\" has " + std::to_string(size.QuadPart) + " bytes; at most " +
+                                std::to_string(kMaxEncodedBytes) + " are read.");
   }
   std::vector<uint8_t> bytes(static_cast<size_t>(size.QuadPart));
   DWORD read = 0;
