@@ -61,6 +61,12 @@ HINTERNET session();
 DWORD restrictRequest(HINTERNET request, DWORD alsoDisable = 0);
 
 /**
+ `WinHttpOpenRequest` (no referrer, default accept types), counted: the networking diagnostics compare the requests
+ opened here with those `restrictRequest` restricted, so a path that opens a request and skips the policy shows.
+ */
+HINTERNET openRequest(HINTERNET connect, const wchar_t* verb, const wchar_t* path, DWORD flags);
+
+/**
  A WinHTTP handle that one worker thread makes blocking calls on and any thread may abort. Aborting while the worker is
  inside a call closes the handle, which makes that call fail; otherwise the worker sees `aborted()` before its next
  call. The worker closes the handle itself in every other case, so no handle is closed twice or used after closing.

@@ -8,7 +8,6 @@
 #include <climits>
 #include <condition_variable>
 #include <filesystem>
-#include <fstream>
 #include <objbase.h>
 #include <shlwapi.h>
 #include <optional>
@@ -197,10 +196,21 @@ namespace detail {
     }
   }
 
-  /** Why a header cannot be sent (a line break or NUL would split it), or empty. */
+  /** Whether `name` is an HTTP token (RFC 9110 `tchar`s): no space, tab, separator or control character. */
+  bool isToken(const std::string& name) {
+    static constexpr std::string_view symbols = "!#$%&'*+-.^_`|~";
+    return !name.empty() && std::all_of(name.begin(), name.end(), [](char character) {
+      return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
+             symbols.find(character) != std::string_view::npos;
+    });
+  }
+
+  /**
+   Why a header cannot be sent, or empty: a name that is not a token (`"Host "` would slip past the names WinHTTP owns;
+   WinHTTP itself refuses most such names with ERROR_INVALID_PARAMETER), or a value a line break or NUL would split.
+   */
   std::string invalidHeader(const std::string& name, const std::string& value) {
-    const auto bad = [](const std::string& text) { return text.find_first_of(std::string("\r\n\0", 3)) != std::string::npos; };
-    if (name.empty() || bad(name) || name.find(':') != std::string::npos || bad(value)) {
+    if (!isToken(name) || value.find_first_of(std::string("\r\n\0", 3)) != std::string::npos) {
       return "Invalid HTTP header: \"" + name + "\"";
     }
     return {};
@@ -448,8 +458,7 @@ namespace detail {
         if (_connect == nullptr) {
           return Failure{GetLastError(), {}};
         }
-        HINTERNET opened = WinHttpOpenRequest(_connect, methodName(request.method), parsed->pathAndQuery.c_str(), nullptr, WINHTTP_NO_REFERER,
-                                              WINHTTP_DEFAULT_ACCEPT_TYPES, parsed->secure ? WINHTTP_FLAG_SECURE : 0);
+        HINTERNET opened = openRequest(_connect, methodName(request.method), parsed->pathAndQuery.c_str(), parsed->secure ? WINHTTP_FLAG_SECURE : 0);
         if (opened == nullptr) {
           return Failure{GetLastError(), {}};
         }
@@ -497,7 +506,7 @@ namespace detail {
             // Credentials never follow a redirect to another origin.
             std::erase_if(request.headers, [](const Header& header) {
               const auto name = lowercase(header.first);
-              return name == "authorization" || name == "cookie";
+              return name == "authorization" || name == "proxy-authorization" || name == "cookie";
             });
           }
           into.redirected = true;
@@ -643,7 +652,7 @@ namespace detail {
      Reads a FormData file: an http(s) URL, or a full path or file: URL on a local drive. Upstream reads any absolute path
      or file: URL (and content: URIs on Android); Windows also refuses UNC and device paths (`localDrivePath`).
      */
-    std::optional<Failure> readPartFile(const std::string& uri, std::vector<uint8_t>& into) {
+    std::optional<Failure> readPartFile(const std::string& uri, std::vector<uint8_t>& into, size_t limit) {
       std::filesystem::path path;
       if (uri.rfind("http://", 0) == 0 || uri.rfind("https://", 0) == 0) {
         Head fileHead;
@@ -662,7 +671,7 @@ namespace detail {
           if (read == 0) {
             return std::nullopt;
           }
-          if (into.size() + read > kMaxBodySize) {
+          if (into.size() + read > limit) {
             return Failure{0, "FormData file too large: " + uri};
           }
           into.insert(into.end(), buffer.data(), buffer.data() + read);
@@ -685,17 +694,29 @@ namespace detail {
       if (!localDrivePath(path)) {
         return Failure{0, "FormData files must be on a local drive (UNC and device paths are refused): " + uri};
       }
-      std::ifstream file(path, std::ios::binary);
-      if (!file) {
+      HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+      if (file == INVALID_HANDLE_VALUE) {
         return Failure{0, "Could not read FormData file: " + uri};
       }
-      std::error_code sizeError;
-      const auto size = std::filesystem::file_size(path, sizeError);
-      if (!sizeError && size > kMaxBodySize) {
-        return Failure{0, "FormData file too large: " + uri};
+      const std::unique_ptr<void, decltype(&CloseHandle)> closer(file, &CloseHandle);
+      // A drive path can still name a device (`C:\COM1`, `C:\CON`), whose read can block forever: files only.
+      if (GetFileType(file) != FILE_TYPE_DISK) {
+        return Failure{0, "FormData files must be files on a local drive (devices are refused): " + uri};
       }
-      into.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-      return std::nullopt;
+      std::vector<uint8_t> buffer(kReadSize);
+      for (;;) {
+        DWORD read = 0;
+        if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) {
+          return Failure{0, "Could not read FormData file: " + uri};
+        }
+        if (read == 0) {
+          return std::nullopt;
+        }
+        if (into.size() + read > limit) {
+          return Failure{0, "FormData file too large: " + uri};
+        }
+        into.insert(into.end(), buffer.data(), buffer.data() + read);
+      }
     }
 
     /** Builds the multipart body (files read here, on the worker) and its Content-Type, as upstream does. */
@@ -721,15 +742,22 @@ namespace detail {
             body.insert(body.end(), part.bytes->begin(), part.bytes->end());
           } else {
             std::vector<uint8_t> file;
-            if (auto failed = readPartFile(*part.fileUri, file)) {
+            // What is left of the body's limit: several files together must stay under it too.
+            if (auto failed = readPartFile(*part.fileUri, file, body.size() < kMaxBodySize ? kMaxBodySize - body.size() : 0)) {
               return failed;
             }
             body.insert(body.end(), file.begin(), file.end());
           }
         }
         append("\r\n");
+        if (body.size() > kMaxBodySize) {
+          return Failure{0, "FormData body too large."};
+        }
       }
       append("--" + boundary + "--\r\n");
+      if (body.size() > kMaxBodySize) {
+        return Failure{0, "FormData body too large."};
+      }
       std::erase_if(data.headers, [](const Header& header) { return lowercase(header.first) == "content-type"; });
       data.headers.emplace_back("Content-Type", "multipart/form-data; boundary=" + boundary);
       data.body = std::move(body);
@@ -995,9 +1023,17 @@ Promise<ArrayBuffer> HybridResponse::arrayBuffer() {
   _task->readWhole([promise, self](const std::exception_ptr& error, const FetchTask::Body& body) {
     if (error != nullptr) {
       promise.reject(std::exception_ptr(error));
-    } else {
-      promise.resolve(ArrayBuffer::copy(*body));
+      return;
     }
+    // The copy can fail (out of memory): the read rejects instead of staying pending, as `finish()` already handed it off.
+    std::optional<ArrayBuffer> buffer;
+    try {
+      buffer = ArrayBuffer::copy(*body);
+    } catch (...) {
+      promise.reject(std::current_exception());
+      return;
+    }
+    promise.resolve(std::move(*buffer));
   });
   return promise;
 }
@@ -1014,9 +1050,16 @@ Promise<std::string> HybridResponse::text() {
   _task->readWhole([promise, self, contentType](const std::exception_ptr& error, const FetchTask::Body& body) {
     if (error != nullptr) {
       promise.reject(std::exception_ptr(error));
-    } else {
-      promise.resolve(detail::decodeText(*body, contentType));
+      return;
     }
+    std::string text;
+    try {
+      text = detail::decodeText(*body, contentType);
+    } catch (...) {
+      promise.reject(std::current_exception());
+      return;
+    }
+    promise.resolve(std::move(text));
   });
   return promise;
 }
@@ -1032,7 +1075,14 @@ Promise<AnyJSON> HybridResponse::json() {
     // UTF-8, skipping a leading BOM; JSON.parse runs when the value reaches JS, and its error rejects there.
     const auto& bytes = *body;
     const size_t start = bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
-    promise.resolve(AnyJSON{std::string(bytes.begin() + static_cast<std::ptrdiff_t>(start), bytes.end())});
+    std::optional<AnyJSON> json;
+    try {
+      json = AnyJSON{std::string(bytes.begin() + static_cast<std::ptrdiff_t>(start), bytes.end())};
+    } catch (...) {
+      promise.reject(std::current_exception());
+      return;
+    }
+    promise.resolve(std::move(*json));
   });
   return promise;
 }

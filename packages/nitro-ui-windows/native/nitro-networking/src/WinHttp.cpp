@@ -205,8 +205,15 @@ HINTERNET session() {
   return shared;
 }
 
+HINTERNET openRequest(HINTERNET connect, const wchar_t* verb, const wchar_t* path, DWORD flags) {
+  HINTERNET request = WinHttpOpenRequest(connect, verb, path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+  if (request != nullptr) {
+    ++requestsOpened;
+  }
+  return request;
+}
+
 DWORD restrictRequest(HINTERNET request, DWORD alsoDisable) {
-  ++requestsOpened;
   DWORD policy = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
   DWORD features = WINHTTP_DISABLE_AUTHENTICATION | alsoDisable;
   if (!WinHttpSetOption(request, WINHTTP_OPTION_AUTOLOGON_POLICY, &policy, sizeof(policy)) ||

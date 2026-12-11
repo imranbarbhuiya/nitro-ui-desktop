@@ -89,18 +89,32 @@ namespace detail {
 
     /** Sends a close frame with `status` once open, waits briefly for the server's, then drops the connection. */
     void close(USHORT status = WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS) {
-      std::unique_lock lock(_mutex);
-      if (_closing || _aborted) {
-        return;
+      {
+        std::unique_lock lock(_mutex);
+        if (_closing || _aborted) {
+          return;
+        }
+        _closing = true;
+        _closeStatus = status;
+        if (!_senderRunning) {
+          // Still connecting (or already ended): nothing to say goodbye on.
+          abortLocked(kClosedMessage);
+          return;
+        }
+        _changed.notify_all();
+        if (!_sending) {
+          return;
+        }
       }
-      _closing = true;
-      _closeStatus = status;
-      if (!_senderRunning) {
-        // Still connecting (or already ended): nothing to say goodbye on.
-        abortLocked(kClosedMessage);
-        return;
-      }
-      _changed.notify_all();
+      // A send is under way: to a peer that stopped reading it blocks until the send timeout, and the sender says goodbye
+      // only after it. The close is bounded from here instead: the connection drops if it has not ended in time, which
+      // fails that send, and the sender rejects the queued ones.
+      startWorker([self = shared_from_this()] {
+        std::unique_lock lock(self->_mutex);
+        if (!self->_changed.wait_for(lock, kCloseHandshakeWait, [&] { return self->_ended || self->_aborted; })) {
+          self->abortLocked(kClosedMessage);
+        }
+      });
     }
 
     /** Drops the connection at once. */
@@ -176,6 +190,8 @@ namespace detail {
     USHORT _closeStatus = WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS;
     bool _ended = false;
     bool _senderRunning = false;
+    /** The sender is in `WinHttpWebSocketSend`. */
+    bool _sending = false;
     std::deque<std::pair<Outgoing, Promise<void>>> _outbox;
   };
 
@@ -380,8 +396,7 @@ namespace detail {
       endConnection();
       return;
     }
-    _request.reset(WinHttpOpenRequest(connect.handle, L"GET", _path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                      _secure ? WINHTTP_FLAG_SECURE : 0));
+    _request.reset(openRequest(connect.handle, L"GET", _path.c_str(), _secure ? WINHTTP_FLAG_SECURE : 0));
     if (_request.get() == nullptr) {
       fail(_request.aborted() ? failure(kClosedMessage) : networkError(GetLastError()));
       endConnection();
@@ -424,11 +439,11 @@ namespace detail {
       endConnection();
       return;
     }
-    // The handshake timeouts end here: a socket may stay quiet for as long as both ends want. The WebSocket handle takes
-    // the request's receive and send timeouts, so a 60 s receive timeout would drop a socket idle for a minute.
+    // The receive timeout ends here: a socket may stay quiet for as long as both ends want, and the WebSocket handle takes
+    // the request's timeouts, so a 60 s receive timeout would drop a socket idle for a minute. The send timeout stays:
+    // a send to a peer that stopped reading fails after it instead of blocking the sender for good.
     DWORD unlimited = 0;
-    if (!WinHttpSetOption(_request.get(), WINHTTP_OPTION_RECEIVE_TIMEOUT, &unlimited, sizeof(unlimited)) ||
-        !WinHttpSetOption(_request.get(), WINHTTP_OPTION_SEND_TIMEOUT, &unlimited, sizeof(unlimited))) {
+    if (!WinHttpSetOption(_request.get(), WINHTTP_OPTION_RECEIVE_TIMEOUT, &unlimited, sizeof(unlimited))) {
       fail(networkError(GetLastError()));
       _request.close();
       endConnection();
@@ -581,6 +596,7 @@ namespace detail {
         } else {
           item = std::move(_outbox.front());
           _outbox.pop_front();
+          _sending = true;
         }
       }
       if (sayGoodbye) {
@@ -602,6 +618,10 @@ namespace detail {
                                     message.binary ? WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE : WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
                                     message.bytes.empty() ? nullptr : message.bytes.data(), static_cast<DWORD>(message.bytes.size()));
       });
+      {
+        std::scoped_lock lock(_mutex);
+        _sending = false;
+      }
       if (error == ERROR_SUCCESS) {
         promise.resolve();
       } else {
