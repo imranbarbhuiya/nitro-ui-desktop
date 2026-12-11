@@ -26,11 +26,13 @@ namespace margelo::nitro::renderer::images {
  - a bitmap's header is read before its pixels: one that claims more than `kMaxPixels` pixels, or more than
    `kMaxSourceBytes` in its own pixel format (a 16-bit RGBA PNG has 8 bytes a pixel), is refused, whatever size a view
    would decode it at;
- - every decode first reserves what it may need while it runs (its source pixels, twice for a progressive JPEG, whose
-   decoder keeps every coefficient, and its output) from `kDecodeBudgetBytes` shared by all decodes, waiting while
-   others hold it: a few large images decode one after another instead of all at once;
+ - every decode first reserves what it may need while it runs (its source pixels, twice for any JPEG, whose decoder
+   may keep every coefficient, and its output) from `kDecodeBudgetBytes` shared by all decodes, waiting in turn (first
+   come, first served) while others hold it: a few large images decode one after another instead of all at once. A
+   waiting decode holds its thread (a pool thread, or the UI thread for a synchronous `ImageFactory` call);
  - encoded data over `kMaxEncodedBytes` is refused; SVG renders only from the app's bundled images (as upstream, which
-   never parses SVG from data), at most `kMaxPixels` large whatever size the document claims.
+   never parses SVG from data), at most `kMaxPixels` large whatever size the document claims, and WebP decodes only
+   from bundled images too: its WIC decoder comes from the Microsoft Store's WebP Image Extension, not from Windows.
 */
 constexpr uint32_t kMaxSide = 32768;
 constexpr uint64_t kMaxPixels = 64ull * 1024 * 1024;
@@ -40,8 +42,9 @@ constexpr size_t kMaxEncodedBytes = 256u * 1024 * 1024;
 constexpr size_t kMaxSvgBytes = 16u * 1024 * 1024;
 
 /**
- The decodes' generation: the renderer's runtime teardown hook moves it on (`nextGeneration`), and a decode started for
- an earlier one stops waiting for memory and throws `Abandoned`. Any thread.
+ The decodes' generation: a runtime teardown (a reload or the exit) moves it on (`nextGeneration`, from a teardown hook
+ registered the first time the generation is read), and a decode started for an earlier one stops waiting for memory
+ and throws `Abandoned`. Any thread.
  */
 uint64_t generation();
 void nextGeneration();
@@ -51,6 +54,18 @@ struct Abandoned : std::runtime_error {
 
 /** How many decodes waited for memory another decode held (for the self-test). */
 size_t budgetWaits();
+
+/** The decode budget now, for the self-test: bytes reserved, decodes holding a reservation, waiting, and abandoned. */
+struct BudgetState {
+  uint64_t reservedBytes = 0;
+  size_t holding = 0;
+  size_t waiting = 0;
+  size_t abandoned = 0;
+};
+BudgetState budgetState();
+
+/** Where the bytes of an image come from: data (a server, a file, memory) or the app's bundled images. */
+enum class Origin { Data, Bundled, BundledSvg };
 
 /** 32-bit BGRA pixels with premultiplied alpha, `width * 4` bytes a row. */
 struct Pixels {
@@ -91,13 +106,17 @@ struct DecodeTarget {
 bool isSvg(const uint8_t* bytes, size_t size);
 
 /**
- Decodes PNG, JPEG, GIF (first frame), BMP, TIFF, ICO (first image) and WebP with Windows' own codecs, chosen by the
- data's first bytes (no other codec installed on the machine is reached), applying a photo's EXIF orientation; and SVG
- when `bundledSvg` (the bytes are one of the app's bundled images). An SVG document without a target renders at its own
- size (`width` and `height`, or its view box) times `svgScale`. `generation` is `generation()` when the decode was
- asked for. Throws std::invalid_argument for data that is not an image or is refused, and `Abandoned`.
+ Decodes PNG, JPEG, GIF (first frame), BMP, TIFF and ICO (first image) with Windows' own codecs, chosen by the data's
+ first bytes (no other codec installed on the machine is reached), applying a JPEG's or TIFF's EXIF orientation (read
+ here, not by a WIC metadata reader); WebP when `origin` is bundled (with the WebP Image Extension's decoder, where it
+ is installed); and SVG when `origin` is `BundledSvg`. An SVG document without a target renders at its own size
+ (`width` and `height`, or its view box) times `svgScale`. `generation` is `generation()` when the decode was asked for.
+ Throws std::invalid_argument for data that is not an image or is refused, and `Abandoned`.
  */
-Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarget>& target, double svgScale, bool bundledSvg, uint64_t generation);
+Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarget>& target, double svgScale, Origin origin, uint64_t generation);
+
+/** A JPEG's or TIFF's EXIF orientation (1 to 8), read from its bytes with every offset checked, or 1. */
+uint16_t exifOrientation(const uint8_t* bytes, size_t size);
 
 /** A copy of `bitmap` scaled down to `target`, or `bitmap` itself when it is not larger. */
 Bitmap fitted(const Bitmap& bitmap, const DecodeTarget& target);

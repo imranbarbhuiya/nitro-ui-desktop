@@ -59,7 +59,9 @@ public:
    How many times loaders ran `load`, how many images they decoded and how many of those on the UI thread (none, unless
    something is broken), how many view requests failed (reported to the error handler, as on iOS), how many decodes
    are running on the thread pool, how many a runtime teardown abandoned (their results were dropped, not delivered),
-   and how many waited for memory another decode held.
+   and how many waited for memory another decode held. The decode budget's state counts every decode, the ones
+   `ImageFactory` starts too: the bytes reserved now, the decodes holding a reservation and waiting for one, and how many
+   a runtime teardown abandoned while they waited.
    */
   struct Stats {
     size_t loads = 0;
@@ -69,6 +71,10 @@ public:
     size_t running = 0;
     size_t abandoned = 0;
     size_t budgetWaits = 0;
+    uint64_t reservedBytes = 0;
+    size_t decodesHolding = 0;
+    size_t decodesWaiting = 0;
+    size_t decodesAbandonedWaiting = 0;
   };
   static Stats stats();
   /** The folder images are saved in and may be read from besides the app's own (`saveToTemporaryFileAsync`). */
