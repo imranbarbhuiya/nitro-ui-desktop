@@ -564,9 +564,10 @@ void WinView::removeChild(const std::shared_ptr<HybridViewSpec>& child) {
     removeChildElement(index, *view);
   }
   view->_parent.reset();
-  childrenChanged();
-  // A press on the removed views never ends for them: their pointers' sequences end (Cancelled) for every view.
+  // A press on the removed views never ends for them: their pointers' sequences end (Cancelled) for every view, from a
+  // task queued now, before anything below can throw.
   GestureTracker::detached(*view);
+  childrenChanged();
 }
 
 void WinView::detachFromParent() {

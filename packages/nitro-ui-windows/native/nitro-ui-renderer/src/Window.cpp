@@ -1,3 +1,4 @@
+#include "Gestures.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
@@ -202,6 +203,8 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
   root.VerticalAlignment(mux::VerticalAlignment::Top);
   root.RenderTransformOrigin({0, 0});
   host.Children().Append(root);
+  // Every release in the window reaches the host last: presses some of whose views missed it end there.
+  GestureTracker::watchWindow(host);
   window.Content(host);
   _native->window = window;
   _native->host = host;
@@ -310,6 +313,9 @@ HybridWindow::~HybridWindow() {
       native->window.Close();
     }
     native.reset();
+    if (openWindows().empty()) {
+      GestureTracker::forgetPresses();
+    }
   };
   if (onUIThread()) {
     release();

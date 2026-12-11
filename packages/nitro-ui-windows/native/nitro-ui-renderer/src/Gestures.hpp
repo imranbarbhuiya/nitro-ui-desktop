@@ -32,6 +32,15 @@ struct GestureTracker {
   static void pressed(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
   /** Whether the pointer event comes from `view`'s own text box (see Gestures.cpp). */
   static bool fromOwnTextBox(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
+  /** Whether the pointer event comes from the text box of a view of the pointer's press. */
+  static bool fromSessionTextBox(uint32_t pointerId, const mux::Input::PointerRoutedEventArgs& args);
+  /**
+   Follows every pointer release and cancel in a window (`root` is its content's root): a press whose views did not all
+   see it end ends for the rest of them.
+   */
+  static void watchWindow(const mux::UIElement& root);
+  /** Forgets every press without ending its gestures: the last window closed, so no release can come. */
+  static void forgetPresses();
   static void moved(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
   static void released(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
   static void lost(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
@@ -59,6 +68,7 @@ struct GestureTracker {
   static void recognizersReplaced(WinView& view, const std::vector<std::shared_ptr<WinGestureRecognizer>>& previous);
 
 private:
+  static void windowReleased(const winrt::Windows::Foundation::IInspectable& sender, const mux::Input::PointerRoutedEventArgs& args);
   /** Sets the state and calls the JS callback; a throwing callback is reported. */
   static void deliver(WinGestureRecognizer& recognizer, GestureRecognizerState state, const std::shared_ptr<WinView>& view);
   /** Asks gestureRecognizerShouldBegin; a throwing predicate is reported and declines. */

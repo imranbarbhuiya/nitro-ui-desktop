@@ -64,8 +64,6 @@ struct PointerSession {
   /** The view that captured the pointer, and the pointer, to capture it again after that view moved in the tree. */
   std::weak_ptr<WinView> capturer;
   input::Pointer pointer{nullptr};
-  /** XAML ended the capture as a view of the press left the tree: capture again if that view was only moved. */
-  bool captureLost = false;
 };
 
 /** How many view removals are under way (see GestureTracker::Removal). */
@@ -268,13 +266,56 @@ bool GestureTracker::fromOwnTextBox(WinView& view, const input::PointerRoutedEve
   if (textBox == nullptr) {
     return false;
   }
+  namespace controls = mux::Controls;
   for (auto node = args.OriginalSource().try_as<mux::DependencyObject>(); node != nullptr && node != view._native->element;
        node = mux::Media::VisualTreeHelper::GetParent(node)) {
     if (node == textBox) {
       return true;
     }
+    // The text box's clear button and its scroll bar are controls of their own, not the text.
+    if (node.try_as<controls::Primitives::ButtonBase>() != nullptr || node.try_as<controls::Primitives::ScrollBar>() != nullptr ||
+        node.try_as<controls::Primitives::Thumb>() != nullptr) {
+      return false;
+    }
   }
   return false;
+}
+
+bool GestureTracker::fromSessionTextBox(uint32_t pointerId, const input::PointerRoutedEventArgs& args) {
+  const auto session = sessions().find(pointerId);
+  if (session == sessions().end()) {
+    return false;
+  }
+  for (const auto& weak : session->second.views) {
+    if (auto other = weak.lock(); other != nullptr && other->_native != nullptr && fromOwnTextBox(*other, args)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void GestureTracker::windowReleased(const winrt::Windows::Foundation::IInspectable&, const input::PointerRoutedEventArgs& args) {
+  // The release (or cancel) bubbled to the window's root after the views on its way saw it, and they ended their part of
+  // the press. Views of the press still holding it never will: the pointer lifted off them, which none of them captured
+  // (a text box took the press), or they were not on the way. Their sequences end now.
+  try {
+    if (const uint32_t id = args.Pointer().PointerId(); sessions().contains(id)) {
+      endSession(id);
+    }
+  } catch (...) {
+    report();
+  }
+}
+
+void GestureTracker::watchWindow(const mux::UIElement& root) {
+  const auto handler = winrt::box_value(input::PointerEventHandler(&GestureTracker::windowReleased));
+  root.AddHandler(mux::UIElement::PointerReleasedEvent(), handler, true);
+  root.AddHandler(mux::UIElement::PointerCanceledEvent(), handler, true);
+}
+
+void GestureTracker::forgetPresses() {
+  // The sessions hold XAML pointers: released here, on the UI thread, not with the statics at exit.
+  sessions().clear();
 }
 
 void GestureTracker::pressed(WinView& view, const input::PointerRoutedEventArgs& args) {
@@ -329,7 +370,6 @@ void GestureTracker::pressed(WinView& view, const input::PointerRoutedEventArgs&
   if (session.views.empty()) {
     session.owner.reset();
     session.capturer.reset();
-    session.captureLost = false;
   }
   session.views.push_back(view.sharedView());
   // The innermost view with recognizers captures the pointer; ancestors follow the events that bubble from it.
@@ -511,18 +551,27 @@ void GestureTracker::released(WinView& view, const input::PointerRoutedEventArgs
 
 void GestureTracker::lost(WinView& view, const input::PointerRoutedEventArgs& args) {
   const uint32_t id = args.Pointer().PointerId();
-  // A text input's own text box captures the mouse (or pen) while it selects, and lets it go as the button comes up,
-  // before the release reaches the view: that ends none of the text input's gestures. A touch its scroller takes over
-  // still ends them.
-  if (args.Pointer().PointerDeviceType() != PointerDeviceType::Touch && fromOwnTextBox(view, args)) {
+  // A text input's text box captures the mouse (or pen) while it selects, and lets it go as the button comes up, before
+  // the release reaches the views of the press (the text input, and views around it that follow the press): that ends
+  // none of their gestures. If no release follows (the capture was taken away: the window lost the focus, a flyout
+  // opened), the press ends after the events now being dispatched. A touch the text box's scroller takes over still ends
+  // them.
+  if (args.Pointer().PointerDeviceType() != PointerDeviceType::Touch && fromSessionTextBox(id, args)) {
+    const uint32_t frame = sessions().find(id)->second.frame;
+    nitro::windows::enqueueOnUIThread([id, frame] {
+      if (const auto session = sessions().find(id); session != sessions().end() && session->second.frame == frame) {
+        try {
+          endSession(id);
+        } catch (...) {
+          report();
+        }
+      }
+    });
     return;
   }
   // A view of the press is leaving the tree (removed, or moved: React reorders keyed children with insertBefore, which
   // detaches first). Not the press's end: detached() ends it, or captures again, once the removal is over.
   if (removals > 0) {
-    if (const auto session = sessions().find(id); session != sessions().end()) {
-      session->second.captureLost = true;
-    }
     return;
   }
   // A scroll view took the touch over: no gesture comes of this sequence.
@@ -599,20 +648,24 @@ void GestureTracker::detached(WinView& view) {
   std::weak_ptr<WinView> root = view.sharedView();
   nitro::windows::enqueueOnUIThread([pressed, root] {
     if (auto moved = root.lock(); moved != nullptr && !moved->_parent.expired()) {
-      // The press goes on, as on iOS; the view that had the pointer captured takes it back (false once it is up).
+      // The press goes on, as on iOS, once the view that had the pointer captured takes it back: the release must reach
+      // the press's views wherever it happens. If it cannot (no view captured the press, or the pointer is up already),
+      // the press ends here, as for a removal.
       for (const auto& [id, frame] : pressed) {
         const auto session = sessions().find(id);
-        if (session == sessions().end() || session->second.frame != frame || !session->second.captureLost) {
+        if (session == sessions().end() || session->second.frame != frame) {
           continue;
         }
-        session->second.captureLost = false;
-        auto capturer = session->second.capturer.lock();
-        if (capturer != nullptr && capturer->_native != nullptr && capturer->_native->element.XamlRoot() != nullptr) {
-          try {
-            capturer->_native->element.CapturePointer(session->second.pointer);
-          } catch (...) {
-            report();
+        bool captured = false;
+        try {
+          auto capturer = session->second.capturer.lock();
+          captured = capturer != nullptr && capturer->_native != nullptr && capturer->_native->element.XamlRoot() != nullptr &&
+                     session->second.pointer != nullptr && capturer->_native->element.CapturePointer(session->second.pointer);
+          if (!captured) {
+            endSession(id);
           }
+        } catch (...) {
+          report();
         }
       }
       return;
