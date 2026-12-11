@@ -15,7 +15,7 @@ Bun workspace containing the native macOS (AppKit) target and desktop API packag
 - `site/` — the nitrodesktop.com website (Fumadocs on TanStack Start, deployed as a Cloudflare Worker). A standalone package with its own `bun.lock`, not part of the root workspace. It renders the guides in `packages/nitro-ui-macos/docs/` and `PARITY.md` in place; the sidebar lives in `site/src/lib/guides.ts`.
 - `scripts/pack.ts` — packs (`--destination`) or stages (`--stage`, for `npm publish`) a package; CI and releases pack through it. `nitro-ui-macos`'s and `nitro-ui-windows`' `prepack` refuses a direct `npm pack` or `bun pm pack`, which would miss the shared tooling.
 - `scripts/macos/check-upstream.ts` — compares upstream NitroUI npm tarballs against the pinned version in `packages/desktop-tooling/src/versions.ts`.
-- `scripts/macos/upstream-harness.ts` — fetches upstream NitroUI's harness test suite by git tag for the pinned version (`scripts/upstreamHarness.ts`, platform-neutral) and runs it in the Debug macOS example with `nitro-ui-macos test`, skipping the tests in `scripts/macos/upstream-harness-skip.jsonc`. Unit tests for repository scripts are in `scripts/test/`.
+- `scripts/macos/upstream-harness.ts` — fetches upstream NitroUI's harness test suite at the commit pinned for the supported NitroUI version (`UPSTREAM_SUITE_COMMITS` in `scripts/upstreamHarness.ts`; macOS only, it extracts with `/usr/bin/tar`) and runs it in the Debug macOS example with `nitro-ui-macos test`, skipping the tests in `scripts/macos/upstream-harness-skip.jsonc`. Unit tests for repository scripts are in `scripts/test/`.
 - `config/` — shared TypeScript configs (`tsconfig.json`, `tsconfig.hermes.json`).
 - `.github/workflows/` — actions pinned by commit SHA; `ci.yml` (checks, example Debug/Release self-tests, upstream NitroUI's harness suite in the Debug example, consumer tarball builds, iOS simulator consumer check; skipped for fork pull requests so they don't run on the self-hosted Mac; maintainers push a reviewed fork change to a branch here and run it with `workflow_dispatch`), `continuous-delivery.yml` (npm publish, GitHub Release and website deploy on `v*` tags), `upstream.yml` (daily npm check), `site.yml` (website lint, typecheck and build when `site/` or the guides change; on `main` it also deploys the website, with the guides, `PARITY.md` and API types from the latest `v*` tag).
 
@@ -50,10 +50,10 @@ bun run self-test
 bun run self-test:release
 ```
 
-Run upstream NitroUI's harness suite (MMKV, fetch, streaming, WebSocket, List) in the Debug example. It launches the app in the background, uses ports 9876 and 9877 for the suite's test servers, and takes about half a minute after the build:
+Run upstream NitroUI's harness suite (MMKV, fetch, streaming, WebSocket, List) in the Debug example. It launches the app in the background and takes about half a minute after the build. The suite's two test servers listen on ports 9876 and 9877 on every network interface while it runs, so run it on networks you trust:
 
 ```sh
-bun scripts/macos/upstream-harness.ts run            # fetches the suite for the pinned version if needed, builds, runs
+bun scripts/macos/upstream-harness.ts run            # fetches the suite at its pinned commit if needed, builds, runs
 bun scripts/macos/upstream-harness.ts run --skip-build
 ```
 
@@ -106,7 +106,8 @@ bun scripts/pack.ts packages/nitro-ui-desktop --dry-run
 ## Rules
 
 - Keep new benchmarks and throwaway experiments out of the repository.
-- Never commit anything from upstream's test suite. `apps/macos-example/upstream/` is fetched by tag and gitignored, and nothing from it goes into an npm tarball.
+- Never commit anything from upstream's test suite. `apps/macos-example/upstream/` is fetched and gitignored, and nothing from it goes into an npm tarball.
+- The upstream suite is code CI runs on the self-hosted Mac: its test servers as host processes, its tests inside the Debug app. Fetch it only by a full commit SHA in `UPSTREAM_SUITE_COMMITS`, never by tag or branch name, and add a release's commit only after reading the suite's and the test servers' diff.
 - A test of the upstream suite goes on the skip list only for a by-design AppKit difference or an assumption of the test, with the reason. Fix a bug of ours instead of skipping its test.
 - Do not hand-edit generated files: `packages/nitro-ui-desktop/nitrogen/generated/` (run `bun run --cwd packages/nitro-ui-desktop specs` instead) or disposable `.nitro/` directories.
 - Do not add top-level desktop HybridObject lookups in `packages/nitro-ui-desktop` or break iOS/Android import safety in `packages/nitro-ui-macos` (`test/crossPlatformImport.test.ts` verifies this).

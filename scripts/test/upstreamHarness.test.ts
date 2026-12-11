@@ -3,17 +3,24 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } f
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
-  fetchedSuiteVersion,
+  checkSkipEntries,
+  downloadArchive,
+  fetchedSuiteStamp,
   fetchUpstreamSuite,
   parseSkipList,
   skipTestNamePattern,
-  staleSkipEntries,
   SUITE_DIRECTORIES,
+  suiteStamp,
+  UPSTREAM_SUITE_COMMITS,
   upstreamArchiveURL,
+  upstreamSuiteCommit,
   upstreamTag,
   type SkipEntry,
 } from '../upstreamHarness'
 import { SUPPORTED_NITRO_UI_VERSION } from '../../packages/desktop-tooling/src/versions'
+
+// The suite only runs on macOS, and its fetch extracts with macOS's tar.
+const notMacOS = process.platform !== 'darwin'
 
 const directories: string[] = []
 async function temporaryDirectory(): Promise<string> {
@@ -25,10 +32,14 @@ afterEach(async () => {
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
 })
 
-/** A source archive like GitHub's for a tag: every path under `nitro-ui-<version>/`. */
-async function archive(version: string, files: Record<string, string>, links: Record<string, string> = {}): Promise<Uint8Array> {
+const commit = '0d462c76e77fdb9225004b9da276f9e939e2ec42'
+const otherCommit = 'ffffffffffffffffffffffffffffffffffffffff'
+const pins = { '0.5.0': commit }
+
+/** A source archive like GitHub's for a commit: every path under `nitro-ui-<commit>/`. */
+async function archive(files: Record<string, string>, links: Record<string, string> = {}): Promise<Uint8Array> {
   const directory = await temporaryDirectory()
-  const top = `nitro-ui-${version}`
+  const top = `nitro-ui-${commit}`
   for (const [path, contents] of Object.entries(files)) {
     await mkdir(dirname(join(directory, top, path)), { recursive: true })
     await writeFile(join(directory, top, path), contents)
@@ -37,7 +48,7 @@ async function archive(version: string, files: Record<string, string>, links: Re
     await mkdir(dirname(join(directory, top, path)), { recursive: true })
     await symlink(target, join(directory, top, path))
   }
-  const tar = Bun.spawn(['tar', '-czf', '-', '-C', directory, top], { stdout: 'pipe', stderr: 'inherit' })
+  const tar = Bun.spawn(['/usr/bin/tar', '-czf', '-', '-C', directory, top], { stdout: 'pipe', stderr: 'inherit' })
   const bytes = new Uint8Array(await new Response(tar.stdout).arrayBuffer())
   expect(await tar.exited).toBe(0)
   return bytes
@@ -62,22 +73,45 @@ async function listFiles(directory: string, prefix = ''): Promise<string[]> {
   return files.sort()
 }
 
-describe('the upstream tag', () => {
-  test('is the release version with a v', () => {
-    expect(upstreamTag('0.5.0')).toBe('v0.5.0')
-    expect(upstreamTag('1.0.0-beta.2')).toBe('v1.0.0-beta.2')
-    expect(upstreamTag(SUPPORTED_NITRO_UI_VERSION)).toBe(`v${SUPPORTED_NITRO_UI_VERSION}`)
-  })
-
-  test('is never a branch or anything else that is not a release version', () => {
-    for (const version of ['main', 'v0.5.0', '0.5', 'latest', '', '0.5.0/../main', '0.5.0 ']) {
-      expect(() => upstreamTag(version)).toThrow('is not a NitroUI release version')
+describe('the pinned upstream commit', () => {
+  test('exists for the supported NitroUI version, as a full commit SHA', () => {
+    // Fails when SUPPORTED_NITRO_UI_VERSION is bumped before the new release's suite was read and pinned.
+    expect(upstreamSuiteCommit(SUPPORTED_NITRO_UI_VERSION)).toMatch(/^[0-9a-f]{40}$/)
+    for (const [version, pinned] of Object.entries(UPSTREAM_SUITE_COMMITS)) {
+      expect(upstreamTag(version)).toBe(`v${version}`)
+      expect(pinned).toMatch(/^[0-9a-f]{40}$/)
     }
   })
 
-  test("is fetched from the tag's source archive", () => {
-    expect(upstreamArchiveURL('0.5.0')).toBe('https://codeload.github.com/margelo/nitro-ui/tar.gz/refs/tags/v0.5.0')
-    expect(() => upstreamArchiveURL('main')).toThrow('is not a NitroUI release version')
+  test('is the commit the 0.5.0 tag pointed to', () => {
+    expect(upstreamSuiteCommit('0.5.0')).toBe('0d462c76e77fdb9225004b9da276f9e939e2ec42')
+  })
+
+  test('is required: a release without one says how to pin it', () => {
+    expect(() => upstreamSuiteCommit('0.6.0', pins)).toThrow(
+      "No upstream commit is pinned for NitroUI 0.6.0, so its harness suite can't be fetched. " +
+      'Resolve the tag with `git ls-remote https://github.com/margelo/nitro-ui refs/tags/v0.6.0`, read what changed in ' +
+      'apps/example/__tests__ and apps/example/test-server since the last pinned release, and add the commit to UPSTREAM_SUITE_COMMITS in scripts/upstreamHarness.ts.',
+    )
+    // Not a property every object has.
+    expect(() => upstreamSuiteCommit('1.0.0', {})).toThrow('No upstream commit is pinned for NitroUI 1.0.0')
+  })
+
+  test('is never looked up for something that is not a release version', () => {
+    for (const version of ['main', 'v0.5.0', '0.5', 'latest', '', '0.5.0/../main', '0.5.0 ', 'constructor', '__proto__']) {
+      expect(() => upstreamSuiteCommit(version, pins)).toThrow('is not a NitroUI release version')
+    }
+  })
+
+  test('has to be a full lowercase SHA, not a tag, a branch or a short SHA', () => {
+    for (const pinned of ['v0.5.0', 'main', 'refs/tags/v0.5.0', '0d462c7', commit.toUpperCase(), `${commit}0`, `${commit}/../main`, '']) {
+      expect(() => upstreamSuiteCommit('0.5.0', { '0.5.0': pinned })).toThrow('is not a full commit SHA')
+      expect(() => upstreamArchiveURL(pinned)).toThrow('is not a full commit SHA')
+    }
+  })
+
+  test("is fetched as that commit's source archive", () => {
+    expect(upstreamArchiveURL(commit)).toBe(`https://codeload.github.com/margelo/nitro-ui/tar.gz/${commit}`)
   })
 
   test('holds the suite in the example app', () => {
@@ -85,57 +119,75 @@ describe('the upstream tag', () => {
   })
 })
 
-// The suite only runs on macOS, and its fetch extracts with the system's tar: other platforms' tar takes other
-// arguments and reads a drive letter as a remote host.
-const notMacOS = process.platform !== 'darwin'
-
 describe('fetchUpstreamSuite', () => {
-  test.skipIf(notMacOS)('takes only the suite from the archive, replaces what was there, and records the version', async () => {
+  test.skipIf(notMacOS)('takes only the suite from the archive, replaces what was there, and stamps the release and commit', async () => {
     const destination = join(await temporaryDirectory(), 'app/upstream')
     await mkdir(join(destination, '__tests__'), { recursive: true })
     await writeFile(join(destination, '__tests__/removed-upstream.harness.ts'), 'old\n')
-    await writeFile(join(destination, 'VERSION'), '0.4.0\n')
-    expect(await fetchedSuiteVersion(destination)).toBe('0.4.0')
+    await writeFile(join(destination, 'VERSION'), `0.4.0 ${otherCommit}\n`)
+    expect(await fetchedSuiteStamp(destination)).toBe(suiteStamp('0.4.0', otherCommit))
     const requested: string[] = []
 
     await fetchUpstreamSuite({
       version: '0.5.0',
       destination: destination,
+      commits: pins,
       download: async (url) => {
         requested.push(url)
-        return archive('0.5.0', suiteFiles)
+        return archive(suiteFiles)
       },
     })
 
-    expect(requested).toEqual(['https://codeload.github.com/margelo/nitro-ui/tar.gz/refs/tags/v0.5.0'])
+    expect(requested).toEqual([`https://codeload.github.com/margelo/nitro-ui/tar.gz/${commit}`])
     expect(await listFiles(destination)).toEqual(['VERSION', '__tests__/fetch.harness.ts', '__tests__/testServer.ts', 'test-server/server.ts'])
     expect(await readFile(join(destination, '__tests__/fetch.harness.ts'), 'utf8')).toBe('fetch tests\n')
-    expect(await fetchedSuiteVersion(destination)).toBe('0.5.0')
+    expect(await fetchedSuiteStamp(destination)).toBe(`0.5.0 ${commit}`)
   })
 
-  test('has no version before the first fetch', async () => {
-    expect(await fetchedSuiteVersion(join(await temporaryDirectory(), 'upstream'))).toBeUndefined()
+  test('a suite fetched for the same release at another commit has another stamp', () => {
+    expect(suiteStamp('0.5.0', commit)).not.toBe(suiteStamp('0.5.0', otherCommit))
   })
 
-  test('fails when the tag does not exist, and leaves the last suite in place', async () => {
+  test('has no stamp before the first fetch', async () => {
+    expect(await fetchedSuiteStamp(join(await temporaryDirectory(), 'upstream'))).toBeUndefined()
+  })
+
+  test('fails when the commit does not exist, and leaves the last suite in place', async () => {
     const destination = join(await temporaryDirectory(), 'upstream')
     await mkdir(destination)
-    await writeFile(join(destination, 'VERSION'), '0.5.0\n')
-    await expect(fetchUpstreamSuite({ version: '9.9.9', destination: destination, download: async () => undefined })).rejects.toThrow(
-      'margelo/nitro-ui has no tag v9.9.9 (https://codeload.github.com/margelo/nitro-ui/tar.gz/refs/tags/v9.9.9). The suite is never taken from a branch.',
-    )
-    expect(await fetchedSuiteVersion(destination)).toBe('0.5.0')
+    await writeFile(join(destination, 'VERSION'), `0.5.0 ${commit}\n`)
+    await expect(
+      fetchUpstreamSuite({ version: '0.5.0', destination: destination, commits: { '0.5.0': otherCommit }, download: async () => undefined, platform: 'darwin' }),
+    ).rejects.toThrow(`margelo/nitro-ui has no commit ${otherCommit}, which is pinned for NitroUI 0.5.0 (https://codeload.github.com/margelo/nitro-ui/tar.gz/${otherCommit}).`)
+    expect(await fetchedSuiteStamp(destination)).toBe(`0.5.0 ${commit}`)
   })
 
-  test('does not download for something that is not a release version', async () => {
+  test('downloads nothing for a release without a pinned commit, or with a pin that is not a commit', async () => {
     let downloads = 0
     const download = async () => {
       downloads += 1
       return undefined
     }
-    await expect(fetchUpstreamSuite({ version: 'main', destination: join(await temporaryDirectory(), 'upstream'), download: download })).rejects.toThrow(
-      'is not a NitroUI release version',
-    )
+    const destination = join(await temporaryDirectory(), 'upstream')
+    const fetchWith = (version: string, commits: Record<string, string>) =>
+      fetchUpstreamSuite({ version: version, destination: destination, commits: commits, download: download, platform: 'darwin' })
+    await expect(fetchWith('0.6.0', pins)).rejects.toThrow('No upstream commit is pinned for NitroUI 0.6.0')
+    await expect(fetchWith('main', pins)).rejects.toThrow('is not a NitroUI release version')
+    await expect(fetchWith('0.5.0', { '0.5.0': 'v0.5.0' })).rejects.toThrow('is not a full commit SHA')
+    expect(downloads).toBe(0)
+  })
+
+  test('says it is macOS only on other platforms, before downloading', async () => {
+    let downloads = 0
+    const download = async () => {
+      downloads += 1
+      return undefined
+    }
+    for (const platform of ['win32', 'linux']) {
+      await expect(
+        fetchUpstreamSuite({ version: '0.5.0', destination: join(await temporaryDirectory(), 'upstream'), commits: pins, download: download, platform: platform }),
+      ).rejects.toThrow("The upstream harness suite is fetched and run on macOS only: it is extracted with macOS's /usr/bin/tar.")
+    }
     expect(downloads).toBe(0)
   })
 
@@ -143,16 +195,82 @@ describe('fetchUpstreamSuite', () => {
     const destination = join(await temporaryDirectory(), 'upstream')
     const withoutServers = { 'apps/example/__tests__/fetch.harness.ts': 'fetch tests\n', 'apps/example/src/index.tsx': 'app\n' }
     await expect(
-      fetchUpstreamSuite({ version: '0.5.0', destination: destination, download: () => archive('0.5.0', withoutServers) }),
+      fetchUpstreamSuite({ version: '0.5.0', destination: destination, commits: pins, download: () => archive(withoutServers) }),
     ).rejects.toThrow()
-    expect(await fetchedSuiteVersion(destination)).toBeUndefined()
+    expect(await fetchedSuiteStamp(destination)).toBeUndefined()
   })
 
   test.skipIf(notMacOS)('refuses an archive whose suite has a symbolic link', async () => {
     const destination = join(await temporaryDirectory(), 'upstream')
-    const bytes = archive('0.5.0', suiteFiles, { 'apps/example/__tests__/secrets.harness.ts': '/etc/passwd' })
-    await expect(fetchUpstreamSuite({ version: '0.5.0', destination: destination, download: () => bytes })).rejects.toThrow('is not a regular file')
-    expect(await fetchedSuiteVersion(destination)).toBeUndefined()
+    const bytes = archive(suiteFiles, { 'apps/example/__tests__/secrets.harness.ts': '/etc/passwd' })
+    await expect(fetchUpstreamSuite({ version: '0.5.0', destination: destination, commits: pins, download: () => bytes })).rejects.toThrow('is not a regular file')
+    expect(await fetchedSuiteStamp(destination)).toBeUndefined()
+  })
+})
+
+describe('downloadArchive', () => {
+  /** A local server that answers each request with the next status, and bytes for 200. */
+  function server(statuses: number[]): { url: string; requests: () => number; stop: () => void } {
+    let requests = 0
+    const listener = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch() {
+        const status = statuses[Math.min(requests, statuses.length - 1)] ?? 500
+        requests += 1
+        return status === 200 ? new Response(new Uint8Array([1, 2, 3])) : new Response('no', { status: status })
+      },
+    })
+    return { url: `http://127.0.0.1:${listener.port}/archive`, requests: () => requests, stop: () => void listener.stop(true) }
+  }
+
+  test('returns the bytes, and undefined when there is no such archive', async () => {
+    const found = server([200])
+    const missing = server([404])
+    try {
+      expect(await downloadArchive(found.url)).toEqual(new Uint8Array([1, 2, 3]))
+      expect(await downloadArchive(missing.url)).toBeUndefined()
+      expect(missing.requests()).toBe(1)
+    } finally {
+      found.stop()
+      missing.stop()
+    }
+  })
+
+  test('tries again after a server error', async () => {
+    const flaky = server([503, 502, 200])
+    try {
+      expect(await downloadArchive(flaky.url, { retryDelay: 1 })).toEqual(new Uint8Array([1, 2, 3]))
+      expect(flaky.requests()).toBe(3)
+    } finally {
+      flaky.stop()
+    }
+  })
+
+  test('gives up after the last attempt, naming the URL and the failure', async () => {
+    const down = server([500])
+    try {
+      await expect(downloadArchive(down.url, { attempts: 2, retryDelay: 1 })).rejects.toThrow(`Downloading ${down.url} failed: HTTP 500`)
+      expect(down.requests()).toBe(2)
+    } finally {
+      down.stop()
+    }
+  })
+
+  test('does not ask again for what the server refuses', async () => {
+    const forbidden = server([403])
+    try {
+      await expect(downloadArchive(forbidden.url, { retryDelay: 1 })).rejects.toThrow(`Downloading ${forbidden.url} failed: HTTP 403`)
+      expect(forbidden.requests()).toBe(1)
+    } finally {
+      forbidden.stop()
+    }
+  })
+
+  test('names the URL when nothing answers', async () => {
+    const closed = server([200])
+    closed.stop()
+    await expect(downloadArchive(closed.url, { attempts: 2, retryDelay: 1 })).rejects.toThrow(`Downloading ${closed.url} failed: `)
   })
 })
 
@@ -212,15 +330,30 @@ describe('the skip list', () => {
     }
   })
 
+  test('refuses a name with a line break, which no line of the report could match', () => {
+    const entry = { path: ['WebSocket', 'first line\nsecond line'], reason: 'because' }
+    expect(() => parseSkipList(JSON.stringify({ skip: [entry] }), 'skip.jsonc')).toThrow('skip.0.path.1: a name must be one line')
+  })
+
+  const report = [
+    ' PASS  upstream/__tests__/websocket.harness.ts (1.18 s)',
+    '  ✓ WebSocket - Close › closed listener fires exactly once (202 ms)',
+    '  \u001B[33m○\u001B[0m \u001B[2mWebSocket - Close › close() fires the closed listener\u001B[0m',
+    '  ✓ fetch › sends a body with GET (a+b)? (3 ms)',
+  ].join('\n')
+
   test('an entry that skipped nothing in the report is stale', () => {
-    const report = [
-      ' PASS  upstream/__tests__/websocket.harness.ts (1.18 s)',
-      '  ✓ WebSocket - Close › closed listener fires exactly once (202 ms)',
-      '  \u001B[33m○\u001B[0m \u001B[2mWebSocket - Close › close() fires the closed listener\u001B[0m',
-      '  ✓ fetch › sends a body with GET (a+b)? (3 ms)',
+    expect(checkSkipEntries(entries, report)).toEqual({ stale: entries.slice(1), ambiguous: [] })
+    expect(checkSkipEntries([], report)).toEqual({ stale: [], ambiguous: [] })
+    expect(checkSkipEntries(entries, '')).toEqual({ stale: entries, ambiguous: [] })
+  })
+
+  test('an entry that skipped tests of the same name in two files is ambiguous', () => {
+    const twoFiles = [
+      report,
+      ' PASS  upstream/__tests__/other.harness.ts (0.2 s)',
+      '  ○ WebSocket - Close › close() fires the closed listener',
     ].join('\n')
-    expect(staleSkipEntries(entries, report)).toEqual(entries.slice(1))
-    expect(staleSkipEntries([], report)).toEqual([])
-    expect(staleSkipEntries(entries, '')).toEqual(entries)
+    expect(checkSkipEntries(entries.slice(0, 1), twoFiles)).toEqual({ stale: [], ambiguous: entries.slice(0, 1).map((entry) => ({ entry: entry, tests: 2 })) })
   })
 })

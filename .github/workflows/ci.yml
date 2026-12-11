@@ -108,8 +108,10 @@ jobs:
             exit "$CODE"
           fi
 
-      # NitroUI's own harness tests (MMKV, fetch, streaming, WebSocket, List), fetched by git tag for the pinned
-      # version and run inside the Debug app built above. Skipped tests are in scripts/macos/upstream-harness-skip.jsonc.
+      # NitroUI's own harness tests (MMKV, fetch, streaming, WebSocket, List), run inside the Debug app built above.
+      # This step runs upstream code on the runner: the suite's test servers as host processes and its tests in the
+      # app. It is fetched at the commit pinned for the supported NitroUI version in scripts/upstreamHarness.ts, never
+      # by tag or branch. Skipped tests are in scripts/macos/upstream-harness-skip.jsonc.
       - name: Run upstream NitroUI harness tests in the Debug app
         timeout-minutes: 10
         run: bun scripts/macos/upstream-harness.ts run --skip-build

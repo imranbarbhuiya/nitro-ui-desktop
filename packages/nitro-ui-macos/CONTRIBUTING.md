@@ -47,6 +47,11 @@ This document explains how to keep `nitro-ui-macos` and `nitro-ui-desktop` in sy
 
    - Run `bun run typecheck` and `bun run test` from the repo root (includes the `PARITY.md` drift check and cross-platform iOS/Android import safety checks).
    - Build and run `apps/macos-example` self-tests in Debug and Release (`bun run --cwd apps/macos-example self-test` and `self-test:release`) with the display awake.
-   - Run upstream's harness suite for the new version: `bun scripts/macos/upstream-harness.ts run`. It fetches the suite again by the new version's git tag (never from a branch), because the stamp in `apps/macos-example/upstream/VERSION` no longer matches. If upstream moved the suite or its test servers, update `SUITE_DIRECTORIES` in `scripts/upstreamHarness.ts` and `harness.servers` in `apps/macos-example/app.json`.
+   - Pin upstream's harness suite for the new version. The suite's test servers run as host processes and its tests run inside the Debug app, locally and on the CI Mac, so it is fetched by commit and only after it was read:
+     1. Resolve the new tag's commit: `git ls-remote https://github.com/margelo/nitro-ui refs/tags/v<target-version>` (for an annotated tag, the `^{}` line).
+     2. Read what changed since the commit pinned for the current version: `git diff <current-commit> <new-commit> -- apps/example/__tests__ apps/example/test-server apps/example/app.json` in a clone of upstream. Look at everything the test servers do on the host, and at new files.
+     3. Add `'<target-version>': '<full 40-digit commit SHA>'` to `UPSTREAM_SUITE_COMMITS` in `scripts/upstreamHarness.ts`. Until then the script and a unit test fail with `No upstream commit is pinned for NitroUI <version>`.
+     4. If upstream moved the suite or its test servers, update `SUITE_DIRECTORIES` in the same file and `harness.servers` in `apps/macos-example/app.json`.
+   - Run the suite: `bun scripts/macos/upstream-harness.ts run`. It fetches the suite again, because the stamp in `apps/macos-example/upstream/VERSION` no longer matches the pinned release and commit.
    - Re-triage `scripts/macos/upstream-harness-skip.jsonc`. Remove entries the run reports as skipping no test (renamed or removed upstream) and entries that now pass. For each new failure, decide whether it is our bug (fix it), a by-design AppKit difference, or an assumption of the test (add it with the reason).
    - Pack tarballs for `nitro-ui-macos` and `nitro-ui-desktop` and verify a fresh consumer app created with `create-nitro-ui@<target-version>` builds cleanly.
