@@ -4,6 +4,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <vector>
 #include <string>
 
 namespace margelo::nitro::renderer {
@@ -52,8 +53,11 @@ public:
   std::string ownText() const override {
     return {};
   }
-  /** The text input that has keyboard focus, or null. UI thread. */
-  static std::shared_ptr<HybridTextInput> focused();
+  /**
+   The text inputs XAML has focused, in any window: the one with the keyboard, and those focused in windows that are not
+   active (which get the keyboard back when activated). UI thread.
+   */
+  static std::vector<std::shared_ptr<HybridTextInput>> focusedInputs();
 
   // XAML event handlers (TextInput.cpp). UI thread.
   /** Returns whether to cancel the edit to `proposed` (the full text it would leave, with `\n` line breaks). */
@@ -64,7 +68,6 @@ public:
   void compositionStarted(int32_t start, int32_t length);
   void compositionChanged(int32_t start, int32_t length);
   void compositionEnded();
-  void focusChanged(bool focused);
 
 protected:
   void frameChanged() override;

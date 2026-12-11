@@ -288,7 +288,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ImageView` | `decodeSize` | `works` | WinUI `Image` |
 | `ImageView` | `recyclingKey` | `works` | WinUI `Image` |
 | `ImageView` | `androidEnableHardwareBitmap` | `no-op by design` | Android-only |
-| `Keyboard` | `static dismiss()` | `Windows equivalent` | Moves keyboard focus out of the focused input when `keepFocus` is false, which also hides the touch keyboard; resolves without changes when `keepFocus` is true (hardware keyboard) |
+| `Keyboard` | `static dismiss()` | `Windows equivalent` | Moves keyboard focus out of the focused input when `keepFocus` is false, which also hides the touch keyboard; resolves without changes when `keepFocus` is true (hardware keyboard). Finds the input from XAML's focus state in every window, so it also ends editing in a window that is not active (where the input stays focused and gets the keyboard back on activation); iOS acts only on the key window of the active scene. Rejects if an input keeps focus. Moving focus in an inactive window of the foreground app activates that window (XAML moves Win32 focus with it) |
 | `Label` | `constructor` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `text` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `color` | `works` | WinUI `TextBlock`, measured for Starlight |
