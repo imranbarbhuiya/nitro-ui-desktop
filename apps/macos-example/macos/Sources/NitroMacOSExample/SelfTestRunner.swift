@@ -110,6 +110,11 @@ final class SelfTestRunner {
     return nil
   }
 
+  /// Polls like `waitFor` until `condition` holds, and returns whether it did.
+  func waitUntil(attempts: Int = 80, _ condition: () -> Bool) async -> Bool {
+    await waitFor(attempts: attempts) { condition() ? true : nil } ?? false
+  }
+
   func record(_ name: String, passed: Bool, detail: String) {
     details[name] = detail
     if !passed {
@@ -1019,14 +1024,20 @@ final class SelfTestRunner {
       // Click old untransformed center -> must NOT fire.
       let untransformedCenter = NSPoint(x: shiftedView.bounds.midX, y: shiftedView.bounds.midY)
       let oldWindowPoint = shiftedView.convert(untransformedCenter, to: nil)
+      // The button gets its transform some time after it appears, and until then it is still at the old point.
+      _ = await waitUntil {
+        let hit = contentView.superview?.hitTest(oldWindowPoint) ?? contentView.hitTest(oldWindowPoint)
+        return hit?.isDescendant(of: shiftedView) != true
+      }
       sendClickAtWindowPoint(in: window, point: oldWindowPoint)
+      // Nothing may happen, so give it time to.
       await sleepMs(80)
       let afterOldClick = findText(in: contentView, prefix: "Shifted Tap:") ?? "<missing>"
 
       // Click transformed visual center (+140 in X) -> MUST fire.
       let newWindowPoint = NSPoint(x: oldWindowPoint.x + 140, y: oldWindowPoint.y)
       sendClickAtWindowPoint(in: window, point: newWindowPoint)
-      await sleepMs(100)
+      _ = await waitUntil { self.findText(in: contentView, prefix: "Shifted Tap:") == "Shifted Tap: 1" }
       let afterNewClick = findText(in: contentView, prefix: "Shifted Tap:") ?? "<missing>"
 
       record(
@@ -1041,7 +1052,9 @@ final class SelfTestRunner {
     // Text with gesture recognizer vs plain Text passthrough (#4).
     if let interactiveText = findTextView(in: contentView, prefix: "Interactive Text Taps:") {
       sendClick(in: window, view: interactiveText)
-      await sleepMs(80)
+      _ = await waitUntil {
+        self.findText(in: contentView, prefix: "Interactive Text Taps:") == "Interactive Text Taps: 1"
+      }
       let afterTextClick = findText(in: contentView, prefix: "Interactive Text Taps:") ?? "<missing>"
       record("partA.4.textWithGestureRecognizer", passed: afterTextClick == "Interactive Text Taps: 1", detail: afterTextClick)
     } else {
@@ -1050,7 +1063,9 @@ final class SelfTestRunner {
 
     if let passthroughText = findTextView(in: contentView, prefix: "Plain Text Passthrough:") {
       sendClick(in: window, view: passthroughText)
-      await sleepMs(80)
+      _ = await waitUntil {
+        self.findText(in: contentView, prefix: "Plain Text Passthrough:") == "Plain Text Passthrough: 1"
+      }
       let afterPass = findText(in: contentView, prefix: "Plain Text Passthrough:") ?? "<missing>"
       record("partA.4.plainTextPassthrough", passed: afterPass == "Plain Text Passthrough: 1", detail: afterPass)
     } else {
@@ -1866,7 +1881,8 @@ final class SelfTestRunner {
     // 1. Core JS desktop checks (window lifecycle/props/autosave/close intercept, private clipboard, notifications, app info/paths/badge/lock, shortcut validation).
     _ = evalJS("globalThis.__nitroDesktopBridge.runCoreChecks()")
     var coreJson = ""
-    for _ in 0 ..< 160 {
+    // Long enough for every wait in the JS checks to run out, so a failure there is reported by name.
+    for _ in 0 ..< 600 {
       if let res = evalJS("globalThis.__nitroDesktopBridge.getCoreChecksJson()"), !res.isEmpty {
         coreJson = res
         break

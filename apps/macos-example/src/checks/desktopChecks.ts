@@ -188,7 +188,8 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
         closedCount += 1
       })
 
-      await delay(50)
+      // React mounts the content some time after the window opens.
+      await waitUntil(() => childMounted === 1)
       win.title = 'SelfTest Updated'
       const titleOk = win.title === 'SelfTest Updated'
 
@@ -197,7 +198,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       const frame0 = win.getFrame()
       win.setSize(410, 260)
       win.setPosition(frame0.x + 35, frame0.y + 25)
-      await delay(40)
+      await waitUntil(() => moved && resized)
       const frame1 = win.getFrame()
       const sizeOk = Math.abs(frame1.width - 410) <= 2 && Math.abs(frame1.height - 260) <= 2
 
@@ -241,10 +242,10 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       await delay(40)
       const blockedCloseOk = closedCount === 0 && childUnmounted === 0
 
-      // Allowing close unmounts React root & fires onClose.
+      // Allowing close fires onClose, then React unmounts the root over its next few tasks.
       blockClose = false
       win.close()
-      await delay(60)
+      await waitUntil(() => closedCount === 1 && childUnmounted === 1)
       const closedOk = closedCount === 1 && childMounted === 1 && childUnmounted === 1
 
       subMove.remove()
@@ -267,11 +268,15 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
             onUnmount: () => {},
           }),
       )
-      await delay(40)
+      const restoredFrame = () => {
+        const frame = win2.getFrame()
+        return (
+          Math.abs(frame.width - frameBeforeClose.width) <= 4 &&
+          Math.abs(frame.height - frameBeforeClose.height) <= 4
+        )
+      }
+      const autosaveRestoredOk = await waitUntil(restoredFrame)
       const frame2 = win2.getFrame()
-      const autosaveRestoredOk =
-        Math.abs(frame2.width - frameBeforeClose.width) <= 4 &&
-        Math.abs(frame2.height - frameBeforeClose.height) <= 4
       win2.destroy()
       await delay(40)
 
