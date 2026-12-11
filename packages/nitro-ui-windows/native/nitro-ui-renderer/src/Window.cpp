@@ -118,8 +118,11 @@ std::string keyName(winrt::Windows::System::VirtualKey key) {
 
 uint8_t keyModifiers() {
   const auto down = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
-  return static_cast<uint8_t>((down(VK_CONTROL) ? HybridViewController::kControl : 0) | (down(VK_MENU) ? HybridViewController::kAlt : 0) |
-                              (down(VK_SHIFT) ? HybridViewController::kShift : 0));
+  // AltGr (right Alt on layouts that have it) arrives as left Ctrl and right Alt: it types characters (`@` on a German
+  // layout), it is not a Ctrl+Alt shortcut.
+  const bool altGr = down(VK_RMENU) && down(VK_LCONTROL) && !down(VK_RCONTROL) && !down(VK_LMENU);
+  return static_cast<uint8_t>((down(VK_CONTROL) && !altGr ? HybridViewController::kControl : 0) |
+                              (down(VK_MENU) && !altGr ? HybridViewController::kAlt : 0) | (down(VK_SHIFT) ? HybridViewController::kShift : 0));
 }
 
 } // namespace

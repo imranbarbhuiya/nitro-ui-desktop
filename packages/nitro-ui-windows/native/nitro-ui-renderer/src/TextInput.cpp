@@ -168,16 +168,21 @@ TextInputChange HybridTextInput::snapshot() {
 // ------------------------------------------------------------------------------------------- programmatic changes
 void HybridTextInput::setText(const std::string& text) {
   const auto value = normalized(text);
+  if (value == getText()) {
+    // Already shown, provisional composition text included (iOS compares its text first too): an app echoing
+    // onTextChanged's text back leaves nothing to apply later, and drops a value queued during the composition.
+    _pendingText.reset();
+    if (!_composing) {
+      _knownText = value;
+    }
+    return;
+  }
   if (_composing) {
     // Writing into the TextBox now would cancel the user's composition: apply it once the IME is done.
     _pendingText = value;
     return;
   }
   _pendingText.reset();
-  if (value == getText()) {
-    _knownText = value;
-    return;
-  }
   replaceText(value);
   _knownText = value;
   _knownSelection = getSelectedTextRange();
@@ -398,6 +403,8 @@ void HybridTextInput::attachHandlers() {
 }
 
 bool HybridTextInput::beforeTextChanging(const std::string& proposed) {
+  // A transformation decided for an edit that never reached TextChanging is stale.
+  _transform.reset();
   // Programmatic changes bypass the filter; provisional composition text is evaluated once confirmed.
   if (_programmatic > 0 || _composing) {
     return false;
@@ -448,15 +455,22 @@ void HybridTextInput::selectionChanged() {
 
 void HybridTextInput::compositionStarted(int32_t start, int32_t length) {
   _composing = true;
-  _textBeforeComposition = _knownText;
+  // What the box shows now: _knownText follows TextChanged, which XAML raises later.
+  _textBeforeComposition = getText();
   _compositionStart = start;
   _compositionLength = length;
   emitSelection();
 }
 
 void HybridTextInput::compositionChanged(int32_t start, int32_t length) {
+  const bool moved = start != _compositionStart || length != _compositionLength;
   _compositionStart = start;
   _compositionLength = length;
+  if (moved && getText() == _knownText) {
+    // The marked range changed and the text did not: text listeners hear of it, as on iOS (a text change reports it).
+    emitText();
+    return;
+  }
   emitSelection();
 }
 

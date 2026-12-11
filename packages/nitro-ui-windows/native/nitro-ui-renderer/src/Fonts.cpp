@@ -150,8 +150,11 @@ void HybridFonts::registerFont(const std::string& name, const ArrayBuffer& data)
   try {
     readFace(path);
   } catch (const std::invalid_argument& invalid) {
+    std::filesystem::remove(path, error);
     throw std::invalid_argument("Fonts.registerFont(\"" + name + "\"): " + invalid.what());
   } catch (const winrt::hresult_error&) {
+    // Not a font: its copy does not stay behind.
+    std::filesystem::remove(path, error);
     throw std::invalid_argument("Fonts.registerFont(\"" + name + "\"): the data is not a TrueType or OpenType font.");
   }
   registered()[name] = path;
@@ -160,6 +163,11 @@ void HybridFonts::registerFont(const std::string& name, const ArrayBuffer& data)
 HybridFonts::Face HybridFonts::resolve(const std::string& name) {
   if (auto font = registered().find(name); font != registered().end()) {
     return readFace(font->second);
+  }
+  // A font name, not a path: it must not reach outside assets/ (`..\x`, `C:\x`), and a UNC name (`\\host\x`) must not
+  // reach the network. Refused before anything touches the file system.
+  if (name.empty() || name == "." || name == ".." || name.find_first_of(std::string("/\\:\0", 4)) != std::string::npos) {
+    throw std::invalid_argument("\"" + name + "\" is not a font name: a font name has no path separators or drive.");
   }
   const auto dataset = executableDirectory() / L"assets" / (std::filesystem::u8path(name).native() + L".dataset");
   for (const wchar_t* file : {L"font.ttf", L"font.otf"}) {
