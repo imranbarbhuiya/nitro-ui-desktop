@@ -355,10 +355,28 @@ void HybridAnimator::pauseAnimation() {
 }
 
 void HybridAnimator::stopAnimation(const std::optional<bool>& withoutFinishing) {
-  if (_phase == Phase::Done) {
+  if (_phase == Phase::Done || _phase == Phase::Idle) {
+    // Never started: there is nothing to stop, and startAnimation still runs it.
     return;
   }
-  if (_ran) {
+  if (AnimationRegistry::recording == this) {
+    // Stopped from its own animations callback, before anything moved: the changes recorded so far apply now, or with
+    // withoutFinishing the views stay (and report) where they are.
+    const bool inPlace = withoutFinishing.value_or(false);
+    auto recorded = std::move(_recorded);
+    _recorded.clear();
+    for (auto& entry : recorded) {
+      auto view = entry->view.lock();
+      if (view == nullptr) {
+        continue;
+      }
+      AnimationRegistry::takeOver(*view, entry->property);
+      show(*view, entry->property, inPlace ? entry->from : entry->to);
+      if (inPlace) {
+        view->setAnimatedModel(entry->property, entry->from);
+      }
+    }
+  } else if (_ran) {
     // In place: the views keep (and report) where they are now. Otherwise they end at the new values.
     const bool inPlace = withoutFinishing.value_or(false);
     const double elapsed = elapsedSeconds();
@@ -385,16 +403,17 @@ void HybridAnimator::run() {
   ++AnimationRegistry::started;
   auto* previous = AnimationRegistry::recording;
   AnimationRegistry::recording = this;
+  // Taken out first: the callback may stop this animator, and finish() must not destroy the callback while it runs.
+  auto animations = std::exchange(_animations, std::nullopt);
   try {
-    if (_animations.has_value()) {
-      _animations->callSync();
+    if (animations.has_value()) {
+      animations->callSync();
     }
   } catch (...) {
     // The changes made before the throw still animate.
     report();
   }
   AnimationRegistry::recording = previous;
-  _animations.reset();
 
   auto recorded = std::move(_recorded);
   _recorded.clear();
