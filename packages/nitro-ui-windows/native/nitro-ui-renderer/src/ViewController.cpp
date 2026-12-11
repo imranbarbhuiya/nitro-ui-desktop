@@ -229,6 +229,12 @@ void HybridViewController::present(const std::shared_ptr<HybridViewControllerSpe
   if (presenter == presented) {
     throw std::invalid_argument("The view controller is already presented.");
   }
+  // A controller shown already (a window's root controller, a screen's): a sheet would take its view from where it is,
+  // and the two controllers would present each other.
+  if (mux::Media::VisualTreeHelper::GetParent(presented->shownView()->native().element) != nullptr) {
+    throw std::invalid_argument("The view controller is already shown.");
+  }
+  const auto content = presented->_view->native().element;
   auto sheet = SheetHost::create(presenter->shownView()->native().element);
   if (sheet == nullptr) {
     throw std::logic_error("ViewController.present needs the presenting view controller to be shown in a window.");
@@ -245,14 +251,24 @@ void HybridViewController::present(const std::shared_ptr<HybridViewControllerSpe
   presented->_sheet = sheet;
   presented->_presenting = presenter;
   presenter->_presented = presented;
-  sheet->show(
-      presented->_view->native().element,
-      [weakPresented](double width, double height) {
-        if (auto controller = weakPresented.lock()) {
-          controller->setSize(width, height);
-        }
-      },
-      animated, settle(completion));
+  try {
+    sheet->show(
+        content,
+        [weakPresented](double width, double height) {
+          if (auto controller = weakPresented.lock()) {
+            controller->setSize(width, height);
+          }
+        },
+        animated, settle(completion));
+  } catch (...) {
+    // Not presented after all: the links go, and the completion (which never runs) is not counted as taken.
+    presented->_sheet = nullptr;
+    presented->_presenting.reset();
+    presenter->_presented = nullptr;
+    --completionCounts.requested;
+    sheet->close(false, nullptr);
+    throw;
+  }
 }
 
 void HybridViewController::dismiss(bool animated, const Callback<void()>& completion) {
