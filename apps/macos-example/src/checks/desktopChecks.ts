@@ -26,6 +26,20 @@ function delay(ms: number): Promise<void> {
   })
 }
 
+/**
+ * Polls every 10 ms until `condition` holds, for about two seconds. Use it for anything that follows a call some
+ * time later, such as React mounting or unmounting a window's content.
+ */
+async function waitUntil(condition: () => boolean): Promise<boolean> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (condition()) {
+      return true
+    }
+    await delay(10)
+  }
+  return condition()
+}
+
 function ChildProbe({
   label,
   onMount,
@@ -290,6 +304,53 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
     } catch (error) {
       outcomes.push({
         name: 'desktop.window.lifecycleAndProps',
+        passed: false,
+        detail: String(error),
+      })
+    }
+
+    // A window closed before React mounted its content never shows that content: what mounts is unmounted again.
+    try {
+      let earlyMounted = 0
+      let earlyUnmounted = 0
+      let laterMounted = 0
+      const early = createDesktopWindow(
+        { title: 'SelfTest Closed Early', width: 240, height: 160, show: false },
+        () =>
+          createElement(ChildProbe, {
+            label: 'Closed Early',
+            onMount: () => {
+              earlyMounted += 1
+            },
+            onUnmount: () => {
+              earlyUnmounted += 1
+            },
+          }),
+      )
+      early.destroy()
+      // A window opened afterwards mounts later, so once it has, React has dealt with the closed one.
+      const later = createDesktopWindow(
+        { title: 'SelfTest Opened Later', width: 240, height: 160, show: false },
+        () =>
+          createElement(ChildProbe, {
+            label: 'Opened Later',
+            onMount: () => {
+              laterMounted += 1
+            },
+            onUnmount: () => {},
+          }),
+      )
+      const laterMountedOk = await waitUntil(() => laterMounted === 1)
+      const settled = await waitUntil(() => earlyMounted === earlyUnmounted)
+      later.destroy()
+      outcomes.push({
+        name: 'desktop.window.closedBeforeMountLeavesNothingMounted',
+        passed: laterMountedOk && settled,
+        detail: `laterMounted=${laterMounted} earlyMounted=${earlyMounted} earlyUnmounted=${earlyUnmounted}`,
+      })
+    } catch (error) {
+      outcomes.push({
+        name: 'desktop.window.closedBeforeMountLeavesNothingMounted',
         passed: false,
         detail: String(error),
       })
