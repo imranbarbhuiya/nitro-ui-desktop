@@ -3,6 +3,7 @@
 #include <NitroUIRenderer/WinView.hpp>
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace margelo::nitro::renderer {
@@ -47,13 +48,32 @@ public:
   std::vector<std::shared_ptr<HybridNavigationScreen>> openModals() const;
   /** Whether a push or pop transition is running. */
   bool transitioning() const;
-  /** Push and pop transitions of every stack: started, of those animated, and running now. For tests. */
+  /**
+   Push and pop transitions of every stack: started, of those animated, running now, and of the animated ones those
+   that moved a shared element. For tests.
+   */
   struct TransitionStats {
     size_t started = 0;
     size_t animated = 0;
     size_t running = 0;
+    size_t shared = 0;
   };
   static TransitionStats transitionStats();
+  /** The last shared element transition's ID and where its view moved from and to, in the content area. For tests. */
+  struct SharedTransition {
+    struct Box {
+      double x = 0;
+      double y = 0;
+      double width = 0;
+      double height = 0;
+    };
+    std::string id;
+    Box from;
+    Box to;
+    /** Whether the destination was laid out in time and moved; it shows in place otherwise. */
+    bool moved = false;
+  };
+  static SharedTransition lastSharedTransition();
 
 protected:
   void childrenChanged() override;
@@ -76,6 +96,8 @@ private:
   void contentSizeChanged(double width, double height);
   void startTransition(const std::shared_ptr<HybridNavigationScreen>& incoming, const std::shared_ptr<HybridNavigationScreen>& outgoing, bool push);
   void finishTransition();
+  /** Starts moving the shared element once the destination is laid out. Returns whether it started. */
+  bool startSharedMove();
   void userDismissedModal(const std::shared_ptr<HybridNavigationScreen>& screen);
   void closeModals(size_t keep, bool animated);
   void notifyPop(size_t count);

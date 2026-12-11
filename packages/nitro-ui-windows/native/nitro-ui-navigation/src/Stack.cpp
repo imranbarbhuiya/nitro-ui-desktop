@@ -3,6 +3,7 @@
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
+#include <NitroUINavigation/HybridNavigationSharedElement.hpp>
 #include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <algorithm>
@@ -20,10 +21,17 @@ namespace {
 constexpr double kTransitionSeconds = 0.25;
 /** How far a pushed screen slides in from, as a fraction of the content's width. */
 constexpr double kSlideFraction = 0.3;
+/** A shared element moves for as long as on macOS. */
+constexpr double kSharedSeconds = 0.24;
+/** How often, and how many times, a shared element transition looks again for a destination that is not laid out yet. */
+constexpr int64_t kSharedRetryMilliseconds = 16;
+constexpr int kSharedAttempts = 30;
 
 size_t runningTransitions = 0;
 size_t startedTransitions = 0;
 size_t animatedTransitions = 0;
+size_t sharedTransitions = 0;
+HybridNavigationStack::SharedTransition lastShared;
 
 void report() {
   GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
@@ -63,6 +71,20 @@ struct StackNative {
   mux::FrameworkElement moving{nullptr};
   winrt::Microsoft::UI::Composition::CompositionAnimation slide{nullptr};
   winrt::Microsoft::UI::Composition::CompositionAnimation fade{nullptr};
+  /**
+   A shared element transition: the destination's element, waiting to be laid out (`sharedAttempts` looks so far) and
+   then moving from `sharedFrom`, and its own values, put back at the end.
+   */
+  mux::FrameworkElement sharedTarget{nullptr};
+  winrt::Windows::Foundation::Rect sharedFrom{};
+  int sharedAttempts = 0;
+  bool sharedMoving = false;
+  double targetOpacity = 1;
+  winrt::Windows::Foundation::Numerics::float3 targetTranslation{};
+  winrt::Windows::Foundation::Numerics::float3 targetScale{1, 1, 1};
+  winrt::Windows::Foundation::Numerics::float3 targetCenter{};
+  winrt::Microsoft::UI::Composition::CompositionAnimation sharedMove{nullptr};
+  winrt::Microsoft::UI::Composition::CompositionAnimation sharedScale{nullptr};
   /** Cleared by `~HybridNavigationStack` (any thread), so handlers stop reaching the view. */
   std::atomic<HybridNavigationStack*> owner{nullptr};
 
@@ -84,6 +106,33 @@ StackNative& stackNative(renderer::NativeElement& native) {
 /** Alt is down, as the window's key handling reads it (Window.cpp). */
 bool altDown() {
   return (GetKeyState(VK_MENU) & 0x8000) != 0;
+}
+
+/** `element`'s bounds in `to`, empty if it is not laid out. */
+winrt::Windows::Foundation::Rect boundsIn(const mux::FrameworkElement& element, const mux::UIElement& to) {
+  const auto width = static_cast<float>(element.ActualWidth());
+  const auto height = static_cast<float>(element.ActualHeight());
+  if (width <= 0.5f || height <= 0.5f) {
+    return {};
+  }
+  return element.TransformToVisual(to).TransformBounds({0, 0, width, height});
+}
+
+HybridNavigationStack::SharedTransition::Box box(const winrt::Windows::Foundation::Rect& rect) {
+  return {rect.X, rect.Y, rect.Width, rect.Height};
+}
+
+/** The element of the shared element `id` on `screen`, if it is shown (as macOS: hidden ones do not take part). */
+mux::FrameworkElement sharedElement(HybridNavigationScreen& screen, const std::string& id) {
+  auto* found = HybridNavigationSharedElement::find(screen, id);
+  if (found == nullptr) {
+    return nullptr;
+  }
+  auto element = found->native().element.try_as<mux::FrameworkElement>();
+  if (element == nullptr || element.Visibility() != mux::Visibility::Visible) {
+    return nullptr;
+  }
+  return element;
 }
 
 bool contains(const std::vector<std::shared_ptr<HybridNavigationScreen>>& list, const std::shared_ptr<HybridNavigationScreen>& screen) {
@@ -253,7 +302,11 @@ bool HybridNavigationStack::transitioning() const {
 }
 
 HybridNavigationStack::TransitionStats HybridNavigationStack::transitionStats() {
-  return {startedTransitions, animatedTransitions, runningTransitions};
+  return {startedTransitions, animatedTransitions, runningTransitions, sharedTransitions};
+}
+
+HybridNavigationStack::SharedTransition HybridNavigationStack::lastSharedTransition() {
+  return lastShared;
 }
 
 void HybridNavigationStack::childrenChanged() {
@@ -403,6 +456,54 @@ void HybridNavigationStack::startTransition(const std::shared_ptr<HybridNavigati
   animatedTransitions += animate ? 1 : 0;
   state.incoming = in;
   state.outgoing = push ? nullptr : out;
+
+  // A shared element transition, as on macOS: the screens change at once and the shared view moves from where it was
+  // on the screen that goes to where it is on the one that comes. The pushed screen's ID selects it, also on the way back.
+  const auto sharedId = push ? incoming->getSharedElementId() : outgoing->getSharedElementId();
+  if (animate && sharedId.has_value() && !sharedId->empty()) {
+    const auto source = sharedElement(*outgoing, *sharedId);
+    const auto target = sharedElement(*incoming, *sharedId);
+    const auto from = source != nullptr ? boundsIn(source, _native->panel) : winrt::Windows::Foundation::Rect{};
+    if (target != nullptr && from.Width > 0) {
+      out.Visibility(mux::Visibility::Collapsed);
+      ++sharedTransitions;
+      lastShared = {*sharedId, box(from), {}, false};
+      state.sharedTarget = target;
+      state.sharedFrom = from;
+      state.sharedAttempts = 0;
+      state.targetOpacity = target.Opacity();
+      state.targetTranslation = target.Translation();
+      state.targetScale = target.Scale();
+      state.targetCenter = target.CenterPoint();
+      // Not shown in place before it moves.
+      target.Opacity(0);
+      state.timer = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
+      auto* raw = &state;
+      state.timer.Tick([raw](auto&&, auto&&) {
+        if (auto* self = raw->owner.load()) {
+          try {
+            if (raw->sharedMoving || !self->startSharedMove()) {
+              if (raw->sharedMoving || ++raw->sharedAttempts >= kSharedAttempts) {
+                self->finishTransition();
+              }
+            }
+          } catch (...) {
+            report();
+          }
+        }
+      });
+      ++runningTransitions;
+      _native->panel.UpdateLayout();
+      if (!startSharedMove()) {
+        // The incoming screen lays its shared element out on a later pass.
+        state.timer.Interval(std::chrono::milliseconds(kSharedRetryMilliseconds));
+        state.timer.IsRepeating(true);
+        state.timer.Start();
+      }
+      return;
+    }
+  }
+
   if (animate) {
     // The screen coming in (pushed) or going out (popped) slides along the trailing edge and fades; the other stays.
     // Its own values are the final ones at once; the animations show the way there on top of them.
@@ -446,6 +547,44 @@ void HybridNavigationStack::startTransition(const std::shared_ptr<HybridNavigati
   state.timer.Start();
 }
 
+bool HybridNavigationStack::startSharedMove() {
+  auto& state = stackNative(*_native);
+  const auto target = state.sharedTarget;
+  const auto to = boundsIn(target, _native->panel);
+  if (to.Width <= 0) {
+    return false;
+  }
+  lastShared.to = box(to);
+  lastShared.moved = true;
+  const auto from = state.sharedFrom;
+  const auto compositor = mux::Media::CompositionTarget::GetCompositorForCurrentThread();
+  const auto ease = compositor.CreateCubicBezierEasingFunction({0.42f, 0.0f}, {0.58f, 1.0f});
+  const auto duration = winrt::Windows::Foundation::TimeSpan(static_cast<int64_t>(kSharedSeconds * 10'000'000));
+  // Scaled from its top leading corner, which starts where the source's was; its own values are the final ones.
+  target.CenterPoint({0, 0, 0});
+  target.Opacity(state.targetOpacity);
+  auto move = compositor.CreateVector3KeyFrameAnimation();
+  move.InsertKeyFrame(0, {state.targetTranslation.x + from.X - to.X, state.targetTranslation.y + from.Y - to.Y, state.targetTranslation.z});
+  move.InsertKeyFrame(1, state.targetTranslation, ease);
+  move.Duration(duration);
+  move.Target(L"Translation");
+  auto scale = compositor.CreateVector3KeyFrameAnimation();
+  scale.InsertKeyFrame(0, {state.targetScale.x * from.Width / to.Width, state.targetScale.y * from.Height / to.Height, state.targetScale.z});
+  scale.InsertKeyFrame(1, state.targetScale, ease);
+  scale.Duration(duration);
+  scale.Target(L"Scale");
+  target.StartAnimation(move);
+  target.StartAnimation(scale);
+  state.sharedMove = move;
+  state.sharedScale = scale;
+  state.sharedMoving = true;
+  state.timer.Stop();
+  state.timer.Interval(std::chrono::milliseconds(static_cast<int64_t>(kSharedSeconds * 1000)));
+  state.timer.IsRepeating(false);
+  state.timer.Start();
+  return true;
+}
+
 void HybridNavigationStack::finishTransition() {
   auto& state = stackNative(*_native);
   if (state.timer == nullptr) {
@@ -454,6 +593,20 @@ void HybridNavigationStack::finishTransition() {
   state.timer.Stop();
   state.timer = nullptr;
   --runningTransitions;
+  if (state.sharedTarget != nullptr) {
+    if (state.sharedMove != nullptr) {
+      state.sharedTarget.StopAnimation(state.sharedMove);
+      state.sharedTarget.StopAnimation(state.sharedScale);
+    }
+    state.sharedTarget.Translation(state.targetTranslation);
+    state.sharedTarget.Scale(state.targetScale);
+    state.sharedTarget.CenterPoint(state.targetCenter);
+    state.sharedTarget.Opacity(state.targetOpacity);
+  }
+  state.sharedTarget = nullptr;
+  state.sharedMove = nullptr;
+  state.sharedScale = nullptr;
+  state.sharedMoving = false;
   if (state.moving != nullptr) {
     state.moving.StopAnimation(state.slide);
     state.moving.StopAnimation(state.fade);
