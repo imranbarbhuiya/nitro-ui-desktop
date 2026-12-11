@@ -49,7 +49,7 @@ bun run self-test
 bun run self-test:release
 ```
 
-On Windows, the Windows example's self-test (exit `0` = all passed, `2` = a check failed; it sends no input to other windows: UI Automation calls and keyboard messages go to its own window, and synthetic touch and pen input runs only where its own window is on top, else those checks are skipped):
+On Windows, the Windows example's self-test (exit `0` = all passed, `2` = a check failed). It sends no input to other windows: UI Automation calls and keyboard messages go to its own window, synthetic touch and pen input runs only where its own window is on top, and real mouse input (`SendInput`) brings its window to the foreground and runs only where its own window is under the pointer. So the self-test **moves the mouse pointer** (it puts it back afterwards) and takes the foreground: leave the mouse alone while it runs. Where another window covers it, those checks are reported as skipped, and a skipped check fails CI.
 
 ```sh
 cd apps/windows-example

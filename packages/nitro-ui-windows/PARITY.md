@@ -218,7 +218,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `Application` | `static createView()` | `works` | Creates a `ContainerView` |
 | `Application` | `static createTextInput()` | `works` | Creates a single-line or multiline `HybridTextInput` (a WinUI `TextBox`) |
 | `Application` | `static registerRoot()` | `works` | The host launches the root scene after the bundle ran |
-| `Application` | `static reloadRuntime()` | `works` | After the call returns, the host destroys the runtime and its root window and, once the old views released their XAML, runs the bundle again; more calls before then are the same reload, and none runs once the window closed. The new window takes the old one's frame (also when snapped) and its maximized or minimized state (a minimized one is not activated); the theme override and test scale start over |
+| `Application` | `static reloadRuntime()` | `works` | After the call returns, the host destroys the runtime and its root window and, once the old views released their XAML, runs the bundle again; more calls before then are the same reload, and none runs once the window closed. The new window takes the old one's frame (also when snapped) and its maximized or minimized state (a minimized one is not activated); the theme override and test scale start over. Known limit: a snapped window comes back at its snapped frame but as a normal window, so restoring it (dragging it off the edge) keeps that size instead of the size it had before it was snapped |
 | `ContainerView` | `constructor` | `works` | `NitroPanel` (a WinUI `Grid` subclass) placing children at their Starlight frames |
 | `ContainerView` | `setBackgroundGradient()` | `works` | WinUI `LinearGradientBrush` |
 | `ContainerView` | `setBoxShadows()` | `partial` | An empty list works; shadows throw |
@@ -317,7 +317,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `Screen` | `size` | `works` | The window's monitor size in points |
 | `Screen` | `displayScale` | `works` | The window's `RasterizationScale` |
 | `Screen` | `brightness` | `no-op by design` | Returns `1` |
-| `ScrollView` | `constructor` | `works` | WinUI `ScrollViewer` covering the whole frame (a border does not shrink the viewport, as on iOS), both axes enabled, zoom off; mouse wheel, precision touchpad and touch through DirectManipulation; Page Up/Down, Home/End and arrow keys when focused (clicking the content focuses it); the Scroll pattern for UI Automation; nested scroll views chain to their parent at the edge |
+| `ScrollView` | `constructor` | `works` | WinUI `ScrollViewer` covering the whole frame (a border does not shrink the viewport, as on iOS), an axis enabled while the content is larger than the view along it, zoom off; a touch drag along an axis with nothing to scroll is not the scroll view's (its content's manipulation along that axis is the app's), so a pan recognizer around it gets a sideways drag in a vertical list, as on iOS; mouse wheel, precision touchpad and touch through DirectManipulation; Page Up/Down, Home/End and arrow keys when focused (clicking the content focuses it); the Scroll pattern for UI Automation; nested scroll views chain to their parent at the edge |
 | `ScrollView` | `showsVerticalScrollIndicator` | `works` | Vertical scroll bar `Auto` (an overlay indicator while scrolling, expanding on hover) or `Hidden`; scrolling still works when hidden |
 | `ScrollView` | `showsHorizontalScrollIndicator` | `works` | Horizontal scroll bar `Auto` or `Hidden`; scrolling still works when hidden |
 | `ScrollView` | `contentInsetAdjustmentBehavior` | `no-op by design` | Stored; a Windows window has no safe area to inset for, so every value scrolls the content from zero |
@@ -327,15 +327,15 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `TextInput` | `multiline` | `works` | Single-line `TextBox` (text centered vertically) or multiline with `AcceptsReturn`, wrapping and a vertical scroll bar; fixed at construction |
 | `TextInput` | `text` | `works` | Current text with `\n` line breaks (the `TextBox` stores `\r`), including provisional IME text |
 | `TextInput` | `selectedTextRange` | `works` | UTF-16 selection or caret from `SelectionStart` and `SelectionLength` |
-| `TextInput` | `markedTextRange` | `works` | Active IME composition range, from the `TextBox` composition events; not driven by the self-test (no way to inject IME input) |
+| `TextInput` | `markedTextRange` | `works` | Active IME composition range, from the `TextBox` composition events. The self-test drives those events in XAML's order (TextChanged, then TextCompositionChanged) by calling the handlers; no real IME is installed on the test machine |
 | `TextInput` | `placeholder` | `works` | `PlaceholderText`, which UI Automation also reads as the field's name |
 | `TextInput` | `isFocused` | `works` | Whether the `TextBox` has keyboard focus |
 | `TextInput` | `setText()` | `works` | Replaces the text without a change event and keeps the selection within the new bounds. A value equal to the text shown (provisional IME text included) changes nothing and drops a value queued earlier in the composition; any other value during an IME composition is applied once it ends |
 | `TextInput` | `setOnBeforeTextChange()` | `works` | Synchronous filter from `BeforeTextChanging`: accept, reject (cancels the edit) or transform (applied with the caret moved to match); a composition is filtered once confirmed; programmatic `setText` bypasses it; a throwing filter rejects the edit and is reported |
 | `TextInput` | `focus()` | `works` | Programmatic keyboard focus; false when the input cannot take focus (hidden, disabled, not in a window) |
 | `TextInput` | `blur()` | `works` | Moves focus to the window's root view, so no input keeps it |
-| `TextInput` | `addOnTextChangedListener()` | `works` | Emits each user edit once, after any filter, and a change of the marked (composition) range alone; programmatic `setText` does not emit |
-| `TextInput` | `addOnSelectionChangedListener()` | `works` | Emits selection, caret and composition range changes, including ones without an edit (UI Automation selection too); repeats are dropped |
+| `TextInput` | `addOnTextChangedListener()` | `works` | Emits each user edit once, after any filter, and a change of the marked (composition) range alone; a composing keystroke emits once, with its new marked range, after the selection listeners got that range (as on iOS); programmatic `setText` does not emit |
+| `TextInput` | `addOnSelectionChangedListener()` | `works` | Emits selection, caret and composition range changes, including ones without an edit (UI Automation selection too); each composing keystroke emits its marked range, before the text listeners get the edit; repeats are dropped |
 | `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits when text or placeholder changes could change the measured size |
 | `View` | `constructor` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `parent` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
@@ -362,7 +362,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `View` | `getFrameInWindow()` | `partial` | On the view's WinUI element, through its transforms and its ancestors'; during an animation it reports where the view ends up, not where it is on screen |
 | `View` | `setFrame()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `appendChild()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
-| `View` | `insertBefore()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `insertBefore()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`). Moving a view that is pressed (React reordering keyed children) keeps its press: its recognizers and its ancestors' carry on, and the view captures the pointer again, as on iOS |
 | `View` | `removeChild()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `afterUpdate()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `setGestureRecognizers()` | `works` | Tap, long-press and pan recognizers; a view with a tap is a UIA Button with Invoke and a hand cursor |
@@ -377,7 +377,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ViewController` | `addOnSizeChangedListener()` | `works` | Emits the window content size in points (DIPs) on resize and display scale changes |
 | `ViewController` | `present()` | `missing` | Throws (generated stub member) |
 | `ViewController` | `dismiss()` | `missing` | Throws (generated stub member) |
-| `ViewController` | `addOnKeyPressedListener()` | `Windows equivalent` | Keys pressed while the controller is shown, deepest controller first. `command` and `control` both mean Ctrl; while a text input has focus only Ctrl and Alt shortcuts arrive |
+| `ViewController` | `addOnKeyPressedListener()` | `Windows equivalent` | Keys pressed while the controller is shown, deepest controller first. `command` and `control` both mean Ctrl; while a text input has focus only Ctrl and Alt shortcuts arrive. AltGr (right Alt, which Windows reports with left Ctrl) is no modifier on layouts that have it, so AltGr+K is K; on layouts without it (US English) left Ctrl with right Alt is Ctrl+Alt |
 | `Window` | `constructor` | `works` | A WinUI 3 `Window` whose content is the controller's view; the default size is 800 × 600 points |
 | `Window` | `screen` | `works` | The window's monitor |
 | `Window` | `makeKeyAndVisible()` | `works` | Calls `Window.Activate()`; a window replacing a minimized one at a runtime reload is shown minimized instead, without activation |
