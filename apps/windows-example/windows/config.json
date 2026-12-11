@@ -1,0 +1,16 @@
+{
+  "name": "NitroUIExample",
+  "displayName": "NitroUI Windows Example",
+  "appId": "com.margelo.nitroui.windows-example",
+  "publisher": "CN=NitroUI Example",
+  "version": "0.1.0.0",
+  "minimumWindows": "10.0.19041.0",
+  "windowsAppSdk": {
+    "version": "2.7.2"
+  },
+  "nativeModules": {
+    "include": [],
+    "exclude": []
+  },
+  "entry": "src/index.tsx"
+}

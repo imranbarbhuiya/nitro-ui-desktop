@@ -1,7 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
-import { displayPath, fileExists, isMissingFile } from '#tooling/files'
+import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { CommandFailedError, run, runLines } from '#tooling/run'
 import { stripAnsi } from '#tooling/toolOutput'
@@ -136,6 +136,12 @@ async function runWithProgress(command: string[], options: { cwd: string; env: R
   }
 }
 
+/** Replaces the asset catalog next to the executable (images and fonts, which ImageLoader reads at run time). */
+async function copyAssets(from: string, to: string): Promise<void> {
+  await rm(to, { recursive: true, force: true })
+  if (await directoryExists(from)) await cp(from, to, { recursive: true })
+}
+
 export async function buildWindows(options: BuildOptions): Promise<BuildResult> {
   const { root, verbose } = options
   const configuration = configurationName(options.release)
@@ -193,12 +199,13 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     env: { ...process.env, NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts') },
   })
   console.log(`Bundled JS (${lower}) in ${((performance.now() - bundleStarted) / 1000).toFixed(1)}s`)
+  const outputDirectory = join(root, 'windows', 'build', configuration)
+  await copyAssets(join(bundleDirectory, 'assets'), join(outputDirectory, 'assets'))
 
   await options.beforeNativeBuild?.(executablePath(root, config, configuration))
 
   // Native: configure once per build directory (Ninja reconfigures by itself when the CMakeLists changes), then build.
   const buildDirectory = join(stageRoot, 'build', lower)
-  const outputDirectory = join(root, 'windows', 'build', configuration)
   const configure = configureCommand({
     cmake: cmake,
     stageRoot: stageRoot,

@@ -188,6 +188,8 @@ export async function runWindows(options: RunOptions): Promise<void> {
 
     const child = Bun.spawn([executable, ...options.appArgs], {
       cwd: dirname(executable),
+      // The app is a GUI-subsystem exe: this makes it join the CLI's console, through which Ctrl+C reaches it.
+      env: { ...process.env, NITRO_WINDOWS_ATTACH_CONSOLE: '1' },
       stdin: 'ignore',
       stdout: log,
       stderr: log,

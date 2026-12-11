@@ -5,11 +5,13 @@ import { parseArgs } from 'node:util'
 import { isMissingFile } from '#tooling/files'
 import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
 import { parseArch, parseJobs } from './build'
+import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
 const usage = `Usage: nitro-ui-windows <command> [options]
 
-Preview: Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION} is not released yet. Apps build and run headless (no window yet);
-NitroUI's views throw "not implemented on Windows yet" until the WinUI 3 renderer lands.
+Preview: Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION} is not released yet. Apps run in a WinUI 3 window with the core
+views (View, Text, Image, tap gestures, tab navigation); every other class throws "not implemented on Windows yet".
+Running an app needs the Windows App Runtime ${WINDOWS_APP_SDK_VERSION.split('.').slice(0, 2).join('.')} (x64) installed.
 
 Commands:
   doctor

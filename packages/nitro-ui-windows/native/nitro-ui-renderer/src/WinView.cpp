@@ -1,0 +1,649 @@
+#include "NativeElement.hpp"
+#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUIRenderer/HybridTapGestureRecognizer.hpp>
+#include <NitroUIRenderer/WinView.hpp>
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <map>
+#include <mutex>
+#include <stdexcept>
+#include <unordered_set>
+
+namespace margelo::nitro::renderer {
+
+namespace media = mux::Media;
+namespace controls = mux::Controls;
+
+// ------------------------------------------------------------------------------------------- WinContext
+namespace {
+  double currentScale = 1.0;
+  double currentTestScale = 1.0;
+  bool currentDark = false;
+  int nextThemeListener = 1;
+  std::map<int, std::function<void(bool)>>& themeListeners() {
+    static std::map<int, std::function<void(bool)>> listeners;
+    return listeners;
+  }
+  // Views are destroyed on Hermes' finalizer thread too, so the registry is locked.
+  std::mutex liveViewsMutex;
+  std::unordered_set<WinView*>& liveViews() {
+    static std::unordered_set<WinView*> views;
+    return views;
+  }
+  std::atomic<size_t> releasedCount{0};
+  std::atomic<size_t> hoppedCount{0};
+  std::atomic<size_t> wrongThreadCount{0};
+  std::atomic<size_t> leakedCount{0};
+
+  bool onUIThread() {
+    return GetCurrentThreadId() == nitro::windows::uiThreadId();
+  }
+
+  /** Windows 11's solid window background (SolidBackgroundFillColorBase) for the light and dark themes. */
+  double systemBackgroundColor(bool dark) {
+    return dark ? static_cast<double>(0x202020ffu) : static_cast<double>(0xf3f3f3ffu);
+  }
+} // namespace
+
+double WinContext::scale() {
+  return currentScale;
+}
+void WinContext::setScale(double scale) {
+  currentScale = scale;
+}
+double WinContext::testScale() {
+  return currentTestScale;
+}
+void WinContext::setTestScale(double scale) {
+  currentTestScale = scale;
+}
+void WinContext::registerView(WinView* view) {
+  std::scoped_lock lock(liveViewsMutex);
+  liveViews().insert(view);
+}
+void WinContext::unregisterView(WinView* view) {
+  std::scoped_lock lock(liveViewsMutex);
+  liveViews().erase(view);
+}
+void WinContext::forEachView(const std::function<void(WinView&)>& visit) {
+  // Strong references taken under the lock: a view the finalizer thread is destroying has no owner left, so lock()
+  // returns null for it, and every other view stays alive until it was visited. Views under construction (not owned by
+  // a shared_ptr yet) are skipped the same way.
+  std::vector<std::shared_ptr<WinView>> views;
+  {
+    std::scoped_lock lock(liveViewsMutex);
+    views.reserve(liveViews().size());
+    for (auto* view : liveViews()) {
+      if (auto strong = std::dynamic_pointer_cast<WinView>(view->weak_from_this().lock())) {
+        views.push_back(std::move(strong));
+      }
+    }
+  }
+  for (const auto& view : views) {
+    visit(*view);
+  }
+}
+size_t WinContext::liveViewCount() {
+  std::scoped_lock lock(liveViewsMutex);
+  return liveViews().size();
+}
+bool WinContext::isDark() {
+  return currentDark;
+}
+void WinContext::setDark(bool dark) {
+  if (dark == currentDark) {
+    return;
+  }
+  currentDark = dark;
+  forEachView([](WinView& view) { view.themeChanged(); });
+  auto listeners = themeListeners();
+  for (auto& [id, listener] : listeners) {
+    listener(dark);
+  }
+}
+int WinContext::addThemeListener(std::function<void(bool)> listener) {
+  const int id = nextThemeListener++;
+  themeListeners().emplace(id, std::move(listener));
+  return id;
+}
+void WinContext::removeThemeListener(int id) {
+  themeListeners().erase(id);
+}
+WinContext::ReleaseStats WinContext::releaseStats() {
+  return ReleaseStats{releasedCount.load(), hoppedCount.load(), wrongThreadCount.load(), leakedCount.load()};
+}
+void WinContext::noteRelease(bool hopped, bool uiThread) {
+  releasedCount++;
+  if (hopped) {
+    hoppedCount++;
+  }
+  if (!uiThread) {
+    wrongThreadCount++;
+  }
+}
+void WinContext::noteLeak() {
+  leakedCount++;
+}
+
+bool releaseOnUIThread(std::function<void()>&& release) {
+  // The task captures only the box: if the queue refuses it, or accepts it and drops it at shutdown, destroying the task
+  // destroys a pointer, never the XAML inside the box. Only a refusal is counted.
+  auto* box = new std::function<void()>(std::move(release));
+  const bool queued = nitro::windows::enqueueOnUIThread([box] {
+    const std::unique_ptr<std::function<void()>> owned(box);
+    (*owned)();
+  });
+  if (!queued) {
+    // The UI thread is gone (the process is exiting): leak the box on purpose rather than release XAML from here.
+    WinContext::noteLeak();
+  }
+  return queued;
+}
+
+// ------------------------------------------------------------------------------------------- WinView
+WinView::WinView(Kind kind) : _native(std::make_unique<NativeElement>()), _kind(kind), _node(NLCreate(static_cast<float>(WinContext::scale()))) {
+  NLSetFrameCallback(_node, this, &WinView::onFrame);
+  switch (kind) {
+    case Kind::Container: {
+      auto panel = winrt::make<winrt::NitroWin::implementation::NitroPanel>();
+      winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(panel)->owner = this;
+      _native->panel = panel;
+      _native->surface = panel;
+      _native->element = panel;
+      break;
+    }
+    case Kind::Label: {
+      controls::TextBlock text;
+      text.IsTextScaleFactorEnabled(false);
+      text.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
+      text.VerticalAlignment(mux::VerticalAlignment::Center);
+      controls::Grid surface;
+      surface.Children().Append(text);
+      _native->text = text;
+      _native->surface = surface;
+      _native->element = surface;
+      break;
+    }
+    case Kind::Image: {
+      controls::Image image;
+      image.Stretch(media::Stretch::UniformToFill);
+      controls::Grid surface;
+      surface.Children().Append(image);
+      _native->image = image;
+      _native->surface = surface;
+      _native->element = surface;
+      break;
+    }
+  }
+  _native->element.HorizontalAlignment(mux::HorizontalAlignment::Left);
+  _native->element.VerticalAlignment(mux::VerticalAlignment::Top);
+  WinContext::registerView(this);
+}
+
+WinView::~WinView() {
+  WinContext::unregisterView(this);
+  if (_native->panel != nullptr) {
+    // An atomic store, not a XAML call: layout and UIA stop reaching this view right away.
+    winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(_native->panel)->owner = nullptr;
+  }
+  // Hermes destroys HybridObjects on its finalizer thread. XAML objects, and Starlight (not thread-safe), may only be
+  // touched on the UI thread, so hand both over. A finalized view is already detached from its parent, so nothing lays
+  // it out in the meantime.
+  const bool hopped = !onUIThread();
+  auto release = [native = std::shared_ptr<NativeElement>(std::move(_native)), node = _node, hopped]() mutable {
+    WinContext::noteRelease(hopped, onUIThread());
+    NLSetFrameCallback(node, nullptr, nullptr);
+    NLSetMeasureCallback(node, nullptr, nullptr);
+    native->pressed.revoke();
+    native->released.revoke();
+    native->captureLost.revoke();
+    native->canceled.revoke();
+    if (native->panel != nullptr) {
+      native->panel.Children().Clear();
+    }
+    NLDestroy(node);
+    native.reset();
+  };
+  if (!hopped) {
+    release();
+  } else {
+    releaseOnUIThread(std::move(release));
+  }
+}
+
+void WinView::onFrame(void* context, float x, float y, float width, float height) {
+  static_cast<WinView*>(context)->applyLayoutFrame(x, y, width, height);
+}
+
+void WinView::applyLayoutFrame(double x, double y, double width, double height) {
+  const Frame next{x, y, width, height};
+  if (next.x == _frame.x && next.y == _frame.y && next.width == _frame.width && next.height == _frame.height) {
+    return;
+  }
+  const bool resized = next.width != _frame.width || next.height != _frame.height;
+  _frame = next;
+  if (resized && _clipsToBounds) {
+    media::RectangleGeometry clip;
+    clip.Rect({0, 0, static_cast<float>(width), static_cast<float>(height)});
+    _native->element.Clip(clip);
+  }
+  if (resized) {
+    updateCenterPoint();
+  }
+  invalidateParentLayout();
+  frameChanged();
+}
+
+void WinView::invalidateParentLayout() {
+  if (auto parent = _parent.lock(); parent != nullptr && parent->_native->panel != nullptr) {
+    parent->_native->panel.InvalidateMeasure();
+  }
+  if (_native->panel != nullptr) {
+    _native->panel.InvalidateMeasure();
+  }
+}
+
+std::optional<std::shared_ptr<HybridViewSpec>> WinView::getParent() {
+  if (auto parent = _parent.lock()) {
+    return std::static_pointer_cast<HybridViewSpec>(parent);
+  }
+  return std::nullopt;
+}
+
+EdgeInsets WinView::getSafeAreaInsets() {
+  return EdgeInsets(0, 0, 0, 0);
+}
+
+double WinView::getLayoutNodePtr() {
+  static_assert(sizeof(uintptr_t) == sizeof(double));
+  return std::bit_cast<double>(reinterpret_cast<uintptr_t>(_node));
+}
+
+bool WinView::getClipsToBounds() {
+  return _clipsToBounds;
+}
+void WinView::setClipsToBounds(bool clipsToBounds) {
+  _clipsToBounds = clipsToBounds;
+  if (clipsToBounds) {
+    media::RectangleGeometry clip;
+    clip.Rect({0, 0, static_cast<float>(_frame.width), static_cast<float>(_frame.height)});
+    _native->element.Clip(clip);
+  } else {
+    _native->element.Clip(nullptr);
+  }
+}
+
+std::optional<double> WinView::getBackgroundColor() {
+  return _backgroundColor;
+}
+void WinView::setBackgroundColor(const std::optional<double>& color) {
+  _backgroundColor = color;
+  updateBackground();
+}
+
+void WinView::setUsesSystemBackground(bool uses) {
+  _usesSystemBackground = uses;
+  updateBackground();
+}
+
+void WinView::themeChanged() {
+  if (_usesSystemBackground && !_backgroundColor.has_value()) {
+    updateBackground();
+  }
+}
+
+void WinView::updateBackground() {
+  if (_native->surface == nullptr) {
+    return;
+  }
+  // A null background is not hit-testable in XAML, so tappable views get a transparent one.
+  if (_backgroundColor.has_value()) {
+    _native->surface.Background(toBrush(*_backgroundColor));
+  } else if (_usesSystemBackground) {
+    _native->surface.Background(toBrush(systemBackgroundColor(WinContext::isDark())));
+  } else if (!_taps.empty()) {
+    _native->surface.Background(media::SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+  } else {
+    _native->surface.Background(nullptr);
+  }
+}
+
+double WinView::getOpacity() {
+  return _native->element.Opacity();
+}
+void WinView::setOpacity(double opacity) {
+  _native->element.Opacity(opacity);
+}
+
+std::optional<double> WinView::getBorderWidth() {
+  return _borderWidth;
+}
+void WinView::setBorderWidth(const std::optional<double>& borderWidth) {
+  _borderWidth = borderWidth;
+  if (_native->surface != nullptr) {
+    _native->surface.BorderThickness(mux::ThicknessHelper::FromUniformLength(borderWidth.value_or(0)));
+  }
+}
+
+std::optional<double> WinView::getBorderColor() {
+  return _borderColor;
+}
+void WinView::setBorderColor(const std::optional<double>& color) {
+  _borderColor = color;
+  if (_native->surface != nullptr) {
+    _native->surface.BorderBrush(color.has_value() ? toBrush(*color) : nullptr);
+  }
+}
+
+static mux::CornerRadius cornerRadiusFor(double radius, const std::vector<Corner>& masked) {
+  if (masked.empty()) {
+    return mux::CornerRadiusHelper::FromUniformRadius(radius);
+  }
+  const auto has = [&](Corner corner) { return std::find(masked.begin(), masked.end(), corner) != masked.end() ? radius : 0.0; };
+  return mux::CornerRadiusHelper::FromRadii(has(Corner::TOPLEFT), has(Corner::TOPRIGHT), has(Corner::BOTTOMRIGHT), has(Corner::BOTTOMLEFT));
+}
+
+double WinView::getCornerRadius() {
+  return _cornerRadius;
+}
+void WinView::setCornerRadius(double cornerRadius) {
+  _cornerRadius = cornerRadius;
+  if (_native->surface != nullptr) {
+    _native->surface.CornerRadius(cornerRadiusFor(cornerRadius, _maskedCorners));
+  }
+}
+
+std::vector<Corner> WinView::getMaskedCorners() {
+  return _maskedCorners;
+}
+void WinView::setMaskedCorners(const std::vector<Corner>& maskedCorners) {
+  _maskedCorners = maskedCorners;
+  if (_native->surface != nullptr) {
+    _native->surface.CornerRadius(cornerRadiusFor(_cornerRadius, _maskedCorners));
+  }
+}
+CornerCurve WinView::getCornerCurve() {
+  return _cornerCurve;
+}
+void WinView::setCornerCurve(CornerCurve cornerCurve) {
+  // XAML draws circular corners only.
+  _cornerCurve = cornerCurve;
+}
+
+Point3D WinView::getTranslation() {
+  return _translation;
+}
+void WinView::setTranslation(double x, double y, double z) {
+  _translation = Point3D(x, y, z);
+  _native->element.Translation(winrt::Windows::Foundation::Numerics::float3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)});
+}
+Point3D WinView::getScale() {
+  return _scale;
+}
+void WinView::setScale(double x, double y, double z) {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+    throw std::invalid_argument("Invalid scale (" + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(z) +
+                                "): expected finite numbers.");
+  }
+  _scale = Point3D(x, y, z);
+  updateCenterPoint();
+  _native->element.Scale(winrt::Windows::Foundation::Numerics::float3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)});
+}
+double WinView::getRotation() {
+  return _rotation;
+}
+void WinView::setRotation(double degrees) {
+  if (!std::isfinite(degrees)) {
+    throw std::invalid_argument("Invalid rotation " + std::to_string(degrees) + ": expected a finite number.");
+  }
+  _rotation = degrees;
+  updateCenterPoint();
+  _native->element.Rotation(static_cast<float>(degrees));
+}
+void WinView::updateCenterPoint() {
+  // Scale and rotate around the center, like UIKit's default anchor point. Only views that are transformed need it.
+  if (_scale.x == 1 && _scale.y == 1 && _scale.z == 1 && _rotation == 0) {
+    return;
+  }
+  _native->element.CenterPoint(
+      winrt::Windows::Foundation::Numerics::float3{static_cast<float>(_frame.width / 2), static_cast<float>(_frame.height / 2), 0});
+}
+
+bool WinView::getIsUserInteractionEnabled() {
+  return _userInteractionEnabled;
+}
+void WinView::setIsUserInteractionEnabled(bool enabled) {
+  _userInteractionEnabled = enabled;
+  _native->element.IsHitTestVisible(enabled);
+  if (_native->panel != nullptr) {
+    winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(_native->panel)->tappabilityChanged(isTappable());
+  }
+}
+
+void WinView::setHidden(bool hidden) {
+  _native->element.Visibility(hidden ? mux::Visibility::Collapsed : mux::Visibility::Visible);
+}
+
+Frame WinView::getFrame() {
+  return _frame;
+}
+
+Frame WinView::getFrameInWindow() {
+  try {
+    const auto point = _native->element.TransformToVisual(nullptr).TransformPoint({0, 0});
+    return Frame(point.X, point.Y, _frame.width, _frame.height);
+  } catch (const winrt::hresult_error&) {
+    // Not in a live visual tree.
+    return _frame;
+  }
+}
+
+void WinView::setFrame(const Frame& frame) {
+  applyLayoutFrame(frame.x, frame.y, frame.width, frame.height);
+}
+
+static std::shared_ptr<WinView> asWinView(const std::shared_ptr<HybridViewSpec>& view) {
+  auto result = std::dynamic_pointer_cast<WinView>(view);
+  if (result == nullptr) {
+    throw std::invalid_argument("Only WinUI views can be added to a WinUI view.");
+  }
+  return result;
+}
+
+void WinView::appendChild(const std::shared_ptr<HybridViewSpec>& child) {
+  if (_native->panel == nullptr) {
+    throw std::logic_error(std::string(typeName()) + " cannot have children.");
+  }
+  auto view = asWinView(child);
+  // Like AppKit's addSubview: a view that has another parent (or this one) leaves it first.
+  view->detachFromParent();
+  view->_parent = sharedView();
+  _children.push_back(view);
+  _native->panel.Children().Append(view->_native->element);
+  childrenChanged();
+}
+
+void WinView::insertBefore(const std::shared_ptr<HybridViewSpec>& child, const std::shared_ptr<HybridViewSpec>& beforeChild) {
+  if (_native->panel == nullptr) {
+    throw std::logic_error(std::string(typeName()) + " cannot have children.");
+  }
+  auto view = asWinView(child);
+  auto before = asWinView(beforeChild);
+  if (view == before) {
+    return;
+  }
+  if (std::find(_children.begin(), _children.end(), before) == _children.end()) {
+    throw std::invalid_argument("insertBefore: the reference view is not a child of this view.");
+  }
+  // Moving a view, from this parent or another one: detach it first.
+  view->detachFromParent();
+  auto position = std::find(_children.begin(), _children.end(), before);
+  const auto index = static_cast<uint32_t>(position - _children.begin());
+  view->_parent = sharedView();
+  _children.insert(position, view);
+  _native->panel.Children().InsertAt(index, view->_native->element);
+  childrenChanged();
+}
+
+void WinView::removeChild(const std::shared_ptr<HybridViewSpec>& child) {
+  auto view = asWinView(child);
+  auto position = std::find(_children.begin(), _children.end(), view);
+  if (position == _children.end()) {
+    return;
+  }
+  const auto index = static_cast<uint32_t>(position - _children.begin());
+  _children.erase(position);
+  _native->panel.Children().RemoveAt(index);
+  view->_parent.reset();
+  childrenChanged();
+}
+
+void WinView::detachFromParent() {
+  if (auto parent = _parent.lock()) {
+    parent->removeChild(sharedView());
+  }
+}
+
+void WinView::afterUpdate() {}
+
+void WinView::setGestureRecognizers(const std::optional<std::vector<std::shared_ptr<HybridGestureRecognizerSpec>>>& recognizers) {
+  std::vector<std::shared_ptr<HybridTapGestureRecognizer>> taps;
+  if (recognizers.has_value()) {
+    for (const auto& recognizer : *recognizers) {
+      auto tap = std::dynamic_pointer_cast<HybridTapGestureRecognizer>(recognizer);
+      if (tap == nullptr) {
+        throw std::runtime_error("Only TapGestureRecognizer is implemented on Windows yet");
+      }
+      taps.push_back(tap);
+    }
+  }
+  _taps = std::move(taps);
+  updateHitTesting();
+  if (!_taps.empty() && !_native->pressed) {
+    attachPointerHandlers();
+  }
+}
+
+void WinView::attachPointerHandlers() {
+  // Handlers hold the view weakly: a view finalized on another thread keeps its XAML until the UI thread releases it.
+  std::weak_ptr<WinView> weak = sharedView();
+  auto element = _native->element;
+  _native->pressed = element.PointerPressed(winrt::auto_revoke, [weak](auto&&, mux::Input::PointerRoutedEventArgs const& args) {
+    auto self = weak.lock();
+    if (self == nullptr || !self->isTappable()) {
+      return;
+    }
+    // A tap is the primary button (touch and pen contacts report as it); right and middle clicks are not taps.
+    if (args.GetCurrentPoint(self->_native->element).Properties().PointerUpdateKind() != winrt::Microsoft::UI::Input::PointerUpdateKind::LeftButtonPressed) {
+      return;
+    }
+    self->_native->isPressed = self->_native->element.CapturePointer(args.Pointer());
+    for (auto& tap : self->_taps) {
+      tap->setPressed(true);
+    }
+    args.Handled(true);
+  });
+  _native->released = element.PointerReleased(winrt::auto_revoke, [weak](auto&&, mux::Input::PointerRoutedEventArgs const& args) {
+    auto self = weak.lock();
+    if (self == nullptr || !self->_native->isPressed) {
+      return;
+    }
+    self->_native->isPressed = false;
+    self->_native->element.ReleasePointerCapture(args.Pointer());
+    for (auto& tap : self->_taps) {
+      tap->setPressed(false);
+    }
+    const auto point = args.GetCurrentPoint(self->_native->element).Position();
+    const auto size = self->_native->element.ActualSize();
+    if (point.X >= 0 && point.Y >= 0 && point.X <= size.x && point.Y <= size.y) {
+      self->fireTap();
+    }
+    args.Handled(true);
+  });
+  auto cancel = [weak](auto&&, auto&&) {
+    if (auto self = weak.lock()) {
+      self->_native->isPressed = false;
+      for (auto& tap : self->_taps) {
+        tap->setPressed(false);
+      }
+    }
+  };
+  _native->captureLost = element.PointerCaptureLost(winrt::auto_revoke, cancel);
+  _native->canceled = element.PointerCanceled(winrt::auto_revoke, cancel);
+}
+
+void WinView::updateHitTesting() {
+  updateBackground();
+  if (_native->panel == nullptr) {
+    return;
+  }
+  auto* panel = winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(_native->panel);
+  panel->setHandCursor(!_taps.empty());
+  if (!_taps.empty()) {
+    mux::Automation::AutomationProperties::SetName(_native->panel, toHString(accessibleText()));
+  } else {
+    _native->panel.ClearValue(mux::Automation::AutomationProperties::NameProperty());
+  }
+  // The panel's automation peer reads the tappability when UIA asks; tell clients that cached the old answer.
+  panel->tappabilityChanged(isTappable());
+}
+
+bool WinView::isTappable() const {
+  return !_taps.empty() && _userInteractionEnabled;
+}
+
+void WinView::fireTap() {
+  auto self = sharedView();
+  auto taps = _taps;
+  for (auto& tap : taps) {
+    if (!tap->getIsEnabled()) {
+      continue;
+    }
+    try {
+      tap->fire(self);
+    } catch (...) {
+      // A throwing JS handler must not unwind into XAML's event dispatch.
+      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    }
+  }
+}
+
+std::string WinView::accessibleText() const {
+  std::string text = ownText();
+  for (const auto& child : _children) {
+    const auto childText = child->accessibleText();
+    if (childText.empty()) {
+      continue;
+    }
+    if (!text.empty()) {
+      text += ' ';
+    }
+    text += childText;
+  }
+  return text;
+}
+
+void WinView::accessibleTextChanged() {
+  for (auto view = sharedView(); view != nullptr; view = view->_parent.lock()) {
+    if (!view->isTappable()) {
+      continue;
+    }
+    // The panel carries the name and the peer (updateHitTesting); a tab container's element is a Grid around it.
+    const mux::FrameworkElement element = view->_native->panel != nullptr ? view->_native->panel.as<mux::FrameworkElement>() : view->_native->element;
+    const auto previous = mux::Automation::AutomationProperties::GetName(element);
+    const auto name = toHString(view->accessibleText());
+    if (name == previous) {
+      continue;
+    }
+    mux::Automation::AutomationProperties::SetName(element, name);
+    // Screen readers that show the button's name learn about the new text.
+    if (auto peer = mux::Automation::Peers::FrameworkElementAutomationPeer::FromElement(element)) {
+      peer.RaisePropertyChangedEvent(mux::Automation::AutomationElementIdentifiers::NameProperty(), winrt::box_value(previous), winrt::box_value(name));
+    }
+  }
+}
+
+} // namespace margelo::nitro::renderer

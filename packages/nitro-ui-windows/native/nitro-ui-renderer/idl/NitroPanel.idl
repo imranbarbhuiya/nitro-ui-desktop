@@ -1,0 +1,12 @@
+namespace NitroWin
+{
+    // The native element behind every NitroUI container view. Children are placed at the frames Starlight computed
+    // (MeasureOverride/ArrangeOverride). Derives from Grid (still a Panel) so one element draws background, border and
+    // corner radius, which a plain Panel subclass cannot. [default_interface] because MIDL rejects a composable runtime
+    // class without members otherwise (MIDL5053).
+    [default_interface]
+    runtimeclass NitroPanel : Microsoft.UI.Xaml.Controls.Grid
+    {
+        NitroPanel();
+    }
+}

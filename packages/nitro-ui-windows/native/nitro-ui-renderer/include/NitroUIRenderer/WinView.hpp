@@ -1,0 +1,196 @@
+#pragma once
+
+#include <NitroLayout/Layout.h>
+#include <NitroUIRenderer/HybridViewStub.hpp>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace margelo::nitro::renderer {
+
+struct NativeElement;
+class HybridTapGestureRecognizer;
+
+/**
+ Shared base of every WinUI-backed NitroUI view. A container is a `NitroWin.NitroPanel` (a Grid subclass placing its
+ children at their Starlight frames), a label is a `TextBlock`, an image an `Image`. NitroUI points are WinUI DIPs.
+
+ Create, use and destroy the XAML side on the UI thread only. Hermes finalizes HybridObjects on its own thread, so the
+ destructor hands the XAML element and the Starlight node to the UI thread instead of releasing them itself.
+ */
+class WinView : public HybridViewStub {
+public:
+  enum class Kind { Container, Label, Image };
+  explicit WinView(Kind kind);
+  ~WinView() override;
+
+  // View
+  std::optional<std::shared_ptr<HybridViewSpec>> getParent() override;
+  EdgeInsets getSafeAreaInsets() override;
+  double getLayoutNodePtr() override;
+  bool getClipsToBounds() override;
+  void setClipsToBounds(bool clipsToBounds) override;
+  std::optional<double> getBackgroundColor() override;
+  void setBackgroundColor(const std::optional<double>& color) override;
+  double getOpacity() override;
+  void setOpacity(double opacity) override;
+  std::optional<double> getBorderWidth() override;
+  void setBorderWidth(const std::optional<double>& borderWidth) override;
+  std::optional<double> getBorderColor() override;
+  void setBorderColor(const std::optional<double>& color) override;
+  double getCornerRadius() override;
+  void setCornerRadius(double cornerRadius) override;
+  std::vector<Corner> getMaskedCorners() override;
+  void setMaskedCorners(const std::vector<Corner>& maskedCorners) override;
+  CornerCurve getCornerCurve() override;
+  void setCornerCurve(CornerCurve cornerCurve) override;
+  Point3D getTranslation() override;
+  void setTranslation(double x, double y, double z) override;
+  Point3D getScale() override;
+  void setScale(double x, double y, double z) override;
+  double getRotation() override;
+  void setRotation(double degrees) override;
+  bool getIsUserInteractionEnabled() override;
+  void setIsUserInteractionEnabled(bool isUserInteractionEnabled) override;
+  void setHidden(bool hidden) override;
+  Frame getFrame() override;
+  Frame getFrameInWindow() override;
+  void setFrame(const Frame& frame) override;
+  void appendChild(const std::shared_ptr<HybridViewSpec>& child) override;
+  void insertBefore(const std::shared_ptr<HybridViewSpec>& child, const std::shared_ptr<HybridViewSpec>& beforeChild) override;
+  void removeChild(const std::shared_ptr<HybridViewSpec>& child) override;
+  void afterUpdate() override;
+  void setGestureRecognizers(const std::optional<std::vector<std::shared_ptr<HybridGestureRecognizerSpec>>>& gestureRecognizers) override;
+
+  // Windows side. UI thread only.
+  NativeElement& native() {
+    return *_native;
+  }
+  Kind kind() const {
+    return _kind;
+  }
+  const std::vector<std::shared_ptr<WinView>>& children() const {
+    return _children;
+  }
+  /** The frame Starlight (or `setFrame`) gave this view, in points relative to its parent. */
+  const Frame& frame() const {
+    return _frame;
+  }
+  std::shared_ptr<WinView> sharedView() {
+    return std::dynamic_pointer_cast<WinView>(shared_from_this());
+  }
+  std::shared_ptr<WinView> parentView() const {
+    return _parent.lock();
+  }
+  NLNodeRef node() const {
+    return _node;
+  }
+  bool isTappable() const;
+  /** Fires every enabled tap recognizer, as a pointer release inside the view or a UIA Invoke does. */
+  void fireTap();
+  /** Text of this view and its descendants, the UIA name of tappable views. */
+  std::string accessibleText() const;
+  virtual std::string ownText() const {
+    return {};
+  }
+  /** The class name the frame dump and the automation peer report, such as `ContainerView`. */
+  virtual const char* typeName() const {
+    return "View";
+  }
+  /**
+   Makes the XAML panel take the size its own XAML parent offers instead of its Starlight frame: the root view of a
+   window, and the content area of a tab navigator.
+   */
+  void setFillsAvailableSize(bool fills) {
+    _fillsAvailableSize = fills;
+  }
+  bool fillsAvailableSize() const {
+    return _fillsAvailableSize;
+  }
+  /** Paints the system window background (light or dark with the theme) while no background color is set. */
+  void setUsesSystemBackground(bool uses);
+  /** Re-applies theme-dependent colors after the app's light/dark theme changed. */
+  virtual void themeChanged();
+  /** Sets the frame from layout, invalidating the XAML layout of the parent when it changed. */
+  void applyLayoutFrame(double x, double y, double width, double height);
+  /** Keeps the UIA names of tappable ancestors in sync after a descendant's text changed. */
+  void accessibleTextChanged();
+
+protected:
+  /** Called after the frame changed. */
+  virtual void frameChanged() {}
+  /** Called after a child was added, moved or removed. */
+  virtual void childrenChanged() {}
+  void updateBackground();
+
+  std::unique_ptr<NativeElement> _native;
+
+private:
+  static void onFrame(void* context, float x, float y, float width, float height);
+  void invalidateParentLayout();
+  void updateCenterPoint();
+  /** Removes this view from its parent, if it has one. */
+  void detachFromParent();
+  void updateHitTesting();
+  void attachPointerHandlers();
+
+  Kind _kind;
+  NLNodeRef _node;
+  std::weak_ptr<WinView> _parent;
+  std::vector<std::shared_ptr<WinView>> _children;
+  std::vector<std::shared_ptr<HybridTapGestureRecognizer>> _taps;
+  Frame _frame{0, 0, 0, 0};
+  std::optional<double> _backgroundColor;
+  std::optional<double> _borderWidth;
+  std::optional<double> _borderColor;
+  double _cornerRadius = 0;
+  std::vector<Corner> _maskedCorners;
+  CornerCurve _cornerCurve = CornerCurve::CIRCULAR;
+  Point3D _translation{0, 0, 0};
+  Point3D _scale{1, 1, 1};
+  double _rotation = 0;
+  bool _clipsToBounds = false;
+  bool _userInteractionEnabled = true;
+  bool _fillsAvailableSize = false;
+  bool _usesSystemBackground = false;
+};
+
+/** Process-wide WinUI state of the renderer. UI thread only, except where noted. */
+struct WinContext {
+  /** Pixels per point: the window's XamlRoot.RasterizationScale times the test scale. */
+  static double scale();
+  static void setScale(double scale);
+  /** An extra content scale that emulates another display scale in tests (`scale` test step). */
+  static double testScale();
+  static void setTestScale(double scale);
+  /** Every live view. Any thread (the registry is locked); `visit` must not create or destroy views. */
+  static void forEachView(const std::function<void(WinView&)>& visit);
+  static size_t liveViewCount();
+  static void registerView(WinView* view);
+  static void unregisterView(WinView* view);
+  /** Whether the app's current theme is dark. */
+  static bool isDark();
+  /** Called by the window when its effective theme changed: updates views and notifies Appearance listeners. */
+  static void setDark(bool dark);
+  /** Appearance listeners, fired on the UI thread after the theme changed. */
+  static int addThemeListener(std::function<void(bool dark)> listener);
+  static void removeThemeListener(int id);
+  /**
+   How views released their XAML: `hopped` counts views finalized on another thread whose XAML was moved to the UI
+   thread, `wrongThread` counts XAML releases that ran off the UI thread (always 0 unless something is broken), and
+   `leaked` counts views and windows whose XAML could not be released because the UI thread was already gone.
+   */
+  struct ReleaseStats {
+    size_t released = 0;
+    size_t hopped = 0;
+    size_t wrongThread = 0;
+    size_t leaked = 0;
+  };
+  static ReleaseStats releaseStats();
+  static void noteRelease(bool hopped, bool onUIThread);
+  static void noteLeak();
+};
+
+} // namespace margelo::nitro::renderer

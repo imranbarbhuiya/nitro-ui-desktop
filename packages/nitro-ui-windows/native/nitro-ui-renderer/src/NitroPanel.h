@@ -1,0 +1,37 @@
+#pragma once
+
+#include "NitroPanel.g.h"
+#include <atomic>
+
+namespace margelo::nitro::renderer {
+class WinView;
+}
+
+namespace winrt::NitroWin::implementation {
+
+struct NitroPanel : NitroPanelT<NitroPanel> {
+  NitroPanel() = default;
+
+  winrt::Windows::Foundation::Size MeasureOverride(winrt::Windows::Foundation::Size const& availableSize);
+  winrt::Windows::Foundation::Size ArrangeOverride(winrt::Windows::Foundation::Size const& finalSize);
+  winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationPeer OnCreateAutomationPeer();
+
+  /**
+   The view this panel belongs to. Set on the UI thread when the view is created; cleared by `~WinView` on whatever
+   thread finalizes the view (an atomic store, no XAML call), so layout and UIA never see a destroyed view.
+   */
+  std::atomic<margelo::nitro::renderer::WinView*> owner{nullptr};
+  /** UIElement.ProtectedCursor is protected: only the element itself may set it. */
+  void setHandCursor(bool hand);
+  /** Tells UIA clients that the view gained or lost its tap recognizers or its interaction. UI thread. */
+  void tappabilityChanged(bool tappable);
+
+private:
+  bool _tappable = false;
+};
+
+} // namespace winrt::NitroWin::implementation
+
+namespace winrt::NitroWin::factory_implementation {
+struct NitroPanel : NitroPanelT<NitroPanel, implementation::NitroPanel> {};
+} // namespace winrt::NitroWin::factory_implementation

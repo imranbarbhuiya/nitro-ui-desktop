@@ -189,6 +189,131 @@ jobs:
         working-directory: apps/cross-platform-example
         run: NITRO_MACOS_SELF_TEST=1 bun run nitro-ui-macos run --attach --skip-build --release
 
+  windows:
+    name: Windows target, example Debug/Release self-tests
+    # A GitHub-hosted runner, so fork pull requests run here too.
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The runtime nitro-ui-windows apps bootstrap (WINDOWS_APP_SDK_VERSION in packages/nitro-ui-windows/src/windowsAppSdk.ts).
+      WINDOWS_APP_RUNTIME_URL: https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-x64.exe
+      WINDOWS_APP_RUNTIME_SHA256: 868f590fb7c3d714f00de4131b2c2b7108147fe3f52e4c6cb00a343918305f4f
+    steps:
+      - name: Configure git (no line ending conversion, long paths)
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
+      - name: Enable long paths
+        shell: pwsh
+        run: New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -PropertyType DWord -Force | Out-Null
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - run: bun run typecheck
+
+      - run: bun run test
+
+      # nitro-ui-windows builds with Visual Studio's clang. The runner image's Visual Studio (2026 on windows-2025) may not
+      # have the clang component; add it then (the runner is an administrator, and nothing else uses this Visual Studio).
+      - name: Ensure Visual Studio has the C++ Clang Compiler for Windows
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $cpp = 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
+          $clang = 'Microsoft.VisualStudio.Component.VC.Llvm.Clang'
+          $path = & $vswhere -products * -latest -requires $cpp -property installationPath
+          if (-not $path) { throw 'No Visual Studio with the C++ x64 tools on this runner.' }
+          & $vswhere -products * -latest -requires $cpp -property displayName
+          & $vswhere -products * -latest -requires $cpp -property installationVersion
+          if (-not (& $vswhere -products * -latest -requires $cpp $clang -property installationPath)) {
+            Write-Host "Adding $clang to $path"
+            $setup = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\setup.exe'
+            $arguments = @('modify', '--installPath', "`"$path`"", '--add', $clang, '--add', 'Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset', '--quiet', '--norestart', '--nocache')
+            $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
+            # 3010: installed, a restart is recommended (not needed for the compiler).
+            if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) { throw "The Visual Studio Installer exited with $($process.ExitCode)." }
+            if (-not (& $vswhere -products * -latest -requires $cpp $clang -property installationPath)) { throw "$clang is still missing." }
+          }
+
+      - name: Install the Windows App Runtime
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'WindowsAppRuntimeInstall-x64.exe'
+          Invoke-WebRequest -Uri $env:WINDOWS_APP_RUNTIME_URL -OutFile $installer
+          $hash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash
+          if ($hash -ne $env:WINDOWS_APP_RUNTIME_SHA256) { throw "The Windows App Runtime installer has SHA-256 $hash, expected $env:WINDOWS_APP_RUNTIME_SHA256." }
+          $process = Start-Process -FilePath $installer -ArgumentList '--quiet' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "The Windows App Runtime installer exited with $($process.ExitCode)." }
+          Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.2*' | Format-Table Name, Version, Architecture
+
+      - name: Check the toolchain
+        working-directory: apps/windows-example
+        run: bun run nitro-ui-windows doctor
+
+      # Pinned and hash-checked by prepare; cached so CI doesn't depend on nuget.org. Build directories are not cached:
+      # Ninja compares timestamps, and a fresh checkout makes every source newer than any restored object.
+      - name: Restore Windows App SDK packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/nitro-ui-windows/nuget
+          key: windows-app-sdk-${{ hashFiles('packages/nitro-ui-windows/src/windowsAppSdk.ts') }}
+
+      - name: Build Debug windows-example
+        working-directory: apps/windows-example
+        run: bun run nitro-ui-windows build
+
+      - name: Run Debug self-test
+        working-directory: apps/windows-example
+        # The self-test ends itself within 90 s; this bounds a hang before it starts (a launch that never shows a window).
+        timeout-minutes: 10
+        run: |
+          NITRO_WINDOWS_SELF_TEST=1 \
+            NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-debug-selftest.json" \
+            NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-debug-screenshots" \
+            bun run nitro-ui-windows run --attach --skip-build
+
+      - name: Build Release windows-example
+        working-directory: apps/windows-example
+        run: bun run nitro-ui-windows build --release
+
+      - name: Run Release self-test
+        working-directory: apps/windows-example
+        # The self-test ends itself within 90 s; this bounds a hang before it starts (a launch that never shows a window).
+        timeout-minutes: 10
+        run: |
+          NITRO_WINDOWS_SELF_TEST=1 \
+            NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-release-selftest.json" \
+            NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-release-screenshots" \
+            bun run nitro-ui-windows run --attach --skip-build --release
+
+      - name: Verify the Release build has no development-only code
+        working-directory: apps/windows-example
+        run: bun run check:release
+
+      - name: Upload self-test results, screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-example-self-test-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/windows-*-selftest.json
+            ${{ runner.temp }}/windows-*-screenshots
+            apps/windows-example/.nitro/windows/logs
+          if-no-files-found: ignore
+          retention-days: 7
+
   consumer-tarballs:
     name: Pack tarballs and build fresh create-nitro-ui@0.5.0 app
     # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.

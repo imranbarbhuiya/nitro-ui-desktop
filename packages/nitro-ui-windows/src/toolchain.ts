@@ -132,7 +132,7 @@ export async function readRegistryValue(key: string, name: string): Promise<stri
   return parseRegQuery(result.stdout, name)
 }
 
-/** The installed Windows SDK versions (`10.0.x.y`) that have headers, x64 libraries, and union metadata, newest first. */
+/** The installed Windows SDK versions (`10.0.x.y`) that have headers, x64 libraries, union metadata and midl, newest first. */
 export async function installedWindowsSdks(kitsRoot: string): Promise<string[]> {
   let entries: string[]
   try {
@@ -147,6 +147,7 @@ export async function installedWindowsSdks(kitsRoot: string): Promise<string[]> 
       win32.join(kitsRoot, 'Include', version, 'um', 'windows.h'),
       win32.join(kitsRoot, 'Lib', version, 'um', 'x64', 'kernel32.lib'),
       win32.join(kitsRoot, 'UnionMetadata', version, 'Windows.winmd'),
+      win32.join(kitsRoot, 'bin', version, 'x64', 'midl.exe'),
     ]
     if ((await Promise.all(required.map((path) => fileExists(path)))).every(Boolean)) complete.push(version)
   }
@@ -195,12 +196,12 @@ export interface DevEnvironment {
  */
 export async function developerEnvironment(cachePath: string): Promise<DevEnvironment> {
   if (process.platform !== 'win32') {
-    throw new Error('nitro-ui-windows native builds need Windows 10 or 11 (x64) with Visual Studio 2022 Build Tools. Run `nitro-ui-windows doctor` on the Windows machine.')
+    throw new Error('nitro-ui-windows native builds need Windows 10 or 11 (x64) with Visual Studio 2022 or 2026 (or their Build Tools). Run `nitro-ui-windows doctor` on the Windows machine.')
   }
   const visualStudio = await findVisualStudio([VS_CPP_COMPONENT, VS_CLANG_COMPONENT])
   if (visualStudio === undefined) {
     throw new Error(
-      'Visual Studio 2022 (or Build Tools) with "C++ x64/x86 build tools" and "C++ Clang Compiler for Windows" was not found. ' +
+      'Visual Studio 2022 or 2026 (or Build Tools) with "C++ x64/x86 build tools" and "C++ Clang Compiler for Windows" was not found. ' +
       'Run `nitro-ui-windows doctor` for details.',
     )
   }

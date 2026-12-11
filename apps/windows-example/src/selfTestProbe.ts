@@ -1,0 +1,98 @@
+import { Linking } from 'nitro-links'
+import { Platform } from 'nitro-ui-core'
+import { Appearance, type ViewController } from 'nitro-ui-renderer'
+
+/** One JS-side check, read by the native self-test (windows/native/SelfTest.cpp) through `globalThis.nitroWindowsExample`. */
+export interface ProbeCheck {
+  name: string
+  passed: boolean
+  detail: string
+}
+
+export interface ProbeReport {
+  checks: ProbeCheck[]
+  /** Every color scheme `Appearance` reported to its listener, in order. */
+  appearanceEvents: string[]
+  colorScheme: string
+  /** Linking.openURL outcomes for URLs it must refuse, once `checkLinks` ran. */
+  links: LinkOutcome[]
+}
+
+/** What Linking.openURL did with a URL: `refused` with its message, or `opened` (a failure for these URLs). */
+export interface LinkOutcome {
+  url: string
+  outcome: 'pending' | 'refused' | 'opened'
+  message: string
+}
+
+/**
+ * URLs Linking.openURL must refuse without opening anything: a file URL (any case; to a path that does not exist, so a
+ * regression opens nothing), a shell: URL, a bare name and a search-ms: URL.
+ */
+const refusedUrls = ['file:///C:/nitro-selftest-missing.exe', 'FILE:///C:/nitro-selftest-missing.exe', 'shell:startup', 'nitro-selftest-missing.exe', 'search-ms:query=nitro']
+
+interface ProbeGlobal {
+  nitroWindowsExample?: { report: () => ProbeReport; checkLinks: () => void }
+}
+
+/**
+ * Records what JS observes while the app runs (animation frames, timers, appearance changes) and exposes it to the
+ * native self-test. Costs one listener and one frame callback, so it is installed in every build.
+ */
+export function installSelfTestProbe(controller: ViewController): void {
+  const appearanceEvents: string[] = []
+  let animationFrames = 0
+  let timerFired = false
+  Appearance.addOnColorSchemeChangedListener((colorScheme) => {
+    appearanceEvents.push(colorScheme)
+  })
+  const countFrame = () => {
+    animationFrames++
+    if (animationFrames < 3) requestAnimationFrame(countFrame)
+  }
+  requestAnimationFrame(countFrame)
+  setTimeout(() => {
+    timerFired = true
+  }, 10)
+
+  let links: LinkOutcome[] = []
+  const checkLinks = (): void => {
+    links = refusedUrls.map((url) => ({ url: url, outcome: 'pending', message: '' }))
+    for (const entry of links) {
+      const refuse = (error: unknown) => {
+        entry.outcome = 'refused'
+        entry.message = error instanceof Error ? error.message : String(error)
+      }
+      try {
+        Linking.openURL(entry.url).then(() => {
+          entry.outcome = 'opened'
+        }, refuse)
+      } catch (error) {
+        refuse(error)
+      }
+    }
+  }
+
+  const report = (): ProbeReport => {
+    const frame = controller.view.getFrame()
+    const colorScheme = Appearance.getColorScheme()
+    const os = String(Platform.OS)
+    return {
+      checks: [
+        { name: 'Platform.OS is windows', passed: os === 'windows', detail: os },
+        { name: 'requestAnimationFrame ticks', passed: animationFrames >= 3, detail: `${animationFrames} frames` },
+        { name: 'setTimeout fires', passed: timerFired, detail: String(timerFired) },
+        { name: 'Appearance.getColorScheme is light or dark', passed: colorScheme === 'light' || colorScheme === 'dark', detail: colorScheme },
+        {
+          name: 'root view has the window size',
+          passed: frame.width > 0 && frame.height > 0,
+          detail: `${frame.width}x${frame.height}`,
+        },
+      ],
+      appearanceEvents: [...appearanceEvents],
+      colorScheme: colorScheme,
+      links: links.map((entry) => ({ ...entry })),
+    }
+  }
+  ;(globalThis as ProbeGlobal).nitroWindowsExample = { report: report, checkLinks: checkLinks }
+}

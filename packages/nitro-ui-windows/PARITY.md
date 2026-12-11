@@ -1,0 +1,386 @@
+# NitroUI 0.5.0 Windows Feature Parity (preview)
+
+A starter matrix: every member of every Nitrogen spec in NitroUI `0.5.0` (the same list as the [macOS matrix](../nitro-ui-macos/PARITY.md)) and what `nitro-ui-windows` does with it. Classes without a Windows implementation are generated stubs whose members throw `<Class>.<member> is not implemented on Windows yet`.
+
+Status legend:
+- `works`: matches iOS behavior on Windows
+- `Windows equivalent`: implemented with WinUI 3 / Win32 semantics
+- `no-op by design`: accepted without throwing where the concept does not apply to Windows
+- `partial`: accepted, but only part of the behavior is there yet (the note says which part)
+- `missing`: throws `not implemented on Windows yet`
+
+Totals: 115 `works`, 5 `Windows equivalent`, 166 `missing`, 25 `partial`, 14 `no-op by design`.
+
+## nitro-ui-core
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `AnimationFrameScheduler` | `constructor` | `works` | Ticks on `CompositionTarget::Rendering` in the WinUI host |
+| `AnimationFrameScheduler` | `requestAnimationFrame()` | `works` | Ticks on `CompositionTarget::Rendering` in the WinUI host |
+| `AnimationFrameScheduler` | `cancelAnimationFrame()` | `works` | Ticks on `CompositionTarget::Rendering` in the WinUI host |
+| `Logger` | `static debug()` | `works` | `OutputDebugString` and stderr |
+| `Logger` | `static info()` | `works` | `OutputDebugString` and stderr |
+| `Logger` | `static warn()` | `works` | `OutputDebugString` and stderr |
+| `Logger` | `static error()` | `works` | `OutputDebugString` and stderr |
+| `NativeURL` | `static parse()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `static canParse()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `origin` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `href` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `setHref()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `protocol` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `username` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `password` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `host` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `hostname` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `port` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `pathname` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `search` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURL` | `hash` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURLSearchParams` | `constructor` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURLSearchParams` | `size` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURLSearchParams` | `reset()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURLSearchParams` | `append()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURLSearchParams` | `remove()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURLSearchParams` | `get()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURLSearchParams` | `getAll()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURLSearchParams` | `has()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURLSearchParams` | `set()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURLSearchParams` | `sort()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURLSearchParams` | `serialize()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `NativeURLSearchParams` | `entry()` | `works` | Upstream portable C++ (Ada), compiled unchanged |
+| `Performance` | `constructor` | `works` | `QueryPerformanceCounter` monotonic clock |
+| `Performance` | `timeOrigin` | `works` | `QueryPerformanceCounter` monotonic clock |
+| `Performance` | `now()` | `works` | `QueryPerformanceCounter` monotonic clock |
+| `Platform` | `static OS` | `Windows equivalent` | Native returns `ios`; the bundler plugin replaces static and runtime `Platform.OS` with `'windows'` |
+| `Timers` | `constructor` | `works` | Thread-pool timers that post to the UI thread |
+| `Timers` | `setTimeout()` | `works` | Thread-pool timers that post to the UI thread |
+| `Timers` | `clearTimeout()` | `works` | Thread-pool timers that post to the UI thread |
+| `Timers` | `setInterval()` | `works` | Thread-pool timers that post to the UI thread |
+| `Timers` | `clearInterval()` | `works` | Thread-pool timers that post to the UI thread |
+
+## nitro-links
+
+`prepare` links the package when the app depends on it, with a Win32 `HybridLinking`.
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `Linking` | `static openURL()` | `works` | `Windows.System.Launcher`; an elevated process opens only http, https and mailto URLs, through Explorer's `ShellExecute` with the canonical URI, so the browser or mail client runs unelevated (refused when Explorer is not running; resolves once Explorer has the URL). Like macOS, rejects file URLs (pointing to `DesktopShell.openPath`), and also `shell:` URLs, schemes Windows opens with system tools that can run code (`search-ms`, `search`, `ms-msdt`, `ms-officecmd`, `its`, `ms-its`, `mk`, `hcp`, `ms-appinstaller`, `ms-cxh`, `ms-cxh-full`), mailto URLs with an `attach` or `attachment` field, URLs with whitespace, control characters or a raw `"`, URLs over 32 KB, and scheme-less strings. The scheme list is best effort: apps should allowlist the schemes they expect in untrusted input |
+
+## nitro-ui-runtime
+
+`nitro-ui-runtime` defines no `.nitro.ts` HybridObject specs. On Windows its native side is this package's:
+
+| Component | Status | Notes |
+| --- | --- | --- |
+| `JSRuntime` | `Windows equivalent` | `native/nitro-ui-runtime`: Hermes (static VM, no Intl) with the Static Hermes framework unit compiled into Release executables |
+| App host | `Windows equivalent` | `native/host/main.cpp`: an unpackaged WinUI 3 app (Windows App SDK bootstrapper, `Application` and `Window` in code, `XamlControlsResources`, no `resources.pri`) that tears the runtime down on the UI thread |
+| JS globals (`console`, `URL`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed by the upstream `nitro-ui-runtime` JS entry; `fetch` and `WebSocket` need `nitro-networking`, which is stubbed |
+
+## nitro-networking
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `FetchCancellation` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `FetchCancellation` | `cancelled` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `FetchCancellation` | `cancel()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Networking` | `static fetch()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `headers` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `headerEntries` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `status` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `ok` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `statusText` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `url` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `redirected` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `type` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `bodyUsed` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `arrayBuffer()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `json()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `text()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `readBodyChunk()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Response` | `cancelBody()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `WebSocket` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `WebSocket` | `send()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `WebSocket` | `close()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `WebSocket` | `addOnOpenedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `WebSocket` | `addOnMessageReceivedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `WebSocket` | `addOnClosedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `WebSocket` | `addOnErrorListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+
+## nitro-ui-dev
+
+No dev tools on Windows yet: Debug builds load `main.js` from next to the executable and have no dev server, dev menu or error overlay.
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `DevBundles` | `static getServerURL()` | `missing` | Not on Windows yet |
+| `DevBundles` | `static isSavedBundle()` | `missing` | Not on Windows yet |
+| `DevBundles` | `static hasAppBundle()` | `missing` | Not on Windows yet |
+| `DevBundles` | `static showLauncher()` | `missing` | Not on Windows yet |
+| `DevBundles` | `static openAfterRestart()` | `missing` | Not on Windows yet |
+| `DevBundles` | `static hideLauncher()` | `missing` | Not on Windows yet |
+| `DevErrors` | `static setOnReload()` | `missing` | Not on Windows yet |
+| `DevErrors` | `static configure()` | `missing` | Not on Windows yet |
+| `DevErrors` | `static show()` | `missing` | Not on Windows yet |
+| `DevErrors` | `static hide()` | `missing` | Not on Windows yet |
+| `DevErrors` | `static showBuildError()` | `missing` | Not on Windows yet |
+| `DevErrors` | `static hideBuildError()` | `missing` | Not on Windows yet |
+| `DevLoadingView` | `static showReload()` | `missing` | Not on Windows yet |
+| `DevLoadingView` | `static showRefresh()` | `missing` | Not on Windows yet |
+| `DevLoadingView` | `static hide()` | `missing` | Not on Windows yet |
+| `DevMenu` | `static setOnSwitchServer()` | `missing` | Not on Windows yet |
+| `DevMenu` | `static setConnected()` | `missing` | Not on Windows yet |
+| `DevMenu` | `static toggle()` | `missing` | Not on Windows yet |
+| `DevMenu` | `static hide()` | `missing` | Not on Windows yet |
+| `DevToast` | `static show()` | `missing` | Not on Windows yet |
+| `DevToast` | `static hide()` | `missing` | Not on Windows yet |
+
+## nitro-ui-glass
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `LiquidGlass` | `static isSupported` | `Windows equivalent` | Returns `false`, so apps use their non-glass fallback |
+| `NativeLiquidGlassContainerView` | `constructor` | `works` | A plain container |
+| `NativeLiquidGlassContainerView` | `spacing` | `partial` | Stored: no glass material on Windows yet |
+| `NativeLiquidGlassView` | `constructor` | `works` | A plain container: no glass material on Windows yet; the props are stored |
+| `NativeLiquidGlassView` | `effect` | `partial` | Stored: no glass material on Windows yet |
+| `NativeLiquidGlassView` | `interactive` | `partial` | Stored: no glass material on Windows yet |
+| `NativeLiquidGlassView` | `tintColor` | `partial` | Stored: no glass material on Windows yet |
+| `NativeLiquidGlassView` | `colorScheme` | `partial` | Stored: no glass material on Windows yet |
+| `NativeLiquidGlassView` | `animated` | `partial` | Stored: no glass material on Windows yet |
+| `NativeLiquidGlassView` | `animationDuration` | `partial` | Stored: no glass material on Windows yet |
+
+## nitro-ui-navigation
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `NavigationScreen` | `constructor` | `works` | Owns a `HybridViewController` and paints the Windows window background for the theme |
+| `NavigationScreen` | `viewController` | `works` | Sized by the tab content area |
+| `NavigationScreen` | `headerShown` | `partial` | Stored: no stack header on Windows yet |
+| `NavigationScreen` | `presentation` | `partial` | Stored: no stack or modal presentation on Windows yet |
+| `NavigationScreen` | `onAndroidBackPress` | `no-op by design` | Android-only |
+| `NavigationScreen` | `androidBackTransition` | `no-op by design` | Android-only |
+| `NavigationScreen` | `title` | `works` | The tab title |
+| `NavigationScreen` | `headerTintColor` | `partial` | Stored: no stack header on Windows yet |
+| `NavigationScreen` | `sharedElementId` | `partial` | Stored: no shared element transitions on Windows yet |
+| `NavigationScreen` | `tabBarImage` | `partial` | Stored; the tab bar shows titles only |
+| `NavigationScreen` | `tabBarSFSymbol` | `no-op by design` | iOS-only |
+| `NavigationScreen` | `tabBarBadge` | `Windows equivalent` | Shown after the tab title, as `Title (badge)` |
+| `NavigationScreen` | `sheetAllowedDetents` | `partial` | Stored: no sheets on Windows yet |
+| `NavigationScreen` | `sheetInitialDetentIndex` | `partial` | Stored: no sheets on Windows yet |
+| `NavigationScreen` | `sheetGrabberVisible` | `partial` | Stored: no sheets on Windows yet |
+| `NavigationScreen` | `sheetCornerRadius` | `partial` | Stored: no sheets on Windows yet |
+| `NavigationSharedElement` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSharedElement` | `sharedElementId` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `attachTo()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `removeFromParent()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `isCollapsed` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `addOnCollapsedChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `addOnPopListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `restoreScreens()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `prefersCollapsed` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `preferredDisplayMode` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `displayMode` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `addOnDisplayModeChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `showSidebar()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `hideSidebar()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `preferredSplitBehavior` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `showsSidebarToggle` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `preferredSidebarWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `minimumSidebarWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `maximumSidebarWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `inspectorVisible` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `addOnInspectorHiddenListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `preferredInspectorWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationSplit` | `minimumDetailWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationStack` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationStack` | `attachTo()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationStack` | `removeFromParent()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationStack` | `addOnPopListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationTabs` | `constructor` | `Windows equivalent` | A WinUI `SelectorBar` above the selected screen |
+| `NavigationTabs` | `attachTo()` | `no-op by design` | The tabs are already in the parent controller's view tree |
+| `NavigationTabs` | `removeFromParent()` | `no-op by design` | Removing the view from its parent detaches it |
+| `NavigationTabs` | `selectedIndex` | `works` | Shows the selected screen and selects its `SelectorBar` item |
+| `NavigationTabs` | `addOnTabSelectedListener()` | `works` | Emits when the user selects a tab (pointer, keyboard or UI Automation) |
+
+## nitro-ui-renderer
+
+| Spec | Member | Status | Notes |
+| --- | --- | --- | --- |
+| `Animator` | `startAnimation()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Animator` | `pauseAnimation()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Animator` | `stopAnimation()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Appearance` | `constructor` | `works` | Follows the window theme (`ActualThemeChanged`) and the system setting (`UISettings.ColorValuesChanged`) |
+| `Appearance` | `getColorScheme()` | `works` | Returns `'light'` or `'dark'` |
+| `Appearance` | `addOnColorSchemeChangedListener()` | `works` | Emits after the app theme changed, on the UI thread |
+| `Appearance` | `setColorScheme()` | `works` | Sets `RequestedTheme` on every window (`light`, `dark`, or `auto` for the system setting) |
+| `Application` | `static supportsShadows` | `Windows equivalent` | Returns `false` |
+| `Application` | `static createView()` | `works` | Creates a `ContainerView` |
+| `Application` | `static createTextInput()` | `missing` | Throws: `TextInput` is not implemented on Windows yet |
+| `Application` | `static registerRoot()` | `works` | The host launches the root scene after the bundle ran |
+| `Application` | `static reloadRuntime()` | `missing` | Throws: no runtime reload on Windows yet |
+| `ContainerView` | `constructor` | `works` | `NitroPanel` (a WinUI `Grid` subclass) placing children at their Starlight frames |
+| `ContainerView` | `setBackgroundGradient()` | `works` | WinUI `LinearGradientBrush` |
+| `ContainerView` | `setBoxShadows()` | `partial` | An empty list works; shadows throw |
+| `Fonts` | `static registerFont()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `GestureRecognizer` | `numberOfTouches` | `works` | Tap recognizers only |
+| `GestureRecognizer` | `isEnabled` | `works` | Tap recognizers only |
+| `GestureRecognizer` | `state` | `works` | Tap recognizers only |
+| `LongPressGestureRecognizer` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `LongPressGestureRecognizer` | `minimumPressDuration` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `LongPressGestureRecognizer` | `allowableMovement` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `LongPressGestureRecognizer` | `numberOfTapsRequired` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `LongPressGestureRecognizer` | `numberOfTouchesRequired` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `LongPressGestureRecognizer` | `gestureRecognizerShouldBegin` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `LongPressGestureRecognizer` | `onLongPress` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `PanGestureRecognizer` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `PanGestureRecognizer` | `maximumNumberOfTouches` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `PanGestureRecognizer` | `minimumNumberOfTouches` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `PanGestureRecognizer` | `translation()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `PanGestureRecognizer` | `velocity()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `PanGestureRecognizer` | `gestureRecognizerShouldBegin` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `PanGestureRecognizer` | `onPan` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TapGestureRecognizer` | `constructor` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke. Only container views get a UIA Button peer: a tappable `Text` or `Image` has none yet |
+| `TapGestureRecognizer` | `numberOfTapsRequired` | `partial` | Accepted, but every tap fires as a single tap: double taps are not counted yet |
+| `TapGestureRecognizer` | `numberOfTouchesRequired` | `partial` | Accepted, but every tap fires as a one-finger tap: touch counts are not checked yet |
+| `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
+| `TapGestureRecognizer` | `onTap` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
+| `Image` | `width` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `height` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `toRawPixelData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `toRawPixelDataAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `toEncodedImageData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `toEncodedImageDataAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `toBase64Async()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `resize()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `resizeAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `rotate()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `rotateAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `crop()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `cropAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `mirrorHorizontally()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `mirrorHorizontallyAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `saveToFileAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `saveToTemporaryFileAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `renderInto()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Image` | `renderIntoAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageFactory` | `static createBlankImage()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageFactory` | `static createBlankImageAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageFactory` | `static loadFromFile()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageFactory` | `static loadFromFileAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageFactory` | `static loadFromResources()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageFactory` | `static loadFromResourcesAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageFactory` | `static hasResource()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageFactory` | `static loadFromSymbol()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageFactory` | `static loadFromRawPixelData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageFactory` | `static loadFromRawPixelDataAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageFactory` | `static loadFromEncodedImageData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageFactory` | `static loadFromEncodedImageDataAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ImageLoader` | `constructor` | `works` | Caches loaded images per source |
+| `ImageLoader` | `loadImage()` | `missing` | Throws |
+| `ImageLoader` | `requestImage()` | `works` | Loads bundled assets from the `assets` folder next to the executable (SVG through `SvgImageSource`, bitmaps through `BitmapImage`) |
+| `ImageLoader` | `dropImage()` | `works` | Releases the cached image |
+| `ImageView` | `constructor` | `works` | WinUI `Image` |
+| `ImageView` | `setDropShadows()` | `partial` | An empty list works; shadows throw |
+| `ImageView` | `setTintColor()` | `partial` | `undefined` works; a color throws |
+| `ImageView` | `image` | `partial` | Bundled image assets (SVG, PNG, JPEG) through `ImageLoader`; an `Image` object throws |
+| `ImageView` | `resizeMode` | `works` | WinUI `Image` |
+| `ImageView` | `decodeSize` | `works` | WinUI `Image` |
+| `ImageView` | `recyclingKey` | `works` | WinUI `Image` |
+| `ImageView` | `androidEnableHardwareBitmap` | `no-op by design` | Android-only |
+| `Keyboard` | `static dismiss()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Label` | `constructor` | `works` | WinUI `TextBlock`, measured for Starlight |
+| `Label` | `text` | `works` | WinUI `TextBlock`, measured for Starlight |
+| `Label` | `color` | `works` | WinUI `TextBlock`, measured for Starlight |
+| `Label` | `fontSize` | `works` | WinUI `TextBlock`, measured for Starlight |
+| `Label` | `fontWeight` | `works` | WinUI `TextBlock`, measured for Starlight |
+| `Label` | `font` | `partial` | The system font (Segoe UI Variable) with `fontSize` and `fontWeight`; a font asset throws |
+| `Label` | `lineHeight` | `works` | WinUI `TextBlock`, measured for Starlight |
+| `Label` | `textAlign` | `works` | WinUI `TextBlock`, measured for Starlight |
+| `Label` | `numberOfLines` | `works` | WinUI `TextBlock`, measured for Starlight |
+| `Label` | `ellipsizeMode` | `works` | WinUI `TextBlock`, measured for Starlight |
+| `Label` | `iosRenderer` | `no-op by design` | iOS-only |
+| `Label` | `lineCount` | `missing` | Throws |
+| `ListView` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `setHorizontal()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `setRefreshControl()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `clearRefreshControl()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `setEstimatedItemSize()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `setAnchorItemId()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `setContentPadding()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `showsVerticalScrollIndicator` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `showsHorizontalScrollIndicator` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `applySnapshot()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `clearDataSource()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `setOnScroll()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `MaskedView` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Screen` | `size` | `works` | The window's monitor size in points |
+| `Screen` | `displayScale` | `works` | The window's `RasterizationScale` |
+| `Screen` | `brightness` | `no-op by design` | Returns `1` |
+| `ScrollView` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ScrollView` | `showsVerticalScrollIndicator` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ScrollView` | `showsHorizontalScrollIndicator` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ScrollView` | `contentInsetAdjustmentBehavior` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ScrollView` | `isNestedScrollingEnabled` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ScrollView` | `setOnScroll()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ScrollViewContent` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `multiline` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `text` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `selectedTextRange` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `markedTextRange` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `placeholder` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `isFocused` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `setText()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `setOnBeforeTextChange()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `focus()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `blur()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `addOnTextChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `addOnSelectionChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `addOnLayoutInvalidatedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `View` | `constructor` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `parent` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `safeAreaInsets` | `no-op by design` | Always zero |
+| `View` | `layoutNodePtr` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `clipsToBounds` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `backgroundColor` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `setBackgroundColor()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `opacity` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `setHidden()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `borderWidth` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `borderColor` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `setBorderColor()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `cornerRadius` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `maskedCorners` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `cornerCurve` | `partial` | Stored; WinUI corners are circular |
+| `View` | `setTranslation()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `translation` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `setScale()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `scale` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `setRotation()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `rotation` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `getFrame()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `getFrameInWindow()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `setFrame()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `appendChild()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `insertBefore()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `removeChild()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `afterUpdate()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `setGestureRecognizers()` | `partial` | Tap recognizers only, exposed to UI Automation as Buttons with Invoke and a hand cursor; other recognizers throw |
+| `View` | `isUserInteractionEnabled` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `animate()` | `missing` | Throws (generated stub member) |
+| `View` | `animateSpring()` | `missing` | Throws (generated stub member) |
+| `ViewController` | `constructor` | `works` | Owns the root view, sized to the window content |
+| `ViewController` | `view` | `works` | The root `ContainerView` |
+| `ViewController` | `keyboardInset` | `no-op by design` | Always `0`: no docked software keyboard |
+| `ViewController` | `addOnKeyboardInsetChangedListener()` | `no-op by design` | Never emits |
+| `ViewController` | `addOnSafeAreaInsetsChangedListener()` | `no-op by design` | Never emits: a WinUI window has no safe area insets |
+| `ViewController` | `addOnSizeChangedListener()` | `works` | Emits the window content size in points (DIPs) on resize and display scale changes |
+| `ViewController` | `present()` | `missing` | Throws (generated stub member) |
+| `ViewController` | `dismiss()` | `missing` | Throws (generated stub member) |
+| `ViewController` | `addOnKeyPressedListener()` | `missing` | Throws |
+| `Window` | `constructor` | `works` | A WinUI 3 `Window` whose content is the controller's view; the default size is 800 × 600 points |
+| `Window` | `screen` | `works` | The window's monitor |
+| `Window` | `makeKeyAndVisible()` | `works` | Calls `Window.Activate()` |
+| `Window` | `showSplashScreen()` | `no-op by design` | Accepted without showing a splash screen |
+| `Window` | `hideSplashScreen()` | `no-op by design` | Accepted |
+| `WindowScene` | `windows` | `works` | The windows the scene created |

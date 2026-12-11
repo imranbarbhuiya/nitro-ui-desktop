@@ -2,30 +2,51 @@
 
 > **Preview, not released.** This package is not published yet, and its commands and files may still change.
 
-Out-of-tree native Windows target and CLI for NitroUI `0.5.0` apps. Today it stages and builds a console host that runs your app's JavaScript on Hermes with NitroUI's core modules (platform, timers, performance, logging, layout). It shows no window yet: NitroUI's views and the other native classes are generated stubs that throw `<Class>.<member> is not implemented on Windows yet` until the WinUI 3 renderer lands.
+Out-of-tree native Windows target and CLI for NitroUI `0.5.0` apps. It builds your app into an unpackaged WinUI 3 executable that runs the JavaScript on Hermes and renders NitroUI's views with XAML. A fresh `create-nitro-ui@0.5.0` app shows its default screen: the tab navigator (as a WinUI `SelectorBar`), views, text and bundled images.
+
+What works today:
+
+- **Views**: `View` (background, border, corner radius, clipping, opacity, transforms), `Text`, `Image` with bundled SVG, PNG and JPEG assets.
+- **Layout**: Starlight. NitroUI points are WinUI DIPs: the window lays out again when it is resized or moved to a display with another scale.
+- **Input**: `TapGestureRecognizer` (the primary button, touch or pen). Tappable container views are Buttons with the Invoke pattern in UI Automation, so screen readers and UI test tools can press them.
+- **Appearance**: light and dark, following the system setting or `Appearance.setColorScheme`.
+- **Navigation**: `createBottomTabNavigator`. Stacks, splits and sheets are not implemented yet.
+- **Also**: `Linking.openURL` (refuses file URLs like macOS, and `shell:` and other dangerous Windows schemes, a best-effort list, so allowlist the schemes you expect in untrusted input; an elevated app opens only web and mail URLs, through Explorer so they open unelevated), timers, `requestAnimationFrame`, `performance`, URL.
+
+Every other class is a generated stub that throws `<Class>.<member> is not implemented on Windows yet`. [PARITY.md](PARITY.md) lists every spec member.
 
 ## Requirements
 
+To build:
+
 - Windows 10 2004 (build 19041) or later, x64
-- Visual Studio 2022 Build Tools with the C++ workload and **C++ Clang tools for Windows** (clang 19+)
-- A Windows SDK, 10.0.22621 or later
-- CMake 3.25+, Ninja, Python 3 (a real install, not the Microsoft Store alias)
+- Visual Studio 2022 (17.14+) or 2026, or their Build Tools, with the C++ workload and **C++ Clang Compiler for Windows** (clang 19+)
+- A Windows SDK, 10.0.22621 or later, with its UWP/WinRT tools (`midl`)
+- CMake 3.29+, Ninja, Python 3 (a real install, not the Microsoft Store alias)
 - Bun 1.4.4+
 - Recommended: long paths enabled, Developer Mode (for symlinks), and `git config core.autocrlf false`
+
+To run, the **Windows App Runtime 2.7.2** or a later 2.x (x64) must be installed: apps are unpackaged and find it through the Windows App SDK bootstrapper, which `build` copies next to the executable. Install it with the official installer, `https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-x64.exe`. The `Microsoft.WindowsAppRuntime.2` winget package can lag behind and be too old.
 
 `nitro-ui-windows doctor` checks all of these.
 
 ## Commands
 
 ```sh
-bunx nitro-ui-windows doctor     # check the toolchain
+bunx nitro-ui-windows doctor     # check the toolchain and the Windows App Runtime
 bunx nitro-ui-windows init       # add windows/config.json and windows/app.manifest
 bunx nitro-ui-windows prepare    # run the Windows nitrogen pass and stage .nitro/windows
 bunx nitro-ui-windows build      # build windows/build/Debug/<Name>.exe (--release for Release)
 bunx nitro-ui-windows run        # build and launch, replacing a running instance (--attach to stream its log)
 ```
 
-`create` and `start` are not available yet.
+Debug builds load `main.js` from next to the executable. Release builds load Hermes bytecode (`main.hbc`) and compile the NitroUI framework into the executable with Static Hermes. `create` and `start` (a dev server) are not available yet.
+
+The executable's output (`.nitro/windows/logs/<config>.log` with `run`) has machine-readable lines such as `NITRO_LAUNCHED`, `NITRO_FIRST_FRAME`, `NITRO_RUNTIME_DESTROYED` and `NITRO_EXIT` (with `undelivered_ui_tasks`, UI-thread tasks refused after shutdown, whose captures are leaked rather than released off the UI thread). For tests, `NITRO_TEST_SCRIPT="<ms> <step> [argument]; ..."` runs these steps after launch: `dump <file.json>` (the view tree with native and Starlight frames), `shot <file.png>` (a screenshot rendered in-process), `scale <factor>` (emulates a display scale), `resize <width>x<height>`, `theme light|dark|auto`, `tap` (the first tappable view), `stats`, and `exit`.
+
+## Native code in the app
+
+C++ files in the app's `windows/native/` are compiled into its executable. They can include the WinUI and renderer headers and use `NitroWindows/AppHost.hpp`, the host's API for app code: a launch hook, the root window and view, the JS runtime, timers, in-process screenshots and a teardown hook. [`apps/windows-example`](../../apps/windows-example) uses it for its self-test.
 
 ## How it builds
 
@@ -36,6 +57,16 @@ bunx nitro-ui-windows run        # build and launch, replacing a running instanc
 - `generated/<Lib>/`: nitrogen's C++ bindings plus the throwing stubs.
 - `nuget/`: the Windows App SDK packages, pinned by version and SHA-512.
 - `generated/cppwinrt/`: the C++/WinRT projection.
+- `app-native/`: a junction to the app's `windows/native/`, when it has one.
 - `CMakeLists.txt`, `toolchain-clang.cmake`: the generated build files.
 
-`build` compiles it with clang's GNU driver (`x86_64-pc-windows-msvc`), lld, and Ninja inside the Visual Studio developer environment.
+`build` compiles it with clang's GNU driver (`x86_64-pc-windows-msvc`), lld, and Ninja inside the Visual Studio developer environment. The renderer's XAML panel is a WinRT class: `midl` and `cppwinrt -component` generate its base from `native/nitro-ui-renderer/idl/NitroPanel.idl` during the build. The WinUI sources share a precompiled header. On a 6-core machine, a cold build takes about three minutes and an incremental one after a renderer change about 20 seconds.
+
+## Source layout
+
+- `native/host/`: the WinUI 3 app host (`main.cpp`) and `AppHost`.
+- `native/nitro-ui-renderer/`: the renderer (`WinView` and the view classes, `Window`, `ViewController`, `Application`, `Appearance`, images) and the `NitroPanel` IDL.
+- `native/nitro-ui-navigation/`, `native/nitro-ui-glass/`, `native/nitro-links/`: the classes of those packages that the default template uses.
+- `native/nitro-ui-core/`, `native/nitro-core/`, `native/nitro-ui-runtime/`: core classes, nitro-core's Windows platform files, and the Hermes runtime.
+
+All XAML is created, used and released on the UI thread. Hermes finalizes views on its own thread, so a view hands its XAML element to the UI thread instead of releasing it there.

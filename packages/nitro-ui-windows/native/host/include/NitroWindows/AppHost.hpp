@@ -1,0 +1,62 @@
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace margelo::nitro::renderer {
+class HybridWindow;
+class WinView;
+} // namespace margelo::nitro::renderer
+namespace margelo::nitro::runtime {
+class JSRuntime;
+}
+
+namespace margelo::nitro::windows {
+
+/**
+ What the nitro-ui-windows host offers native code compiled into an app (the `.cpp` files in `windows/native/`). Every function runs
+ on the UI thread, which is also the JS thread.
+
+ Register from a static initializer in one of the app's sources:
+
+ ```cpp
+ static const bool registered = [] {
+   margelo::nitro::windows::AppHost::onLaunched([] { ... });
+   return true;
+ }();
+ ```
+ */
+class AppHost {
+public:
+  AppHost() = delete;
+
+  /** Runs `hook` after the bundle registered its root and the root window was created and shown. */
+  static void onLaunched(std::function<void()> hook);
+
+  /** The window `registerApp` created, or nullptr before launch and after teardown. */
+  static std::shared_ptr<renderer::HybridWindow> rootWindow();
+  /** The root view of the root window's view controller, or nullptr. */
+  static std::shared_ptr<renderer::WinView> rootView();
+  /** The JS runtime, or nullptr before launch and after teardown. */
+  static runtime::JSRuntime* runtime();
+
+  /** Runs `task` on the UI thread after `milliseconds`. */
+  static void after(double milliseconds, std::function<void()> task);
+  /** Renders the root window's content in-process to a PNG at `path`, then calls `done(succeeded)`. */
+  static void saveScreenshot(const std::wstring& path, std::function<void(bool succeeded)> done);
+  /** The view tree with native frames, window frames and Starlight's frames, as JSON (the `dump` test step). */
+  static std::string dumpViews();
+
+  /** Closes the window; the process exits with `code` after the runtime was torn down. */
+  static void exit(int code);
+  /**
+   Runs `hook` on the UI thread after the runtime was destroyed and every view released its XAML, just before the
+   process exits. `renderer::WinContext::releaseStats()` then has the final counts.
+   */
+  static void onTornDown(std::function<void()> hook);
+  /** Replaces the exit code, such as from an `onTornDown` hook. */
+  static void setExitCode(int code);
+};
+
+} // namespace margelo::nitro::windows
