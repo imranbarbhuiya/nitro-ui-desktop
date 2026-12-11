@@ -1868,6 +1868,9 @@ private:
   }
 
   void checkMotion(Done done) {
+    // The motion checks need animations to run whatever the machine's "Animation effects" setting is: it is off on
+    // Windows Server, which the hosted CI runners use. checkMotionOff emulates the setting being off.
+    HybridAnimator::overrideAnimationsEnabled(true);
     selectTab(
         L"Motion", [] { return motionBox() != nullptr && motionBox()->frame().width > 0; },
         [this, done](bool met) {
@@ -2046,7 +2049,7 @@ private:
       const double model = motionBox() == nullptr ? std::nan("") : motionBox()->getOpacity();
       const double shown = shownOpacity();
       const bool counts = countsAre(before, 1, 1, 0);
-      HybridAnimator::overrideAnimationsEnabled(std::nullopt);
+      HybridAnimator::overrideAnimationsEnabled(true);
       record("motion: with animation effects off, the changes apply at once and the run completes as it starts",
              pressed && counts && std::abs(model - shown) < 1e-4 && (model == 0.25 || model == 1),
              format("pressed %s; getter %.2f, shown %.2f; ", pressed ? "yes" : "no", model, shown) + animationCounts(before));
@@ -2057,6 +2060,7 @@ private:
   void checkMotionShutdown(Done done) {
     // A 30 s fade still runs when the self-test ends (in the reloaded runtime): the teardown check expects the shutdown
     // to complete it.
+    HybridAnimator::overrideAnimationsEnabled(true);
     selectTab(
         L"Motion", [] { return motionBox() != nullptr && motionBox()->frame().width > 0; },
         [this, done](bool) {
