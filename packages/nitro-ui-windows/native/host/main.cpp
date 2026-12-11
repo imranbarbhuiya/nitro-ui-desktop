@@ -20,6 +20,7 @@
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUICore/HybridAnimationFrameScheduler.hpp>
+#include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridApplication.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
@@ -447,6 +448,8 @@ struct Host {
       timer.Stop();
     }
     timers.clear();
+    // Running, paused and delayed animations complete now, while the views and the runtime are still there.
+    renderer::HybridAnimator::finishAll();
     firstFrame.revoke();
     margelo::nitro::core::setFrameSource(nullptr);
     window.reset();

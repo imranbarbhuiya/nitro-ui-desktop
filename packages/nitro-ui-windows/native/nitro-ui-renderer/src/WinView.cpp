@@ -2,6 +2,7 @@
 #include "NativeElement.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridLongPressGestureRecognizer.hpp>
 #include <NitroUIRenderer/HybridPanGestureRecognizer.hpp>
 #include <NitroUIRenderer/HybridTapGestureRecognizer.hpp>
@@ -347,10 +348,11 @@ void WinView::updateBackground() {
 }
 
 double WinView::getOpacity() {
-  return _native->element.Opacity();
+  return _opacity;
 }
 void WinView::setOpacity(double opacity) {
-  _native->element.Opacity(opacity);
+  _opacity = opacity;
+  HybridAnimator::change(*this, AnimatedProperty::Opacity, {opacity, 0, 0});
 }
 
 std::optional<double> WinView::getBorderWidth() {
@@ -425,7 +427,7 @@ Point3D WinView::getTranslation() {
 }
 void WinView::setTranslation(double x, double y, double z) {
   _translation = Point3D(x, y, z);
-  _native->element.Translation(winrt::Windows::Foundation::Numerics::float3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)});
+  HybridAnimator::change(*this, AnimatedProperty::Translation, {x, y, z});
 }
 Point3D WinView::getScale() {
   return _scale;
@@ -437,7 +439,7 @@ void WinView::setScale(double x, double y, double z) {
   }
   _scale = Point3D(x, y, z);
   updateCenterPoint();
-  _native->element.Scale(winrt::Windows::Foundation::Numerics::float3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)});
+  HybridAnimator::change(*this, AnimatedProperty::Scale, {x, y, z});
 }
 double WinView::getRotation() {
   return _rotation;
@@ -448,7 +450,7 @@ void WinView::setRotation(double degrees) {
   }
   _rotation = degrees;
   updateCenterPoint();
-  _native->element.Rotation(static_cast<float>(degrees));
+  HybridAnimator::change(*this, AnimatedProperty::Rotation, {degrees, 0, 0});
 }
 void WinView::updateCenterPoint() {
   // Scale and rotate around the center, like UIKit's default anchor point. Only views that are transformed need it.

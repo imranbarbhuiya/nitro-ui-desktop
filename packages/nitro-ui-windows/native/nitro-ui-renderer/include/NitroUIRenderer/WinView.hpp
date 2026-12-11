@@ -15,6 +15,8 @@ struct GestureTracker;
 class HybridLongPressGestureRecognizer;
 class HybridPanGestureRecognizer;
 class HybridTapGestureRecognizer;
+enum class AnimatedProperty;
+struct AnimatedValue;
 
 /**
  Shared base of every WinUI-backed NitroUI view. A container is a `NitroWin.NitroPanel` (a Grid subclass placing its
@@ -70,6 +72,8 @@ public:
   void removeChild(const std::shared_ptr<HybridViewSpec>& child) override;
   void afterUpdate() override;
   void setGestureRecognizers(const std::optional<std::vector<std::shared_ptr<HybridGestureRecognizerSpec>>>& gestureRecognizers) override;
+  std::shared_ptr<HybridAnimatorSpec> animate(double duration, AnimationCurve curve, const Callback<void()>& animations) override;
+  std::shared_ptr<HybridAnimatorSpec> animateSpring(double duration, double dampingRatio, const Callback<void()>& animations) override;
 
   // Windows side. UI thread only.
   NativeElement& native() {
@@ -133,6 +137,8 @@ public:
   void applyLayoutFrame(double x, double y, double width, double height);
   /** Keeps the UIA names of tappable ancestors in sync after a descendant's text changed. */
   void accessibleTextChanged();
+  /** Sets the model value of an animated property without touching the element: a run stopped in place (Animations.cpp). */
+  void setAnimatedModel(AnimatedProperty property, const AnimatedValue& value);
 
 protected:
   /** Called after the frame changed. */
@@ -171,6 +177,7 @@ private:
   CornerCurve _cornerCurve = CornerCurve::CIRCULAR;
   Point3D _translation{0, 0, 0};
   Point3D _scale{1, 1, 1};
+  double _opacity = 1;
   double _rotation = 0;
   bool _clipsToBounds = false;
   bool _userInteractionEnabled = true;

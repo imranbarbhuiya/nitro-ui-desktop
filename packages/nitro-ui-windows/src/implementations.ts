@@ -17,6 +17,7 @@ export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>
     'HybridTimers',
   ],
   NitroUIRenderer: [
+    'HybridAnimator',
     'HybridAppearance',
     'HybridApplication',
     'HybridImageLoader',
@@ -56,6 +57,7 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
   NitroUIRenderer: {
     directory: 'nitro-ui-renderer',
     sources: [
+      'Animations.cpp',
       'Appearance.cpp',
       'Application.cpp',
       'ContainerView.cpp',

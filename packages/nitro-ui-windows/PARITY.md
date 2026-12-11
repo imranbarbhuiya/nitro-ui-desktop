@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 151 `works`, 6 `Windows equivalent`, 130 `missing`, 22 `partial`, 16 `no-op by design`.
+Totals: 155 `works`, 6 `Windows equivalent`, 125 `missing`, 23 `partial`, 16 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -207,9 +207,9 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `Animator` | `startAnimation()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Animator` | `pauseAnimation()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Animator` | `stopAnimation()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Animator` | `startAnimation()` | `works` | Runs the `animations` callback, now or after `afterDelay` seconds (a nonnegative finite number), or resumes a paused run from where it stopped. Opacity, translation, scale and rotation changes animate with Composition from where the views are on screen; other changes apply at once. The getters return the new values at once. A newer animation of the same property takes over from the on-screen value. With Windows' Animation effects off, the changes apply at once. The renderer holds a pending, running or paused animator, so JS may drop it; each run completes exactly once, on the UI thread: at its end, when stopped, when newer animations took all its properties over, or when the app shuts down (a removed view's run too). A throwing callback is reported; the changes before the throw still animate |
+| `Animator` | `pauseAnimation()` | `works` | Holds the views where they are on screen (the getters keep the new values) until `startAnimation` resumes or `stopAnimation` ends the run |
+| `Animator` | `stopAnimation()` | `works` | Completes the run at once: the views end at the new values, or with `withoutFinishing` stay where they are, and the getters then return those values. Before the run started, the callback never runs |
 | `Appearance` | `constructor` | `works` | Follows the window theme (`ActualThemeChanged`) and the system setting (`UISettings.ColorValuesChanged`) |
 | `Appearance` | `getColorScheme()` | `works` | Returns `'light'` or `'dark'` |
 | `Appearance` | `addOnColorSchemeChangedListener()` | `works` | Emits after the app theme changed, on the UI thread |
@@ -359,7 +359,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `View` | `setRotation()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `rotation` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `getFrame()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
-| `View` | `getFrameInWindow()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `getFrameInWindow()` | `partial` | On the view's WinUI element, through its transforms and its ancestors'; during an animation it reports where the view ends up, not where it is on screen |
 | `View` | `setFrame()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `appendChild()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `insertBefore()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
@@ -367,8 +367,8 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `View` | `afterUpdate()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `setGestureRecognizers()` | `works` | Tap, long-press and pan recognizers; a view with a tap is a UIA Button with Invoke and a hand cursor |
 | `View` | `isUserInteractionEnabled` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
-| `View` | `animate()` | `missing` | Throws (generated stub member) |
-| `View` | `animateSpring()` | `missing` | Throws (generated stub member) |
+| `View` | `animate()` | `works` | Returns an `Animator` with the curve as the matching cubic Bézier (linear, ease in, ease out, ease in-out); the duration must be a nonnegative finite number, and 0 applies the changes at once |
+| `View` | `animateSpring()` | `works` | Returns an `Animator` whose spring settles by the end of `duration`, as UIKit's `UIViewPropertyAnimator(duration:dampingRatio:)` does (ratios above 1 act as 1); played as Composition keyframes along the spring's path |
 | `ViewController` | `constructor` | `works` | Owns the root view, sized to the window content |
 | `ViewController` | `view` | `works` | The root `ContainerView` |
 | `ViewController` | `keyboardInset` | `no-op by design` | Always `0`: no docked software keyboard |
