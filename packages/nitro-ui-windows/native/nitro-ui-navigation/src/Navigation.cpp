@@ -97,10 +97,13 @@ std::optional<double> HybridNavigationScreen::sheetDetent() const {
     return std::nullopt;
   }
   const auto& detents = *_sheetAllowedDetents;
-  // As iOS: an index into the detents, the lowest by default, or -1 for the highest.
+  // As iOS: an index into the detents, or -1 for the highest; the lowest by default and for an index out of range.
   const double index = _sheetInitialDetentIndex.value_or(0);
-  if (index < 0 || index >= static_cast<double>(detents.size())) {
+  if (index == -1) {
     return detents.back();
+  }
+  if (!(index >= 0 && index < static_cast<double>(detents.size()))) {
+    return detents.front();
   }
   return detents[static_cast<size_t>(index)];
 }
