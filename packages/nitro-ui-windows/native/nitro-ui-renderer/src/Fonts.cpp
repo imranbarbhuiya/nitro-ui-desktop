@@ -96,13 +96,13 @@ HybridFonts::Face readFace(const std::filesystem::path& path) {
     family = property(DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME);
   }
   if (family.empty()) {
-    throw std::invalid_argument("The font has no family name.");
+    throw std::invalid_argument("it has no family name.");
   }
   // XAML reads the FontFamily source as a comma-separated list of `file#family` entries, without escapes: a family name
   // with a comma would add a source (another file), and one with `#` would change which family the file gives.
   if (family.find_first_of(L",#\"") != std::wstring::npos ||
       std::any_of(family.begin(), family.end(), [](wchar_t character) { return character < 0x20 || character == 0x7f; })) {
-    throw std::invalid_argument("The font's family name has a comma, a # or a control character, which XAML cannot load it by.");
+    throw std::invalid_argument("its family name has a comma, a #, a \" or a control character, which XAML cannot load it by.");
   }
   if (const auto weight = property(DWRITE_FONT_PROPERTY_ID_WEIGHT); !weight.empty()) {
     face.weight = static_cast<uint16_t>(std::clamp(std::wcstol(weight.c_str(), nullptr, 10), 1L, 999L));
@@ -183,6 +183,8 @@ HybridFonts::Face HybridFonts::resolve(const std::string& name) {
     if (std::filesystem::exists(dataset / file, unreadable)) {
       try {
         return readFace(dataset / file);
+      } catch (const std::invalid_argument& invalid) {
+        throw std::invalid_argument("The font \"" + name + "\" cannot be used: " + invalid.what());
       } catch (const winrt::hresult_error& error) {
         throw std::invalid_argument("The font \"" + name + "\" cannot be read: " + winrt::to_string(error.message()));
       }

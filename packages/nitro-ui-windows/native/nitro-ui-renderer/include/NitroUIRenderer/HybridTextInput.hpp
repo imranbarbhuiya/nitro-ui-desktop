@@ -108,11 +108,14 @@ private:
   std::optional<std::string> _pendingText;
   /**
    A text change during a composition not reported yet: it waits for the TextCompositionChanged that carries its marked
-   range (XAML raises it after TextChanged), or for a UI-thread task if none comes.
+   range, or for a UI-thread task (of this generation) if none comes.
    */
   bool _compositionTextPending = false;
-  /** Reports a pending composition text change: selection listeners hear of the marked range, then text listeners. */
+  uint64_t _compositionGeneration = 0;
+  /** Reports a pending composition text change (emitTextAndSelection). */
   void flushCompositionText();
+  /** Text listeners hear of the current change, then selection listeners if their ranges changed, as on iOS. */
+  void emitTextAndSelection();
   /** The filter's transformation of the edit in progress, applied in TextChanging (before it renders). */
   std::optional<std::string> _transform;
 };

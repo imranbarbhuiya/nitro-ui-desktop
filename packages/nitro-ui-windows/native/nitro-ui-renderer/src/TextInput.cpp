@@ -447,13 +447,15 @@ void HybridTextInput::textChanged() {
     emitText();
     return;
   }
-  // XAML raises TextChanged before the TextCompositionChanged with the new marked range: report the change once,
-  // with that range (compositionChanged), or from a task if no range change follows.
+  // During a composition the change is reported once, with the marked range of the same keystroke: when the
+  // TextCompositionChanged carrying it comes (in either order with this event), or from a task if none comes.
   if (!_compositionTextPending) {
     _compositionTextPending = true;
+    const uint64_t generation = ++_compositionGeneration;
     std::weak_ptr<WinView> weak = sharedView();
-    nitro::windows::enqueueOnUIThread([weak] {
-      if (auto input = std::dynamic_pointer_cast<HybridTextInput>(weak.lock())) {
+    nitro::windows::enqueueOnUIThread([weak, generation] {
+      // Only this change's task: a later change has a task of its own.
+      if (auto input = std::dynamic_pointer_cast<HybridTextInput>(weak.lock()); input != nullptr && input->_compositionGeneration == generation) {
         input->flushCompositionText();
       }
     });
@@ -465,8 +467,18 @@ void HybridTextInput::flushCompositionText() {
     return;
   }
   _compositionTextPending = false;
-  emitSelection();
+  emitTextAndSelection();
+}
+
+void HybridTextInput::emitTextAndSelection() {
+  // As on iOS: text listeners hear of the change, then selection listeners, both with its marked range. emitText records
+  // the ranges it reported; selection listeners compare with what they last heard.
+  const auto selection = _knownSelection;
+  const auto marked = _knownMarked;
   emitText();
+  _knownSelection = selection;
+  _knownMarked = marked;
+  emitSelection();
 }
 
 void HybridTextInput::selectionChanged() {
@@ -489,25 +501,36 @@ void HybridTextInput::compositionChanged(int32_t start, int32_t length) {
   const bool moved = start != _compositionStart || length != _compositionLength;
   _compositionStart = start;
   _compositionLength = length;
+  if (const auto text = getText(); text != _knownText) {
+    // The keystroke's text change, whose TextChanged has not come yet: reported now, with this range; TextChanged then
+    // finds nothing new.
+    _knownText = text;
+    invalidateLayout();
+    _compositionTextPending = true;
+  }
   if (_compositionTextPending) {
-    // The text change this range belongs to: one text event with the new range, as on iOS.
     flushCompositionText();
     return;
   }
-  if (moved && getText() == _knownText) {
-    // The marked range changed and the text did not: selection and text listeners both hear of it, as on iOS.
-    emitSelection();
-    emitText();
+  if (moved) {
+    // The marked range changed and the text did not: text and selection listeners both hear of it, as on iOS.
+    emitTextAndSelection();
     return;
   }
-  // The range came first (or did not move): TextChanged reports the text with it.
   emitSelection();
 }
 
 void HybridTextInput::compositionEnded() {
-  flushCompositionText();
+  // What listeners hear from now on has no marked range.
   _composing = false;
-  emitSelection();
+  if (_compositionTextPending) {
+    flushCompositionText();
+  } else if (_knownMarked.has_value()) {
+    // Committed without a text change (a Korean syllable): the marked range ended, which text listeners hear too, as on iOS.
+    emitTextAndSelection();
+  } else {
+    emitSelection();
+  }
   // After the IME's own handling of the end of the composition, not inside it.
   std::weak_ptr<WinView> weak = sharedView();
   nitro::windows::enqueueOnUIThread([weak] {
