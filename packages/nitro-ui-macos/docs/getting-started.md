@@ -24,19 +24,13 @@ bunx nitro-ui-macos create MyApp
 cd MyApp
 ```
 
-Start the dev server in one terminal:
+Start the dev server:
 
 ```sh
 bun run macos:start
 ```
 
-Build and launch the app from a second terminal:
-
-```sh
-bun run macos
-```
-
-The first build compiles Hermes and takes several minutes. Later builds are incremental.
+Press `d` in that terminal to build and launch the app. The first build compiles Hermes and takes several minutes. Later builds are incremental.
 
 The app name must start with a letter and contain only ASCII letters and digits. `create` uses the last path segment as the name, so `bunx nitro-ui-macos create apps/Notes` creates `apps/Notes` with the name `Notes`.
 
@@ -60,11 +54,10 @@ bunx nitro-ui-macos init
 
 With npm or pnpm, install with your package manager and run `npx nitro-ui-macos init` or `pnpm exec nitro-ui-macos init`.
 
-Then start the dev server and run the app:
+Then start the dev server and press `d` to build and launch the app:
 
 ```sh
-bun run macos:start   # terminal 1
-bun run macos         # terminal 2
+bun run macos:start
 ```
 
 `init` takes the app name from `name` in `app.json`, then `name` in `package.json`, then the directory name. It derives the bundle ID from the name as `com.example.<name>`. Pass `--name` and `--bundle-id` to choose them yourself:
@@ -119,7 +112,14 @@ It also updates three files:
 
 ## Run and debug
 
-`bun run macos:start` starts the NitroUI dev server with the macOS platform transform. `bun run macos` builds the Debug app at `macos/build/debug/<Name>.app`, launches it, and returns to the prompt. Running it again quits the running copy of the app first.
+`bun run macos:start` starts the NitroUI dev server with the macOS platform transform. Its terminal takes the dev server's keys (`r` reloads, `m` toggles the dev menu, `?` lists them all) and two more:
+
+| Key | What it does |
+| --- | --- |
+| `d` | Builds the Debug app at `macos/build/debug/<Name>.app` and launches it connected to this dev server. A running copy of the app quits first. |
+| `shift+d` | Launches the last Debug build without building. |
+
+`bun run macos` does the same as `d` from another terminal, a script, or an agent: it builds, launches, and returns to the prompt. `bun run macos --skip-build` is `shift+d`.
 
 The Debug app loads JavaScript from the dev server and reloads when you save. To use another port:
 

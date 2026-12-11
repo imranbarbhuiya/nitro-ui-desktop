@@ -6,6 +6,7 @@ import { appExecutablePath, appOutputPath, followAppOutput, streamAppLogs } from
 import { writeDevServerMarker } from './devServerMarker'
 import { readMacOSConfig, readOptionalAppConfig, type ResolvedMacOSConfig } from './config'
 import { resolutionRoots } from './packageDirectory'
+import { START_PORT_VARIABLE, START_ROOT_VARIABLE } from './startKeys'
 import { verifyInstalledVersions } from './versions'
 
 interface StartOptions {
@@ -103,6 +104,11 @@ export async function startMacOSDevServer(options: StartOptions): Promise<void> 
   }
   if (port !== undefined) {
     env.NITRO_DEV_SERVER_URL = `http://localhost:${port}`
+  }
+  // The preload adds `d` and `shift+d` to the dev server's keys when there is a macOS project to build.
+  if (macConfig !== undefined) {
+    env[START_ROOT_VARIABLE] = root
+    env[START_PORT_VARIABLE] = String(effectivePort)
   }
 
   const spawnArgs = [

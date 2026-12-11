@@ -22,8 +22,7 @@ You need macOS with Xcode 27+ (Swift 6.4+) and [Bun](https://bun.com/docs/instal
 ```sh
 bunx nitro-ui-macos create MyApp
 cd MyApp
-bun run macos:start   # terminal 1: dev server
-bun run macos         # terminal 2: build and launch
+bun run macos:start   # dev server: press d to build and launch the app
 ```
 
 Add it to an existing NitroUI 0.5.0 app:

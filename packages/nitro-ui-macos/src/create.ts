@@ -59,7 +59,6 @@ export async function createMacOSApp(options: CreateOptions): Promise<void> {
   console.log(
     `\nCreated ${name} with macOS support.\n\n` +
     `  cd ${destination}\n` +
-    `  bun run macos:start   # start the dev server\n` +
-    `  bun run macos         # build and launch the macOS app\n`,
+    `  bun run macos:start   # start the dev server, then press d to build and launch the macOS app\n`,
   )
 }
