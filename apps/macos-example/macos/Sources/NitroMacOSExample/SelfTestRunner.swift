@@ -97,6 +97,19 @@ final class SelfTestRunner {
     }
   }
 
+  /// Polls until `probe` returns a value, every 25 ms for `attempts` tries: about two seconds unless a caller asks
+  /// for longer. Use it instead of a fixed wait for anything the app does some time after a call, such as React
+  /// rendering.
+  func waitFor<T>(attempts: Int = 80, _ probe: () -> T?) async -> T? {
+    for _ in 0 ..< attempts {
+      if let value = probe() {
+        return value
+      }
+      await sleepMs(25)
+    }
+    return nil
+  }
+
   func record(_ name: String, passed: Bool, detail: String) {
     details[name] = detail
     if !passed {
@@ -202,6 +215,14 @@ final class SelfTestRunner {
 
     // 7. Visuals & Animations screen (BoxShadows, MaskedView, Animator curve/spring/interruption).
     await runVisualsAndAnimationsChecks(window: window, contentView: contentView)
+
+    // The entry imports `checks/earlyGlobals` ahead of nitro-ui-runtime; the runtime's globals must be there by then.
+    let earlyGlobals = evalJS("String(globalThis.__nitroEarlyGlobals)") ?? "<no value>"
+    record(
+      "runtime.globalsBeforeFirstImport",
+      passed: earlyGlobals == "object,function,function",
+      detail: "console,setTimeout,fetch=\(earlyGlobals)"
+    )
 
     // 8. Gestures & Keys screen (Tap edge cases, Pan, LongPress, ViewController.addOnKeyPressedListener).
     await runGesturesAndKeysChecks(window: window, contentView: contentView)

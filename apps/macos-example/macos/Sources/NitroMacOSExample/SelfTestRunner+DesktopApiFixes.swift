@@ -48,17 +48,6 @@ extension SelfTestRunner {
     return await waitFor { NSApp.windows.first { $0.title == title && $0.isVisible } }
   }
 
-  /// Polls until `probe` returns a value (React renders a new window's content after it opens).
-  private func waitFor<T>(_ probe: () -> T?) async -> T? {
-    for _ in 0 ..< 80 {
-      if let value = probe() {
-        return value
-      }
-      await sleepMs(25)
-    }
-    return nil
-  }
-
   /// A toolbar search item without `searchValue` keeps what the user types, across re-renders.
   private func runUncontrolledToolbarSearchCheck() async {
     let name = "desktopApi.toolbar.uncontrolledSearchKeepsText"
@@ -423,9 +412,10 @@ extension SelfTestRunner {
 
   /// Clearing or changing `selectedId` to an unknown id clears the pop-up and pull-down selection.
   private func runPopUpSelectionCheck() async {
+    let name = "desktopApi.popUp.clearsStaleSelection"
     _ = apiFixBridge("openPopUpSelectionWindow()")
     guard let window = await waitForWindow(titled: "Pop-up Selection"), let contentView = window.contentView else {
-      record("desktopApi.popUp.clearsStaleSelection", passed: false, detail: "fixture window missing")
+      record(name, passed: false, detail: "fixture window missing")
       _ = apiFixBridge("closePopUpSelectionWindow()")
       return
     }
@@ -435,22 +425,34 @@ extension SelfTestRunner {
     } ?? []
     let popUp = popUps.first { !$0.pullsDown }
     let pullDown = popUps.first { $0.pullsDown }
-    func checked() -> [String] {
-      pullDown?.itemArray.filter { $0.state == .on }.compactMap { $0.representedObject as? String } ?? []
+    func shown() -> String {
+      let selected = popUp?.selectedItem?.representedObject as? String
+      let checked = pullDown?.itemArray.filter { $0.state == .on }.compactMap { $0.representedObject as? String } ?? []
+      return "\(selected ?? "nil")|\(checked.joined(separator: ","))"
     }
-    let initial = (popUp?.selectedItem?.representedObject as? String, checked())
-    _ = apiFixBridge("setPopUpSelection('missing')")
-    await sleepMs(80)
-    let unknown = (popUp?.selectedItem?.representedObject as? String, checked())
-    _ = apiFixBridge("setPopUpSelection(null)")
-    await sleepMs(80)
-    let cleared = (popUp?.selectedItem?.representedObject as? String, checked())
-    record(
-      "desktopApi.popUp.clearsStaleSelection",
-      passed: initial.0 == "two" && initial.1 == ["two"] && unknown.0 == nil && unknown.1.isEmpty
-        && cleared.0 == nil && cleared.1.isEmpty,
-      detail: "initial=\(initial) unknown=\(unknown) cleared=\(cleared)"
-    )
+    // React applies a selection some time after the call, so each step waits for what it expects to show.
+    func shows(_ expected: String) async -> Bool {
+      await waitFor { shown() == expected ? true : nil } ?? false
+    }
+    // The fixture installs its setter from an effect, which can run after the controls are on screen.
+    func select(_ id: String) async -> Bool {
+      await waitFor { self.apiFixBridge("setPopUpSelection(\(id))") == "true" ? true : nil } ?? false
+    }
+    var steps: [String] = []
+    var passed = true
+    func step(_ label: String, sets id: String?, expects expected: String) async {
+      let wasSet: Bool
+      if let id { wasSet = await select(id) } else { wasSet = true }
+      let matched = await shows(expected)
+      passed = passed && wasSet && matched
+      steps.append("\(label)=\(shown())\(wasSet ? "" : " (not set)")")
+    }
+    await step("initial", sets: nil, expects: "two|two")
+    await step("unknown", sets: "'missing'", expects: "nil|")
+    // A known id in between, so the cleared state below can only come from clearing.
+    await step("known", sets: "'one'", expects: "one|one")
+    await step("cleared", sets: "null", expects: "nil|")
+    record(name, passed: passed, detail: steps.joined(separator: " "))
     _ = apiFixBridge("closePopUpSelectionWindow()")
     await sleepMs(60)
   }

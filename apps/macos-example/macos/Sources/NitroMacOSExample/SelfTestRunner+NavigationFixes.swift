@@ -477,6 +477,7 @@ extension SelfTestRunner {
 
   // MARK: - Reload
 
+  /// A reload keeps the main window's frame, and closing the old window for it does not quit the app.
   private func runReloadKeepsWindowCheck() async {
     guard let original = delegate.window else { return }
     let quitPolicy = delegate.shouldTerminateAfterLastWindowClosedHandler
@@ -488,17 +489,24 @@ extension SelfTestRunner {
     )
     let expected = original.frame
     delegate.reloadRuntime()
-    for _ in 0 ..< 100 {
-      if let window = delegate.window, window !== original { break }
-      await sleepMs(50)
+    // A Debug reload evaluates the whole bundle again, so it gets five seconds.
+    let reloaded = await waitFor(attempts: 200) { () -> NSWindow? in
+      guard let window = self.delegate.window, window !== original else { return nil }
+      return window
     }
+    // The reload sets the frame before it shows the new window, so it is read as soon as that window is there and
+    // again after the wait: the detail then says whether a wrong frame was wrong from the start or moved later.
+    let restored = reloaded?.frame
+    // Time for AppKit to act on the old window closing. Quitting would end the run before it reports.
     await sleepMs(300)
     delegate.shouldTerminateAfterLastWindowClosedHandler = quitPolicy
-    let reloaded = delegate.window
+    let current = delegate.window
+    let stillOpen = reloaded != nil && current === reloaded && current?.isVisible == true
     record(
       "navFix.reloadKeepsWindowFrame",
-      passed: reloaded != nil && reloaded !== original && reloaded?.frame == expected,
-      detail: "expected=\(expected) actual=\(String(describing: reloaded?.frame))"
+      passed: restored == expected && current?.frame == expected && stillOpen,
+      detail: "expected=\(expected) restored=\(String(describing: restored)) "
+        + "afterWait=\(String(describing: current?.frame)) stillOpen=\(stillOpen)"
     )
   }
 }

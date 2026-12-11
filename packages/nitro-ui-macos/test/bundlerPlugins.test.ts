@@ -131,7 +131,8 @@ export function bundleStaticFramework(...args: unknown[]) {
         join(root, 'Images.xcassets'),
         'ios',
         true,
-        { root: root, entries: plugins },
+        // `runtimeFirst` goes ahead of the app's plugins.
+        { root: root, entries: [[resolve(import.meta.dir, '../src/runtimeFirst.ts'), { entry: join(root, 'app.ts'), root: root }], ...plugins] },
         join(root, 'main.hbc.map'),
       ])
     } finally {
