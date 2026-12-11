@@ -23,10 +23,10 @@ class HybridTapGestureRecognizer;
 class WinView : public HybridViewStub {
 public:
   /**
-   The XAML behind the view. `Scroll` is a ScrollViewer (in a Grid that draws the background, under a border overlay)
-   whose content is the panel the children go into.
+   The XAML behind the view. `Scroll` is a ScrollViewer (in a Grid that draws background and border) whose content is
+   the panel the children go into; `TextInput` is a TextBox in such a Grid.
    */
-  enum class Kind { Container, Label, Image, Scroll };
+  enum class Kind { Container, Label, Image, Scroll, TextInput };
   explicit WinView(Kind kind);
   ~WinView() override;
 

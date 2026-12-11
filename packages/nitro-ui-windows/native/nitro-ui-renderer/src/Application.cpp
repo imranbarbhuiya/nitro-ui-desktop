@@ -3,6 +3,7 @@
 #include <NitroUIRenderer/HybridApplication.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRenderer/HybridContainerView.hpp>
+#include <NitroUIRenderer/HybridTextInput.hpp>
 #include <NitroUIRenderer/HybridWindowScene.hpp>
 #include <optional>
 #include <stdexcept>
@@ -20,8 +21,8 @@ std::shared_ptr<HybridContainerViewSpec> HybridApplication::createView() {
   return std::make_shared<HybridContainerView>();
 }
 
-std::shared_ptr<HybridTextInputSpec> HybridApplication::createTextInput(bool) {
-  windows::notImplemented("Application.createTextInput");
+std::shared_ptr<HybridTextInputSpec> HybridApplication::createTextInput(bool multiline) {
+  return std::make_shared<HybridTextInput>(multiline);
 }
 
 void HybridApplication::registerRoot(const RootCallback& onSceneCreated) {

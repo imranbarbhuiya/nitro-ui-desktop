@@ -198,6 +198,17 @@ WinView::WinView(Kind kind) : _native(std::make_unique<NativeElement>()), _kind(
       _native->element = surface;
       break;
     }
+    case Kind::TextInput: {
+      controls::TextBox textBox;
+      textBox.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
+      textBox.VerticalAlignment(mux::VerticalAlignment::Stretch);
+      controls::Grid surface;
+      surface.Children().Append(textBox);
+      _native->textBox = textBox;
+      _native->surface = surface;
+      _native->element = surface;
+      break;
+    }
   }
   // Stretch: the parent panel arranges the element in its frame, and it takes that whole frame even when its content
   // wants less (a label stretched wider than its text keeps its background and alignment across the frame).

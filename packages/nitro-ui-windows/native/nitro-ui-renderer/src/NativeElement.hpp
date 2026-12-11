@@ -26,6 +26,8 @@ struct NativeElement {
   mux::Controls::ScrollViewer scroller{nullptr};
   /** A scroll view's border, drawn above the scrolled content (`surface` keeps none, so it does not inset the viewport). */
   mux::Controls::Border overlay{nullptr};
+  /** A text input's TextBox. */
+  mux::Controls::TextBox textBox{nullptr};
   mux::UIElement::PointerPressed_revoker pressed;
   mux::UIElement::PointerReleased_revoker released;
   mux::UIElement::PointerCaptureLost_revoker captureLost;

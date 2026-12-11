@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 120 `works`, 5 `Windows equivalent`, 159 `missing`, 25 `partial`, 16 `no-op by design`.
+Totals: 134 `works`, 6 `Windows equivalent`, 144 `missing`, 25 `partial`, 16 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -216,7 +216,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `Appearance` | `setColorScheme()` | `works` | Sets `RequestedTheme` on every window (`light`, `dark`, or `auto` for the system setting) |
 | `Application` | `static supportsShadows` | `Windows equivalent` | Returns `false` |
 | `Application` | `static createView()` | `works` | Creates a `ContainerView` |
-| `Application` | `static createTextInput()` | `missing` | Throws: `TextInput` is not implemented on Windows yet |
+| `Application` | `static createTextInput()` | `works` | Creates a single-line or multiline `HybridTextInput` (a WinUI `TextBox`) |
 | `Application` | `static registerRoot()` | `works` | The host launches the root scene after the bundle ran |
 | `Application` | `static reloadRuntime()` | `missing` | Throws: no runtime reload on Windows yet |
 | `ContainerView` | `constructor` | `works` | `NitroPanel` (a WinUI `Grid` subclass) placing children at their Starlight frames |
@@ -288,7 +288,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ImageView` | `decodeSize` | `works` | WinUI `Image` |
 | `ImageView` | `recyclingKey` | `works` | WinUI `Image` |
 | `ImageView` | `androidEnableHardwareBitmap` | `no-op by design` | Android-only |
-| `Keyboard` | `static dismiss()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Keyboard` | `static dismiss()` | `Windows equivalent` | Moves keyboard focus out of the focused input when `keepFocus` is false, which also hides the touch keyboard; resolves without changes when `keepFocus` is true (hardware keyboard) |
 | `Label` | `constructor` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `text` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `color` | `works` | WinUI `TextBlock`, measured for Starlight |
@@ -324,19 +324,19 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ScrollView` | `isNestedScrollingEnabled` | `no-op by design` | Android-only nested scroll flag (same as iOS) |
 | `ScrollView` | `setOnScroll()` | `works` | Calls back synchronously on the UI thread with the offset as `contentOffset` each time the `ScrollViewer`'s view changes (every frame of a drag, an inertia glide or an animated page), like `scrollViewDidScroll` on iOS; repeated offsets are dropped; a throwing callback is reported, not rethrown into XAML; `undefined` removes the callback. WinUI has no overscroll bounce, so offsets stay within the scrollable range |
 | `ScrollViewContent` | `constructor` | `works` | The `ScrollViewer`'s content panel; the scroll range runs from zero to the content's far edge, as on iOS. Starlight (0.5.0) fits an auto height to the content but caps an auto width at the scroll view's, so a horizontal row needs an explicit width, as on every platform |
-| `TextInput` | `multiline` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `text` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `selectedTextRange` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `markedTextRange` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `placeholder` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `isFocused` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `setText()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `setOnBeforeTextChange()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `focus()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `blur()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `addOnTextChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `addOnSelectionChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `TextInput` | `addOnLayoutInvalidatedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `TextInput` | `multiline` | `works` | Single-line `TextBox` (text centered vertically) or multiline with `AcceptsReturn`, wrapping and a vertical scroll bar; fixed at construction |
+| `TextInput` | `text` | `works` | Current text with `\n` line breaks (the `TextBox` stores `\r`), including provisional IME text |
+| `TextInput` | `selectedTextRange` | `works` | UTF-16 selection or caret from `SelectionStart` and `SelectionLength` |
+| `TextInput` | `markedTextRange` | `works` | Active IME composition range, from the `TextBox` composition events; not driven by the self-test (no way to inject IME input) |
+| `TextInput` | `placeholder` | `works` | `PlaceholderText`, which UI Automation also reads as the field's name |
+| `TextInput` | `isFocused` | `works` | Whether the `TextBox` has keyboard focus |
+| `TextInput` | `setText()` | `works` | Replaces the text without a change event, keeps the selection within the new bounds, ignores equal values, and waits for an IME composition to end before applying |
+| `TextInput` | `setOnBeforeTextChange()` | `works` | Synchronous filter from `BeforeTextChanging`: accept, reject (cancels the edit) or transform (applied with the caret moved to match); a composition is filtered once confirmed; programmatic `setText` bypasses it; a throwing filter rejects the edit and is reported |
+| `TextInput` | `focus()` | `works` | Programmatic keyboard focus; false when the input cannot take focus (hidden, disabled, not in a window) |
+| `TextInput` | `blur()` | `works` | Moves focus to the window's root view, so no input keeps it |
+| `TextInput` | `addOnTextChangedListener()` | `works` | Emits each user edit once, after any filter; programmatic `setText` does not emit |
+| `TextInput` | `addOnSelectionChangedListener()` | `works` | Emits selection, caret and composition range changes, including ones without an edit (UI Automation selection too); repeats are dropped |
+| `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits when text or placeholder changes could change the measured size |
 | `View` | `constructor` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `parent` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `safeAreaInsets` | `no-op by design` | Always zero |
