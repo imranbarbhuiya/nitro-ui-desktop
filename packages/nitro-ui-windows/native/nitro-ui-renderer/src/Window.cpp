@@ -256,7 +256,8 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
       const bool typing = focused != nullptr && (focused.try_as<mux::Controls::TextBox>() != nullptr ||
                                                  focused.try_as<mux::Controls::PasswordBox>() != nullptr ||
                                                  focused.try_as<mux::Controls::RichEditBox>() != nullptr);
-      const bool escape = args.Key() == winrt::Windows::System::VirtualKey::Escape && modifiers == 0;
+      // A held Escape closes one sheet, not one per key repeat.
+      const bool escape = args.Key() == winrt::Windows::System::VirtualKey::Escape && modifiers == 0 && !args.KeyStatus().WasKeyDown;
       if (typing && (modifiers & (HybridViewController::kControl | HybridViewController::kAlt)) == 0) {
         // Escape still closes a sheet while its text field is being edited, as it closes a dialog.
         if (escape && SheetHost::requestDismissTopmost(native->host)) {
