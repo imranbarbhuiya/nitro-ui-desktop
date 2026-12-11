@@ -18,13 +18,17 @@ class HybridNavigationScreen;
  The split navigator's native host: a sidebar column with the first route, a detail column with a navigation bar (a
  sidebar toggle, Back and the top screen's title) and the routes opened from the sidebar (or the placeholder), and an
  inspector column at the trailing edge. Where the sidebar and the detail do not fit side by side (or `prefersCollapsed`),
- it collapses: every route goes on the detail column's stack and the inspector shows in a sheet (SheetHost.hpp).
+ it collapses: every route goes on the detail column's stack and the inspector shows in a sheet (SheetHost.hpp). The
+ inspector also shows in a sheet where its column would leave the detail narrower than its minimum width. Collapsing and
+ expanding happen once the frame change is over; keyboard focus in a screen that moves comes back to it once it shows.
 
  Children, as React gives them: the placeholder, the inspector, then the routes, starting with the sidebar.
 
  Back in the detail column: the Back button (also through UI Automation's Invoke), Alt+Left or the Back key while
- keyboard focus is in the detail column, and the mouse's back button over it. As on iOS the split pops natively first,
- then the pop listeners hear how many screens went; `restoreScreens` shows them again if React keeps them.
+ keyboard focus is in the detail column, and the mouse's back button over it (once per press, by the innermost navigator
+ that can pop). The keys and the mouse work with the top screen's header hidden too, as on iOS; nothing pops while a
+ sheet covers the split. As on iOS the split pops natively first, then the pop listeners hear how many screens went;
+ `restoreScreens` shows them again if React keeps them.
  */
 class HybridNavigationSplit final : public HybridNavigationSplitStub, public renderer::WinView {
 public:
@@ -127,6 +131,8 @@ private:
   void updateBar();
   void sizeChanged(double width);
   void evaluateCollapsed();
+  /** Whether the inspector's column leaves the detail its minimum width. */
+  bool inspectorFits() const;
   void setCollapsed(bool collapsed);
   void setSidebarHidden(bool hidden);
   void reportDisplayMode();
@@ -151,6 +157,10 @@ private:
   bool _collapsed = false;
   bool _sidebarHidden = false;
   bool _updateScheduled = false;
+  /** What the collapsed listeners heard last: a change is told once the scheduled update moved the screens. */
+  bool _reportedCollapsed = false;
+  /** Where the inspector was placed by the last update, to place it again when the width changes that. */
+  bool _inspectorFitted = false;
   double _width = 0;
   /** Route screens the user popped, until React removes them or asks to restore them. */
   std::vector<std::weak_ptr<HybridNavigationScreen>> _popped;

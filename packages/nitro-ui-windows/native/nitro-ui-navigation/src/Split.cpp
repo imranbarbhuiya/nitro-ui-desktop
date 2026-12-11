@@ -1,4 +1,5 @@
 #include "NativeElement.hpp"
+#include "BackInput.hpp"
 #include "SheetHost.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
@@ -63,7 +64,7 @@ constexpr wchar_t kMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winf
       </Button>
       <Button x:Name="Back" Grid.Column="1" Width="40" Height="36" Padding="0" Background="Transparent" BorderThickness="0"
               AutomationProperties.Name="Back" ToolTipService.ToolTip="Back" Visibility="Collapsed">
-        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE72B;" FontSize="14"/>
+        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE72B;" FontSize="14" MirroredWhenRightToLeft="True"/>
       </Button>
       <TextBlock x:Name="Title" Grid.Column="2" VerticalAlignment="Center" Margin="12,0,0,0" FontSize="16" FontWeight="SemiBold"
                  TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1"/>
@@ -172,6 +173,8 @@ struct SplitNative {
   mux::UIElement::KeyDown_revoker keyDown;
   mux::FrameworkElement::Loaded_revoker loaded;
   winrt::Windows::Foundation::IInspectable pointerPressed{nullptr};
+  /** The element that had focus in a screen that moved and is not shown now, focused again once it shows. */
+  winrt::weak_ref<mux::UIElement> rememberedFocus;
   /** Cleared by `~HybridNavigationSplit` (any thread), so handlers stop reaching the view. */
   std::atomic<HybridNavigationSplit*> owner{nullptr};
 
@@ -219,6 +222,77 @@ ListenerSubscription subscribe(const std::shared_ptr<std::map<int, Listener>>& l
 
 bool altDown() {
   return (GetKeyState(VK_MENU) & 0x8000) != 0;
+}
+
+bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
+  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (node == ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether `element` is in its window and shown: neither it nor an ancestor collapsed. */
+bool shown(const mux::UIElement& element) {
+  if (!SheetHost::inWindow(element)) {
+    return false;
+  }
+  for (mux::DependencyObject node = element; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (auto ui = node.try_as<mux::UIElement>(); ui != nullptr && ui.Visibility() == mux::Visibility::Collapsed) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The element with keyboard focus, if it is inside `outer`. */
+mux::UIElement focusedIn(const mux::UIElement& outer) {
+  auto root = outer.XamlRoot();
+  auto focused = root == nullptr ? nullptr : mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::UIElement>();
+  return focused != nullptr && within(focused, outer) ? focused : nullptr;
+}
+
+/** After an update moved screens: focus goes back to the element that had it, or to where it was before a collapse. */
+void restoreFocus(HybridNavigationSplit& split, const mux::UIElement& focused) {
+  auto& state = splitNative(split.native());
+  auto remembered = state.rememberedFocus.get();
+  const auto focusRemembered = [&] {
+    state.rememberedFocus = nullptr;
+    return remembered != nullptr && shown(remembered) && remembered.Focus(mux::FocusState::Programmatic);
+  };
+  if (focused != nullptr && focusedIn(state.outer) != focused) {
+    // The element that had focus lost it in the update.
+    if (shown(focused)) {
+      // Moved, and shown where it went.
+      focused.Focus(mux::FocusState::Programmatic);
+      return;
+    }
+    if (!within(focused, state.bar)) {
+      // In a screen not shown now (the sidebar's, under the detail's top when collapsed): back once it shows.
+      state.rememberedFocus = winrt::make_weak(focused);
+    } else if (focusRemembered()) {
+      // The Back button went (expanded again): focus goes back where it was before the collapse.
+      return;
+    }
+    // Meanwhile the detail's Back button or its top screen has it, so the keys still reach the split.
+    const auto details = split.detailScreens();
+    if (state.back.Visibility() == mux::Visibility::Visible && shown(state.back) && state.back.Focus(mux::FocusState::Programmatic)) {
+      return;
+    }
+    if (!details.empty()) {
+      if (auto first = mux::Input::FocusManager::FindFirstFocusableElement(details.back()->native().element).try_as<mux::UIElement>()) {
+        first.Focus(mux::FocusState::Programmatic);
+      }
+    }
+  } else if (remembered != nullptr && shown(remembered)) {
+    // Unless focus went elsewhere in the window meanwhile.
+    auto root = state.outer.XamlRoot();
+    auto now = root == nullptr ? nullptr : mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::UIElement>();
+    if (now == nullptr || within(now, state.outer)) {
+      focusRemembered();
+    }
+  }
 }
 
 } // namespace
@@ -303,11 +377,13 @@ HybridNavigationSplit::HybridNavigationSplit()
       });
     }
   });
+  // Once per press (BackInput.hpp): a stack inside the detail that popped took it.
   state->pointerPressed = winrt::box_value(mux::Input::PointerEventHandler(
       [guarded](winrt::Windows::Foundation::IInspectable const& sender, mux::Input::PointerRoutedEventArgs const& args) {
         guarded([&](HybridNavigationSplit& self) {
-          if (args.GetCurrentPoint(sender.as<mux::UIElement>()).Properties().IsXButton1Pressed() && self.goBack()) {
-            args.Handled(true);
+          const auto element = sender.as<mux::UIElement>();
+          if (MouseBack::untaken(args, element) && self.goBack()) {
+            MouseBack::take(args, element);
           }
         });
       }));
@@ -546,6 +622,14 @@ void HybridNavigationSplit::scheduleUpdate() {
       self->_updateScheduled = false;
       try {
         self->update();
+        // A collapse or expansion, told once the screens moved (not from inside the frame change that caused it).
+        if (self->_reportedCollapsed != self->_collapsed) {
+          self->_reportedCollapsed = self->_collapsed;
+          notify(self->_collapsedListeners, self->_collapsed);
+          if (!self->_collapsed) {
+            self->reportDisplayMode();
+          }
+        }
       } catch (...) {
         report();
       }
@@ -556,6 +640,8 @@ void HybridNavigationSplit::scheduleUpdate() {
 void HybridNavigationSplit::update() {
   auto& state = splitNative(*_native);
   auto panel = _native->panel;
+  // Moving a screen between columns takes its focused element out of the tree: focus goes back to it afterwards.
+  const auto focused = focusedIn(state.outer);
   const auto sidebar = sidebarScreen();
   const auto details = detailScreens();
   const auto all = screens();
@@ -599,6 +685,13 @@ void HybridNavigationSplit::update() {
   updateInspector();
   updateColumns();
   updateBar();
+  restoreFocus(*this, focused);
+}
+
+bool HybridNavigationSplit::inspectorFits() const {
+  const bool sidebarShown = !_collapsed && !_sidebarHidden && sidebarScreen() != nullptr;
+  const double sidebar = sidebarShown ? sidebarColumnWidth() + 1 : 0;
+  return _width <= 0 || _width - sidebar - inspectorColumnWidth() - 1 >= minimumDetail();
 }
 
 void HybridNavigationSplit::updateInspector() {
@@ -618,7 +711,8 @@ void HybridNavigationSplit::updateInspector() {
   }
   const std::string title = inspector->getTitle().value_or("");
   state.inspectorTitle.Text(renderer::toHString(title));
-  if (!_collapsed) {
+  _inspectorFitted = inspectorFits();
+  if (!_collapsed && _inspectorFitted) {
     // In its column: a sheet it was in closes without taking it along.
     if (auto sheet = std::move(_inspectorSheet)) {
       sheet->close(false, [sheet] {});
@@ -627,7 +721,7 @@ void HybridNavigationSplit::updateInspector() {
     updateColumns();
     return;
   }
-  // Where no column fits, in a sheet, as on iOS.
+  // Where no column fits (collapsed, or the detail would get narrower than its minimum), in a sheet, as on iOS.
   state.inspectorPane.clear();
   updateColumns();
   renderer::SheetOptions options{title, true, inspector->getHeaderTintColor(), std::nullopt, false, std::nullopt};
@@ -635,7 +729,7 @@ void HybridNavigationSplit::updateInspector() {
     _inspectorSheet->setOptions(options);
     return;
   }
-  if (_native->element.XamlRoot() == nullptr) {
+  if (!SheetHost::inWindow(_native->element)) {
     return;
   }
   auto sheet = SheetHost::create(_native->element);
@@ -685,7 +779,7 @@ void HybridNavigationSplit::updateBar() {
   const auto details = detailScreens();
   const auto top = details.empty() ? nullptr : details.back();
   const bool toggle = _showsSidebarToggle && !_collapsed && sidebarScreen() != nullptr;
-  // As the stack: a detail screen with its header hidden shows no Back button.
+  // As the stack: a detail screen with its header hidden shows no Back button (the keys and the mouse still go back).
   const bool canGoBack = details.size() > 1 && (top == nullptr || top->getHeaderShown());
   const bool header = top == nullptr || top->getHeaderShown();
   state.toggle.Visibility(toggle ? mux::Visibility::Visible : mux::Visibility::Collapsed);
@@ -720,6 +814,10 @@ void HybridNavigationSplit::frameChanged() {
 void HybridNavigationSplit::sizeChanged(double width) {
   _width = width;
   evaluateCollapsed();
+  if (_inspectorVisible && inspectorFits() != _inspectorFitted) {
+    // The inspector moves between its column and a sheet.
+    scheduleUpdate();
+  }
 }
 
 void HybridNavigationSplit::evaluateCollapsed() {
@@ -735,11 +833,8 @@ void HybridNavigationSplit::setCollapsed(bool collapsed) {
   if (!collapsed) {
     _sidebarHidden = _preferredDisplayMode == SplitDisplayMode::DETAILONLY;
   }
-  update();
-  notify(_collapsedListeners, collapsed);
-  if (!collapsed) {
-    reportDisplayMode();
-  }
+  // The screens move, and the listeners hear of it, once the frame change (from inside layout) is over.
+  scheduleUpdate();
 }
 
 void HybridNavigationSplit::setSidebarHidden(bool hidden) {
@@ -750,6 +845,9 @@ void HybridNavigationSplit::setSidebarHidden(bool hidden) {
   updateColumns();
   updateBar();
   reportDisplayMode();
+  if (_inspectorVisible && inspectorFits() != _inspectorFitted) {
+    scheduleUpdate();
+  }
 }
 
 void HybridNavigationSplit::reportDisplayMode() {
@@ -766,8 +864,9 @@ void HybridNavigationSplit::reportDisplayMode() {
 
 // ------------------------------------------------------------------------------------------- Back and the inspector
 bool HybridNavigationSplit::goBack() {
+  // The top screen's header only decides whether the Back button shows; not under a sheet.
   const auto details = detailScreens();
-  if (details.size() < 2 || !details.back()->getHeaderShown()) {
+  if (details.size() < 2 || SheetHost::covered(_native->element)) {
     return false;
   }
   // Popped here first, as iOS pops before telling JS; JS then removes the screen, or asks to restore it.
