@@ -701,7 +701,7 @@ bool pointReachesProcess(POINT point) {
 }
 
 /** One synthetic mouse event: the pointer moves to `point` (screen pixels), with `buttons` (MOUSEEVENTF_LEFTDOWN, ...). */
-bool mouseInput(POINT point, DWORD buttons) {
+bool mouseInput(POINT point, DWORD buttons, int wheel = 0) {
   const int left = GetSystemMetrics(SM_XVIRTUALSCREEN);
   const int top = GetSystemMetrics(SM_YVIRTUALSCREEN);
   const int width = std::max(GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1, 1);
@@ -711,14 +711,20 @@ bool mouseInput(POINT point, DWORD buttons) {
   input.mi.dx = static_cast<LONG>(std::lround((point.x - left) * 65535.0 / width));
   input.mi.dy = static_cast<LONG>(std::lround((point.y - top) * 65535.0 / height));
   input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | buttons;
+  // The wheel's turn, with MOUSEEVENTF_WHEEL or MOUSEEVENTF_HWHEEL in `buttons`.
+  input.mi.mouseData = static_cast<DWORD>(wheel);
   return SendInput(1, &input, sizeof(INPUT)) == 1;
 }
 
-/** One step of synthetic mouse input: `before` runs, then the pointer moves to `point` with the button change `buttons`. */
+/**
+ One step of synthetic mouse input: `before` runs, then the pointer moves to `point` with the button change `buttons`
+ (and the wheel turn `wheel`, with a wheel flag).
+ */
 struct MouseFrame {
   POINT point{};
   DWORD buttons = 0;
   std::function<void()> before;
+  int wheel = 0;
 };
 
 /**
@@ -1848,7 +1854,7 @@ private:
       finish(Injection::Outcome::Covered, format("another app's window is under the pointer at mouse frame %zu, so no more input was sent", index));
       return;
     }
-    if (!mouseInput(frame.point, frame.buttons)) {
+    if (!mouseInput(frame.point, frame.buttons, frame.wheel)) {
       finish(Injection::Outcome::Failed, format("SendInput failed at mouse frame %zu (%lu)", index, GetLastError()));
       return;
     }
@@ -3237,10 +3243,75 @@ private:
         checkNestedScroll("nesting: a horizontal touch drag on a horizontal scroll view inside a vertical one scrolls the inner one",
                           carouselInFeed, {-160, 0}, false, [this, done] {
           checkNestedScroll("nesting: a vertical touch drag on a vertical scroll view inside a horizontal one scrolls the inner one", listInPager,
-                            {0, -160}, false, done);
+                            {0, -160}, false, [this, done] {
+            // WinUI's ScrollViewer turns a vertical wheel turn sideways when it scrolls only sideways, nested or not (macOS
+            // sends it to the scroll view around it). Handling the wheel before the ScrollViewer does reaches only the first
+            // notch: Direct Manipulation takes the ones after it.
+            checkWheel("nesting: the mouse wheel over a horizontal scroll view inside a vertical one scrolls it sideways, not the outer one",
+                       carouselInFeed, false, [](const std::array<double, 4>& now) { return now[0] > 0 && now[3] == 0; }, done);
+          });
         });
       });
     });
+  }
+
+  /**
+   Three notches of the mouse wheel over the middle of `pair.start` (`tilt`: the horizontal wheel, to the right;
+   otherwise down), then `expect` judges the offsets once they settle: {inner x, inner y, outer x, outer y}, the outer
+   ones 0 without an outer scroll view.
+   */
+  void checkWheel(const std::string& name, std::function<ScrollPair()> find, bool tilt, std::function<bool(const std::array<double, 4>&)> expect,
+                  Done next) {
+    const auto pair = find();
+    if (pair.start == nullptr || pair.inner == nullptr) {
+      record(name, false, "the scroll view is not shown");
+      next();
+      return;
+    }
+    for (auto* view : {pair.inner, pair.outer}) {
+      if (view != nullptr) {
+        view->native().scroller.ChangeView(0.0, 0.0, nullptr, true);
+      }
+    }
+    const auto offsets = [find] {
+      const auto pair = find();
+      std::array<double, 4> now{};
+      if (pair.inner != nullptr) {
+        now[0] = pair.inner->native().scroller.HorizontalOffset();
+        now[1] = pair.inner->native().scroller.VerticalOffset();
+      }
+      if (pair.outer != nullptr) {
+        now[2] = pair.outer->native().scroller.HorizontalOffset();
+        now[3] = pair.outer->native().scroller.VerticalOffset();
+      }
+      return now;
+    };
+    waitUntil(
+        [offsets] {
+          const auto now = offsets();
+          return now[0] == 0 && now[1] == 0 && now[2] == 0 && now[3] == 0;
+        },
+        [this, name, find, tilt, expect, offsets, next](bool) {
+          const auto start = pointIn(*find().start, 0.5, 0.5);
+          std::vector<MouseFrame> frames{{start, 0, {}}};
+          for (int notch = 0; notch < 3; ++notch) {
+            frames.push_back({start, static_cast<DWORD>(tilt ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL), {}, tilt ? WHEEL_DELTA : -WHEEL_DELTA});
+          }
+          mouseStep(name, std::move(frames), next, [this, name, expect, offsets](Done next) {
+            // Wheel scrolling animates: judged once the offsets have stayed put for 150 ms.
+            auto settle = std::make_shared<Settle>(0);
+            waitUntil(
+                [offsets, expect, settle] {
+                  const auto now = offsets();
+                  return settle->settled(now[0] + now[1] + now[2] + now[3]) && expect(now);
+                },
+                [this, name, offsets, next](bool met) {
+                  const auto now = offsets();
+                  record(name, met, format("inner offset %.0f, %.0f; outer offset %.0f, %.0f", now[0], now[1], now[2], now[3]) + waited(met));
+                  next();
+                });
+          });
+        });
   }
 
   // ------------------------------------------------------------------------------------------- ScrollView
@@ -3412,8 +3483,55 @@ private:
                   record("scroll: a touch drag scrolls the list, reporting offsets as it moves", scroller.VerticalOffset() > 100 && events >= 3,
                          format("offset %.1f after the drag, %.0f onScroll calls during it", scroller.VerticalOffset(), events) + waited(met));
                   // Rows scrolled under the border: it stays on top.
-                  screenshot(WinContext::isDark() ? L"scroll-scrolled-dark.png" : L"scroll-scrolled-light.png", [done] { done(); });
+                  screenshot(WinContext::isDark() ? L"scroll-scrolled-dark.png" : L"scroll-scrolled-light.png", [this, done] { checkScrollShrink(done); });
                 });
+    });
+  }
+
+  void checkScrollShrink(Done done) {
+    // The list is scrolled down: React shortens it to two rows, which fit. The offset goes back to 0, and onScroll says so.
+    const std::string name = "scroll: content that shrinks to fit while scrolled scrolls back to 0, and onScroll reports 0";
+    auto* list = scrollList();
+    const double before = list == nullptr ? 0 : list->native().scroller.VerticalOffset();
+    const double events = probeNumber("scroll.events");
+    if (const auto error = actInJs("scrollRows", {2}); !error.empty()) {
+      record(name, false, error);
+      done();
+      return;
+    }
+    waitUntil(
+        [events] {
+          auto* list = scrollList();
+          return list != nullptr && list->native().scroller.ScrollableHeight() == 0 && list->native().scroller.VerticalOffset() == 0 &&
+                 probeNumber("scroll.events") > events && probeNumber("scroll.y") == 0;
+        },
+        [this, name, before, events, done](bool met) {
+          auto* list = scrollList();
+          record(name, met,
+                 format("offset %.1f -> %.1f, scrollable height %.1f, onScroll calls %.0f, the last at y %.1f", before,
+                        list == nullptr ? -1.0 : list->native().scroller.VerticalOffset(), list == nullptr ? -1.0 : list->native().scroller.ScrollableHeight(),
+                        probeNumber("scroll.events") - events, probeNumber("scroll.y")) +
+                     waited(met));
+          if (const auto error = actInJs("scrollRows", {40}); !error.empty()) {
+            record("scroll: the list gets its rows back", false, error);
+            done();
+            return;
+          }
+          waitUntil([] { return scrollList() != nullptr && scrollList()->native().scroller.ScrollableHeight() > 0; },
+                    [this, done](bool) { checkScrollWheels(done); });
+        });
+  }
+
+  static ScrollPair chipRow() {
+    auto* chip = labelled("Chip 2");
+    return {chip, enclosingScroll(chip), nullptr};
+  }
+
+  void checkScrollWheels(Done done) {
+    checkWheel("scroll: the mouse wheel over a horizontal scroll view scrolls it sideways", chipRow, false,
+               [](const std::array<double, 4>& now) { return now[0] > 0; }, [this, done] {
+      checkWheel("scroll: the horizontal mouse wheel over a horizontal scroll view scrolls it", chipRow, true,
+                 [](const std::array<double, 4>& now) { return now[0] > 0; }, done);
     });
   }
 
