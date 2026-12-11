@@ -48,8 +48,11 @@ public:
    shows `value` at once.
    */
   static void change(WinView& view, AnimatedProperty property, AnimatedValue value);
-  /** Completes every animator (the app is shutting down) and releases them, on the UI thread. */
-  static void finishAll();
+  /**
+   Completes every animator and releases them, on the UI thread: the app is shutting down, or the runtime reloads
+   (`reopen`), after which new animations run again.
+   */
+  static void finishAll(bool reopen = false);
 
   /** Runs started, runs completed and animators still held. */
   struct Stats {

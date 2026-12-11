@@ -38,6 +38,7 @@
 #include <fstream>
 #include <io.h>
 #include <memory>
+#include <optional>
 #include <psapi.h>
 #include <sstream>
 #include <string>
@@ -286,6 +287,8 @@ struct Host {
   double launchStarted = 0;
   int exitCode = 0;
   bool shutDown = false;
+  bool reloading = false;
+  size_t reloads = 0;
   bool reported = false;
 
   void start() {
@@ -306,7 +309,25 @@ struct Host {
     margelo::nitro::core::setFrameSource(source);
     renderer::HybridWindow::setDefaults(nitroWindowsAppDisplayName(), 800, 600);
     renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
+    renderer::HybridApplication::setReloadHandler([this] { reload(); });
+    if (!launch()) {
+      return;
+    }
+    firstFrame = mux::Media::CompositionTarget::Rendering(winrt::auto_revoke, [this](auto&&, auto&&) {
+      firstFrame.revoke();
+      const double now = millisecondsSinceProcessStart();
+      std::printf("NITRO_FIRST_FRAME process_start_to_first_frame_ms=%.1f launch_to_first_frame_ms=%.1f working_set_mb=%zu\n", now,
+                  now - launchStarted, workingSetMB());
+      std::fflush(stdout);
+    });
+    scheduleTestScript(utf8(env(L"NITRO_TEST_SCRIPT")));
+    for (auto& hook : launchHooks()) {
+      hook();
+    }
+  }
 
+  /** Runs the bundle in a new runtime and shows the root window it creates. False if that failed: the host exits. */
+  bool launch() {
     const bool release = margelo::nitro::runtime::JSRuntime::hasStaticFramework();
     std::filesystem::path bundle = env(L"NITRO_BUNDLE");
     if (bundle.empty()) {
@@ -328,19 +349,42 @@ struct Host {
       exitCode = 1;
       shutdown();
       exitAfterReleases();
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   `Application.reloadRuntime`, on the UI thread after the JS call returned: the root window closes, the runtime is
+   destroyed (its views release their XAML on this thread, as at shutdown), and the bundle runs again in a new runtime
+   whose root window takes the old one's place. Host timers (the test script, the self-test) keep running.
+   */
+  void reload() {
+    if (shutDown || reloading) {
       return;
     }
-    firstFrame = mux::Media::CompositionTarget::Rendering(winrt::auto_revoke, [this](auto&&, auto&&) {
-      firstFrame.revoke();
-      const double now = millisecondsSinceProcessStart();
-      std::printf("NITRO_FIRST_FRAME process_start_to_first_frame_ms=%.1f launch_to_first_frame_ms=%.1f working_set_mb=%zu\n", now,
-                  now - launchStarted, workingSetMB());
-      std::fflush(stdout);
-    });
-    scheduleTestScript(utf8(env(L"NITRO_TEST_SCRIPT")));
-    for (auto& hook : launchHooks()) {
-      hook();
+    line("NITRO_HOST %s\n", "reloading the runtime");
+    reloading = true;
+    // Animations complete while the old runtime can still run their callbacks; new ones run in the next runtime.
+    renderer::HybridAnimator::finishAll(true);
+    firstFrame.revoke();
+    std::optional<renderer::HybridWindow::Placement> placement;
+    if (window != nullptr) {
+      placement = window->placement();
+      // Closed runs synchronously and is ignored while reloading (onWindowClosed); it consumed the close callback.
+      window->close();
+      if (!window->native().closed) {
+        line("NITRO_HOST %s\n", "warning: the old window did not close during the reload");
+      }
     }
+    window.reset();
+    renderer::HybridApplication::reset();
+    runtime.reset();
+    reloading = false;
+    renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
+    renderer::HybridWindow::setNextPlacement(placement);
+    ++reloads;
+    launch();
   }
 
   void after(double milliseconds, std::function<void()> task) {
@@ -421,6 +465,9 @@ struct Host {
   }
 
   void onWindowClosed() {
+    if (reloading) {
+      return;
+    }
     // Tear down after the Closed handler returned: the runtime owns the HybridWindow whose handler is running.
     queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this] {
       shutdown();
@@ -623,6 +670,10 @@ std::shared_ptr<renderer::WinView> AppHost::rootView() {
 
 runtime::JSRuntime* AppHost::runtime() {
   return host == nullptr ? nullptr : host->runtime.get();
+}
+
+size_t AppHost::reloadCount() {
+  return host == nullptr ? 0 : host->reloads;
 }
 
 void AppHost::after(double milliseconds, std::function<void()> task) {

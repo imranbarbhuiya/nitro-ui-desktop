@@ -563,7 +563,7 @@ void HybridAnimator::change(WinView& view, AnimatedProperty property, AnimatedVa
   show(view, property, value);
 }
 
-void HybridAnimator::finishAll() {
+void HybridAnimator::finishAll(bool reopen) {
   AnimationRegistry::closed = true;
   const auto animators = AnimationRegistry::held();
   for (const auto& animator : animators) {
@@ -576,6 +576,7 @@ void HybridAnimator::finishAll() {
     timer.Tick(AnimationRegistry::tickToken());
     timer = nullptr;
   }
+  AnimationRegistry::closed = !reopen;
 }
 
 HybridAnimator::Stats HybridAnimator::stats() {

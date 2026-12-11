@@ -4,6 +4,7 @@
 #include <NitroUIRenderer/HybridWindowStub.hpp>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace margelo::nitro::renderer {
@@ -35,6 +36,18 @@ public:
   void close();
   /** The display scale the window's XamlRoot reports (1.0 = 96 DPI). */
   double systemScale() const;
+
+  /** Where a window is on the desktop: its restored frame in physical pixels and whether it is maximized. */
+  struct Placement {
+    int32_t left = 0;
+    int32_t top = 0;
+    int32_t right = 0;
+    int32_t bottom = 0;
+    bool maximized = false;
+  };
+  Placement placement() const;
+  /** The next window shown (`makeKeyAndVisible`) takes this placement, such as the window a runtime reload replaced. */
+  static void setNextPlacement(std::optional<Placement> placement);
 
   /** The title and the initial client size (points) of windows created from now on. Set by the host. */
   static void setDefaults(std::wstring title, double width, double height);

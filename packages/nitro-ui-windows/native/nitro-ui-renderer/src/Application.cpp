@@ -1,5 +1,6 @@
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
+#include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridApplication.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRenderer/HybridContainerView.hpp>
@@ -14,6 +15,10 @@ namespace {
   std::optional<HybridApplication::RootCallback>& rootCallback() {
     static std::optional<HybridApplication::RootCallback> callback;
     return callback;
+  }
+  std::function<void()>& reloadHandler() {
+    static std::function<void()> handler;
+    return handler;
   }
 } // namespace
 
@@ -30,7 +35,17 @@ void HybridApplication::registerRoot(const RootCallback& onSceneCreated) {
 }
 
 void HybridApplication::reloadRuntime() {
-  windows::notImplemented("Application.reloadRuntime");
+  if (!reloadHandler()) {
+    throw std::runtime_error("Application.reloadRuntime: this host cannot reload the runtime.");
+  }
+  // JS is running: the runtime is replaced after this call returned.
+  if (!nitro::windows::enqueueOnUIThread([handler = reloadHandler()] { handler(); })) {
+    throw std::runtime_error("Application.reloadRuntime: the app is shutting down.");
+  }
+}
+
+void HybridApplication::setReloadHandler(std::function<void()> handler) {
+  reloadHandler() = std::move(handler);
 }
 
 std::shared_ptr<HybridWindowSpec> HybridApplication::launchRootScene() {

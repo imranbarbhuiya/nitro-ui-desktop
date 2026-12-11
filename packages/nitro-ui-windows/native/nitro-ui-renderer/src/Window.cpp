@@ -7,6 +7,7 @@
 #include <cmath>
 #include <dwmapi.h>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace margelo::nitro::renderer {
@@ -42,6 +43,7 @@ double defaultWidth = 800;
 double defaultHeight = 600;
 std::function<void()> onFirstWindowClosed;
 std::optional<bool> currentThemeOverride;
+std::optional<HybridWindow::Placement> nextPlacement;
 // Open windows, for theme changes. UI thread only. NativeWindow outlives its HybridWindow until the UI thread
 // releases it, which also removes it here.
 std::vector<NativeWindow*>& openWindows() {
@@ -345,7 +347,27 @@ std::shared_ptr<HybridScreenSpec> HybridWindow::getScreen() {
   return std::make_shared<WinScreen>(_native->hwnd, WinContext::scale());
 }
 
+HybridWindow::Placement HybridWindow::placement() const {
+  WINDOWPLACEMENT current{sizeof(WINDOWPLACEMENT)};
+  if (!GetWindowPlacement(_native->hwnd, &current)) {
+    return {};
+  }
+  const auto& frame = current.rcNormalPosition;
+  return {frame.left, frame.top, frame.right, frame.bottom, current.showCmd == SW_SHOWMAXIMIZED};
+}
+
+void HybridWindow::setNextPlacement(std::optional<Placement> placement) {
+  nextPlacement = placement;
+}
+
 void HybridWindow::makeKeyAndVisible() {
+  if (auto placement = std::exchange(nextPlacement, std::nullopt); placement.has_value() && placement->right > placement->left) {
+    // Shown in place, not first at the default position. The frame is in workspace coordinates, as it was read.
+    WINDOWPLACEMENT target{sizeof(WINDOWPLACEMENT)};
+    target.showCmd = placement->maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    target.rcNormalPosition = {placement->left, placement->top, placement->right, placement->bottom};
+    SetWindowPlacement(_native->hwnd, &target);
+  }
   _native->window.Activate();
 }
 

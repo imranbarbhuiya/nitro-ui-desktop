@@ -14,7 +14,7 @@ What works today:
 - **Animation**: `View.animate` (linear and ease curves) and `View.animateSpring` animate opacity, translation, scale and rotation with Composition; the returned `Animator` starts (after a delay too), pauses, resumes and stops, in place or at the end. Every run completes once, also when its view is removed or the app quits. With Windows' Animation effects off, changes apply at once.
 - **Appearance**: light and dark, following the system setting or `Appearance.setColorScheme`.
 - **Navigation**: `createBottomTabNavigator`. Stacks, splits and sheets are not implemented yet.
-- **Also**: `Linking.openURL` (refuses file URLs like macOS, and `shell:` and other dangerous Windows schemes, a best-effort list, so allowlist the schemes you expect in untrusted input; an elevated app opens only web and mail URLs, through Explorer so they open unelevated), timers, `requestAnimationFrame`, `performance`, URL.
+- **Also**: `Application.reloadRuntime` (a new runtime and root window in the old window's place), `Linking.openURL` (refuses file URLs like macOS, and `shell:` and other dangerous Windows schemes, a best-effort list, so allowlist the schemes you expect in untrusted input; an elevated app opens only web and mail URLs, through Explorer so they open unelevated), timers, `requestAnimationFrame`, `performance`, URL.
 
 Every other class is a generated stub that throws `<Class>.<member> is not implemented on Windows yet`. [PARITY.md](PARITY.md) lists every spec member.
 

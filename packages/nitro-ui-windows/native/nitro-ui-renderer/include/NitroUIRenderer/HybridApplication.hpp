@@ -4,6 +4,7 @@
 #include <NitroUIRenderer/HybridTextInputSpec.hpp>
 #include <NitroUIRenderer/HybridWindowSceneSpec.hpp>
 #include <NitroUIRenderer/HybridWindowSpec.hpp>
+#include <functional>
 #include <memory>
 
 namespace margelo::nitro::renderer {
@@ -27,6 +28,11 @@ public:
   static std::shared_ptr<HybridWindowSpec> launchRootScene();
   /** Host side: drops the JS callback before the runtime goes away. */
   static void reset();
+  /**
+   Host side: what `reloadRuntime` runs, on the UI thread after the JS call returned. The host replaces the runtime
+   and the root window there.
+   */
+  static void setReloadHandler(std::function<void()> handler);
 };
 
 } // namespace margelo::nitro::renderer

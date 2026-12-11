@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 157 `works`, 8 `Windows equivalent`, 122 `missing`, 22 `partial`, 16 `no-op by design`.
+Totals: 158 `works`, 8 `Windows equivalent`, 121 `missing`, 22 `partial`, 16 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -218,7 +218,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `Application` | `static createView()` | `works` | Creates a `ContainerView` |
 | `Application` | `static createTextInput()` | `works` | Creates a single-line or multiline `HybridTextInput` (a WinUI `TextBox`) |
 | `Application` | `static registerRoot()` | `works` | The host launches the root scene after the bundle ran |
-| `Application` | `static reloadRuntime()` | `missing` | Throws: no runtime reload on Windows yet |
+| `Application` | `static reloadRuntime()` | `works` | After the call returns, the host destroys the runtime and its root window and runs the bundle again; the new window takes the old one's place and maximized state |
 | `ContainerView` | `constructor` | `works` | `NitroPanel` (a WinUI `Grid` subclass) placing children at their Starlight frames |
 | `ContainerView` | `setBackgroundGradient()` | `works` | WinUI `LinearGradientBrush` |
 | `ContainerView` | `setBoxShadows()` | `partial` | An empty list works; shadows throw |
