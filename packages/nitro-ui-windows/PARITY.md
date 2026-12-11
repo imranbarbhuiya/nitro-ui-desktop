@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 209 `works`, 17 `Windows equivalent`, 63 `missing`, 19 `partial`, 17 `no-op by design`.
+Totals: 216 `works`, 21 `Windows equivalent`, 57 `missing`, 13 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -154,21 +154,21 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
 | `NavigationScreen` | `constructor` | `works` | Owns a `HybridViewController` and paints the Windows window background for the theme |
-| `NavigationScreen` | `viewController` | `works` | Sized by the tab content area |
-| `NavigationScreen` | `headerShown` | `partial` | Stored: no stack header on Windows yet |
-| `NavigationScreen` | `presentation` | `partial` | Stored: no stack or modal presentation on Windows yet |
+| `NavigationScreen` | `viewController` | `works` | Sized by the tab or stack content area, or by the sheet of a modal screen; shown as the screen, so its key listeners hear keys while the screen shows and it can `present()` |
+| `NavigationScreen` | `headerShown` | `works` | Shows or hides the stack's navigation bar for the top screen, and a modal screen's sheet header (title and Close button) |
+| `NavigationScreen` | `presentation` | `Windows equivalent` | `card` pushes the screen on the stack; `modal` shows it in a sheet over the window (see `ViewController.present()`), each modal over the one before |
 | `NavigationScreen` | `onAndroidBackPress` | `no-op by design` | Android-only |
 | `NavigationScreen` | `androidBackTransition` | `no-op by design` | Android-only |
-| `NavigationScreen` | `title` | `works` | The tab title |
-| `NavigationScreen` | `headerTintColor` | `partial` | Stored: no stack header on Windows yet |
+| `NavigationScreen` | `title` | `works` | The tab title, the stack's navigation bar title, and a sheet's header title and UI Automation name |
+| `NavigationScreen` | `headerTintColor` | `works` | The navigation bar's title and Back button color, and a sheet header's; unset, the theme's |
 | `NavigationScreen` | `sharedElementId` | `partial` | Stored: no shared element transitions on Windows yet |
 | `NavigationScreen` | `tabBarImage` | `partial` | Stored; the tab bar shows titles only |
 | `NavigationScreen` | `tabBarSFSymbol` | `no-op by design` | iOS-only |
 | `NavigationScreen` | `tabBarBadge` | `Windows equivalent` | Shown after the tab title, as `Title (badge)` |
-| `NavigationScreen` | `sheetAllowedDetents` | `partial` | Stored: no sheets on Windows yet |
-| `NavigationScreen` | `sheetInitialDetentIndex` | `partial` | Stored: no sheets on Windows yet |
-| `NavigationScreen` | `sheetGrabberVisible` | `partial` | Stored: no sheets on Windows yet |
-| `NavigationScreen` | `sheetCornerRadius` | `partial` | Stored: no sheets on Windows yet |
+| `NavigationScreen` | `sheetAllowedDetents` | `partial` | The sheet opens at the initial detent's height (a fraction of the window's, at most the window's less 24 points) and follows the window's size; it cannot be dragged to another detent |
+| `NavigationScreen` | `sheetInitialDetentIndex` | `works` | The detent the sheet opens at; `-1` (`'last'`) or an index out of range is the highest |
+| `NavigationScreen` | `sheetGrabberVisible` | `Windows equivalent` | Shows a grabber at the sheet's top edge; it shows the sheet can be dismissed but does not drag (the sheet has no detents to drag between) |
+| `NavigationScreen` | `sheetCornerRadius` | `works` | The sheet's top corners' radius; unset, the system's overlay corner radius |
 | `NavigationSharedElement` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `NavigationSharedElement` | `sharedElementId` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `NavigationSplit` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
@@ -193,10 +193,10 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `NavigationSplit` | `addOnInspectorHiddenListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `NavigationSplit` | `preferredInspectorWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `NavigationSplit` | `minimumDetailWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationStack` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationStack` | `attachTo()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationStack` | `removeFromParent()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationStack` | `addOnPopListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationStack` | `constructor` | `Windows equivalent` | A navigation bar (Back button and the top screen's title) above the card screens: the top one shown, the ones below kept with their state. A pushed screen slides in from the trailing edge and a popped one slides out (250 ms), at once when Windows' animation effects are off. Back: the Back button (also UI Automation's Invoke), Alt+Left or the Back key while focus is in the stack, and the mouse's back button over it. Modal screens show in sheets: Escape, a click outside the sheet or its Close button dismiss them |
+| `NavigationStack` | `attachTo()` | `no-op by design` | The stack is already in the parent controller's view tree; its modal sheets open once it is in a window |
+| `NavigationStack` | `removeFromParent()` | `works` | Closes the stack's sheets at once |
+| `NavigationStack` | `addOnPopListener()` | `works` | Emits how many screens the user took off the stack: 1 for a back action (the stack pops natively first, as iOS does), and for a dismissed sheet the modal screen and every screen above it |
 | `NavigationTabs` | `constructor` | `Windows equivalent` | A WinUI `SelectorBar` above the selected screen |
 | `NavigationTabs` | `attachTo()` | `no-op by design` | The tabs are already in the parent controller's view tree |
 | `NavigationTabs` | `removeFromParent()` | `no-op by design` | Removing the view from its parent detaches it |
@@ -375,9 +375,9 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ViewController` | `addOnKeyboardInsetChangedListener()` | `no-op by design` | Never emits |
 | `ViewController` | `addOnSafeAreaInsetsChangedListener()` | `no-op by design` | Never emits: a WinUI window has no safe area insets |
 | `ViewController` | `addOnSizeChangedListener()` | `works` | Emits the window content size in points (DIPs) on resize and display scale changes |
-| `ViewController` | `present()` | `missing` | Throws (generated stub member) |
-| `ViewController` | `dismiss()` | `missing` | Throws (generated stub member) |
-| `ViewController` | `addOnKeyPressedListener()` | `Windows equivalent` | Keys pressed while the controller is shown, deepest controller first. `command` and `control` both mean Ctrl; while a text input has focus only Ctrl and Alt shortcuts arrive. AltGr (right Alt, which Windows reports with left Ctrl) is no modifier on layouts that have it, so AltGr+K is K; on layouts without it (US English) left Ctrl with right Alt is Ctrl+Alt |
+| `ViewController` | `present()` | `Windows equivalent` | Shows the controller in a sheet over the window's content, above anything this controller presents already: an in-window overlay with a dimmed layer and a panel rising from the bottom (up to 720 points wide, the window's height less 24). UI Automation sees a dialog; keyboard focus moves into it, Tab stays in it, and focus goes back where it was on dismissal. While it is open only controllers in it hear keys (a sheet on macOS is its own key window). Escape (also while typing, as in a WinUI dialog), a click on the dimmed layer or the Close button dismiss it, as a swipe down does on iOS. The completion runs once the opening animation ends (at once with animation effects off), exactly once, also when a reload or the exit interrupts it. Throws for itself, a controller already presented, or when the presenter is in no window |
+| `ViewController` | `dismiss()` | `works` | Closes what this controller presents and everything above it (the bottom sheet animates, the rest go at once), or, when it presents nothing, the sheet it is shown in; with nothing to close the completion runs at once. Exactly once, as for `present()` |
+| `ViewController` | `addOnKeyPressedListener()` | `Windows equivalent` | Keys pressed while the controller is shown, deepest controller first; while a sheet is open, only the controllers in the topmost sheet. `command` and `control` both mean Ctrl; while a text input has focus only Ctrl and Alt shortcuts arrive. AltGr (right Alt, which Windows reports with left Ctrl) is no modifier on layouts that have it, so AltGr+K is K; on layouts without it (US English) left Ctrl with right Alt is Ctrl+Alt |
 | `Window` | `constructor` | `works` | A WinUI 3 `Window` whose content is the controller's view; the default size is 800 × 600 points |
 | `Window` | `screen` | `works` | The window's monitor |
 | `Window` | `makeKeyAndVisible()` | `works` | Calls `Window.Activate()`; a window replacing a minimized one at a runtime reload is shown minimized instead, without activation |
