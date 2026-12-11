@@ -64,7 +64,10 @@ public:
   }
   /** The number of drop shadows drawn, for tests. */
   size_t shadowCount() const;
-  /** Makes the next `count` image views fail to put their bitmap on screen (it throws), for tests. */
+  /**
+   For tests, from native code only (neither JS nor the environment reaches it, as with the linking test hook): makes
+   the next `count` image views fail to put their bitmap on screen (it throws). In Release too, where the self-test runs.
+   */
   static void failNextPutsForTesting(size_t count);
   /** The most pixels a side a view puts on screen: Direct3D's largest texture. A larger image is scaled down to it. */
   static constexpr uint32_t kMaxShownSide = 16384;
