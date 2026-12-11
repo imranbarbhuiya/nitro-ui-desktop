@@ -27,7 +27,12 @@ interface Manifest {
 const manifest = Object.values(
 	import.meta.glob<Manifest>('@/assets/captures/manifest.json', { eager: true, import: 'default' }),
 ).at(0);
-const files = import.meta.glob<string>('@/assets/captures/*.webp', { eager: true, query: '?url', import: 'default' });
+// Only the screens: the control captures are small enough to be inlined, and the landing page doesn't show them.
+const files = import.meta.glob<string>('@/assets/captures/screen-*.webp', {
+	eager: true,
+	query: '?url',
+	import: 'default',
+});
 const urlOf = (name: string) => Object.entries(files).find(([path]) => path.endsWith(`/${name}`))?.[1];
 /** A capture at both sizes the converter writes: the full one, and the half-size copy next to it. */
 function sources(name: string) {
