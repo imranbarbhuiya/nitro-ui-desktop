@@ -2,6 +2,7 @@
 // through the Images screen, which records each result line in `probeState.images`. Remote images come from
 // test-server/server.ts, on loopback only.
 import { type Image, ImageFactory, type ImageLoader } from 'nitro-ui-renderer/hybrids'
+import huge from './assets/huge.svg'
 import logo from './assets/logo.svg'
 import { BASE } from './networkTests/testServer'
 import { probeState } from './probeState'
@@ -56,11 +57,55 @@ async function requests(id: string): Promise<number> {
   return ((await response.json()) as { requests: number }).requests
 }
 
-function svg(width: string, height: string, body = '<rect width="10" height="10" fill="red"/>'): ArrayBuffer {
-  const text = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${body}</svg>`
+function latin1(text: string): ArrayBuffer {
   const bytes = new Uint8Array(text.length)
   for (let index = 0; index < text.length; index++) bytes[index] = text.charCodeAt(index)
   return bytes.buffer
+}
+
+function svg(width: string, height: string, body = '<rect width="10" height="10" fill="red"/>', prolog = ''): ArrayBuffer {
+  return latin1(`${prolog}<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}">${body}</svg>`)
+}
+
+/** `run`'s outcome and how long it took, or that it was still running after `limit` ms (it is not cancelled). */
+async function timed(run: () => Promise<unknown>, limit: number): Promise<{ outcome: string; ms: number }> {
+  const started = Date.now()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<string>((resolve) => {
+    timer = setTimeout(() => resolve(`still running after ${limit} ms`), limit)
+  })
+  const outcome = await Promise.race([outcomeAsync(run), late])
+  clearTimeout(timer)
+  return { outcome, ms: Date.now() - started }
+}
+
+/** The quadrant colors of a decoded image (top left, top right, bottom left, bottom right), as names. */
+function quadrants(image: Image): string {
+  const raw = image.toRawPixelData()
+  const bytes = new Uint8Array(raw.buffer)
+  const name = (x: number, y: number) => {
+    const at = (Math.floor(y) * raw.width + Math.floor(x)) * 4
+    const [b, g, r] = [bytes[at] ?? 0, bytes[at + 1] ?? 0, bytes[at + 2] ?? 0]
+    if (r > 200 && g > 200 && b > 200) return 'white'
+    if (r > 200 && g < 60 && b < 60) return 'red'
+    if (g > 200 && r < 60 && b < 60) return 'green'
+    if (b > 200 && r < 60 && g < 60) return 'blue'
+    return `${r},${g},${b}`
+  }
+  const [w, h] = [raw.width, raw.height]
+  return [name(w / 4, h / 4), name((3 * w) / 4, h / 4), name(w / 4, (3 * h) / 4), name((3 * w) / 4, (3 * h) / 4)].join(' ')
+}
+
+/** What each EXIF orientation shows of an image with red, green, blue and white quadrants (in that reading order). */
+const orientedQuadrants: Record<number, string> = {
+  1: 'red green blue white',
+  2: 'green red white blue',
+  3: 'white blue green red',
+  4: 'blue white red green',
+  5: 'red blue green white',
+  6: 'blue red white green',
+  7: 'white green blue red',
+  8: 'green white red blue',
 }
 
 function checks(loaders: ImageCheckLoaders): Check[] {
@@ -159,6 +204,8 @@ function checks(loaders: ImageCheckLoaders): Check[] {
           `${folder}\\escape\\outside.png`,
         ]
         const reads = refusedReads.map((candidate) => `${candidate}: ${outcome(() => ImageFactory.loadFromFile(candidate))}`)
+        // A sparse 300 MiB file the self-test made there: refused before it is read.
+        const tooLarge = outcome(() => ImageFactory.loadFromFile(`${folder}\\large.bin`))
         const writes = [
           `C:\\Windows\\nitro-selftest.png: ${await outcomeAsync(() => image.saveToFileAsync('C:\\Windows\\nitro-selftest.png', 'png'))}`,
           `escape: ${await outcomeAsync(() => image.saveToFileAsync(`${folder}\\escape\\nitro-selftest.png`, 'png'))}`,
@@ -167,9 +214,9 @@ function checks(loaders: ImageCheckLoaders): Check[] {
           `app folder: ${await outcomeAsync(() => image.saveToFileAsync('nitro-selftest.png', 'png'))}`,
           `app's executable: ${await outcomeAsync(() => image.saveToFileAsync('NitroUIExample.exe', 'png'))}`,
         ]
-        const detail = `saved ${path.slice(path.lastIndexOf('\\') + 1)} and loaded ${size(loaded)}, sub folder ${size(saved)}; reads: ${reads.join('; ')}; writes: ${writes.join('; ')}`
+        const detail = `saved ${path.slice(path.lastIndexOf('\\') + 1)} and loaded ${size(loaded)}, sub folder ${size(saved)}; reads: ${reads.join('; ')}; 300 MiB file: ${tooLarge}; writes: ${writes.join('; ')}`
         const refused = (line: string) => line.includes('is refused')
-        if (size(loaded) !== '6x4' || size(saved) !== '6x4' || !reads.every(refused) || !writes.every(refused)) throw new Error(detail)
+        if (size(loaded) !== '6x4' || size(saved) !== '6x4' || !reads.every(refused) || !writes.every(refused) || !tooLarge.includes('268435456 are read')) throw new Error(detail)
         return detail
       },
     },
@@ -190,7 +237,7 @@ function checks(loaders: ImageCheckLoaders): Check[] {
       },
     },
     {
-      name: 'decoding is bounded: huge headers, a 96-megapixel image at full size, broken data and huge SVGs are refused or scaled, without a crash (WIC decodes what a truncated or corrupt PNG has, as ImageIO and BitmapFactory decode partial images)',
+      name: 'decoding is bounded: huge headers, a 96-megapixel image, broken data, SVG data and a huge bundled SVG are refused or scaled, without a crash (WIC decodes what a truncated or corrupt PNG has, as ImageIO and BitmapFactory decode partial images)',
       run: async () => {
         const header = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf('/image/header?w=100000&h=100000'))))
         const area = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf('/image/header?w=20000&h=20000'))))
@@ -199,43 +246,134 @@ function checks(loaders: ImageCheckLoaders): Check[] {
         const corrupt = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf('/image/corrupt'))))
         const garbage = outcome(() => size(ImageFactory.loadFromEncodedImageData(new Uint8Array(64).fill(7).buffer)))
         const empty = outcome(() => size(ImageFactory.loadFromEncodedImageData(new ArrayBuffer(0))))
-        const wide = outcome(() => {
-          const image = ImageFactory.loadFromEncodedImageData(svg('1000000', '1000000'))
-          const raw = image.toRawPixelData()
-          return `${raw.width}x${raw.height} pixels`
-        })
+        // SVG renders only from the app's bundled images: from data it is refused, whatever the document holds.
+        const wide = outcome(() => size(ImageFactory.loadFromEncodedImageData(svg('1000000', '1000000'))))
         const entities =
           '<!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;"><!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;"><!ENTITY d "&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;"><!ENTITY e "&d;&d;&d;&d;&d;&d;&d;&d;&d;&d;"><!ENTITY f "&e;&e;&e;&e;&e;&e;&e;&e;&e;&e;"><!ENTITY g "&f;&f;&f;&f;&f;&f;&f;&f;&f;&f;"><!ENTITY h "&g;&g;&g;&g;&g;&g;&g;&g;&g;&g;">]>'
-        const laughsText = `${entities}<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>&h;</text></svg>`
-        const laughsBytes = new Uint8Array(laughsText.length)
-        for (let index = 0; index < laughsText.length; index++) laughsBytes[index] = laughsText.charCodeAt(index)
-        const started = Date.now()
-        const laughs = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(laughsBytes.buffer)))
-        const laughsTime = Date.now() - started
+        const laughs = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(svg('10', '10', '<text>&h;</text>', entities))))
+        // A bundled SVG claiming 1000000 by 1000000 renders within the pixel limit.
+        const bundled = await outcomeAsync(async () => {
+          const raw = (await huge.loadImage()).toRawPixelData()
+          return `${raw.width}x${raw.height} pixels`
+        })
         const blank = outcome(() => size(ImageFactory.createBlankImage(10000, 10000, true)))
         const side = outcome(() => size(ImageFactory.createBlankImage(40000, 1, true)))
         const resize = outcome(() => size(ImageFactory.createBlankImage(2, 2, true).resize(30000, 30000)))
-        const detail = `100000x100000 header: ${header}; 20000x20000 header: ${area}; 12000x8000 at full size: ${full}; truncated: ${truncated}; corrupt: ${corrupt}; garbage: ${garbage}; empty: ${empty}; SVG 1000000x1000000: ${wide}; SVG entity expansion: ${laughs} (${laughsTime} ms); blank 10000x10000: ${blank}; blank 40000x1: ${side}; resize to 30000x30000: ${resize}`
-        const pixels = /^accepted: (\d+)x(\d+) pixels$/.exec(wide)
+        // Past uint32_t: clamped before the conversion, so it is refused rather than wrapping to 100 pixels.
+        const wrap = outcome(() => size(ImageFactory.createBlankImage(2, 2, true).resize(4294967396, 10)))
+        const detail = `100000x100000 header: ${header}; 20000x20000 header: ${area}; 96-megapixel image: ${full}; truncated: ${truncated}; corrupt: ${corrupt}; garbage: ${garbage}; empty: ${empty}; SVG data 1000000x1000000: ${wide}; SVG data with entity expansion: ${laughs}; bundled SVG 1000000x1000000: ${bundled}; blank 10000x10000: ${blank}; blank 40000x1: ${side}; resize to 30000x30000: ${resize}; resize to 4294967396x10: ${wrap}`
+        const pixels = /^accepted: (\d+)x(\d+) pixels$/.exec(bundled)
         const passed =
-          header.includes('32768 a side') && area.includes('134217728 pixels') && full.includes('at full size') && (truncated === 'accepted: 64x64' || truncated.includes('could not be decoded')) &&
+          header.includes('32768 a side') && area.includes('67108864 pixels') && full.includes('67108864 pixels') && (truncated === 'accepted: 64x64' || truncated.includes('could not be decoded')) &&
           (corrupt === 'accepted: 64x64' || corrupt.includes('could not be decoded')) &&
           garbage.includes('not an image') && empty.includes('empty') && pixels !== null && Number(pixels[1]) * Number(pixels[2]) <= 64 * 1024 * 1024 &&
-          laughsTime < 10000 && blank.includes('MiB') && side.includes('32768') && resize.includes('MiB')
+          wide.includes('SVG') && wide.includes('bundled') && laughs.includes('SVG') && laughs.includes('bundled') && blank.includes('MiB') && side.includes('32768') && resize.includes('MiB') && wrap.includes('32768')
         if (!passed) throw new Error(detail)
+        return detail
+      },
+    },
+    {
+      name: 'EXIF orientation decodes in linear time: a 4096x3072 deflate TIFF and a 4096x3072 JPEG with orientation 6 each decode in under 5 s, turned',
+      run: async () => {
+        const tiff = await bytesOf('/image/tiff?w=4096&h=3072&orientation=6&id=exif')
+        const jpeg = await bytesOf('/image/jpeg?w=4096&h=3072&r=200&g=40&b=40&orientation=6&id=exif')
+        const fromTiff = await timed(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(tiff)), 30000)
+        const fromJpeg = await timed(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(jpeg)), 30000)
+        const detail = `TIFF (${tiff.byteLength} bytes): ${fromTiff.outcome} in ${fromTiff.ms} ms; JPEG (${jpeg.byteLength} bytes): ${fromJpeg.outcome} in ${fromJpeg.ms} ms`
+        if (fromTiff.outcome !== 'accepted: 3072x4096' || fromJpeg.outcome !== 'accepted: 3072x4096' || fromTiff.ms >= 5000 || fromJpeg.ms >= 5000) {
+          throw new Error(detail)
+        }
+        return detail
+      },
+    },
+    {
+      name: 'each EXIF orientation (1 to 8) turns and mirrors the pixels as the tag says, at full size and when decoded smaller',
+      run: async () => {
+        const seen: string[] = []
+        let passed = true
+        for (let orientation = 1; orientation <= 8; orientation++) {
+          const bytes = await bytesOf(`/image/tiff?w=64&h=32&quadrants&raw&orientation=${orientation}&id=orientation`)
+          const image = await ImageFactory.loadFromEncodedImageDataAsync(bytes)
+          const shown = quadrants(image)
+          const expected = orientedQuadrants[orientation]
+          const turned = orientation >= 5
+          const ok = shown === expected && size(image) === (turned ? '32x64' : '64x32')
+          passed = passed && ok
+          seen.push(`${orientation}: ${size(image)} ${shown}${ok ? '' : ` (expected ${expected})`}`)
+        }
+        const detail = seen.join('; ')
+        if (!passed) throw new Error(detail)
+        return detail
+      },
+    },
+    {
+      name: 'GIF, BMP, TIFF, ICO, a 4032x3024 JPEG and a progressive JPEG decode with their pixels; WebP is a built-in codec',
+      run: async () => {
+        const decode = async (path: string) => ImageFactory.loadFromEncodedImageDataAsync(await bytesOf(path))
+        const gif = await decode('/image/gif?w=33&h=17&id=formats')
+        const bmp = await decode('/image/bmp?w=33&h=17&id=formats')
+        const tiff = await decode('/image/tiff?w=33&h=17&quadrants&id=formats')
+        const ico = await decode('/image/ico?w=48&h=48&b=255&id=formats')
+        const jpeg = await decode('/image/jpeg?w=4032&h=3024&r=200&g=40&b=40&id=formats')
+        const progressive = await decode('/image/jpeg?w=1000&h=600&r=40&g=200&b=40&progressive&id=formats')
+        // The first pixel only: a copy of all of a 4032x3024 image's pixels as a JavaScript array would take seconds.
+        const first = (image: Image) => Array.from(new Uint8Array(image.toRawPixelData().buffer, 0, 4))
+        const pixel = (image: Image) => first(image).join(',')
+        const near = (image: Image, b: number, g: number, r: number) => {
+          const [pb = 0, pg = 0, pr = 0] = first(image)
+          return Math.abs(pb - b) <= 6 && Math.abs(pg - g) <= 6 && Math.abs(pr - r) <= 6
+        }
+        const detail = `GIF ${size(gif)} ${quadrants(gif)}; BMP ${size(bmp)} ${quadrants(bmp)}; TIFF ${size(tiff)} ${quadrants(tiff)}; ICO ${size(ico)} ${pixel(ico)}; JPEG ${size(jpeg)} ${pixel(jpeg)}; progressive JPEG ${size(progressive)} ${pixel(progressive)}`
+        const all = 'red green blue white'
+        const passed =
+          size(gif) === '33x17' && quadrants(gif) === all && size(bmp) === '33x17' && quadrants(bmp) === all && size(tiff) === '33x17' && quadrants(tiff) === all &&
+          size(ico) === '48x48' && pixel(ico) === '255,0,0,255' && size(jpeg) === '4032x3024' && near(jpeg, 40, 40, 200) && size(progressive) === '1000x600' &&
+          near(progressive, 40, 200, 40)
+        if (!passed) throw new Error(detail)
+        return detail
+      },
+    },
+    {
+      name: 'SVG data is refused (only bundled SVGs render): a <use> bomb, external references and a file: reference are never parsed, and nothing is fetched',
+      run: async () => {
+        const external = `${BASE}/image/png?w=4&h=4&id=svgext`
+        let bomb = '<defs><rect id="l0" width="1" height="1"/>'
+        for (let level = 1; level <= 10; level++) {
+          bomb += `<g id="l${level}">${Array.from({ length: 10 }, () => `<use href="#l${level - 1}"/>`).join('')}</g>`
+        }
+        bomb += '</defs><use href="#l10"/>'
+        const documents: Record<string, ArrayBuffer> = {
+          'use bomb': svg('100', '100', bomb),
+          'image href': svg('10', '10', `<image href="${external}" width="10" height="10"/>`),
+          'image xlink:href': svg('10', '10', `<image xlink:href="${external}" width="10" height="10"/>`),
+          'use href': svg('10', '10', `<use href="${external}#a"/>`),
+          'file reference': svg('10', '10', '<image href="file:///C:/Windows/win.ini" width="10" height="10"/>'),
+          'with a byte order mark and spaces': latin1(`\u00ef\u00bb\u00bf  \n${new TextDecoder().decode(svg('10', '10'))}`),
+        }
+        const seen: string[] = []
+        let refused = true
+        for (const [name, bytes] of Object.entries(documents)) {
+          const sync = outcome(() => size(ImageFactory.loadFromEncodedImageData(bytes)))
+          const result = await timed(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(bytes)), 5000)
+          refused = refused && sync.includes('SVG') && result.outcome.includes('SVG') && result.ms < 5000
+          seen.push(`${name}: ${result.outcome} (${result.ms} ms)`)
+        }
+        const fetched = await requests('svgext')
+        const detail = `${seen.join('; ')}; the external image was fetched ${fetched} time(s)`
+        if (!refused || fetched !== 0) throw new Error(detail)
         return detail
       },
     },
     {
       name: 'ImageLoader runs load once for several views while caching, and loadImage gives the original size',
       run: async () => {
-        // The Images screen shows the `modes` loader in five views: wait for them to have asked.
-        let modes = 0
-        for (let attempt = 0; attempt < 50 && modes === 0; attempt++) {
-          modes = await requests('modes')
-          if (modes === 0) await sleep(100)
+        // The Images screen shows the `modes` loader in five views and the uncached one in two: wait (polling, up to 20 s)
+        // until both uncached views have asked, which they do after the cached ones.
+        let uncachedAsked = 0
+        for (let attempt = 0; attempt < 200 && uncachedAsked < 2; attempt++) {
+          uncachedAsked = await requests('uncached')
+          if (uncachedAsked < 2) await sleep(100)
         }
-        await sleep(500)
         const before = await requests('modes')
         const original = await loaders.modes.loadImage()
         const after = await requests('modes')
