@@ -1,6 +1,6 @@
 {
   "name": "nitro-ui-windows",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "Windows target, bundler platform plugin, and CLI for NitroUI. Preview: not released yet.",
   "license": "MIT",
   "homepage": "https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-windows#readme",
