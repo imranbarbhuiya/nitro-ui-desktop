@@ -10,14 +10,21 @@ type StackParams = {
   Sheet: undefined
   SmallSheet: undefined
   Hero: undefined
+  Nested: undefined
+}
+
+type InnerParams = {
+  InnerHome: undefined
+  InnerDetail: undefined
 }
 
 const Stack = createStackNavigator<StackParams>()
+const Inner = createStackNavigator<InnerParams>()
 
 /**
  * A stack inside the Stack tab: a home screen keeping a tap count, detail screens to push, replace and pop, a modal screen
- * in a sheet (and a half-height one over it), a screen sharing an element with the home screen, and a view controller
- * presented over the window. The self-test drives it
+ * in a sheet (and a half-height one over it), a screen sharing an element with the home screen, a screen with a stack of
+ * its own inside, and a view controller presented over the window. The self-test drives it
  * through the buttons (UI Automation and real input) and the probe actions below.
  */
 export function StackExample() {
@@ -32,6 +39,7 @@ export function StackExample() {
         options={{ presentation: 'modal', title: 'Small sheet', sheetAllowedDetents: [0.4, 1], sheetGrabberVisible: true, sheetCornerRadius: 16 }}
       />
       <Stack.Screen name="Hero" component={HeroScreen} options={{ title: 'Hero', sharedElementId: 'hero' }} />
+      <Stack.Screen name="Nested" component={NestedScreen} options={{ title: 'Nested' }} />
     </Stack.Navigator>
   )
 }
@@ -74,20 +82,32 @@ function Button({ label, onTap }: { label: string; onTap: () => void }) {
 
 let nextDetail = 1
 
-/** The content of a view controller presented over the window: closes itself, or presents another one over it. */
+/**
+ * The content of a view controller presented over the window: closes itself, or presents another one over it. Its note
+ * field goes when the self-test asks (`stackHidePresentedNote`), to see where focus goes when the focused element leaves.
+ */
 function PresentedContent({ controller, depth }: { controller: ViewController; depth: number }) {
   const theme = useExampleTheme()
+  const [noteShown, setNoteShown] = useState(true)
   useEffect(() => {
     const subscription = controller.addOnKeyPressedListener('j', [], () => {
       probeState.stack.presentedJ++
     })
     return () => subscription.remove()
   }, [controller])
+  useEffect(() => {
+    probeActions[`stackPresentedNote${depth}`] = (shown = 1) => setNoteShown(shown !== 0)
+    return () => {
+      delete probeActions[`stackPresentedNote${depth}`]
+    }
+  }, [depth])
   return (
     <View style={{ background: theme.card }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12, alignItems: 'flex-start' }}>
       <Text fontSize={20} fontWeight="bold" color={theme.textStrong}>
         {`Presented ${depth}`}
       </Text>
+      {noteShown && <TextInput placeholder={`Presented note ${depth}`} layout={{ width: 240 }} />}
+      <TextInput placeholder={`Presented field ${depth}`} layout={{ width: 240 }} />
       <Button label={`Dismiss presented ${depth}`} onTap={() => dismissFrom(controller)} />
       <Button label={`Present over ${depth}`} onTap={() => present(controller, true, depth + 1)} />
     </View>
@@ -139,6 +159,7 @@ function StackHome() {
     probeActions.stackSheet = () => navigation.navigate('Sheet')
     probeActions.stackSmallSheet = () => navigation.navigate('SmallSheet')
     probeActions.stackHero = () => navigation.navigate('Hero')
+    probeActions.stackNested = () => navigation.navigate('Nested')
     probeActions.stackPresent = (animated = 1) => {
       presented = present(controller, animated !== 0)
     }
@@ -146,6 +167,20 @@ function StackHome() {
     probeActions.stackDismissFromPresenter = (animated = 1) => dismissFrom(controller, animated !== 0)
     probeActions.stackDismissFromPresented = (animated = 1) => {
       if (presented !== undefined) dismissFrom(presented, animated !== 0)
+    }
+    probeActions.stackPresentShown = () => {
+      // A controller whose view is shown already (this screen's) presented over another: it must throw.
+      const other = present(controller, false)
+      if (other === undefined) return
+      try {
+        other.present(controller, false, () => {
+          probeState.stack.presentCompletions++
+        })
+        probeState.stack.presentError = 'presented a shown controller'
+      } catch (error) {
+        probeState.stack.presentError = error instanceof Error ? error.message : String(error)
+      }
+      presented = other
     }
     probeActions.stackPresentTwice = () => {
       // The same controller twice: the second present must throw, and complete nothing.
@@ -163,7 +198,7 @@ function StackHome() {
     }
     return () => {
       subscription.remove()
-      for (const name of ['stackPush', 'stackReplace', 'stackPop', 'stackPopToTop', 'stackSheet', 'stackSmallSheet', 'stackHero', 'stackPresent', 'stackDismissFromPresenter', 'stackDismissFromPresented', 'stackPresentTwice']) {
+      for (const name of ['stackPush', 'stackReplace', 'stackPop', 'stackPopToTop', 'stackSheet', 'stackSmallSheet', 'stackHero', 'stackNested', 'stackPresent', 'stackDismissFromPresenter', 'stackDismissFromPresented', 'stackPresentShown', 'stackPresentTwice']) {
         delete probeActions[name]
       }
     }
@@ -231,6 +266,8 @@ function SheetScreen() {
   return (
     <View style={{ background: theme.card }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12, alignItems: 'flex-start' }}>
       <Text fontSize={16} color={theme.textStrong}>Sheet content</Text>
+      {/* Has focus when Escape is pressed in the self-test: Escape still closes the sheet. */}
+      <TextInput placeholder="Sheet note" layout={{ width: 240 }} />
       <Button label="Open small sheet" onTap={() => navigation.navigate('SmallSheet')} />
       <Button label="Close sheet" onTap={() => navigation.goBack()} />
     </View>
@@ -243,6 +280,61 @@ function SmallSheetScreen() {
   return (
     <View style={{ background: theme.card }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12 }}>
       <Text fontSize={16} color={theme.textStrong}>Small sheet content</Text>
+    </View>
+  )
+}
+
+/** A screen with a stack of its own: the mouse's back button over it pops the inner stack only. */
+function NestedScreen() {
+  useRecordRoutes()
+  return (
+    <Inner.Navigator>
+      <Inner.Screen name="InnerHome" component={InnerHome} options={{ title: 'Inner home' }} />
+      <Inner.Screen name="InnerDetail" component={InnerDetail} options={{ title: 'Inner detail' }} />
+    </Inner.Navigator>
+  )
+}
+
+/** The inner stack's routes, bottom first. */
+function useRecordInnerRoutes() {
+  const navigation = useNavigation<StackNavigationProp<InnerParams>>()
+  useEffect(() => {
+    const record = () => {
+      probeState.stack.innerRoutes = navigation
+        .getState()
+        .routes.map((route) => route.name)
+        .join(',')
+    }
+    record()
+    return navigation.addListener('state', record)
+  }, [navigation])
+  return navigation
+}
+
+function InnerHome() {
+  const theme = useExampleTheme()
+  const navigation = useRecordInnerRoutes()
+  useEffect(() => {
+    probeActions.stackInnerPush = () => navigation.push('InnerDetail')
+    return () => {
+      delete probeActions.stackInnerPush
+      probeState.stack.innerRoutes = ''
+    }
+  }, [navigation])
+  return (
+    <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12, alignItems: 'flex-start' }}>
+      <Text fontSize={16} color={theme.textStrong}>Inner home content</Text>
+      <Button label="Push inner detail" onTap={() => navigation.push('InnerDetail')} />
+    </View>
+  )
+}
+
+function InnerDetail() {
+  const theme = useExampleTheme()
+  useRecordInnerRoutes()
+  return (
+    <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12, alignItems: 'flex-start' }}>
+      <Text fontSize={16} color={theme.textStrong}>Inner detail content</Text>
     </View>
   )
 }

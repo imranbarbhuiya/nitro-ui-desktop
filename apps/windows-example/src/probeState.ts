@@ -120,6 +120,8 @@ export const probeState = {
     /** J presses heard by the home screen's controller and by presented controllers. */
     screenJ: 0,
     presentedJ: 0,
+    /** The routes on the stack inside the Nested screen, bottom first: `InnerHome,InnerDetail`. */
+    innerRoutes: '',
   },
   split: {
     /** The routes on the Split tab's split navigator, the sidebar first: `Library,Item 1`. */
