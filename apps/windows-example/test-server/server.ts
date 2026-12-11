@@ -11,6 +11,7 @@ import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
 import { type AddressInfo, createServer as createNetServer, type Socket } from 'node:net'
 import { createServer as createTlsServer } from 'node:tls'
+import { crc32, deflateSync } from 'node:zlib'
 import { selfSignedCertificate } from './certificate'
 
 const port = Number(process.env.PORT ?? 0)
@@ -237,6 +238,70 @@ stallServer.listen(0, '127.0.0.1', () => {
   stall.port = (stallServer.address() as AddressInfo).port
 })
 
+// Windows: images for the image checks. `/image/png` makes a PNG of one color (`w` by `h`, grayscale when `gray`),
+// counting requests by `id`; `/image/header` is a PNG whose header claims `w` by `h` but holds almost no pixel data (a
+// decompression bomb has the same header); `/image/truncated` is a PNG cut in the middle of its pixels; `/image/corrupt` is
+// a well-formed PNG whose pixel data is not a zlib stream; `/image/garbage` is not an image at all.
+const imageRequests = new Map<string, number>()
+const pngCache = new Map<string, Buffer>()
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const length = Buffer.alloc(4)
+  length.writeUInt32BE(data.length)
+  const body = Buffer.concat([Buffer.from(type, 'latin1'), data])
+  const checksum = Buffer.alloc(4)
+  checksum.writeUInt32BE(crc32(body) >>> 0)
+  return Buffer.concat([length, body, checksum])
+}
+
+function makePng(width: number, height: number, gray: boolean, rgb: readonly [number, number, number], pixels?: Buffer): Buffer {
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header[8] = 8
+  header[9] = gray ? 0 : 2
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  let data = pixels
+  if (data === undefined) {
+    const channels = gray ? 1 : 3
+    const row = Buffer.alloc(1 + width * channels)
+    for (let x = 0; x < width; x++) {
+      if (gray) row[1 + x] = rgb[0]
+      else row.set(rgb, 1 + x * 3)
+    }
+    data = deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))
+  }
+  return Buffer.concat([signature, pngChunk('IHDR', header), pngChunk('IDAT', data), pngChunk('IEND', Buffer.alloc(0))])
+}
+
+function image(url: URL, kind: string | undefined): Response {
+  const id = url.searchParams.get('id') ?? ''
+  if (kind === 'count') return Response.json({ requests: imageRequests.get(id) ?? 0 })
+  imageRequests.set(id, (imageRequests.get(id) ?? 0) + 1)
+  const width = Number(url.searchParams.get('w') ?? 1)
+  const height = Number(url.searchParams.get('h') ?? 1)
+  const gray = url.searchParams.has('gray')
+  const rgb = [Number(url.searchParams.get('r') ?? 0), Number(url.searchParams.get('g') ?? 0), Number(url.searchParams.get('b') ?? 0)] as const
+  const headers = { 'Content-Type': 'image/png' }
+  if (kind === 'png') {
+    const key = url.search
+    const cached = pngCache.get(key) ?? makePng(width, height, gray, rgb)
+    pngCache.set(key, cached)
+    return new Response(cached, { headers: headers })
+  }
+  if (kind === 'header') return new Response(makePng(width, height, true, [0, 0, 0], deflateSync(Buffer.alloc(64))), { headers: headers })
+  if (kind === 'truncated') {
+    // Noise, so the pixel data does not compress away and the cut lands in its middle.
+    const rows = Buffer.alloc(64 * (1 + 64 * 3))
+    for (let index = 0; index < rows.length; index++) rows[index] = index % (1 + 64 * 3) === 0 ? 0 : (index * 7919) % 251
+    const whole = makePng(64, 64, false, [0, 0, 0], deflateSync(rows))
+    return new Response(whole.subarray(0, Math.floor(whole.length / 2)), { headers: headers })
+  }
+  if (kind === 'corrupt') return new Response(makePng(64, 64, false, [0, 0, 0], Buffer.from('this is not a zlib stream of pixels')), { headers: headers })
+  if (kind === 'garbage') return new Response('these bytes are not an image of any format', { headers: headers })
+  return new Response('Not found', { status: 404 })
+}
+
 function ntlm(request: Request, url: URL) {
   const id = url.searchParams.get('id') ?? ''
   const state = ntlmRequests.get(id) ?? { requests: 0, carried: false }
@@ -270,6 +335,7 @@ const server = Bun.serve<SocketData>({
     if (path === '/closed') return Response.json({ code: closeCodes.get(url.searchParams.get('id') ?? '') ?? null })
     if (path === '/tls') return Response.json(tls)
     if (path === '/wire') return Response.json(wire)
+    if (first === 'image') return image(url, second)
     if (path === '/stall') return Response.json(stall)
     if (path === '/cookies/set') {
       // Each query parameter becomes a cookie; an empty value removes it.
