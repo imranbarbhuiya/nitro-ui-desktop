@@ -116,11 +116,13 @@ std::string keyName(winrt::Windows::System::VirtualKey key) {
   return std::string(utf8, length > 0 ? length : 0);
 }
 
+std::optional<bool> testLayoutHasAltGr;
+
 uint8_t keyModifiers() {
   const auto down = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
   // AltGr (right Alt on layouts that have it) arrives as left Ctrl and right Alt: it types characters (`@` on a German
-  // layout), it is not a Ctrl+Alt shortcut.
-  const bool altGr = down(VK_RMENU) && down(VK_LCONTROL) && !down(VK_RCONTROL) && !down(VK_LMENU);
+  // layout), it is not a Ctrl+Alt shortcut. On a layout without AltGr (US English), left Ctrl with right Alt is Ctrl+Alt.
+  const bool altGr = down(VK_RMENU) && down(VK_LCONTROL) && !down(VK_RCONTROL) && !down(VK_LMENU) && HybridWindow::layoutHasAltGr();
   return static_cast<uint8_t>((down(VK_CONTROL) && !altGr ? HybridViewController::kControl : 0) |
                               (down(VK_MENU) && !altGr ? HybridViewController::kAlt : 0) | (down(VK_SHIFT) ? HybridViewController::kShift : 0));
 }
@@ -146,6 +148,29 @@ void HybridWindow::setDefaults(std::wstring title, double width, double height) 
 
 void HybridWindow::setOnClosed(std::function<void()> onClosed) {
   onFirstWindowClosed = std::move(onClosed);
+}
+
+void HybridWindow::setTestLayoutHasAltGr(std::optional<bool> hasAltGr) {
+  testLayoutHasAltGr = hasAltGr;
+}
+
+bool HybridWindow::layoutHasAltGr() {
+  if (testLayoutHasAltGr.has_value()) {
+    return *testLayoutHasAltGr;
+  }
+  // Cached per layout: whether any character the layout types needs Ctrl+Alt (VkKeyScanEx's high byte 2 | 4).
+  static HKL checkedLayout = nullptr;
+  static bool hasAltGr = false;
+  const HKL layout = GetKeyboardLayout(0);
+  if (layout != checkedLayout) {
+    checkedLayout = layout;
+    hasAltGr = false;
+    for (wchar_t character = 0x21; character < 0x3000 && !hasAltGr; ++character) {
+      const SHORT key = VkKeyScanExW(character, layout);
+      hasAltGr = key != -1 && ((key >> 8) & 6) == 6;
+    }
+  }
+  return hasAltGr;
 }
 
 std::optional<bool> HybridWindow::themeOverride() {
@@ -326,6 +351,11 @@ void HybridWindow::setTestScale(double scale) {
   }
   updateScale();
   resizeClient(width, height);
+  // The root's size in points follows the new scale now: if the window cannot grow (a capped or maximized window, or one
+  // already that size in pixels), no SizeChanged comes to do it.
+  if (laidOut) {
+    hostSizeChanged();
+  }
 }
 
 void HybridWindow::updateScale() {

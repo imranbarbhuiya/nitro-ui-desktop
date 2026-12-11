@@ -30,6 +30,10 @@ public:
   }
   /** Emulates another display scale (content scale + RasterizationScale), growing the window like WM_DPICHANGED. */
   void setTestScale(double scale);
+  /** For tests: treats the keyboard layout as having AltGr (true) or not (false), or as it is (nullopt). */
+  static void setTestLayoutHasAltGr(std::optional<bool> hasAltGr);
+  /** Whether the current keyboard layout has AltGr: a character it types with Ctrl+Alt (right Alt). */
+  static bool layoutHasAltGr();
   /** Resizes the client area, in points at the current scale. */
   void resizeClient(double width, double height);
   /** Closes the native window. The host tears the runtime down after it closed. */

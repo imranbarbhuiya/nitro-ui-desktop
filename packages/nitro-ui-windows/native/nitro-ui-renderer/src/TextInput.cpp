@@ -443,6 +443,29 @@ void HybridTextInput::textChanged() {
   }
   _knownText = text;
   invalidateLayout();
+  if (!_composing) {
+    emitText();
+    return;
+  }
+  // XAML raises TextChanged before the TextCompositionChanged with the new marked range: report the change once,
+  // with that range (compositionChanged), or from a task if no range change follows.
+  if (!_compositionTextPending) {
+    _compositionTextPending = true;
+    std::weak_ptr<WinView> weak = sharedView();
+    nitro::windows::enqueueOnUIThread([weak] {
+      if (auto input = std::dynamic_pointer_cast<HybridTextInput>(weak.lock())) {
+        input->flushCompositionText();
+      }
+    });
+  }
+}
+
+void HybridTextInput::flushCompositionText() {
+  if (!_compositionTextPending) {
+    return;
+  }
+  _compositionTextPending = false;
+  emitSelection();
   emitText();
 }
 
@@ -466,15 +489,23 @@ void HybridTextInput::compositionChanged(int32_t start, int32_t length) {
   const bool moved = start != _compositionStart || length != _compositionLength;
   _compositionStart = start;
   _compositionLength = length;
+  if (_compositionTextPending) {
+    // The text change this range belongs to: one text event with the new range, as on iOS.
+    flushCompositionText();
+    return;
+  }
   if (moved && getText() == _knownText) {
-    // The marked range changed and the text did not: text listeners hear of it, as on iOS (a text change reports it).
+    // The marked range changed and the text did not: selection and text listeners both hear of it, as on iOS.
+    emitSelection();
     emitText();
     return;
   }
+  // The range came first (or did not move): TextChanged reports the text with it.
   emitSelection();
 }
 
 void HybridTextInput::compositionEnded() {
+  flushCompositionText();
   _composing = false;
   emitSelection();
   // After the IME's own handling of the end of the composition, not inside it.

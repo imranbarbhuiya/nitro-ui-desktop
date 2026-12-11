@@ -346,14 +346,23 @@ struct Host {
                   millisecondsSinceProcessStart());
       std::fflush(stdout);
     } catch (const std::exception& error) {
-      std::fprintf(stderr, "NITRO_LAUNCH_ERROR: %s\n", error.what());
-      std::fflush(stderr);
-      exitCode = 1;
-      shutdown();
-      exitAfterReleases();
-      return false;
+      return failLaunch(error.what());
+    } catch (const winrt::hresult_error& error) {
+      // A XAML call failed (creating the window, its content): after a reload this runs from a queued task, where
+      // nothing else would report it.
+      return failLaunch(utf8(std::wstring(error.message())));
     }
     return true;
+  }
+
+  /** The bundle could not run or show its window: the host reports it and exits with 1. */
+  bool failLaunch(const std::string& error) {
+    std::fprintf(stderr, "NITRO_LAUNCH_ERROR: %s\n", error.c_str());
+    std::fflush(stderr);
+    exitCode = 1;
+    shutdown();
+    exitAfterReleases();
+    return false;
   }
 
   /**

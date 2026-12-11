@@ -98,6 +98,12 @@ HybridFonts::Face readFace(const std::filesystem::path& path) {
   if (family.empty()) {
     throw std::invalid_argument("The font has no family name.");
   }
+  // XAML reads the FontFamily source as a comma-separated list of `file#family` entries, without escapes: a family name
+  // with a comma would add a source (another file), and one with `#` would change which family the file gives.
+  if (family.find_first_of(L",#\"") != std::wstring::npos ||
+      std::any_of(family.begin(), family.end(), [](wchar_t character) { return character < 0x20 || character == 0x7f; })) {
+    throw std::invalid_argument("The font's family name has a comma, a # or a control character, which XAML cannot load it by.");
+  }
   if (const auto weight = property(DWRITE_FONT_PROPERTY_ID_WEIGHT); !weight.empty()) {
     face.weight = static_cast<uint16_t>(std::clamp(std::wcstol(weight.c_str(), nullptr, 10), 1L, 999L));
   }
@@ -166,12 +172,15 @@ HybridFonts::Face HybridFonts::resolve(const std::string& name) {
   }
   // A font name, not a path: it must not reach outside assets/ (`..\x`, `C:\x`), and a UNC name (`\\host\x`) must not
   // reach the network. Refused before anything touches the file system.
-  if (name.empty() || name == "." || name == ".." || name.find_first_of(std::string("/\\:\0", 4)) != std::string::npos) {
-    throw std::invalid_argument("\"" + name + "\" is not a font name: a font name has no path separators or drive.");
+  // Nor a comma or `#`: the path goes into the FontFamily source, where they separate sources and name the family.
+  if (name.empty() || name == "." || name == ".." || name.find_first_of(std::string("/\\:,#\0", 6)) != std::string::npos) {
+    throw std::invalid_argument("\"" + name + "\" is not a font name: a font name has no path separators, drive, comma or #.");
   }
   const auto dataset = executableDirectory() / L"assets" / (std::filesystem::u8path(name).native() + L".dataset");
   for (const wchar_t* file : {L"font.ttf", L"font.otf"}) {
-    if (std::filesystem::exists(dataset / file)) {
+    // The error_code overload: a name too long for a path is a font that does not exist, not a filesystem_error.
+    std::error_code unreadable;
+    if (std::filesystem::exists(dataset / file, unreadable)) {
       try {
         return readFace(dataset / file);
       } catch (const winrt::hresult_error& error) {

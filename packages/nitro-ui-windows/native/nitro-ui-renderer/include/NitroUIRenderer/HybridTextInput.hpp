@@ -106,6 +106,13 @@ private:
   std::string _textBeforeComposition;
   /** A setText that arrived during composition, applied when it ends. */
   std::optional<std::string> _pendingText;
+  /**
+   A text change during a composition not reported yet: it waits for the TextCompositionChanged that carries its marked
+   range (XAML raises it after TextChanged), or for a UI-thread task if none comes.
+   */
+  bool _compositionTextPending = false;
+  /** Reports a pending composition text change: selection listeners hear of the marked range, then text listeners. */
+  void flushCompositionText();
   /** The filter's transformation of the edit in progress, applied in TextChanging (before it renders). */
   std::optional<std::string> _transform;
 };
