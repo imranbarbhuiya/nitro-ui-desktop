@@ -99,6 +99,8 @@ export async function startHarnessServers(
     }
   } catch (error) {
     stop()
+    // Wait for them to go, so the caller can remove their working directory (Windows keeps it locked until then).
+    await Promise.race([Promise.all(processes.map((child) => child.exited)), Bun.sleep(2000)])
     throw error
   }
   return stop

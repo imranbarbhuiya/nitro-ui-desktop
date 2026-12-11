@@ -21,7 +21,8 @@ async function temporaryDirectory(): Promise<string> {
   return directory
 }
 afterEach(async () => {
-  for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
+  // A server stopped a moment ago can still hold its working directory on Windows.
+  for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
 })
 
 /** A port nothing listens on. */
