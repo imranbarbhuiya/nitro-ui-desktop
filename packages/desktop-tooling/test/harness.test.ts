@@ -38,11 +38,6 @@ function serverCommand(port: number): string[] {
   return [process.execPath, '-e', `Bun.listen({ hostname: '127.0.0.1', port: ${port}, socket: { data() {} } }); setInterval(() => {}, 1000)`]
 }
 
-async function waitUntilClosed(port: number): Promise<boolean> {
-  for (let attempt = 0; attempt < 100 && (await isListening(port)); attempt += 1) await Bun.sleep(20)
-  return (await isListening(port)) === false
-}
-
 describe('harnessConfigSchema', () => {
   test('defaults to no servers', () => {
     expect(harnessConfigSchema.parse(undefined)).toEqual({ servers: [] })
@@ -65,17 +60,51 @@ describe('harnessConfigSchema', () => {
   })
 })
 
+/** A command that writes its PID to `pidFile`, then does what `script` says. */
+function recordingCommand(pidFile: string, script: string): string[] {
+  return [process.execPath, '-e', `await Bun.write(${JSON.stringify(pidFile)}, String(process.pid)); ${script}`]
+}
+
+const listenScript = (port: number): string => `Bun.listen({ hostname: '127.0.0.1', port: ${port}, socket: { data() {} } }); setInterval(() => {}, 1000)`
+
+async function readPid(path: string): Promise<number> {
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    const pid = Number(await Bun.file(path).text().catch(() => ''))
+    if (pid > 0) return pid
+    await Bun.sleep(25)
+  }
+  throw new Error(`No PID in ${path}.`)
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function waitUntilExited(pid: number): Promise<boolean> {
+  for (let attempt = 0; attempt < 200 && isRunning(pid); attempt += 1) await Bun.sleep(25)
+  return isRunning(pid) === false
+}
+
+const posixOnly = process.platform === 'win32'
+
 describe('startHarnessServers', () => {
   test('starts each server, waits for its port, and stops them', async () => {
     const cwd = await temporaryDirectory()
     const ports = [freePort(), freePort()]
-    const stop = await startHarnessServers(ports.map((port) => ({ command: serverCommand(port), port: port })), { cwd: cwd, reuse: false })
+    const servers = await startHarnessServers(ports.map((port) => ({ command: serverCommand(port), port: port })), { cwd: cwd, reuse: false })
     try {
       expect(await Promise.all(ports.map(isListening))).toEqual([true, true])
+      expect(servers.failure()).toBeUndefined()
     } finally {
-      stop()
+      await servers.stop()
     }
-    expect(await Promise.all(ports.map(waitUntilClosed))).toEqual([true, true])
+    // No waiting: `stop` returns once the servers are gone.
+    expect(await Promise.all(ports.map(isListening))).toEqual([false, false])
   })
 
   test('refuses a port that already has a listener, and starts nothing', async () => {
@@ -101,9 +130,10 @@ describe('startHarnessServers', () => {
     const taken = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
     const log = spyOn(console, 'log').mockImplementation(() => {})
     try {
-      const stop = await startHarnessServers([{ command: ['/usr/bin/false'], port: taken.port }], { cwd: cwd, reuse: true })
+      const servers = await startHarnessServers([{ command: ['/usr/bin/false'], port: taken.port }], { cwd: cwd, reuse: true })
       expect(log.mock.calls).toEqual([[`Using the server already listening on port ${taken.port}.`]])
-      stop()
+      expect(servers.groups()).toEqual([])
+      await servers.stop()
       expect(await isListening(taken.port)).toBe(true)
     } finally {
       log.mockRestore()
@@ -120,7 +150,139 @@ describe('startHarnessServers', () => {
       { command: [process.execPath, '-e', 'process.exit(3)'], port: second },
     ]
     await expect(startHarnessServers(servers, { cwd: cwd, reuse: false })).rejects.toThrow(`exited with status 3 before listening on port ${second}.`)
-    expect(await waitUntilClosed(first)).toBe(true)
+    expect(await isListening(first)).toBe(false)
+  })
+
+  test('reports a server command that does not exist', async () => {
+    const cwd = await temporaryDirectory()
+    const port = freePort()
+    await expect(startHarnessServers([{ command: ['/nonexistent/server'], port: port }], { cwd: cwd, reuse: false })).rejects.toThrow(
+      /^`\/nonexistent\/server` could not be started \(.*\) before listening on port \d+\.$/,
+    )
+  })
+
+  test('fails when the server exits and something else answers on its port', async () => {
+    const cwd = await temporaryDirectory()
+    const port = freePort()
+    // The server gives up without listening (as when it can't bind), just after another process takes the port.
+    const command = [process.execPath, '-e', 'await Bun.sleep(30)']
+    const starting = startHarnessServers([{ command: command, port: port }], { cwd: cwd, reuse: false })
+    const outcome = starting.then(() => 'started', (error: unknown) => (error instanceof Error ? error.message : String(error)))
+    await Bun.sleep(5)
+    const foreign = Bun.listen({ hostname: '127.0.0.1', port: port, socket: { data() {} } })
+    try {
+      expect(await outcome).toBe(
+        `\`${command.join(' ')}\` exited with status 0, and something else answers on port ${port}. ` +
+        `Stop that process, or pass --reuse-servers to run the tests against it.`,
+      )
+      expect(await isListening(port)).toBe(true)
+    } finally {
+      foreign.stop(true)
+    }
+  })
+
+  test('records a server that exits while the tests run', async () => {
+    const cwd = await temporaryDirectory()
+    const port = freePort()
+    const command = [process.execPath, '-e', `Bun.listen({ hostname: '127.0.0.1', port: ${port}, socket: { data() {} } }); await Bun.sleep(600); process.exit(4)`]
+    const error = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const servers = await startHarnessServers([{ command: command, port: port }], { cwd: cwd, reuse: false })
+      expect(servers.failure()).toBeUndefined()
+      const expected = `\`${command.join(' ')}\` exited with status 4 while the tests were running, so they ran without the server on port ${port}.`
+      for (let attempt = 0; attempt < 200 && servers.failure() === undefined; attempt += 1) await Bun.sleep(25)
+      expect(servers.failure()).toBe(expected)
+      expect(error.mock.calls).toEqual([[expected]])
+      await servers.stop()
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  test('a server stopped by stop is not a failure', async () => {
+    const cwd = await temporaryDirectory()
+    const port = freePort()
+    const servers = await startHarnessServers([{ command: serverCommand(port), port: port }], { cwd: cwd, reuse: false })
+    await servers.stop()
+    await Bun.sleep(50)
+    expect(servers.failure()).toBeUndefined()
+  })
+
+  test.skipIf(posixOnly)('kills a server that ignores SIGTERM, about two seconds after asking', async () => {
+    const cwd = await temporaryDirectory()
+    const port = freePort()
+    const pidFile = join(cwd, 'server.pid')
+    const command = recordingCommand(pidFile, `process.on('SIGTERM', () => {}); ${listenScript(port)}`)
+    const servers = await startHarnessServers([{ command: command, port: port }], { cwd: cwd, reuse: false })
+    const pid = await readPid(pidFile)
+    const started = performance.now()
+    await servers.stop()
+    const took = performance.now() - started
+    expect(await isListening(port)).toBe(false)
+    expect(await waitUntilExited(pid)).toBe(true)
+    expect(took).toBeGreaterThan(1500)
+    expect(took).toBeLessThan(6000)
+  }, 15_000)
+
+  test.skipIf(posixOnly)('stops the processes a server started, and reports its process group', async () => {
+    const cwd = await temporaryDirectory()
+    const port = freePort()
+    const pidFile = join(cwd, 'listener.pid')
+    const listener = recordingCommand(pidFile, listenScript(port)).map((part) => `'${part.replaceAll("'", `'\\''`)}'`).join(' ')
+    // Like `npm run server`: the command that is started is not the process that listens.
+    const servers = await startHarnessServers([{ command: ['/bin/sh', '-c', `${listener} & wait`], port: port }], { cwd: cwd, reuse: false })
+    const pid = await readPid(pidFile)
+    const groups = servers.groups()
+    expect(groups).toHaveLength(1)
+    expect(groups[0]).not.toBe(pid)
+    const ps = Bun.spawnSync(['ps', '-o', 'pgid=', '-p', String(pid)])
+    expect(Number(ps.stdout.toString().trim())).toBe(groups[0] ?? 0)
+
+    await servers.stop()
+    expect(await isListening(port)).toBe(false)
+    // It is not this process's child, so only the process table says when it is gone.
+    expect(await waitUntilExited(pid)).toBe(true)
+  })
+
+  test.skipIf(posixOnly)('kills the servers when the process exits without stopping them, even while one is still starting', async () => {
+    const cwd = await temporaryDirectory()
+    const port = freePort()
+    const neverListens = freePort()
+    const first = join(cwd, 'first.pid')
+    const second = join(cwd, 'second.pid')
+    const servers = [
+      { command: recordingCommand(first, `process.on('SIGTERM', () => {}); ${listenScript(port)}`), port: port },
+      { command: recordingCommand(second, `process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)`), port: neverListens },
+    ]
+    // A process that starts the servers and exits, as the CLI does on a signal, while the second server is starting.
+    const script = `
+      import { startHarnessServers } from ${JSON.stringify(join(import.meta.dir, '../src/harness.ts'))}
+      startHarnessServers(${JSON.stringify(servers)}, { cwd: ${JSON.stringify(cwd)}, reuse: false })
+      for (;;) {
+        if ((await Bun.file(${JSON.stringify(second)}).exists())) process.exit(0)
+        await Bun.sleep(25)
+      }
+    `
+    await writeFile(join(cwd, 'starter.ts'), script)
+    const starter = Bun.spawn([process.execPath, join(cwd, 'starter.ts')], { cwd: cwd, stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' })
+    expect(await starter.exited).toBe(0)
+    const pids = [await readPid(first), await readPid(second)]
+    try {
+      expect(await Promise.all(pids.map(waitUntilExited))).toEqual([true, true])
+      expect(await isListening(port)).toBe(false)
+    } finally {
+      for (const pid of pids) if (isRunning(pid)) process.kill(pid, 'SIGKILL')
+    }
+  }, 20_000)
+
+  test('refuses two servers on one port', () => {
+    const servers = [
+      { command: ['bun', 'a.ts'], port: 9876 },
+      { command: ['bun', 'b.ts'], port: 9876 },
+    ]
+    const result = harnessConfigSchema.safeParse({ servers: servers })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`)).toEqual(['servers.1.port: port 9876 is already used by servers.0'])
   })
 
   test('gives up on a server that never listens', async () => {
@@ -134,12 +296,13 @@ describe('startHarnessServers', () => {
 })
 
 describe('option parsing', () => {
-  test('parseMilliseconds takes positive whole numbers and falls back when unset', () => {
+  test('parseMilliseconds takes whole numbers a timer can wait for, and falls back when unset', () => {
     expect(parseMilliseconds(undefined, '--test-timeout', 5000)).toBe(5000)
     expect(parseMilliseconds('250', '--test-timeout', 5000)).toBe(250)
-    for (const value of ['0', '-1', '1.5', 'soon', '']) {
+    expect(parseMilliseconds('2147483647', '--test-timeout', 5000)).toBe(2_147_483_647)
+    for (const value of ['0', '-1', '1.5', 'soon', '', '1e3', '0x10', ' 5 ', '+5', '2147483648', '99999999999999999999']) {
       expect(() => parseMilliseconds(value, '--test-timeout', 5000)).toThrow(
-        `Invalid --test-timeout value "${value}". Expected a positive number of milliseconds.`,
+        `Invalid --test-timeout value "${value}". Expected a whole number of milliseconds from 1 to 2147483647.`,
       )
     }
   })
@@ -164,6 +327,9 @@ async function appWithHarness(hostSource: string): Promise<string> {
   return root
 }
 
+/** An app that keeps running. */
+const runningApp = { exited: new Promise<void>(() => {}) }
+
 function runOptions(root: string, overrides: Partial<HarnessRunOptions> = {}): HarnessRunOptions {
   return {
     root: root,
@@ -176,9 +342,7 @@ function runOptions(root: string, overrides: Partial<HarnessRunOptions> = {}): H
     testNamePattern: 'adds',
     testTimeout: 5000,
     launchTimeout: 120_000,
-    servers: [],
-    reuseServers: false,
-    launch: async () => {},
+    launch: async () => runningApp,
     stopApp: () => {},
     ...overrides,
   }
@@ -204,7 +368,7 @@ describe('harnessHostPath', () => {
 describe('runHarnessTests', () => {
   const summary = { files: { passed: 1, failed: 1 }, tests: { passed: 3, failed: 1, skipped: 2, todo: 0 } }
 
-  test('passes the run to the installed harness, launches through the caller, and stops the servers and the app', async () => {
+  test('passes the run to the installed harness, launches through the caller, and stops the app', async () => {
     const root = await appWithHarness(`
       export async function runHarness(options) {
         const { launch, ...rest } = options
@@ -213,17 +377,17 @@ describe('runHarnessTests', () => {
         return ${JSON.stringify(summary)}
       }
     `)
-    const port = freePort()
     const events: string[] = []
     const result = await runHarnessTests(runOptions(root, {
-      servers: [{ command: serverCommand(port), port: port }],
-      // The servers are up before the app launches.
-      launch: async (serverURL) => void events.push(`launch ${serverURL}, server listening: ${await isListening(port)}`),
+      launch: async (serverURL) => {
+        events.push(`launch ${serverURL}`)
+        return runningApp
+      },
       stopApp: () => void events.push('stop'),
     }))
 
     expect(result).toEqual(summary)
-    expect(events).toEqual(['launch http://localhost:5000, server listening: true', 'stop'])
+    expect(events).toEqual(['launch http://localhost:5000', 'stop'])
     expect((globalThis as { harnessRunOptions?: unknown }).harnessRunOptions).toEqual({
       root: root,
       entry: join(root, 'src/index.tsx'),
@@ -236,22 +400,72 @@ describe('runHarnessTests', () => {
       reactCompiler: true,
       plugins: [],
     })
-    expect(await waitUntilClosed(port)).toBe(true)
   })
 
-  test('stops the servers and the app when the harness throws', async () => {
+  test('stops the app when the harness throws', async () => {
     const root = await appWithHarness(`export async function runHarness() { throw new Error('No *.harness.ts or *.harness.tsx files found for ios.') }\n`)
-    const port = freePort()
     let stopped = 0
-    await expect(
-      runHarnessTests(runOptions(root, { servers: [{ command: serverCommand(port), port: port }], stopApp: () => void (stopped += 1) })),
-    ).rejects.toThrow('No *.harness.ts or *.harness.tsx files found for ios.')
+    await expect(runHarnessTests(runOptions(root, { stopApp: () => void (stopped += 1) }))).rejects.toThrow(
+      'No *.harness.ts or *.harness.tsx files found for ios.',
+    )
     expect(stopped).toBe(1)
-    expect(await waitUntilClosed(port)).toBe(true)
   })
 
   test('rejects a harness whose result is not a run summary', async () => {
     const root = await appWithHarness('export async function runHarness() { return { passed: true } }\n')
     await expect(runHarnessTests(runOptions(root))).rejects.toThrow()
+  })
+
+  test('gives up when the app exits and the harness keeps waiting for it to connect', async () => {
+    // The harness waits for a connection for the whole launch timeout, which is two minutes by default.
+    const root = await appWithHarness(`
+      export async function runHarness(options) {
+        await options.launch('http://localhost:5000', 5000)
+        await new Promise(() => {})
+      }
+    `)
+    let stopped = 0
+    const started = performance.now()
+    await expect(
+      runHarnessTests(runOptions(root, { exitGrace: 100, launch: async () => ({ exited: Promise.resolve() }), stopApp: () => void (stopped += 1) })),
+    ).rejects.toThrow('The app exited before it connected to the harness.')
+    expect(performance.now() - started).toBeLessThan(3000)
+    expect(stopped).toBe(1)
+  })
+
+  test('keeps going when the harness relaunches the app after it exits', async () => {
+    // A connected app that crashes: the harness reports the test, launches the app again and runs the next file.
+    const root = await appWithHarness(`
+      export async function runHarness(options) {
+        await options.launch('http://localhost:5000', 5000)
+        await Bun.sleep(50)
+        await options.launch('http://localhost:5000', 5000)
+        await Bun.sleep(400)
+        return ${JSON.stringify(summary)}
+      }
+    `)
+    let launches = 0
+    const result = await runHarnessTests(runOptions(root, {
+      exitGrace: 100,
+      launch: async () => {
+        launches += 1
+        return launches === 1 ? { exited: Promise.resolve() } : runningApp
+      },
+    }))
+    expect(result).toEqual(summary)
+    expect(launches).toBe(2)
+  })
+
+  test('keeps the result when the app exits as the last file ends', async () => {
+    const root = await appWithHarness(`
+      export async function runHarness(options) {
+        await options.launch('http://localhost:5000', 5000)
+        await Bun.sleep(30)
+        return ${JSON.stringify(summary)}
+      }
+    `)
+    const result = await runHarnessTests(runOptions(root, { exitGrace: 100, launch: async () => ({ exited: Promise.resolve() }) }))
+    await Bun.sleep(200)
+    expect(result).toEqual(summary)
   })
 })

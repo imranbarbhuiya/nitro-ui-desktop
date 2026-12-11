@@ -1,13 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, openSync } from 'node:fs'
-import { constants } from 'node:os'
 import { z } from 'zod'
 import { displayPath } from '#tooling/files'
 import { runHarnessTests } from '#tooling/harness'
-import { FORWARDED_SIGNALS } from '#tooling/run'
+import { exitOnSignals } from '#tooling/run'
 import { resetAppOutput } from './appLogs'
 import { bundlerPluginEntrySchema } from './config'
-import { buildLaunchArgs, launchEnvironment, stopRunningApp } from './runApp'
+import { buildLaunchArgs, launchEnvironment, sendSignal, stopRunningApp } from './runApp'
 
 const optionsSchema = z.object({
   root: z.string(),
@@ -22,8 +21,8 @@ const optionsSchema = z.object({
   testNamePattern: z.string().optional(),
   testTimeout: z.number(),
   launchTimeout: z.number(),
-  servers: z.array(z.object({ command: z.array(z.string()), port: z.number() })),
-  reuseServers: z.boolean(),
+  /** The process groups of the test servers the CLI started, which this worker ends only if the CLI is killed. */
+  serverGroups: z.array(z.number().int().positive()),
 })
 
 export type TestWorkerOptions = z.infer<typeof optionsSchema>
@@ -47,10 +46,17 @@ async function main(): Promise<void> {
     // Nothing in a test run needs saving, and an app that hangs would ignore SIGTERM.
     if (running !== undefined && running.exitCode === null && running.signalCode === null) running.kill('SIGKILL')
   }
-  // The parent forwards the signals that would stop it. `exit` listeners stop the app and the test servers.
-  for (const signal of FORWARDED_SIGNALS) {
-    process.on(signal, () => process.exit(128 + (constants.signals[signal] ?? 0)))
-  }
+  // The CLI forwards the signals that would stop it. The `exit` listener of the run stops the app.
+  exitOnSignals()
+  // The CLI stops the test servers, and the app if this worker is killed. If the CLI itself is killed outright it
+  // can do neither, so the run ends here instead of finishing unattended.
+  const cli = process.ppid
+  const orphanCheck = setInterval(() => {
+    if (process.ppid === cli) return
+    for (const group of options.serverGroups) sendSignal(-group, 'SIGKILL')
+    process.exit(1)
+  }, 500)
+  orphanCheck.unref()
 
   await resetAppOutput(outputPath)
   const summary = await runHarnessTests({
@@ -65,8 +71,6 @@ async function main(): Promise<void> {
     testNamePattern: options.testNamePattern,
     testTimeout: options.testTimeout,
     launchTimeout: options.launchTimeout,
-    servers: options.servers,
-    reuseServers: options.reuseServers,
     stopApp: stopApp,
     launch: async (serverURL) => {
       stopApp()
@@ -78,11 +82,17 @@ async function main(): Promise<void> {
       try {
         const child = spawn(executable, args, { cwd: root, env: launchEnvironment(process.env), stdio: ['ignore', output, output] })
         app = child
-        child.once('error', (error) => console.error(`Could not launch ${displayPath(executablePath)}: ${error.message}`))
-        child.once('exit', (code, signal) => {
-          // The harness only reports that the app disconnected or never connected.
-          if (app === child) console.error(`The app exited with ${signal ?? `status ${code}`}. Its output is in ${displayPath(outputPath)}.`)
+        const exited = new Promise<void>((resolve) => {
+          const report = (message: string): void => {
+            // Not when this worker stopped it. The harness only reports that the app disconnected.
+            if (app !== child) return
+            console.error(message)
+            resolve()
+          }
+          child.once('error', (error) => report(`Could not launch ${displayPath(executablePath)}: ${error.message}`))
+          child.once('exit', (code, signal) => report(`The app exited with ${signal ?? `status ${code}`}. Its output is in ${displayPath(outputPath)}.`))
         })
+        return { exited: exited }
       } finally {
         closeSync(output)
       }

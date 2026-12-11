@@ -202,14 +202,15 @@ describe('platform', () => {
 | `[file patterns...]` | Every test file | Regular expressions. Only files whose path relative to the app root matches one of them run. |
 | `--skip-build` | Off | Run the last Debug build without building. Fails if there is no build yet. |
 | `-t <regex>`, `--test-name-pattern <regex>` | Every test | Run only tests whose full name (the `describe` names and the test name, joined with spaces) matches. The others are reported as skipped. |
-| `--test-timeout <ms>` | `5000` | Default timeout for each test and hook. |
-| `--launch-timeout <ms>` | `120000` | How long to wait for the app to connect after a launch. |
+| `--test-timeout <ms>` | `5000` | Default timeout for each test and hook, in whole milliseconds. |
+| `--launch-timeout <ms>` | `120000` | How long to wait for the app to connect after a launch, in whole milliseconds. |
 | `--reuse-servers` | Off | Use a test server that is already listening on its port, and leave it running. |
 | `--arch`, `--jobs`, `--scratch-path` | See [`build`](#build) | Passed to the build. |
 
 `test` builds the Debug app, starts the app's test servers, and hands the run to the installed harness. The harness bundles the test files for macOS, launches the app, runs one file at a time in a fresh JavaScript runtime, and prints each test's result with a summary. `test` exits with status `1` when a test or a file failed.
 
-- **Launches.** The app starts with `-NitroUIDevServerURL <harness address> -NitroUITestRun YES`, which makes the Debug launcher open that address without remembering it. A running Debug or Release copy of the app is quit first, as with [`run`](#run). If the app crashes or stops responding, the test that was running fails, the app is relaunched, and the run continues with the next file. The app is quit when the run ends.
+- **Launches.** The app starts with `-NitroUIDevServerURL <harness address> -NitroUITestRun YES`, which makes the Debug launcher open that address without remembering it. A running Debug or Release copy of the app is quit first, as with [`run`](#run). If the app crashes or stops responding, the test that was running fails, the app is relaunched, and the run continues with the next file. If the app exits before it connects, at launch for example, the run stops within a few seconds instead of waiting for `--launch-timeout`. The app is quit when the run ends.
+- **Stopping a run.** Ctrl+C, `SIGTERM`, and `SIGHUP` stop the app and the test servers, and `test` exits with 128 plus the signal's number. That also holds if only `test` or only its worker process is killed with `SIGKILL`: the other one cleans up. Killing both at once leaves the app and the servers running; the next run replaces the app, and stops with `Port <port> is already in use` for a leftover server.
 - **Focus.** A test run stays in the background: the `main.swift` that `init` writes uses the accessory activation policy and doesn't activate the app when `NitroUIAppDelegate.isTestRun` is true, so the app doesn't take focus or get a Dock icon, and its window opens behind the window you are working in. In an app created before this, make the same two changes in `macos/Sources/<Product>/main.swift`, or test runs take focus:
 
   ```swift
@@ -222,7 +223,7 @@ describe('platform', () => {
   ```
 
 - **Output.** JavaScript `console` output is printed with the results of the file that logged it. The app's stdout and stderr go to `.nitro/macos/logs/test.log`.
-- **Test servers.** Host processes the tests call, such as a local HTTP server, are listed in `app.json` as upstream reads them. `test` starts each one from the app root, waits until its port accepts connections, and stops it after the run. If something is already listening on a port, `test` stops with `Port <port> is already in use` instead of running the tests against an unknown server; pass `--reuse-servers` to use it.
+- **Test servers.** Host processes the tests call, such as a local HTTP server, are listed in `app.json` as upstream reads them. `test` starts each one from the app root, waits until its port accepts connections, and stops it after the run, together with any process it started. A server gets two seconds to exit and is then killed. Each command has to stay in the foreground until it is stopped, and each server needs its own port. If something is already listening on a port, `test` stops with `Port <port> is already in use` instead of running the tests against an unknown server; pass `--reuse-servers` to use it. A server that exits during the run fails the run. Make your servers listen on `127.0.0.1` only, unless a device on the network has to reach them: a server on every interface is open to the network for as long as the tests run.
 
   ```json title="app.json"
   {
@@ -234,7 +235,7 @@ describe('platform', () => {
 
 - **Platform files.** The harness runs `name.ios.harness.ts` only on iOS and `name.android.harness.ts` only on Android, and it asks for the iOS files here, because the Mac app loads the iOS bundle built for macOS. A file that should run on iOS but not on macOS has to check `Platform.OS` itself. `Platform.OS` is `'macos'` in the tests, as in the app.
 
-Without `nitro-ui-harness` installed, `test` stops with `nitro-ui-harness is not installed in <app>` before it builds. Snapshots and module mocking are not supported by the harness.
+Without a `macos/config.json`, `test` says to run `init` first. Without `nitro-ui-harness` installed, it stops with `nitro-ui-harness is not installed in <app>` before it builds. Snapshots and module mocking are not supported by the harness.
 
 ## `package`
 

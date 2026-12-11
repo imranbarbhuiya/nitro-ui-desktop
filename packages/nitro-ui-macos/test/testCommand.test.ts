@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 import { isListening } from '#tooling/harness'
 import { runCapture } from '#tooling/run'
 import { REQUIRED_NITRO_UI_PACKAGES, SUPPORTED_NITRO_CORE_VERSION, SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
@@ -44,7 +44,10 @@ async function installNitroUI(root: string): Promise<void> {
   await writeModule(root, 'nitro-core', SUPPORTED_NITRO_CORE_VERSION)
 }
 
-/** A stand-in `nitro-ui-harness` whose host launches the app once, records what it was given, and reports `failed` files. */
+/**
+ * A stand-in `nitro-ui-harness` whose host launches the app once, waits until the app has started, records what it
+ * was given, and reports `failed` files. With FAKE_HARNESS_HANG it then waits forever, like a run in progress.
+ */
 async function installHarness(root: string, version = SUPPORTED_NITRO_UI_VERSION): Promise<void> {
   await writeModule(
     root,
@@ -56,9 +59,11 @@ async function installHarness(root: string, version = SUPPORTED_NITRO_UI_VERSION
         export async function runHarness(options) {
           const { launch, ...rest } = options
           await launch('http://localhost:4321', 4321)
-          // Long enough for the stand-in app to record its arguments.
-          await Bun.sleep(400)
+          const started = join(options.root, 'macos/build/debug/Harness.app/Contents/MacOS/Harness.started')
+          for (let attempt = 0; attempt < 600 && (await Bun.file(started).exists()) === false; attempt += 1) await Bun.sleep(25)
           await Bun.write(join(options.root, 'harness-options.json'), JSON.stringify(rest))
+          if (process.env.FAKE_HARNESS_HANG === '1') await new Promise(() => {})
+          if (process.env.FAKE_HARNESS_RUN_MS !== undefined) await Bun.sleep(Number(process.env.FAKE_HARNESS_RUN_MS))
           const failed = process.env.FAKE_HARNESS_FAILED_FILES === undefined ? 0 : Number(process.env.FAKE_HARNESS_FAILED_FILES)
           return { files: { passed: 1, failed: failed }, tests: { passed: 2, failed: failed, skipped: 0, todo: 0 } }
         }
@@ -68,12 +73,17 @@ async function installHarness(root: string, version = SUPPORTED_NITRO_UI_VERSION
   )
 }
 
-/** A stand-in for the built app: a script that records its arguments and PID, prints a line, and runs until killed. */
+/**
+ * A stand-in for the built app: a script that records its arguments and PID, prints a line, and runs until killed.
+ * It carries on under its own path as its process name, as a real executable does, so `ps` lists it like the app.
+ */
 async function installBuiltApp(root: string): Promise<string> {
   const directory = join(root, 'macos/build/debug/Harness.app/Contents/MacOS')
   await mkdir(directory, { recursive: true })
   const executable = join(directory, 'Harness')
-  await writeFile(executable, '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$0.args"\necho $$ > "$0.pid"\necho app output\nwhile :; do sleep 0.1; done\n')
+  // `.started` is written last: once it exists, the arguments, the PID and the output are there.
+  const script = ['#!/bin/bash', 'printf \'%s\\n\' "$@" > "$0.args"', 'echo $$ > "$0.pid"', 'echo app output', 'touch "$0.started"', 'exec -a "$0" /bin/sleep 100000', '']
+  await writeFile(executable, script.join('\n'))
   await chmod(executable, 0o755)
   return executable
 }
@@ -132,8 +142,7 @@ describe('test command arguments', () => {
     testNamePattern: undefined,
     testTimeout: 5000,
     launchTimeout: 120_000,
-    servers: [],
-    reuseServers: false,
+    serverGroups: [4242],
   }
 
   test('the worker runs under the bundler preload with its options as one argument', () => {
@@ -154,7 +163,7 @@ describe('test command arguments', () => {
   })
 
   test("the app's output goes to its own log", () => {
-    expect(testOutputPath('/app')).toBe(join('/app', '.nitro/macos/logs/test.log'))
+    expect(relative(resolve('/app'), testOutputPath(resolve('/app'))).split(sep)).toEqual(['.nitro', 'macos', 'logs', 'test.log'])
   })
 })
 
@@ -189,8 +198,8 @@ describe('nitro-ui-macos test', () => {
     const cases: [string[], string][] = [
       [['test', '--attach'], "test doesn't take --attach."],
       [['test', '--release'], "test doesn't take --release."],
-      [['test', '--root', root, '--test-timeout', 'soon'], 'Invalid --test-timeout value "soon". Expected a positive number of milliseconds.'],
-      [['test', '--root', root, '--launch-timeout', '0'], 'Invalid --launch-timeout value "0". Expected a positive number of milliseconds.'],
+      [['test', '--root', root, '--test-timeout', 'soon'], 'Invalid --test-timeout value "soon". Expected a whole number of milliseconds from 1 to 2147483647.'],
+      [['test', '--root', root, '--launch-timeout', '0'], 'Invalid --launch-timeout value "0". Expected a whole number of milliseconds from 1 to 2147483647.'],
       [['test', '--root', root, '('], 'The file pattern "(" is not a regular expression:'],
       [['test', '--root', root, '-t', '['], '--test-name-pattern "[" is not a regular expression:'],
     ]
@@ -208,6 +217,16 @@ describe('nitro-ui-macos test', () => {
     expect(result.stderr.trim()).toBe(
       `nitro-ui-harness is not installed in ${root}. Add it with \`bun add -d nitro-ui-harness@${SUPPORTED_NITRO_UI_VERSION}\`.`,
     )
+  })
+
+  test('says to run init first in a folder that has neither a macOS project nor the harness', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'nitro-macos-test-command-')))
+    directories.push(root)
+    await mkdir(join(root, 'node_modules'))
+    await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'plain-app' }))
+    const result = await cli(['test', '--root', root])
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr.trim()).toBe(`Missing ${join(root, 'macos/config.json')}. Run \`nitro-ui-macos init\` first to add macOS support to this app.`)
   })
 
   test('--skip-build needs a build', async () => {
@@ -260,6 +279,34 @@ describe('nitro-ui-macos test', () => {
     expect(result.exitCode).toBe(1)
   }, 30_000)
 
+  test.skipIf(notMacOS)('fails the run when a test server exits during it', async () => {
+    const port = freePort()
+    const command = [process.execPath, '-e', `Bun.listen({ hostname: '127.0.0.1', port: ${port}, socket: { data() {} } }); await Bun.sleep(700); process.exit(4)`]
+    const root = await createApp({ harness: { servers: [{ command: command, port: port }] } })
+    await installNitroUI(root)
+    await installHarness(root)
+    await installBuiltApp(root)
+    const result = await cli(['test', '--root', root, '--skip-build'], { ...process.env, FAKE_HARNESS_RUN_MS: '2500' })
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain(`exited with status 4 while the tests were running, so they ran without the server on port ${port}.`)
+  }, 30_000)
+
+  test.skipIf(notMacOS)('stops within seconds when the app exits before it connects, instead of waiting for the launch timeout', async () => {
+    const root = await createApp()
+    await installNitroUI(root)
+    await installHarness(root)
+    const executable = await installBuiltApp(root)
+    // An app that crashes at launch. The stand-in harness, like the real one, keeps waiting for it.
+    await writeFile(executable, '#!/bin/sh\necho crashed at launch\nexit 3\n')
+    const started = performance.now()
+    const result = await cli(['test', '--root', root, '--skip-build'], { ...process.env, FAKE_HARNESS_HANG: '1' })
+    expect(result.exitCode).toBe(1)
+    // The worker runs in the app directory, so the path is relative to it.
+    expect(result.stderr).toBe('The app exited with status 3. Its output is in .nitro/macos/logs/test.log.\nThe app exited before it connected to the harness.\n')
+    expect(performance.now() - started).toBeLessThan(14_000)
+    expect(await readFile(testOutputPath(root), 'utf8')).toBe('crashed at launch\n')
+  }, 30_000)
+
   test.skipIf(notMacOS)('refuses a test server port that is already in use unless told to reuse it', async () => {
     const taken = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
     try {
@@ -282,4 +329,198 @@ describe('nitro-ui-macos test', () => {
       taken.stop(true)
     }
   }, 30_000)
+})
+
+/** A server command that records its PID in `pidFile`, then does what `script` says. */
+function recordingServer(pidFile: string, script: string): string[] {
+  return [process.execPath, '-e', `await Bun.write(${JSON.stringify(pidFile)}, String(process.pid)); ${script}`]
+}
+
+const listen = (port: number): string => `Bun.listen({ hostname: '127.0.0.1', port: ${port}, socket: { data() {} } }); setInterval(() => {}, 1000)`
+
+async function waitFor(condition: () => boolean | Promise<boolean>, what: string, timeout = 20_000): Promise<void> {
+  const deadline = Date.now() + timeout
+  while ((await condition()) === false) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`)
+    await Bun.sleep(25)
+  }
+}
+
+async function readPid(path: string): Promise<number> {
+  await waitFor(async () => Number(await readFile(path, 'utf8').catch(() => '')) > 0, path)
+  return Number(await readFile(path, 'utf8'))
+}
+
+const gone = (pid: number): boolean => sendSignal(pid, 0) === false
+
+/** PIDs of processes whose arguments mention `text`. */
+async function processesMentioning(text: string): Promise<{ pid: number; command: string }[]> {
+  const ps = await runCapture(['ps', '-axww', '-o', 'pid=,args='], { cwd: '/' })
+  return ps.stdout
+    .split('\n')
+    .filter((line) => line.includes(text))
+    .map((line) => ({ pid: Number.parseInt(line.trim(), 10), command: line }))
+}
+
+describe('nitro-ui-macos test, when it is stopped', () => {
+  /** An app with the harness, a build, and the given test servers; `start` runs the CLI on it. */
+  async function setUp(servers: { command: string[]; port: number }[]) {
+    const root = await createApp({ harness: { servers: servers } })
+    await installNitroUI(root)
+    await installHarness(root)
+    const executable = await installBuiltApp(root)
+    const start = (env: Record<string, string> = {}) =>
+      Bun.spawn([process.execPath, binPath, 'test', '--root', root, '--skip-build'], {
+        cwd: tmpdir(),
+        env: { ...process.env, ...env },
+        stdin: 'ignore',
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+    return { root: root, executable: executable, start: start }
+  }
+
+  /** Kills what a failed test left running, so it can't hold a port or outlive the test run. */
+  async function killLeftovers(root: string, pids: number[]): Promise<void> {
+    for (const { pid } of await processesMentioning(root)) sendSignal(pid, 'SIGKILL')
+    for (const pid of pids) sendSignal(pid, 'SIGKILL')
+  }
+
+  test.skipIf(notMacOS)('SIGTERM during a run stops the app and the servers, and exits with 143', async () => {
+    const port = freePort()
+    const { root, executable, start } = await setUp([])
+    const pidFile = join(root, 'server.pid')
+    await writeFile(join(root, 'app.json'), JSON.stringify({ harness: { servers: [{ command: recordingServer(pidFile, listen(port)), port: port }] } }))
+    const cli = start({ FAKE_HARNESS_HANG: '1' })
+    const pids: number[] = []
+    try {
+      const app = await readPid(`${executable}.pid`)
+      const server = await readPid(pidFile)
+      pids.push(app, server)
+      await waitFor(() => Bun.file(join(root, 'harness-options.json')).exists(), 'the run to start')
+
+      cli.kill('SIGTERM')
+      expect(await Promise.race([cli.exited, Bun.sleep(15_000).then(() => 'still running' as const)])).toBe(143)
+      await waitFor(() => gone(app) && gone(server), 'the app and the server to exit', 5000)
+      expect(await isListening(port)).toBe(false)
+    } finally {
+      cli.kill('SIGKILL')
+      await killLeftovers(root, pids)
+    }
+  }, 60_000)
+
+  test.skipIf(notMacOS)('SIGTERM while the servers start stops the ones already started', async () => {
+    const port = freePort()
+    const neverListens = freePort()
+    const { root, start } = await setUp([])
+    const first = join(root, 'first.pid')
+    const second = join(root, 'second.pid')
+    await writeFile(
+      join(root, 'app.json'),
+      JSON.stringify({
+        harness: {
+          servers: [
+            { command: recordingServer(first, listen(port)), port: port },
+            { command: recordingServer(second, 'setInterval(() => {}, 1000)'), port: neverListens },
+          ],
+        },
+      }),
+    )
+    const cli = start()
+    const pids: number[] = []
+    try {
+      pids.push(await readPid(first), await readPid(second))
+      await waitFor(() => isListening(port), 'the first server to listen')
+
+      cli.kill('SIGTERM')
+      expect(await Promise.race([cli.exited, Bun.sleep(15_000).then(() => 'still running' as const)])).toBe(143)
+      await waitFor(() => pids.every(gone), 'both servers to exit', 5000)
+      expect(await isListening(port)).toBe(false)
+    } finally {
+      cli.kill('SIGKILL')
+      await killLeftovers(root, pids)
+    }
+  }, 60_000)
+
+  test.skipIf(notMacOS)('a server that ignores SIGTERM, or leaves a child behind, is still stopped when the run ends', async () => {
+    const stubborn = freePort()
+    const nested = freePort()
+    const { root, start } = await setUp([])
+    const stubbornPid = join(root, 'stubborn.pid')
+    const nestedPid = join(root, 'nested.pid')
+    const nestedServer = recordingServer(nestedPid, listen(nested)).map((part) => `'${part.replaceAll("'", `'\\''`)}'`).join(' ')
+    await writeFile(
+      join(root, 'app.json'),
+      JSON.stringify({
+        harness: {
+          servers: [
+            { command: recordingServer(stubbornPid, `process.on('SIGTERM', () => {}); ${listen(stubborn)}`), port: stubborn },
+            // Like \`npm run server\`: the command that was started is not the process that listens.
+            { command: ['/bin/sh', '-c', `${nestedServer} & wait`], port: nested },
+          ],
+        },
+      }),
+    )
+    const cli = start()
+    const pids: number[] = []
+    try {
+      pids.push(await readPid(stubbornPid), await readPid(nestedPid))
+      expect(await Promise.race([cli.exited, Bun.sleep(20_000).then(() => 'still running' as const)])).toBe(0)
+      await waitFor(() => pids.every(gone), 'both servers to exit', 5000)
+      expect(await Promise.all([isListening(stubborn), isListening(nested)])).toEqual([false, false])
+    } finally {
+      cli.kill('SIGKILL')
+      await killLeftovers(root, pids)
+    }
+  }, 60_000)
+
+  test.skipIf(notMacOS)('a worker that is killed outright leaves no app and no server', async () => {
+    const port = freePort()
+    const { root, executable, start } = await setUp([])
+    const pidFile = join(root, 'server.pid')
+    await writeFile(join(root, 'app.json'), JSON.stringify({ harness: { servers: [{ command: recordingServer(pidFile, listen(port)), port: port }] } }))
+    const cli = start({ FAKE_HARNESS_HANG: '1' })
+    const pids: number[] = []
+    try {
+      const app = await readPid(`${executable}.pid`)
+      const server = await readPid(pidFile)
+      pids.push(app, server)
+      await waitFor(() => Bun.file(join(root, 'harness-options.json')).exists(), 'the run to start')
+      const worker = (await processesMentioning('testWorker.ts')).find((entry) => entry.command.includes(root))
+      expect(worker).toBeDefined()
+
+      sendSignal(worker?.pid ?? 0, 'SIGKILL')
+      expect(await Promise.race([cli.exited, Bun.sleep(15_000).then(() => 'still running' as const)])).toBe(137)
+      await waitFor(() => gone(app) && gone(server), 'the app and the server to exit', 5000)
+      expect(await isListening(port)).toBe(false)
+    } finally {
+      cli.kill('SIGKILL')
+      await killLeftovers(root, pids)
+    }
+  }, 60_000)
+
+  test.skipIf(notMacOS)('a CLI that is killed outright leaves no app and no server: its worker ends the run', async () => {
+    const port = freePort()
+    const { root, executable, start } = await setUp([])
+    const pidFile = join(root, 'server.pid')
+    await writeFile(join(root, 'app.json'), JSON.stringify({ harness: { servers: [{ command: recordingServer(pidFile, listen(port)), port: port }] } }))
+    const cli = start({ FAKE_HARNESS_HANG: '1' })
+    const pids: number[] = []
+    try {
+      const app = await readPid(`${executable}.pid`)
+      const server = await readPid(pidFile)
+      pids.push(app, server)
+      await waitFor(() => Bun.file(join(root, 'harness-options.json')).exists(), 'the run to start')
+      const worker = (await processesMentioning('testWorker.ts')).find((entry) => entry.command.includes(root))
+      expect(worker).toBeDefined()
+      if (worker !== undefined) pids.push(worker.pid)
+
+      cli.kill('SIGKILL')
+      await cli.exited
+      await waitFor(() => pids.every(gone), 'the worker, the app and the server to exit', 10_000)
+      expect(await isListening(port)).toBe(false)
+    } finally {
+      await killLeftovers(root, pids)
+    }
+  }, 60_000)
 })
