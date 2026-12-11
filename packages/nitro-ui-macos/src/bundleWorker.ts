@@ -76,7 +76,7 @@ if (
   throw new Error('bundleWorker requires --bundler, --mode, --entry, --output, --asset-catalog, --root, and --plugins.')
 }
 // The bundler runs these before NitroUI's own plugins: `runtimeFirst`, then the app's bundler plugins from app.json.
-const runtimeFirstPlugin: BundlerPluginEntry = [fileURLToPath(new URL('./runtimeFirst.ts', import.meta.url)), { entry: entry }]
+const runtimeFirstPlugin: BundlerPluginEntry = [fileURLToPath(new URL('./runtimeFirst.ts', import.meta.url)), { entry: entry, root: root }]
 const appPlugins = { root: root, entries: [runtimeFirstPlugin, ...z.array(bundlerPluginEntrySchema).parse(JSON.parse(plugins))] }
 
 if (mode === 'release') {

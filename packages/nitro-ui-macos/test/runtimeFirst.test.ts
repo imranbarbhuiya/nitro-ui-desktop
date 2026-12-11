@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createContext, runInContext } from 'node:vm'
@@ -7,23 +7,39 @@ import { packageDirectory } from '#tooling/packageDirectory'
 import { runCapture } from '#tooling/run'
 import { packageRoot } from '../src/packageDirectory'
 
-/** Bundles `entrySource` with the build worker and runs the bundle where, as in Hermes, nothing defines `console`. */
-async function bundleAndRun(entrySource: string): Promise<{ logged: unknown[]; runtimeRuns: unknown }> {
+const RUNTIME_STUB = `globalThis.runtimeRuns = (globalThis.runtimeRuns ?? 0) + 1
+globalThis.console = { info: (message) => { globalThis.logged.push(message) } }
+`
+
+async function writePackage(directory: string, name: string, source: string): Promise<void> {
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'package.json'), JSON.stringify({ name: name, type: 'module', module: './index.js' }))
+  await writeFile(join(directory, 'index.js'), source)
+}
+
+interface App {
+  entrySource: string
+  entryName?: string
+  /** `transitive` installs the runtime the way an isolated linker does: only `nitro-ui-renderer` can resolve it. */
+  runtime?: 'direct' | 'transitive'
+}
+
+/** Bundles the app with the build worker and runs the bundle where, as in Hermes, nothing defines `console`. */
+async function bundleAndRun({ entrySource, entryName = 'app.ts', runtime = 'direct' }: App): Promise<{ logged: unknown[]; runtimeRuns: unknown }> {
   const root = await mkdtemp(join(tmpdir(), 'nitro-macos-runtime-first-'))
   try {
     const bundlerDir = packageDirectory('nitro-ui-bundler', [packageRoot()])
     // A stand-in for nitro-ui-runtime, which needs the native modules: it installs `console` like the real one.
-    const runtimeDir = join(root, 'node_modules/nitro-ui-runtime')
-    await mkdir(runtimeDir, { recursive: true })
-    await writeFile(join(runtimeDir, 'package.json'), JSON.stringify({ name: 'nitro-ui-runtime', type: 'module', module: './index.js' }))
-    await writeFile(
-      join(runtimeDir, 'index.js'),
-      `globalThis.runtimeRuns = (globalThis.runtimeRuns ?? 0) + 1
-globalThis.console = { info: (message) => { globalThis.logged.push(message) } }
-`,
-    )
+    if (runtime === 'direct') {
+      await writePackage(join(root, 'node_modules/nitro-ui-runtime'), 'nitro-ui-runtime', RUNTIME_STUB)
+    } else {
+      const store = join(root, 'node_modules/.store/node_modules')
+      await writePackage(join(store, 'nitro-ui-runtime'), 'nitro-ui-runtime', RUNTIME_STUB)
+      await writePackage(join(store, 'nitro-ui-renderer'), 'nitro-ui-renderer', `import 'nitro-ui-runtime'\nexport function registerApp() {}\n`)
+      await symlink(join(store, 'nitro-ui-renderer'), join(root, 'node_modules/nitro-ui-renderer'))
+    }
     await writeFile(join(root, 'first.ts'), `console.info('first module')\nexport {}\n`)
-    const entry = join(root, 'app.ts')
+    const entry = join(root, entryName)
     await writeFile(entry, entrySource)
     const output = join(root, 'bundle.js')
     const result = await runCapture(
@@ -53,7 +69,7 @@ globalThis.console = { info: (message) => { globalThis.logged.push(message) } }
     runInContext('delete globalThis.console', context)
     expect(runInContext('typeof console', context)).toBe('undefined')
     runInContext(await Bun.file(output).text(), context)
-    return { logged: runInContext('logged', context), runtimeRuns: runInContext('runtimeRuns', context) }
+    return { logged: runInContext('logged', context), runtimeRuns: runInContext('globalThis.runtimeRuns', context) }
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -61,12 +77,30 @@ globalThis.console = { info: (message) => { globalThis.logged.push(message) } }
 
 describe('nitro-ui-runtime in a bundle built without the dev server', () => {
   test('runs before a module the entry imports ahead of it', async () => {
-    const run = await bundleAndRun(`import './first'\nimport 'nitro-ui-runtime'\nconsole.info('entry')\n`)
+    const run = await bundleAndRun({ entrySource: `import './first'\nimport 'nitro-ui-runtime'\nconsole.info('entry')\n` })
     expect(run).toEqual({ logged: ['first module', 'entry'], runtimeRuns: 1 })
   })
 
   test('runs before the entry of an app that never imports it', async () => {
-    const run = await bundleAndRun(`import './first'\nconsole.info('entry')\n`)
+    const run = await bundleAndRun({ entrySource: `import './first'\nconsole.info('entry')\n` })
     expect(run).toEqual({ logged: ['first module', 'entry'], runtimeRuns: 1 })
+  })
+
+  test('resolves when only the NitroUI packages of the app can reach it', async () => {
+    const run = await bundleAndRun({
+      runtime: 'transitive',
+      entrySource: `import './first'\nimport { registerApp } from 'nitro-ui-renderer'\nregisterApp()\nconsole.info('entry')\n`,
+    })
+    expect(run).toEqual({ logged: ['first module', 'entry'], runtimeRuns: 1 })
+  })
+
+  test('keeps a hashbang on the first line of the entry', async () => {
+    const run = await bundleAndRun({ entrySource: `#!/usr/bin/env bun\nimport './first'\nconsole.info('entry')\n` })
+    expect(run).toEqual({ logged: ['first module', 'entry'], runtimeRuns: 1 })
+  })
+
+  test('leaves a CommonJS entry alone', async () => {
+    const run = await bundleAndRun({ entryName: 'app.cjs', entrySource: `globalThis.logged.push('entry')\n` })
+    expect(run).toEqual({ logged: ['entry'], runtimeRuns: undefined })
   })
 })

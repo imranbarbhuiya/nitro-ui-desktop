@@ -25,11 +25,9 @@ describe('bundler plugins from app.json', () => {
     const root = await mkdtemp(join(tmpdir(), 'nitro-macos-plugins-build-'))
     try {
       const bundlerDir = packageDirectory('nitro-ui-bundler', [packageRoot()])
+      const coreDir = packageDirectory('nitro-ui-core', [packageRoot()])
       await mkdir(join(root, 'node_modules'), { recursive: true })
-      // The worker makes every bundle run nitro-ui-runtime first, so the app needs it installed like a real one.
-      for (const name of ['nitro-ui-core', 'nitro-ui-runtime']) {
-        await symlink(packageDirectory(name, [packageRoot()]), join(root, 'node_modules', name))
-      }
+      await symlink(coreDir, join(root, 'node_modules/nitro-ui-core'))
       await writeFile(
         join(root, 'greeting.ts'),
         `export default function greeting(context, options) {
@@ -134,7 +132,7 @@ export function bundleStaticFramework(...args: unknown[]) {
         'ios',
         true,
         // `runtimeFirst` goes ahead of the app's plugins.
-        { root: root, entries: [[resolve(import.meta.dir, '../src/runtimeFirst.ts'), { entry: join(root, 'app.ts') }], ...plugins] },
+        { root: root, entries: [[resolve(import.meta.dir, '../src/runtimeFirst.ts'), { entry: join(root, 'app.ts'), root: root }], ...plugins] },
         join(root, 'main.hbc.map'),
       ])
     } finally {
