@@ -102,7 +102,9 @@ const checks: Check[] = [
       const tls10 = seen('tls10')
       const tls12 = seen('tls12')
       const detail = `TLS 1.0 endpoint: "${old}", server: ${tls10.text}; TLS 1.2/1.3 endpoint: "${current}", server: ${tls12.text}`
-      const passed = old.includes('SSL error') && current.includes('SSL error') && tls10.handshakes === 0 && tls10.protocolErrors > 0 && tls12.protocolErrors === 0
+      // 12175 is ERROR_WINHTTP_SECURE_FAILURE: the handshake got as far as the certificate, which no one trusts.
+      const passed = old.includes('SSL error') && current.includes('WinHTTP error 12175') && tls10.handshakes === 0 && tls10.protocolErrors > 0 &&
+        tls12.protocolErrors === 0
       if (!passed) throw new Error(detail)
       return detail
     },
@@ -168,7 +170,7 @@ const checks: Check[] = [
     },
   },
   {
-    name: 'FormData files on UNC or device paths are refused, and one on a local drive is sent',
+    name: 'FormData files on UNC or device paths or naming a device are refused, and one on a local drive is sent',
     run: async () => {
       const upload = async (uri: string) => {
         const form = { getParts: () => [{ fieldName: 'file', uri: uri, name: 'probe.txt', type: 'text/plain' }] }
@@ -180,7 +182,8 @@ const checks: Check[] = [
           return messageOf(error)
         }
       }
-      const refused = ['\\\\.\\NUL', '\\\\?\\C:\\Windows\\win.ini', 'file://./NUL']
+      // C:\NUL is a drive path that names a device: it opens, but is not a file on the disk.
+      const refused = ['\\\\.\\NUL', '\\\\?\\C:\\Windows\\win.ini', 'file://./NUL', 'C:\\NUL']
       const outcomes = await Promise.all(refused.map(upload))
       const local = await upload('C:\\Windows\\win.ini')
       const detail = [...refused.map((uri, index) => `${uri}: ${outcomes[index]}`), `C:\\Windows\\win.ini: ${local}`].join('; ')
@@ -227,6 +230,79 @@ const checks: Check[] = [
       const detail = `X-Long (70000 characters): ${long}; X-Accented: ${accented}`
       if (!long.includes('Could not send the HTTP header "x-long"') || !accented.includes('"caf\u00c3\u00a9", X-Kept yes')) throw new Error(detail)
       return detail
+    },
+  },
+  {
+    name: 'a header name that is not an HTTP token (a space, a tab) fails the request instead of reaching the wire',
+    run: async () => {
+      const { port: wirePort } = await serverState<{ port: number }>('/wire')
+      const outcome = async (name: string) => {
+        const before = (await serverState<{ heads: string[] }>('/wire')).heads.length
+        try {
+          // Networking.fetch directly: fetch()'s Headers already refuses these names in JS.
+          await Networking.fetch(`http://127.0.0.1:${wirePort}/token`, { headers: { [name]: 'x' } })
+        } catch (error) {
+          return messageOf(error)
+        }
+        const heads = (await serverState<{ heads: string[] }>('/wire')).heads.slice(before)
+        const lines = heads.flatMap((head) => head.split('\r\n').filter((line) => /^(host|content-length|x)\b/i.test(line)))
+        return `sent; on the wire: ${JSON.stringify(lines)}`
+      }
+      const names = ['Host ', 'Content-Length\t', 'X Bad']
+      const outcomes = await Promise.all(names.map(outcome))
+      const detail = names.map((name, index) => `${JSON.stringify(name)}: ${outcomes[index]}`).join('; ')
+      if (!outcomes.every((text) => text.includes('Invalid HTTP header'))) throw new Error(detail)
+      return detail
+    },
+  },
+  {
+    name: 'close() while a send is blocked by a peer that stopped reading settles every pending send',
+    run: async () => {
+      const { port: stallPort } = await serverState<{ port: number }>('/stall')
+      const socket = new WebSocket(`ws://127.0.0.1:${stallPort}/`)
+      openSockets.add(socket)
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('not opened after 10 s')), 10000)
+          socket.addOnOpenedListener(() => {
+            clearTimeout(timer)
+            resolve()
+          })
+          socket.addOnErrorListener((error) => {
+            clearTimeout(timer)
+            reject(error)
+          })
+        })
+        const count = 64
+        const chunk = new ArrayBuffer(1024 * 1024)
+        let settled = 0
+        let resolved = 0
+        const sends = Array.from({ length: count }, () =>
+          socket.send(chunk).then(
+            () => {
+              resolved++
+              settled++
+            },
+            () => {
+              settled++
+            },
+          ),
+        )
+        // Long enough for the socket buffers to fill and the sender to block.
+        await sleep(2000)
+        const pendingAtClose = count - settled
+        const closedAt = Date.now()
+        socket.close()
+        const finished = await Promise.race([Promise.all(sends).then(() => true), sleep(10000).then(() => false)])
+        const elapsed = Date.now() - closedAt
+        const detail = `${resolved} of ${count} 1 MiB sends went out before the buffers filled, ${pendingAtClose} were pending at close(); ${
+          finished ? `all settled ${elapsed} ms after close()` : `${count - settled} still pending 10 s after close()`
+        }`
+        if (pendingAtClose === 0 || !finished || elapsed > 5000) throw new Error(detail)
+        return detail
+      } finally {
+        openSockets.delete(socket)
+      }
     },
   },
   {

@@ -8,7 +8,8 @@
 // outlive the self-test.
 import { Buffer } from 'node:buffer'
 import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createHash } from 'node:crypto'
+import { type AddressInfo, createServer as createNetServer, type Socket } from 'node:net'
 import { createServer as createTlsServer } from 'node:tls'
 import { selfSignedCertificate } from './certificate'
 
@@ -193,6 +194,49 @@ for (const [name, minVersion, maxVersion] of [['tls10', 'TLSv1', 'TLSv1'], ['tls
   })
 }
 
+// Raw TCP endpoints, on loopback: `wire` records the request head exactly as it arrived (Bun.serve normalizes headers),
+// and `stall` completes a WebSocket handshake, then stops reading, so the client's sends block once the buffers fill.
+const wire = { port: 0, heads: [] as string[] }
+const stall = { port: 0, connections: 0 }
+
+/** Calls `onHead` with the request head once the blank line after it arrived. */
+function readHead(socket: Socket, onHead: (head: string) => void) {
+  let received = Buffer.alloc(0)
+  const onData = (chunk: Buffer) => {
+    received = Buffer.concat([received, chunk])
+    const end = received.indexOf('\r\n\r\n')
+    if (end < 0) return
+    socket.off('data', onData)
+    onHead(received.subarray(0, end).toString('latin1'))
+  }
+  socket.on('data', onData)
+  socket.on('error', () => {})
+}
+
+const wireServer = createNetServer((socket) => {
+  readHead(socket, (head) => {
+    wire.heads.push(head)
+    socket.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+  })
+})
+wireServer.listen(0, '127.0.0.1', () => {
+  wire.port = (wireServer.address() as AddressInfo).port
+})
+
+const stallServer = createNetServer((socket) => {
+  readHead(socket, (head) => {
+    stall.connections++
+    const key = /^sec-websocket-key:\s*(.+)$/im.exec(head)?.[1]?.trim() ?? ''
+    const accept = createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+    // Never reads again: the client's frames pile up in the socket buffers.
+    socket.pause()
+  })
+})
+stallServer.listen(0, '127.0.0.1', () => {
+  stall.port = (stallServer.address() as AddressInfo).port
+})
+
 function ntlm(request: Request, url: URL) {
   const id = url.searchParams.get('id') ?? ''
   const state = ntlmRequests.get(id) ?? { requests: 0, carried: false }
@@ -225,6 +269,8 @@ const server = Bun.serve<SocketData>({
     if (path === '/ntlm/state') return Response.json(ntlmRequests.get(url.searchParams.get('id') ?? '') ?? null)
     if (path === '/closed') return Response.json({ code: closeCodes.get(url.searchParams.get('id') ?? '') ?? null })
     if (path === '/tls') return Response.json(tls)
+    if (path === '/wire') return Response.json(wire)
+    if (path === '/stall') return Response.json(stall)
     if (path === '/cookies/set') {
       // Each query parameter becomes a cookie; an empty value removes it.
       const headers = new Headers()

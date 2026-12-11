@@ -257,9 +257,12 @@ LoopbackResponse loopbackGet(int port, const std::wstring& path, int timeoutMs) 
                                             : WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                                                  WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
   if (request != nullptr) {
-    // The self-test's own client never logs on with the user's credentials either.
+    // The self-test's own client never logs on with the user's credentials either: as for fetch, the autologon policy
+    // alone still answers a loopback NTLM challenge, so WinHTTP's authentication is off too.
     DWORD policy = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
     WinHttpSetOption(request, WINHTTP_OPTION_AUTOLOGON_POLICY, &policy, sizeof(policy));
+    DWORD features = WINHTTP_DISABLE_AUTHENTICATION;
+    WinHttpSetOption(request, WINHTTP_OPTION_DISABLE_FEATURE, &features, sizeof(features));
   }
   if (request == nullptr || !WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
       !WinHttpReceiveResponse(request, nullptr)) {
