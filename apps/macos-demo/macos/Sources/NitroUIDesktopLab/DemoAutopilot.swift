@@ -10,15 +10,14 @@ import QuartzCore
 
 /// Env-gated (`NITRO_DEMO_AUTOPILOT=1`) ~45-second in-process tour of Desktop Lab.
 /// Drives the app exclusively via real in-process AppKit/NSEvent actions (no host input,
-/// no screen recording, no system permissions), prints timestamps per section, captures light & dark
-/// screenshots at 1200x800 and 900x600 when `NITRO_DEMO_CAPTURE_DIR` is set, and restores prior
-/// appearance, tray, badge, and clipboard state.
+/// no screen recording, no system permissions), prints timestamps per section, and restores prior
+/// appearance, tray, badge, and clipboard state. With `NITRO_DEMO_CAPTURE_DIR` set it saves the
+/// website's captures instead of playing the tour (`DemoAutopilot+Captures.swift`).
 @MainActor
 final class DemoAutopilot {
   private unowned let delegate: DemoAppDelegate
   private var startTime: Double = 0
   private var eventCounter: Int = 1
-  private var capturedFiles: [String] = []
   private var sections: [String] = []
 
   init(delegate: DemoAppDelegate) {
@@ -41,7 +40,7 @@ final class DemoAutopilot {
     fflush(stdout)
   }
 
-  private func sleepMs(_ ms: Int) async {
+  func sleepMs(_ ms: Int) async {
     let clamped = max(1, ms)
     await withCheckedContinuation { continuation in
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(clamped)) {
@@ -58,32 +57,6 @@ final class DemoAutopilot {
     }
   }
 
-  private func captureScreenPair(
-    name: String,
-    appearanceTag: String,
-    window: NSWindow,
-    captureDir: String?
-  ) async {
-    guard let captureDir, !captureDir.isEmpty else { return }
-    let sizes: [(String, NSSize)] = [
-      ("1200x800", NSSize(width: 1200, height: 800)),
-      ("900x600", NSSize(width: 900, height: 600)),
-    ]
-    for (sizeTag, size) in sizes {
-      window.setContentSize(size)
-      window.contentView?.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      await sleepMs(160)
-      window.contentView?.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      captureWindowPNG(of: window, to: "\(captureDir)/demo-\(name)-\(sizeTag)-\(appearanceTag).png")
-    }
-    window.setContentSize(NSSize(width: 1100, height: 700))
-    window.contentView?.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
-    await sleepMs(80)
-  }
-
   private func runTour() async {
     guard let window = delegate.window, let contentView = window.contentView else {
       fputs("DEMO_AUTOPILOT_ERROR: Missing main window\n", stderr)
@@ -94,13 +67,13 @@ final class DemoAutopilot {
     let previousAppearance = NSApp.appearance
     let previousBadge = NSApp.dockTile.badgeLabel
     let previousClipboardCount = NSPasteboard.general.changeCount
-    let captureDir = ProcessInfo.processInfo.environment["NITRO_DEMO_CAPTURE_DIR"]
+    if let captureDir = ProcessInfo.processInfo.environment["NITRO_DEMO_CAPTURE_DIR"], !captureDir.isEmpty {
+      await runCaptures(window: window, contentView: contentView, directory: captureDir)
+      return
+    }
+
     let fastMode = ProcessInfo.processInfo.environment["NITRO_DEMO_FAST"] == "1"
     let scale: Double = fastMode ? 0.22 : 1.0
-
-    if let captureDir, !captureDir.isEmpty {
-      try? FileManager.default.createDirectory(atPath: captureDir, withIntermediateDirectories: true)
-    }
 
     startTime = CACurrentMediaTime()
     print("=== Desktop Lab Autopilot Tour (target ~\(fastMode ? 12 : 45)s) ===")
@@ -115,7 +88,6 @@ final class DemoAutopilot {
 
     // SECTION 1: Overview, Sidebar Collapse & Resize (00:00.0 -> 00:08.5)
     logSection("Overview: Native SplitView, Sidebar Collapse & Resize, Counter")
-    await captureScreenPair(name: "overview", appearanceTag: "light", window: window, captureDir: captureDir)
 
     if let incBtn = findButton(in: contentView, title: "Increment") {
       for _ in 0 ..< 3 {
@@ -159,7 +131,6 @@ final class DemoAutopilot {
       }
     }
     await sleepMs(450)
-    await captureScreenPair(name: "inbox", appearanceTag: "light", window: window, captureDir: captureDir)
 
     // Drive real NSSearchToolbarItem to filter the inbox, then clear it.
     if let searchItem = window.toolbar?.items.compactMap({ $0 as? NSSearchToolbarItem }).first {
@@ -208,7 +179,6 @@ final class DemoAutopilot {
     logSection("Controls: Native AppKit Buttons, Switches, Sliders, Pickers & SourceList")
     sendKeyDown(in: window, characters: "3", keyCode: 20, modifiers: [.command])
     await sleepMs(Int(400 * scale))
-    await captureScreenPair(name: "controls", appearanceTag: "light", window: window, captureDir: captureDir)
 
     if let defaultBtn = findButton(in: contentView, title: "Default") {
       defaultBtn.performClick(nil)
@@ -245,7 +215,6 @@ final class DemoAutopilot {
     logSection("Liquid Glass: Refraction Backdrop, Morphing Shapes & Glass Toolbar Cluster")
     sendKeyDown(in: window, characters: "4", keyCode: 21, modifiers: [.command])
     await sleepMs(Int(420 * scale))
-    await captureScreenPair(name: "glass", appearanceTag: "light", window: window, captureDir: captureDir)
 
     if let dragOrb = findViewContainingText(in: contentView, exact: "Drag Lens") {
       let startWin = dragOrb.convert(NSPoint(x: dragOrb.bounds.midX, y: dragOrb.bounds.midY), to: nil)
@@ -273,7 +242,6 @@ final class DemoAutopilot {
     logSection("Composer: Typing, IME Composition & Edit Menu Undo/Redo")
     sendKeyDown(in: window, characters: "5", keyCode: 23, modifiers: [.command])
     await sleepMs(Int(350 * scale))
-    await captureScreenPair(name: "composer", appearanceTag: "light", window: window, captureDir: captureDir)
 
     let textViews = allSubviews(in: contentView).compactMap { $0 as? NSTextView }
     if let subjectInput = textViews.first {
@@ -311,7 +279,6 @@ final class DemoAutopilot {
     logSection("Desktop: Second Window, View Menu, Status Item & Context Menu")
     sendKeyDown(in: window, characters: "6", keyCode: 22, modifiers: [.command])
     await sleepMs(Int(350 * scale))
-    await captureScreenPair(name: "desktop", appearanceTag: "light", window: window, captureDir: captureDir)
 
     if let openWinBtn = findButton(in: contentView, title: "Open Companion Window") {
       openWinBtn.performClick(nil)
@@ -371,10 +338,9 @@ final class DemoAutopilot {
       ("5", 23, "composer"),
       ("6", 22, "desktop"),
     ]
-    for (key, code, name) in darkTabs {
+    for (key, code, _) in darkTabs {
       sendKeyDown(in: window, characters: key, keyCode: code, modifiers: [.command])
       await sleepMs(Int(450 * scale))
-      await captureScreenPair(name: name, appearanceTag: "dark", window: window, captureDir: captureDir)
     }
 
     // Restore original appearance, badge, extra windows, and verify clipboard unchanged.
@@ -390,10 +356,9 @@ final class DemoAutopilot {
     logSection("Tour Complete: Exiting Cleanly")
     let totalElapsed = CACurrentMediaTime() - startTime
     print(String(
-      format: "DEMO_AUTOPILOT_SUMMARY: elapsed=%.2fs sections=%d captures=%d clipboardUnchanged=%@ remainingTrays=%d badgeRestored=%@",
+      format: "DEMO_AUTOPILOT_SUMMARY: elapsed=%.2fs sections=%d clipboardUnchanged=%@ remainingTrays=%d badgeRestored=%@",
       totalElapsed,
       sections.count,
-      capturedFiles.count,
       clipboardUnchanged ? "true" : "false",
       remainingTrays,
       (NSApp.dockTile.badgeLabel == previousBadge) ? "true" : "false"
@@ -496,7 +461,7 @@ final class DemoAutopilot {
     }
   }
 
-  private func sendKeyDown(
+  func sendKeyDown(
     in window: NSWindow,
     characters: String,
     keyCode: UInt16,
@@ -523,9 +488,9 @@ final class DemoAutopilot {
     window.sendEvent(event)
   }
 
-  // MARK: - View Lookup & Full-Window Capture
+  // MARK: - View Lookup
 
-  private func allSubviews(in root: NSView) -> [NSView] {
+  func allSubviews(in root: NSView) -> [NSView] {
     var result: [NSView] = [root]
     for sub in root.subviews {
       result.append(contentsOf: allSubviews(in: sub))
@@ -551,25 +516,5 @@ final class DemoAutopilot {
       }
     }
     return nil
-  }
-
-  private func captureWindowPNG(of window: NSWindow, to path: String) {
-    guard let frameView = window.contentView?.superview ?? window.contentView else { return }
-    frameView.layoutSubtreeIfNeeded()
-    window.displayIfNeeded()
-    let bounds = frameView.bounds
-    guard bounds.width > 0, bounds.height > 0,
-          let rep = frameView.bitmapImageRepForCachingDisplay(in: bounds) else {
-      return
-    }
-    frameView.cacheDisplay(in: bounds, to: rep)
-    if let pngData = rep.representation(using: .png, properties: [:]) {
-      do {
-        try pngData.write(to: URL(fileURLWithPath: path))
-        capturedFiles.append(path)
-      } catch {
-        fputs("Failed writing capture \(path): \(error)\n", stderr)
-      }
-    }
   }
 }

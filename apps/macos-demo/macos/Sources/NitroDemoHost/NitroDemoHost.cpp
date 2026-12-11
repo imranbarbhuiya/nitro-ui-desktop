@@ -3,7 +3,9 @@
 #include <NitroModules/HybridClassRegistry.hpp>
 #include <NitroModules/HybridObject.hpp>
 #include <NitroModules/JSIConverter.hpp>
+#include <cstdlib>
 #include <mutex>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -57,6 +59,13 @@ public:
       gShowAboutHandler();
     }
   }
+
+  // Whether the autopilot will save captures instead of playing the tour (see DemoAutopilot.swift).
+  static bool isCaptureRun() {
+    const char* autopilot = std::getenv("NITRO_DEMO_AUTOPILOT");
+    const char* directory = std::getenv("NITRO_DEMO_CAPTURE_DIR");
+    return autopilot != nullptr && std::string_view(autopilot) == "1" && directory != nullptr && directory[0] != '\0';
+  }
 };
 
 const std::shared_ptr<const margelo::nitro::HybridClass>& DemoLabHost::Class::get() {
@@ -64,6 +73,7 @@ const std::shared_ptr<const margelo::nitro::HybridClass>& DemoLabHost::Class::ge
     clazz.registerStaticHybridMethod("getListMetrics", &DemoLabHost::getListMetrics);
     clazz.registerStaticHybridMethod("getWindowSize", &DemoLabHost::getWindowSize);
     clazz.registerStaticHybridMethod("showAboutPanel", &DemoLabHost::showAboutPanel);
+    clazz.registerStaticHybridMethod("isCaptureRun", &DemoLabHost::isCaptureRun);
   });
   return hybridClass;
 }
