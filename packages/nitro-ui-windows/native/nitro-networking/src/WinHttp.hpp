@@ -43,9 +43,22 @@ inline constexpr const char* kTeardownMessage = "The request was canceled: the J
 
 /**
  The process's WinHTTP session: automatic proxy (the system's proxy settings, WPAD and PAC scripts), HTTP/2 where the
- server offers it, gzip, deflate and brotli decoding where the system supports it. Opened on first use. Any thread.
+ server offers it, gzip and deflate decoding, and TLS 1.2 or 1.3 only (TLS 1.2 only where the system's WinHTTP has no
+ TLS 1.3). Opened on first use. Any thread.
  */
 HINTERNET session();
+
+/**
+ What every request handle (fetch, a FormData file download, a WebSocket upgrade) gets before it is sent: WinHTTP never
+ answers an authentication challenge itself, so it never sends the user's Windows credentials (NTLM, Negotiate) to any
+ host, and a 401 or 407 reaches JS instead. `alsoDisable` adds other `WINHTTP_DISABLE_*` features to the same call.
+ Returns the Win32 error, or ERROR_SUCCESS: the request must not be sent then.
+
+ The autologon policy alone is not enough: with `WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH` on the request (and on the
+ session), WinHTTP on Windows 11 build 26300 still answered an NTLM challenge from `localhost` and `127.0.0.1` with an
+ NTLM token. Disabling its authentication handling stops that.
+ */
+DWORD restrictRequest(HINTERNET request, DWORD alsoDisable = 0);
 
 /**
  A WinHTTP handle that one worker thread makes blocking calls on and any thread may abort. Aborting while the worker is
@@ -92,9 +105,10 @@ public:
  aborted and the workers are waited for (up to a few seconds), so none outlives the runtime it reports to.
  */
 void startWorker(std::function<void()> work);
-/** Tracks `work` until it is destroyed; see `startWorker`. */
-void track(const std::shared_ptr<Abortable>& work);
-/** Worker threads still running. */
-size_t runningWorkers();
+/**
+ Tracks `work` until it is destroyed; see `startWorker`. Returns false, tracking nothing, while a runtime is being torn
+ down (from the teardown hook until the host's queue runs again): the caller refuses the work with `kTeardownMessage`.
+ */
+[[nodiscard]] bool track(const std::shared_ptr<Abortable>& work);
 
 } // namespace margelo::nitro::networking::detail

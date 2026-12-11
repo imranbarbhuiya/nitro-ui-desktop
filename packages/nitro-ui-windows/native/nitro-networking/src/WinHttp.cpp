@@ -1,5 +1,6 @@
 #include "WinHttp.hpp"
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUINetworking/NetworkingDiagnostics.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -140,7 +141,8 @@ std::string errorMessage(DWORD code) {
     case ERROR_WINHTTP_SECURE_CERT_REVOKED:
     case ERROR_WINHTTP_SECURE_INVALID_CERT:
     case ERROR_WINHTTP_SECURE_CHANNEL_ERROR:
-      return "An SSL error has occurred and a secure connection to the server cannot be made.";
+      // URLSession's wording, with the code that tells a certificate problem from a failed handshake.
+      return "An SSL error has occurred and a secure connection to the server cannot be made. (WinHTTP error " + std::to_string(code) + ")";
     case ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED:
       return "The server requires a client certificate.";
     default:
@@ -167,18 +169,52 @@ std::exception_ptr failure(const std::string& message) {
   return std::make_exception_ptr(std::runtime_error(message));
 }
 
+namespace {
+
+  std::atomic<uint32_t> acceptedProtocols{0};
+  std::atomic<size_t> requestsOpened{0};
+  std::atomic<size_t> requestsRestricted{0};
+
+} // namespace
+
 HINTERNET session() {
   static HINTERNET shared = [] {
     HINTERNET handle = WinHttpOpen(L"NitroUI", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (handle != nullptr) {
-      DWORD http2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
-      WinHttpSetOption(handle, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &http2, sizeof(http2));
-      DWORD decompression = WINHTTP_DECOMPRESSION_FLAG_ALL;
-      WinHttpSetOption(handle, WINHTTP_OPTION_DECOMPRESSION, &decompression, sizeof(decompression));
+    if (handle == nullptr) {
+      return handle;
     }
+    // TLS 1.2 and 1.3 only, whatever the system allows: as URLSession (TLS 1.2 minimum) and Cronet. A WinHTTP that does
+    // not know TLS 1.3 rejects the set; TLS 1.2 alone then. A session that cannot be restricted at all is not used.
+    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+    if (!WinHttpSetOption(handle, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols))) {
+      protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+      if (!WinHttpSetOption(handle, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols))) {
+        const DWORD error = GetLastError();
+        WinHttpCloseHandle(handle);
+        SetLastError(error);
+        return static_cast<HINTERNET>(nullptr);
+      }
+    }
+    acceptedProtocols = protocols;
+    DWORD http2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
+    WinHttpSetOption(handle, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &http2, sizeof(http2));
+    DWORD decompression = WINHTTP_DECOMPRESSION_FLAG_ALL;
+    WinHttpSetOption(handle, WINHTTP_OPTION_DECOMPRESSION, &decompression, sizeof(decompression));
     return handle;
   }();
   return shared;
+}
+
+DWORD restrictRequest(HINTERNET request, DWORD alsoDisable) {
+  ++requestsOpened;
+  DWORD policy = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
+  DWORD features = WINHTTP_DISABLE_AUTHENTICATION | alsoDisable;
+  if (!WinHttpSetOption(request, WINHTTP_OPTION_AUTOLOGON_POLICY, &policy, sizeof(policy)) ||
+      !WinHttpSetOption(request, WINHTTP_OPTION_DISABLE_FEATURE, &features, sizeof(features))) {
+    return GetLastError();
+  }
+  ++requestsRestricted;
+  return ERROR_SUCCESS;
 }
 
 // ------------------------------------------------------------------------------------------- AbortableHandle
@@ -255,6 +291,8 @@ namespace {
     std::condition_variable idle;
     size_t workers = 0;
     std::vector<std::weak_ptr<Abortable>> tracked;
+    /** A runtime is being torn down: new work is refused until the host's queue runs again (see `track`). */
+    bool refusing = false;
   };
 
   Registry& registry() {
@@ -267,6 +305,16 @@ namespace {
     std::vector<std::shared_ptr<Abortable>> live;
     {
       std::scoped_lock lock(shared.mutex);
+      // From here until the host destroyed the runtime, anything it still starts (from a finalizer, a closing window)
+      // would not be cancelled: refuse it. The host destroys the runtime before its queue runs again, and a reload
+      // launches the next runtime from a later queue task, which this one precedes. At the exit the queue stops, and
+      // new work stays refused.
+      shared.refusing = true;
+      nitro::windows::enqueueOnUIThread([] {
+        auto& state = registry();
+        std::scoped_lock lock(state.mutex);
+        state.refusing = false;
+      });
       for (const auto& weak : shared.tracked) {
         if (auto work = weak.lock()) {
           live.push_back(std::move(work));
@@ -312,18 +360,34 @@ void startWorker(std::function<void()> work) {
   }).detach();
 }
 
-void track(const std::shared_ptr<Abortable>& work) {
+bool track(const std::shared_ptr<Abortable>& work) {
   installTeardownHook();
   auto& shared = registry();
   std::scoped_lock lock(shared.mutex);
+  if (shared.refusing) {
+    return false;
+  }
   std::erase_if(shared.tracked, [](const std::weak_ptr<Abortable>& weak) { return weak.expired(); });
   shared.tracked.push_back(work);
+  return true;
 }
 
+} // namespace margelo::nitro::networking::detail
+
+namespace margelo::nitro::networking::diagnostics {
+
 size_t runningWorkers() {
-  auto& shared = registry();
+  auto& shared = detail::registry();
   std::scoped_lock lock(shared.mutex);
   return shared.workers;
 }
 
-} // namespace margelo::nitro::networking::detail
+uint32_t secureProtocols() {
+  return detail::acceptedProtocols.load();
+}
+
+RequestPolicyStats requestPolicyStats() {
+  return RequestPolicyStats{detail::requestsOpened.load(), detail::requestsRestricted.load()};
+}
+
+} // namespace margelo::nitro::networking::diagnostics

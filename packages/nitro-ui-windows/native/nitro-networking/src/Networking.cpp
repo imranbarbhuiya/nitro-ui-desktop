@@ -2,8 +2,10 @@
 #include <NitroUINetworking/HybridFetchCancellation.hpp>
 #include <NitroUINetworking/HybridNetworking.hpp>
 #include <NitroUINetworking/HybridResponse.hpp>
+#include <NitroUINetworking/NetworkingDiagnostics.hpp>
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
@@ -23,6 +25,11 @@ namespace detail {
   constexpr int kMaxRedirects = 20;
   /** URLSession's default `timeoutIntervalForRequest`: connecting, sending, and each wait for data. */
   constexpr int kTimeoutMilliseconds = 60'000;
+  /** The largest body kept whole (a response read as a whole, a FormData file): upstream's Android limit (ResponseBytes.kt). */
+  constexpr size_t kMaxBodySize = INT_MAX - 8;
+  constexpr const char* kBodyTooLarge = "Response body too large.";
+
+  std::atomic<size_t> liveFetchTasks{0};
 
   using Header = std::pair<std::string, std::string>;
 
@@ -112,11 +119,16 @@ namespace detail {
     parts.dwHostNameLength = static_cast<DWORD>(-1);
     parts.dwUrlPathLength = static_cast<DWORD>(-1);
     parts.dwExtraInfoLength = static_cast<DWORD>(-1);
+    parts.dwUserNameLength = static_cast<DWORD>(-1);
+    parts.dwPasswordLength = static_cast<DWORD>(-1);
     if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &parts)) {
       return std::nullopt;
     }
     if (parts.nScheme != INTERNET_SCHEME_HTTP && parts.nScheme != INTERNET_SCHEME_HTTPS) {
       return std::nullopt;
+    }
+    if (parts.dwUserNameLength > 0 || parts.dwPasswordLength > 0) {
+      return std::nullopt;  // credentials in a URL are refused (see HybridNetworking::fetch)
     }
     ParsedUrl result;
     result.secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
@@ -200,38 +212,56 @@ namespace detail {
     std::string message;
   };
 
+  /** Request headers WinHTTP writes itself from the body and the URL; a value from JS would contradict them. */
+  bool platformHeader(const std::string& name) {
+    const auto lower = lowercase(name);
+    return lower == "content-length" || lower == "transfer-encoding" || lower == "host";
+  }
+
+  /**
+   A FormData file path the app may read: a full path on a drive (`C:\...`). UNC paths (`\\server\share`, which reach the
+   network and send the user's credentials to it) and device paths (`\\.\`, `\\?\`) are refused.
+   */
+  bool localDrivePath(const std::filesystem::path& path) {
+    const auto root = path.root_name().native();
+    const bool drive = root.size() == 2 && root[1] == L':' && ((root[0] >= L'A' && root[0] <= L'Z') || (root[0] >= L'a' && root[0] <= L'z'));
+    return drive && path.has_root_directory();
+  }
+
   class FetchTask final : public Abortable, public std::enable_shared_from_this<FetchTask> {
   public:
+    using HeadPromise = Promise<std::shared_ptr<HybridResponseSpec>>;
+    using Body = std::shared_ptr<const std::vector<uint8_t>>;
+    using WholeReader = std::function<void(const std::exception_ptr& error, const Body& body)>;
+
     std::string url;
     RequestData data;
     std::optional<std::vector<Part>> parts;
     bool cookies = true;
-    Promise<std::shared_ptr<HybridResponseSpec>> head = Promise<std::shared_ptr<HybridResponseSpec>>::pending();
     /** Written by the worker before the head resolves, read-only afterwards. */
     Head response;
 
-    using WholeReader = std::function<void(const std::exception_ptr& error, const std::vector<uint8_t>& body)>;
+    FetchTask() {
+      ++liveFetchTasks;
+    }
+    ~FetchTask() override {
+      --liveFetchTasks;
+    }
+
+    /** The promise of the response head, for `fetch` to return. Before the task starts only. */
+    HeadPromise headPromise() const {
+      return *_head;
+    }
 
     void run() {
-      std::optional<Failure> failed;
-      if (parts.has_value()) {
-        failed = encodeMultipart();
-      }
-      if (!failed.has_value()) {
-        failed = exchange(url, data, response);
-      }
-      if (failed.has_value()) {
-        const auto error = errorFor(*failed);
+      try {
+        exchangeAndRead();
+      } catch (...) {
+        // Out of memory, or anything else unexpected: the request still settles.
+        const auto error = std::current_exception();
         rejectHead(error);
         finish(error);
-        _request.close();
-        _connect = nullptr;
-        return;
       }
-      if (!_headSettled.exchange(true)) {
-        head.resolve(std::make_shared<HybridResponse>(shared_from_this()));
-      }
-      readBody();
       _request.close();
       closeConnect();
     }
@@ -244,8 +274,9 @@ namespace detail {
           _cancelMessage = message;
         }
         if (_finished && _error == nullptr) {
-          // Downloaded already: what has not been read is dropped.
+          // Downloaded already: what has not been read is dropped. Readers handed the body keep their own reference.
           _bytes.clear();
+          _body.reset();
           _error = failure(_cancelMessage);
         }
         _drained.notify_all();
@@ -268,9 +299,11 @@ namespace detail {
       _mode = Mode::Bulk;
       if (_finished) {
         const auto error = _error;
+        const auto body = wholeBody();
         lock.unlock();
-        // The body no longer changes once finished.
-        done(error, _bytes);
+        // Every whole read resolves with the same bytes: upstream's JS Response refuses a second read, and its clone()
+        // reads the native body once per clone.
+        done(error, body);
         return;
       }
       _wholeReaders.push_back(std::move(done));
@@ -289,8 +322,10 @@ namespace detail {
         promise.reject(failure("The response body is already being read."));
         return;
       }
-      if (!_bytes.empty()) {
-        auto chunk = std::exchange(_bytes, {});
+      if (!_bytes.empty() || (_body != nullptr && !_body->empty())) {
+        // What arrived since the last read, or the whole body if it finished downloading before the first one.
+        auto chunk = !_bytes.empty() ? std::exchange(_bytes, {}) : std::vector<uint8_t>(*_body);
+        _body.reset();
         _drained.notify_all();
         lock.unlock();
         promise.resolve(ArrayBuffer::move(std::move(chunk)));
@@ -321,10 +356,18 @@ namespace detail {
     AbortableHandle _request;
     HINTERNET _connect = nullptr;
     std::atomic<bool> _headSettled{false};
+    /**
+     Released by whoever settles it (`_headSettled`): the resolved promise holds the Response, which holds this task, so
+     keeping the promise here would keep both alive for good.
+     */
+    std::optional<HeadPromise> _head = HeadPromise::pending();
     std::mutex _mutex;
     std::condition_variable _drained;
     Mode _mode = Mode::None;
+    /** What arrived and was not read yet. */
     std::vector<uint8_t> _bytes;
+    /** The whole body once finished (unless streaming): it never changes, and readers share it. */
+    Body _body;
     bool _finished = false;
     std::exception_ptr _error;
     std::string _cancelMessage;
@@ -347,10 +390,46 @@ namespace detail {
       return failed.message.empty() ? networkError(failed.code) : failure(failed.message);
     }
 
-    void rejectHead(const std::exception_ptr& error) {
-      if (!_headSettled.exchange(true)) {
-        head.reject(std::exception_ptr(error));
+    /** The finished body for a whole read; never null. Under `_mutex`. */
+    Body wholeBody() const {
+      static const Body empty = std::make_shared<const std::vector<uint8_t>>();
+      return _body != nullptr ? _body : empty;
+    }
+
+    /** The head's promise for whoever settles it first; nullopt for everyone after. */
+    std::optional<HeadPromise> takeHead() {
+      if (_headSettled.exchange(true)) {
+        return std::nullopt;
       }
+      auto head = std::move(_head);
+      _head.reset();
+      return head;
+    }
+
+    void rejectHead(const std::exception_ptr& error) {
+      if (auto head = takeHead()) {
+        head->reject(std::exception_ptr(error));
+      }
+    }
+
+    void exchangeAndRead() {
+      std::optional<Failure> failed;
+      if (parts.has_value()) {
+        failed = encodeMultipart();
+      }
+      if (!failed.has_value()) {
+        failed = exchange(url, data, response);
+      }
+      if (failed.has_value()) {
+        const auto error = errorFor(*failed);
+        rejectHead(error);
+        finish(error);
+        return;
+      }
+      if (auto head = takeHead()) {
+        head->resolve(std::make_shared<HybridResponse>(shared_from_this()));
+      }
+      readBody();
     }
 
     /** Sends `request` to `target`, following redirects, until a final response head; the body is then ready to read. */
@@ -374,21 +453,10 @@ namespace detail {
         if (opened == nullptr) {
           return Failure{GetLastError(), {}};
         }
-        DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-        WinHttpSetOption(opened, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof(never));
-        if (!cookies) {
-          DWORD feature = WINHTTP_DISABLE_COOKIES;
-          WinHttpSetOption(opened, WINHTTP_OPTION_DISABLE_FEATURE, &feature, sizeof(feature));
-        }
-        WinHttpSetTimeouts(opened, 0, kTimeoutMilliseconds, kTimeoutMilliseconds, kTimeoutMilliseconds);
-        std::wstring lines;
-        for (const auto& [name, value] : request.headers) {
-          lines += widen(name) + L": " + widen(value) + L"\r\n";
-        }
-        if (!lines.empty()) {
-          WinHttpAddRequestHeaders(opened, lines.c_str(), static_cast<DWORD>(-1L), WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
-        }
         _request.reset(opened);
+        if (auto failed = prepare(request)) {
+          return failed;
+        }
         const auto* body = request.body.has_value() && !request.body->empty() ? request.body->data() : nullptr;
         const auto size = request.body.has_value() ? static_cast<DWORD>(request.body->size()) : 0;
         const bool sent = _request.run([&](HINTERNET handle) {
@@ -419,6 +487,10 @@ namespace detail {
           if (!nextParsed.has_value()) {
             return Failure{0, "unsupported URL"};
           }
+          if (parsed->secure && !nextParsed->secure) {
+            // Nothing sent over TLS is resent in the clear, and the response would not be the one asked for.
+            return Failure{0, "Refused a redirect from https to http: " + narrow(next)};
+          }
           request = request.redirected(static_cast<int>(status));
           crossedOrigin = crossedOrigin || !(nextParsed->origin == parsed->origin);
           if (crossedOrigin) {
@@ -430,6 +502,10 @@ namespace detail {
           }
           into.redirected = true;
           target = narrow(next);
+          // A Location without a fragment keeps the one the request had, as fetch and Cronet do.
+          if (const auto hash = wideUrl.find(L'#'); hash != std::wstring::npos && next.find(L'#') == std::wstring::npos) {
+            target += narrow(wideUrl.substr(hash));
+          }
           continue;
         }
         into.status = status;
@@ -437,6 +513,31 @@ namespace detail {
         into.entries = headerEntries(handle);
         return std::nullopt;
       }
+    }
+
+    /** Sets up the request handle just opened: no automatic authentication or redirects, the cookie policy, timeouts, headers. */
+    std::optional<Failure> prepare(const RequestData& request) {
+      HINTERNET handle = _request.get();
+      if (handle == nullptr) {
+        return Failure{ERROR_WINHTTP_OPERATION_CANCELLED, {}};
+      }
+      if (const DWORD error = restrictRequest(handle, cookies ? 0 : WINHTTP_DISABLE_COOKIES); error != ERROR_SUCCESS) {
+        return Failure{error, {}};
+      }
+      DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+      if (!WinHttpSetOption(handle, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof(never))) {
+        return Failure{GetLastError(), {}};
+      }
+      if (!WinHttpSetTimeouts(handle, 0, kTimeoutMilliseconds, kTimeoutMilliseconds, kTimeoutMilliseconds)) {
+        return Failure{GetLastError(), {}};
+      }
+      for (const auto& [name, value] : request.headers) {
+        const std::wstring line = widen(name) + L": " + widen(value);
+        if (!WinHttpAddRequestHeaders(handle, line.c_str(), static_cast<DWORD>(line.size()), WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
+          return Failure{0, "Could not send the HTTP header \"" + name + "\" (WinHTTP error " + std::to_string(GetLastError()) + ")."};
+        }
+      }
+      return std::nullopt;
     }
 
     /** Reads the response body of the current request until it ends, fails or is cancelled. */
@@ -462,11 +563,16 @@ namespace detail {
           finish(nullptr);
           return;
         }
-        received(buffer.data(), read);
+        if (!received(buffer.data(), read)) {
+          _request.abort();
+          finish(failure(kBodyTooLarge));
+          return;
+        }
       }
     }
 
-    void received(const uint8_t* data, size_t size) {
+    /** Hands `data` to a waiting reader or keeps it. False if the body kept whole would grow past `kMaxBodySize`. */
+    bool received(const uint8_t* data, size_t size) {
       std::optional<Promise<std::optional<ArrayBuffer>>> reader;
       std::shared_ptr<void> keepAlive;
       std::vector<uint8_t> chunk;
@@ -478,6 +584,9 @@ namespace detail {
           keepAlive = std::exchange(_chunkKeepAlive, nullptr);
           chunk.assign(data, data + size);
         } else {
+          if (_mode != Mode::Stream && _bytes.size() + size > kMaxBodySize) {
+            return false;
+          }
           _bytes.insert(_bytes.end(), data, data + size);
           if (_mode == Mode::Stream) {
             // Stops reading while JS falls behind; readChunk takes the bytes and wakes this up.
@@ -488,40 +597,52 @@ namespace detail {
       if (reader.has_value()) {
         reader->resolve(ArrayBuffer::move(std::move(chunk)));
       }
+      return true;
     }
 
     void finish(const std::exception_ptr& error) {
       std::vector<WholeReader> readers;
       std::optional<Promise<std::optional<ArrayBuffer>>> reader;
       std::shared_ptr<void> keepAlive;
+      Body body;
+      std::exception_ptr settled;
       {
         std::scoped_lock lock(_mutex);
         if (_finished) {
           return;
         }
         _finished = true;
-        _error = error;
-        if (error != nullptr) {
+        // A cancel that came first wins over a body that finished downloading as it happened.
+        _error = error == nullptr && !_cancelMessage.empty() ? failure(_cancelMessage) : error;
+        if (_error != nullptr) {
           _bytes.clear();
+        } else if (_mode != Mode::Stream) {
+          // Frozen: whole reads share it, outside the lock, while a cancel only drops this reference.
+          _body = std::make_shared<const std::vector<uint8_t>>(std::exchange(_bytes, {}));
         }
+        body = wholeBody();
+        settled = _error;
         readers = std::move(_wholeReaders);
         _wholeReaders.clear();
         reader = std::exchange(_chunkReader, std::nullopt);
         keepAlive = std::exchange(_chunkKeepAlive, nullptr);
       }
       for (const auto& done : readers) {
-        done(error, _bytes);
+        done(settled, body);
       }
       if (reader.has_value()) {
-        if (error != nullptr) {
-          reader->reject(std::exception_ptr(error));
+        if (settled != nullptr) {
+          reader->reject(std::exception_ptr(settled));
         } else {
           reader->resolve(std::nullopt);
         }
       }
     }
 
-    /** Reads a FormData file: an absolute path or file: URL (as upstream does, anywhere), or an http(s) URL. */
+    /**
+     Reads a FormData file: an http(s) URL, or a full path or file: URL on a local drive. Upstream reads any absolute path
+     or file: URL (and content: URIs on Android); Windows also refuses UNC and device paths (`localDrivePath`).
+     */
     std::optional<Failure> readPartFile(const std::string& uri, std::vector<uint8_t>& into) {
       std::filesystem::path path;
       if (uri.rfind("http://", 0) == 0 || uri.rfind("https://", 0) == 0) {
@@ -541,6 +662,9 @@ namespace detail {
           if (read == 0) {
             return std::nullopt;
           }
+          if (into.size() + read > kMaxBodySize) {
+            return Failure{0, "FormData file too large: " + uri};
+          }
           into.insert(into.end(), buffer.data(), buffer.data() + read);
         }
       }
@@ -558,9 +682,17 @@ namespace detail {
           return Failure{0, "Unsupported FormData file URI: " + uri};
         }
       }
+      if (!localDrivePath(path)) {
+        return Failure{0, "FormData files must be on a local drive (UNC and device paths are refused): " + uri};
+      }
       std::ifstream file(path, std::ios::binary);
       if (!file) {
         return Failure{0, "Could not read FormData file: " + uri};
+      }
+      std::error_code sizeError;
+      const auto size = std::filesystem::file_size(path, sizeError);
+      if (!sizeError && size > kMaxBodySize) {
+        return Failure{0, "FormData file too large: " + uri};
       }
       into.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
       return std::nullopt;
@@ -623,7 +755,10 @@ namespace detail {
     return 0;
   }
 
-  /** The body as text: in the charset the Content-Type declares if Windows knows it, else UTF-8 without a leading BOM. */
+  /**
+   The body as text: in the charset the Content-Type declares if Windows knows it, else UTF-8 without a leading BOM.
+   Bodies kept whole are at most `kMaxBodySize`, so their sizes fit the `int` lengths of the conversion functions.
+   */
   std::string decodeText(const std::vector<uint8_t>& body, const std::string& contentType) {
     std::string charset;
     const auto lower = lowercase(contentType);
@@ -681,8 +816,14 @@ Promise<std::shared_ptr<HybridResponseSpec>> HybridNetworking::fetch(const std::
   components.dwStructSize = sizeof(components);
   components.dwSchemeLength = static_cast<DWORD>(-1);
   components.dwHostNameLength = static_cast<DWORD>(-1);
+  components.dwUserNameLength = static_cast<DWORD>(-1);
+  components.dwPasswordLength = static_cast<DWORD>(-1);
   if (!normalized.has_value() || !WinHttpCrackUrl(wideUrl.c_str(), static_cast<DWORD>(wideUrl.size()), 0, &components)) {
     return Result::rejected(detail::failure("Invalid URL: \"" + url + "\""));
+  }
+  if (components.dwUserNameLength > 0 || components.dwPasswordLength > 0) {
+    // As the fetch standard does: credentials go in an Authorization header, never in a URL (or Response.url).
+    return Result::rejected(detail::failure("Invalid URL: URLs with credentials are not supported."));
   }
   auto task = std::make_shared<FetchTask>();
   task->url = *normalized;
@@ -696,6 +837,10 @@ Promise<std::shared_ptr<HybridResponseSpec>> HybridNetworking::fetch(const std::
     for (const auto& [name, value] : *options->headers) {
       if (auto problem = detail::invalidHeader(name, value); !problem.empty()) {
         return Result::rejected(detail::failure(problem));
+      }
+      if (detail::platformHeader(name)) {
+        // WinHTTP writes Host from the URL and frames the body itself, as URLSession and Cronet do.
+        continue;
       }
       task->data.headers.emplace_back(name, value);
     }
@@ -737,7 +882,7 @@ Promise<std::shared_ptr<HybridResponseSpec>> HybridNetworking::fetch(const std::
     }
     task->parts = std::move(parts);
   }
-  auto promise = task->head;
+  auto promise = task->headPromise();
   if (cancellation.has_value() && *cancellation != nullptr) {
     auto group = std::dynamic_pointer_cast<HybridFetchCancellation>(*cancellation);
     if (group == nullptr) {
@@ -748,9 +893,17 @@ Promise<std::shared_ptr<HybridResponseSpec>> HybridNetworking::fetch(const std::
       return promise;
     }
   }
-  detail::track(task);
+  if (!detail::track(task)) {
+    task->cancel(detail::kTeardownMessage);
+    return promise;
+  }
   detail::startWorker([task] { task->run(); });
   return promise;
+}
+
+// ------------------------------------------------------------------------------------------- diagnostics
+size_t diagnostics::liveFetchTasks() {
+  return detail::liveFetchTasks.load();
 }
 
 // ------------------------------------------------------------------------------------------- FetchCancellation
@@ -839,11 +992,11 @@ Promise<ArrayBuffer> HybridResponse::arrayBuffer() {
   auto promise = Promise<ArrayBuffer>::pending();
   // The reader keeps this response alive: dropping it while a read is pending must not cancel the download.
   auto self = std::dynamic_pointer_cast<HybridResponse>(shared_from_this());
-  _task->readWhole([promise, self](const std::exception_ptr& error, const std::vector<uint8_t>& body) {
+  _task->readWhole([promise, self](const std::exception_ptr& error, const FetchTask::Body& body) {
     if (error != nullptr) {
       promise.reject(std::exception_ptr(error));
     } else {
-      promise.resolve(ArrayBuffer::copy(body));
+      promise.resolve(ArrayBuffer::copy(*body));
     }
   });
   return promise;
@@ -858,11 +1011,11 @@ Promise<std::string> HybridResponse::text() {
       contentType = entry.value;
     }
   }
-  _task->readWhole([promise, self, contentType](const std::exception_ptr& error, const std::vector<uint8_t>& body) {
+  _task->readWhole([promise, self, contentType](const std::exception_ptr& error, const FetchTask::Body& body) {
     if (error != nullptr) {
       promise.reject(std::exception_ptr(error));
     } else {
-      promise.resolve(detail::decodeText(body, contentType));
+      promise.resolve(detail::decodeText(*body, contentType));
     }
   });
   return promise;
@@ -871,14 +1024,15 @@ Promise<std::string> HybridResponse::text() {
 Promise<AnyJSON> HybridResponse::json() {
   auto promise = Promise<AnyJSON>::pending();
   auto self = std::dynamic_pointer_cast<HybridResponse>(shared_from_this());
-  _task->readWhole([promise, self](const std::exception_ptr& error, const std::vector<uint8_t>& body) {
+  _task->readWhole([promise, self](const std::exception_ptr& error, const FetchTask::Body& body) {
     if (error != nullptr) {
       promise.reject(std::exception_ptr(error));
       return;
     }
     // UTF-8, skipping a leading BOM; JSON.parse runs when the value reaches JS, and its error rejects there.
-    const size_t start = body.size() >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF ? 3 : 0;
-    promise.resolve(AnyJSON{std::string(body.begin() + static_cast<std::ptrdiff_t>(start), body.end())});
+    const auto& bytes = *body;
+    const size_t start = bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+    promise.resolve(AnyJSON{std::string(bytes.begin() + static_cast<std::ptrdiff_t>(start), bytes.end())});
   });
   return promise;
 }

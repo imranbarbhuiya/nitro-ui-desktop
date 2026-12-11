@@ -28,6 +28,9 @@ namespace detail {
   constexpr size_t kBufferedMessages = 64;
   constexpr size_t kBufferedBytes = 1024 * 1024;
   constexpr DWORD kReceiveSize = 64 * 1024;
+  /** The largest message received: a bigger one closes the socket with 1009 (message too big) and an error. */
+  constexpr size_t kMaxMessageSize = 16 * 1024 * 1024;
+  constexpr const char* kMessageTooBig = "The WebSocket received a message larger than 16 MiB.";
   /** Connecting and the handshake, like `fetch`'s request timeout. */
   constexpr int kHandshakeTimeoutMilliseconds = 60'000;
   /** How long a local close waits for the server's close frame before dropping the connection. */
@@ -62,9 +65,13 @@ namespace detail {
 
     std::weak_ptr<SocketState> state;
 
-    void start() {
-      track(shared_from_this());
+    /** Starts connecting. False, starting nothing, while a runtime is being torn down. */
+    bool start() {
+      if (!track(shared_from_this())) {
+        return false;
+      }
       startWorker([self = shared_from_this()] { self->run(); });
+      return true;
     }
 
     /** Queues a message once open. Rejects at once if the socket is closing or closed. */
@@ -107,8 +114,12 @@ namespace detail {
   private:
     // ------------------------------------------------------------------------------------- worker side
     void run();
+    void connectAndReceive();
     void receiveLoop();
     void sendLoop();
+    void sendUntilClosed();
+    /** An unexpected exception on a worker: JS hears about it (unless closed locally) and the connection drops. */
+    void failUnexpectedly(const std::exception_ptr& error);
     void endConnection();
     void post(std::function<void(SocketState&)> task);
 
@@ -322,7 +333,28 @@ namespace detail {
     });
   }
 
+  void Transport::failUnexpectedly(const std::exception_ptr& error) {
+    bool local = false;
+    {
+      std::scoped_lock lock(_mutex);
+      local = _aborted || _closing;
+    }
+    if (!local) {
+      post([error](SocketState& socket) { socket.finish(error); });
+    }
+    abort(kClosedMessage);
+  }
+
   void Transport::run() {
+    try {
+      connectAndReceive();
+    } catch (...) {
+      failUnexpectedly(std::current_exception());
+      endConnection();
+    }
+  }
+
+  void Transport::connectAndReceive() {
     struct ConnectHandle {
       HINTERNET handle = nullptr;
       ~ConnectHandle() {
@@ -355,8 +387,22 @@ namespace detail {
       endConnection();
       return;
     }
-    WinHttpSetOption(_request.get(), WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0);
-    WinHttpSetTimeouts(_request.get(), 0, kHandshakeTimeoutMilliseconds, kHandshakeTimeoutMilliseconds, kHandshakeTimeoutMilliseconds);
+    // As for fetch: no automatic authentication, so no Windows credentials sent on a challenge. Redirects are not
+    // followed (WinHTTP would follow them without fetch's rules): a 3xx fails the handshake with its status.
+    DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    DWORD setupError = restrictRequest(_request.get());
+    if (setupError == ERROR_SUCCESS &&
+        (!WinHttpSetOption(_request.get(), WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof(never)) ||
+         !WinHttpSetOption(_request.get(), WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0) ||
+         !WinHttpSetTimeouts(_request.get(), 0, kHandshakeTimeoutMilliseconds, kHandshakeTimeoutMilliseconds, kHandshakeTimeoutMilliseconds))) {
+      setupError = GetLastError();
+    }
+    if (setupError != ERROR_SUCCESS) {
+      fail(networkError(setupError));
+      _request.close();
+      endConnection();
+      return;
+    }
 
     const bool sent = _request.run([](HINTERNET request) {
       return WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
@@ -374,6 +420,16 @@ namespace detail {
                         &statusSize, WINHTTP_NO_HEADER_INDEX);
     if (status != HTTP_STATUS_SWITCH_PROTOCOLS) {
       fail(failure("The WebSocket handshake failed: the server answered with HTTP status " + std::to_string(status) + "."));
+      _request.close();
+      endConnection();
+      return;
+    }
+    // The handshake timeouts end here: a socket may stay quiet for as long as both ends want. The WebSocket handle takes
+    // the request's receive and send timeouts, so a 60 s receive timeout would drop a socket idle for a minute.
+    DWORD unlimited = 0;
+    if (!WinHttpSetOption(_request.get(), WINHTTP_OPTION_RECEIVE_TIMEOUT, &unlimited, sizeof(unlimited)) ||
+        !WinHttpSetOption(_request.get(), WINHTTP_OPTION_SEND_TIMEOUT, &unlimited, sizeof(unlimited))) {
+      fail(networkError(GetLastError()));
       _request.close();
       endConnection();
       return;
@@ -404,6 +460,24 @@ namespace detail {
 
   void Transport::receiveLoop() {
     std::vector<uint8_t> message;
+    // After a message over kMaxMessageSize: the rest of it, and anything after, is dropped until the server's close frame.
+    bool discarding = false;
+    const auto tooBig = [&] {
+      message = {};
+      if (discarding) {
+        return;
+      }
+      discarding = true;
+      bool local = false;
+      {
+        std::scoped_lock lock(_mutex);
+        local = _aborted || _closing;
+      }
+      if (!local) {
+        post([](SocketState& socket) { socket.finish(failure(kMessageTooBig)); });
+        close(WINHTTP_WEB_SOCKET_MESSAGE_TOO_BIG_CLOSE_STATUS);
+      }
+    };
     for (;;) {
       const size_t offset = message.size();
       message.resize(offset + kReceiveSize);
@@ -413,6 +487,10 @@ namespace detail {
         return WinHttpWebSocketReceive(handle, message.data() + offset, kReceiveSize, &read, &type);
       });
       message.resize(offset + (error == ERROR_SUCCESS ? read : 0));
+      if (error == ERROR_SUCCESS && type != WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE && (discarding || message.size() > kMaxMessageSize)) {
+        tooBig();
+        continue;
+      }
       if (error != ERROR_SUCCESS) {
         bool local = false;
         {
@@ -462,6 +540,26 @@ namespace detail {
   }
 
   void Transport::sendLoop() {
+    try {
+      sendUntilClosed();
+    } catch (...) {
+      failUnexpectedly(std::current_exception());
+      std::deque<std::pair<Outgoing, Promise<void>>> rejected;
+      {
+        std::scoped_lock lock(_mutex);
+        rejected = std::move(_outbox);
+        _outbox.clear();
+      }
+      for (const auto& entry : rejected) {
+        entry.second.reject(failure(kClosedMessage));
+      }
+    }
+    std::scoped_lock lock(_mutex);
+    _senderRunning = false;
+    _changed.notify_all();
+  }
+
+  void Transport::sendUntilClosed() {
     for (;;) {
       std::pair<Outgoing, Promise<void>> item{Outgoing{}, Promise<void>::pending()};
       bool sayGoodbye = false;
@@ -519,9 +617,6 @@ namespace detail {
         promise.reject(closedMessage.empty() ? networkError(error) : failure(closedMessage));
       }
     }
-    std::scoped_lock lock(_mutex);
-    _senderRunning = false;
-    _changed.notify_all();
   }
 
   void Transport::endConnection() {
@@ -561,8 +656,13 @@ namespace detail {
     parts.dwHostNameLength = static_cast<DWORD>(-1);
     parts.dwUrlPathLength = static_cast<DWORD>(-1);
     parts.dwExtraInfoLength = static_cast<DWORD>(-1);
+    parts.dwUserNameLength = static_cast<DWORD>(-1);
+    parts.dwPasswordLength = static_cast<DWORD>(-1);
     if (!WinHttpCrackUrl(httpUrl.c_str(), static_cast<DWORD>(httpUrl.size()), 0, &parts) || parts.dwHostNameLength == 0) {
       throw std::invalid_argument("Expected an absolute ws:// or wss:// URL.");
+    }
+    if (parts.dwUserNameLength > 0 || parts.dwPasswordLength > 0) {
+      throw std::invalid_argument("WebSocket URLs with credentials are not supported.");
     }
     SocketUrl result;
     result.secure = secure;
@@ -587,7 +687,10 @@ HybridWebSocket::HybridWebSocket(const std::string& url) {
   _state = std::make_shared<SocketState>();
   _state->transport = std::make_shared<detail::Transport>(std::move(target.host), target.port, target.secure, std::move(target.path));
   _state->transport->state = _state;
-  _state->transport->start();
+  if (!_state->transport->start()) {
+    // Created while the runtime is being torn down: closed from the start, without calling into JS.
+    _state->finish(detail::failure(detail::kTeardownMessage), false);
+  }
 }
 
 HybridWebSocket::~HybridWebSocket() {
