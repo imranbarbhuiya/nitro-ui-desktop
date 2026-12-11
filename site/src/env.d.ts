@@ -6,19 +6,13 @@ declare module 'virtual:last-modified' {
 
 declare module 'virtual:project-data' {
 	const data: {
+		/** The released version of `nitro-ui-macos` and `nitro-ui-desktop`. */
+		version: string;
 		/** The NitroUI version that `nitro-ui-macos` supports. */
 		nitroUiVersion: string;
 		/** The default (and lowest) macOS deployment target. */
 		minimumMacOS: string;
-		bench: {
-			chart?: string;
-			thumbs?: { src: string; width: number }[];
-			hardware?: string;
-			date?: string;
-			version?: string;
-			width?: number;
-			height?: number;
-		};
+		bench: import('../vite/project-data.ts').Bench;
 	};
 	export default data;
 }

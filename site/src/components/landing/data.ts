@@ -30,9 +30,10 @@ export const hues: Record<LayerKey, string> = {
 	button: 'var(--l-control)',
 };
 
-interface Becomes {
+export interface Becomes {
 	text: string;
-	kind?: 'class' | 'fallback' | 'none';
+	/** `fallback`: built from other views. `none`: the app doesn't render it there. `missing`: not implemented yet. */
+	kind?: 'class' | 'fallback' | 'none' | 'missing';
 }
 
 export interface Layer {
@@ -48,6 +49,8 @@ export interface Layer {
 	own?: string[];
 	mac: Becomes;
 	ios: Becomes;
+	/** What the Windows preview renders today, from `packages/nitro-ui-windows`. */
+	win: Becomes;
 	/** Text in backticks renders as code. */
 	note: string;
 	href: string;
@@ -62,6 +65,7 @@ export const layers: Layer[] = [
 		code: "import { registerApp } from 'nitro-ui-renderer'\nimport { App } from './App'\n\nregisterApp(App)",
 		mac: { text: 'NSWindow' },
 		ios: { text: 'UIWindow' },
+		win: { text: 'WinUI 3 window' },
 		note: 'Open more windows with `createDesktopWindow`. Each one gets its own React root on the same JS runtime.',
 		href: '/docs/desktop-apis/windows',
 	},
@@ -73,6 +77,7 @@ export const layers: Layer[] = [
 		code: "import { Platform } from 'nitro-ui-macos'\n\nreturn Platform.OS === 'macos'\n  ? <Split.Navigator>{panes}</Split.Navigator>\n  : <Tab.Navigator>{tabs}</Tab.Navigator>",
 		mac: { text: 'NSSplitViewController' },
 		ios: { text: 'UITabBarController' },
+		win: { text: 'SelectorBar' },
 		note: 'One branch picks the shell: a split view with a sidebar on the Mac, a tab bar on the phone.',
 		href: '/docs/macos-only-code',
 	},
@@ -83,6 +88,7 @@ export const layers: Layer[] = [
 		code: '<SourceList\n  items={targets}\n  selectedId={selectedId}\n  onSelect={setSelectedId}\n/>',
 		mac: { text: 'NSOutlineView' },
 		ios: { text: 'Not rendered', kind: 'none' },
+		win: { text: 'Not rendered', kind: 'none' },
 		note: 'A source list with sections, badges and SF Symbols. On iOS the tab bar takes its place.',
 		href: '/docs/controls/source-list',
 	},
@@ -93,6 +99,7 @@ export const layers: Layer[] = [
 		code: '<WindowToolbar\n  title={target.name}\n  subtitle="Skylog"\n  items={toolbarItems}\n/>',
 		mac: { text: 'NSToolbar' },
 		ios: { text: 'Not rendered', kind: 'none' },
+		win: { text: 'Not rendered', kind: 'none' },
 		note: 'Mount it anywhere in the window’s tree. It takes no space and attaches to the window it is in.',
 		href: '/docs/controls/window-toolbar',
 	},
@@ -104,6 +111,7 @@ export const layers: Layer[] = [
 		own: ['TargetHeader', 'SkyView', 'TonightList'],
 		mac: { text: 'NSScrollView' },
 		ios: { text: 'UIScrollView' },
+		win: { text: 'Not implemented yet', kind: 'missing' },
 		note: 'Shared NitroUI components map to the native view of each platform.',
 		href: '/docs/getting-started',
 	},
@@ -114,6 +122,7 @@ export const layers: Layer[] = [
 		code: '<Text fontSize={19} fontWeight="bold">\n  {target.name}\n</Text>',
 		mac: { text: 'NSView, drawn with Core Text', kind: 'fallback' },
 		ios: { text: 'UILabel' },
+		win: { text: 'TextBlock' },
 		note: 'Pick a target in the sidebar or the list. Both apps read the same state.',
 		href: '/docs/getting-started',
 	},
@@ -124,6 +133,7 @@ export const layers: Layer[] = [
 		code: '<List\n  dataSource={tonight}\n  renderers={rows}\n  layout={{ flex: 1 }}\n/>',
 		mac: { text: 'NSScrollView' },
 		ios: { text: 'UICollectionView' },
+		win: { text: 'Not implemented yet', kind: 'missing' },
 		note: 'Native cell reuse on both platforms, so long lists stay fast.',
 		href: '/docs/getting-started',
 	},
@@ -135,6 +145,7 @@ export const layers: Layer[] = [
 		own: ['Pills'],
 		mac: { text: 'NSSegmentedControl' },
 		ios: { text: 'Pills, made of View', kind: 'fallback' },
+		win: { text: 'Pills, made of View', kind: 'fallback' },
 		note: 'Desktop controls only render on the desktop. Here iOS gets pills built from plain `View`s.',
 		href: '/docs/controls/segmented-control',
 	},
@@ -145,6 +156,7 @@ export const layers: Layer[] = [
 		code: '{isDesktopSupported() ? (\n  <Switch value={tracking}\n    onValueChange={setTracking} />\n) : null}',
 		mac: { text: 'NSSwitch' },
 		ios: { text: 'Not rendered', kind: 'none' },
+		win: { text: 'Not rendered', kind: 'none' },
 		note: 'Without the guard, the app fails on iOS when NitroUI creates the native view, which only exists on the Mac.',
 		href: '/docs/macos-only-code',
 	},
@@ -157,6 +169,7 @@ export const layers: Layer[] = [
 		own: ['Capsule'],
 		mac: { text: 'NSButton' },
 		ios: { text: 'View with a tap gesture', kind: 'fallback' },
+		win: { text: 'View with a tap gesture', kind: 'fallback' },
 		note: 'The same component picks the native button on the Mac and a styled view on iOS.',
 		href: '/docs/controls/button',
 	},
@@ -164,8 +177,74 @@ export const layers: Layer[] = [
 
 export const layersByKey = Object.fromEntries(layers.map((layer) => [layer.key, layer])) as Record<LayerKey, Layer>;
 
+export type PlatformKey = 'mac' | 'ios' | 'win';
+
+export const platforms: { key: PlatformKey; name: string; kit: string }[] = [
+	{ key: 'mac', name: 'macOS', kit: 'AppKit' },
+	{ key: 'ios', name: 'iOS', kit: 'UIKit' },
+	{ key: 'win', name: 'Windows', kit: 'WinUI 3 preview' },
+];
+
+/**
+ * The five things Skylog's screen shows about writing for the desktop, in the order the page tells them. Each
+ * lights up the parts it is about, and shows the code of one of them.
+ */
+export interface Idea {
+	id: string;
+	title: string;
+	/** Text in backticks renders as code. */
+	text: string;
+	keys: LayerKey[];
+	/** The part whose code the step shows. */
+	snippet: LayerKey;
+	href: string;
+}
+
+export const ideas: Idea[] = [
+	{
+		id: 'window',
+		title: 'A real window, and the shell that fits it',
+		text: '`registerApp` puts your root component in an `NSWindow`. One `Platform.OS` branch picks the shell: a split view with a sidebar on the Mac, a tab bar on the phone.',
+		keys: ['window', 'shell'],
+		snippet: 'shell',
+		href: '/docs/macos-only-code',
+	},
+	{
+		id: 'desktop',
+		title: 'Views that only a desktop has',
+		text: '`SourceList` and `WindowToolbar` come from `nitro-ui-desktop`. They are the AppKit classes Mac apps already use. Neither renders on iOS, where the tab bar takes their place.',
+		keys: ['sidebar', 'toolbar'],
+		snippet: 'sidebar',
+		href: '/docs/controls/source-list',
+	},
+	{
+		id: 'shared',
+		title: 'Shared views become each platform’s own',
+		text: '`ScrollView`, `Text` and `List` are plain NitroUI. Each maps to the native view of the platform it runs on, and lists reuse native cells, so long ones stay fast.',
+		keys: ['scroll', 'title', 'list'],
+		snippet: 'scroll',
+		href: '/docs/getting-started',
+	},
+	{
+		id: 'controls',
+		title: 'Native controls, with a fallback',
+		text: 'Desktop controls only render on the desktop. Guard them with `isDesktopSupported()` and give the phone its own view, or nothing at all.',
+		keys: ['seg', 'switch'],
+		snippet: 'seg',
+		href: '/docs/controls',
+	},
+	{
+		id: 'own',
+		title: 'Your own components choose',
+		text: '`ActionButton` is Skylog’s own component: the native push button on the Mac, a styled view with a tap gesture on the phone.',
+		keys: ['button'],
+		snippet: 'button',
+		href: '/docs/controls/button',
+	},
+];
+
 /** Where each tag sits relative to the point it labels. `off` lengthens the leader line. */
-export const tags: { key: LayerKey; dir: 'left' | 'up' | 'down'; off?: number }[] = [
+export const tags: { key: LayerKey; dir: 'left' | 'up' | 'down'; off?: number; inner?: boolean }[] = [
 	{ key: 'window', dir: 'left' },
 	{ key: 'shell', dir: 'left' },
 	{ key: 'sidebar', dir: 'left' },
@@ -174,6 +253,9 @@ export const tags: { key: LayerKey; dir: 'left' | 'up' | 'down'; off?: number }[
 	{ key: 'seg', dir: 'up' },
 	{ key: 'switch', dir: 'down' },
 	{ key: 'button', dir: 'up', off: 64 },
+	// Parts inside the scroll view: tagged only while one of them is pointed at, so the open stack stays readable.
+	{ key: 'title', dir: 'up', inner: true },
+	{ key: 'list', dir: 'down', inner: true },
 ];
 
 export type TargetKey = 'moon' | 'jupiter' | 'm42' | 'm31' | 'm45';

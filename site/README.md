@@ -2,7 +2,7 @@
 
 The NitroUI Desktop website: the landing page and the docs. It is a standalone package (not part of the root Bun workspace) with its own `bun.lock`.
 
-The docs are the guides that ship on npm, in `packages/nitro-ui-macos/docs/` and `packages/nitro-ui-macos/PARITY.md`. The site compiles them in place; nothing is copied. A guide's `# Title` becomes the page title, the paragraph after it the description, and relative `.md` links become site links. The sidebar order lives in `src/lib/guides.ts`.
+The docs are the guides that ship on npm, in `packages/nitro-ui-macos/docs/` and `packages/nitro-ui-macos/PARITY.md`. The site compiles them in place; nothing is copied. A guide's `# Title` becomes the page title, the paragraph after it the description, and relative `.md` links become site links. The sidebar order lives in `src/lib/guides.ts`, with a shorter sidebar name for a page whose title is long (`navTitles`).
 
 ## Develop
 
@@ -31,11 +31,17 @@ Code samples that import a package get type hovers (Fumadocs Twoslash), checked 
 
 ## How it fits together
 
-- Fumadocs on TanStack Start, prerendered to static files. Search runs in the browser from `/api/search.json`.
-- `vite/project-data.ts` reads the supported NitroUI version from `packages/desktop-tooling/src/versions.ts` and the default macOS minimum from `packages/nitro-ui-macos/src/config.ts`, and downloads the latest benchmark chart from the bench repository at build time. If the download fails, the benchmark section links to the repository only.
+- Fumadocs on TanStack Start, prerendered to static files. Search runs in the browser from `/api/search.json`, with the site's own index and ranking in `src/lib/search.ts`: a match in a page's title comes first, a misspelt word still finds its page, and a page's hits stay in document order.
+- `vite/project-data.ts` reads the released version from `packages/nitro-ui-macos/package.json`, the supported NitroUI version from `packages/desktop-tooling/src/versions.ts` and the default macOS minimum from `packages/nitro-ui-macos/src/config.ts`, and downloads the latest run's `summary.json` from the bench repository at build time. The landing page's numbers, its benchmark chart and the short comparison under it are drawn from that file, as is the chart on the docs' benchmark page. If the download fails, those leave out the numbers and link to the repository only.
+- The landing page is `src/routes/index.tsx` and `src/components/landing/`: the hero, the workbench (Skylog's screen as code beside the drawn app, which comes apart into its native layers as the reader scrolls), the real captures, the three steps, the Desktop API scenes, the benchmark and the status. `src/styles/tokens.css` has the type, space, radius and motion scales both the landing page and the docs use.
 - OG images, the favicon and the touch icon are rendered at build time with Takumi.
 - `/docs/<page>.md` serves a page as Markdown, and `/llms.txt` and `/llms-full.txt` list the docs for language models.
-- `worker.ts` serves the Markdown version of a docs page to clients that send `Accept: text/markdown`, and every other request from the static assets.
+- Files are served straight from the static assets. `worker.ts` runs only for the docs, the videos and paths that are no file (`run_worker_first` and `not_found_handling` in `wrangler.jsonc`):
+  - A docs page is served as Markdown to a client that names `text/markdown` in `Accept` and weighs it at least as high as HTML (`q` values count, and `q=0` means no).
+  - A video is served in the byte ranges Safari asks for, which the static assets don't do.
+  - Anything that doesn't exist gets the prerendered 404 page with a 404 status and `Cache-Control: no-store`, so a missing `/assets/` file is never cached like a real one. `/404` itself answers 404 too.
+- `public/_headers` sets the security headers (HSTS, `nosniff`, `Referrer-Policy`, `Permissions-Policy` and a Content Security Policy) on every response, the long cache lifetime of the hashed files in `/assets/`, and the charset of the text files. The worker builds its responses on ones from the assets, so they carry the same headers. The policy allows the site's own files, inline scripts and styles, and the Cloudflare Web Analytics beacon: a page that loads anything from another host needs that host added there.
+- A navigation that takes longer than 150 ms shows a bar along the top (`src/components/route-pending.tsx`). A page that fails to load shows `src/components/route-error.tsx` with a retry; a docs path the sidebar doesn't list shows the 404 page instead. When a script from an older build is gone after a deploy, the page reloads once to get the new build.
 - `src/lib/og.server.tsx` and `src/lib/og-art.tsx` draw the social image of every page with Takumi: the Mac and iPhone for the home page, the drawn control for each control guide, and a picture of each desktop API.
 - `patches/` holds a Bun patch for `@tanstack/start-plugin-core`, whose prerender saves every response as text and so corrupts the PNG and ICO files. `scripts/check-images.ts` fails the build if the images come out broken. Drop the patch once the prerender writes binary responses as bytes.
 

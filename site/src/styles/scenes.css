@@ -5,11 +5,45 @@
 */
 
 .scene-frame {
-	margin-bottom: 22px;
+	position: relative;
 	overflow: hidden;
-	border-radius: 14px;
+	border-radius: var(--radius-lg);
 	border: 1px solid var(--line);
 	background: var(--sunk);
+	box-shadow: 0 30px 70px -44px rgba(0, 0, 0, 0.7);
+}
+
+.scene-frame[hidden] {
+	display: none;
+}
+
+/* Before a scene loads the desk holds its place at the drawn size. */
+.scene-desk-empty {
+	aspect-ratio: 640 / 340;
+}
+
+/* The pointer that presses Run the first time a scene is shown. Its tip is the element's top-left corner. */
+.scene-pointer {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 26px;
+	height: 26px;
+	margin: -3px 0 0 -5px;
+	pointer-events: none;
+	fill: #fff;
+	stroke: #111;
+	stroke-width: 1.2;
+	stroke-linejoin: round;
+	filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+	transition:
+		translate 0.8s cubic-bezier(0.3, 0.1, 0.2, 1),
+		scale 0.12s;
+	animation: log-in 0.2s ease-out;
+}
+
+.scene-pointer.pressing {
+	scale: 0.86;
 }
 
 .scene-desk {
@@ -61,8 +95,20 @@
 	color: var(--accent-ink);
 }
 
-.scene-bar .scene-run:active {
-	transform: translateY(1px);
+.scene-bar .scene-run {
+	transition:
+		filter var(--dur-fast),
+		transform var(--dur-fast);
+}
+
+.scene-bar .scene-run:hover {
+	filter: brightness(1.08);
+}
+
+.scene-bar .scene-run:active,
+.scene-bar .scene-run.pressed {
+	transform: translateY(1px) scale(0.97);
+	filter: brightness(0.94);
 }
 
 .scene-bar .scene-reset {
@@ -92,7 +138,7 @@
 }
 
 .scene-log span:not(:last-child) {
-	color: var(--faint);
+	color: var(--muted);
 }
 
 .scene-log .hint {

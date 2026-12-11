@@ -1,7 +1,8 @@
-import { hues, layersByKey, targets, views } from './data';
+import { hues, layersByKey, platforms, targets, views } from './data';
 import { captureFrames } from './skylog';
 
 import type { LayerKey, TargetKey } from './data';
+import type { Desktop } from './explorer';
 import type { SkylogState } from './skylog';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 
@@ -10,10 +11,14 @@ const order = Object.keys(targets) as TargetKey[];
 interface CodePanelProps {
 	readonly app: SkylogState;
 	readonly onApp: Dispatch<SetStateAction<SkylogState>>;
-	/** The part the reader points at, shown even with the layers together; `undefined` once the pointer leaves. */
+	/** The part the reader points at; `undefined` once the pointer leaves. */
 	readonly onPreview: (key: LayerKey | undefined) => void;
-	readonly onSelect: (key: LayerKey) => void;
-	readonly selected: LayerKey;
+	/** The part the reader clicked: it stays lit after the pointer leaves. */
+	readonly onPin: (key: LayerKey) => void;
+	/** The part whose native views the panel names, if any. */
+	readonly shown?: LayerKey;
+	/** The desktop on the stage: its row is the one that matches the picture. */
+	readonly desktop: Desktop;
 }
 
 function Tag({ name, own, close }: { readonly name: string; readonly own?: boolean; readonly close?: boolean }) {
@@ -48,17 +53,26 @@ function Live({
 	readonly children: ReactNode;
 }) {
 	return (
-		<button aria-label={label} className="live-prop" onClick={onPress} type="button">
+		<button
+			aria-label={label}
+			className="live-prop"
+			onClick={(event) => {
+				// The line under it pins its part on a click; a live value only changes the app.
+				event.stopPropagation();
+				onPress();
+			}}
+			type="button"
+		>
 			{children}
 		</button>
 	);
 }
 
 /**
- * Skylog's screen as JSX, with the props it is rendering right now. Pointing at an element lights up the view it
- * becomes on both devices; the live values can be clicked to change the app.
+ * Skylog's screen as JSX, with the props it is rendering right now. Pointing at a line lights up the view it becomes
+ * on the stage and names it for each platform; the live values can be clicked to change the app.
  */
-export function CodePanel({ app, onApp, onPreview, onSelect, selected }: CodePanelProps) {
+export function CodePanel({ app, onApp, onPreview, onPin, shown, desktop }: CodePanelProps) {
 	const target = targets[app.target];
 	const nextTarget = () =>
 		onApp((state) => ({ ...state, target: order[(order.indexOf(state.target) + 1) % order.length] }));
@@ -240,22 +254,25 @@ export function CodePanel({ app, onApp, onPreview, onSelect, selected }: CodePan
 		},
 	];
 
-	const point = (key: LayerKey) => {
-		onSelect(key);
-		onPreview(key);
-	};
-	const layer = layersByKey[selected];
+	const layer = shown ? layersByKey[shown] : undefined;
 	return (
-		<div className="code-panel" style={{ '--hue': hues[selected] }}>
-			<p className="from">The screen as JSX, with the values it renders now. Click a value to change it.</p>
+		<div className="code-panel" style={shown ? { '--hue': hues[shown] } : undefined}>
+			<div className="code-head">
+				<span className="file-name">Skylog.tsx</span>
+				<span className="code-tip">
+					<i aria-hidden="true" /> live values: click to change the app
+				</span>
+			</div>
 			<pre onMouseLeave={() => onPreview(undefined)}>
 				<code>
 					{lines.map((line, index) => (
+						// A line is a pointer target only: the same parts are reachable by keyboard as tags and steps.
 						<span
-							className={line.key === selected ? 'line on' : 'line'}
+							className={line.key === shown ? 'line on' : 'line'}
 							key={index}
-							onFocus={() => point(line.key)}
-							onMouseEnter={() => point(line.key)}
+							onClick={() => onPin(line.key)}
+							onFocus={() => onPreview(line.key)}
+							onMouseEnter={() => onPreview(line.key)}
 							style={{ '--hue': hues[line.key], paddingLeft: `${line.depth * 2}ch` }}
 						>
 							{line.code}
@@ -263,20 +280,22 @@ export function CodePanel({ app, onApp, onPreview, onSelect, selected }: CodePan
 					))}
 				</code>
 			</pre>
-			<dl className="per">
-				<div>
-					<dt>macOS</dt>
-					<dd className={layer.mac.kind}>{layer.mac.text}</dd>
-				</div>
-				<div>
-					<dt>iOS</dt>
-					<dd className={layer.ios.kind}>{layer.ios.text}</dd>
-				</div>
-				<div className="planned">
-					<dt>Windows</dt>
-					<dd>Planned</dd>
-				</div>
-			</dl>
+			{/* The rows keep their height with nothing picked, so the panel doesn't jump when a line is pointed at. */}
+			<div aria-live="polite" className={layer ? 'per-box' : 'per-box empty'}>
+				<dl className="per">
+					{platforms.map((platform) => {
+						const becomes = layer?.[platform.key];
+						const onStage = platform.key === 'ios' || platform.key === desktop;
+						return (
+							<div className={onStage ? undefined : 'off-stage'} key={platform.key}>
+								<dt>{platform.name}</dt>
+								<dd className={becomes?.kind}>{becomes?.text ?? '\u00A0'}</dd>
+							</div>
+						);
+					})}
+				</dl>
+				{layer ? null : <p className="per-hint">Point at a line to see the native view it becomes.</p>}
+			</div>
 		</div>
 	);
 }

@@ -5,7 +5,10 @@
 @import '@fontsource-variable/funnel-display';
 @import '@fontsource-variable/funnel-sans';
 @import '@fontsource-variable/geist-mono';
+@import './tokens.css';
 @import './landing.css';
+@import './docs.css';
+@import './bench.css';
 @import './transitions.css';
 @import './control-preview.css';
 @import './parity-map.css';
@@ -25,8 +28,9 @@
 @source '../../node_modules/fumadocs-twoslash/dist/**/*.js';
 
 /*
-	One palette for the landing page and the docs: graphite by default, a warm light grey in light mode,
-	periwinkle as the accent. The landing page reads the same values through its own names in landing.css.
+	One palette for the landing page and the docs: graphite in dark mode, warm paper in light mode, periwinkle as
+	the accent. The landing page reads the same values through its own names in landing.css; the scales for type,
+	space, radius and motion are in tokens.css.
 */
 @theme {
 	--font-sans: 'Funnel Sans Variable', 'Funnel Sans Fallback', ui-sans-serif, system-ui, sans-serif;
@@ -67,20 +71,21 @@
 }
 
 :root {
-	--color-fd-background: #eeeeea;
-	--color-fd-foreground: #1b1e24;
-	--color-fd-muted: #e4e5e0;
-	--color-fd-muted-foreground: #535963;
-	--color-fd-popover: #f6f6f3;
-	--color-fd-popover-foreground: #1b1e24;
-	--color-fd-card: #f3f3ef;
-	--color-fd-card-foreground: #1b1e24;
-	--color-fd-border: #d3d5ce;
+	/* Light: warm paper with white cards, the same values the landing page uses. */
+	--color-fd-background: #f5f4ef;
+	--color-fd-foreground: #15171c;
+	--color-fd-muted: #ebeae4;
+	--color-fd-muted-foreground: #4a4f58;
+	--color-fd-popover: #ffffff;
+	--color-fd-popover-foreground: #15171c;
+	--color-fd-card: #ffffff;
+	--color-fd-card-foreground: #15171c;
+	--color-fd-border: #d8d7cf;
 	--color-fd-primary: #3350c8;
 	--color-fd-primary-foreground: #ffffff;
-	--color-fd-secondary: #e4e5e0;
-	--color-fd-secondary-foreground: #1b1e24;
-	--color-fd-accent: #dfe1e8;
+	--color-fd-secondary: #ebeae4;
+	--color-fd-secondary-foreground: #15171c;
+	--color-fd-accent: #e4e7f3;
 	--color-fd-accent-foreground: #22357f;
 	--color-fd-ring: #3350c8;
 	--logo-tile: #1b1e24;
