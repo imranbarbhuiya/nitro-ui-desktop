@@ -562,6 +562,8 @@ void WinView::removeChild(const std::shared_ptr<HybridViewSpec>& child) {
   removeChildElement(index, *view);
   view->_parent.reset();
   childrenChanged();
+  // A press on the removed views never ends for them: their pointers' sequences end (Cancelled) for every view.
+  GestureTracker::detached(*view);
 }
 
 void WinView::detachFromParent() {
@@ -589,9 +591,14 @@ void WinView::setGestureRecognizers(const std::optional<std::vector<std::shared_
       }
     }
   }
+  std::vector<std::shared_ptr<WinGestureRecognizer>> previous;
+  previous.insert(previous.end(), _taps.begin(), _taps.end());
+  previous.insert(previous.end(), _longPresses.begin(), _longPresses.end());
+  previous.insert(previous.end(), _pans.begin(), _pans.end());
   _taps = std::move(taps);
   _longPresses = std::move(longPresses);
   _pans = std::move(pans);
+  GestureTracker::recognizersReplaced(*this, previous);
   updateHitTesting();
   if (hasGestures()) {
     GestureTracker::attach(*this);

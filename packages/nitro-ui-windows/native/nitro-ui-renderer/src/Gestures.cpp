@@ -1,5 +1,6 @@
 #include "Gestures.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridLongPressGestureRecognizer.hpp>
 #include <NitroUIRenderer/HybridPanGestureRecognizer.hpp>
 #include <NitroUIRenderer/HybridTapGestureRecognizer.hpp>
@@ -30,6 +31,15 @@ constexpr double kPanBeginDistance = 10;
 constexpr double kTouchTapDistance = 12;
 /** A pointer resting this long before it lifts ends the pan with no velocity. */
 constexpr uint64_t kRestMicroseconds = 100'000;
+/** The pan's velocity is the centroid's over this much of the latest movement (PointerPoint timestamps, microseconds). */
+constexpr uint64_t kVelocityWindow = 100'000;
+/**
+ How far the contacts may stray and the release still be a tap. UIKit's tap recognizer has a tolerance of its own that
+ is not public API (45 points, its private allowableMovement); this uses the same.
+ */
+constexpr double kTapMovement = 45;
+/** The longest a long-press timer is armed for at once: it re-arms when it fires early. */
+constexpr double kLongestTimerMs = 24.0 * 3600 * 1000;
 
 double nowMs() {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -43,10 +53,14 @@ void report() {
   GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
 }
 
-/** The views tracking a pointer, innermost first, and the one whose gesture claimed it. UI thread only. */
+/**
+ The views tracking a pointer's press, innermost first, the one whose gesture claimed it, and the press's input frame
+ (every view the press reaches sees the same one). UI thread only.
+ */
 struct PointerSession {
   std::weak_ptr<WinView> owner;
   std::vector<std::weak_ptr<WinView>> views;
+  uint32_t frame = 0;
 };
 
 std::unordered_map<uint32_t, PointerSession>& sessions() {
@@ -238,16 +252,27 @@ wf::Point GestureTracker::centroid() const {
 }
 
 void GestureTracker::pressed(WinView& view, const input::PointerRoutedEventArgs& args) {
-  auto& tracker = *view._native->gestures;
-  if (!view._userInteractionEnabled || !view.hasGestures()) {
-    return;
-  }
   const auto point = args.GetCurrentPoint(nullptr);
   // Only the primary button, a touch contact or the pen tip: a right click or the pen's barrel button starts nothing.
   if (point.Properties().PointerUpdateKind() != PointerUpdateKind::LeftButtonPressed) {
     return;
   }
   const uint32_t id = args.Pointer().PointerId();
+  const uint32_t frame = point.FrameId();
+  // A new press of this pointer: the views still tracking its previous press never saw that one end (removed from the
+  // tree mid-press, or released where no view of this window saw it). Their sequences end here.
+  if (const auto previous = sessions().find(id); previous != sessions().end() && previous->second.frame != frame) {
+    endSession(id);
+  }
+  auto& tracker = *view._native->gestures;
+  if (!view._userInteractionEnabled || !view.hasGestures()) {
+    return;
+  }
+  // A XAML control inside the view took the press (a text box selecting text, a scroll bar's thumb): it is not a
+  // gesture's. A press a descendant's gesture took is handled too, but that view is already in the pointer's session.
+  if (const auto session = sessions().find(id); args.Handled() && (session == sessions().end() || session->second.views.empty())) {
+    return;
+  }
   if (tracker.contacts.contains(id)) {
     return;
   }
@@ -262,9 +287,11 @@ void GestureTracker::pressed(WinView& view, const input::PointerRoutedEventArgs&
     const auto after = tracker.centroid();
     tracker.start.X += after.X - before.X;
     tracker.start.Y += after.Y - before.Y;
+    tracker.shiftSamples(after.X - before.X, after.Y - before.Y);
     tracker.current = after;
   }
   auto& session = sessions()[id];
+  session.frame = frame;
   // A new press of this pointer: entries left by views that never saw it end (removed mid-press) are stale.
   std::erase_if(session.views, [id](const std::weak_ptr<WinView>& weak) {
     auto other = weak.lock();
@@ -306,14 +333,11 @@ void GestureTracker::moved(WinView& view, const input::PointerRoutedEventArgs& a
   // Touch and pen report updates while they rest too: only real movement counts.
   const bool movedNow = next.X != previous.X || next.Y != previous.Y;
   if (movedNow) {
-    const double seconds = static_cast<double>(time - tracker.lastSample) / 1e6;
-    if (time > tracker.lastSample && seconds > 0.0001) {
-      tracker.velocity = {static_cast<float>((next.X - previous.X) / seconds), static_cast<float>((next.Y - previous.Y) / seconds)};
-    }
+    tracker.sample(point.FrameId(), time, next);
     tracker.lastMove = time;
   }
-  tracker.lastSample = time;
   tracker.current = next;
+  tracker.farthest = std::max(tracker.farthest, distance(next, tracker.start));
   if (tracker.yielded || !movedNow) {
     return;
   }
@@ -378,6 +402,7 @@ void GestureTracker::released(WinView& view, const input::PointerRoutedEventArgs
     const auto after = tracker.centroid();
     tracker.start.X += after.X - tracker.current.X;
     tracker.start.Y += after.Y - tracker.current.Y;
+    tracker.shiftSamples(after.X - tracker.current.X, after.Y - tracker.current.Y);
     tracker.current = after;
     tracker.forget(view, id);
     if (!tracker.yielded) {
@@ -417,15 +442,16 @@ void GestureTracker::released(WinView& view, const input::PointerRoutedEventArgs
       }
     }
     tapRelease = !began;
-    if (!began && !tracker.claimedElsewhere(view) && view._userInteractionEnabled) {
-      // A tap: released inside the view, with the right number of contacts and of quick taps in a row.
+    if (!began && tracker.farthest <= kTapMovement && !tracker.claimedElsewhere(view) && view._userInteractionEnabled) {
+      // A tap: released inside the view, not far from where it pressed, with the right number of contacts and of quick
+      // taps in a row.
       const auto local = args.GetCurrentPoint(view._native->element).Position();
       const auto size = view._native->element.ActualSize();
       if (local.X >= 0 && local.Y >= 0 && local.X <= size.x && local.Y <= size.y) {
         bool fired = false;
         const auto taps = view._taps;
         for (const auto& tap : taps) {
-          if (!tap->_enabled || static_cast<double>(tracker.mostContacts) != tap->_touchesRequired ||
+          if (!tap->_enabled || tap->_state == State::FAILED || static_cast<double>(tracker.mostContacts) != tap->_touchesRequired ||
               std::fmod(static_cast<double>(tracker.tapCount), tap->_tapsRequired) != 0) {
             continue;
           }
@@ -450,19 +476,117 @@ void GestureTracker::released(WinView& view, const input::PointerRoutedEventArgs
 }
 
 void GestureTracker::lost(WinView& view, const input::PointerRoutedEventArgs& args) {
+  // A scroll view took the touch over, or the system cancelled the pointer: no gesture comes of this sequence.
+  drop(view, args.Pointer().PointerId());
+}
+
+void GestureTracker::drop(WinView& view, uint32_t pointerId) {
   auto& tracker = *view._native->gestures;
-  const uint32_t id = args.Pointer().PointerId();
-  if (!tracker.contacts.contains(id)) {
+  if (!tracker.contacts.contains(pointerId)) {
     // Capture ends after every release too, once the sequence is over.
     return;
   }
-  // A scroll view took the touch over, or the system cancelled the pointer: no gesture comes of this sequence.
   tracker.yield(view);
-  tracker.contacts.erase(id);
-  tracker.forget(view, id);
+  // The Cancelled callbacks may have ended the sequence already.
+  if (!tracker.contacts.contains(pointerId)) {
+    return;
+  }
+  tracker.contacts.erase(pointerId);
+  tracker.forget(view, pointerId);
   if (tracker.contacts.empty()) {
     tracker.endSequence(view);
   }
+}
+
+void GestureTracker::endSession(uint32_t pointerId) {
+  const auto session = sessions().find(pointerId);
+  if (session == sessions().end()) {
+    return;
+  }
+  const auto views = std::move(session->second.views);
+  sessions().erase(session);
+  for (const auto& weak : views) {
+    if (auto other = weak.lock(); other != nullptr && other->_native != nullptr && other->_native->gestures != nullptr) {
+      drop(*other, pointerId);
+    }
+  }
+}
+
+void GestureTracker::detached(WinView& view) {
+  // The pointers views of the subtree track, with the press each belongs to.
+  std::vector<std::pair<uint32_t, uint32_t>> pressed;
+  const std::function<void(WinView&)> visit = [&](WinView& node) {
+    if (node._native != nullptr && node._native->gestures != nullptr) {
+      for (const auto& [id, point] : node._native->gestures->contacts) {
+        if (const auto session = sessions().find(id); session != sessions().end()) {
+          pressed.emplace_back(id, session->second.frame);
+        }
+      }
+    }
+    for (const auto& child : node.children()) {
+      visit(*child);
+    }
+  };
+  visit(view);
+  if (pressed.empty()) {
+    return;
+  }
+  // After the call that removed the view (no JS callback runs inside it), and only if that press has not ended by then:
+  // the views that stay may still see its release.
+  nitro::windows::enqueueOnUIThread([pressed] {
+    for (const auto& [id, frame] : pressed) {
+      if (const auto session = sessions().find(id); session != sessions().end() && session->second.frame == frame) {
+        try {
+          endSession(id);
+        } catch (...) {
+          report();
+        }
+      }
+    }
+  });
+}
+
+void GestureTracker::recognizersReplaced(WinView& view, const std::vector<std::shared_ptr<WinGestureRecognizer>>& previous) {
+  if (view._native->gestures == nullptr || view._native->gestures->contacts.empty()) {
+    return;
+  }
+  std::vector<std::shared_ptr<WinGestureRecognizer>> current;
+  current.insert(current.end(), view._taps.begin(), view._taps.end());
+  current.insert(current.end(), view._longPresses.begin(), view._longPresses.end());
+  current.insert(current.end(), view._pans.begin(), view._pans.end());
+  const auto contains = [](const auto& list, const std::shared_ptr<WinGestureRecognizer>& recognizer) {
+    return std::find(list.begin(), list.end(), recognizer) != list.end();
+  };
+  for (const auto& recognizer : current) {
+    if (!contains(previous, recognizer)) {
+      // Joined mid-sequence: it sees the next one (endSequence makes it Possible again).
+      recognizer->_state = State::FAILED;
+    }
+  }
+  std::vector<std::shared_ptr<WinGestureRecognizer>> removed;
+  for (const auto& recognizer : previous) {
+    if (recognizer->isActive() && !contains(current, recognizer)) {
+      removed.push_back(recognizer);
+    }
+  }
+  if (removed.empty()) {
+    return;
+  }
+  // Not inside setGestureRecognizers, which JS is calling.
+  std::weak_ptr<WinView> weak = view.sharedView();
+  nitro::windows::enqueueOnUIThread([weak, removed] {
+    auto self = weak.lock();
+    for (const auto& recognizer : removed) {
+      if (!recognizer->isActive()) {
+        continue;
+      }
+      if (self != nullptr) {
+        deliver(*recognizer, State::CANCELLED, self);
+      } else {
+        recognizer->_state = State::CANCELLED;
+      }
+    }
+  });
 }
 
 void GestureTracker::timerFired(WinView& view) {
@@ -486,9 +610,10 @@ void GestureTracker::startSequence(WinView& view, const PointerPoint& point, boo
   tapCount = continues ? tapCount + 1 : 1;
   start = position;
   current = position;
+  farthest = 0;
   velocity = {};
-  lastSample = point.Timestamp();
-  lastMove = lastSample;
+  samples = {{point.FrameId(), point.Timestamp(), position}};
+  lastMove = point.Timestamp();
   for (const auto& tap : view._taps) {
     tap->_state = State::POSSIBLE;
   }
@@ -660,8 +785,10 @@ void GestureTracker::armLongPresses(WinView& view) {
     if (count < longPress->_touchesRequired) {
       continue;
     }
-    // The final press of a run: numberOfTapsRequired full taps came just before it.
-    if (static_cast<double>(tapCount) != longPress->_tapsRequired + 1) {
+    // The final press of a run: numberOfTapsRequired full taps came just before it. A longer run counts in groups, as
+    // UIKit's recognizer starts over after a press that was not held: with 0 (the default) every press can be a long
+    // press, one right after a tap too.
+    if (std::fmod(static_cast<double>(tapCount - 1), longPress->_tapsRequired + 1) != longPress->_tapsRequired) {
       longPress->_state = State::FAILED;
       continue;
     }
@@ -695,7 +822,7 @@ void GestureTracker::armLongPresses(WinView& view) {
     });
   }
   timer.Stop();
-  timer.Interval(wf::TimeSpan(static_cast<int64_t>((next - now) * 10'000)));
+  timer.Interval(wf::TimeSpan(static_cast<int64_t>(std::min(next - now, kLongestTimerMs) * 10'000)));
   timer.Start();
 }
 
@@ -725,6 +852,33 @@ void GestureTracker::beginLongPresses(WinView& view) {
   }
   // Others are still waiting for longer delays.
   armLongPresses(view);
+}
+
+void GestureTracker::sample(uint32_t frame, uint64_t time, wf::Point position) {
+  if (!samples.empty() && samples.back().frame == frame) {
+    // Another contact of the same input frame: the frame's centroid is the one after all of them moved.
+    samples.back().position = position;
+    samples.back().time = std::max(samples.back().time, time);
+  } else {
+    samples.push_back({frame, time, position});
+  }
+  const uint64_t newest = samples.back().time;
+  while (samples.size() > 2 && newest - samples.front().time > kVelocityWindow) {
+    samples.erase(samples.begin());
+  }
+  const auto& first = samples.front();
+  const auto& last = samples.back();
+  if (last.time > first.time) {
+    const double seconds = static_cast<double>(last.time - first.time) / 1e6;
+    velocity = {static_cast<float>((last.position.X - first.position.X) / seconds), static_cast<float>((last.position.Y - first.position.Y) / seconds)};
+  }
+}
+
+void GestureTracker::shiftSamples(float dx, float dy) {
+  for (auto& entry : samples) {
+    entry.position.X += dx;
+    entry.position.Y += dy;
+  }
 }
 
 } // namespace margelo::nitro::renderer

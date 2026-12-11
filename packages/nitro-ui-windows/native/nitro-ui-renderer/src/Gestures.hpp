@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <vector>
 #include <NitroUIRenderer/GestureRecognizerState.hpp>
 
 namespace margelo::nitro::renderer {
@@ -33,6 +34,16 @@ struct GestureTracker {
   static void released(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
   static void lost(WinView& view, const mux::Input::PointerRoutedEventArgs& args);
   static void timerFired(WinView& view);
+  /**
+   `view` left its parent. The pointer sessions that views of its subtree track end for every view in them (active
+   recognizers are Cancelled), after the current event: the removed views would never see their release.
+   */
+  static void detached(WinView& view);
+  /**
+   `view`'s recognizers were replaced (`previous` were its recognizers before) while a sequence is under way: the active
+   ones that went are Cancelled (after the current call), and the new ones sit the rest of it out, as UIKit's do.
+   */
+  static void recognizersReplaced(WinView& view, const std::vector<std::shared_ptr<WinGestureRecognizer>>& previous);
 
 private:
   /** Sets the state and calls the JS callback; a throwing callback is reported. */
@@ -56,6 +67,14 @@ private:
   void armLongPresses(WinView& view);
   void beginLongPresses(WinView& view);
   void forget(WinView& view, uint32_t pointerId);
+  /** The pointer's contact on `view` ends without a release: its sequence is given up (Cancelled, Failed). */
+  static void drop(WinView& view, uint32_t pointerId);
+  /** Drops the pointer on every view of its session, and the session. */
+  static void endSession(uint32_t pointerId);
+  /** Records the centroid for the velocity: one sample per input frame, the latest 100 ms of them. */
+  void sample(uint32_t frame, uint64_t time, winrt::Windows::Foundation::Point position);
+  /** Moves the samples with the centroid when a contact comes or goes, as `start` is. */
+  void shiftSamples(float dx, float dy);
 
   // XAML registrations, removed in the destructor.
   mux::UIElement element{nullptr};
@@ -78,10 +97,17 @@ private:
   winrt::Windows::Foundation::Point current{};
   winrt::Windows::Foundation::Point velocity{};
   /** PointerPoint timestamps, in microseconds. */
-  uint64_t lastSample = 0;
+  struct Sample {
+    uint32_t frame;
+    uint64_t time;
+    winrt::Windows::Foundation::Point position;
+  };
+  std::vector<Sample> samples;
   uint64_t lastMove = 0;
   /** This press's place in a run of quick clicks or taps: 1 for a single one. */
   int tapCount = 0;
+  /** How far the centroid strayed from `start` in this sequence: a tap fails past its tolerance. */
+  double farthest = 0;
   double lastReleaseMs = -1e12;
   winrt::Windows::Foundation::Point lastReleasePoint{};
 };

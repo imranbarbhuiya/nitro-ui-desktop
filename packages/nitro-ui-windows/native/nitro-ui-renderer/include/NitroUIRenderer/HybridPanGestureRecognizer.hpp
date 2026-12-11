@@ -7,7 +7,7 @@
 namespace margelo::nitro::renderer {
 
 /**
- Begins once the contacts' centroid has moved 10 points (below a tap's tolerance, so a wobbling click still reaches a
+ Begins once the contacts' centroid has moved 10 points (well inside a tap's 45-point tolerance, so a wobbling click still reaches a
  tappable child), reports Changed as it moves and Ended when the last contact lifts. The deepest pan that agrees to
  begin claims the pointer; an ancestor's pan then fails. Translation and velocity are kept in window points and
  converted into the view `translation` and `velocity` are asked about, through its transforms.
