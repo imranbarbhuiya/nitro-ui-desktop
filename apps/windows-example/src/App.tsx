@@ -3,17 +3,21 @@ import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
 import { createBottomTabNavigator, NavigationContainer } from 'nitro-ui-navigation'
 import { Image, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
 import logo from './assets/logo.svg'
+import { InputScreen } from './InputScreen'
+import { ScrollScreen } from './ScrollScreen'
 import { useExampleTheme } from './theme'
 
 const Tab = createBottomTabNavigator()
 
-/** Two tabs: the Counter screen, and a Gallery screen with an image and a glass card. */
+/** The Counter screen, a Gallery screen with an image and a glass card, a Scroll screen and an Input screen. */
 export function App() {
   return (
     <NavigationContainer>
       <Tab.Navigator>
         <Tab.Screen name="Counter" component={CounterScreen} />
         <Tab.Screen name="Gallery" component={GalleryScreen} />
+        <Tab.Screen name="Scroll" component={ScrollScreen} />
+        <Tab.Screen name="Input" component={InputScreen} />
       </Tab.Navigator>
     </NavigationContainer>
   )

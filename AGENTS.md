@@ -9,7 +9,7 @@ Bun workspace containing the native macOS (AppKit) target and desktop API packag
 - `packages/desktop-tooling/` — private `@nitro-ui-desktop/tooling`, never published: the CLI code that isn't specific to one desktop platform (`inlinePlatform.ts`, the bundler override, `versions.ts` pins, `files`, `packageDirectory`, `run`, `toolOutput`, `init` helpers). CLIs import it as `#tooling/*` (the `imports` field resolves it from the workspace), and `scripts/pack.ts` copies it into each CLI's tarball as `src/shared/`.
 - `packages/nitro-ui-desktop/` — desktop APIs and native AppKit controls (`src/`, `macos/`, generated bindings in `nitrogen/generated/`).
 - `apps/macos-example/` — 16-screen gallery and in-process self-test host (`SelfTestRunner`).
-- `apps/windows-example/` — Windows example (a Counter tab, and a Gallery tab with an SVG image, a Liquid Glass card and Linking checks) and its in-process self-test (`windows/native/SelfTest.cpp`, with the JS probe in `src/selfTestProbe.ts`); `scripts/checkRelease.ts` checks a Release build carries no development-only code.
+- `apps/windows-example/` — Windows example (a Counter tab; a Gallery tab with an SVG image, a Liquid Glass card and Linking checks; a Scroll tab with a vertical list and a horizontal chip row; an Input tab with single-line, filtered and multiline text inputs) and its in-process self-test (`windows/native/SelfTest.cpp`, with the JS probe in `src/selfTestProbe.ts`); `scripts/checkRelease.ts` checks a Release build carries no development-only code.
 - `apps/macos-demo/` — NitroUI Desktop Lab demo app and autopilot tour (`DemoAutopilot`).
 - `apps/cross-platform-example/` — upstream `create-nitro-ui` app initialized with `nitro-ui-macos init`, sharing one `src/` tree across iOS and macOS.
 - `site/` — the nitrodesktop.com website (Fumadocs on TanStack Start, deployed as a Cloudflare Worker). A standalone package with its own `bun.lock`, not part of the root workspace. It renders the guides in `packages/nitro-ui-macos/docs/` and `PARITY.md` in place; the sidebar lives in `site/src/lib/guides.ts`.
@@ -49,7 +49,7 @@ bun run self-test
 bun run self-test:release
 ```
 
-On Windows, the Windows example's self-test (exit `0` = all passed, `2` = a check failed; it sends no desktop input, only UI Automation calls to its own window):
+On Windows, the Windows example's self-test (exit `0` = all passed, `2` = a check failed; it sends no input to other windows: UI Automation calls and keyboard messages go to its own window, and a synthetic touch drag runs only where its own window is on top, else that check is skipped):
 
 ```sh
 cd apps/windows-example

@@ -15,6 +15,7 @@
 #include "NativeWindow.hpp"
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUIRenderer/HybridTextInput.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
@@ -333,6 +334,204 @@ JsReport readJsReport() {
   return report;
 }
 
+/** `globalThis.nitroWindowsExample.state.<path>` (a dotted path such as `scroll.events`, see src/probeState.ts). */
+jsi::Value probeValue(jsi::Runtime& rt, const std::string& path) {
+  jsi::Value value = rt.global().getPropertyAsObject(rt, "nitroWindowsExample").getProperty(rt, "state");
+  size_t start = 0;
+  while (start <= path.size()) {
+    const auto end = std::min(path.find('.', start), path.size());
+    if (!value.isObject()) {
+      return jsi::Value::undefined();
+    }
+    value = value.asObject(rt).getProperty(rt, path.substr(start, end - start).c_str());
+    start = end + 1;
+  }
+  return value;
+}
+
+double probeNumber(const std::string& path) {
+  auto* runtime = AppHost::runtime();
+  if (runtime == nullptr) {
+    return std::nan("");
+  }
+  try {
+    const auto value = probeValue(runtime->runtime(), path);
+    return value.isNumber() ? value.getNumber() : std::nan("");
+  } catch (const std::exception&) {
+    return std::nan("");
+  }
+}
+
+std::string probeString(const std::string& path) {
+  auto* runtime = AppHost::runtime();
+  if (runtime == nullptr) {
+    return "<no runtime>";
+  }
+  try {
+    jsi::Runtime& rt = runtime->runtime();
+    const auto value = probeValue(rt, path);
+    return value.isString() ? value.asString(rt).utf8(rt) : "<not a string>";
+  } catch (const std::exception& error) {
+    return std::string("<") + error.what() + ">";
+  }
+}
+
+struct UiaOutcome {
+  bool ok = false;
+  std::string detail;
+};
+
+/**
+ Runs `work` with a UI Automation client on a worker thread (see actThroughUia), with the window's element as root, then
+ `done` with its outcome on the UI thread.
+ */
+void runUia(HWND window, std::function<UiaOutcome(IUIAutomation&, IUIAutomationElement&)> work, std::function<void(UiaOutcome)> done) {
+  std::thread([window, work = std::move(work), done = std::move(done)] {
+    UiaOutcome outcome;
+    const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    try {
+      winrt::com_ptr<IUIAutomation> automation;
+      winrt::check_hresult(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), automation.put_void()));
+      winrt::com_ptr<IUIAutomationElement> root;
+      winrt::check_hresult(automation->ElementFromHandle(window, root.put()));
+      outcome = work(*automation, *root);
+    } catch (const winrt::hresult_error& error) {
+      outcome.ok = false;
+      outcome.detail = format("0x%08lx %s", static_cast<unsigned long>(error.code()), winrt::to_string(error.message()).c_str());
+    } catch (const std::exception& error) {
+      outcome.ok = false;
+      outcome.detail = error.what();
+    }
+    if (SUCCEEDED(apartment)) {
+      CoUninitialize();
+    }
+    margelo::nitro::windows::enqueueOnUIThread([done, outcome] { done(outcome); });
+  }).detach();
+}
+
+/** Every element under `root` whose `property` equals `value` (a VT_BOOL, VT_I4 or VT_BSTR VARIANT the call clears). */
+std::vector<winrt::com_ptr<IUIAutomationElement>> findAll(IUIAutomation& automation, IUIAutomationElement& root, PROPERTYID property, VARIANT value) {
+  winrt::com_ptr<IUIAutomationCondition> condition;
+  const HRESULT created = automation.CreatePropertyCondition(property, value, condition.put());
+  VariantClear(&value);
+  winrt::check_hresult(created);
+  winrt::com_ptr<IUIAutomationElementArray> found;
+  winrt::check_hresult(root.FindAll(TreeScope_Descendants, condition.get(), found.put()));
+  std::vector<winrt::com_ptr<IUIAutomationElement>> elements;
+  int count = 0;
+  if (found != nullptr) {
+    found->get_Length(&count);
+  }
+  for (int index = 0; index < count; ++index) {
+    winrt::com_ptr<IUIAutomationElement> element;
+    if (SUCCEEDED(found->GetElement(index, element.put())) && element != nullptr) {
+      elements.push_back(std::move(element));
+    }
+  }
+  return elements;
+}
+
+VARIANT variantBool(bool value) {
+  VARIANT variant{};
+  variant.vt = VT_BOOL;
+  variant.boolVal = value ? VARIANT_TRUE : VARIANT_FALSE;
+  return variant;
+}
+
+VARIANT variantString(const wchar_t* value) {
+  VARIANT variant{};
+  variant.vt = VT_BSTR;
+  variant.bstrVal = SysAllocString(value);
+  return variant;
+}
+
+std::string elementName(IUIAutomationElement& element) {
+  BSTR name = nullptr;
+  std::string result;
+  if (SUCCEEDED(element.get_CurrentName(&name))) {
+    result = narrow(name);
+    SysFreeString(name);
+  }
+  return result;
+}
+
+bool hasPattern(IUIAutomationElement& element, PROPERTYID availability) {
+  VARIANT value{};
+  const bool available = SUCCEEDED(element.GetCurrentPropertyValue(availability, &value)) && value.vt == VT_BOOL && value.boolVal == VARIANT_TRUE;
+  VariantClear(&value);
+  return available;
+}
+
+/**
+ The child window XAML reads keyboard and mouse messages from (the content island's input site). Posting to it reaches
+ only this app's own window: nothing goes to the desktop or another app.
+ */
+HWND inputSite(HWND window) {
+  HWND found = nullptr;
+  EnumChildWindows(
+      window,
+      [](HWND child, LPARAM context) -> BOOL {
+        wchar_t name[128];
+        GetClassNameW(child, name, static_cast<int>(std::size(name)));
+        if (std::wstring_view(name).find(L"InputSite") != std::wstring_view::npos) {
+          *reinterpret_cast<HWND*>(context) = child;
+          return FALSE;
+        }
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&found));
+  return found;
+}
+
+/** Posts a key press (down and up) to `target`. Navigation keys are extended keys, as on a full keyboard. */
+void postKey(HWND target, UINT key) {
+  const UINT scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
+  const bool extended = key == VK_NEXT || key == VK_PRIOR || key == VK_END || key == VK_HOME || key == VK_LEFT || key == VK_RIGHT || key == VK_UP ||
+                        key == VK_DOWN || key == VK_DELETE || key == VK_INSERT;
+  const LPARAM down = 1 | (static_cast<LPARAM>(scan) << 16) | (extended ? (1 << 24) : 0);
+  PostMessageW(target, WM_KEYDOWN, key, down);
+  PostMessageW(target, WM_KEYUP, key, down | (static_cast<LPARAM>(1) << 30) | (static_cast<LPARAM>(1) << 31));
+}
+
+/** Posts typed characters to `target`, as the keyboard's WM_CHAR messages. */
+void postText(HWND target, const std::wstring& text) {
+  for (const wchar_t c : text) {
+    PostMessageW(target, WM_CHAR, c, 1);
+  }
+}
+
+/** The screen pixel at `point` (DIPs in `element`), for injected pointer input. */
+POINT screenPoint(const winrt::Microsoft::UI::Xaml::UIElement& element, HWND window, winrt::Windows::Foundation::Point point) {
+  const auto inWindow = element.TransformToVisual(nullptr).TransformPoint(point);
+  const double scale = element.XamlRoot().RasterizationScale();
+  POINT result{static_cast<LONG>(std::lround(inWindow.X * scale)), static_cast<LONG>(std::lround(inWindow.Y * scale))};
+  ClientToScreen(window, &result);
+  return result;
+}
+
+/** Whether a pointer at `point` reaches this app's window, not one on top of it. Injected input is only sent then. */
+bool pointReachesWindow(POINT point, HWND window) {
+  const HWND hit = WindowFromPoint(point);
+  return hit != nullptr && GetAncestor(hit, GA_ROOT) == window;
+}
+
+/** One frame of a synthetic touch contact. */
+POINTER_TYPE_INFO touchFrame(UINT32 id, POINT point, POINTER_FLAGS flags) {
+  POINTER_TYPE_INFO info{};
+  info.type = PT_TOUCH;
+  auto& touch = info.touchInfo;
+  touch.pointerInfo.pointerType = PT_TOUCH;
+  touch.pointerInfo.pointerId = id;
+  touch.pointerInfo.ptPixelLocation = point;
+  touch.pointerInfo.pointerFlags = flags;
+  touch.touchFlags = TOUCH_FLAG_NONE;
+  touch.touchMask = TOUCH_MASK_CONTACTAREA | TOUCH_MASK_ORIENTATION | TOUCH_MASK_PRESSURE;
+  touch.rcContact = {point.x - 2, point.y - 2, point.x + 2, point.y + 2};
+  touch.orientation = 90;
+  touch.pressure = 32000;
+  return info;
+}
+
 class SelfTest {
 public:
   using Done = std::function<void()>;
@@ -352,6 +551,8 @@ public:
         [this](Done done) { checkLinks(std::move(done)); },
         [this](Done done) { checkRefusals(std::move(done)); },
         [this](Done done) { checkLinkLaunch(std::move(done)); },
+        [this](Done done) { checkScroll(std::move(done)); },
+        [this](Done done) { checkInput(std::move(done)); },
         [this](Done done) { checkJs(std::move(done)); },
     };
     // A step that never calls back (a hung UIA call) still ends the run.
@@ -970,6 +1171,403 @@ private:
                                     "nitro-selftest:launcher?a=1&b=%22x%22", output, true, false, viaExplorer);
                     }
                   });
+  }
+
+  /**
+   A touch drag from `from` to `to` (screen pixels) through a synthetic touch device, one move per 16 ms, then
+   `done(injected, detail)`. Injects nothing when either point is covered by another window.
+   */
+  void touchDrag(HWND window, POINT from, POINT to, int steps, std::function<void(bool, std::string)> done) {
+    if (!pointReachesWindow(from, window) || !pointReachesWindow(to, window)) {
+      done(false, "the window is covered there, so no touch was injected");
+      return;
+    }
+    const HSYNTHETICPOINTERDEVICE device = CreateSyntheticPointerDevice(PT_TOUCH, 1, POINTER_FEEDBACK_NONE);
+    if (device == nullptr) {
+      done(false, format("CreateSyntheticPointerDevice failed (%lu)", GetLastError()));
+      return;
+    }
+    auto down = touchFrame(0, from, POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT);
+    if (!InjectSyntheticPointerInput(device, &down, 1)) {
+      const DWORD error = GetLastError();
+      DestroySyntheticPointerDevice(device);
+      done(false, format("InjectSyntheticPointerInput failed (%lu)", error));
+      return;
+    }
+    touchMove(device, from, to, 1, steps, std::move(done));
+  }
+
+  void touchMove(HSYNTHETICPOINTERDEVICE device, POINT from, POINT to, int step, int steps, std::function<void(bool, std::string)> done) {
+    AppHost::after(16, [this, device, from, to, step, steps, done = std::move(done)]() mutable {
+      if (step > steps) {
+        auto up = touchFrame(0, to, POINTER_FLAG_UP);
+        const bool ok = InjectSyntheticPointerInput(device, &up, 1) != FALSE;
+        DestroySyntheticPointerDevice(device);
+        done(ok, ok ? std::string() : format("the touch release failed (%lu)", GetLastError()));
+        return;
+      }
+      const POINT point{from.x + (to.x - from.x) * step / steps, from.y + (to.y - from.y) * step / steps};
+      auto move = touchFrame(0, point, POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT);
+      InjectSyntheticPointerInput(device, &move, 1);
+      touchMove(device, from, to, step + 1, steps, std::move(done));
+    });
+  }
+
+  static WinView* findVisible(const char* type, size_t index = 0) {
+    size_t seen = 0;
+    return findView([&](WinView& view) { return std::string_view(view.typeName()) == type && !hiddenInTree(view) && seen++ == index; });
+  }
+
+  /** Selects the tab named `tab` through UI Automation, then calls `then` once `ready` holds (or after 5 s). */
+  void selectTab(const wchar_t* tab, std::function<bool()> ready, std::function<void(bool)> then) {
+    auto window = AppHost::rootWindow();
+    const std::string name = winrt::to_string(tab);
+    actThroughUia(window->native().hwnd, tab, false, UiaAction::Select,
+                  [this, name, ready = std::move(ready), then = std::move(then)](UiaResult result) mutable {
+                    record("tabs: UI Automation selects the " + name + " tab", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
+                           result.found ? format("Select returned 0x%08lx", static_cast<unsigned long>(result.invoked))
+                                        : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
+                    waitUntil(std::move(ready), std::move(then));
+                  });
+  }
+
+  // ------------------------------------------------------------------------------------------- ScrollView
+  static WinView* scrollList() {
+    return findVisible("ScrollView", 0);
+  }
+  static WinView* scrollRow() {
+    return findVisible("ScrollView", 1);
+  }
+
+  void checkScroll(Done done) {
+    selectTab(
+        L"Scroll",
+        [] {
+          auto* list = scrollList();
+          return list != nullptr && list->native().scroller.ScrollableHeight() > 0 && scrollRow() != nullptr &&
+                 scrollRow()->native().scroller.ScrollableWidth() > 0;
+        },
+        [this, done](bool met) {
+          auto* list = scrollList();
+          auto* row = scrollRow();
+          if (list == nullptr || row == nullptr || list->children().empty() || row->children().empty()) {
+            record("scroll: the Scroll screen shows two scroll views with content", false, "missing" + waited(met));
+            done();
+            return;
+          }
+          const auto scroller = list->native().scroller;
+          const auto& content = list->children().front()->frame();
+          record("scroll: the content's frame sets the scrollable extent",
+                 std::abs(scroller.ExtentHeight() - (content.y + content.height)) < kTolerance && scroller.ScrollableHeight() > 0 &&
+                     // The whole frame scrolls, and the border is drawn above the content, as on iOS.
+                     std::abs(scroller.ViewportHeight() - list->frame().height) < kTolerance && scroller.ScrollableWidth() == 0 &&
+                     list->native().surface.BorderThickness().Top == 0 && list->native().overlay.BorderThickness().Top == 1,
+                 format("extent %.1fx%.1f, content %.1f,%.1f %.1fx%.1f, viewport %.1fx%.1f", scroller.ExtentWidth(), scroller.ExtentHeight(), content.x,
+                        content.y, content.width, content.height, scroller.ViewportWidth(), scroller.ViewportHeight()) +
+                     waited(met));
+          const auto rowScroller = row->native().scroller;
+          using winrt::Microsoft::UI::Xaml::Controls::ScrollBarVisibility;
+          record("scroll: a horizontal row scrolls sideways, without its indicator",
+                 rowScroller.ScrollableWidth() > 0 && rowScroller.ScrollableHeight() == 0 &&
+                     rowScroller.HorizontalScrollBarVisibility() == ScrollBarVisibility::Hidden &&
+                     scroller.VerticalScrollBarVisibility() == ScrollBarVisibility::Auto,
+                 format("row extent %.1f in %.1f, scrollable %.1fx%.1f", rowScroller.ExtentWidth(), rowScroller.ViewportWidth(),
+                        rowScroller.ScrollableWidth(), rowScroller.ScrollableHeight()));
+          recordLayout("layout: the Scroll screen matches Starlight");
+          screenshot(WinContext::isDark() ? L"scroll-dark.png" : L"scroll-light.png", [this, done] { checkScrollPattern(done); });
+        });
+  }
+
+  void checkScrollPattern(Done done) {
+    // UI Automation's Scroll pattern (ScrollViewer's peer): a page down in the list, a page right in the chip row.
+    auto window = AppHost::rootWindow();
+    runUia(
+        window->native().hwnd,
+        [](IUIAutomation& automation, IUIAutomationElement& root) {
+          UiaOutcome outcome;
+          int vertical = 0;
+          int horizontal = 0;
+          for (auto& element : findAll(automation, root, UIA_IsScrollPatternAvailablePropertyId, variantBool(true))) {
+            winrt::com_ptr<IUIAutomationScrollPattern> scroll;
+            if (FAILED(element->GetCurrentPatternAs(UIA_ScrollPatternId, __uuidof(IUIAutomationScrollPattern), scroll.put_void())) || scroll == nullptr) {
+              continue;
+            }
+            BOOL scrollsVertically = FALSE;
+            BOOL scrollsHorizontally = FALSE;
+            scroll->get_CurrentVerticallyScrollable(&scrollsVertically);
+            scroll->get_CurrentHorizontallyScrollable(&scrollsHorizontally);
+            if (scrollsVertically && vertical == 0) {
+              vertical++;
+              outcome.detail += format("vertical: Scroll returned 0x%08lx; ", static_cast<unsigned long>(scroll->Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeIncrement)));
+            } else if (scrollsHorizontally && !scrollsVertically && horizontal == 0) {
+              horizontal++;
+              outcome.detail +=
+                  format("horizontal: Scroll returned 0x%08lx; ", static_cast<unsigned long>(scroll->Scroll(ScrollAmount_LargeIncrement, ScrollAmount_NoAmount)));
+            }
+          }
+          outcome.ok = vertical == 1 && horizontal == 1;
+          return outcome;
+        },
+        [this, done](UiaOutcome outcome) {
+          waitUntil([] { return probeNumber("scroll.y") > 0 && probeNumber("scroll.rowX") > 0 && labelText("Scroll offset: ").find(", 0") == std::string::npos; },
+                    [this, done, outcome](bool met) {
+                      auto* list = scrollList();
+                      const double offset = list == nullptr ? 0 : list->native().scroller.VerticalOffset();
+                      record("scroll: UI Automation scrolls both views, and onScroll reports each offset",
+                             outcome.ok && probeNumber("scroll.y") > 0 && std::abs(probeNumber("scroll.y") - offset) < kTolerance &&
+                                 probeNumber("scroll.rowX") > 0,
+                             outcome.detail + format("list offset %.1f, JS saw %.1f after %.0f events; row JS x %.1f; label \"%s\"", offset,
+                                                     probeNumber("scroll.y"), probeNumber("scroll.events"), probeNumber("scroll.rowX"),
+                                                     labelText("Scroll offset: ").c_str()) +
+                                 waited(met));
+                      checkScrollKeyboard(done);
+                    });
+        });
+  }
+
+  void checkScrollKeyboard(Done done) {
+    auto* list = scrollList();
+    auto window = AppHost::rootWindow();
+    const HWND site = inputSite(window->native().hwnd);
+    if (list == nullptr || site == nullptr) {
+      record("scroll: Page Down scrolls the focused list", false, site == nullptr ? "no input site window" : "no list");
+      done();
+      return;
+    }
+    auto scroller = list->native().scroller;
+    const bool focused = scroller.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard);
+    const double before = scroller.VerticalOffset();
+    postKey(site, VK_NEXT);
+    // Page Down animates: wait until the offset has moved and stopped, so the touch check below starts from rest.
+    auto last = std::make_shared<double>(before);
+    waitUntil([scroller, before, last] {
+                const double offset = scroller.VerticalOffset();
+                const bool settled = offset > before + 10 && offset == *last;
+                *last = offset;
+                return settled;
+              },
+              [this, done, scroller, before, focused, site](bool met) {
+                record("scroll: Page Down scrolls the focused list", scroller.VerticalOffset() > before + 10,
+                       format("focus %s, offset %.1f -> %.1f", focused ? "taken" : "refused", before, scroller.VerticalOffset()) + waited(met));
+                // The up arrow steps back a little.
+                const double paged = scroller.VerticalOffset();
+                postKey(site, VK_UP);
+                auto last = std::make_shared<double>(paged);
+                waitUntil(
+                    [scroller, paged, last] {
+                      const double offset = scroller.VerticalOffset();
+                      const bool settled = offset < paged - 5 && offset == *last;
+                      *last = offset;
+                      return settled;
+                    },
+                    [this, done, scroller, paged](bool met) {
+                      record("scroll: the up arrow scrolls the focused list back", met,
+                             format("offset %.1f -> %.1f", paged, scroller.VerticalOffset()) + waited(met));
+                      checkScrollTouch(done);
+                    });
+              });
+  }
+
+  void checkScrollTouch(Done done) {
+    // A finger dragging the list up by 160 points scrolls it down, through DirectManipulation as on a touch screen.
+    auto* list = scrollList();
+    auto window = AppHost::rootWindow();
+    auto scroller = list->native().scroller;
+    scroller.ChangeView(nullptr, 0.0, nullptr, true);
+    waitUntil([scroller] { return scroller.VerticalOffset() == 0; }, [this, done](bool) { touchScrollList(done); });
+  }
+
+  void touchScrollList(Done done) {
+    auto* list = scrollList();
+    auto window = AppHost::rootWindow();
+    auto scroller = list->native().scroller;
+    const float x = static_cast<float>(list->frame().width / 2);
+    const float bottom = static_cast<float>(list->frame().height - 40);
+    const POINT from = screenPoint(list->native().element, window->native().hwnd, {x, bottom});
+    const POINT to = screenPoint(list->native().element, window->native().hwnd, {x, bottom - 160});
+    const double eventsBefore = probeNumber("scroll.events");
+    touchDrag(window->native().hwnd, from, to, 12, [this, done, scroller, eventsBefore](bool injected, std::string detail) {
+      if (!injected) {
+        record("scroll: a touch drag scrolls the list (skipped)", true, detail);
+        done();
+        return;
+      }
+      waitUntil([scroller] { return scroller.VerticalOffset() > 100; },
+                [this, done, scroller, eventsBefore](bool met) {
+                  const double events = probeNumber("scroll.events") - eventsBefore;
+                  record("scroll: a touch drag scrolls the list, reporting offsets as it moves", scroller.VerticalOffset() > 100 && events >= 3,
+                         format("offset %.1f after the drag, %.0f onScroll calls during it", scroller.VerticalOffset(), events) + waited(met));
+                  // Rows scrolled under the border: it stays on top.
+                  screenshot(WinContext::isDark() ? L"scroll-scrolled-dark.png" : L"scroll-scrolled-light.png", [done] { done(); });
+                });
+    });
+  }
+
+  // ------------------------------------------------------------------------------------------- TextInput
+  static margelo::nitro::renderer::HybridTextInput* textInput(size_t index) {
+    return dynamic_cast<margelo::nitro::renderer::HybridTextInput*>(findVisible("TextInput", index));
+  }
+
+  void checkInput(Done done) {
+    selectTab(
+        L"Input", [] { return textInput(2) != nullptr && textInput(0)->native().textBox.ActualWidth() > 0; },
+        [this, done](bool met) {
+          auto* name = textInput(0);
+          auto* code = textInput(1);
+          auto* notes = textInput(2);
+          if (name == nullptr || code == nullptr || notes == nullptr) {
+            record("input: the Input screen shows three text inputs", false, "missing" + waited(met));
+            done();
+            return;
+          }
+          record("input: a single-line and a multiline TextBox",
+                 !name->getMultiline() && notes->getMultiline() && notes->native().textBox.AcceptsReturn() && !name->native().textBox.AcceptsReturn() &&
+                     std::abs(name->frame().height - 44) < kTolerance && std::abs(notes->frame().height - 120) < kTolerance,
+                 format("heights %.1f and %.1f", name->frame().height, notes->frame().height));
+          recordLayout("layout: the Input screen matches Starlight");
+          checkInputUia(done);
+        });
+  }
+
+  void checkInputUia(Done done) {
+    // The TextBox's peer: an Edit named after its placeholder, with the Value and Text patterns. SetValue types "Ada".
+    auto window = AppHost::rootWindow();
+    runUia(
+        window->native().hwnd,
+        [](IUIAutomation& automation, IUIAutomationElement& root) {
+          UiaOutcome outcome;
+          auto fields = findAll(automation, root, UIA_NamePropertyId, variantString(L"Your name"));
+          if (fields.empty()) {
+            outcome.detail = "no element named \"Your name\"";
+            return outcome;
+          }
+          auto& field = fields.front();
+          CONTROLTYPEID type = 0;
+          field->get_CurrentControlType(&type);
+          const bool value = hasPattern(*field, UIA_IsValuePatternAvailablePropertyId);
+          const bool text = hasPattern(*field, UIA_IsTextPatternAvailablePropertyId);
+          winrt::com_ptr<IUIAutomationValuePattern> pattern;
+          HRESULT set = E_NOINTERFACE;
+          if (SUCCEEDED(field->GetCurrentPatternAs(UIA_ValuePatternId, __uuidof(IUIAutomationValuePattern), pattern.put_void())) && pattern != nullptr) {
+            BSTR ada = SysAllocString(L"Ada");
+            set = pattern->SetValue(ada);
+            SysFreeString(ada);
+          }
+          outcome.ok = type == UIA_EditControlTypeId && value && text && SUCCEEDED(set);
+          outcome.detail = format("%s, Value %s, Text %s, SetValue 0x%08lx", type == UIA_EditControlTypeId ? "Edit" : "not an Edit", value ? "yes" : "no",
+                                  text ? "yes" : "no", static_cast<unsigned long>(set));
+          return outcome;
+        },
+        [this, done](UiaOutcome outcome) {
+          waitUntil([] { return probeString("input.name") == "Ada" && findLabel("Hello, Ada") != nullptr; },
+                    [this, done, outcome](bool met) {
+                      record("input: UI Automation finds the field by its placeholder and sets its value", outcome.ok, outcome.detail);
+                      record("input: the edit reaches onTextChanged and the screen", probeString("input.name") == "Ada" && findLabel("Hello, Ada") != nullptr,
+                             format("JS saw \"%s\" after %.0f changes", probeString("input.name").c_str(), probeNumber("input.nameChanges")) + waited(met));
+                      checkInputTyping(done);
+                    });
+        });
+  }
+
+  void checkInputTyping(Done done) {
+    // Characters posted to the app's input window, as a keyboard sends them, into the code field whose filter keeps
+    // letters, upper-cases them and stops at 6.
+    auto* code = textInput(1);
+    const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+    const bool focused = code->focus();
+    postText(site, L"ab1cdefgh");
+    waitUntil([code] { return code->getText() == "ABCDEF" && probeString("input.code") == "ABCDEF"; },
+              [this, done, code, focused, site](bool met) {
+                record("input: typed text goes through onBeforeTextChange (letters, upper case, at most 6)",
+                       focused && code->getText() == "ABCDEF" && probeString("input.code") == "ABCDEF",
+                       format("focus %s, text \"%s\", JS saw \"%s\" after %.0f filter calls", focused ? "taken" : "refused", code->getText().c_str(),
+                              probeString("input.code").c_str(), probeNumber("input.codeEdits")) +
+                           waited(met));
+                auto* notes = textInput(2);
+                notes->focus();
+                postText(site, L"x");
+                postKey(site, VK_RETURN);
+                postText(site, L"y");
+                waitUntil([notes] { return probeString("input.notes") == "x\ny"; },
+                          [this, done, notes](bool met) {
+                            record("input: Enter adds a line in a multiline input, reported with \\n",
+                                   notes->getText() == "x\ny" && probeString("input.notes") == "x\ny",
+                                   format("text \"%s\", JS saw \"%s\"", printable(notes->getText()).c_str(), printable(probeString("input.notes")).c_str()) +
+                                       waited(met));
+                            checkInputProgrammatic(done);
+                          });
+              });
+  }
+
+  void checkInputProgrammatic(Done done) {
+    auto* name = textInput(0);
+    // setText replaces the text without a change event, and keeps the selection inside the new text.
+    const double changes = probeNumber("input.nameChanges");
+    name->native().textBox.Select(3, 0);
+    name->setText("Grace");
+    const auto selection = name->getSelectedTextRange();
+    AppHost::after(100, [this, done, name, changes, selection] {
+      record("input: setText replaces the text without emitting a change",
+             name->getText() == "Grace" && probeNumber("input.nameChanges") == changes && findLabel("Hello, Ada") != nullptr && selection.has_value() &&
+                 selection->start == 3 && selection->end == 3,
+             format("text \"%s\", %.0f -> %.0f changes, caret %.0f", name->getText().c_str(), changes, probeNumber("input.nameChanges"),
+                    selection.has_value() ? selection->start : -1.0));
+      // A selection made through UI Automation's Text pattern reaches onSelectionChanged.
+      const double selections = probeNumber("input.nameSelections");
+      runUia(
+          AppHost::rootWindow()->native().hwnd,
+          [](IUIAutomation& automation, IUIAutomationElement& root) {
+            UiaOutcome outcome;
+            auto fields = findAll(automation, root, UIA_NamePropertyId, variantString(L"Your name"));
+            winrt::com_ptr<IUIAutomationTextPattern> text;
+            if (fields.empty() ||
+                FAILED(fields.front()->GetCurrentPatternAs(UIA_TextPatternId, __uuidof(IUIAutomationTextPattern), text.put_void())) || text == nullptr) {
+              outcome.detail = "no Text pattern";
+              return outcome;
+            }
+            winrt::com_ptr<IUIAutomationTextRange> range;
+            winrt::check_hresult(text->get_DocumentRange(range.put()));
+            const HRESULT selected = range->Select();
+            outcome.ok = SUCCEEDED(selected);
+            outcome.detail = format("Select returned 0x%08lx", static_cast<unsigned long>(selected));
+            return outcome;
+          },
+          [this, done, name, selections](UiaOutcome outcome) {
+            waitUntil([selections] { return probeNumber("input.nameSelections") > selections; },
+                      [this, done, name, selections, outcome](bool met) {
+                        const auto range = name->getSelectedTextRange();
+                        record("input: a selection through UI Automation reaches onSelectionChanged",
+                               outcome.ok && probeNumber("input.nameSelections") > selections && range.has_value() && range->start == 0 && range->end == 5,
+                               outcome.detail + format(", selection %.0f-%.0f, %.0f -> %.0f selection events", range ? range->start : -1.0,
+                                                       range ? range->end : -1.0, selections, probeNumber("input.nameSelections")) +
+                                   waited(met));
+                        checkInputFocus(done);
+                      });
+          });
+    });
+  }
+
+  void checkInputFocus(Done done) {
+    auto* name = textInput(0);
+    const bool focused = name->focus() && name->getIsFocused();
+    const bool blurred = name->blur() && !name->getIsFocused();
+    record("input: focus() and blur() move keyboard focus", focused && blurred,
+           format("focus %s, blur %s", focused ? "ok" : "failed", blurred ? "ok" : "failed"));
+    // The Dismiss keyboard button calls Keyboard.dismiss(), which ends editing in the focused field.
+    auto* notes = textInput(2);
+    notes->focus();
+    const double dismissed = probeNumber("input.dismissed");
+    actThroughUia(AppHost::rootWindow()->native().hwnd, L"Dismiss keyboard", true, UiaAction::Invoke, [this, done, notes, dismissed](UiaResult result) {
+      waitUntil([notes, dismissed] { return probeNumber("input.dismissed") > dismissed && !notes->getIsFocused(); },
+                [this, done, notes, dismissed, result](bool met) {
+                  record("input: Keyboard.dismiss() ends editing and resolves",
+                         result.found && probeNumber("input.dismissed") > dismissed && !notes->getIsFocused(),
+                         format("button %s, %.0f -> %.0f dismissals, notes focused: %s", result.found ? "invoked" : "not found", dismissed,
+                                probeNumber("input.dismissed"), notes->getIsFocused() ? "yes" : "no") +
+                             waited(met));
+                  screenshot(WinContext::isDark() ? L"input-dark.png" : L"input-light.png", std::move(done));
+                });
+    });
   }
 
   void checkJs(Done done) {
