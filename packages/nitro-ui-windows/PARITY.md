@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 155 `works`, 6 `Windows equivalent`, 125 `missing`, 23 `partial`, 16 `no-op by design`.
+Totals: 157 `works`, 7 `Windows equivalent`, 123 `missing`, 22 `partial`, 16 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -222,7 +222,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ContainerView` | `constructor` | `works` | `NitroPanel` (a WinUI `Grid` subclass) placing children at their Starlight frames |
 | `ContainerView` | `setBackgroundGradient()` | `works` | WinUI `LinearGradientBrush` |
 | `ContainerView` | `setBoxShadows()` | `partial` | An empty list works; shadows throw |
-| `Fonts` | `static registerFont()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `Fonts` | `static registerFont()` | `Windows equivalent` | Checks the data is a TrueType or OpenType font with DirectWrite (throws otherwise) and keeps a copy, named by its contents, in a `registered-fonts` folder next to the executable: an unpackaged app's XAML loads font files only from under its own folder. Throws when that folder cannot be created |
 | `GestureRecognizer` | `numberOfTouches` | `works` | Contacts down in the current sequence: the finger count for touch, 1 for a mouse or pen, 0 between sequences |
 | `GestureRecognizer` | `isEnabled` | `works` | A disabled recognizer does not begin or fire; checked when it would, so one that already began runs to its end |
 | `GestureRecognizer` | `state` | `works` | Possible, Began, Changed, Ended, Cancelled and Failed as on iOS; a tap reads Ended inside its callback |
@@ -294,13 +294,13 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `Label` | `color` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `fontSize` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `fontWeight` | `works` | WinUI `TextBlock`, measured for Starlight |
-| `Label` | `font` | `partial` | The system font (Segoe UI Variable) with `fontSize` and `fontWeight`; a font asset throws |
+| `Label` | `font` | `works` | An imported `.ttf` or `.otf` (packaged as `assets/<name>.dataset/font.<ext>` next to the executable, in Debug and Release) or a registered font, as the `TextBlock`'s `FontFamily` (`ms-appx:///…#<family>`) with the face's own weight and style, so `fontWeight` does not apply; an unknown name throws and leaves the label as it was; removing it selects the system font again |
 | `Label` | `lineHeight` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `textAlign` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `numberOfLines` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `ellipsizeMode` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `iosRenderer` | `no-op by design` | iOS-only |
-| `Label` | `lineCount` | `missing` | Throws |
+| `Label` | `lineCount` | `works` | Lines of the last layout, counted from where the `TextBlock` laid out its characters, up to `numberOfLines`; 0 for empty text. Release builds count too |
 | `ListView` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `ListView` | `setHorizontal()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
 | `ListView` | `setRefreshControl()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
