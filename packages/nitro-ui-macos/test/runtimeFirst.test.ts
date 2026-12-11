@@ -6,6 +6,7 @@ import { createContext, runInContext } from 'node:vm'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { runCapture } from '#tooling/run'
 import { packageRoot } from '../src/packageDirectory'
+import { notMacOS } from './macosOnly'
 
 const RUNTIME_STUB = `globalThis.runtimeRuns = (globalThis.runtimeRuns ?? 0) + 1
 globalThis.console = { info: (message) => { globalThis.logged.push(message) } }
@@ -86,7 +87,9 @@ describe('nitro-ui-runtime in a bundle built without the dev server', () => {
     expect(run).toEqual({ logged: ['first module', 'entry'], runtimeRuns: 1 })
   })
 
-  test('resolves when only the NitroUI packages of the app can reach it', async () => {
+  // macOS only: on Windows the temp directory has two spellings (an 8.3 short name and the long one), so the stand-in
+  // runtime gets bundled once per spelling. nitro-ui-macos never builds an app there.
+  test.skipIf(notMacOS)('resolves when only the NitroUI packages of the app can reach it', async () => {
     const run = await bundleAndRun({
       runtime: 'transitive',
       entrySource: `import './first'\nimport { registerApp } from 'nitro-ui-renderer'\nregisterApp()\nconsole.info('entry')\n`,
