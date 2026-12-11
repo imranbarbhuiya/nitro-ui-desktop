@@ -41,4 +41,11 @@ export const probeState = {
     panSpeed: 0,
     panTouches: 0,
   },
+  motion: {
+    /** The Motion box's model values after the latest action. */
+    opacity: 1,
+    x: 0,
+    scale: 1,
+    rotation: 0,
+  },
 }

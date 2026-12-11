@@ -5,12 +5,13 @@ import { Image, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
 import logo from './assets/logo.svg'
 import { GesturesScreen } from './GesturesScreen'
 import { InputScreen } from './InputScreen'
+import { MotionScreen } from './MotionScreen'
 import { ScrollScreen } from './ScrollScreen'
 import { useExampleTheme } from './theme'
 
 const Tab = createBottomTabNavigator()
 
-/** The Counter screen, a Gallery screen with an image and a glass card, and the Scroll, Input and Gestures screens. */
+/** The Counter screen, a Gallery screen with an image and a glass card, and the Scroll, Input, Gestures and Motion screens. */
 export function App() {
   return (
     <NavigationContainer>
@@ -20,6 +21,7 @@ export function App() {
         <Tab.Screen name="Scroll" component={ScrollScreen} />
         <Tab.Screen name="Input" component={InputScreen} />
         <Tab.Screen name="Gestures" component={GesturesScreen} />
+        <Tab.Screen name="Motion" component={MotionScreen} />
       </Tab.Navigator>
     </NavigationContainer>
   )

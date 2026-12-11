@@ -4,9 +4,10 @@
 // Starlight, a tap (a XAML hit test at the button's centre must reach the button, then the tap runs through the same
 // call a pointer release inside the view makes) and a UI Automation Invoke, an appearance change, an emulated display
 // scale change, a resize, the Gallery tab (selected through UI Automation: an SVG image, a Liquid Glass card, and
-// Linking refusing file: and shell: URLs), Linking opening a test URL scheme, and finally the teardown. It sends no
-// desktop input: UIA calls go to the app's own automation peers. Every "after X, expect Y" check polls for Y (up to 5 s)
-// instead of sleeping.
+// Linking refusing file: and shell: URLs), Linking opening a test URL scheme, the Scroll, Input, Gestures and Motion
+// tabs, and finally the teardown. It sends no input to other windows: UIA calls go to the app's own automation peers,
+// keyboard messages to its own window, and synthetic touch and pen input only where its own window is on top. Every
+// "after X, expect Y" check polls for Y (up to 5 s) instead of sleeping.
 //
 // Prints `SELF_TEST_RESULT:` and a JSON report (also written to NITRO_WINDOWS_SELF_TEST_OUTPUT when set), then exits
 // 0 when every check passed and 2 otherwise. NITRO_WINDOWS_SELF_TEST_SCREENSHOTS=<directory> saves light and dark
@@ -15,6 +16,7 @@
 #include "NativeWindow.hpp"
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridTextInput.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRenderer/WinView.hpp>
@@ -43,6 +45,7 @@
 namespace {
 
 using margelo::nitro::renderer::Frame;
+using margelo::nitro::renderer::HybridAnimator;
 using margelo::nitro::renderer::HybridWindow;
 using margelo::nitro::renderer::WinContext;
 using margelo::nitro::renderer::WinView;
@@ -620,6 +623,7 @@ public:
         [this](Done done) { checkScroll(std::move(done)); },
         [this](Done done) { checkInput(std::move(done)); },
         [this](Done done) { checkGestures(std::move(done)); },
+        [this](Done done) { checkMotion(std::move(done)); },
         [this](Done done) { checkJs(std::move(done)); },
     };
     // A step that never calls back (a hung UIA call) still ends the run.
@@ -1620,6 +1624,240 @@ private:
     });
   }
 
+  // ------------------------------------------------------------------------------------------- Motion
+  static WinView* motionBox() {
+    return visibleView([](WinView& view) { return view.children().size() == 1 && view.children().front()->ownText() == "Motion box"; });
+  }
+  /** Presses the Motion screen's button named `label` through UI Automation, then `then(pressed)`. */
+  void press(const wchar_t* label, std::function<void(bool)> then) {
+    actThroughUia(AppHost::rootWindow()->native().hwnd, label, true, UiaAction::Invoke,
+                  [then = std::move(then)](UiaResult result) { then(result.found && result.hasInvoke && SUCCEEDED(result.invoked)); });
+  }
+  /** What the box's element shows now: its own value, or where a paused or stopped animation left it. */
+  static double shownOpacity() {
+    auto* box = motionBox();
+    return box == nullptr ? std::nan("") : box->native().element.Opacity();
+  }
+  static winrt::Windows::Foundation::Numerics::float3 shownTranslation() {
+    auto* box = motionBox();
+    return box == nullptr ? winrt::Windows::Foundation::Numerics::float3{NAN, NAN, NAN} : box->native().element.Translation();
+  }
+  static double shownScale() {
+    auto* box = motionBox();
+    return box == nullptr ? std::nan("") : box->native().element.Scale().x;
+  }
+  static double shownRotation() {
+    auto* box = motionBox();
+    return box == nullptr ? std::nan("") : box->native().element.Rotation();
+  }
+  static std::string animationCounts(const HybridAnimator::Stats& before) {
+    const auto now = HybridAnimator::stats();
+    return format("runs %zu -> %zu, completed %zu -> %zu, held %zu -> %zu", before.started, now.started, before.completed, now.completed, before.active,
+                  now.active);
+  }
+  /** Whether `runs` more runs started and `completions` more completed since `before`, and `held` animators are held. */
+  static bool countsAre(const HybridAnimator::Stats& before, size_t runs, size_t completions, size_t held) {
+    const auto now = HybridAnimator::stats();
+    return now.started == before.started + runs && now.completed == before.completed + completions && now.active == held;
+  }
+
+  void checkMotion(Done done) {
+    selectTab(
+        L"Motion", [] { return motionBox() != nullptr && motionBox()->frame().width > 0; },
+        [this, done](bool met) {
+          if (motionBox() == nullptr) {
+            record("motion: the Motion screen shows the box", false, "missing" + waited(met));
+            done();
+            return;
+          }
+          checkMotionFade(done);
+        });
+  }
+
+  void checkMotionFade(Done done) {
+    // Fade: opacity 1 -> 0.25 over 0.6 s. The getter has the new value at once; the run completes once, at its end.
+    const auto before = HybridAnimator::stats();
+    press(L"Fade", [this, done, before](bool pressed) {
+      const ULONGLONG start = GetTickCount64();
+      const bool running = countsAre(before, 1, 0, 1);
+      const double model = motionBox() == nullptr ? std::nan("") : motionBox()->getOpacity();
+      waitUntil([before] { return countsAre(before, 1, 1, 0); }, [this, done, before, pressed, start, running, model](bool met) {
+        const ULONGLONG took = GetTickCount64() - start;
+        record("motion: View.animate fades the box; the getter has the new value at once, and the run completes once, after its duration",
+               pressed && running && model == 0.25 && met && took >= 400 && took < 1500 && closeTo(shownOpacity() * 100, 25),
+               format("pressed %s, running after the press %s, opacity %.2f at once, %.2f shown at the end, completed after %llu ms, ", pressed ? "yes" : "no",
+                      running ? "yes" : "no", model, shownOpacity(), took) +
+                   animationCounts(before) + waited(met));
+        checkMotionDelay(done);
+      });
+    });
+  }
+
+  void checkMotionDelay(Done done) {
+    // Fade later: startAnimation(0.4). Nothing runs (or changes) before the delay; the run then takes its 0.6 s.
+    const auto before = HybridAnimator::stats();
+    press(L"Fade later", [this, done, before](bool pressed) {
+      const ULONGLONG start = GetTickCount64();
+      const bool waiting = countsAre(before, 0, 0, 1);
+      const double model = motionBox() == nullptr ? std::nan("") : motionBox()->getOpacity();
+      waitUntil([before] { return countsAre(before, 1, 1, 0); }, [this, done, before, pressed, start, waiting, model](bool met) {
+        const ULONGLONG took = GetTickCount64() - start;
+        record("motion: startAnimation(afterDelay) runs the animations callback after the delay",
+               pressed && waiting && model == 0.25 && met && took >= 800 && took < 2500 && motionBox()->getOpacity() == 1 && shownOpacity() == 1,
+               format("pressed %s, held and not run after the press %s, opacity %.2f during the delay, completed after %llu ms, ", pressed ? "yes" : "no",
+                      waiting ? "yes" : "no", model, took) +
+                   animationCounts(before) + waited(met));
+        checkMotionPause(done);
+      });
+    });
+  }
+
+  void checkMotionPause(Done done) {
+    // Spring (x 0 -> 160, scale 1 -> 1.25 over 0.8 s), paused partway: the box holds there, past the spring's end
+    // too, while the getters report the new values. Resume finishes from there.
+    const auto before = HybridAnimator::stats();
+    press(L"Spring", [this, done, before](bool sprung) {
+      // Partway through first: the run is 0.8 s long.
+      const ULONGLONG start = GetTickCount64();
+      waitUntil([start] { return GetTickCount64() - start >= 120; }, [this, done, before, sprung](bool) {
+        press(L"Pause", [this, done, before, sprung](bool paused) {
+          const auto held = shownTranslation();
+          const double heldScale = shownScale();
+          const bool holding = countsAre(before, 1, 0, 1);
+          auto* box = motionBox();
+          const bool model = box != nullptr && box->getTranslation().x == 160 && box->getScale().x == 1.25;
+          // The spring overshoots: mid-way is anywhere off both ends.
+          const bool midway = held.x > 0.5 && std::abs(held.x - 160) > 0.5 && held.x < 240 && heldScale > 1.001 && std::abs(heldScale - 1.25) > 0.001;
+          record("motion: pauseAnimation holds the box where it is, and the getters keep the new values", sprung && paused && holding && model && midway,
+                 format("pressed %s, %s; held at x %.1f, scale %.3f; ", sprung ? "yes" : "no", paused ? "yes" : "no", held.x, heldScale) +
+                     animationCounts(before));
+          press(L"Resume", [this, done, before](bool resumed) {
+            waitUntil([before] { return countsAre(before, 1, 1, 0); }, [this, done, before, resumed](bool met) {
+              record("motion: startAnimation after a pause finishes the run from there",
+                     resumed && met && closeTo(shownTranslation().x, 160) && closeTo(shownScale() * 100, 125),
+                     format("pressed %s, shown at x %.1f, scale %.3f, ", resumed ? "yes" : "no", shownTranslation().x, shownScale()) +
+                         animationCounts(before) + waited(met));
+              screenshot(WinContext::isDark() ? L"motion-dark.png" : L"motion-light.png", [this, done] { checkMotionStop(done); });
+            });
+          });
+        });
+      });
+    });
+  }
+
+  void checkMotionStop(Done done) {
+    // Fade, then stopAnimation(true): the run completes at once and the box stays (and reports) where it was.
+    const auto before = HybridAnimator::stats();
+    press(L"Fade", [this, done, before](bool faded) {
+      // Partway through first: the run is 0.6 s long.
+      const ULONGLONG start = GetTickCount64();
+      waitUntil([start] { return GetTickCount64() - start >= 200; }, [this, done, before, faded](bool) {
+        press(L"Stop here", [this, done, before, faded](bool stopped) {
+          const double shown = shownOpacity();
+          const double model = motionBox() == nullptr ? std::nan("") : motionBox()->getOpacity();
+          record("motion: stopAnimation(true) completes the run at once and leaves the box where it is",
+                 faded && stopped && countsAre(before, 1, 1, 0) && std::abs(model - shown) < 1e-4 && shown > 0.26 && shown < 0.99,
+                 format("pressed %s, %s; shown %.3f, getter %.3f; ", faded ? "yes" : "no", stopped ? "yes" : "no", shown, model) + animationCounts(before));
+          checkMotionFinish(done);
+        });
+      });
+    });
+  }
+
+  void checkMotionFinish(Done done) {
+    // Fade back to 1, then stopAnimation(false): the run completes at once with the box at the new value.
+    const auto before = HybridAnimator::stats();
+    press(L"Fade", [this, done, before](bool faded) {
+      press(L"Finish now", [this, done, before, faded](bool finished) {
+        const double model = motionBox() == nullptr ? std::nan("") : motionBox()->getOpacity();
+        record("motion: stopAnimation(false) completes the run at once with the box at the new value",
+               faded && finished && countsAre(before, 1, 1, 0) && model == 1 && shownOpacity() == 1,
+               format("pressed %s, %s; shown %.3f, getter %.3f; ", faded ? "yes" : "no", finished ? "yes" : "no", shownOpacity(), model) +
+                   animationCounts(before));
+        checkMotionTakeover(done);
+      });
+    });
+  }
+
+  void checkMotionTakeover(Done done) {
+    // Spring back to 0, then at once Spring to 160 again: the second takes both properties over from where the box
+    // is, so the first completes then (with nothing left to animate) and the second at its end.
+    const auto before = HybridAnimator::stats();
+    press(L"Spring", [this, done, before](bool first) {
+      press(L"Spring", [this, done, before, first](bool second) {
+        const bool tookOver = countsAre(before, 2, 1, 1);
+        const auto counts = animationCounts(before);
+        waitUntil([before] { return countsAre(before, 2, 2, 0); }, [this, done, before, first, second, tookOver, counts](bool met) {
+          record("motion: a new animation of the same properties takes over, and the old run completes then",
+                 first && second && tookOver && met && closeTo(shownTranslation().x, 160) && closeTo(shownScale() * 100, 125),
+                 format("pressed %s, %s; after the second press %s; shown at x %.1f; ", first ? "yes" : "no", second ? "yes" : "no", counts.c_str(),
+                        shownTranslation().x) +
+                     animationCounts(before) + waited(met));
+          checkMotionThrow(done);
+        });
+      });
+    });
+  }
+
+  void checkMotionThrow(Done done) {
+    // A callback that throws after changing the rotation: the error is reported, the rotation still animates.
+    const auto before = HybridAnimator::stats();
+    press(L"Spin (throws)", [this, done, before](bool pressed) {
+      const double model = motionBox() == nullptr ? std::nan("") : motionBox()->getRotation();
+      waitUntil([before] { return countsAre(before, 1, 1, 0); }, [this, done, before, pressed, model](bool met) {
+        record("motion: an animations callback that throws is reported, and the changes before the throw still animate",
+               pressed && met && model == 45 && closeTo(shownRotation(), 45),
+               format("pressed %s, rotation %.1f at once, %.1f shown at the end, ", pressed ? "yes" : "no", model, shownRotation()) + animationCounts(before) +
+                   waited(met));
+        checkMotionRemove(done);
+      });
+    });
+  }
+
+  void checkMotionRemove(Done done) {
+    // Fade, then the box is removed mid-run: the run still completes exactly once.
+    const auto before = HybridAnimator::stats();
+    press(L"Fade", [this, done, before](bool faded) {
+      press(L"Remove box", [this, done, before, faded](bool removed) {
+        waitUntil([before] { return motionBox() == nullptr && countsAre(before, 1, 1, 0); }, [this, done, before, faded, removed](bool met) {
+          record("motion: the run of a view removed mid-animation completes once", faded && removed && met,
+                 format("pressed %s, %s; box %s; ", faded ? "yes" : "no", removed ? "yes" : "no", motionBox() == nullptr ? "gone" : "still there") +
+                     animationCounts(before) + waited(met));
+          press(L"Show box", [this, done](bool) {
+            waitUntil([] { return motionBox() != nullptr && motionBox()->frame().width > 0; }, [this, done](bool) { checkMotionOff(done); });
+          });
+        });
+      });
+    });
+  }
+
+  void checkMotionOff(Done done) {
+    // With Windows' animation effects off (emulated: the self-test does not change the setting), the changes apply at
+    // once and the run completes as it starts.
+    HybridAnimator::overrideAnimationsEnabled(false);
+    const auto before = HybridAnimator::stats();
+    press(L"Fade", [this, done, before](bool pressed) {
+      const double model = motionBox() == nullptr ? std::nan("") : motionBox()->getOpacity();
+      const double shown = shownOpacity();
+      const bool counts = countsAre(before, 1, 1, 0);
+      HybridAnimator::overrideAnimationsEnabled(std::nullopt);
+      record("motion: with animation effects off, the changes apply at once and the run completes as it starts",
+             pressed && counts && std::abs(model - shown) < 1e-4 && (model == 0.25 || model == 1),
+             format("pressed %s; getter %.2f, shown %.2f; ", pressed ? "yes" : "no", model, shown) + animationCounts(before));
+      checkMotionShutdown(done);
+    });
+  }
+
+  void checkMotionShutdown(Done done) {
+    // A 30 s fade still runs when the self-test ends: the teardown check expects the shutdown to complete it.
+    const auto before = HybridAnimator::stats();
+    press(L"Slow fade", [this, done, before](bool pressed) {
+      record("motion: a 30 s fade is running as the app exits (the teardown completes it)", pressed && countsAre(before, 1, 0, 1),
+             format("pressed %s; ", pressed ? "yes" : "no") + animationCounts(before));
+      done();
+    });
+  }
+
   static WinView* findVisible(const char* type, size_t index = 0) {
     size_t seen = 0;
     return findView([&](WinView& view) { return std::string_view(view.typeName()) == type && !hiddenInTree(view) && seen++ == index; });
@@ -2003,6 +2241,10 @@ private:
     record("teardown: every view released its XAML on the UI thread", stats.released > 0 && stats.wrongThread == 0 && stats.leaked == 0 && live == 0,
            format("released %zu (%zu finalized off the UI thread), released off the UI thread %zu, leaked %zu, live %zu", stats.released, stats.hopped,
                   stats.wrongThread, stats.leaked, live));
+    const auto animations = HybridAnimator::stats();
+    record("teardown: every animation run completed exactly once, the one still running at exit included",
+           animations.started > 0 && animations.completed == animations.started && animations.active == 0,
+           format("runs %zu, completed %zu, still held %zu", animations.started, animations.completed, animations.active));
     report();
     AppHost::setExitCode(failures() == 0 ? 0 : 2);
   }
