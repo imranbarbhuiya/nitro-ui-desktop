@@ -97,6 +97,18 @@ final class SelfTestRunner {
     }
   }
 
+  /// Polls until `probe` returns a value, for about two seconds. Use it instead of a fixed wait for anything the
+  /// app does some time after a call, such as React rendering.
+  func waitFor<T>(_ probe: () -> T?) async -> T? {
+    for _ in 0 ..< 80 {
+      if let value = probe() {
+        return value
+      }
+      await sleepMs(25)
+    }
+    return nil
+  }
+
   func record(_ name: String, passed: Bool, detail: String) {
     details[name] = detail
     if !passed {
