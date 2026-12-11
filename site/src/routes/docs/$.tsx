@@ -11,7 +11,7 @@ import { useMDXComponents } from '@/components/mdx';
 import { NotFound } from '@/components/not-found';
 import { PageActions } from '@/components/page-actions';
 import { ParityContext } from '@/components/parity-map';
-import { guides, sitePages } from '@/lib/collections';
+import { entryFor } from '@/lib/docs-entry';
 import { extraGuides, githubBlobUrl } from '@/lib/guides';
 import { baseOptions } from '@/lib/layout.shared';
 import { parseParity } from '@/lib/parity';
@@ -68,7 +68,7 @@ export const Route = createFileRoute('/docs/$')({
 			// oxlint-disable-next-line typescript/only-throw-error -- TanStack Router's not-found signal is thrown by design.
 			throw notFound();
 		});
-		await entryFor(data.collection, data.entryPath)?.preload();
+		await entryFor(data)?.preload();
 		return data;
 	},
 	head: ({ loaderData }) =>
@@ -101,12 +101,8 @@ export const Route = createFileRoute('/docs/$')({
 			: {},
 });
 
-function entryFor(collection: 'guides' | 'site', path: string) {
-	return (collection === 'guides' ? guides : sitePages).get(path);
-}
-
 function Content({ data }: { readonly data: ReturnType<typeof Route.useLoaderData> }) {
-	const entry = entryFor(data.collection, data.entryPath);
+	const entry = entryFor(data);
 	if (!entry) throw new Error(`unknown page: ${data.entryPath}`);
 
 	const { toc } = use(entry.load());
