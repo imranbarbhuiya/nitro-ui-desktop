@@ -85,8 +85,12 @@ describe('the upstream tag', () => {
   })
 })
 
+// The suite only runs on macOS, and its fetch extracts with the system's tar: other platforms' tar takes other
+// arguments and reads a drive letter as a remote host.
+const notMacOS = process.platform !== 'darwin'
+
 describe('fetchUpstreamSuite', () => {
-  test('takes only the suite from the archive, replaces what was there, and records the version', async () => {
+  test.skipIf(notMacOS)('takes only the suite from the archive, replaces what was there, and records the version', async () => {
     const destination = join(await temporaryDirectory(), 'app/upstream')
     await mkdir(join(destination, '__tests__'), { recursive: true })
     await writeFile(join(destination, '__tests__/removed-upstream.harness.ts'), 'old\n')
@@ -135,7 +139,7 @@ describe('fetchUpstreamSuite', () => {
     expect(downloads).toBe(0)
   })
 
-  test('fails when the suite moved upstream', async () => {
+  test.skipIf(notMacOS)('fails when the suite moved upstream', async () => {
     const destination = join(await temporaryDirectory(), 'upstream')
     const withoutServers = { 'apps/example/__tests__/fetch.harness.ts': 'fetch tests\n', 'apps/example/src/index.tsx': 'app\n' }
     await expect(
@@ -144,7 +148,7 @@ describe('fetchUpstreamSuite', () => {
     expect(await fetchedSuiteVersion(destination)).toBeUndefined()
   })
 
-  test('refuses an archive whose suite has a symbolic link', async () => {
+  test.skipIf(notMacOS)('refuses an archive whose suite has a symbolic link', async () => {
     const destination = join(await temporaryDirectory(), 'upstream')
     const bytes = archive('0.5.0', suiteFiles, { 'apps/example/__tests__/secrets.harness.ts': '/etc/passwd' })
     await expect(fetchUpstreamSuite({ version: '0.5.0', destination: destination, download: () => bytes })).rejects.toThrow('is not a regular file')
