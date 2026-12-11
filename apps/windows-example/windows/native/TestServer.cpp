@@ -4,8 +4,11 @@
 
 #pragma comment(lib, "winhttp")
 
+#include <algorithm>
+#include <cwchar>
 #include <filesystem>
 #include <regex>
+#include <string_view>
 #include <vector>
 
 namespace selftest {
@@ -36,10 +39,54 @@ std::filesystem::path findServerScript() {
   return {};
 }
 
+/** bun.exe in the first folder on PATH that has one. Only PATH: not the app's folder or the current directory. */
 std::wstring findBun() {
-  wchar_t buffer[MAX_PATH * 4];
-  const DWORD length = SearchPathW(nullptr, L"bun.exe", nullptr, static_cast<DWORD>(std::size(buffer)), buffer, nullptr);
-  return length > 0 && length < std::size(buffer) ? std::wstring(buffer, length) : std::wstring();
+  const DWORD size = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+  if (size == 0) {
+    return {};
+  }
+  std::wstring path(size, L'\0');
+  path.resize(GetEnvironmentVariableW(L"PATH", path.data(), size));
+  std::error_code ignored;
+  for (size_t start = 0; start <= path.size();) {
+    const size_t end = std::min(path.find(L';', start), path.size());
+    std::wstring entry = path.substr(start, end - start);
+    start = end + 1;
+    std::erase(entry, L'"');
+    const std::filesystem::path folder(entry);
+    // A relative entry would resolve against the current directory.
+    if (entry.empty() || !folder.is_absolute()) {
+      continue;
+    }
+    const auto candidate = folder / L"bun.exe";
+    if (std::filesystem::is_regular_file(candidate, ignored)) {
+      return candidate.wstring();
+    }
+  }
+  return {};
+}
+
+/** This process's environment for the server, without the variables that would pick its ports (they are free ones). */
+std::vector<wchar_t> serverEnvironment() {
+  std::vector<wchar_t> block;
+  wchar_t* strings = GetEnvironmentStringsW();
+  if (strings == nullptr) {
+    return block;
+  }
+  for (const wchar_t* entry = strings; *entry != L'\0'; entry += wcslen(entry) + 1) {
+    const std::wstring_view variable(entry);
+    const auto named = [&](std::wstring_view name) {
+      return variable.size() > name.size() && variable[name.size()] == L'=' && _wcsnicmp(entry, name.data(), name.size()) == 0;
+    };
+    if (named(L"PORT") || named(L"RAW_HEADERS_PORT")) {
+      continue;
+    }
+    block.insert(block.end(), variable.begin(), variable.end());
+    block.push_back(L'\0');
+  }
+  FreeEnvironmentStringsW(strings);
+  block.push_back(L'\0');
+  return block;
 }
 
 } // namespace
@@ -88,7 +135,14 @@ std::string TestServer::start() {
   }
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-  SetInformationJobObject(_job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+  if (!SetInformationJobObject(_job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+    // Without kill-on-close the server could outlive the app: not started.
+    const auto message = lastError("SetInformationJobObject");
+    CloseHandle(inputRead);
+    CloseHandle(_job);
+    _job = nullptr;
+    return message;
+  }
 
   // The server inherits these two handles and no others.
   HANDLE inherited[] = {inputRead, _output};
@@ -110,11 +164,12 @@ std::string TestServer::start() {
   startup.lpAttributeList = list;
   std::wstring command = L"\"" + bun + L"\" \"" + script.wstring() + L"\"";
   const std::wstring folder = script.parent_path().wstring();
+  auto environment = serverEnvironment();
   PROCESS_INFORMATION process{};
   // Suspended until it is in the job, so nothing it starts escapes it.
   const BOOL created = CreateProcessW(bun.c_str(), command.data(), nullptr, nullptr, TRUE,
-                                      CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, folder.c_str(),
-                                      &startup.StartupInfo, &process);
+                                      CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                                      environment.empty() ? nullptr : environment.data(), folder.c_str(), &startup.StartupInfo, &process);
   const DWORD error = GetLastError();
   DeleteProcThreadAttributeList(list);
   CloseHandle(inputRead);
@@ -201,6 +256,11 @@ LoopbackResponse loopbackGet(int port, const std::wstring& path, int timeoutMs) 
   HINTERNET request = connection == nullptr ? nullptr
                                             : WinHttpOpenRequest(connection, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                                                  WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
+  if (request != nullptr) {
+    // The self-test's own client never logs on with the user's credentials either.
+    DWORD policy = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
+    WinHttpSetOption(request, WINHTTP_OPTION_AUTOLOGON_POLICY, &policy, sizeof(policy));
+  }
   if (request == nullptr || !WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
       !WinHttpReceiveResponse(request, nullptr)) {
     response.error = lastError("the loopback GET");
