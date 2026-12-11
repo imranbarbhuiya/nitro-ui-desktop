@@ -178,8 +178,10 @@ WinView::WinView(Kind kind) : _native(std::make_unique<NativeElement>()), _kind(
       break;
     }
   }
-  _native->element.HorizontalAlignment(mux::HorizontalAlignment::Left);
-  _native->element.VerticalAlignment(mux::VerticalAlignment::Top);
+  // Stretch: the parent panel arranges the element in its frame, and it takes that whole frame even when its content
+  // wants less (a label stretched wider than its text keeps its background and alignment across the frame).
+  _native->element.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
+  _native->element.VerticalAlignment(mux::VerticalAlignment::Stretch);
   WinContext::registerView(this);
 }
 
