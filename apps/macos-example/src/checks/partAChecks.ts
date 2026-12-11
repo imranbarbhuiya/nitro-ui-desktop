@@ -24,12 +24,18 @@ export async function runProgrammaticChecks(
   bundledImageLoader: ImageLoader,
 ): Promise<CheckOutcome[]> {
   const outcomes: CheckOutcome[] = []
+  // The views these checks make go in a transparent view of no size: they are in the window, so frames and animations
+  // behave as they would anywhere, but they draw nothing over the app and take no clicks from it.
+  const stage = Application.createView()
+  stage.setFrame({ x: 0, y: 0, width: 0, height: 0 })
+  stage.opacity = 0
+  rootView.appendChild(stage)
 
   // Part A #1: Center-pivoted transforms, resize stability, setScale(0) recovery, getFrameInWindow
   {
     const box = Application.createView()
     box.setFrame({ x: 50, y: 40, width: 100, height: 60 })
-    rootView.appendChild(box)
+    stage.appendChild(box)
 
     box.setScale(2, 2, 1)
     const scaledFrame = box.getFrameInWindow()
@@ -88,7 +94,7 @@ export async function runProgrammaticChecks(
       detail: `zeroScale=(${zeroScale.x}, ${zeroScale.y}), recoveredScale=(${recoveredScale.x}, ${recoveredScale.y}), rot=${recoveredRot.toFixed(2)}`,
     })
 
-    rootView.removeChild(box)
+    stage.removeChild(box)
   }
 
   // Part A #2: getFrameInWindow outside a window is relative to topmost ancestor
@@ -479,7 +485,7 @@ export async function runProgrammaticChecks(
     {
       const box = Application.createView()
       box.setFrame({ x: 20, y: 20, width: 40, height: 40 })
-      rootView.appendChild(box)
+      stage.appendChild(box)
 
       const a1 = box.animate(0.6, AnimationCurve.Linear, () => {
         box.setTranslation(200, 0, 0)
@@ -513,7 +519,7 @@ export async function runProgrammaticChecks(
       const sameTargetFinalX = box.getFrameInWindow().x
       a3.stopAnimation(false)
       a4.stopAnimation(false)
-      rootView.removeChild(box)
+      stage.removeChild(box)
 
       const reverseFromPres = midX > 45 && midX < 195 && afterReverseX <= midX + 8 && afterReverseX < 180
       const sameTargetRetargeted = sameTargetMidX < 150 && approxEqual(sameTargetFinalX, 220, 4)
@@ -533,7 +539,7 @@ export async function runProgrammaticChecks(
       box.borderWidth = 2
       box.cornerRadius = 2
       box.opacity = 1
-      rootView.appendChild(box)
+      stage.appendChild(box)
 
       const anim = box.animate(0.6, AnimationCurve.Linear, () => {
         box.setTranslation(200, 0, 0)
@@ -562,7 +568,7 @@ export async function runProgrammaticChecks(
       const afterScaleWindowX = box.getFrameInWindow().x
       const noJumpAfterSet = Math.abs(afterScaleWindowX - stoppedWindowX) < 10
 
-      rootView.removeChild(box)
+      stage.removeChild(box)
 
       const txOk = stoppedTx > 15 && stoppedTx < 185
       const frameOk = stoppedFrameX > 20 && stoppedFrameX < 140
@@ -583,7 +589,7 @@ export async function runProgrammaticChecks(
     {
       const box = Application.createView()
       box.setFrame({ x: 10, y: 10, width: 50, height: 50 })
-      rootView.appendChild(box)
+      stage.appendChild(box)
 
       const a1 = box.animate(0.7, AnimationCurve.Linear, () => {
         box.setTranslation(210, 0, 0)
@@ -606,7 +612,7 @@ export async function runProgrammaticChecks(
 
       a1.stopAnimation(false)
       a2.stopAnimation(false)
-      rootView.removeChild(box)
+      stage.removeChild(box)
 
       const a1StayedPaused = Math.abs(whilePaused.x - atPause.x) < 10
       const a2KeptMoving = whilePaused.y - atPause.y > 40
@@ -622,7 +628,7 @@ export async function runProgrammaticChecks(
     {
       const box = Application.createView()
       box.setFrame({ x: 10, y: 10, width: 40, height: 40 })
-      rootView.appendChild(box)
+      stage.appendChild(box)
 
       const springUnder = box.animateSpring(0.3, 0.35, () => {
         box.setTranslation(200, 0, 0)
@@ -656,7 +662,7 @@ export async function runProgrammaticChecks(
       }
       const critSettledX = box.getFrameInWindow().x
       springCrit.stopAnimation(false)
-      rootView.removeChild(box)
+      stage.removeChild(box)
 
       const overshot = maxX > 218
       const settledInTime = maxPostDelta < 2.5
@@ -672,7 +678,7 @@ export async function runProgrammaticChecks(
     {
       const box = Application.createView()
       box.setFrame({ x: 10, y: 10, width: 40, height: 40 })
-      rootView.appendChild(box)
+      stage.appendChild(box)
       const anim = box.animate(0.2, AnimationCurve.Linear, () => {
         box.setTranslation(100, 0, 0)
       })
@@ -683,7 +689,7 @@ export async function runProgrammaticChecks(
       anim.startAnimation()
       await sleep(220)
       const finishedX = box.getFrameInWindow().x
-      rootView.removeChild(box)
+      stage.removeChild(box)
       outcomes.push({
         name: 'partA2.pauseResumeCompletes',
         passed: approxEqual(finishedX, 110, 3),
@@ -696,7 +702,7 @@ export async function runProgrammaticChecks(
       const box = Application.createView()
       box.setFrame({ x: 10, y: 10, width: 40, height: 40 })
       box.setTranslation(120, 0, 0)
-      rootView.appendChild(box)
+      stage.appendChild(box)
       await sleep(30)
       const backAnim = box.animate(0.3, AnimationCurve.Linear, () => {
         box.setTranslation(0, 0, 0)
@@ -708,7 +714,7 @@ export async function runProgrammaticChecks(
       box.setTranslation(0, 0, 0)
       await sleep(20)
       const resetX = box.getFrameInWindow().x
-      rootView.removeChild(box)
+      stage.removeChild(box)
       outcomes.push({
         name: 'partA2.interruptedTransformResetToIdentity',
         passed: frozenX > 25 && frozenX < 125 && approxEqual(resetX, 10, 1.5),
@@ -727,7 +733,7 @@ export async function runProgrammaticChecks(
       childLabel.afterUpdate()
       parent.appendChild(childBox)
       parent.appendChild(childLabel)
-      rootView.appendChild(parent)
+      stage.appendChild(parent)
 
       const nl = nitroLayout
       const pNode = getViewLayoutNode(parent)
@@ -759,7 +765,7 @@ export async function runProgrammaticChecks(
 
       nl.NLRemoveChild(pNode, bNode)
       nl.NLRemoveChild(pNode, lNode)
-      rootView.removeChild(parent)
+      stage.removeChild(parent)
 
       const boxMovedMid = midBoxX > startBoxX + 15 && midBoxX < startBoxX + 145
       const labelMovedMid = midLabelX > startLabelX + 15 && midLabelX < startLabelX + 145
@@ -774,7 +780,7 @@ export async function runProgrammaticChecks(
     {
       const box = Application.createView()
       box.setFrame({ x: 0, y: 0, width: 20, height: 20 })
-      rootView.appendChild(box)
+      stage.appendChild(box)
       let threwSync = false
       try {
         const errAnim = box.animate(0.2, AnimationCurve.Linear, () => {
@@ -784,7 +790,7 @@ export async function runProgrammaticChecks(
       } catch {
         threwSync = true
       }
-      rootView.removeChild(box)
+      stage.removeChild(box)
       outcomes.push({
         name: 'partA2.callbackErrorDoesNotThrowSync',
         passed: !threwSync,
@@ -852,5 +858,6 @@ export async function runProgrammaticChecks(
     })
   }
 
+  rootView.removeChild(stage)
   return outcomes
 }
