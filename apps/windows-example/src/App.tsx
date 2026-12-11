@@ -8,6 +8,7 @@ import logo from './assets/logo.svg'
 import { GesturesScreen } from './GesturesScreen'
 import { InputScreen } from './InputScreen'
 import { MotionScreen } from './MotionScreen'
+import { NestingScreen } from './NestingScreen'
 import { probeActions, probeState } from './probeState'
 import { ScrollScreen } from './ScrollScreen'
 import { useExampleTheme } from './theme'
@@ -25,6 +26,7 @@ export function App() {
         <Tab.Screen name="Input" component={InputScreen} />
         <Tab.Screen name="Gestures" component={GesturesScreen} />
         <Tab.Screen name="Motion" component={MotionScreen} />
+        <Tab.Screen name="Nesting" component={NestingScreen} />
       </Tab.Navigator>
     </NavigationContainer>
   )
@@ -43,7 +45,9 @@ const maskGradient = {
 }
 
 /** Names `Text.font` must refuse before touching the file system: path separators, a drive, a UNC host (one that cannot exist). */
-const notFontNames = ['..\\..\\nitro-selftest', 'C:\\nitro-selftest', '\\\\nitro-selftest.invalid\\share\\font', 'fonts/nitro-selftest', '..']
+const notFontNames = ['..\\..\\nitro-selftest', 'C:\\nitro-selftest', '\\\\nitro-selftest.invalid\\share\\font', 'fonts/nitro-selftest', '..', 'Abel,nitro-selftest', 'Abel#nitro-selftest']
+/** A name too long for a path: no font has it (and looking for one must not throw a file system error). */
+const longFontName = 'n'.repeat(5000)
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -66,6 +70,12 @@ function GalleryScreen() {
           return `${name}: ${errorMessage(error)}`
         }
       })
+      try {
+        label.font = longFontName
+        probeState.fonts.longName = 'accepted'
+      } catch (error) {
+        probeState.fonts.longName = errorMessage(error)
+      }
       label.font = original
       probeState.fonts.refusals = refusals.join('\n')
       try {
@@ -80,20 +90,8 @@ function GalleryScreen() {
     }
   }, [])
   return (
-    <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: 24, gap: 16 }}>
-      <Image image={logo} layout={{ width: 112, height: 50 }} />
-      <LiquidGlassView style={{ cornerRadius: 22, background: isLiquidGlassSupported ? undefined : theme.chip }} layout={{ paddingVertical: 12, paddingHorizontal: 20 }}>
-        <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
-          Glass card
-        </Text>
-      </LiquidGlassView>
-      <Text ref={abelRef} font={abelFont} fontSize={22} color={theme.textStrong}>
-        Abel Regular
-      </Text>
-      <Text fontSize={13} numberOfLines={3} color={theme.textMuted} layout={{ width: 220 }}>
-        A bundled font from the app's assets, and a paragraph that wraps onto more lines than the three it may show, so it
-        ends in an ellipsis.
-      </Text>
+    <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', alignItems: 'center', padding: 24, gap: 16 }}>
+      {/* The masked views first, from the top: the self-test samples them at an emulated 200% in a 1024x768 display's space. */}
       <View layout={{ flexDirection: 'row', gap: 20, alignItems: 'center' }}>
         <MaskedView layout={{ width: 140, height: 54 }} maskElement={<View style={{ background: '#000000', cornerRadius: 27 }} layout={{ flex: 1 }} />}>
           <View style={{ background: maskGradient }} layout={{ flex: 1 }} />
@@ -111,6 +109,19 @@ function GalleryScreen() {
           <View style={{ background: maskGradient }} layout={{ flex: 1 }} />
         </MaskedView>
       </View>
+      <Image image={logo} layout={{ width: 112, height: 50 }} />
+      <LiquidGlassView style={{ cornerRadius: 22, background: isLiquidGlassSupported ? undefined : theme.chip }} layout={{ paddingVertical: 12, paddingHorizontal: 20 }}>
+        <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
+          Glass card
+        </Text>
+      </LiquidGlassView>
+      <Text ref={abelRef} font={abelFont} fontSize={22} color={theme.textStrong}>
+        Abel Regular
+      </Text>
+      <Text fontSize={13} numberOfLines={3} color={theme.textMuted} layout={{ width: 220 }}>
+        A bundled font from the app's assets, and a paragraph that wraps onto more lines than the three it may show, so it
+        ends in an ellipsis.
+      </Text>
     </View>
   )
 }

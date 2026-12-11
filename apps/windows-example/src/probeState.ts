@@ -18,6 +18,8 @@ export const probeState = {
     name: '',
     /** onSelectionChanged calls of the name field. */
     nameSelections: 0,
+    /** The name field's events in order, with the marked range each reported: `selection 0-2;text 0-2;`. */
+    nameEvents: '',
     /** onBeforeTextChange calls of the code field, and its last reported text. */
     codeEdits: 0,
     code: '',
@@ -47,6 +49,8 @@ export const probeState = {
     panTouches: 0,
     /** The pan's speed (points per second) when it ended. */
     panEndSpeed: 0,
+    /** The area pan's top speed (points per second) in its latest drag. */
+    areaSpeed: 0,
   },
   keys: {
     /** Presses the root controller's key listeners saw: K, Ctrl+K (`command`), Ctrl+Alt+K, Escape. */
@@ -62,11 +66,28 @@ export const probeState = {
     scale: 1,
     rotation: 0,
   },
+  nesting: {
+    /** The states the list's pan reported, comma-separated, and its latest translation. */
+    listPan: '',
+    listPanX: 0,
+    listPanY: 0,
+    /** Reorders the list's pan made (see `nestingReorderOnPan`), the item order shown (`ABC`) and taps on the items. */
+    reorders: 0,
+    order: '',
+    itemTaps: 0,
+    /** Taps of the text field's own tap recognizer. */
+    inputTaps: 0,
+    /** Taps and pan states of the view around the scroll view. */
+    outerTaps: 0,
+    outerPan: '',
+  },
   fonts: {
     /** What `Text.font` said to each name that is not a font name, one line each, once `galleryFonts` ran. */
     refusals: '',
     /** What `Fonts.registerFont` said to bytes that are not a font. */
     invalid: '',
+    /** What `Text.font` said to a name too long for a path. */
+    longName: '',
   },
 }
 

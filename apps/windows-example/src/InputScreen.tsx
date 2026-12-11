@@ -3,6 +3,11 @@ import { Keyboard, TapGestureRecognizer, Text, TextInput, View, type TextInputEd
 import { probeState } from './probeState'
 import { useExampleTheme } from './theme'
 
+/** A marked (IME composition) range as the probe logs it: `start-end`, or `none`. */
+function markedRange(range: { start: number; end: number } | undefined): string {
+  return range === undefined ? 'none' : `${range.start}-${range.end}`
+}
+
 /** Keeps letters only, upper-cased, at most 6: a filter doing what a max length and a keyboard type would. */
 export function codeFilter(edit: TextInputEdit): string {
   probeState.input.codeEdits++
@@ -33,10 +38,12 @@ export function InputScreen() {
         onTextChanged={(change) => {
           probeState.input.nameChanges++
           probeState.input.name = change.text
+          probeState.input.nameEvents += `text ${markedRange(change.markedTextRange)};`
           setName(change.text)
         }}
-        onSelectionChanged={() => {
+        onSelectionChanged={(change) => {
           probeState.input.nameSelections++
+          probeState.input.nameEvents += `selection ${markedRange(change.markedTextRange)};`
         }}
       />
       <TextInput

@@ -5,10 +5,13 @@
 // call a pointer release inside the view makes) and a UI Automation Invoke, an appearance change, an emulated display
 // scale change, a resize, the Gallery tab (selected through UI Automation: an SVG image, a Liquid Glass card, a
 // bundled font, masked views read back from the composed window, and Linking refusing file: and shell: URLs),
-// Linking opening a test URL scheme, the Scroll, Input, Gestures and Motion tabs, key listeners, a runtime reload from
-// the Counter tab, and finally the teardown. It sends no input to other windows: UIA calls go to the app's own
-// automation peers, keyboard messages to its own window, and synthetic touch and pen input only where its own window
-// is on top. Every "after X, expect Y" check polls for Y (up to 5 s) instead of sleeping.
+// Linking opening a test URL scheme, the Scroll, Input, Gestures, Nesting and Motion tabs, key listeners, a runtime
+// reload from the Counter tab, and finally the teardown. It sends no input to other windows: UIA calls go to the app's
+// own automation peers, keyboard messages to its own window, synthetic touch and pen input only where its own window is
+// on top, and real mouse input (SendInput, which moves the pointer: it is put back after each run) only while its
+// window is in the foreground and under the pointer. A check that cannot run because another window covers the app is
+// reported as skipped, and CI fails on any skip. Every "after X, expect Y" check polls for Y (up to 5 s) instead of
+// sleeping.
 //
 // Prints `SELF_TEST_RESULT:` and a JSON report (also written to NITRO_WINDOWS_SELF_TEST_OUTPUT when set), then exits
 // 0 when every check passed and 2 otherwise. NITRO_WINDOWS_SELF_TEST_SCREENSHOTS=<directory> saves light and dark
@@ -743,11 +746,12 @@ struct PointerScript {
 };
 
 /**
- The `contacts` (screen pixels) press, hold still for `holdFrames`, move by `delta` over `moveFrames` and lift. A touch
- script has a contact per point; a pen script uses the first point, holding the barrel button if `barrel`.
+ The `contacts` (screen pixels) press, hold still for `holdFrames`, move by `delta` over `moveFrames`, rest for
+ `restFrames` and lift. A touch script has a contact per point; a pen script uses the first point, holding the barrel
+ button if `barrel`.
  */
 PointerScript pointerScript(POINTER_INPUT_TYPE type, const std::vector<POINT>& contacts, POINT delta, int holdFrames, int moveFrames,
-                            bool barrel = false) {
+                            bool barrel = false, int restFrames = 0) {
   PointerScript script;
   script.type = type;
   const size_t count = type == PT_PEN ? 1 : contacts.size();
@@ -773,6 +777,9 @@ PointerScript pointerScript(POINTER_INPUT_TYPE type, const std::vector<POINT>& c
     frame(static_cast<double>(index) / moveFrames, held);
   }
   const double end = moveFrames > 0 ? 1 : 0;
+  for (int index = 0; index < restFrames; ++index) {
+    frame(end, held);
+  }
   frame(end, type == PT_PEN ? POINTER_FLAG_UP | POINTER_FLAG_INRANGE : POINTER_FLAG_UP);
   if (type == PT_PEN) {
     frame(end, POINTER_FLAG_UPDATE);  // and out of range
@@ -803,6 +810,7 @@ public:
         [this](Done done) { checkInput(std::move(done)); },
         [this](Done done) { checkKeys(std::move(done)); },
         [this](Done done) { checkGestures(std::move(done)); },
+        [this](Done done) { checkNesting(std::move(done)); },
         [this](Done done) { checkMotion(std::move(done)); },
         [this](Done done) { checkJs(std::move(done)); },
         [this](Done done) { checkReload(std::move(done)); },
@@ -1258,8 +1266,11 @@ private:
     for (size_t at = refusals.find("is not a font name"); at != std::string::npos; at = refusals.find("is not a font name", at + 1)) {
       ++refused;
     }
-    record("fonts: Text.font refuses a name with a path separator, a drive or a UNC host, as not a font name", error.empty() && refused == 5,
-           error.empty() ? format("%zu of 5 refused: ", refused) + refusals : error);
+    record("fonts: Text.font refuses a name with a path separator, a drive, a UNC host, a comma or a #, as not a font name", error.empty() && refused == 7,
+           error.empty() ? format("%zu of 7 refused: ", refused) + refusals : error);
+    const auto longName = probeString("fonts.longName");
+    record("fonts: Text.font with a name too long for a path says no font has it", error.empty() && longName.find("No font named") != std::string::npos,
+           error.empty() ? longName.substr(0, 120) : error);
     record("fonts: Fonts.registerFont refuses bytes that are not a font and adds no copy",
            error.empty() && invalid.find("TrueType or OpenType font") != std::string::npos && copiesAfter <= copiesBefore,
            format("%s; %zu files in registered-fonts before, %zu after", (error.empty() ? invalid : error).c_str(), copiesBefore, copiesAfter));
@@ -1270,9 +1281,13 @@ private:
   /** What the window shows of a masked view: the pixel at its centre and at a corner, and its share of gradient pixels. */
   struct MaskSample {
     bool found = false;
+    /** Part of its frame lies outside the client area, where nothing can be sampled (`at` reads black there). */
+    bool outside = false;
     uint32_t centre = 0;
     uint32_t corner = 0;
     double gradientShare = 0;
+    /** Where it was sampled, in client pixels. */
+    RECT rect{};
   };
 
   static MaskSample sampleMask(const ClientPixels& shot, size_t index) {
@@ -1293,6 +1308,11 @@ private:
       return sample;
     }
     sample.found = true;
+    sample.rect = {left, top, left + width, top + height};
+    if (left < 0 || top < 0 || left + width > shot.width || top + height > shot.height) {
+      sample.outside = true;
+      return sample;
+    }
     sample.centre = shot.at(left + width / 2, top + height / 2);
     sample.corner = shot.at(left + 1, top + 1);
     size_t inGradient = 0;
@@ -1313,7 +1333,7 @@ private:
       const auto shot = printClient(hwnd);
       const auto pill = sampleMask(shot, 0);
       const auto text = sampleMask(shot, 1);
-      return pill.found && text.found && gradientColor(pill.centre) && similarColor(pill.corner, canvas, 12) && similarColor(text.corner, canvas, 12) &&
+      return pill.found && text.found && !pill.outside && !text.outside && gradientColor(pill.centre) && similarColor(pill.corner, canvas, 12) && similarColor(text.corner, canvas, 12) &&
              text.gradientShare > 0.05 && text.gradientShare < 0.6;
     };
     waitUntil(masksShown, [this, done, hwnd, canvas](bool met) {
@@ -1368,6 +1388,9 @@ private:
     const uint32_t canvas = WinContext::isDark() ? 0x0f172au : 0xf3f5f9u;
     const double systemScale = window->systemScale();
     window->setTestScale(scale);
+    // No bigger, in points, than a 1024x768 display at 100% lets it be at this scale (its work area less the caption: about
+    // 1024x680 pixels), whatever this display is: the masks must show in the space the smallest supported screen gives.
+    window->resizeClient(std::min(width, 1024 / scale), std::min(height, 680 / scale));
     // The samples the wait last took: the record reports the frame that met (or failed) the condition.
     auto samples = std::make_shared<std::pair<MaskSample, MaskSample>>();
     const auto masksShown = [hwnd, canvas, systemScale, scale, samples] {
@@ -1377,17 +1400,20 @@ private:
       const auto shot = printClient(hwnd);
       *samples = {sampleMask(shot, 0), sampleMask(shot, 1)};
       const auto& [pill, text] = *samples;
-      return pill.found && text.found && gradientColor(pill.centre) && similarColor(pill.corner, canvas, 12) && similarColor(text.corner, canvas, 12) &&
-             text.gradientShare > 0.05 && text.gradientShare < 0.6;
+      return pill.found && text.found && !pill.outside && !text.outside && gradientColor(pill.centre) && similarColor(pill.corner, canvas, 12) &&
+             similarColor(text.corner, canvas, 12) && text.gradientShare > 0.05 && text.gradientShare < 0.6;
     };
     waitUntil(masksShown, [this, done, canvas, scale, systemScale, width, height, samples](bool met) {
       const auto& [pill, text] = *samples;
-      record(format("masked view: at an emulated %.0f%% display scale, both masks still cut the gradient", scale * 100),
-             met && pill.found && text.found && gradientColor(pill.centre) && similarColor(pill.corner, canvas, 12) && similarColor(text.corner, canvas, 12) &&
-                 text.gradientShare > 0.05 && text.gradientShare < 0.6,
-             format("pill centre #%06x, corner #%06x; text %.0f%% gradient, corner #%06x (canvas #%06x)", pill.centre, pill.corner, text.gradientShare * 100,
-                    text.corner, canvas) +
-                 waited(met));
+      RECT client{};
+      GetClientRect(AppHost::rootWindow()->native().hwnd, &client);
+      const std::string outside = pill.outside || text.outside ? format("; %s outside the %ldx%ld client area (pill %ld,%ld-%ld,%ld, text %ld,%ld-%ld,%ld)", pill.outside && text.outside ? "both masks" : pill.outside ? "the pill" : "the text mask", client.right, client.bottom, pill.rect.left, pill.rect.top, pill.rect.right, pill.rect.bottom, text.rect.left, text.rect.top, text.rect.right, text.rect.bottom) : "";
+      record(format("masked view: at an emulated %.0f%% display scale in a 1024x768 display's space, both masks still cut the gradient", scale * 100),
+             met && pill.found && text.found && !pill.outside && !text.outside && gradientColor(pill.centre) && similarColor(pill.corner, canvas, 12) &&
+                 similarColor(text.corner, canvas, 12) && text.gradientShare > 0.05 && text.gradientShare < 0.6,
+             format("pill centre #%06x, corner #%06x; text %.0f%% gradient, corner #%06x (canvas #%06x); client %ldx%ld px", pill.centre, pill.corner,
+                    text.gradientShare * 100, text.corner, canvas, client.right, client.bottom) +
+                 outside + waited(met));
       if (scale < 2) {
         checkMasksScaled(done, 2, width, height);
         return;
@@ -2140,7 +2166,7 @@ private:
     const LONG distance = pixels(60);
     const std::string name = "gestures: a two-finger drag pans the puck with numberOfTouches 2, at the fingers' speed";
     gestureStep(name, pointerScript(PT_TOUCH, {pointIn(*puck, 0.3, 0.5), pointIn(*puck, 0.7, 0.5)}, {0, distance}, 0, kMoves),
-                [this, done] { checkPuckTap(done); }, [this, name, before, distance](Done next) {
+                [this, done] { checkPanTwoFingersRest(done); }, [this, name, before, distance](Done next) {
                   const auto sent = _injection.sent;
                   waitUntil([before] { return appended("gestures.pan", before).ends_with("ended"); }, [this, next, name, before, distance, sent](bool met) {
                     double fastest = 0;
@@ -2150,13 +2176,37 @@ private:
                     const double end = sent.size() > kMoves ? sentSpeed(sent, distance, kMoves, kMoves) : 0;
                     const double endSpeed = probeNumber("gestures.panEndSpeed");
                     const double topSpeed = probeNumber("gestures.panSpeed");
+                    // Fingers that rest 100 ms or more before lifting end at speed 0 (Gestures.cpp, kRestMicroseconds): a
+                    // slow runner can delay the lift that long. The timestamps the pan sees are not the send times, so
+                    // close to 100 ms either outcome is right.
+                    const double rest = sent.size() > kMoves + 1 ? sent[kMoves + 1] - sent[kMoves] : 0;
+                    const bool keptSpeed = std::abs(endSpeed - end) <= 0.2 * end;
+                    const bool endOk = rest > 110 ? endSpeed == 0 : rest >= 90 ? keptSpeed || endSpeed == 0 : keptSpeed;
                     record(name,
                            met && probeNumber("gestures.panTouches") == 2 && closeTo(probeNumber("gestures.panX"), 0) && closeTo(probeNumber("gestures.panY"), 60) &&
-                               std::abs(endSpeed - end) <= 0.2 * end && topSpeed <= 1.2 * fastest,
-                           format("states \"%s\", most touches %.0f, translation %.1f, %.1f; speed at the end %.0f pt/s (the fingers' %.0f), top speed %.0f "
-                                  "(the fingers' %.0f)",
+                               endOk && topSpeed <= 1.2 * fastest,
+                           format("states \"%s\", most touches %.0f, translation %.1f, %.1f; speed at the end %.0f pt/s (the fingers' %.0f, lifted %.0f ms "
+                                  "after the last move), top speed %.0f (the fingers' %.0f)",
                                   appended("gestures.pan", before).c_str(), probeNumber("gestures.panTouches"), probeNumber("gestures.panX"),
-                                  probeNumber("gestures.panY"), endSpeed, end, topSpeed, fastest) +
+                                  probeNumber("gestures.panY"), endSpeed, end, rest, topSpeed, fastest) +
+                               waited(met));
+                    next();
+                  });
+                });
+  }
+
+  void checkPanTwoFingersRest(Done done) {
+    // The same drag back up, resting 160 ms before the fingers lift: a pan that ends at rest reports speed 0.
+    const std::string before = probeString("gestures.pan");
+    auto* puck = gesturePuck();
+    const std::string name = "gestures: a two-finger drag that rests before lifting ends at speed 0";
+    gestureStep(name, pointerScript(PT_TOUCH, {pointIn(*puck, 0.3, 0.5), pointIn(*puck, 0.7, 0.5)}, {0, -pixels(60)}, 0, 16, false, 10),
+                [this, done] { checkPuckTap(done); }, [this, name, before](Done next) {
+                  waitUntil([before] { return appended("gestures.pan", before).ends_with("ended"); }, [this, next, name, before](bool met) {
+                    const double endSpeed = probeNumber("gestures.panEndSpeed");
+                    record(name, met && closeTo(probeNumber("gestures.panY"), -60) && endSpeed == 0 && probeNumber("gestures.panSpeed") > 0,
+                           format("states \"%s\", translation %.1f, %.1f, speed at the end %.0f pt/s, top speed %.0f", appended("gestures.pan", before).c_str(),
+                                  probeNumber("gestures.panX"), probeNumber("gestures.panY"), endSpeed, probeNumber("gestures.panSpeed")) +
                                waited(met));
                     next();
                   });
@@ -2331,13 +2381,31 @@ private:
 
   /** A mouse drag on an empty part of the area pans it, then a click on the card taps it; then `next`. */
   void checkMouseAreaAndCard(const std::string& after, Done next) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
     auto* area = gestureArea();
     const std::string before = probeString("gestures.area");
-    const std::string name = "gestures: " + after + ", a mouse drag on the area pans it";
-    mouseStep(name, mouseDrag(pointIn(*area, 0.08, 0.9), pointIn(*area, 0.3, 0.9), 8), next, [this, name, before, after](Done next) {
-      waitUntil([before] { return appended("gestures.area", before).ends_with("ended"); }, [this, next, name, before, after](bool met) {
+    const std::string name = "gestures: " + after + ", a mouse drag on the area pans it, with a speed";
+    // The frame ids of the mouse moves the area sees: the pan's velocity takes one sample per frame id.
+    auto frames = std::make_shared<std::vector<uint32_t>>();
+    auto element = area->native().element;
+    auto handler = winrt::box_value(xaml::Input::PointerEventHandler([frames](auto&&, const xaml::Input::PointerRoutedEventArgs& args) {
+      if (args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse) {
+        frames->push_back(args.GetCurrentPoint(nullptr).FrameId());
+      }
+    }));
+    element.AddHandler(xaml::UIElement::PointerMovedEvent(), handler, true);
+    mouseStep(name, mouseDrag(pointIn(*area, 0.08, 0.9), pointIn(*area, 0.3, 0.9), 8), next, [this, name, before, after, frames, element, handler](Done next) {
+      waitUntil([before] { return appended("gestures.area", before).ends_with("ended"); }, [this, next, name, before, after, frames, element, handler](bool met) {
+        element.RemoveHandler(xaml::UIElement::PointerMovedEvent(), handler);
         const auto states = appended("gestures.area", before);
-        record(name, met && states.starts_with("began,changed"), format("area pan states \"%s\"", states.c_str()) + waited(met));
+        std::vector<uint32_t> distinct = *frames;
+        std::sort(distinct.begin(), distinct.end());
+        distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
+        const double speed = probeNumber("gestures.areaSpeed");
+        record(name, met && states.starts_with("began,changed") && speed > 0,
+               format("area pan states \"%s\", top speed %.0f pt/s; %zu mouse moves with %zu distinct frame ids", states.c_str(), speed, frames->size(),
+                      distinct.size()) +
+                   waited(met));
         const double taps = probeNumber("gestures.cardTaps");
         const std::string click = "gestures: " + after + ", a click on another view taps it";
         mouseStep(click, mouseClick(pointIn(*gestureCard(), 0.5, 0.5)), next, [this, click, taps](Done next) {
@@ -2753,6 +2821,214 @@ private:
                   });
   }
 
+  // ------------------------------------------------------------------------------------------- Nesting
+  /** The Nesting tab's list item showing `Item <name>` (it has a tap), the list around the items (a pan), its text
+   field (a tap of its own), and the view with a tap and a pan around its scroll view. */
+  static WinView* nestingItem(const std::string& name) {
+    auto* label = findLabel("Item " + name);
+    return label == nullptr || hiddenInTree(*label) ? nullptr : label->parentView().get();
+  }
+  static WinView* nestingList() {
+    auto* item = nestingItem("A");
+    return item == nullptr ? nullptr : item->parentView().get();
+  }
+  static WinView* nestingInput() {
+    return findVisible("TextInput", 0);
+  }
+  static WinView* nestingLine() {
+    auto* label = findLabel("Line 2");
+    return label == nullptr || hiddenInTree(*label) ? nullptr : label->parentView().get();
+  }
+  static WinView* nestingOuter() {
+    auto* scroll = findVisible("ScrollView", 0);
+    return scroll == nullptr ? nullptr : scroll->parentView().get();
+  }
+
+  /** Whether a XAML hit test at the centre of `view` reaches it (or an element inside it): the screen is shown there. */
+  static bool hitsView(WinView& view) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    auto element = view.native().element;
+    const auto size = element.ActualSize();
+    const auto centre = element.TransformToVisual(nullptr).TransformPoint({size.x / 2, size.y / 2});
+    for (auto hit : xaml::Media::VisualTreeHelper::FindElementsInHostCoordinates(centre, AppHost::rootWindow()->native().host, false)) {
+      for (xaml::DependencyObject node = hit; node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
+        if (node == element) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return false;
+  }
+
+  void checkNesting(Done done) {
+    selectTab(
+        L"Nesting",
+        [] {
+          auto* list = nestingList();
+          return list != nullptr && list->frame().width > 0 && nestingInput() != nullptr && nestingLine() != nullptr && nestingOuter() != nullptr &&
+                 probeString("nesting.order") == "ABC" && hitsView(*nestingItem("A"));
+        },
+        [this, done](bool met) {
+          if (!met) {
+            record("nesting: the Nesting tab shows its list, text field and scroll view", false, "not shown" + waited(met));
+            done();
+            return;
+          }
+          checkReorderTouch(done);
+        });
+  }
+
+  /** A drag of the list's first item, which React moves to the end while the list's pan is on: the pan carries on. */
+  void checkReorder(const std::string& device, const std::string& expectedOrder, std::function<void(Done, std::function<void(Done)>)> drag, Done next) {
+    const std::string before = probeString("nesting.listPan");
+    const double reorders = probeNumber("nesting.reorders");
+    const auto error = actInJs("nestingReorderOnPan", {});
+    const std::string name = "nesting: React moving the pressed item of a list with a pan does not cancel the pan (" + device + ")";
+    if (!error.empty()) {
+      record(name, false, error);
+      next();
+      return;
+    }
+    drag(next, [this, name, before, reorders, expectedOrder](Done next) {
+      waitUntil([before] {
+        const auto states = appended("nesting.listPan", before);
+        return states.ends_with("ended") || states.ends_with("cancelled");
+      },
+                [this, next, name, before, reorders, expectedOrder](bool met) {
+                  const auto states = appended("nesting.listPan", before);
+                  record(name,
+                         met && probeNumber("nesting.reorders") == reorders + 1 && probeString("nesting.order") == expectedOrder &&
+                             states.starts_with("began,changed") && states.ends_with("ended") && states.find("cancelled") == std::string::npos &&
+                             closeTo(probeNumber("nesting.listPanX"), 120) && closeTo(probeNumber("nesting.listPanY"), 30),
+                         format("pan states \"%s\", translation %.1f, %.1f, reorders %.0f -> %.0f, order %s", states.c_str(), probeNumber("nesting.listPanX"),
+                                probeNumber("nesting.listPanY"), reorders, probeNumber("nesting.reorders"), probeString("nesting.order").c_str()) +
+                             waited(met));
+                  next();
+                });
+    });
+  }
+
+  void checkReorderTouch(Done done) {
+    auto* item = nestingItem("A");
+    const auto start = pointIn(*item, 0.3, 0.5);
+    checkReorder(
+        "touch", "BCA",
+        [this, start](Done next, std::function<void(Done)> then) {
+          gestureStep("nesting: a touch drag on a list item that React moves", pointerScript(PT_TOUCH, {start}, {pixels(120), pixels(30)}, 0, 20), next,
+                      then);
+        },
+        [this, done] { checkReorderMouse(done); });
+  }
+
+  void checkReorderMouse(Done done) {
+    auto* item = nestingItem("B");
+    const auto start = pointIn(*item, 0.3, 0.5);
+    const POINT end{start.x + pixels(120), start.y + pixels(30)};
+    checkReorder(
+        "mouse", "CAB",
+        [this, start, end](Done next, std::function<void(Done)> then) {
+          mouseStep("nesting: a mouse drag on a list item that React moves", mouseDrag(start, end, 20), next, then);
+        },
+        [this, done] { checkInputOwnTap(done); });
+  }
+
+  void checkInputOwnTap(Done done) {
+    // A tap recognizer set on a text field itself: its text box takes the press, and the tap still fires.
+    auto* input = nestingInput();
+    const double taps = probeNumber("nesting.inputTaps");
+    const std::string name = "nesting: a tap recognizer on a text field itself fires for a touch tap";
+    gestureStep(name, pointerScript(PT_TOUCH, {pointIn(*input, 0.5, 0.5)}, {0, 0}, 2, 0), [this, done] { checkInputOwnClick(done); },
+                [this, name, taps](Done next) {
+                  waitUntil([taps] { return probeNumber("nesting.inputTaps") == taps + 1; }, [this, next, name, taps](bool met) {
+                    record(name, met, format("taps %.0f -> %.0f", taps, probeNumber("nesting.inputTaps")) + waited(met));
+                    next();
+                  });
+                });
+  }
+
+  void checkInputOwnClick(Done done) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    auto* input = nestingInput();
+    const double taps = probeNumber("nesting.inputTaps");
+    const std::string name = "nesting: a tap recognizer on a text field itself fires for a click";
+    // The pointer events the field's element sees, for the detail.
+    auto events = std::make_shared<std::string>();
+    auto element = input->native().element;
+    const auto tracer = [events](const char* kind) {
+      return winrt::box_value(xaml::Input::PointerEventHandler([events, kind](auto&&, const xaml::Input::PointerRoutedEventArgs& args) {
+        *events += std::string(kind) + (args.Handled() ? "(handled) " : " ");
+      }));
+    };
+    const std::vector<std::pair<xaml::RoutedEvent, winrt::Windows::Foundation::IInspectable>> handlers{
+        {xaml::UIElement::PointerPressedEvent(), tracer("pressed")},
+        {xaml::UIElement::PointerReleasedEvent(), tracer("released")},
+        {xaml::UIElement::PointerCaptureLostEvent(), tracer("captureLost")},
+        {xaml::UIElement::PointerCanceledEvent(), tracer("canceled")}};
+    for (const auto& [event, handler] : handlers) {
+      element.AddHandler(event, handler, true);
+    }
+    mouseStep(name, mouseClick(pointIn(*input, 0.5, 0.5)), [this, done] { checkOuterTouchTap(done); }, [this, name, taps, events, element, handlers](Done next) {
+      waitUntil([taps] { return probeNumber("nesting.inputTaps") == taps + 1; }, [this, next, name, taps, events, element, handlers](bool met) {
+        for (const auto& [event, handler] : handlers) {
+          element.RemoveHandler(event, handler);
+        }
+        record(name, met, format("taps %.0f -> %.0f; events %s", taps, probeNumber("nesting.inputTaps"), events->c_str()) + waited(met));
+        next();
+      });
+    });
+  }
+
+  /** A tap on the scroll view's content taps the view around the scroll view. */
+  void checkOuterTap(const std::string& device, bool mouse, Done next) {
+    const double taps = probeNumber("nesting.outerTaps");
+    const std::string name = "nesting: a " + device + " tap inside a scroll view's content taps the view around it";
+    const auto point = pointIn(*nestingLine(), 0.5, 0.5);
+    const auto then = [this, name, taps](Done next) {
+      waitUntil([taps] { return probeNumber("nesting.outerTaps") == taps + 1; }, [this, next, name, taps](bool met) {
+        record(name, met, format("taps %.0f -> %.0f", taps, probeNumber("nesting.outerTaps")) + waited(met));
+        next();
+      });
+    };
+    if (mouse) {
+      mouseStep(name, mouseClick(point), next, then);
+    } else {
+      gestureStep(name, pointerScript(PT_TOUCH, {point}, {0, 0}, 2, 0), next, then);
+    }
+  }
+
+  /** A sideways drag on the content of a scroll view that only scrolls vertically pans the view around it. */
+  void checkOuterPan(const std::string& device, bool mouse, Done next) {
+    const std::string before = probeString("nesting.outerPan");
+    const std::string name = "nesting: a " + device + " drag sideways inside a vertical scroll view pans the view around it";
+    const auto start = pointIn(*nestingLine(), 0.2, 0.5);
+    const POINT end{start.x + pixels(120), start.y};
+    const auto then = [this, name, before](Done next) {
+      waitUntil([before] {
+        const auto states = appended("nesting.outerPan", before);
+        return states.ends_with("ended") || states.ends_with("cancelled") || states.ends_with("failed");
+      },
+                [this, next, name, before](bool met) {
+                  const auto states = appended("nesting.outerPan", before);
+                  record(name, met && states.starts_with("began,changed") && states.ends_with("ended"), format("pan states \"%s\"", states.c_str()) + waited(met));
+                  next();
+                });
+    };
+    if (mouse) {
+      mouseStep(name, mouseDrag(start, end, 12), next, then);
+    } else {
+      gestureStep(name, pointerScript(PT_TOUCH, {start}, {end.x - start.x, 0}, 0, 12), next, then);
+    }
+  }
+
+  void checkOuterTouchTap(Done done) {
+    checkOuterTap("touch", false, [this, done] {
+      checkOuterTap("mouse", true, [this, done] {
+        checkOuterPan("touch", false, [this, done] { checkOuterPan("mouse", true, done); });
+      });
+    });
+  }
+
   // ------------------------------------------------------------------------------------------- ScrollView
   static WinView* scrollList() {
     return findVisible("ScrollView", 0);
@@ -3076,9 +3352,41 @@ private:
                                outcome.detail + format(", selection %.0f-%.0f, %.0f -> %.0f selection events", range ? range->start : -1.0,
                                                        range ? range->end : -1.0, selections, probeNumber("input.nameSelections")) +
                                    waited(met));
-                        checkInputComposition(done, name);
+                        checkInputCompositionOrder(done, name);
                       });
           });
+    });
+  }
+
+  void checkInputCompositionOrder(Done done, std::shared_ptr<margelo::nitro::renderer::HybridTextInput> name) {
+    // Composing keystrokes in the order XAML raises their events: TextChanged, then the TextCompositionChanged with the
+    // new marked range (simulated: no IME is installed). Each keystroke reaches selection listeners with its marked range,
+    // then text listeners once, with the same range, as on iOS.
+    const auto original = name->getText();
+    auto box = name->native().textBox;
+    name->compositionStarted(0, 0);
+    const std::string started = probeString("input.nameEvents");
+    box.Text(L"k");
+    name->textChanged();
+    name->compositionChanged(0, 1);
+    const std::string first = probeString("input.nameEvents");
+    box.Text(L"ka");
+    name->textChanged();
+    name->compositionChanged(0, 2);
+    const std::string second = probeString("input.nameEvents");
+    name->compositionEnded();
+    const auto since = [](const std::string& now, const std::string& before) { return now.rfind(before, 0) == 0 ? now.substr(before.size()) : now; };
+    const std::string firstEvents = since(first, started);
+    const std::string secondEvents = since(second, first);
+    record("input: a composing keystroke reaches selection listeners with its marked range, and text listeners once",
+           firstEvents == "selection 0-1;text 0-1;" && secondEvents == "selection 0-2;text 0-2;",
+           "first keystroke \"" + firstEvents + "\", second \"" + secondEvents + "\"");
+    // The composition's end settles from UI-thread tasks: this one runs after them.
+    auto settled = std::make_shared<bool>(false);
+    margelo::nitro::windows::enqueueOnUIThread([settled] { *settled = true; });
+    waitUntil([settled] { return *settled; }, [this, done, name, original](bool) {
+      name->setText(original);
+      checkInputComposition(done, name);
     });
   }
 
@@ -3159,23 +3467,39 @@ private:
   }
 
   void checkAltGr(HWND site, Done done) {
-    // AltGr is right Alt reported with left Ctrl: it types characters, so AltGr+K is a K, not Ctrl+Alt+K. Left Ctrl
-    // with left Alt is Ctrl+Alt.
+    // AltGr is right Alt reported with left Ctrl: on a layout that has it (German, emulated here), it types characters,
+    // so AltGr+K is a K, not Ctrl+Alt+K. Left Ctrl with left Alt is Ctrl+Alt.
+    const bool realLayout = HybridWindow::layoutHasAltGr();
+    HybridWindow::setTestLayoutHasAltGr(true);
     const double k = probeNumber("keys.k");
     const double controlAltK = probeNumber("keys.controlAltK");
     pressHolding(
         site, 'K', {VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU}, [k] { return probeNumber("keys.k") == k + 1; },
-        [this, site, done, k, controlAltK](bool met) {
+        [this, site, done, k, controlAltK, realLayout](bool met) {
           record("keys: AltGr+K is a K, not a Ctrl+Alt+K shortcut", met && probeNumber("keys.controlAltK") == controlAltK,
                  format("K %.0f -> %.0f, Ctrl+Alt+K %.0f -> %.0f", k, probeNumber("keys.k"), controlAltK, probeNumber("keys.controlAltK")) + waited(met));
           const double plain = probeNumber("keys.k");
           pressHolding(
               site, 'K', {VK_CONTROL, VK_LCONTROL, VK_MENU, VK_LMENU}, [controlAltK] { return probeNumber("keys.controlAltK") == controlAltK + 1; },
-              [this, done, plain, controlAltK](bool met) {
+              [this, site, done, plain, controlAltK, realLayout](bool met) {
                 record("keys: left Ctrl with left Alt and K reaches a Ctrl+Alt+K listener", met && probeNumber("keys.k") == plain,
                        format("Ctrl+Alt+K %.0f -> %.0f, K %.0f -> %.0f", controlAltK, probeNumber("keys.controlAltK"), plain, probeNumber("keys.k")) +
                            waited(met));
-                done();
+                // A layout without AltGr (US English): left Ctrl with right Alt is a Ctrl+Alt shortcut.
+                HybridWindow::setTestLayoutHasAltGr(false);
+                const double before = probeNumber("keys.controlAltK");
+                const double plainBefore = probeNumber("keys.k");
+                pressHolding(
+                    site, 'K', {VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU}, [before] { return probeNumber("keys.controlAltK") == before + 1; },
+                    [this, done, before, plainBefore, realLayout](bool met) {
+                      HybridWindow::setTestLayoutHasAltGr(std::nullopt);
+                      record("keys: on a layout without AltGr, left Ctrl with right Alt and K reaches a Ctrl+Alt+K listener",
+                             met && probeNumber("keys.k") == plainBefore,
+                             format("Ctrl+Alt+K %.0f -> %.0f, K %.0f -> %.0f; this PC's layout %s AltGr", before, probeNumber("keys.controlAltK"), plainBefore,
+                                    probeNumber("keys.k"), realLayout ? "has" : "has no") +
+                                 waited(met));
+                      done();
+                    });
               });
         });
   }

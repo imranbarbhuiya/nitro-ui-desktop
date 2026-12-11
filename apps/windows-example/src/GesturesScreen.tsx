@@ -113,8 +113,10 @@ export function GesturesScreen() {
   const [areaVersion, setAreaVersion] = useState(0)
   const areaGestures = useMemo(() => {
     const pan = new PanGestureRecognizer()
-    pan.onPan = (recognizer) => {
+    pan.onPan = (recognizer, view) => {
       record('area', recognizer.state)
+      const velocity = recognizer.velocity(view)
+      probeState.gestures.areaSpeed = recognizer.state === GestureRecognizerState.Began ? 0 : Math.max(probeState.gestures.areaSpeed, Math.hypot(velocity.x, velocity.y))
       if (recognizer.state === GestureRecognizerState.Began && replaceArea.current) {
         replaceArea.current = false
         setAreaVersion((version) => version + 1)
