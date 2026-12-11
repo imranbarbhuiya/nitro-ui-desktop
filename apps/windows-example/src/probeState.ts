@@ -41,6 +41,12 @@ export const probeState = {
     panSpeed: 0,
     panTouches: 0,
   },
+  keys: {
+    /** Presses the root controller's key listeners saw: K, Ctrl+K (`command`), Escape. */
+    k: 0,
+    commandK: 0,
+    escape: 0,
+  },
   motion: {
     /** The Motion box's model values after the latest action. */
     opacity: 1,

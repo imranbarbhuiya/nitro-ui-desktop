@@ -626,6 +626,7 @@ public:
         [this](Done done) { checkLinkLaunch(std::move(done)); },
         [this](Done done) { checkScroll(std::move(done)); },
         [this](Done done) { checkInput(std::move(done)); },
+        [this](Done done) { checkKeys(std::move(done)); },
         [this](Done done) { checkGestures(std::move(done)); },
         [this](Done done) { checkMotion(std::move(done)); },
         [this](Done done) { checkJs(std::move(done)); },
@@ -2281,6 +2282,90 @@ private:
                              waited(met));
                   screenshot(WinContext::isDark() ? L"input-dark.png" : L"input-light.png", std::move(done));
                 });
+    });
+  }
+
+  /** Presses `key` with Ctrl held, as far as this thread can tell: its key state says Ctrl is down until `then`. */
+  void pressWithControl(HWND site, UINT key, std::function<bool()> handled, std::function<void(bool)> then) {
+    BYTE state[256];
+    GetKeyboardState(state);
+    state[VK_CONTROL] |= 0x80;
+    state[VK_LCONTROL] |= 0x80;
+    SetKeyboardState(state);
+    postKey(site, key);
+    waitUntil(std::move(handled), [then = std::move(then)](bool met) {
+      BYTE state[256];
+      GetKeyboardState(state);
+      state[VK_CONTROL] &= 0x7f;
+      state[VK_LCONTROL] &= 0x7f;
+      SetKeyboardState(state);
+      then(met);
+    });
+  }
+
+  void checkKeys(Done done) {
+    // ViewController.addOnKeyPressedListener on the root controller (src/selfTestProbe.ts): K, Ctrl+K and Escape, sent as
+    // keyboard messages to this window. No text input has focus first.
+    const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+    if (auto* name = textInput(0)) {
+      name->blur();
+    }
+    const double k = probeNumber("keys.k");
+    const double commandK = probeNumber("keys.commandK");
+    const double escape = probeNumber("keys.escape");
+    postKey(site, 'K');
+    postKey(site, VK_ESCAPE);
+    waitUntil([k, escape] { return probeNumber("keys.k") == k + 1 && probeNumber("keys.escape") == escape + 1; },
+              [this, done, site, k, commandK, escape](bool met) {
+                record("keys: a key listener gets K and Escape (by its iOS name), and a Ctrl+K listener does not fire for K",
+                       met && probeNumber("keys.commandK") == commandK,
+                       format("K %.0f -> %.0f, Escape %.0f -> %.0f, Ctrl+K %.0f -> %.0f", k, probeNumber("keys.k"), escape, probeNumber("keys.escape"),
+                              commandK, probeNumber("keys.commandK")) +
+                           waited(met));
+                pressWithControl(
+                    site, 'K', [commandK] { return probeNumber("keys.commandK") == commandK + 1; },
+                    [this, done, site, k](bool met) {
+                      const double plain = probeNumber("keys.k");
+                      record("keys: a listener with the command modifier gets Ctrl+K, and the K listener does not",
+                             met && plain == k + 1,
+                             format("Ctrl+K fired %s, K %.0f -> %.0f", met ? "yes" : "no", k + 1, plain) + waited(met));
+                      checkKeysWhileTyping(done, site);
+                    });
+              });
+  }
+
+  void checkKeysWhileTyping(Done done, HWND site) {
+    // With a text input focused, a plain K is typing: only shortcuts with Ctrl or Alt reach the listeners.
+    auto* name = textInput(0);
+    if (name == nullptr || !name->focus()) {
+      record("keys: while a text input has focus, only Ctrl and Alt shortcuts reach key listeners", false, "the name field cannot take focus");
+      done();
+      return;
+    }
+    const auto text = name->getText();
+    const double k = probeNumber("keys.k");
+    const double commandK = probeNumber("keys.commandK");
+    postKey(site, 'K');
+    // The plain K types into the field; Ctrl goes down only once it has, so the K is not read as Ctrl+K.
+    waitUntil([name, text] { return name->getText() != text; }, [this, done, site, name, text, k, commandK](bool typed) {
+      if (!typed) {
+        record("keys: while a text input has focus, only Ctrl and Alt shortcuts reach key listeners", false,
+               "the plain K did not reach the name field" + waited(typed));
+        name->setText(text);
+        name->blur();
+        done();
+        return;
+      }
+      pressWithControl(
+          site, 'K', [commandK] { return probeNumber("keys.commandK") == commandK + 1; },
+          [this, done, name, text, k](bool met) {
+            record("keys: while a text input has focus, only Ctrl and Alt shortcuts reach key listeners", met && probeNumber("keys.k") == k,
+                   format("K typed into the field, Ctrl+K fired %s, K listener %.0f -> %.0f", met ? "yes" : "no", k, probeNumber("keys.k")) +
+                       waited(met));
+            name->setText(text);
+            name->blur();
+            done();
+          });
     });
   }
 

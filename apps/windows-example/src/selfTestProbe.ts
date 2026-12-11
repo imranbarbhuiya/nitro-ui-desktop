@@ -55,6 +55,16 @@ export function installSelfTestProbe(controller: ViewController): void {
   setTimeout(() => {
     timerFired = true
   }, 10)
+  // Key listeners on the root controller, which the native self-test presses through the window.
+  controller.addOnKeyPressedListener('K', [], () => {
+    probeState.keys.k++
+  })
+  controller.addOnKeyPressedListener('k', ['command'], () => {
+    probeState.keys.commandK++
+  })
+  controller.addOnKeyPressedListener('UIKeyInputEscape', [], () => {
+    probeState.keys.escape++
+  })
 
   let links: LinkOutcome[] = []
   const checkLinks = (): void => {
