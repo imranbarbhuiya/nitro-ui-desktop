@@ -1,6 +1,6 @@
 import { Linking } from 'nitro-links'
 import { Platform } from 'nitro-ui-core'
-import { Appearance, Application, type ViewController } from 'nitro-ui-renderer'
+import { Appearance, Application, Keyboard, type ViewController } from 'nitro-ui-renderer'
 import { runNetworkTests, startInFlightNetworking } from './networkTests'
 import { runWindowsNetworkChecks, startFetchLifetimes } from './networkTests/windowsChecks'
 import { probeActions, probeState } from './probeState'
@@ -117,6 +117,17 @@ export function installSelfTestProbe(controller: ViewController): void {
   probeActions.reloadTwice = () => {
     Application.reloadRuntime()
     Application.reloadRuntime()
+  }
+  // Keyboard.dismiss() from JS with no input event behind it (as a timer or a network callback would call it).
+  probeActions.dismissKeyboard = () => {
+    Keyboard.dismiss().then(
+      () => {
+        probeState.input.dismissed++
+      },
+      (error: unknown) => {
+        probeState.input.dismissError = String(error)
+      },
+    )
   }
   // The networking suite against the test server's ports, and work left open for a reload or the exit to cancel.
   probeActions.networkTests = (port = 0, rawHeadersPort = 0) => {

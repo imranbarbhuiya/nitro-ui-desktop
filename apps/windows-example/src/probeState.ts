@@ -24,8 +24,9 @@ export const probeState = {
     codeEdits: 0,
     code: '',
     notes: '',
-    /** Keyboard.dismiss() calls that resolved. */
+    /** Keyboard.dismiss() calls that resolved, and the error of the last one that rejected. */
     dismissed: 0,
+    dismissError: '',
   },
   gestures: {
     /** The states each recognizer reported, comma-separated (`began,changed,ended`). */

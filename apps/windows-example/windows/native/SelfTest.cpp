@@ -3797,25 +3797,133 @@ private:
     });
   }
 
+  /**
+   Where keyboard focus is, for a check's detail: the XAML element focused in the main window (its class, and its
+   automation name or placeholder), and whether the window is in the foreground.
+   */
+  static std::string focusDescription() {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    std::string where = "nothing";
+    try {
+      auto root = AppHost::rootView()->native().element.XamlRoot();
+      auto focused = root == nullptr ? nullptr : xaml::Input::FocusManager::GetFocusedElement(root);
+      if (focused != nullptr) {
+        where = winrt::to_string(winrt::get_class_name(focused));
+        std::wstring label;
+        if (auto element = focused.try_as<xaml::DependencyObject>()) {
+          label = xaml::Automation::AutomationProperties::GetName(element).c_str();
+        }
+        if (auto box = focused.try_as<xaml::Controls::TextBox>(); box != nullptr && label.empty()) {
+          label = box.PlaceholderText().c_str();
+        }
+        if (!label.empty()) {
+          where += " \"" + winrt::to_string(label) + "\"";
+        }
+      }
+    } catch (const winrt::hresult_error& error) {
+      where = "unknown (" + winrt::to_string(error.message()) + ")";
+    }
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    return "focus on " + where + ", window " + (GetForegroundWindow() == window ? "in the foreground" : "not in the foreground");
+  }
+
+  /** Brings the main window to the front (it is this process's, so it may) and returns whether it is there. */
+  static bool bringToFront() {
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    if (GetForegroundWindow() != window) {
+      SetForegroundWindow(window);
+    }
+    return GetForegroundWindow() == window;
+  }
+
+  /**
+   No text input focused, as the key checks need: ends editing in each focused one. Returns what is not so (with where
+   focus is), or empty.
+   */
+  static std::string clearTextFocus() {
+    for (const auto& input : margelo::nitro::renderer::HybridTextInput::focusedInputs()) {
+      input->blur();
+    }
+    if (!margelo::nitro::renderer::HybridTextInput::focusedInputs().empty()) {
+      return "a text input kept focus before the check (" + focusDescription() + ")";
+    }
+    return {};
+  }
+
   void checkInputFocus(Done done) {
     auto* name = textInput(0);
+    bringToFront();
     const bool focused = name->focus() && name->getIsFocused();
     const bool blurred = name->blur() && !name->getIsFocused();
     record("input: focus() and blur() move keyboard focus", focused && blurred,
-           format("focus %s, blur %s", focused ? "ok" : "failed", blurred ? "ok" : "failed"));
+           format("focus %s, blur %s", focused ? "ok" : "failed", blurred ? "ok" : "failed") + (focused && blurred ? "" : "; " + focusDescription()));
+    checkDismiss(done);
+  }
+
+  void checkDismiss(Done done) {
     // The Dismiss keyboard button calls Keyboard.dismiss(), which ends editing in the focused field.
+    const std::string name = "input: Keyboard.dismiss() ends editing and resolves";
     auto notes = textInputRef(2);
-    notes->focus();
+    const bool front = bringToFront();
+    if (notes == nullptr || !notes->focus() || !notes->getIsFocused()) {
+      record(name, false, "the notes field could not take focus first; " + focusDescription());
+      checkDismissInactive(done);
+      return;
+    }
     const double dismissed = probeNumber("input.dismissed");
-    actThroughUia(AppHost::rootWindow()->native().hwnd, L"Dismiss keyboard", true, UiaAction::Invoke, [this, done, notes, dismissed](UiaResult result) {
+    actThroughUia(AppHost::rootWindow()->native().hwnd, L"Dismiss keyboard", true, UiaAction::Invoke, [this, done, name, notes, dismissed, front](UiaResult result) {
       waitUntil([notes, dismissed] { return probeNumber("input.dismissed") > dismissed && !notes->getIsFocused(); },
-                [this, done, notes, dismissed, result](bool met) {
-                  record("input: Keyboard.dismiss() ends editing and resolves",
-                         result.found && probeNumber("input.dismissed") > dismissed && !notes->getIsFocused(),
+                [this, done, name, notes, dismissed, front, result](bool met) {
+                  const bool passed = result.found && probeNumber("input.dismissed") > dismissed && !notes->getIsFocused();
+                  record(name, passed,
                          format("button %s, %.0f -> %.0f dismissals, notes focused: %s", result.found ? "invoked" : "not found", dismissed,
                                 probeNumber("input.dismissed"), notes->getIsFocused() ? "yes" : "no") +
-                             waited(met));
-                  screenshot(WinContext::isDark() ? L"input-dark.png" : L"input-light.png", std::move(done));
+                             (passed ? "" : std::string("; ") + focusDescription() + (front ? "" : " (it could not be brought to the front first)")) + waited(met));
+                  checkDismissInactive(done);
+                });
+    });
+  }
+
+  void checkDismissInactive(Done done) {
+    // The notes field focused, then another window (the self-test's own) comes to the front: XAML raises LostFocus on the
+    // field some time later but keeps it focused, and it has the keyboard again once the window is activated.
+    // Keyboard.dismiss(), called from JS with no input event behind it (as a timer would), must end editing there too,
+    // and the field must not take focus back when the window comes to the front again.
+    const std::string name = "input: Keyboard.dismiss() from JS ends editing in a window that is not in the foreground";
+    auto notes = textInputRef(2);
+    bringToFront();
+    if (notes == nullptr || !notes->focus() || !notes->getIsFocused()) {
+      record(name, false, "the notes field could not take focus first; " + focusDescription());
+      screenshot(WinContext::isDark() ? L"input-dark.png" : L"input-light.png", std::move(done));
+      return;
+    }
+    RECT bounds{};
+    GetWindowRect(AppHost::rootWindow()->native().hwnd, &bounds);
+    const HWND popup = openPopup({bounds.left + 120, bounds.top + 60});
+    AppHost::after(600, [this, done, name, notes, popup] {
+      const bool behind = GetForegroundWindow() != AppHost::rootWindow()->native().hwnd;
+      const bool stillFocused = notes->getIsFocused();
+      const std::string before = focusDescription();
+      const double dismissed = probeNumber("input.dismissed");
+      const auto error = actInJs("dismissKeyboard", {});
+      waitUntil([notes, dismissed] { return probeNumber("input.dismissed") > dismissed && !notes->getIsFocused(); },
+                [this, done, name, notes, popup, behind, stillFocused, before, dismissed, error](bool met) {
+                  const bool passed = error.empty() && behind && stillFocused && probeNumber("input.dismissed") > dismissed && !notes->getIsFocused();
+                  const std::string rejected = probeString("input.dismissError");
+                  record(name, passed,
+                         format("before: %s, notes focused behind it: %s; %.0f -> %.0f dismissals, notes focused after: %s", before.c_str(),
+                                stillFocused ? "yes" : "no", dismissed, probeNumber("input.dismissed"), notes->getIsFocused() ? "yes" : "no") +
+                             (error.empty() ? "" : "; " + error) + (rejected.empty() ? "" : "; rejected: " + rejected) +
+                             (passed ? "" : "; now " + focusDescription()) + waited(met));
+                  if (popup != nullptr) {
+                    DestroyWindow(popup);
+                  }
+                  bringToFront();
+                  AppHost::after(300, [this, done, notes] {
+                    record("input: after a dismissal in the background, the field does not take focus back when the window comes to the front",
+                           !notes->getIsFocused(), focusDescription());
+                    screenshot(WinContext::isDark() ? L"input-dark.png" : L"input-light.png", std::move(done));
+                  });
                 });
     });
   }
@@ -3853,13 +3961,17 @@ private:
     // so AltGr+K is a K, not Ctrl+Alt+K. Left Ctrl with left Alt is Ctrl+Alt.
     const bool realLayout = HybridWindow::layoutHasAltGr();
     HybridWindow::setTestLayoutHasAltGr(true);
+    bringToFront();
+    const std::string unready = clearTextFocus();
     const double k = probeNumber("keys.k");
     const double controlAltK = probeNumber("keys.controlAltK");
     pressHolding(
         site, 'K', {VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU}, [k] { return probeNumber("keys.k") == k + 1; },
-        [this, site, done, k, controlAltK, realLayout](bool met) {
-          record("keys: AltGr+K is a K, not a Ctrl+Alt+K shortcut", met && probeNumber("keys.controlAltK") == controlAltK,
-                 format("K %.0f -> %.0f, Ctrl+Alt+K %.0f -> %.0f", k, probeNumber("keys.k"), controlAltK, probeNumber("keys.controlAltK")) + waited(met));
+        [this, site, done, k, controlAltK, realLayout, unready](bool met) {
+          const bool passed = met && probeNumber("keys.controlAltK") == controlAltK;
+          record("keys: AltGr+K is a K, not a Ctrl+Alt+K shortcut", passed,
+                 format("K %.0f -> %.0f, Ctrl+Alt+K %.0f -> %.0f", k, probeNumber("keys.k"), controlAltK, probeNumber("keys.controlAltK")) +
+                     failureDetail(passed, unready) + waited(met));
           const double plain = probeNumber("keys.k");
           pressHolding(
               site, 'K', {VK_CONTROL, VK_LCONTROL, VK_MENU, VK_LMENU}, [controlAltK] { return probeNumber("keys.controlAltK") == controlAltK + 1; },
@@ -3890,31 +4002,46 @@ private:
     // ViewController.addOnKeyPressedListener on the root controller (src/selfTestProbe.ts): K, Ctrl+K and Escape, sent as
     // keyboard messages to this window. No text input has focus first.
     const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
-    if (auto* name = textInput(0)) {
-      name->blur();
-    }
+    bringToFront();
+    const std::string unready = clearTextFocus();
     const double k = probeNumber("keys.k");
     const double commandK = probeNumber("keys.commandK");
     const double escape = probeNumber("keys.escape");
     postKey(site, 'K');
     postKey(site, VK_ESCAPE);
     waitUntil([k, escape] { return probeNumber("keys.k") == k + 1 && probeNumber("keys.escape") == escape + 1; },
-              [this, done, site, k, commandK, escape](bool met) {
-                record("keys: a key listener gets K and Escape (by its iOS name), and a Ctrl+K listener does not fire for K",
-                       met && probeNumber("keys.commandK") == commandK,
+              [this, done, site, k, commandK, escape, unready](bool met) {
+                const bool passed = met && probeNumber("keys.commandK") == commandK;
+                record("keys: a key listener gets K and Escape (by its iOS name), and a Ctrl+K listener does not fire for K", passed,
                        format("K %.0f -> %.0f, Escape %.0f -> %.0f, Ctrl+K %.0f -> %.0f", k, probeNumber("keys.k"), escape, probeNumber("keys.escape"),
                               commandK, probeNumber("keys.commandK")) +
-                           waited(met));
-                pressWithControl(
-                    site, 'K', [commandK] { return probeNumber("keys.commandK") == commandK + 1; },
-                    [this, done, site, k](bool met) {
-                      const double plain = probeNumber("keys.k");
-                      record("keys: a listener with the command modifier gets Ctrl+K, and the K listener does not",
-                             met && plain == k + 1,
-                             format("Ctrl+K fired %s, K %.0f -> %.0f", met ? "yes" : "no", k + 1, plain) + waited(met));
-                      checkAltGr(site, [this, done, site] { checkKeysWhileTyping(done, site); });
-                    });
+                           failureDetail(passed, unready) + waited(met));
+                checkCommandK(site, [this, done, site] { checkAltGr(site, [this, done, site] { checkKeysWhileTyping(done, site); }); });
               });
+  }
+
+  /** For a key check that failed: what was not ready before it, and where focus is now. Empty when it passed. */
+  static std::string failureDetail(bool passed, const std::string& unready) {
+    if (passed) {
+      return {};
+    }
+    return "; " + (unready.empty() ? std::string() : unready + "; now ") + focusDescription();
+  }
+
+  void checkCommandK(HWND site, Done done) {
+    bringToFront();
+    const std::string unready = clearTextFocus();
+    const double k = probeNumber("keys.k");
+    const double commandK = probeNumber("keys.commandK");
+    pressWithControl(
+        site, 'K', [commandK] { return probeNumber("keys.commandK") == commandK + 1; },
+        [this, done, k, unready](bool met) {
+          const double plain = probeNumber("keys.k");
+          const bool passed = met && plain == k;
+          record("keys: a listener with the command modifier gets Ctrl+K, and the K listener does not", passed,
+                 format("Ctrl+K fired %s, K %.0f -> %.0f", met ? "yes" : "no", k, plain) + failureDetail(passed, unready) + waited(met));
+          done();
+        });
   }
 
   void checkKeysWhileTyping(Done done, HWND site) {
