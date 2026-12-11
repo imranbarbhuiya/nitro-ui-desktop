@@ -121,6 +121,16 @@ export const probeState = {
     screenJ: 0,
     presentedJ: 0,
   },
+  split: {
+    /** The routes on the Split tab's split navigator, the sidebar first: `Library,Item 1`. */
+    routes: '',
+    /** What `useSplitView` last told its screens. */
+    collapsed: false,
+    displayMode: '',
+    inspector: false,
+    /** Every display mode `onDisplayModeChange` reported, each followed by a comma. */
+    displayModeEvents: '',
+  },
   images: {
     /** Whether the Images screen shows the test server's images. */
     shown: false,

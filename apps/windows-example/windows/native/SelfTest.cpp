@@ -25,6 +25,8 @@
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
+#include <NitroUINavigation/HybridNavigationSharedElement.hpp>
+#include <NitroUINavigation/HybridNavigationSplit.hpp>
 #include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUINetworking/NetworkingDiagnostics.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
@@ -890,11 +892,18 @@ public:
         {"stackReplace", [this](Done done) { checkStackReplace(std::move(done)); }},
         {"stackPopToTop", [this](Done done) { checkStackPopToTop(std::move(done)); }},
         {"stackAnimationsOff", [this](Done done) { checkStackAnimationsOff(std::move(done)); }},
+        {"stackSharedElement", [this](Done done) { checkStackSharedElement(std::move(done)); }},
         {"stackSheet", [this](Done done) { checkStackSheet(std::move(done)); }},
         {"stackSheetLightDismiss", [this](Done done) { checkStackSheetLightDismiss(std::move(done)); }},
         {"stackSheetsStacked", [this](Done done) { checkStackSheetsStacked(std::move(done)); }},
         {"present", [this](Done done) { checkPresent(std::move(done)); }},
         {"presentFromPresenter", [this](Done done) { checkPresentFromPresenter(std::move(done)); }},
+        {"splitShown", [this](Done done) { checkSplitShown(std::move(done)); }},
+        {"splitDetail", [this](Done done) { checkSplitDetail(std::move(done)); }},
+        {"splitToggle", [this](Done done) { checkSplitToggle(std::move(done)); }},
+        {"splitCollapse", [this](Done done) { checkSplitCollapse(std::move(done)); }},
+        {"splitInspector", [this](Done done) { checkSplitInspector(std::move(done)); }},
+        {"splitPreferences", [this](Done done) { checkSplitPreferences(std::move(done)); }},
         {"inFlightReload", [this](Done done) { checkNetworkInFlight(1, "reload", std::move(done)); }},
         {"imagesAheadOfQueue", [this](Done done) { checkAheadOfQueue(std::move(done)); }},
         {"imagesInFlightReload", [this](Done done) { checkImagesInFlight(1, "reload", std::move(done)); }},
@@ -3357,6 +3366,98 @@ private:
     return found;
   }
 
+  using SharedBox = NavigationStack::SharedTransition::Box;
+
+  /** The top card's shared element "hero" in the stack's content area, or an empty box. */
+  static SharedBox heroOnTop() {
+    auto* stack = stackView();
+    if (stack == nullptr || stack->cards().empty()) {
+      return {};
+    }
+    auto* hero = margelo::nitro::navigation::HybridNavigationSharedElement::find(*stack->cards().back(), "hero");
+    if (hero == nullptr) {
+      return {};
+    }
+    auto element = hero->native().element.as<winrt::Microsoft::UI::Xaml::FrameworkElement>();
+    const auto bounds = element.TransformToVisual(stack->native().panel)
+                            .TransformBounds({0, 0, static_cast<float>(element.ActualWidth()), static_cast<float>(element.ActualHeight())});
+    return {bounds.X, bounds.Y, bounds.Width, bounds.Height};
+  }
+
+  /** The top card's hero at rest: no move or scale left on it, fully shown. */
+  static bool heroAtRest() {
+    auto* stack = stackView();
+    if (stack == nullptr || stack->cards().empty()) {
+      return false;
+    }
+    auto* hero = margelo::nitro::navigation::HybridNavigationSharedElement::find(*stack->cards().back(), "hero");
+    if (hero == nullptr) {
+      return false;
+    }
+    const auto element = hero->native().element;
+    const auto translation = element.Translation();
+    const auto scale = element.Scale();
+    return element.Opacity() == 1 && translation.x == 0 && translation.y == 0 && scale.x == 1 && scale.y == 1;
+  }
+
+  static bool sameBox(const SharedBox& a, const SharedBox& b) {
+    return std::abs(a.x - b.x) < 1 && std::abs(a.y - b.y) < 1 && std::abs(a.width - b.width) < 1 && std::abs(a.height - b.height) < 1;
+  }
+
+  static std::string boxText(const SharedBox& box) {
+    return format("%.0f,%.0f %.0fx%.0f", box.x, box.y, box.width, box.height);
+  }
+
+  void checkStackSharedElement(Done done) {
+    stackHome([this, done](bool home) {
+      // Where the home screen's hero is before the push; the transition starts there.
+      waitUntil([] { return heroOnTop().width > 0; }, [this, done, home](bool) {
+        const auto homeHero = heroOnTop();
+        const auto stats = NavigationStack::transitionStats();
+        actAndWait("stackHero", {}, [] { return routes() == "StackHome,Hero" && stackSettled() && cardsProblem().empty(); },
+                   [this, done, home, homeHero, stats](bool pushed, std::string pushError) {
+                     const auto now = NavigationStack::transitionStats();
+                     const auto last = NavigationStack::lastSharedTransition();
+                     const auto heroHero = heroOnTop();
+                     record("stack: pushing a screen with a sharedElementId moves the shared view from the screen below to its place, then leaves it at rest",
+                            home && pushed && now.shared == stats.shared + 1 && now.animated == stats.animated + 1 && last.id == "hero" && last.moved &&
+                                sameBox(last.from, homeHero) && sameBox(last.to, heroHero) && heroHero.width == 240 && heroHero.height == 120 &&
+                                heroAtRest(),
+                            format("shared transitions %zu -> %zu; moved %s from %s (home %s) to %s (Hero screen %s); at rest %s; ", stats.shared, now.shared,
+                                   last.moved ? "yes" : "no", boxText(last.from).c_str(), boxText(homeHero).c_str(), boxText(last.to).c_str(),
+                                   boxText(heroHero).c_str(), heroAtRest() ? "yes" : "no") +
+                                stackState() + pushError);
+                     const auto popStats = NavigationStack::transitionStats();
+                     actAndWait("stackPop", {}, atHome, [this, done, heroHero, popStats](bool popped, std::string popError) {
+                       const auto now = NavigationStack::transitionStats();
+                       const auto last = NavigationStack::lastSharedTransition();
+                       const auto homeHero = heroOnTop();
+                       record("stack: popping it moves the shared view back to the screen below",
+                              popped && now.shared == popStats.shared + 1 && last.moved && sameBox(last.from, heroHero) && sameBox(last.to, homeHero) &&
+                                  homeHero.width == 96 && heroAtRest(),
+                              format("shared transitions %zu -> %zu; moved %s from %s to %s (home %s); at rest %s; ", popStats.shared, now.shared,
+                                     last.moved ? "yes" : "no", boxText(last.from).c_str(), boxText(last.to).c_str(), boxText(homeHero).c_str(),
+                                     heroAtRest() ? "yes" : "no") +
+                                  stackState() + popError);
+                       // Without animation effects the screens change at once and nothing moves.
+                       HybridAnimator::overrideAnimationsEnabled(false);
+                       const auto offStats = NavigationStack::transitionStats();
+                       actAndWait("stackHero", {}, [] { return routes() == "StackHome,Hero" && stackSettled() && cardsProblem().empty(); },
+                                  [this, done, offStats](bool pushed, std::string error) {
+                                    const auto now = NavigationStack::transitionStats();
+                                    HybridAnimator::overrideAnimationsEnabled(true);
+                                    record("stack: with animation effects off the shared screen shows at once, nothing moving",
+                                           pushed && now.shared == offStats.shared && now.animated == offStats.animated && heroAtRest(),
+                                           format("shared %zu -> %zu, animated %zu -> %zu; ", offStats.shared, now.shared, offStats.animated, now.animated) +
+                                               stackState() + error);
+                                    stackHome([done](bool) { done(); });
+                                  });
+                     });
+                   });
+      });
+    });
+  }
+
   void checkStackSheet(Done done) {
     stackHome([this, done](bool home) {
       bringToFront();
@@ -3630,6 +3731,257 @@ private:
                            waited(met));
                 done();
               });
+  }
+
+  // ------------------------------------------------------------------------------------------- Split
+  // The Split tab (src/SplitExample.tsx): a library in the sidebar, items beside it with an inspector, a placeholder.
+  using NavigationSplit = margelo::nitro::navigation::HybridNavigationSplit;
+
+  static NavigationSplit* splitView() {
+    return dynamic_cast<NavigationSplit*>(findView([](WinView& view) { return std::string_view(view.typeName()) == "NavigationSplit"; }));
+  }
+
+  /** The screen's title, or its first label's text for the placeholder (which has no title). */
+  static std::string screenName(const std::shared_ptr<margelo::nitro::navigation::HybridNavigationScreen>& screen) {
+    if (screen == nullptr) {
+      return "none";
+    }
+    const auto title = screen->getTitle().value_or("");
+    if (!title.empty()) {
+      return title;
+    }
+    std::string text;
+    visit(*screen, [&](WinView& view, double, double) {
+      if (text.empty() && !view.ownText().empty()) {
+        text = view.ownText();
+      }
+    });
+    return text.empty() ? "untitled" : "(" + text + ")";
+  }
+
+  static std::string splitDetails() {
+    auto* split = splitView();
+    std::string result;
+    if (split != nullptr) {
+      for (const auto& screen : split->detailScreens()) {
+        result += (result.empty() ? "" : ",") + screenName(screen);
+      }
+    }
+    return result;
+  }
+
+  static std::string splitState() {
+    auto* split = splitView();
+    if (split == nullptr) {
+      return "no split";
+    }
+    return format("routes %s; sidebar %s (%.0f wide), detail [%s] (%.0f wide), inspector %s (%.0f wide); native %s, JS %s %s; bar \"%s\", Back %s",
+                  probeString("split.routes").c_str(), screenName(split->sidebarScreen()).c_str(), split->sidebarWidth(), splitDetails().c_str(),
+                  split->detailWidth(), split->inspectorInColumn() ? "in its column" : (split->inspectorInSheet() ? "in a sheet" : "hidden"),
+                  split->inspectorWidth(), split->getIsCollapsed() ? "collapsed" : "expanded", probeBool("split.collapsed") ? "collapsed" : "expanded",
+                  probeString("split.displayMode").c_str(), splitBarTitle().c_str(), splitBackShown() ? "shown" : "hidden");
+  }
+
+  static winrt::Microsoft::UI::Xaml::Controls::Grid splitRoot() {
+    auto* split = splitView();
+    return split == nullptr ? nullptr : split->native().element.as<winrt::Microsoft::UI::Xaml::Controls::Grid>();
+  }
+  static std::string splitBarTitle() {
+    auto root = splitRoot();
+    return root == nullptr ? "" : winrt::to_string(root.FindName(L"Title").as<winrt::Microsoft::UI::Xaml::Controls::TextBlock>().Text());
+  }
+  static bool splitNamedShown(const wchar_t* name) {
+    auto root = splitRoot();
+    auto element = root == nullptr ? nullptr : root.FindName(name).try_as<winrt::Microsoft::UI::Xaml::UIElement>();
+    return element != nullptr && element.Visibility() == winrt::Microsoft::UI::Xaml::Visibility::Visible;
+  }
+  static bool splitBackShown() {
+    return splitNamedShown(L"Back");
+  }
+
+  static bool splitAt(const std::string& sidebar, const std::string& details, bool collapsed) {
+    auto* split = splitView();
+    return split != nullptr && screenName(split->sidebarScreen()) == sidebar && splitDetails() == details && split->getIsCollapsed() == collapsed &&
+           probeBool("split.collapsed") == collapsed && SheetHost::transitionCount() == 0;
+  }
+
+  /** The window's content size before the split checks narrow it. */
+  struct {
+    double width = 0;
+    double height = 0;
+  } _splitWide;
+
+  void resizeTo(double width, double height, std::function<void(bool)> then) {
+    AppHost::rootWindow()->resizeClient(width, height);
+    waitUntil([width, height] { return nearSize(AppHost::rootView()->frame(), width, height); }, std::move(then));
+  }
+
+  /** Back to the window's size, the split expanded with the library and only its first item open, as each split check starts. */
+  void splitStart(std::function<void(bool)> then) {
+    HybridAnimator::overrideAnimationsEnabled(true);
+    actInJs("splitPrefersCollapsed", {0});
+    actInJs("splitDisplayMode", {0});
+    actInJs("splitHideInspector", {});
+    resizeTo(_splitWide.width, _splitWide.height, [this, then = std::move(then)](bool) {
+      actInJs("splitShowSidebar", {});
+      actInJs("splitShowDetail", {1});
+      waitUntil([] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1" && splitNamedShown(L"Sidebar"); },
+                then);
+    });
+  }
+
+  void checkSplitShown(Done done) {
+    HybridAnimator::overrideAnimationsEnabled(true);
+    _splitWide.width = AppHost::rootView()->frame().width;
+    _splitWide.height = AppHost::rootView()->frame().height;
+    selectTab(
+        L"Split", [] { return splitView() != nullptr && splitAt("Library", "(Pick an item)", false) && std::abs(splitView()->sidebarWidth() - 224) <= 1; },
+        [this, done](bool met) {
+          auto* split = splitView();
+          record("split: the sidebar shows the first route beside the placeholder, with a sidebar toggle",
+                 met && split != nullptr && std::abs(split->sidebarWidth() - 224) <= 1 && splitNamedShown(L"Toggle") && !splitBackShown() &&
+                     probeString("split.displayMode") == "sidebarBesideDetail",
+                 splitState() + waited(met));
+          done();
+        });
+  }
+
+  void checkSplitDetail(Done done) {
+    press(L"Show item 1", [this, done](bool pressed) {
+      waitUntil([] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1"; }, [this, done, pressed](bool met) {
+        record("split: showDetail (a sidebar button, UIA Invoke) shows the item beside the sidebar, titled in the detail's bar",
+               pressed && met && splitBarTitle() == "Item 1" && !splitBackShown(), splitState() + waited(met));
+        press(L"Open related item", [this, done](bool pressed) {
+          waitUntil([] { return splitDetails().starts_with("Item 1,Item 1") && splitDetails().size() > 7 && splitBackShown(); }, [this, done, pressed](bool met) {
+            record("split: a screen pushed in the detail column shows a Back button", pressed && met, splitState() + waited(met));
+            actThroughUia(AppHost::rootWindow()->native().hwnd, L"Back", true, UiaAction::Invoke, [this, done](UiaResult result) {
+              waitUntil([] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1"; }, [this, done, result](bool met) {
+                record("split: Back (UIA Invoke) pops the detail column's top screen and JS's routes follow",
+                       result.found && result.hasInvoke && met && !splitBackShown(), splitState() + waited(met));
+                done();
+              });
+            });
+          });
+        });
+      });
+    });
+  }
+
+  void checkSplitToggle(Done done) {
+    splitStart([this, done](bool ready) {
+      const auto events = probeString("split.displayModeEvents");
+      press(L"Hide sidebar", [this, done, ready, events](bool pressed) {
+        waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() == 0 && probeString("split.displayMode") == "detailOnly"; },
+                  [this, done, ready, events, pressed](bool met) {
+                    record("split: the toggle (UIA Invoke) hides the sidebar; the display mode becomes detailOnly and onDisplayModeChange hears it",
+                           ready && pressed && met && probeString("split.displayModeEvents").substr(events.size()) == "detailOnly,",
+                           splitState() + "; events " + probeString("split.displayModeEvents").substr(events.size()) + waited(met));
+                    press(L"Show sidebar", [this, done](bool pressed) {
+                      waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() > 0 && probeString("split.displayMode") == "sidebarBesideDetail"; },
+                                [this, done, pressed](bool met) {
+                                  record("split: the toggle shows the sidebar again", pressed && met, splitState() + waited(met));
+                                  done();
+                                });
+                    });
+                  });
+      });
+    });
+  }
+
+  void checkSplitCollapse(Done done) {
+    splitStart([this, done](bool ready) {
+      // Narrower than the sidebar's 180 points and the detail's 320.
+      resizeTo(440, _splitWide.height, [this, done, ready](bool) {
+        waitUntil([] { return splitAt("none", "Library,Item 1", true); }, [this, done, ready](bool met) {
+          record("split: narrower than the sidebar and the detail, it collapses: every route on the detail column's stack, no toggle",
+                 ready && met && splitBackShown() && !splitNamedShown(L"Toggle") && splitBarTitle() == "Item 1", splitState() + waited(met));
+          // The mouse's back button over the detail column pops in the collapsed split too.
+          auto* split = splitView();
+          const auto details = split == nullptr ? std::vector<std::shared_ptr<margelo::nitro::navigation::HybridNavigationScreen>>{} : split->detailScreens();
+          const std::string name = "split: the mouse's back button over the collapsed split pops to the sidebar's screen";
+          if (details.empty()) {
+            record(name, false, splitState());
+            done();
+            return;
+          }
+          const POINT point = pointIn(*details.back(), 0.5, 0.6);
+          mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}}, [this, done] { checkSplitExpand(done); },
+                    [this, name](Done next) {
+                      waitUntil([] { return splitAt("none", "Library", true) && probeString("split.routes") == "Library"; }, [this, name, next](bool met) {
+                        record(name, met && !splitBackShown(), splitState() + waited(met));
+                        next();
+                      });
+                    });
+        });
+      });
+    });
+  }
+
+  void checkSplitExpand(Done done) {
+    actInJs("splitShowDetail", {2});
+    waitUntil([] { return splitAt("none", "Library,Item 2", true); }, [this, done](bool collapsedReady) {
+      resizeTo(_splitWide.width, _splitWide.height, [this, done, collapsedReady](bool) {
+        waitUntil([] { return splitAt("Library", "Item 2", false) && splitNamedShown(L"Sidebar"); }, [this, done, collapsedReady](bool met) {
+          record("split: wide again, it expands: the sidebar's screen back in its column, the item beside it",
+                 collapsedReady && met && splitNamedShown(L"Toggle") && !splitBackShown() && probeString("split.displayMode") == "sidebarBesideDetail",
+                 splitState() + waited(met));
+          done();
+        });
+      });
+    });
+  }
+
+  void checkSplitInspector(Done done) {
+    splitStart([this, done](bool ready) {
+      const double detailBefore = splitView() == nullptr ? 0 : splitView()->detailWidth();
+      actAndWait("splitShowInspector", {}, [] { return splitView() != nullptr && splitView()->inspectorInColumn() && probeBool("split.inspector"); },
+                 [this, done, ready, detailBefore](bool shown, std::string error) {
+                   auto* split = splitView();
+                   record("split: the inspector shows in a column at the trailing edge, narrowing the detail",
+                          ready && shown && split != nullptr && std::abs(split->inspectorWidth() - 300) <= 1 &&
+                              std::abs(split->detailWidth() - (detailBefore - 301)) <= 1 && labelSheetLayer("Inspector for item 1") == 0,
+                          format("detail %.0f -> %.0f wide; ", detailBefore, split == nullptr ? 0 : split->detailWidth()) + splitState() + error);
+                   resizeTo(440, _splitWide.height, [this, done](bool) {
+                     waitUntil([] { return splitView() != nullptr && splitView()->getIsCollapsed() && splitView()->inspectorInSheet() && SheetHost::transitionCount() == 0; },
+                               [this, done](bool met) {
+                                 dialogAction(AppHost::rootWindow()->native().hwnd, L"Item details", L"", [this, done, met](DialogResult result) {
+                                   record("split: collapsed, the inspector moves into a sheet (a dialog named after its title)",
+                                          met && result.dialog && labelSheetLayer("Inspector for item 1") > 0, splitState() + result.error + waited(met));
+                                   bringToFront();
+                                   postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_ESCAPE);
+                                   waitUntil([] { return splitView() != nullptr && !splitView()->inspectorInSheet() && !probeBool("split.inspector") &&
+                                                         SheetHost::openCount() == 0 && SheetHost::transitionCount() == 0; },
+                                             [this, done](bool met) {
+                                               record("split: Escape closes the inspector's sheet and the split's inspector-hidden listener tells JS", met,
+                                                      splitState() + waited(met));
+                                               splitStart([done](bool) { done(); });
+                                             });
+                                 });
+                               });
+                   });
+                 });
+    });
+  }
+
+  void checkSplitPreferences(Done done) {
+    splitStart([this, done](bool ready) {
+      actAndWait("splitPrefersCollapsed", {1}, [] { return splitAt("none", "Library,Item 1", true); }, [this, done, ready](bool met, std::string error) {
+        record("split: collapsed={true} collapses it at any width", ready && met, splitState() + error);
+        actAndWait("splitPrefersCollapsed", {0}, [] { return splitAt("Library", "Item 1", false); }, [this, done](bool met, std::string error) {
+          record("split: collapsed={false} expands it again", met, splitState() + error);
+          actAndWait("splitDisplayMode", {1}, [] { return splitView() != nullptr && splitView()->sidebarWidth() == 0 && probeString("split.displayMode") == "detailOnly"; },
+                     [this, done](bool met, std::string error) {
+                       record("split: displayMode=\"detailOnly\" hides the sidebar", met, splitState() + error);
+                       actAndWait("splitDisplayMode", {0}, [] { return splitView() != nullptr && splitView()->sidebarWidth() > 0; },
+                                  [this, done](bool met, std::string error) {
+                                    record("split: displayMode=\"automatic\" shows it beside the detail", met && probeString("split.displayMode") == "sidebarBesideDetail",
+                                           splitState() + error);
+                                    done();
+                                  });
+                     });
+        });
+      });
+    });
   }
 
   // ------------------------------------------------------------------------------------------- Images

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { createStackNavigator, useNavigation, useRoute, type StackNavigationProp } from 'nitro-ui-navigation'
+import { createStackNavigator, SharedElement, useNavigation, useRoute, type StackNavigationProp } from 'nitro-ui-navigation'
 import { renderRoot, TapGestureRecognizer, Text, TextInput, useRootContext, View, ViewController } from 'nitro-ui-renderer'
 import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
@@ -9,13 +9,15 @@ type StackParams = {
   Detail: { n: number }
   Sheet: undefined
   SmallSheet: undefined
+  Hero: undefined
 }
 
 const Stack = createStackNavigator<StackParams>()
 
 /**
  * A stack inside the Stack tab: a home screen keeping a tap count, detail screens to push, replace and pop, a modal screen
- * in a sheet (and a half-height one over it), and a view controller presented over the window. The self-test drives it
+ * in a sheet (and a half-height one over it), a screen sharing an element with the home screen, and a view controller
+ * presented over the window. The self-test drives it
  * through the buttons (UI Automation and real input) and the probe actions below.
  */
 export function StackExample() {
@@ -29,6 +31,7 @@ export function StackExample() {
         component={SmallSheetScreen}
         options={{ presentation: 'modal', title: 'Small sheet', sheetAllowedDetents: [0.4, 1], sheetGrabberVisible: true, sheetCornerRadius: 16 }}
       />
+      <Stack.Screen name="Hero" component={HeroScreen} options={{ title: 'Hero', sharedElementId: 'hero' }} />
     </Stack.Navigator>
   )
 }
@@ -135,6 +138,7 @@ function StackHome() {
     probeActions.stackPopToTop = () => navigation.dispatch({ type: 'POP_TO_TOP' })
     probeActions.stackSheet = () => navigation.navigate('Sheet')
     probeActions.stackSmallSheet = () => navigation.navigate('SmallSheet')
+    probeActions.stackHero = () => navigation.navigate('Hero')
     probeActions.stackPresent = (animated = 1) => {
       presented = present(controller, animated !== 0)
     }
@@ -159,7 +163,7 @@ function StackHome() {
     }
     return () => {
       subscription.remove()
-      for (const name of ['stackPush', 'stackReplace', 'stackPop', 'stackPopToTop', 'stackSheet', 'stackSmallSheet', 'stackPresent', 'stackDismissFromPresenter', 'stackDismissFromPresented', 'stackPresentTwice']) {
+      for (const name of ['stackPush', 'stackReplace', 'stackPop', 'stackPopToTop', 'stackSheet', 'stackSmallSheet', 'stackHero', 'stackPresent', 'stackDismissFromPresenter', 'stackDismissFromPresented', 'stackPresentTwice']) {
         delete probeActions[name]
       }
     }
@@ -173,6 +177,9 @@ function StackHome() {
       <Button label="Push detail" onTap={() => navigation.push('Detail', { n: nextDetail++ })} />
       <Button label="Open sheet" onTap={() => navigation.navigate('Sheet')} />
       <Button label="Present controller" onTap={() => present(controller, true)} />
+      <SharedElement id="hero">
+        <HeroBadge width={96} height={48} />
+      </SharedElement>
     </View>
   )
 }
@@ -189,6 +196,30 @@ function DetailScreen() {
       <Button label="Push another" onTap={() => navigation.push('Detail', { n: nextDetail++ })} />
       <Button label="Replace detail" onTap={() => navigation.replace('Detail', { n: nextDetail++ })} />
       <Button label="Pop to top" onTap={() => navigation.dispatch({ type: 'POP_TO_TOP' })} />
+    </View>
+  )
+}
+
+/** The view that moves between the home screen and the Hero screen. */
+function HeroBadge({ width, height }: { width: number; height: number }) {
+  return (
+    <View style={{ background: '#2563eb', cornerRadius: 12 }} layout={{ width, height, justifyContent: 'center', alignItems: 'center' }}>
+      <Text fontSize={13} fontWeight="semibold" color="#ffffff">
+        Hero
+      </Text>
+    </View>
+  )
+}
+
+function HeroScreen() {
+  const theme = useExampleTheme()
+  useRecordRoutes()
+  return (
+    <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12, alignItems: 'center' }}>
+      <Text fontSize={16} color={theme.textStrong}>Hero content</Text>
+      <SharedElement id="hero">
+        <HeroBadge width={240} height={120} />
+      </SharedElement>
     </View>
   )
 }
