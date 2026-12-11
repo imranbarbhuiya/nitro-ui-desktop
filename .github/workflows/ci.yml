@@ -270,6 +270,17 @@ jobs:
           path: ~/AppData/Local/nitro-ui-windows/nuget
           key: windows-app-sdk-${{ hashFiles('packages/nitro-ui-windows/src/windowsAppSdk.ts') }}
 
+      - name: Use a 1920x1080 display
+        # The runner's display is 1024x768, which caps the example's window below the size its checks at an emulated
+        # 150% and 200% display scale need.
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -AssemblyName System.Windows.Forms
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          Write-Host "Display: $($bounds.Width)x$($bounds.Height)"
+          if ($bounds.Width -lt 1920 -or $bounds.Height -lt 1080) { throw "The display is still $($bounds.Width)x$($bounds.Height)." }
+
       - name: Build Debug windows-example
         working-directory: apps/windows-example
         run: bun run nitro-ui-windows build
