@@ -56,6 +56,64 @@ probeActions.imagesInFlight = (port = 0, rawHeadersPort = 0) => {
     const loader = new ImageLoader(() => fetchImage(`${BASE}/image/jpeg?w=8192&h=8192&progressive&r=90&g=90&b=90&id=inflight`))
     inFlight.push(loader.loadImage())
   }
+  // And one through ImageFactory, which the teardown abandons as well.
+  inFlight.push(
+    fetchImage(`${BASE}/image/jpeg?w=8192&h=8192&progressive&r=90&g=90&b=90&id=inflight`)
+      .then((bytes) => ImageFactory.loadFromEncodedImageDataAsync(bytes))
+      .catch(() => undefined),
+  )
+}
+
+// ImageFactory decodes only (no ImageLoader), left waiting for memory for the reload: the teardown must abandon them in
+// an app that never used an ImageLoader too.
+probeActions.imagesFactoryInFlight = (port = 0, rawHeadersPort = 0) => {
+  configureTestServer(port, rawHeadersPort)
+  inFlight.push(
+    fetchImage(`${BASE}/image/jpeg?w=8192&h=8192&progressive&r=90&g=90&b=90&id=factoryInFlight`).then((bytes) => {
+      for (let index = 0; index < 3; index++) inFlight.push(ImageFactory.loadFromEncodedImageDataAsync(bytes).catch(() => undefined))
+    }),
+  )
+}
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** The app's temporary image folder, found by saving an image there (`imagesLinkedPrepare`). */
+let temporaryFolder = ''
+
+probeActions.imagesLinkedPrepare = () => {
+  probeState.images.linked = ''
+  ImageFactory.createBlankImage(2, 2, true, { r: 0, g: 0, b: 1, a: 1 })
+    .saveToTemporaryFileAsync('png')
+    .then(
+      (path) => {
+        temporaryFolder = path.slice(0, path.lastIndexOf('\\'))
+        probeState.images.linked = 'ready'
+      },
+      (error: unknown) => {
+        probeState.images.linked = `error: ${errorText(error)}`
+      },
+    )
+}
+
+// With a junction where the temporary folder (or the folder above it) was: a read and a save through it.
+probeActions.imagesLinkedProbe = () => {
+  probeState.images.linked = ''
+  let read: string
+  try {
+    ImageFactory.loadFromFile(`${temporaryFolder}\\outside.png`)
+    read = 'read'
+  } catch (error) {
+    read = errorText(error)
+  }
+  ImageFactory.createBlankImage(2, 2, true, { r: 0, g: 0, b: 1, a: 1 })
+    .saveToFileAsync(`${temporaryFolder}\\linked-save.png`, 'png')
+    .then(
+      () => 'saved',
+      (error: unknown) => errorText(error),
+    )
+    .then((save) => {
+      probeState.images.linked = `read: ${read}; save: ${save}`
+    })
 }
 
 /** An image with a small label under it that the native self-test finds it by. */
@@ -87,7 +145,7 @@ type Remote = {
 }
 
 /** Loaders of images too large to decode, and of four that each need much of the decode memory budget. */
-type Heavy = Record<'deep11585' | 'jpeg16384' | 'deep8192' | 'prog1' | 'prog2' | 'prog3' | 'prog4', ImageLoader>
+type Heavy = Record<string, ImageLoader>
 
 /** Loaders of the test server's images: made once the self-test gave the server's port. */
 function remoteLoaders(): Remote {
@@ -120,9 +178,20 @@ function remoteLoaders(): Remote {
   }
 }
 
-function heavyLoaders(): Heavy {
+/**
+ The images of the memory checks: `variant` 0 the refused ones and four progressive JPEGs; 1 four baseline JPEGs with a
+ scan per component; 2 four progressive JPEGs with a stray byte before their frame header. Each JPEG needs about 384 MiB
+ while it decodes (its coefficients), so the four take turns in the 1 GiB budget.
+ */
+function heavyLoaders(variant: number): Heavy {
   const loader = (path: string) => new ImageLoader(() => fetchImage(`${BASE}${path}`))
+  const four = (prefix: string, query: string) =>
+    Object.fromEntries([1, 2, 3, 4].map((index) => [`${prefix}${index}`, loader(`/image/jpeg?w=8192&h=8192&${query}&r=90&g=90&b=90&id=${prefix}${index}`)]))
+  if (variant === 1) return four('sep', 'separate')
+  if (variant === 2) return four('stray', 'progressive&stray')
   return {
+    // An ICO around a PNG that claims 11585 by 11585 16-bit pixels: refused from the PNG's header, as the PNG alone is.
+    icoDeep: loader('/image/icodeep?w=11585&h=11585&id=icoDeep'),
     // 11585 by 11585 by 8 bytes: about 1 GiB in the decoder, about 1 MB on the wire.
     deep11585: loader('/image/deep?w=11585&h=11585&interlaced&id=deep11585'),
     jpeg16384: loader('/image/jpeg?w=16384&h=8192&progressive&r=90&g=90&b=90&id=jpeg16384'),
@@ -166,8 +235,8 @@ export function ImagesScreen() {
     probeActions.imagesRecycleRelease = () => {
       releaseRecycle()
     }
-    probeActions.imagesHeavy = () => {
-      setHeavy(heavyLoaders())
+    probeActions.imagesHeavy = (variant = 0) => {
+      setHeavy(heavyLoaders(variant))
     }
     probeActions.imagesHeavyDone = () => {
       setHeavy(null)
@@ -289,16 +358,6 @@ export function ImagesScreen() {
                 </Tagged>
               </>
             )}
-            {oversized !== null && (
-              <>
-                <Tagged tag="img:wide">
-                  <Image image={oversized.wide} resizeMode="stretch" layout={{ width: 90, height: 20 }} />
-                </Tagged>
-                <Tagged tag="img:large">
-                  <Image image={oversized.large} resizeMode="center" layout={{ width: 90, height: 60 }} />
-                </Tagged>
-              </>
-            )}
           </View>
           {heavy !== null && (
             <View layout={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
@@ -310,6 +369,17 @@ export function ImagesScreen() {
             </View>
           )}
         </>
+      )}
+      {oversized !== null && (
+        // At the screen's top left, above the rest: on screen whatever the window's size and scale.
+        <View style={{ background: theme.canvas }} layout={{ position: 'absolute', top: 0, left: 0, flexDirection: 'row', gap: 10, padding: 16 }}>
+          <Tagged tag="img:wide">
+            <Image image={oversized.wide} resizeMode="stretch" layout={{ width: 90, height: 20 }} />
+          </Tagged>
+          <Tagged tag="img:large">
+            <Image image={oversized.large} resizeMode="center" layout={{ width: 90, height: 60 }} />
+          </Tagged>
+        </View>
       )}
     </View>
   )

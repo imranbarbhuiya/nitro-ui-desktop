@@ -307,7 +307,24 @@ function checks(loaders: ImageCheckLoaders): Check[] {
       },
     },
     {
-      name: 'GIF, BMP, TIFF, ICO, a 4032x3024 JPEG and a progressive JPEG decode with their pixels; WebP is a built-in codec',
+      name: "a JPEG's EXIF orientation is read in either byte order, and a broken EXIF segment (an offset past its end, a wrong type, a cut entry) is ignored",
+      run: async () => {
+        const forms = ['ii', 'mm', 'offset', 'type', 'cut'] as const
+        const expected = { ii: '32x64', mm: '32x64', offset: '64x32', type: '64x32', cut: '64x32' }
+        const seen: string[] = []
+        let passed = true
+        for (const form of forms) {
+          const image = await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf(`/image/jpeg?w=64&h=32&r=200&orientation=6&exif=${form}&id=exifForms`))
+          passed = passed && size(image) === expected[form]
+          seen.push(`${form}: ${size(image)}`)
+        }
+        const detail = seen.join('; ')
+        if (!passed) throw new Error(detail)
+        return detail
+      },
+    },
+    {
+      name: 'GIF, BMP, TIFF, ICO, a 4032x3024 JPEG and a progressive JPEG decode with their pixels; WebP data is refused (bundled WebP only)',
       run: async () => {
         const decode = async (path: string) => ImageFactory.loadFromEncodedImageDataAsync(await bytesOf(path))
         const gif = await decode('/image/gif?w=33&h=17&id=formats')
@@ -323,12 +340,17 @@ function checks(loaders: ImageCheckLoaders): Check[] {
           const [pb = 0, pg = 0, pr = 0] = first(image)
           return Math.abs(pb - b) <= 6 && Math.abs(pg - g) <= 6 && Math.abs(pr - r) <= 6
         }
-        const detail = `GIF ${size(gif)} ${quadrants(gif)}; BMP ${size(bmp)} ${quadrants(bmp)}; TIFF ${size(tiff)} ${quadrants(tiff)}; ICO ${size(ico)} ${pixel(ico)}; JPEG ${size(jpeg)} ${pixel(jpeg)}; progressive JPEG ${size(progressive)} ${pixel(progressive)}`
+        // A WebP file's header (RIFF, its size, WEBP, a VP8L chunk): refused before any decoder is reached, whether or not
+        // the WebP Image Extension is installed.
+        const webpBytes = new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([26, 0, 0, 0], [...'WEBPVP8L'].map((c) => c.charCodeAt(0)), [13, 0, 0, 0, 0x2f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))
+        const webp = outcome(() => ImageFactory.loadFromEncodedImageData(webpBytes.buffer))
+        const detail = `GIF ${size(gif)} ${quadrants(gif)}; BMP ${size(bmp)} ${quadrants(bmp)}; TIFF ${size(tiff)} ${quadrants(tiff)}; ICO ${size(ico)} ${pixel(ico)}; JPEG ${size(jpeg)} ${pixel(jpeg)}; progressive JPEG ${size(progressive)} ${pixel(progressive)}; WebP data: ${webp}`
         const all = 'red green blue white'
         const passed =
           size(gif) === '33x17' && quadrants(gif) === all && size(bmp) === '33x17' && quadrants(bmp) === all && size(tiff) === '33x17' && quadrants(tiff) === all &&
           size(ico) === '48x48' && pixel(ico) === '255,0,0,255' && size(jpeg) === '4032x3024' && near(jpeg, 40, 40, 200) && size(progressive) === '1000x600' &&
-          near(progressive, 40, 200, 40)
+          near(progressive, 40, 200, 40) &&
+          webp.includes("WebP decodes only from the app's bundled images")
         if (!passed) throw new Error(detail)
         return detail
       },

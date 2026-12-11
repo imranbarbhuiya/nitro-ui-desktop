@@ -225,18 +225,39 @@ function writeEobRuns(bits: BitWriter, blocks: number) {
   }
 }
 
+/**
+ How an EXIF segment is written: little-endian (the default), big-endian (`mm`), or broken so that a reader must not
+ use it: its directory's offset past the segment's end (`offset`), its tag stored as a LONG (`type`), or its one entry
+ cut off by the segment's end (`cut`).
+ */
+export type ExifForm = 'ii' | 'mm' | 'offset' | 'type' | 'cut'
+
 /** An EXIF APP1 segment with only an Orientation tag. */
-function exifOrientation(orientation: number): Buffer {
+function exifOrientation(orientation: number, form: ExifForm = 'ii'): Buffer {
+  const big = form === 'mm'
   const tiff = Buffer.alloc(8 + 2 + 12 + 4)
-  tiff.write('II', 0, 'latin1')
-  tiff.writeUInt16LE(42, 2)
-  tiff.writeUInt32LE(8, 4)
-  tiff.writeUInt16LE(1, 8)
-  tiff.writeUInt16LE(0x0112, 10)
-  tiff.writeUInt16LE(3, 12)
-  tiff.writeUInt32LE(1, 14)
-  tiff.writeUInt16LE(orientation, 18)
-  return segment(0xe1, Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]))
+  const u16 = (value: number, at: number) => (big ? tiff.writeUInt16BE(value, at) : tiff.writeUInt16LE(value, at))
+  const u32 = (value: number, at: number) => (big ? tiff.writeUInt32BE(value, at) : tiff.writeUInt32LE(value, at))
+  tiff.write(big ? 'MM' : 'II', 0, 'latin1')
+  u16(42, 2)
+  u32(form === 'offset' ? 0xfffffff0 : 8, 4)
+  u16(1, 8)
+  u16(0x0112, 10)
+  u16(form === 'type' ? 4 : 3, 12)
+  u32(1, 14)
+  u16(orientation, 18)
+  const body = form === 'cut' ? tiff.subarray(0, 8 + 2 + 6) : tiff
+  return segment(0xe1, Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), body]))
+}
+
+/** How a JPEG is laid out beyond baseline or progressive. */
+export interface JpegLayout {
+  /** How the EXIF orientation is written (see `ExifForm`). */
+  exif?: ExifForm
+  /** Baseline with one scan per component instead of one interleaved scan: a decoder keeps every coefficient for it too. */
+  separateScans?: boolean
+  /** A stray byte (0x00) before the frame header, which decoders skip. */
+  strayByte?: boolean
 }
 
 /**
@@ -244,7 +265,7 @@ function exifOrientation(orientation: number): Buffer {
  component that ends every block with EOB runs), with an EXIF orientation when `orientation` is given. A progressive
  decoder keeps every coefficient (2 bytes for each sample) until the last scan.
  */
-export function makeJpeg(width: number, height: number, rgb: Rgb, progressive: boolean, orientation?: number): Buffer {
+export function makeJpeg(width: number, height: number, rgb: Rgb, progressive: boolean, orientation?: number, layout: JpegLayout = {}): Buffer {
   const [r, g, b] = rgb
   const luma = 0.299 * r + 0.587 * g + 0.114 * b
   const levels = [luma, -0.168736 * r - 0.331264 * g + 0.5 * b + 128, 0.5 * r - 0.418688 * g - 0.081312 * b + 128]
@@ -258,13 +279,24 @@ export function makeJpeg(width: number, height: number, rgb: Rgb, progressive: b
   frame[5] = 3
   for (let component = 0; component < 3; component++) frame.set([component + 1, 0x11, 0], 6 + component * 3)
   const parts = [Buffer.from([0xff, 0xd8])]
-  if (orientation !== undefined) parts.push(exifOrientation(orientation))
+  if (orientation !== undefined) parts.push(exifOrientation(orientation, layout.exif))
   parts.push(segment(0xdb, Buffer.concat([Buffer.from([0]), Buffer.alloc(64, 1)])))
+  if (layout.strayByte) parts.push(Buffer.from([0x00]))
   parts.push(segment(progressive ? 0xc2 : 0xc0, frame))
   parts.push(segment(0xc4, Buffer.concat([huffmanTable(0x00, dcSymbols), huffmanTable(0x10, acSymbols)])))
   const scanHeader = (components: number[], start: number, end: number) =>
     segment(0xda, Buffer.from([components.length, ...components.flatMap((id) => [id, 0x00]), start, end, 0]))
-  if (!progressive) {
+  if (!progressive && layout.separateScans) {
+    for (let component = 1; component <= 3; component++) {
+      parts.push(scanHeader([component], 0, 63))
+      const bits = new BitWriter()
+      for (let block = 0; block < blocks; block++) {
+        writeDc(bits, block === 0 ? (dc[component - 1] ?? 0) : 0)
+        bits.write(0, 4) // EOB
+      }
+      parts.push(bits.finish())
+    }
+  } else if (!progressive) {
     parts.push(scanHeader([1, 2, 3], 0, 63))
     const bits = new BitWriter()
     for (let block = 0; block < blocks; block++) {
@@ -372,6 +404,11 @@ export function makeIco(width: number, height: number, rgb: Rgb): Buffer {
   for (let x = 0; x < width; x++) row.set([...rgb, 255], 1 + x * 4)
   const data = deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))
   const image = Buffer.concat([pngSignature, pngChunk('IHDR', pngHeader(width, height, 8, 6, false)), pngChunk('IDAT', data), pngChunk('IEND', Buffer.alloc(0))])
+  return icoAround(image, width, height)
+}
+
+/** An ICO whose one image is `png`, whatever size that PNG claims (the directory says 256 for anything larger). */
+export function icoAround(image: Buffer, width: number, height: number): Buffer {
   const header = Buffer.alloc(22)
   header.writeUInt16LE(1, 2)
   header.writeUInt16LE(1, 4)

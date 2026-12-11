@@ -115,6 +115,11 @@ export const probeState = {
     results: '',
     total: 0,
     done: false,
+    /**
+     The temporary folder link checks (`imagesLinkedPrepare`, `imagesLinkedProbe`): `ready` once the folder is known,
+     then what reading and saving through the folder gave.
+     */
+    linked: '',
   },
 }
 
