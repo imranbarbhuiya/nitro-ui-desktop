@@ -50,6 +50,8 @@
       "name": "nitro-ui-macos-example",
       "dependencies": {
         "nitro-links": "0.5.0",
+        "nitro-mmkv": "0.5.0",
+        "nitro-networking": "0.5.0",
         "nitro-ui-core": "0.5.0",
         "nitro-ui-desktop": "workspace:*",
         "nitro-ui-glass": "0.5.0",
@@ -62,6 +64,7 @@
       "devDependencies": {
         "@types/bun": "^1.4.2",
         "@types/react": "19.3.0",
+        "nitro-ui-harness": "0.5.0",
       },
     },
     "apps/windows-example": {
@@ -446,6 +449,8 @@
     "nitro-hermes-windows64": ["nitro-hermes-windows64@0.0.0-g26fbb82fad39d9d06901adb1d6d630dacc84c877.bd8fa4c217e528a82", "", { "os": "win32", "cpu": "x64" }, "sha512-5pCEbnLviC/Zf7lo+KRP4vJcRQRoWkHdIm/YyCha/uYqgVDLavQk1lFEomyUSXBb6O3wdR9JTATaTwTGSo9gdw=="],
 
     "nitro-links": ["nitro-links@0.5.0", "", { "dependencies": { "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8" } }, "sha512-GUap9edLWpxdy6Lzb8kPkl+i8/mp57ZTlaabLUVbAJXmU19VcGiV/x9p2jF42GoFkgWSLnnHRN+Lup8jkZKGxg=="],
+
+    "nitro-mmkv": ["nitro-mmkv@0.5.0", "", { "dependencies": { "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8" } }, "sha512-Hqd8bSx4vl+5b9ErVUyyTaxluZEVdsRLyAyOdhzq+wF0+roQJIKA4dCI26bIV4Z9rHz5o+nzQPDZ8HS47nLh0Q=="],
 
     "nitro-networking": ["nitro-networking@0.5.0", "", { "dependencies": { "event-target-shim": "5.0.1", "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8", "web-streams-polyfill": "4.2.0" } }, "sha512-8D0AMGaD859jtN3WyeKpi8kIdrkiB5Rk0ao/o1qRB2DRP4wwN/BoaUymtyQ1EXKSgWkdbyY2y734Rw81mbJOuA=="],
 

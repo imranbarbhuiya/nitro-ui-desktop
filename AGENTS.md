@@ -4,19 +4,20 @@ Bun workspace containing the native macOS (AppKit) target and desktop API packag
 
 ## Layout
 
-- `packages/nitro-ui-macos/` — macOS renderer overlays (`native/`), Rolldown platform transform (`src/inlinePlatform.ts`, `src/preload.ts`), CLI (`src/cli.ts`: `create`, `init`, `prepare`, `start`, `build`, `run`, `package`), unit tests (`test/`), shipped user guides (`docs/`), shipped templates including the app agent skill (`templates/`), and `PARITY.md`.
+- `packages/nitro-ui-macos/` — macOS renderer overlays (`native/`), Rolldown platform transform (`src/inlinePlatform.ts`, `src/preload.ts`), CLI (`src/cli.ts`: `create`, `init`, `prepare`, `start`, `build`, `run`, `test`, `package`), unit tests (`test/`), shipped user guides (`docs/`), shipped templates including the app agent skill (`templates/`), and `PARITY.md`.
 - `packages/nitro-ui-windows/` — preview Windows target, not released yet. CLI (`src/cli.ts`: `doctor`, `init`, `prepare`, `build`, `run`; `create` and `start` are placeholders), the Windows nitrogen pass that rewrites specs to C++ (`src/specRewrite.ts`, `src/nitrogenPass.ts`), throwing stubs for classes with no Windows implementation (`src/stubs.ts`), the generated CMake project (`src/cmake.ts`), Windows App SDK restore (`src/windowsAppSdk.ts`), the C++ that runs NitroUI on Windows (`native/`: nitro-core platform files, NitroUICore implementations, the Hermes runtime, the WinUI 3 app host and its `AppHost` API in `host/`, the WinUI 3 renderer in `nitro-ui-renderer/` with the `NitroPanel` IDL, and the navigation, glass and links classes the default template uses), `PARITY.md` (generated from the macOS matrix's member list, kept by hand since), and unit tests (`test/`). Classes listed in `src/implementations.ts` have Windows implementations; every other class is a generated stub. XAML is only touched on the UI thread: views finalized on Hermes' GC thread hand their XAML to it. `prepare` stages everything under the app's `.nitro/windows/` with junctions and never writes into `node_modules`; generated bindings are never committed.
-- `packages/desktop-tooling/` — private `@nitro-ui-desktop/tooling`, never published: the CLI code that isn't specific to one desktop platform (`inlinePlatform.ts`, the bundler override, `devServerKeys.ts` for keys a CLI adds to the dev server's terminal, `versions.ts` pins, `files`, `packageDirectory`, `run`, `toolOutput`, `init` helpers). CLIs import it as `#tooling/*` (the `imports` field resolves it from the workspace), and `scripts/pack.ts` copies it into each CLI's tarball as `src/shared/`.
+- `packages/desktop-tooling/` — private `@nitro-ui-desktop/tooling`, never published: the CLI code that isn't specific to one desktop platform (`inlinePlatform.ts`, the bundler override, `devServerKeys.ts` for keys a CLI adds to the dev server's terminal, `harness.ts` for running `nitro-ui-harness` tests and their test servers, `versions.ts` pins, `files`, `packageDirectory`, `run`, `toolOutput`, `init` helpers). CLIs import it as `#tooling/*` (the `imports` field resolves it from the workspace), and `scripts/pack.ts` copies it into each CLI's tarball as `src/shared/`.
 - `packages/nitro-ui-desktop/` — desktop APIs and native AppKit controls (`src/`, `macos/`, generated bindings in `nitrogen/generated/`).
-- `apps/macos-example/` — 16-screen gallery and in-process self-test host (`SelfTestRunner`).
+- `apps/macos-example/` — 16-screen gallery and in-process self-test host (`SelfTestRunner`). It also hosts upstream NitroUI's harness suite: `upstream/` (gitignored) is fetched by `scripts/macos/upstream-harness.ts`, and `app.json` names the suite's test servers.
 - `apps/windows-example/` — Windows example (a Counter tab with a runtime reload button; a Gallery tab with an SVG image, a Liquid Glass card, a bundled font, masked views and Linking checks; a Scroll tab with a vertical list and a horizontal chip row; an Input tab with single-line, filtered and multiline text inputs; a Gestures tab with long-press, tap, double-tap and pan targets and a scroll view that cancels a long press; a Motion tab whose box `View.animate` and `View.animateSpring` fade, move and grow) and its in-process self-test (`windows/native/SelfTest.cpp`, with the JS probe in `src/selfTestProbe.ts`); `scripts/checkRelease.ts` checks a Release build carries no development-only code.
 - `apps/macos-demo/` — NitroUI Desktop Lab demo app and autopilot tour (`DemoAutopilot`).
 - `apps/cross-platform-example/` — upstream `create-nitro-ui` app initialized with `nitro-ui-macos init`, sharing one `src/` tree across iOS and macOS.
 - `site/` — the nitrodesktop.com website (Fumadocs on TanStack Start, deployed as a Cloudflare Worker). A standalone package with its own `bun.lock`, not part of the root workspace. It renders the guides in `packages/nitro-ui-macos/docs/` and `PARITY.md` in place; the sidebar lives in `site/src/lib/guides.ts`.
 - `scripts/pack.ts` — packs (`--destination`) or stages (`--stage`, for `npm publish`) a package; CI and releases pack through it. `nitro-ui-macos`'s and `nitro-ui-windows`' `prepack` refuses a direct `npm pack` or `bun pm pack`, which would miss the shared tooling.
 - `scripts/macos/check-upstream.ts` — compares upstream NitroUI npm tarballs against the pinned version in `packages/desktop-tooling/src/versions.ts`.
+- `scripts/macos/upstream-harness.ts` — fetches upstream NitroUI's harness test suite by git tag for the pinned version (`scripts/upstreamHarness.ts`, platform-neutral) and runs it in the Debug macOS example with `nitro-ui-macos test`, skipping the tests in `scripts/macos/upstream-harness-skip.jsonc`. Unit tests for repository scripts are in `scripts/test/`.
 - `config/` — shared TypeScript configs (`tsconfig.json`, `tsconfig.hermes.json`).
-- `.github/workflows/` — actions pinned by commit SHA; `ci.yml` (checks, example Debug/Release self-tests, consumer tarball builds, iOS simulator consumer check; skipped for fork pull requests so they don't run on the self-hosted Mac; maintainers push a reviewed fork change to a branch here and run it with `workflow_dispatch`), `continuous-delivery.yml` (npm publish, GitHub Release and website deploy on `v*` tags), `upstream.yml` (daily npm check), `site.yml` (website lint, typecheck and build when `site/` or the guides change; on `main` it also deploys the website, with the guides, `PARITY.md` and API types from the latest `v*` tag).
+- `.github/workflows/` — actions pinned by commit SHA; `ci.yml` (checks, example Debug/Release self-tests, upstream NitroUI's harness suite in the Debug example, consumer tarball builds, iOS simulator consumer check; skipped for fork pull requests so they don't run on the self-hosted Mac; maintainers push a reviewed fork change to a branch here and run it with `workflow_dispatch`), `continuous-delivery.yml` (npm publish, GitHub Release and website deploy on `v*` tags), `upstream.yml` (daily npm check), `site.yml` (website lint, typecheck and build when `site/` or the guides change; on `main` it also deploys the website, with the guides, `PARITY.md` and API types from the latest `v*` tag).
 
 ## Requirements
 
@@ -31,7 +32,7 @@ Run from the repository root:
 ```sh
 bun install
 bun run typecheck        # typechecks packages/*, apps/*, and scripts/
-bun run test             # runs `bun test test` in packages/desktop-tooling, packages/nitro-ui-macos and packages/nitro-ui-windows
+bun run test             # runs `bun test test` in packages/desktop-tooling, packages/nitro-ui-macos and packages/nitro-ui-windows, and `bun test ./scripts/test`
 bun run check-upstream <version>
 ```
 
@@ -47,6 +48,13 @@ Run the native self-test suite with the display awake (some checks skip on aslee
 cd apps/macos-example
 bun run self-test
 bun run self-test:release
+```
+
+Run upstream NitroUI's harness suite (MMKV, fetch, streaming, WebSocket, List) in the Debug example. It launches the app in the background, uses ports 9876 and 9877 for the suite's test servers, and takes about half a minute after the build:
+
+```sh
+bun scripts/macos/upstream-harness.ts run            # fetches the suite for the pinned version if needed, builds, runs
+bun scripts/macos/upstream-harness.ts run --skip-build
 ```
 
 On Windows, the Windows example's self-test (exit `0` = all passed, `2` = a check failed). It sends no input to other windows: UI Automation calls and keyboard messages go to its own window, synthetic touch and pen input runs only where its own window is on top, and real mouse input (`SendInput`) brings its window to the foreground and runs only where its own window is under the pointer. So the self-test **moves the mouse pointer** (it puts it back afterwards) and takes the foreground: leave the mouse alone while it runs. Where another window covers it, those checks are reported as skipped, and a skipped check fails CI.
@@ -98,6 +106,8 @@ bun scripts/pack.ts packages/nitro-ui-desktop --dry-run
 ## Rules
 
 - Keep new benchmarks and throwaway experiments out of the repository.
+- Never commit anything from upstream's test suite. `apps/macos-example/upstream/` is fetched by tag and gitignored, and nothing from it goes into an npm tarball.
+- A test of the upstream suite goes on the skip list only for a by-design AppKit difference or an assumption of the test, with the reason. Fix a bug of ours instead of skipping its test.
 - Do not hand-edit generated files: `packages/nitro-ui-desktop/nitrogen/generated/` (run `bun run --cwd packages/nitro-ui-desktop specs` instead) or disposable `.nitro/` directories.
 - Do not add top-level desktop HybridObject lookups in `packages/nitro-ui-desktop` or break iOS/Android import safety in `packages/nitro-ui-macos` (`test/crossPlatformImport.test.ts` verifies this).
 - Keep Debug dev tools (`NitroUIDev`) completely excluded from Release builds (CI checks the built binary with `nm`).

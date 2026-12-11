@@ -7,7 +7,7 @@
   ],
   "scripts": {
     "typecheck": "bun run --filter './packages/*' --filter './apps/*' --if-present typecheck && tsc --project scripts/tsconfig.json",
-    "test": "bun run --cwd packages/desktop-tooling test && bun run --cwd packages/nitro-ui-macos test && bun run --cwd packages/nitro-ui-windows test",
+    "test": "bun run --cwd packages/desktop-tooling test && bun run --cwd packages/nitro-ui-macos test && bun run --cwd packages/nitro-ui-windows test && bun test ./scripts/test",
     "check-upstream": "bun scripts/macos/check-upstream.ts"
   },
   "devDependencies": {

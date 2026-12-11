@@ -10,3 +10,6 @@ build/
 xcuserdata/
 .env
 .claude/settings.local.json
+
+# Upstream NitroUI harness suite, fetched by scripts/macos/upstream-harness.ts
+apps/macos-example/upstream/

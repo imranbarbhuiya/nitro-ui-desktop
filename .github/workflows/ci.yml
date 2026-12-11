@@ -49,6 +49,9 @@ jobs:
         working-directory: packages/nitro-ui-macos
         run: bun test test
 
+      - name: Run repository script unit tests
+        run: bun test ./scripts/test
+
   macos-example:
     name: Build and test macOS example app
     # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
@@ -105,6 +108,12 @@ jobs:
             exit "$CODE"
           fi
 
+      # NitroUI's own harness tests (MMKV, fetch, streaming, WebSocket, List), fetched by git tag for the pinned
+      # version and run inside the Debug app built above. Skipped tests are in scripts/macos/upstream-harness-skip.jsonc.
+      - name: Run upstream NitroUI harness tests in the Debug app
+        timeout-minutes: 10
+        run: bun scripts/macos/upstream-harness.ts run --skip-build
+
       - name: Build Release macos-example
         working-directory: apps/macos-example
         run: bun run nitro-ui-macos build --release --scratch-path "$RUNNER_TEMP/nitro-macos-example-scratch"
@@ -149,6 +158,7 @@ jobs:
           name: macos-example-self-test-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/*-selftest.json
+            apps/macos-example/.nitro/macos/logs/test.log
             /tmp/nitro-macos-appearance
             /tmp/nitro-macos-*.png
             /tmp/nitro-example-fixes
