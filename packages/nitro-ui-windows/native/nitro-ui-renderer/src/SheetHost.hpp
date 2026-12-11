@@ -28,8 +28,11 @@ struct SheetOptions {
 
 /**
  An in-window overlay: a dimmed layer over the window's content (a click on it asks to dismiss), and a sheet rising from
- the bottom with the content. While a sheet is open, Tab stays inside it and keyboard focus moves into it; closing it
- gives focus back to what had it, if that is still in the window. Escape asks to dismiss the topmost sheet (Window.cpp).
+ the bottom with the content. While a sheet is open it is modal: Tab stays inside it, keyboard focus moves into it (unless
+ something in it took focus already) and cannot be put on anything under it (a programmatic focus there, or the window
+ moving focus on when the focused element goes, lands on the sheet), what is under it leaves the UI Automation tree
+ (NitroPanel.cpp) and the back actions of navigators under it do nothing (`covered`). Closing it gives focus back to what
+ had it, if that is still in the window. Escape asks to dismiss the topmost sheet (Window.cpp).
  Opening and closing animate unless Windows' animation effects are off; a transition still running when the JS runtime
  is torn down (a reload or the exit) finishes at once, so its completion runs exactly once, while the runtime exists.
 
@@ -67,9 +70,17 @@ public:
   static int sheetLayer(const mux::UIElement& element);
   /** The `sheetLayer` of the topmost open sheet (not closing) in the window whose content grid is `host`, or 0. */
   static int topLayer(const mux::Controls::Grid& host);
-  /** Sheets open now, and transitions still running. For tests. */
+  /**
+   Whether an open sheet (not closing) of the window `element` is shown in lies above it: the topmost sheet's content is
+   the only part of the window the user can reach.
+   */
+  static bool covered(const mux::UIElement& element);
+  /** Whether `element` is in the visual tree of a window's content (an element taken out may keep its XamlRoot). */
+  static bool inWindow(const mux::UIElement& element);
+  /** Sheets open now, transitions still running, and of those the ones that animate. For tests. */
   static size_t openCount();
   static size_t transitionCount();
+  static size_t animatingCount();
   /** Ends every running transition now, running its completion: at a reload or the exit, while the runtime exists. */
   static void finishAllTransitions();
 
@@ -82,6 +93,12 @@ private:
   void startTransition(bool opening, bool animated, std::function<void()> done);
   void finishTransition();
   void removeOverlay();
+  /** The topmost open sheet (not closing) in the window whose content grid is `host`, or null. */
+  static std::shared_ptr<SheetHost> topmost(const mux::Controls::Grid& host);
+  /** The sheets of `host` under the topmost one stop taking input: their Close buttons are disabled. */
+  static void updateCoverage(const mux::Controls::Grid& host);
+  /** A focus about to move to something under this sheet moves to the sheet instead, while it is the topmost one. */
+  void keepFocus(const mux::Input::GettingFocusEventArgs& args);
 
   mux::Controls::Grid _host{nullptr};
   mux::Controls::Grid _overlay{nullptr};
@@ -97,9 +114,13 @@ private:
   mux::FrameworkElement::SizeChanged_revoker _hostSizeChanged;
   mux::FrameworkElement::SizeChanged_revoker _contentAreaSizeChanged;
   mux::UIElement::Tapped_revoker _dimTapped;
+  mux::UIElement::GettingFocus_revoker _hostGettingFocus;
   mux::Controls::Primitives::ButtonBase::Click_revoker _closeClicked;
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer _timer{nullptr};
   std::function<void()> _transitionDone;
+  /** Which transition the timer belongs to: a tick queued before it was stopped does not end the next one. */
+  uint64_t _transition = 0;
+  bool _animating = false;
   SizeHandler _onSize;
   std::function<void()> _onDismissRequest;
   SheetOptions _options;

@@ -15,13 +15,17 @@ namespace controls = mux::Controls;
 
 namespace {
 
-/** Sheets open or closing, in the order they opened. UI thread. */
+/**
+ Sheets open or closing, in the order they opened. UI thread. Read through copies: a `lock()` can make a loop the last
+ owner of a sheet (the finalizer thread let go of the rest meanwhile), whose destructor then takes it out of this list.
+ */
 std::vector<std::weak_ptr<SheetHost>>& sheets() {
   static std::vector<std::weak_ptr<SheetHost>> list;
   return list;
 }
 
 size_t runningTransitions = 0;
+size_t animatingTransitions = 0;
 
 constexpr double kOpenSeconds = 0.25;
 constexpr double kCloseSeconds = 0.2;
@@ -68,13 +72,34 @@ T part(const controls::Grid& root, const wchar_t* name) {
   return root.FindName(name).as<T>();
 }
 
+/** Whether `ancestor` is `node` or one of its visual parents. */
+bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
+  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (node == ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The content grid of the window `element` is shown in, or null. */
+controls::Grid hostOf(const mux::UIElement& element) {
+  if (element == nullptr) {
+    return nullptr;
+  }
+  auto root = element.XamlRoot();
+  if (root == nullptr) {
+    return nullptr;
+  }
+  auto host = root.Content().try_as<controls::Grid>();
+  return host != nullptr && within(element, host) ? host : nullptr;
+}
+
 } // namespace
 
 std::shared_ptr<SheetHost> SheetHost::create(const mux::UIElement& anchor) {
-  if (anchor == nullptr || anchor.XamlRoot() == nullptr) {
-    return nullptr;
-  }
-  auto host = anchor.XamlRoot().Content().try_as<controls::Grid>();
+  // Only an element shown in a window: one taken out of the tree may still have its XamlRoot.
+  auto host = hostOf(anchor);
   if (host == nullptr) {
     return nullptr;
   }
@@ -98,6 +123,7 @@ SheetHost::~SheetHost() {
     _timer.Stop();
     _timer = nullptr;
     --runningTransitions;
+    animatingTransitions -= _animating ? 1 : 0;
   }
   if (_overlay != nullptr) {
     try {
@@ -130,6 +156,17 @@ void SheetHost::build() {
   _closeClicked = _closeButton.Click(winrt::auto_revoke, [weak](auto&&, auto&&) {
     if (auto self = weak.lock()) {
       self->requestDismiss();
+    }
+  });
+  // Focus going under the topmost sheet: a programmatic focus there, or the window moving focus on when the focused
+  // element left the tree.
+  _hostGettingFocus = _host.GettingFocus(winrt::auto_revoke, [weak](auto&&, mux::Input::GettingFocusEventArgs const& args) {
+    if (auto self = weak.lock()) {
+      try {
+        self->keepFocus(args);
+      } catch (...) {
+        report();
+      }
     }
   });
   _hostSizeChanged = _host.SizeChanged(winrt::auto_revoke, [weak](auto&&, auto&&) {
@@ -256,24 +293,68 @@ void SheetHost::show(const mux::FrameworkElement& content, SizeHandler onSize, b
   _host.Children().Append(_overlay);
   _open = true;
   _closing = false;
-  auto& list = sheets();
-  std::erase_if(list, [](const auto& weak) { return weak.expired(); });
-  list.push_back(weak_from_this());
+  {
+    auto& list = sheets();
+    std::erase_if(list, [](const auto& weak) { return weak.expired(); });
+    list.push_back(weak_from_this());
+  }
+  updateCoverage(_host);
   layout();
   std::weak_ptr<SheetHost> weak = weak_from_this();
   nitro::windows::enqueueOnUIThread([weak] {
-    if (auto self = weak.lock(); self != nullptr && self->_open && !self->_closing) {
-      try {
+    auto self = weak.lock();
+    if (self == nullptr || !self->_open || self->_closing) {
+      return;
+    }
+    try {
+      // Unless something in the sheet took focus already (a text input JS focused right after presenting).
+      auto root = self->_host.XamlRoot();
+      auto focused = root == nullptr ? nullptr : mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::DependencyObject>();
+      if (focused == nullptr || !within(focused, self->_overlay)) {
         self->_sheet.Focus(mux::FocusState::Programmatic);
-      } catch (...) {
-        report();
       }
+    } catch (...) {
+      report();
     }
   });
-  startTransition(true, animated, std::move(shown));
+  // The opening holds the sheet, as the closing does: its completion runs even if the owner lets go of it meanwhile (the
+  // presented controller collected with the screen that presented it). The teardown hook ends it at a reload or the exit.
+  startTransition(true, animated, [keep = shared_from_this(), shown = std::move(shown)] {
+    if (shown) {
+      shown();
+    }
+  });
+}
+
+void SheetHost::keepFocus(const mux::Input::GettingFocusEventArgs& args) {
+  if (!_open || _closing || topmost(_host).get() != this) {
+    return;
+  }
+  const auto target = args.NewFocusedElement();
+  if (target == nullptr) {
+    return;
+  }
+  for (mux::DependencyObject node = target; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (node == _overlay) {
+      return;
+    }
+    if (node == _host) {
+      // Under the sheet: the sheet takes it.
+      if (!args.TrySetNewFocusedElement(_sheet)) {
+        args.Cancel(true);
+      }
+      args.Handled(true);
+      return;
+    }
+  }
+  // Not in the window's content (a flyout or a menu in a popup, opened from the sheet): its own.
 }
 
 void SheetHost::close(bool animated, std::function<void()> closed) {
+  if (_open && !_closing) {
+    // An opening still running ends first (its completion runs); the sheet then closes from where it is, animated.
+    finishTransition();
+  }
   if (!_open) {
     if (closed) {
       closed();
@@ -294,6 +375,7 @@ void SheetHost::close(bool animated, std::function<void()> closed) {
     return;
   }
   _closing = true;
+  updateCoverage(_host);
   startTransition(false, animated, std::move(closed));
 }
 
@@ -348,12 +430,15 @@ void SheetHost::startTransition(bool opening, bool animated, std::function<void(
   _timer.Interval(std::chrono::milliseconds(static_cast<int64_t>(seconds * 1000)));
   _timer.IsRepeating(false);
   std::weak_ptr<SheetHost> weak = weak_from_this();
-  _timer.Tick([weak](auto&&, auto&&) {
-    if (auto self = weak.lock()) {
+  const uint64_t transition = ++_transition;
+  _timer.Tick([weak, transition](auto&&, auto&&) {
+    if (auto self = weak.lock(); self != nullptr && self->_transition == transition) {
       self->finishTransition();
     }
   });
   ++runningTransitions;
+  _animating = animate;
+  animatingTransitions += animate ? 1 : 0;
   _timer.Start();
 }
 
@@ -363,7 +448,10 @@ void SheetHost::finishTransition() {
   }
   _timer.Stop();
   _timer = nullptr;
+  ++_transition;
   --runningTransitions;
+  animatingTransitions -= _animating ? 1 : 0;
+  _animating = false;
   // Kept alive through the completion, which may let go of the sheet.
   auto keep = shared_from_this();
   if (_closing) {
@@ -410,19 +498,52 @@ void SheetHost::removeOverlay() {
   if (_host.Children().IndexOf(_overlay, index)) {
     _host.Children().RemoveAt(index);
   }
-  auto& list = sheets();
-  std::erase_if(list, [this](const auto& weak) {
-    auto sheet = weak.lock();
-    return sheet == nullptr || sheet.get() == this;
-  });
+  {
+    // By owner, without locking: this also runs in the destructor, where this sheet's entry has expired already, and a
+    // lock here could make this the last owner of another sheet, whose destructor would erase from the same list.
+    const std::weak_ptr<SheetHost> self = weak_from_this();
+    auto& list = sheets();
+    std::erase_if(list, [&self](const auto& weak) { return weak.expired() || (!weak.owner_before(self) && !self.owner_before(weak)); });
+  }
+  updateCoverage(_host);
   if (wasOpen && hadFocus) {
     if (auto previous = _previousFocus.get()) {
-      if (auto element = previous.try_as<mux::UIElement>(); element != nullptr && element.XamlRoot() != nullptr) {
+      // Under a sheet still open, the focus lands on that sheet instead (keepFocus).
+      if (auto element = previous.try_as<mux::UIElement>(); element != nullptr && inWindow(element)) {
         element.Focus(mux::FocusState::Programmatic);
       }
     }
   }
   _previousFocus = nullptr;
+}
+
+std::shared_ptr<SheetHost> SheetHost::topmost(const controls::Grid& host) {
+  const auto list = sheets();
+  for (auto it = list.rbegin(); it != list.rend(); ++it) {
+    if (auto sheet = it->lock(); sheet != nullptr && sheet->_host == host && sheet->_open && !sheet->_closing) {
+      return sheet;
+    }
+  }
+  return nullptr;
+}
+
+void SheetHost::updateCoverage(const controls::Grid& host) {
+  const auto top = topmost(host);
+  const auto list = sheets();
+  for (const auto& weak : list) {
+    if (auto sheet = weak.lock(); sheet != nullptr && sheet->_host == host && sheet->_closeButton != nullptr) {
+      sheet->_closeButton.IsEnabled(sheet == top || sheet->_closing || !sheet->_open);
+    }
+  }
+}
+
+bool SheetHost::covered(const mux::UIElement& element) {
+  auto host = hostOf(element);
+  return host != nullptr && topLayer(host) > sheetLayer(element);
+}
+
+bool SheetHost::inWindow(const mux::UIElement& element) {
+  return hostOf(element) != nullptr;
 }
 
 bool SheetHost::requestDismissTopmost(const controls::Grid& host) {
@@ -437,7 +558,7 @@ bool SheetHost::requestDismissTopmost(const controls::Grid& host) {
 }
 
 int SheetHost::sheetLayer(const mux::UIElement& element) {
-  const auto& list = sheets();
+  const auto list = sheets();
   for (mux::DependencyObject node = element; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
     for (size_t index = 0; index < list.size(); ++index) {
       if (auto sheet = list[index].lock(); sheet != nullptr && sheet->_open && sheet->_overlay == node) {
@@ -449,7 +570,7 @@ int SheetHost::sheetLayer(const mux::UIElement& element) {
 }
 
 int SheetHost::topLayer(const controls::Grid& host) {
-  const auto& list = sheets();
+  const auto list = sheets();
   for (size_t index = list.size(); index > 0; --index) {
     if (auto sheet = list[index - 1].lock(); sheet != nullptr && sheet->_host == host && sheet->_open && !sheet->_closing) {
       return static_cast<int>(index);
@@ -460,7 +581,8 @@ int SheetHost::topLayer(const controls::Grid& host) {
 
 size_t SheetHost::openCount() {
   size_t count = 0;
-  for (const auto& weak : sheets()) {
+  const auto list = sheets();
+  for (const auto& weak : list) {
     if (auto sheet = weak.lock(); sheet != nullptr && sheet->_open) {
       ++count;
     }
@@ -470,6 +592,10 @@ size_t SheetHost::openCount() {
 
 size_t SheetHost::transitionCount() {
   return runningTransitions;
+}
+
+size_t SheetHost::animatingCount() {
+  return animatingTransitions;
 }
 
 void SheetHost::finishAllTransitions() {
