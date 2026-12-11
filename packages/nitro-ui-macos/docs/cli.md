@@ -107,7 +107,7 @@ In a terminal, the dev server reads single keys: `r` reloads the app, `m` toggle
 | `d` | Runs [`run`](#run) for this app against this dev server: builds the Debug app, quits a running copy, and launches the new build. |
 | `shift+d` | The same with `--skip-build`: launches the last Debug build, or fails with `No build at ...` when there is none. |
 
-The build prints in the same terminal, and the launched app's logs follow as for any other launch. Pressing either key while a build is running prints `A macOS build is already running.` and does nothing else. Quitting the dev server stops a build that is running; an app it already launched keeps running. The dev server's own `i` and `a` keys build iOS and Android apps, which would load this server's macOS bundle on iOS; see the next paragraph.
+The build prints in the same terminal, and the launched app's logs follow as for any other launch. Pressing either key while a build is running prints `A macOS build is already running.` and does nothing else. Quitting the dev server stops a build that is running, so nothing launches afterwards; compiler jobs it had already started finish what they were compiling. An app it already launched keeps running. The dev server's own `i` and `a` keys build iOS and Android apps, which would load this server's macOS bundle on iOS; see the next paragraph.
 
 The dev server builds macOS bundles in place of iOS ones; Android requests still get Android bundles. Upstream `nitro-ui start` also defaults to port `8081`, so give one of them another port to run iOS and macOS at the same time. See [macOS and iOS dev servers](getting-started.md#macos-and-ios-dev-servers).
 

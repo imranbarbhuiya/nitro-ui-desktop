@@ -124,8 +124,9 @@ export function createKeyCommandRunner(start: (command: string[]) => KeyCommandP
 
 /**
  * Starts a command that prints to this terminal and reads nothing from it, so the dev server keeps the keyboard.
- * It leads its own process group where the platform has them, and `stop` ends the whole group: the command's own
- * child processes (a compiler, a bundler) would otherwise outlive it.
+ * It leads its own process group where the platform has them, and `stop` signals the whole group: the command's own
+ * child processes (a bundler, a build) would otherwise outlive it. Compiler jobs a build has already started are in
+ * groups of their own and finish what they are compiling.
  */
 export function startKeyCommand(command: string[], options: { cwd: string; env: Record<string, string | undefined> }): KeyCommandProcess {
   const [executable, ...args] = command
@@ -189,4 +190,6 @@ export function installDevServerKeys(options: {
   // listeners, and the command is in another process group, so it wouldn't get the terminal's SIGHUP either.
   process.on('exit', runner.stop)
   process.on('SIGHUP', () => process.exit(129))
+  // The dev server closes on the first SIGINT or SIGTERM and lets a second one kill it, which runs no exit listeners.
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, runner.stop)
 }

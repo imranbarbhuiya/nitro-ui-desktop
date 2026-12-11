@@ -119,7 +119,7 @@ It also updates three files:
 | `d` | Builds the Debug app at `macos/build/debug/<Name>.app` and launches it connected to this dev server. A running copy of the app quits first. |
 | `shift+d` | Launches the last Debug build without building. |
 
-`bun run macos` does the same as `d` from another terminal, a script, or an agent: it builds, launches, and returns to the prompt. `bun run macos --skip-build` is `shift+d`.
+`bun run macos` does the same as `d` from another terminal, a script, or an agent: it builds, launches, and returns to the prompt. It connects to `NITRO_DEV_SERVER_URL`, or port `8081`, unless you pass `--server`, while `d` always uses the dev server it was pressed in. `bun run macos --skip-build` is `shift+d`.
 
 The Debug app loads JavaScript from the dev server and reloads when you save. To use another port:
 

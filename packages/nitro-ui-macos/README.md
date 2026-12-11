@@ -19,7 +19,7 @@ Create a new app:
 ```sh
 bunx nitro-ui-macos create MyApp
 cd MyApp
-bun run macos:start   # dev server: press d to build and launch the app
+bun run macos:start   # dev server: press d to build and launch the app, or run `bun run macos` in a second terminal
 ```
 
 Or add macOS to an existing NitroUI app:
@@ -27,7 +27,7 @@ Or add macOS to an existing NitroUI app:
 ```sh
 bun add nitro-ui-macos
 bunx nitro-ui-macos init
-bun run macos:start   # dev server: press d to build and launch the app
+bun run macos:start   # dev server: press d to build and launch the app, or run `bun run macos` in a second terminal
 ```
 
 `create` and `init` also install `.agents/skills/nitro-ui-macos/SKILL.md` and add a `## macOS` section to `AGENTS.md` without overwriting existing files or scripts.

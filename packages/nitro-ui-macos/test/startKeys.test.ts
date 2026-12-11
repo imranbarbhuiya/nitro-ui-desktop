@@ -49,12 +49,22 @@ describe('the preload', () => {
     expect(existsSync(resolve(preload, '../cli.ts'))).toBe(true)
   })
 
-  test("doesn't pass start's variables on to the processes the dev server starts", async () => {
+  test("removes start's variables from its own environment, so the processes the dev server starts don't get them", async () => {
     const result = await runCapture(
       [process.execPath, '--preload', preload, '-e', `console.log(JSON.stringify([process.env.${START_ROOT_VARIABLE}, process.env.${START_PORT_VARIABLE}]))`],
       { cwd: import.meta.dir, env: { ...process.env, [START_ROOT_VARIABLE]: '/app', [START_PORT_VARIABLE]: '8081' } },
     )
     expect(result.stderr).toBe('')
     expect(JSON.parse(result.stdout)).toEqual([null, null])
+  })
+
+  test('leaves the keyboard and the help alone without a terminal', async () => {
+    // The test's stdin is not a terminal, like the build worker's: the keys must not be installed there.
+    const result = await runCapture(
+      [process.execPath, '--preload', preload, '-e', `console.log(JSON.stringify([Object.hasOwn(process.stdin, 'emit'), console.log.name]))`],
+      { cwd: import.meta.dir, env: { ...process.env, [START_ROOT_VARIABLE]: '/app', [START_PORT_VARIABLE]: '8081' } },
+    )
+    expect(result.stderr).toBe('')
+    expect(JSON.parse(result.stdout)).toEqual([false, 'log'])
   })
 })

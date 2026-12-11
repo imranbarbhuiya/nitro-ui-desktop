@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { EventEmitter } from 'node:events'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { emitKeypressEvents } from 'node:readline'
+import { PassThrough } from 'node:stream'
 import {
   addHelpLines,
   createKeyCommandRunner,
@@ -112,6 +117,32 @@ describe('interceptKeypresses', () => {
 
     expect(data).toEqual(['d'])
     expect(handled).toEqual([])
+  })
+
+  test('takes keys that node:readline reads from a stream', async () => {
+    // The dev server gets its keys from readline's emitKeypressEvents, which must deliver them through `emit`.
+    const stream = new PassThrough()
+    const taken: string[] = []
+    const heard: unknown[] = []
+    interceptKeypresses(stream, (text) => {
+      if (text !== 'd' && text !== 'D') return false
+      taken.push(text)
+      return true
+    })
+    emitKeypressEvents(stream)
+    stream.on('keypress', (text: unknown) => heard.push(text))
+    // d, shift+d, Ctrl+D, Option+d, r.
+    for (const input of ['d', 'D', '\x04', '\x1bd', 'r']) {
+      stream.write(input)
+      await Bun.sleep(0)
+    }
+    for (let attempt = 0; attempt < 100 && heard.length < 3; attempt += 1) await Bun.sleep(10)
+    expect(taken).toEqual(['d', 'D'])
+    expect(heard.at(0)).toBe('\x04')
+    expect(heard.at(-1)).toBe('r')
+    expect(heard).not.toContain('d')
+    expect(heard).not.toContain('D')
+    stream.destroy()
   })
 
   test('stops intercepting when restored', () => {
@@ -235,7 +266,7 @@ describe('startKeyCommand', () => {
   }
 
   test.skipIf(process.platform === 'win32')('stop ends the command and the processes it started', async () => {
-    const pidFile = `${import.meta.dir}/.key-command-${process.pid}.pid`
+    const pidFile = join(tmpdir(), `nitro-key-command-${process.pid}.pid`)
     // The shell starts a child of its own, like `run` starts a compiler, and waits for it.
     const command = startKeyCommand(['/bin/sh', '-c', `sleep 30 & echo $! > ${JSON.stringify(pidFile)}; wait`], {
       cwd: import.meta.dir,
@@ -258,7 +289,7 @@ describe('startKeyCommand', () => {
       // Stopping again after it exited is harmless.
       command.stop()
     } finally {
-      await Bun.file(pidFile).delete()
+      await rm(pidFile, { force: true })
     }
   })
 
