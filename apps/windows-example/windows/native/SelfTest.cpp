@@ -5,8 +5,10 @@
 // call a pointer release inside the view makes) and a UI Automation Invoke, an appearance change, an emulated display
 // scale change, a resize, the Gallery tab (selected through UI Automation: an SVG image, a Liquid Glass card, a
 // bundled font, masked views read back from the composed window, and Linking refusing file: and shell: URLs),
-// Linking opening a test URL scheme, the Scroll, Input, Gestures, Nesting and Motion tabs, key listeners, a runtime
-// reload from the Counter tab, and finally the teardown. It sends no input to other windows: UIA calls go to the app's
+// Linking opening a test URL scheme, the Scroll, Input, Gestures, Nesting and Motion tabs, key listeners, the
+// networking tests ported from upstream (src/networkTests) against test-server/server.ts, which it starts with Bun on
+// free loopback ports, a runtime reload from the Counter tab, and finally the teardown (with requests and sockets that
+// the reload and the exit must cancel). It sends no input to other windows: UIA calls go to the app's
 // own automation peers, keyboard messages to its own window, synthetic touch and pen input only where its own window is
 // on top, and real mouse input (SendInput, which moves the pointer: it is put back after each run) only while its
 // window is in the foreground and under the pointer. A check that cannot run because another window covers the app is
@@ -18,8 +20,10 @@
 // screenshots rendered in-process.
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
+#include "TestServer.hpp"
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUINetworking/NetworkingDiagnostics.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridFonts.hpp>
 #include <NitroUIRenderer/HybridLabel.hpp>
@@ -29,6 +33,7 @@
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
 #include <NitroWindows/AppHost.hpp>
 #include <UIAutomation.h>
+#include <jsi/instrumentation.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
 
@@ -60,6 +65,7 @@ using margelo::nitro::renderer::WinContext;
 using margelo::nitro::renderer::WinView;
 using margelo::nitro::windows::AppHost;
 namespace jsi = facebook::jsi;
+namespace networking = margelo::nitro::networking;
 
 constexpr double kTolerance = 0.51;
 constexpr uint32_t kLightCard = 0xffffffffu;
@@ -395,6 +401,19 @@ double probeNumber(const std::string& path) {
   }
 }
 
+bool probeBool(const std::string& path) {
+  auto* runtime = AppHost::runtime();
+  if (runtime == nullptr) {
+    return false;
+  }
+  try {
+    const auto value = probeValue(runtime->runtime(), path);
+    return value.isBool() && value.getBool();
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 std::string probeString(const std::string& path) {
   auto* runtime = AppHost::runtime();
   if (runtime == nullptr) {
@@ -685,7 +704,7 @@ bool pointReachesProcess(POINT point) {
 }
 
 /** One synthetic mouse event: the pointer moves to `point` (screen pixels), with `buttons` (MOUSEEVENTF_LEFTDOWN, ...). */
-bool mouseInput(POINT point, DWORD buttons) {
+bool mouseInput(POINT point, DWORD buttons, int wheel = 0) {
   const int left = GetSystemMetrics(SM_XVIRTUALSCREEN);
   const int top = GetSystemMetrics(SM_YVIRTUALSCREEN);
   const int width = std::max(GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1, 1);
@@ -695,14 +714,20 @@ bool mouseInput(POINT point, DWORD buttons) {
   input.mi.dx = static_cast<LONG>(std::lround((point.x - left) * 65535.0 / width));
   input.mi.dy = static_cast<LONG>(std::lround((point.y - top) * 65535.0 / height));
   input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | buttons;
+  // The wheel's turn, with MOUSEEVENTF_WHEEL or MOUSEEVENTF_HWHEEL in `buttons`.
+  input.mi.mouseData = static_cast<DWORD>(wheel);
   return SendInput(1, &input, sizeof(INPUT)) == 1;
 }
 
-/** One step of synthetic mouse input: `before` runs, then the pointer moves to `point` with the button change `buttons`. */
+/**
+ One step of synthetic mouse input: `before` runs, then the pointer moves to `point` with the button change `buttons`
+ (and the wheel turn `wheel`, with a wheel flag).
+ */
 struct MouseFrame {
   POINT point{};
   DWORD buttons = 0;
   std::function<void()> before;
+  int wheel = 0;
 };
 
 /**
@@ -798,6 +823,7 @@ public:
     _steps = {
         [this](Done done) { waitForLaunch(std::move(done)); },
         [this](Done done) { checkLaunch(std::move(done)); },
+        [this](Done done) { startTestServer(std::move(done)); },
         [this](Done done) { checkTap(std::move(done)); },
         [this](Done done) { checkUia(std::move(done)); },
         [this](Done done) { checkAppearance(std::move(done)); },
@@ -814,13 +840,19 @@ public:
         [this](Done done) { checkNesting(std::move(done)); },
         [this](Done done) { checkMotion(std::move(done)); },
         [this](Done done) { checkJs(std::move(done)); },
+        [this](Done done) { checkNetworking(std::move(done)); },
+        [this](Done done) { checkNetworkingWindows(std::move(done)); },
+        [this](Done done) { checkFetchLifetimes(std::move(done)); },
+        [this](Done done) { checkNetworkInFlight(1, "reload", std::move(done)); },
         [this](Done done) { checkReload(std::move(done)); },
+        [this](Done done) { checkNetworkCancelled(1, "the reload", std::move(done)); },
+        [this](Done done) { checkNetworkInFlight(2, "exit", std::move(done)); },
         [this](Done done) { checkMotionShutdown(std::move(done)); },
     };
     // A step that never calls back (a hung UIA call) still ends the run.
-    AppHost::after(240'000, [this] {
+    AppHost::after(kRunLimit, [this] {
       if (!_finished) {
-        record("self-test finishes within 240 s", false, "timed out in step " + std::to_string(_next));
+        record(format("self-test finishes within %.0f s", kRunLimit / 1000), false, "timed out in step " + std::to_string(_next));
         finish();
       }
     });
@@ -836,6 +868,8 @@ private:
   };
 
   static constexpr double kWaitTimeout = 5000;
+  /** The whole run's limit: the networking suite takes about a minute of it. */
+  static constexpr double kRunLimit = 480'000;
   static constexpr double kWaitPoll = 50;
 
   /**
@@ -944,6 +978,19 @@ private:
     record("label: text renders and measures", measured,
            title == nullptr ? "title label not found" : format("%.1fx%.1f", title->frame().width, title->frame().height));
     record("label: Count: 0", findLabel("Count: 0") != nullptr, labelText("Count: "));
+    // src/earlyGlobals.ts, which the entry imports ahead of nitro-ui-runtime, found the runtime's globals.
+    std::string earlyGlobals = "<no runtime>";
+    if (auto* runtime = AppHost::runtime()) {
+      try {
+        auto& rt = runtime->runtime();
+        const auto value = rt.global().getProperty(rt, "__nitroEarlyGlobals");
+        earlyGlobals = value.isString() ? value.getString(rt).utf8(rt) : "<not set>";
+      } catch (const std::exception& error) {
+        earlyGlobals = error.what();
+      }
+    }
+    record("runtime: a module imported ahead of nitro-ui-runtime finds console, setTimeout and fetch", earlyGlobals == "object,function,function",
+           "typeof console, setTimeout, fetch: " + earlyGlobals);
     _cardColorAtLaunch = cardColor();
     _darkAtLaunch = WinContext::isDark();
     screenshot(_darkAtLaunch ? L"counter-dark.png" : L"counter-light.png", std::move(done));
@@ -1812,7 +1859,7 @@ private:
       finish(Injection::Outcome::Covered, format("another app's window is under the pointer at mouse frame %zu, so no more input was sent", index));
       return;
     }
-    if (!mouseInput(frame.point, frame.buttons)) {
+    if (!mouseInput(frame.point, frame.buttons, frame.wheel)) {
       finish(Injection::Outcome::Failed, format("SendInput failed at mouse frame %zu (%lu)", index, GetLastError()));
       return;
     }
@@ -3201,10 +3248,75 @@ private:
         checkNestedScroll("nesting: a horizontal touch drag on a horizontal scroll view inside a vertical one scrolls the inner one",
                           carouselInFeed, {-160, 0}, false, [this, done] {
           checkNestedScroll("nesting: a vertical touch drag on a vertical scroll view inside a horizontal one scrolls the inner one", listInPager,
-                            {0, -160}, false, done);
+                            {0, -160}, false, [this, done] {
+            // WinUI's ScrollViewer turns a vertical wheel turn sideways when it scrolls only sideways, nested or not (macOS
+            // sends it to the scroll view around it). Handling the wheel before the ScrollViewer does reaches only the first
+            // notch: Direct Manipulation takes the ones after it.
+            checkWheel("nesting: the mouse wheel over a horizontal scroll view inside a vertical one scrolls it sideways, not the outer one",
+                       carouselInFeed, false, [](const std::array<double, 4>& now) { return now[0] > 0 && now[3] == 0; }, done);
+          });
         });
       });
     });
+  }
+
+  /**
+   Three notches of the mouse wheel over the middle of `pair.start` (`tilt`: the horizontal wheel, to the right;
+   otherwise down), then `expect` judges the offsets once they settle: {inner x, inner y, outer x, outer y}, the outer
+   ones 0 without an outer scroll view.
+   */
+  void checkWheel(const std::string& name, std::function<ScrollPair()> find, bool tilt, std::function<bool(const std::array<double, 4>&)> expect,
+                  Done next) {
+    const auto pair = find();
+    if (pair.start == nullptr || pair.inner == nullptr) {
+      record(name, false, "the scroll view is not shown");
+      next();
+      return;
+    }
+    for (auto* view : {pair.inner, pair.outer}) {
+      if (view != nullptr) {
+        view->native().scroller.ChangeView(0.0, 0.0, nullptr, true);
+      }
+    }
+    const auto offsets = [find] {
+      const auto pair = find();
+      std::array<double, 4> now{};
+      if (pair.inner != nullptr) {
+        now[0] = pair.inner->native().scroller.HorizontalOffset();
+        now[1] = pair.inner->native().scroller.VerticalOffset();
+      }
+      if (pair.outer != nullptr) {
+        now[2] = pair.outer->native().scroller.HorizontalOffset();
+        now[3] = pair.outer->native().scroller.VerticalOffset();
+      }
+      return now;
+    };
+    waitUntil(
+        [offsets] {
+          const auto now = offsets();
+          return now[0] == 0 && now[1] == 0 && now[2] == 0 && now[3] == 0;
+        },
+        [this, name, find, tilt, expect, offsets, next](bool) {
+          const auto start = pointIn(*find().start, 0.5, 0.5);
+          std::vector<MouseFrame> frames{{start, 0, {}}};
+          for (int notch = 0; notch < 3; ++notch) {
+            frames.push_back({start, static_cast<DWORD>(tilt ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL), {}, tilt ? WHEEL_DELTA : -WHEEL_DELTA});
+          }
+          mouseStep(name, std::move(frames), next, [this, name, expect, offsets](Done next) {
+            // Wheel scrolling animates: judged once the offsets have stayed put for 150 ms.
+            auto settle = std::make_shared<Settle>(0);
+            waitUntil(
+                [offsets, expect, settle] {
+                  const auto now = offsets();
+                  return settle->settled(now[0] + now[1] + now[2] + now[3]) && expect(now);
+                },
+                [this, name, offsets, next](bool met) {
+                  const auto now = offsets();
+                  record(name, met, format("inner offset %.0f, %.0f; outer offset %.0f, %.0f", now[0], now[1], now[2], now[3]) + waited(met));
+                  next();
+                });
+          });
+        });
   }
 
   // ------------------------------------------------------------------------------------------- ScrollView
@@ -3376,8 +3488,55 @@ private:
                   record("scroll: a touch drag scrolls the list, reporting offsets as it moves", scroller.VerticalOffset() > 100 && events >= 3,
                          format("offset %.1f after the drag, %.0f onScroll calls during it", scroller.VerticalOffset(), events) + waited(met));
                   // Rows scrolled under the border: it stays on top.
-                  screenshot(WinContext::isDark() ? L"scroll-scrolled-dark.png" : L"scroll-scrolled-light.png", [done] { done(); });
+                  screenshot(WinContext::isDark() ? L"scroll-scrolled-dark.png" : L"scroll-scrolled-light.png", [this, done] { checkScrollShrink(done); });
                 });
+    });
+  }
+
+  void checkScrollShrink(Done done) {
+    // The list is scrolled down: React shortens it to two rows, which fit. The offset goes back to 0, and onScroll says so.
+    const std::string name = "scroll: content that shrinks to fit while scrolled scrolls back to 0, and onScroll reports 0";
+    auto* list = scrollList();
+    const double before = list == nullptr ? 0 : list->native().scroller.VerticalOffset();
+    const double events = probeNumber("scroll.events");
+    if (const auto error = actInJs("scrollRows", {2}); !error.empty()) {
+      record(name, false, error);
+      done();
+      return;
+    }
+    waitUntil(
+        [events] {
+          auto* list = scrollList();
+          return list != nullptr && list->native().scroller.ScrollableHeight() == 0 && list->native().scroller.VerticalOffset() == 0 &&
+                 probeNumber("scroll.events") > events && probeNumber("scroll.y") == 0;
+        },
+        [this, name, before, events, done](bool met) {
+          auto* list = scrollList();
+          record(name, met,
+                 format("offset %.1f -> %.1f, scrollable height %.1f, onScroll calls %.0f, the last at y %.1f", before,
+                        list == nullptr ? -1.0 : list->native().scroller.VerticalOffset(), list == nullptr ? -1.0 : list->native().scroller.ScrollableHeight(),
+                        probeNumber("scroll.events") - events, probeNumber("scroll.y")) +
+                     waited(met));
+          if (const auto error = actInJs("scrollRows", {40}); !error.empty()) {
+            record("scroll: the list gets its rows back", false, error);
+            done();
+            return;
+          }
+          waitUntil([] { return scrollList() != nullptr && scrollList()->native().scroller.ScrollableHeight() > 0; },
+                    [this, done](bool) { checkScrollWheels(done); });
+        });
+  }
+
+  static ScrollPair chipRow() {
+    auto* chip = labelled("Chip 2");
+    return {chip, enclosingScroll(chip), nullptr};
+  }
+
+  void checkScrollWheels(Done done) {
+    checkWheel("scroll: the mouse wheel over a horizontal scroll view scrolls it sideways", chipRow, false,
+               [](const std::array<double, 4>& now) { return now[0] > 0; }, [this, done] {
+      checkWheel("scroll: the horizontal mouse wheel over a horizontal scroll view scrolls it", chipRow, true,
+                 [](const std::array<double, 4>& now) { return now[0] > 0; }, done);
     });
   }
 
@@ -3638,25 +3797,133 @@ private:
     });
   }
 
+  /**
+   Where keyboard focus is, for a check's detail: the XAML element focused in the main window (its class, and its
+   automation name or placeholder), and whether the window is in the foreground.
+   */
+  static std::string focusDescription() {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    std::string where = "nothing";
+    try {
+      auto root = AppHost::rootView()->native().element.XamlRoot();
+      auto focused = root == nullptr ? nullptr : xaml::Input::FocusManager::GetFocusedElement(root);
+      if (focused != nullptr) {
+        where = winrt::to_string(winrt::get_class_name(focused));
+        std::wstring label;
+        if (auto element = focused.try_as<xaml::DependencyObject>()) {
+          label = xaml::Automation::AutomationProperties::GetName(element).c_str();
+        }
+        if (auto box = focused.try_as<xaml::Controls::TextBox>(); box != nullptr && label.empty()) {
+          label = box.PlaceholderText().c_str();
+        }
+        if (!label.empty()) {
+          where += " \"" + winrt::to_string(label) + "\"";
+        }
+      }
+    } catch (const winrt::hresult_error& error) {
+      where = "unknown (" + winrt::to_string(error.message()) + ")";
+    }
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    return "focus on " + where + ", window " + (GetForegroundWindow() == window ? "in the foreground" : "not in the foreground");
+  }
+
+  /** Brings the main window to the front (it is this process's, so it may) and returns whether it is there. */
+  static bool bringToFront() {
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    if (GetForegroundWindow() != window) {
+      SetForegroundWindow(window);
+    }
+    return GetForegroundWindow() == window;
+  }
+
+  /**
+   No text input focused, as the key checks need: ends editing in each focused one. Returns what is not so (with where
+   focus is), or empty.
+   */
+  static std::string clearTextFocus() {
+    for (const auto& input : margelo::nitro::renderer::HybridTextInput::focusedInputs()) {
+      input->blur();
+    }
+    if (!margelo::nitro::renderer::HybridTextInput::focusedInputs().empty()) {
+      return "a text input kept focus before the check (" + focusDescription() + ")";
+    }
+    return {};
+  }
+
   void checkInputFocus(Done done) {
     auto* name = textInput(0);
+    bringToFront();
     const bool focused = name->focus() && name->getIsFocused();
     const bool blurred = name->blur() && !name->getIsFocused();
     record("input: focus() and blur() move keyboard focus", focused && blurred,
-           format("focus %s, blur %s", focused ? "ok" : "failed", blurred ? "ok" : "failed"));
+           format("focus %s, blur %s", focused ? "ok" : "failed", blurred ? "ok" : "failed") + (focused && blurred ? "" : "; " + focusDescription()));
+    checkDismiss(done);
+  }
+
+  void checkDismiss(Done done) {
     // The Dismiss keyboard button calls Keyboard.dismiss(), which ends editing in the focused field.
+    const std::string name = "input: Keyboard.dismiss() ends editing and resolves";
     auto notes = textInputRef(2);
-    notes->focus();
+    const bool front = bringToFront();
+    if (notes == nullptr || !notes->focus() || !notes->getIsFocused()) {
+      record(name, false, "the notes field could not take focus first; " + focusDescription());
+      checkDismissInactive(done);
+      return;
+    }
     const double dismissed = probeNumber("input.dismissed");
-    actThroughUia(AppHost::rootWindow()->native().hwnd, L"Dismiss keyboard", true, UiaAction::Invoke, [this, done, notes, dismissed](UiaResult result) {
+    actThroughUia(AppHost::rootWindow()->native().hwnd, L"Dismiss keyboard", true, UiaAction::Invoke, [this, done, name, notes, dismissed, front](UiaResult result) {
       waitUntil([notes, dismissed] { return probeNumber("input.dismissed") > dismissed && !notes->getIsFocused(); },
-                [this, done, notes, dismissed, result](bool met) {
-                  record("input: Keyboard.dismiss() ends editing and resolves",
-                         result.found && probeNumber("input.dismissed") > dismissed && !notes->getIsFocused(),
+                [this, done, name, notes, dismissed, front, result](bool met) {
+                  const bool passed = result.found && probeNumber("input.dismissed") > dismissed && !notes->getIsFocused();
+                  record(name, passed,
                          format("button %s, %.0f -> %.0f dismissals, notes focused: %s", result.found ? "invoked" : "not found", dismissed,
                                 probeNumber("input.dismissed"), notes->getIsFocused() ? "yes" : "no") +
-                             waited(met));
-                  screenshot(WinContext::isDark() ? L"input-dark.png" : L"input-light.png", std::move(done));
+                             (passed ? "" : std::string("; ") + focusDescription() + (front ? "" : " (it could not be brought to the front first)")) + waited(met));
+                  checkDismissInactive(done);
+                });
+    });
+  }
+
+  void checkDismissInactive(Done done) {
+    // The notes field focused, then another window (the self-test's own) comes to the front: XAML raises LostFocus on the
+    // field some time later but keeps it focused, and it has the keyboard again once the window is activated.
+    // Keyboard.dismiss(), called from JS with no input event behind it (as a timer would), must end editing there too,
+    // and the field must not take focus back when the window comes to the front again.
+    const std::string name = "input: Keyboard.dismiss() from JS ends editing in a window that is not in the foreground";
+    auto notes = textInputRef(2);
+    bringToFront();
+    if (notes == nullptr || !notes->focus() || !notes->getIsFocused()) {
+      record(name, false, "the notes field could not take focus first; " + focusDescription());
+      screenshot(WinContext::isDark() ? L"input-dark.png" : L"input-light.png", std::move(done));
+      return;
+    }
+    RECT bounds{};
+    GetWindowRect(AppHost::rootWindow()->native().hwnd, &bounds);
+    const HWND popup = openPopup({bounds.left + 120, bounds.top + 60});
+    AppHost::after(600, [this, done, name, notes, popup] {
+      const bool behind = GetForegroundWindow() != AppHost::rootWindow()->native().hwnd;
+      const bool stillFocused = notes->getIsFocused();
+      const std::string before = focusDescription();
+      const double dismissed = probeNumber("input.dismissed");
+      const auto error = actInJs("dismissKeyboard", {});
+      waitUntil([notes, dismissed] { return probeNumber("input.dismissed") > dismissed && !notes->getIsFocused(); },
+                [this, done, name, notes, popup, behind, stillFocused, before, dismissed, error](bool met) {
+                  const bool passed = error.empty() && behind && stillFocused && probeNumber("input.dismissed") > dismissed && !notes->getIsFocused();
+                  const std::string rejected = probeString("input.dismissError");
+                  record(name, passed,
+                         format("before: %s, notes focused behind it: %s; %.0f -> %.0f dismissals, notes focused after: %s", before.c_str(),
+                                stillFocused ? "yes" : "no", dismissed, probeNumber("input.dismissed"), notes->getIsFocused() ? "yes" : "no") +
+                             (error.empty() ? "" : "; " + error) + (rejected.empty() ? "" : "; rejected: " + rejected) +
+                             (passed ? "" : "; now " + focusDescription()) + waited(met));
+                  if (popup != nullptr) {
+                    DestroyWindow(popup);
+                  }
+                  bringToFront();
+                  AppHost::after(300, [this, done, notes] {
+                    record("input: after a dismissal in the background, the field does not take focus back when the window comes to the front",
+                           !notes->getIsFocused(), focusDescription());
+                    screenshot(WinContext::isDark() ? L"input-dark.png" : L"input-light.png", std::move(done));
+                  });
                 });
     });
   }
@@ -3694,13 +3961,17 @@ private:
     // so AltGr+K is a K, not Ctrl+Alt+K. Left Ctrl with left Alt is Ctrl+Alt.
     const bool realLayout = HybridWindow::layoutHasAltGr();
     HybridWindow::setTestLayoutHasAltGr(true);
+    bringToFront();
+    const std::string unready = clearTextFocus();
     const double k = probeNumber("keys.k");
     const double controlAltK = probeNumber("keys.controlAltK");
     pressHolding(
         site, 'K', {VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU}, [k] { return probeNumber("keys.k") == k + 1; },
-        [this, site, done, k, controlAltK, realLayout](bool met) {
-          record("keys: AltGr+K is a K, not a Ctrl+Alt+K shortcut", met && probeNumber("keys.controlAltK") == controlAltK,
-                 format("K %.0f -> %.0f, Ctrl+Alt+K %.0f -> %.0f", k, probeNumber("keys.k"), controlAltK, probeNumber("keys.controlAltK")) + waited(met));
+        [this, site, done, k, controlAltK, realLayout, unready](bool met) {
+          const bool passed = met && probeNumber("keys.controlAltK") == controlAltK;
+          record("keys: AltGr+K is a K, not a Ctrl+Alt+K shortcut", passed,
+                 format("K %.0f -> %.0f, Ctrl+Alt+K %.0f -> %.0f", k, probeNumber("keys.k"), controlAltK, probeNumber("keys.controlAltK")) +
+                     failureDetail(passed, unready) + waited(met));
           const double plain = probeNumber("keys.k");
           pressHolding(
               site, 'K', {VK_CONTROL, VK_LCONTROL, VK_MENU, VK_LMENU}, [controlAltK] { return probeNumber("keys.controlAltK") == controlAltK + 1; },
@@ -3731,31 +4002,46 @@ private:
     // ViewController.addOnKeyPressedListener on the root controller (src/selfTestProbe.ts): K, Ctrl+K and Escape, sent as
     // keyboard messages to this window. No text input has focus first.
     const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
-    if (auto* name = textInput(0)) {
-      name->blur();
-    }
+    bringToFront();
+    const std::string unready = clearTextFocus();
     const double k = probeNumber("keys.k");
     const double commandK = probeNumber("keys.commandK");
     const double escape = probeNumber("keys.escape");
     postKey(site, 'K');
     postKey(site, VK_ESCAPE);
     waitUntil([k, escape] { return probeNumber("keys.k") == k + 1 && probeNumber("keys.escape") == escape + 1; },
-              [this, done, site, k, commandK, escape](bool met) {
-                record("keys: a key listener gets K and Escape (by its iOS name), and a Ctrl+K listener does not fire for K",
-                       met && probeNumber("keys.commandK") == commandK,
+              [this, done, site, k, commandK, escape, unready](bool met) {
+                const bool passed = met && probeNumber("keys.commandK") == commandK;
+                record("keys: a key listener gets K and Escape (by its iOS name), and a Ctrl+K listener does not fire for K", passed,
                        format("K %.0f -> %.0f, Escape %.0f -> %.0f, Ctrl+K %.0f -> %.0f", k, probeNumber("keys.k"), escape, probeNumber("keys.escape"),
                               commandK, probeNumber("keys.commandK")) +
-                           waited(met));
-                pressWithControl(
-                    site, 'K', [commandK] { return probeNumber("keys.commandK") == commandK + 1; },
-                    [this, done, site, k](bool met) {
-                      const double plain = probeNumber("keys.k");
-                      record("keys: a listener with the command modifier gets Ctrl+K, and the K listener does not",
-                             met && plain == k + 1,
-                             format("Ctrl+K fired %s, K %.0f -> %.0f", met ? "yes" : "no", k + 1, plain) + waited(met));
-                      checkAltGr(site, [this, done, site] { checkKeysWhileTyping(done, site); });
-                    });
+                           failureDetail(passed, unready) + waited(met));
+                checkCommandK(site, [this, done, site] { checkAltGr(site, [this, done, site] { checkKeysWhileTyping(done, site); }); });
               });
+  }
+
+  /** For a key check that failed: what was not ready before it, and where focus is now. Empty when it passed. */
+  static std::string failureDetail(bool passed, const std::string& unready) {
+    if (passed) {
+      return {};
+    }
+    return "; " + (unready.empty() ? std::string() : unready + "; now ") + focusDescription();
+  }
+
+  void checkCommandK(HWND site, Done done) {
+    bringToFront();
+    const std::string unready = clearTextFocus();
+    const double k = probeNumber("keys.k");
+    const double commandK = probeNumber("keys.commandK");
+    pressWithControl(
+        site, 'K', [commandK] { return probeNumber("keys.commandK") == commandK + 1; },
+        [this, done, k, unready](bool met) {
+          const double plain = probeNumber("keys.k");
+          const bool passed = met && plain == k;
+          record("keys: a listener with the command modifier gets Ctrl+K, and the K listener does not", passed,
+                 format("Ctrl+K fired %s, K %.0f -> %.0f", met ? "yes" : "no", k, plain) + failureDetail(passed, unready) + waited(met));
+          done();
+        });
   }
 
   void checkKeysWhileTyping(Done done, HWND site) {
@@ -3929,6 +4215,257 @@ private:
     });
   }
 
+
+  // ------------------------------------------------------------------------------------------- Networking
+  /** The in-flight ids `startInFlightNetworking` (src/networkTests/index.ts) gives the server, for its /aborted endpoint. */
+  static std::vector<std::wstring> inFlightIds(int tag) {
+    std::vector<std::wstring> ids;
+    for (const wchar_t* kind : {L"fetch", L"stream", L"socket"}) {
+      ids.push_back(L"inflight-" + std::to_wstring(tag) + L"-" + kind);
+    }
+    return ids;
+  }
+
+  /** What the server says about each in-flight id: `{"aborted":false}`, `{"aborted":true}`, or an error. */
+  std::vector<std::string> abortedStates(int tag) const {
+    std::vector<std::string> states;
+    for (const auto& id : inFlightIds(tag)) {
+      const auto response = selftest::loopbackGet(_serverPorts.first, L"/aborted?id=" + id, 500);
+      states.push_back(response.error.empty() ? response.body : response.error);
+    }
+    return states;
+  }
+
+  static bool allStates(const std::vector<std::string>& states, const std::string& expected) {
+    return !states.empty() && std::all_of(states.begin(), states.end(), [&](const std::string& state) { return state == expected; });
+  }
+
+  static std::string joined(const std::vector<std::string>& states) {
+    std::string out;
+    for (const auto& state : states) {
+      out += (out.empty() ? "" : ", ") + state;
+    }
+    return out;
+  }
+
+  void startTestServer(Done done) {
+    // Started early: Bun is up long before the suite runs. Loopback only; it exits with the app (TestServer.cpp).
+    const auto error = _server.start();
+    if (!error.empty()) {
+      record("networking: the loopback test server starts", false, error);
+      done();
+      return;
+    }
+    waitUntilFor(
+        20000, [this] { return _server.ports().has_value() || !_server.running(); },
+        [this, done](bool) {
+          std::string output;
+          const auto ports = _server.ports(&output);
+          if (ports.has_value()) {
+            _serverPorts = *ports;
+          }
+          record("networking: the loopback test server starts", ports.has_value(),
+                 ports.has_value() ? format("ports %d and %d", ports->first, ports->second)
+                                   : "no ports after 20 s; " + std::string(_server.running() ? "running" : "exited") + ", output: " + output);
+          done();
+        });
+  }
+
+  /** The ported networking suite (src/networkTests), each test a check of its own, recorded as it finishes. */
+  void checkNetworking(Done done) {
+    if (_serverPorts.first == 0) {
+      record("networking: the ported suite runs", false, "the test server did not start");
+      done();
+      return;
+    }
+    const auto error = actInJs("networkTests", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
+    if (!error.empty()) {
+      record("networking: the ported suite runs", false, error);
+      done();
+      return;
+    }
+    const auto started = clockMs();
+    auto seen = std::make_shared<size_t>(0);
+    const auto collect = [this, seen] { recordResultLines("network.results", *seen); };
+    waitUntilFor(
+        300000,
+        [collect] {
+          collect();
+          return probeBool("network.done");
+        },
+        [this, done, collect, started](bool met) {
+          collect();
+          const double total = probeNumber("network.total");
+          const double completed = probeNumber("network.completed");
+          record("networking: the ported suite ran all its tests", met && total == 142 && completed == total,
+                 format("%.0f of %.0f tests finished in %.0f s", completed, total, (clockMs() - started) / 1000) +
+                     (met ? "" : " (still running after 300 s)"));
+          done();
+        });
+  }
+
+  /**
+   Records the result lines JS appended to the string at `path` since `seen` (and moves `seen` past them): `PASS` or
+   `FAIL`, milliseconds, name and detail, separated by tabs.
+   */
+  void recordResultLines(const std::string& path, size_t& seen) {
+    const std::string results = probeString(path);
+    size_t end = 0;
+    while ((end = results.find('\n', seen)) != std::string::npos) {
+      const std::string line = results.substr(seen, end - seen);
+      seen = end + 1;
+      std::vector<std::string> fields;
+      size_t start = 0;
+      for (size_t tab; fields.size() < 3 && (tab = line.find('\t', start)) != std::string::npos; start = tab + 1) {
+        fields.push_back(line.substr(start, tab - start));
+      }
+      fields.push_back(line.substr(start));
+      if (fields.size() < 4) {
+        record("networking: a result line", false, line);
+        continue;
+      }
+      record("networking: " + fields[2], fields[0] == "PASS", fields[1] + " ms" + (fields[3].empty() ? "" : "; " + fields[3]));
+    }
+  }
+
+  /** What Windows adds to the ported suite (src/networkTests/windowsChecks.ts), and how WinHTTP's handles are set up. */
+  void checkNetworkingWindows(Done done) {
+    const auto policy = networking::diagnostics::requestPolicyStats();
+    if (_serverPorts.first == 0) {
+      record("networking: the Windows checks run", false, "the test server did not start");
+      done();
+      return;
+    }
+    const auto error = actInJs("networkWindowsChecks", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
+    if (!error.empty()) {
+      record("networking: the Windows checks run", false, error);
+      done();
+      return;
+    }
+    auto seen = std::make_shared<size_t>(0);
+    waitUntilFor(
+        120000,
+        [this, seen] {
+          recordResultLines("network.windows", *seen);
+          return probeBool("network.windowsDone");
+        },
+        [this, done, seen, policy](bool met) {
+          recordResultLines("network.windows", *seen);
+          const auto after = networking::diagnostics::requestPolicyStats();
+          record("networking: the Windows checks all ran", met, format("%.0f checks", probeNumber("network.windowsTotal")) + (met ? "" : " (still running after 120 s)"));
+          record("networking: every WinHTTP request handle had its authentication handling and autologon turned off",
+                 after.opened > policy.opened && after.restricted == after.opened,
+                 format("%zu opened (%zu during these checks), %zu restricted", after.opened, after.opened - policy.opened, after.restricted));
+          // WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 and _TLS1_3; TLS 1.2 alone where WinHTTP has no TLS 1.3.
+          constexpr uint32_t kTls12 = 0x00000800;
+          constexpr uint32_t kTls13 = 0x00002000;
+          const uint32_t protocols = networking::diagnostics::secureProtocols();
+          record("networking: the WinHTTP session accepts TLS 1.2 and 1.3 only", protocols == (kTls12 | kTls13) || protocols == kTls12,
+                 format("WINHTTP_OPTION_SECURE_PROTOCOLS 0x%04x", protocols));
+          done();
+        });
+  }
+
+  /** Collects the JS garbage now, as the runtime would at some point: what JS dropped is released. */
+  static void collectGarbage() {
+    if (auto* runtime = AppHost::runtime()) {
+      runtime->runtime().instrumentation().collectGarbage("self-test");
+    }
+  }
+
+  /** 100 requests and an endless one that JS dropped: once collected, no request is left alive and the endless one is cancelled. */
+  void checkFetchLifetimes(Done done) {
+    const std::string name = "networking: 100 requests and a dropped endless response leave no request alive after a garbage collection";
+    if (_serverPorts.first == 0) {
+      record(name, false, "the test server did not start");
+      done();
+      return;
+    }
+    const auto error = actInJs("networkLifetimes", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
+    if (!error.empty()) {
+      record(name, false, error);
+      done();
+      return;
+    }
+    waitUntilFor(
+        60000, [] { return probeString("network.lifetimes") != "running"; },
+        [this, done, name](bool) {
+          const std::string state = probeString("network.lifetimes");
+          if (state != "ready") {
+            record(name, false, "JS: " + state);
+            done();
+            return;
+          }
+          const size_t before = networking::diagnostics::liveFetchTasks();
+          auto collections = std::make_shared<int>(0);
+          auto lastCollection = std::make_shared<double>(0);
+          const auto endless = [this] {
+            const auto response = selftest::loopbackGet(_serverPorts.first, L"/aborted?id=lifetime-endless", 1000);
+            return response.error.empty() ? response.body : response.error;
+          };
+          waitUntilFor(
+              10000,
+              [collections, lastCollection, endless] {
+                if (clockMs() - *lastCollection > 500) {
+                  collectGarbage();
+                  ++*collections;
+                  *lastCollection = clockMs();
+                }
+                return networking::diagnostics::liveFetchTasks() == 0 && endless() == "{\"aborted\":true}";
+              },
+              [this, done, name, before, collections, endless](bool met) {
+                record(name, met,
+                       format("live requests %zu before and %zu after %d collection(s); endless response at the server: ", before,
+                              networking::diagnostics::liveFetchTasks(), *collections) +
+                           endless());
+                done();
+              });
+        });
+  }
+
+  /** A request, a stream and a socket left open in JS, for the `what` (a reload or the exit) to cancel. */
+  void checkNetworkInFlight(int tag, const std::string& what, Done done) {
+    const std::string name = "networking: a request, a stream and a socket are open before the " + what;
+    if (_serverPorts.first == 0) {
+      record(name, false, "the test server did not start");
+      done();
+      return;
+    }
+    const auto error = actInJs("networkInFlight", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second),
+                                                   static_cast<double>(tag)});
+    if (!error.empty()) {
+      record(name, false, error);
+      done();
+      return;
+    }
+    waitUntilFor(
+        10000,
+        [this, tag] {
+          return probeString("network.inFlight") == "fetch:pending,stream:reading,socket:open" && allStates(abortedStates(tag), "{\"aborted\":false}");
+        },
+        [this, done, name, tag](bool met) {
+          record(name, met, "JS " + probeString("network.inFlight") + "; server " + joined(abortedStates(tag)) + (met ? "" : " (not yet after 10 s)"));
+          _inFlightTag = met ? tag : 0;
+          done();
+        });
+  }
+
+  /** The server saw the in-flight request, stream and socket of `tag` go once `what` happened. */
+  void checkNetworkCancelled(int tag, const std::string& what, Done done) {
+    const std::string name = "networking: " + what + " cancels the open request, stream and socket";
+    if (_inFlightTag != tag) {
+      record(name, false, "they were not open");
+      done();
+      return;
+    }
+    waitUntilFor(
+        10000, [this, tag] { return allStates(abortedStates(tag), "{\"aborted\":true}"); },
+        [this, done, name, tag](bool met) {
+          record(name, met, "server " + joined(abortedStates(tag)) + (met ? "" : " (not yet after 10 s)"));
+          done();
+        });
+  }
+
   void checkJs(Done done) {
     const auto report = readJsReport();
     if (!report.error.empty()) {
@@ -3964,8 +4501,38 @@ private:
            format("runs %zu, completed %zu, still held %zu", animations.started, animations.completed, animations.active));
     record("teardown: a reload queued as the window closed did not run", _reloadAtExitError.empty() && AppHost::reloadCount() == _reloadsAtExit,
            _reloadAtExitError.empty() ? format("reloads %zu -> %zu", _reloadsAtExit, AppHost::reloadCount()) : _reloadAtExitError);
+    checkExitCancelledNetworking();
+    checkNetworkingReleased();
     report();
     AppHost::setExitCode(failures() == 0 ? 0 : 2);
+  }
+
+  void checkExitCancelledNetworking() {
+    // The runtime is gone: the request, stream and socket left open before the exit were cancelled, not just dropped
+    // when the process ends. Then the server stops. The UI thread waits here: at most about 5 s.
+    if (_inFlightTag == 2) {
+      std::vector<std::string> states;
+      const double deadline = clockMs() + 5000;
+      for (;;) {
+        states = abortedStates(2);
+        if (allStates(states, "{\"aborted\":true}") || clockMs() >= deadline) {
+          break;
+        }
+        Sleep(100);
+      }
+      record("teardown: the exit cancelled the open request, stream and socket", allStates(states, "{\"aborted\":true}"), "server " + joined(states));
+    } else {
+      record("teardown: the exit cancelled the open request, stream and socket", false, "they were not open");
+    }
+    _server.stop();
+  }
+
+  /** The runtime is gone: no networking thread still runs, and no request is alive (the teardown waited for them). */
+  void checkNetworkingReleased() {
+    const size_t workers = networking::diagnostics::runningWorkers();
+    const size_t live = networking::diagnostics::liveFetchTasks();
+    record("teardown: no networking worker thread is left running and no request is alive", workers == 0 && live == 0,
+           format("workers %zu, live requests %zu", workers, live));
   }
 
   size_t failures() const {
@@ -4014,6 +4581,11 @@ private:
 
   std::vector<Step> _steps;
   size_t _next = 0;
+  selftest::TestServer _server;
+  /** The test server's HTTP and raw-headers ports; 0 until it started. */
+  std::pair<int, int> _serverPorts{0, 0};
+  /** The tag of the in-flight work last seen open (checkNetworkInFlight). */
+  int _inFlightTag = 0;
   std::vector<Result> _results;
   std::wstring _screenshots;
   std::optional<uint32_t> _cardColorAtLaunch;

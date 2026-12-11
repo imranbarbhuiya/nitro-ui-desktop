@@ -1,18 +1,29 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ScrollView, ScrollViewContent, Text, View, type ScrollEvent } from 'nitro-ui-renderer'
-import { probeState } from './probeState'
+import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
 
-const rows = Array.from({ length: 40 }, (_, index) => index + 1)
+const allRows = Array.from({ length: 40 }, (_, index) => index + 1)
 const chips = Array.from({ length: 16 }, (_, index) => `Chip ${index + 1}`)
 const chipWidth = 96
 const chipGap = 8
 // Starlight fits an auto height to its content inside a scroll view, but not an auto width: a horizontal row needs one.
 const chipRowWidth = chips.length * chipWidth + (chips.length - 1) * chipGap
 
-/** A vertical list taller than the window and a horizontal chip row without an indicator, both reporting onScroll. */
+/**
+ A vertical list taller than the window and a horizontal chip row without an indicator, both reporting onScroll. The
+ self-test can shorten the list (`scrollRows`) to check content that shrinks while scrolled.
+ */
 export function ScrollScreen() {
   const theme = useExampleTheme()
+  const [rowCount, setRowCount] = useState(allRows.length)
+  const rows = allRows.slice(0, rowCount)
+  useEffect(() => {
+    probeActions.scrollRows = (count) => setRowCount(count)
+    return () => {
+      delete probeActions.scrollRows
+    }
+  }, [])
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const onScroll = useCallback((event: ScrollEvent) => {
     probeState.scroll.events++

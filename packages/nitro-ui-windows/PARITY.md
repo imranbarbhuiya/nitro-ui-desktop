@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 159 `works`, 8 `Windows equivalent`, 120 `missing`, 22 `partial`, 16 `no-op by design`.
+Totals: 184 `works`, 8 `Windows equivalent`, 95 `missing`, 22 `partial`, 16 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -74,37 +74,37 @@ Totals: 159 `works`, 8 `Windows equivalent`, 120 `missing`, 22 `partial`, 16 `no
 | --- | --- | --- |
 | `JSRuntime` | `Windows equivalent` | `native/nitro-ui-runtime`: Hermes (static VM, no Intl) with the Static Hermes framework unit compiled into Release executables |
 | App host | `Windows equivalent` | `native/host/main.cpp`: an unpackaged WinUI 3 app (Windows App SDK bootstrapper, `Application` and `Window` in code, `XamlControlsResources`, no `resources.pri`) that tears the runtime down on the UI thread |
-| JS globals (`console`, `URL`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed by the upstream `nitro-ui-runtime` JS entry; `fetch` and `WebSocket` need `nitro-networking`, which is stubbed |
+| JS globals (`console`, `URL`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed by the upstream `nitro-ui-runtime` JS entry; `fetch`, `Headers`, `AbortController` and `ReadableStream` come from `nitro-networking` (below) |
 
 ## nitro-networking
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `FetchCancellation` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `FetchCancellation` | `cancelled` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `FetchCancellation` | `cancel()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Networking` | `static fetch()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `headers` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `headerEntries` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `status` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `ok` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `statusText` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `url` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `redirected` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `type` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `bodyUsed` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `arrayBuffer()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `json()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `text()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `readBodyChunk()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `cancelBody()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `send()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `close()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `addOnOpenedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `addOnMessageReceivedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `addOnClosedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `addOnErrorListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `FetchCancellation` | `constructor` | `works` | A token passed to `Networking.fetch`; JS's `AbortController` uses it |
+| `FetchCancellation` | `cancelled` | `works` | True once `cancel()` ran |
+| `FetchCancellation` | `cancel()` | `works` | Closes the WinHTTP request at once (the server sees the connection go), rejects a pending fetch with the cancellation error and ends its body; later fetches with the token reject at once |
+| `Networking` | `static fetch()` | `works` | WinHTTP on a worker thread: the system proxy settings (automatic proxy), the Windows certificate store, TLS 1.2 and 1.3 only (whatever older versions the system allows), HTTP/2 where the server offers it, gzip and deflate decoded by WinHTTP (which takes `Content-Encoding` and `Content-Length` out of the headers; iOS keeps them), 60 s timeouts as URLSession's default. WinHTTP never answers an authentication challenge: the user's Windows credentials (NTLM, Negotiate) go to no server, and a 401 reaches JS; an authenticating proxy answers 407, which reaches JS as well, so a proxy that needs a logon cannot be used yet. Redirects are followed by the implementation, with fetch's method and body rules (301/302 POST and 303 become GET), credentials dropped across origins (below), and a redirect from https to http refused (upstream follows it). WinHTTP keeps and sends cookies unless `handleCookies` is false. URLs are checked and percent-encoded before WinHTTP sees them; a URL with credentials (`user:password@`) rejects, as the fetch standard says (upstream hands them to URLSession and Cronet for HTTP authentication). `Content-Length`, `Transfer-Encoding` and `Host` from JS are dropped: WinHTTP writes them, as URLSession and Cronet do. A header name that is not an HTTP token (a space, a tab, a separator) and a header WinHTTP refuses (such as a 70,000-character value) reject the fetch with its name; non-ASCII values go out in the app's code page, UTF-8 in Nitro UI apps, as Cronet sends them. A body read whole is at most 2 GiB (upstream's Android limit): a bigger one rejects with "Response body too large."; a FormData body is held to the same limit, its files together, and rejects with "FormData file too large: <uri>". FormData files come from http(s) URLs, `file:` URLs and full paths on a local drive, and must be disk files; UNC and device paths (`\\server\share`, `\\.\`, `\\?\`) and device names (`C:\COM1`) are refused, where upstream reads any absolute path or file URL. `Authorization`, `Proxy-Authorization` and `Cookie` are dropped on a redirect to another origin. Errors carry URLSession's messages for the common cases (with WinHTTP's code for TLS failures), otherwise WinHTTP's message and code. The reload and the exit cancel requests still running, every promise settles once, and a request started while a runtime is being torn down rejects at once. Known limit: one thread per request, with no cap on how many run at once |
+| `Response` | `headers` | `works` | Names lowercased; a field sent more than once is joined with `, ` |
+| `Response` | `headerEntries` | `works` | Every header line in arrival order, each Set-Cookie line on its own |
+| `Response` | `status` | `works` | From WinHTTP's status line |
+| `Response` | `ok` | `works` | Status 200-299 |
+| `Response` | `statusText` | `works` | Empty, as on iOS and Android |
+| `Response` | `url` | `works` | The final URL after redirects, with the request's fragment (kept across a redirect whose `Location` has none), as Cronet and the fetch standard keep it |
+| `Response` | `redirected` | `works` | Whether a redirect was followed |
+| `Response` | `type` | `works` | `basic`, as upstream |
+| `Response` | `bodyUsed` | `works` | Set by the first read. Upstream's JS `Response` rejects a second read; the native one resolves every whole read with the same bytes, as upstream's does (its `clone()` relies on it) |
+| `Response` | `arrayBuffer()` | `works` | The whole body, byte-exact |
+| `Response` | `json()` | `works` | The body as UTF-8 (a leading BOM skipped), parsed when it reaches JS |
+| `Response` | `text()` | `works` | Decoded in the Content-Type's charset when Windows has a code page for it, otherwise UTF-8; invalid UTF-8 becomes U+FFFD |
+| `Response` | `readBodyChunk()` | `works` | Chunks as they arrive; the worker stops reading while 1 MiB is unread (backpressure), as Android does. A connection that drops before a chunked body ends rejects the read, as Android does (iOS ends the stream) |
+| `Response` | `cancelBody()` | `works` | Closes the request at once and drops what is unread |
+| `WebSocket` | `constructor` | `works` | WinHTTP's WebSocket client (`WinHttpWebSocketCompleteUpgrade`), `ws:` and `wss:` (IPv6 literals included) through the system proxy and certificate store, with fetch's TLS versions and without automatic authentication; any other URL, or one with credentials, throws. The handshake does not follow redirects: a 3xx fails it with its status. Timeouts apply to the handshake only: an open socket may stay idle for as long as both ends want. State as upstream's Android `WebSocketState`; one worker connects and receives, a second sends (two threads per socket, no cap). The reload and the exit close sockets still open |
+| `WebSocket` | `send()` | `works` | Text or binary frames, in order, from a send worker; sends made while connecting wait for the open; rejects once the socket closed |
+| `WebSocket` | `close()` | `works` | Sends a close frame with status 1000 and drops the connection if the close has not finished 2 s later, also while a send is blocked on a peer that stopped reading; pending sends reject and the listeners are released |
+| `WebSocket` | `addOnOpenedListener()` | `works` | Called on the UI (JS) thread; a listener added late hears about a socket that already opened, as on Android |
+| `WebSocket` | `addOnMessageReceivedListener()` | `works` | Text as strings, binary as ArrayBuffers; messages that arrive before a listener exists are kept (up to 64 messages or 1 MiB, as upstream) and delivered to the first one; a message over the limit closes the socket with 1009. A message is at most 16 MiB: a bigger one closes the socket with 1009 and an error (iOS's `URLSessionWebSocketTask` allows 1 MiB by default) |
+| `WebSocket` | `addOnClosedListener()` | `works` | Called once when the socket is done (closed by either side, or failed), after any error listener |
+| `WebSocket` | `addOnErrorListener()` | `works` | Called once, before the closed listeners, for a failed handshake, a dropped connection, a receive buffer overflow or a message over 16 MiB; WinHTTP errors are mapped as for fetch |
 
 ## nitro-ui-dev
 
@@ -288,7 +288,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ImageView` | `decodeSize` | `works` | WinUI `Image` |
 | `ImageView` | `recyclingKey` | `works` | WinUI `Image` |
 | `ImageView` | `androidEnableHardwareBitmap` | `no-op by design` | Android-only |
-| `Keyboard` | `static dismiss()` | `Windows equivalent` | Moves keyboard focus out of the focused input when `keepFocus` is false, which also hides the touch keyboard; resolves without changes when `keepFocus` is true (hardware keyboard) |
+| `Keyboard` | `static dismiss()` | `Windows equivalent` | Moves keyboard focus out of the focused input when `keepFocus` is false, which also hides the touch keyboard; resolves without changes when `keepFocus` is true (hardware keyboard). Finds the input from XAML's focus state in every window, so it also ends editing in a window that is not active (where the input stays focused and gets the keyboard back on activation); iOS acts only on the key window of the active scene. Rejects if an input keeps focus. Moving focus in an inactive window of the foreground app activates that window (XAML moves Win32 focus with it) |
 | `Label` | `constructor` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `text` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `color` | `works` | WinUI `TextBlock`, measured for Starlight |
@@ -317,12 +317,12 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `Screen` | `size` | `works` | The window's monitor size in points |
 | `Screen` | `displayScale` | `works` | The window's `RasterizationScale` |
 | `Screen` | `brightness` | `no-op by design` | Returns `1` |
-| `ScrollView` | `constructor` | `works` | WinUI `ScrollViewer` covering the whole frame (a border does not shrink the viewport, as on iOS), an axis enabled while the content is larger than the view along it, zoom off; a touch drag along an axis with nothing to scroll is not the scroll view's (its content's manipulation along that axis is the app's), so a pan recognizer around it gets a sideways drag in a vertical list, as on iOS; mouse wheel, precision touchpad and touch through DirectManipulation; Page Up/Down, Home/End and arrow keys when focused (clicking the content focuses it); the Scroll pattern for UI Automation; nested scroll views chain to their parent at the edge. Nested on the other axis (a horizontal carousel in a vertical feed, a vertical list in a horizontal pager), a touch drag along the outer axis scrolls the outer view: the inner view leaves that axis to the app only while no enclosing scroll view can scroll along it, re-checked when it loads and when an enclosing view's content size changes |
+| `ScrollView` | `constructor` | `works` | WinUI `ScrollViewer` covering the whole frame (a border does not shrink the viewport, as on iOS), an axis enabled while the content is larger than the view along it, zoom off; a touch drag along an axis with nothing to scroll is not the scroll view's (its content's manipulation along that axis is the app's), so a pan recognizer around it gets a sideways drag in a vertical list, as on iOS; mouse wheel, precision touchpad and touch through DirectManipulation (a vertical wheel turn over a scroll view that only scrolls sideways scrolls it sideways, WinUI's behaviour, also inside a vertical scroll view, where macOS scrolls the outer one instead; the horizontal wheel scrolls it too); Page Up/Down, Home/End and arrow keys when focused (clicking the content focuses it); the Scroll pattern for UI Automation; nested scroll views chain to their parent at the edge. Nested on the other axis (a horizontal carousel in a vertical feed, a vertical list in a horizontal pager), a touch drag along the outer axis scrolls the outer view: the inner view leaves that axis to the app only while no enclosing scroll view can scroll along it, re-checked when it loads and when an enclosing view's content size changes |
 | `ScrollView` | `showsVerticalScrollIndicator` | `works` | Vertical scroll bar `Auto` (an overlay indicator while scrolling, expanding on hover) or `Hidden`; scrolling still works when hidden |
 | `ScrollView` | `showsHorizontalScrollIndicator` | `works` | Horizontal scroll bar `Auto` or `Hidden`; scrolling still works when hidden |
 | `ScrollView` | `contentInsetAdjustmentBehavior` | `no-op by design` | Stored; a Windows window has no safe area to inset for, so every value scrolls the content from zero |
 | `ScrollView` | `isNestedScrollingEnabled` | `no-op by design` | Android-only nested scroll flag (same as iOS) |
-| `ScrollView` | `setOnScroll()` | `works` | Calls back synchronously on the UI thread with the offset as `contentOffset` each time the `ScrollViewer`'s view changes (every frame of a drag, an inertia glide or an animated page), like `scrollViewDidScroll` on iOS; repeated offsets are dropped; a throwing callback is reported, not rethrown into XAML; `undefined` removes the callback. WinUI has no overscroll bounce, so offsets stay within the scrollable range |
+| `ScrollView` | `setOnScroll()` | `works` | Calls back synchronously on the UI thread with the offset as `contentOffset` each time the `ScrollViewer`'s view changes (every frame of a drag, an inertia glide or an animated page), like `scrollViewDidScroll` on iOS; repeated offsets are dropped; a throwing callback is reported, not rethrown into XAML; `undefined` removes the callback. WinUI has no overscroll bounce, so offsets stay within the scrollable range: content that shrinks to fit while scrolled goes back to 0, and the callback reports 0 |
 | `ScrollViewContent` | `constructor` | `works` | The `ScrollViewer`'s content panel; the scroll range runs from zero to the content's far edge, as on iOS. Starlight (0.5.0) fits an auto height to the content but caps an auto width at the scroll view's, so a horizontal row needs an explicit width, as on every platform |
 | `TextInput` | `multiline` | `works` | Single-line `TextBox` (text centered vertically) or multiline with `AcceptsReturn`, wrapping and a vertical scroll bar; fixed at construction |
 | `TextInput` | `text` | `works` | Current text with `\n` line breaks (the `TextBox` stores `\r`), including provisional IME text |

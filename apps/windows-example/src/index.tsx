@@ -1,3 +1,5 @@
+// Ahead of nitro-ui-runtime on purpose: see the module.
+import './earlyGlobals'
 import 'nitro-ui-runtime'
 import { createElement } from 'react'
 import { Application, renderRoot, ViewController, Window } from 'nitro-ui-renderer'

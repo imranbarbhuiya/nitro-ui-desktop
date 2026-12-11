@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 namespace margelo::nitro::renderer {
 
@@ -13,8 +14,6 @@ using winrt::Windows::Foundation::Size;
 namespace controls = mux::Controls;
 
 namespace {
-
-std::weak_ptr<HybridTextInput> focusedInput;
 
 /** `\r\n` and lone `\r` as `\n`: the line breaks JS sees. Each stays one UTF-16 unit, so ranges line up. */
 std::string normalized(std::string text) {
@@ -76,8 +75,6 @@ struct TextHandlers {
   controls::TextBox::TextCompositionStarted_revoker compositionStarted;
   controls::TextBox::TextCompositionChanged_revoker compositionChanged;
   controls::TextBox::TextCompositionEnded_revoker compositionEnded;
-  mux::UIElement::GotFocus_revoker gotFocus;
-  mux::UIElement::LostFocus_revoker lostFocus;
 };
 
 } // namespace
@@ -99,8 +96,18 @@ HybridTextInput::HybridTextInput(bool multiline) : WinView(Kind::TextInput), _mu
   }
 }
 
-std::shared_ptr<HybridTextInput> HybridTextInput::focused() {
-  return focusedInput.lock();
+std::vector<std::shared_ptr<HybridTextInput>> HybridTextInput::focusedInputs() {
+  // XAML's focus state, not GotFocus and LostFocus: a window that is not active raises LostFocus on its focused text box,
+  // which stays focused (FocusState Programmatic) and has the keyboard again once the window is activated.
+  std::vector<std::shared_ptr<HybridTextInput>> inputs;
+  WinContext::forEachView([&inputs](WinView& view) {
+    if (auto* input = dynamic_cast<HybridTextInput*>(&view); input != nullptr && input->_native != nullptr && input->getIsFocused()) {
+      if (auto shared = std::dynamic_pointer_cast<HybridTextInput>(input->weak_from_this().lock())) {
+        inputs.push_back(std::move(shared));
+      }
+    }
+  });
+  return inputs;
 }
 
 NLSize HybridTextInput::measure(void* context, float width, NLConstraintMode widthMode, float height, NLConstraintMode heightMode) {
@@ -254,14 +261,6 @@ bool HybridTextInput::blur() {
   return !getIsFocused();
 }
 
-void HybridTextInput::focusChanged(bool focused) {
-  if (focused) {
-    focusedInput = std::dynamic_pointer_cast<HybridTextInput>(sharedView());
-  } else if (focusedInput.lock().get() == this) {
-    focusedInput.reset();
-  }
-}
-
 // ------------------------------------------------------------------------------------------- listeners
 template <typename T>
 ListenerSubscription HybridTextInput::addListener(const Listeners<T>& listeners, const T& listener) {
@@ -385,16 +384,6 @@ void HybridTextInput::attachHandlers() {
   handlers->compositionEnded = box.TextCompositionEnded(winrt::auto_revoke, [self](auto&&, auto&&) {
     if (auto input = self()) {
       input->compositionEnded();
-    }
-  });
-  handlers->gotFocus = box.GotFocus(winrt::auto_revoke, [self](auto&&, auto&&) {
-    if (auto input = self()) {
-      input->focusChanged(true);
-    }
-  });
-  handlers->lostFocus = box.LostFocus(winrt::auto_revoke, [self](auto&&, auto&&) {
-    if (auto input = self()) {
-      input->focusChanged(false);
     }
   });
   _native->extension = std::move(handlers);
@@ -558,13 +547,17 @@ void HybridTextInput::compositionEnded() {
 // ------------------------------------------------------------------------------------------- Keyboard
 Promise<void> HybridKeyboard::dismiss(const std::optional<KeyboardDismissOptions>& options) {
   // There is no docked software keyboard to hide: dismissing ends editing, which also closes the touch keyboard Windows
-  // shows for touch input. keepFocus leaves the input focused, as with a hardware keyboard on iOS.
+  // shows for touch input. keepFocus leaves the input focused, as with a hardware keyboard on iOS. Each window keeps a
+  // focused element of its own, so editing ends in every window, the ones that are not active included; it resolves once
+  // no text input has focus.
   auto promise = Promise<void>::pending();
   try {
     const bool keepFocus = options.has_value() && options->keepFocus.value_or(false);
     if (!keepFocus) {
-      if (auto input = HybridTextInput::focused()) {
-        input->blur();
+      for (const auto& input : HybridTextInput::focusedInputs()) {
+        if (!input->blur()) {
+          throw std::runtime_error("Keyboard.dismiss() could not move keyboard focus out of a text input.");
+        }
       }
     }
     promise.resolve();

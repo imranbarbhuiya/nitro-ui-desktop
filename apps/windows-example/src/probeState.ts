@@ -24,8 +24,9 @@ export const probeState = {
     codeEdits: 0,
     code: '',
     notes: '',
-    /** Keyboard.dismiss() calls that resolved. */
+    /** Keyboard.dismiss() calls that resolved, and the error of the last one that rejected. */
     dismissed: 0,
+    dismissError: '',
   },
   gestures: {
     /** The states each recognizer reported, comma-separated (`began,changed,ended`). */
@@ -89,6 +90,23 @@ export const probeState = {
     invalid: '',
     /** What `Text.font` said to a name too long for a path. */
     longName: '',
+  },
+  network: {
+    /** The networking suite (src/networkTests): whether it runs or ran, its test count and the tests finished so far. */
+    running: false,
+    done: false,
+    total: 0,
+    completed: 0,
+    /** One line per finished test: `PASS` or `FAIL`, milliseconds, name and failure, separated by tabs. */
+    results: '',
+    /** The request, stream and socket `startInFlightNetworking` left open: `fetch:pending,stream:reading,socket:open`. */
+    inFlight: '',
+    /** The Windows checks (src/networkTests/windowsChecks.ts): result lines as in `results`, their count, and whether all ran. */
+    windows: '',
+    windowsTotal: 0,
+    windowsDone: false,
+    /** `startFetchLifetimes`: `running`, then `ready` or why not. */
+    lifetimes: '',
   },
 }
 
