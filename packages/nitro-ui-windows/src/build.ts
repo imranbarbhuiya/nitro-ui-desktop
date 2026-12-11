@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -167,6 +168,9 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   const bundlerDirectory = packageDirectory('nitro-ui-bundler', resolutionRoots(root))
   const bundleFile = join(bundleDirectory, options.release ? 'main.hbc' : 'main.js')
   const frameworkSource = options.release ? join(bundleDirectory, 'NitroUIFramework.c') : undefined
+  // The long spelling of the app folder: a module reached through a link resolves to it, and the bundler tells modules
+  // apart by path, so an 8.3 short spelling (a project under a temp folder, say) would bundle such a module twice.
+  const appRoot = realpathSync.native(resolve(root))
   const workerArgs = [
     process.execPath,
     '--preload',
@@ -177,7 +181,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     '--mode',
     lower,
     '--entry',
-    resolve(root, config.entry),
+    resolve(appRoot, config.entry),
     '--output',
     bundleFile,
     '--asset-catalog',
@@ -185,7 +189,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     '--react-compiler',
     String(config.reactCompiler),
     '--root',
-    resolve(root),
+    appRoot,
     '--plugins',
     JSON.stringify(config.bundlerPlugins),
   ]

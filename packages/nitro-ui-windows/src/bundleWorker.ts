@@ -1,7 +1,8 @@
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
-import { bundlerPluginEntrySchema } from './config'
+import { bundlerPluginEntrySchema, type BundlerPluginEntry } from './config'
 
 const appPluginsSchema = z.object({
   root: z.string(),
@@ -74,8 +75,10 @@ if (
 ) {
   throw new Error('bundleWorker requires --bundler, --mode, --entry, --output, --asset-catalog, --root, and --plugins.')
 }
-// The app's own bundler plugins from app.json, which the bundler runs before NitroUI's.
-const appPlugins = appPluginsSchema.parse({ root: root, entries: JSON.parse(plugins) })
+// The bundler runs these before NitroUI's own plugins: `runtimeFirst`, then the app's bundler plugins from app.json.
+// Windows has no dev server to run nitro-ui-runtime ahead of the bundle, so every Windows bundle needs `runtimeFirst`.
+const runtimeFirstPlugin: BundlerPluginEntry = [fileURLToPath(new URL('./runtimeFirst.ts', import.meta.url)), { entry: entry, root: root }]
+const appPlugins = appPluginsSchema.parse({ root: root, entries: [runtimeFirstPlugin, ...z.array(bundlerPluginEntrySchema).parse(JSON.parse(plugins))] })
 
 if (mode === 'release') {
   if (frameworkSource === undefined || sourceMapOutput === undefined) {
