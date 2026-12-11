@@ -111,7 +111,7 @@ export const layers: Layer[] = [
 		own: ['TargetHeader', 'SkyView', 'TonightList'],
 		mac: { text: 'NSScrollView' },
 		ios: { text: 'UIScrollView' },
-		win: { text: 'Not implemented yet', kind: 'missing' },
+		win: { text: 'ScrollViewer' },
 		note: 'Shared NitroUI components map to the native view of each platform.',
 		href: '/docs/getting-started',
 	},

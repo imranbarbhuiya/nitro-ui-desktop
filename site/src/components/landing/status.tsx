@@ -112,8 +112,9 @@ export function Status() {
 						Windows <span className="state preview">Preview</span>
 					</h3>
 					<p>
-						A WinUI 3 target that runs your JavaScript on Hermes and renders windows, tabs, views, text and images. It
-						isn’t on npm yet, and <code>ScrollView</code>, lists and the desktop APIs aren’t implemented.
+						A WinUI 3 target that runs your JavaScript on Hermes and renders views, text, images, scrolling, text input,
+						gestures and tab navigation. It isn’t on npm yet, and lists, stacks, split views and the desktop APIs aren’t
+						implemented.
 					</p>
 					<a className="textlink" href={windowsReadme}>
 						Read what the preview covers

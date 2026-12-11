@@ -1306,16 +1306,20 @@
 		background: var(--win-accent);
 		color: var(--win-accent-ink);
 	}
+	.winui .view {
+		height: 118px;
+	}
 	.w-missing {
-		margin: 14px 0 0;
-		height: 176px;
-		display: grid;
-		place-items: center;
+		margin: 12px 0 0;
+		height: 62px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.35em;
 		border: 1.5px dashed var(--app-dim);
 		border-radius: 6px;
 		font-size: 12.5px;
 		color: var(--app-dim);
-		text-align: center;
 	}
 	.w-missing b {
 		font-family: var(--mono);

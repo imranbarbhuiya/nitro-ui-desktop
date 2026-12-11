@@ -360,8 +360,8 @@ export function SkylogPhone({ app, active }: DeviceProps) {
 
 /**
  * Skylog in the Windows preview, drawn as far as `nitro-ui-windows` renders it today: the window, the tab navigator
- * (a WinUI `SelectorBar`), views, text and taps. `ScrollView` and `List` aren't implemented yet, so their space is
- * drawn empty and says so. Pointer users operate it; keyboard users operate the Mac's copy of the same state.
+ * (a WinUI `SelectorBar`), views, text, scrolling and taps. `List` isn't implemented yet, so its space is drawn empty
+ * and says so.
  */
 export function SkylogWindows({ app, active }: DeviceProps) {
 	return (
@@ -392,8 +392,9 @@ export function SkylogWindows({ app, active }: DeviceProps) {
 					<Segments app={app} focusable />
 					<Anchor left="50%" name="seg" top="0" />
 				</div>
+				<SkyView short />
 				<p className="w-missing">
-					<b>ScrollView</b> and <b>List</b> aren’t implemented on Windows yet.
+					<b>List</b> isn’t implemented on Windows yet.
 				</p>
 				<Anchor left="0" name="scroll" top="100%" />
 			</Plane>
