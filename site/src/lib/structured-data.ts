@@ -35,12 +35,15 @@ export function docsStructuredData({
 	url,
 	slugs,
 	image,
+	modified,
 }: {
 	title: string;
 	description?: string;
 	url: string;
 	slugs: readonly string[];
 	image: string;
+	/** When the page's source last changed (`YYYY-MM-DD`), from `virtual:last-modified`. */
+	modified?: string;
 }) {
 	const [folder, child] = slugs;
 	const section = child && folder ? folders[folder] : undefined;
@@ -58,6 +61,7 @@ export function docsStructuredData({
 				...(description ? { description } : {}),
 				url: absolute(url),
 				image: absolute(image),
+				...(modified ? { dateModified: modified } : {}),
 				isPartOf: { '@type': 'WebSite', name: site.name, url: site.url },
 			},
 			{

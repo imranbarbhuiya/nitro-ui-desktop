@@ -8,6 +8,8 @@ import type { Plugin } from 'vite';
 
 const run = promisify(execFile);
 const moduleId = 'virtual:last-modified';
+/** The key the home page is dated under: its route file, from the repository root. */
+const homeSource = 'site/src/routes/index.tsx';
 const resolvedId = `\0${moduleId}`;
 
 async function git(...args: string[]) {
@@ -32,6 +34,11 @@ async function load(): Promise<Record<string, string>> {
 		// The site shows the latest release's guides, so they're dated as of that tag.
 		...guides.map(async ({ repoPath }) => [repoPath, await changedOn(tag, repoPath)] as const),
 		...sitePages.map(async ({ repoPath }) => [repoPath, await changedOn('HEAD', repoPath)] as const),
+		// The home page is its route and the components it is made of.
+		(async () => {
+			const date = await git('log', '-1', '--format=%cs', 'HEAD', '--', homeSource, 'site/src/components/landing');
+			return [homeSource, date || undefined] as const;
+		})(),
 	]);
 	return Object.fromEntries(dated.filter((entry): entry is [string, string] => entry[1] !== undefined));
 }
