@@ -1,6 +1,7 @@
 #include "NativeElement.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
+#include <NitroUINavigation/HybridNavigationSplit.hpp>
 #include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUINavigation/HybridNavigationTabs.hpp>
 #include <atomic>
@@ -110,6 +111,8 @@ void HybridNavigationScreen::metadataChanged() {
     tabs->screenMetadataChanged();
   } else if (auto stack = std::dynamic_pointer_cast<HybridNavigationStack>(parent)) {
     stack->screenMetadataChanged();
+  } else if (auto split = std::dynamic_pointer_cast<HybridNavigationSplit>(parent)) {
+    split->screenMetadataChanged();
   }
 }
 

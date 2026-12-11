@@ -1,0 +1,792 @@
+#include "NativeElement.hpp"
+#include "SheetHost.hpp"
+#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUINavigation/HybridNavigationScreen.hpp>
+#include <NitroUINavigation/HybridNavigationSplit.hpp>
+#include <algorithm>
+#include <atomic>
+#include <limits>
+
+namespace margelo::nitro::navigation {
+
+namespace mux = winrt::Microsoft::UI::Xaml;
+namespace controls = mux::Controls;
+using renderer::SheetHost;
+using renderer::WinView;
+
+namespace {
+
+// As the macOS port: the sidebar between 180 and 360 points (224 by default), the detail at least 320, the inspector
+// between 240 and 360 (or the width asked for, at least 180).
+constexpr double kDefaultSidebarWidth = 224;
+constexpr double kMinimumSidebarWidth = 180;
+constexpr double kMaximumSidebarWidth = 360;
+constexpr double kMinimumDetailWidth = 320;
+constexpr double kDefaultInspectorWidth = 300;
+
+void report() {
+  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+}
+
+constexpr wchar_t kMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid.ColumnDefinitions>
+    <ColumnDefinition x:Name="SidebarColumn" Width="0"/>
+    <ColumnDefinition x:Name="SidebarDividerColumn" Width="0"/>
+    <ColumnDefinition Width="*"/>
+    <ColumnDefinition x:Name="InspectorDividerColumn" Width="0"/>
+    <ColumnDefinition x:Name="InspectorColumn" Width="0"/>
+  </Grid.ColumnDefinitions>
+  <Grid x:Name="Sidebar" Grid.Column="0" Visibility="Collapsed" AutomationProperties.Name="Sidebar" AutomationProperties.LandmarkType="Navigation">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
+    <TextBlock x:Name="SidebarTitle" Margin="16,14,16,10" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+               AutomationProperties.HeadingLevel="Level1"/>
+    <Grid x:Name="SidebarPane" Grid.Row="1"/>
+  </Grid>
+  <Border x:Name="SidebarDivider" Grid.Column="1" Visibility="Collapsed" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+  <Grid x:Name="Detail" Grid.Column="2" AutomationProperties.Name="Detail">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
+    <Grid x:Name="Bar" Height="48" Padding="4,0,16,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <Button x:Name="Toggle" Width="40" Height="36" Padding="0" Background="Transparent" BorderThickness="0" Visibility="Collapsed">
+        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE700;" FontSize="14"/>
+      </Button>
+      <Button x:Name="Back" Grid.Column="1" Width="40" Height="36" Padding="0" Background="Transparent" BorderThickness="0"
+              AutomationProperties.Name="Back" ToolTipService.ToolTip="Back" Visibility="Collapsed">
+        <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE72B;" FontSize="14"/>
+      </Button>
+      <TextBlock x:Name="Title" Grid.Column="2" VerticalAlignment="Center" Margin="12,0,0,0" FontSize="16" FontWeight="SemiBold"
+                 TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1"/>
+    </Grid>
+  </Grid>
+  <Border x:Name="InspectorDivider" Grid.Column="3" Visibility="Collapsed" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+  <Grid x:Name="Inspector" Grid.Column="4" Visibility="Collapsed" AutomationProperties.Name="Inspector" AutomationProperties.LandmarkType="Custom"
+        AutomationProperties.LocalizedLandmarkType="Inspector">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
+    <TextBlock x:Name="InspectorTitle" Margin="16,14,16,10" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+               AutomationProperties.HeadingLevel="Level2"/>
+    <Grid x:Name="InspectorPane" Grid.Row="1"/>
+  </Grid>
+</Grid>)";
+
+/** Takes `element` out of the panel it is in, and back to its own size (a column pane sized it to the pane). */
+void detach(const mux::FrameworkElement& element) {
+  if (element == nullptr) {
+    return;
+  }
+  if (auto parent = mux::Media::VisualTreeHelper::GetParent(element).try_as<controls::Panel>()) {
+    uint32_t index = 0;
+    if (parent.Children().IndexOf(element, index)) {
+      parent.Children().RemoveAt(index);
+    }
+  }
+  element.Width(std::numeric_limits<double>::quiet_NaN());
+  element.Height(std::numeric_limits<double>::quiet_NaN());
+}
+
+/** A column that shows one screen at the column's size: the sidebar's or the inspector's. */
+struct Pane {
+  controls::Grid host{nullptr};
+  std::weak_ptr<HybridNavigationScreen> screen;
+  mux::FrameworkElement::SizeChanged_revoker sizeChanged;
+
+  void show(const std::shared_ptr<HybridNavigationScreen>& next) {
+    auto current = screen.lock();
+    if (current == next) {
+      fit();
+      return;
+    }
+    clear();
+    if (next == nullptr) {
+      return;
+    }
+    const auto element = next->native().element;
+    detach(element);
+    element.HorizontalAlignment(mux::HorizontalAlignment::Left);
+    element.VerticalAlignment(mux::VerticalAlignment::Top);
+    element.Visibility(mux::Visibility::Visible);
+    host.Children().Append(element);
+    screen = next;
+    fit();
+  }
+
+  void clear() {
+    if (auto current = screen.lock()) {
+      const auto element = current->native().element;
+      if (mux::Media::VisualTreeHelper::GetParent(element) == host) {
+        detach(element);
+      }
+    }
+    screen.reset();
+  }
+
+  void fit() {
+    auto current = screen.lock();
+    if (current == nullptr) {
+      return;
+    }
+    const double width = host.ActualWidth();
+    const double height = host.ActualHeight();
+    current->native().element.Width(width);
+    current->native().element.Height(height);
+    current->controller()->setSize(width, height);
+  }
+};
+
+/** The columns, the bar and the handlers, released with the view's XAML on the UI thread. */
+struct SplitNative {
+  controls::Grid outer{nullptr};
+  controls::ColumnDefinition sidebarColumn{nullptr};
+  controls::ColumnDefinition sidebarDividerColumn{nullptr};
+  controls::ColumnDefinition inspectorDividerColumn{nullptr};
+  controls::ColumnDefinition inspectorColumn{nullptr};
+  controls::Grid sidebar{nullptr};
+  controls::TextBlock sidebarTitle{nullptr};
+  mux::FrameworkElement sidebarDivider{nullptr};
+  controls::Grid detail{nullptr};
+  controls::Grid bar{nullptr};
+  controls::Button toggle{nullptr};
+  controls::Button back{nullptr};
+  controls::TextBlock title{nullptr};
+  mux::FrameworkElement inspectorDivider{nullptr};
+  controls::Grid inspector{nullptr};
+  controls::TextBlock inspectorTitle{nullptr};
+  Pane sidebarPane;
+  Pane inspectorPane;
+  controls::Primitives::ButtonBase::Click_revoker backClicked;
+  controls::Primitives::ButtonBase::Click_revoker toggleClicked;
+  mux::FrameworkElement::SizeChanged_revoker detailSizeChanged;
+  mux::UIElement::KeyDown_revoker keyDown;
+  mux::FrameworkElement::Loaded_revoker loaded;
+  winrt::Windows::Foundation::IInspectable pointerPressed{nullptr};
+  /** Cleared by `~HybridNavigationSplit` (any thread), so handlers stop reaching the view. */
+  std::atomic<HybridNavigationSplit*> owner{nullptr};
+
+  ~SplitNative() {
+    if (detail != nullptr && pointerPressed != nullptr) {
+      detail.RemoveHandler(mux::UIElement::PointerPressedEvent(), pointerPressed);
+    }
+  }
+};
+
+SplitNative& splitNative(renderer::NativeElement& native) {
+  return *std::static_pointer_cast<SplitNative>(native.extension);
+}
+const SplitNative& splitNative(const renderer::NativeElement& native) {
+  return *std::static_pointer_cast<SplitNative>(native.extension);
+}
+
+template <typename Element>
+Element named(const controls::Grid& root, const wchar_t* name) {
+  return root.FindName(name).as<Element>();
+}
+
+template <typename Listener, typename... Args>
+void notify(const std::shared_ptr<std::map<int, Listener>>& listeners, Args... args) {
+  auto copy = *listeners;
+  for (auto& [id, listener] : copy) {
+    try {
+      listener.callSync(args...);
+    } catch (...) {
+      report();
+    }
+  }
+}
+
+template <typename Listener>
+ListenerSubscription subscribe(const std::shared_ptr<std::map<int, Listener>>& listeners, int id, const Listener& listener) {
+  listeners->insert_or_assign(id, listener);
+  std::weak_ptr<std::map<int, Listener>> weak = listeners;
+  return ListenerSubscription(Callback<void()>::make([weak, id] {
+    if (auto alive = weak.lock()) {
+      alive->erase(id);
+    }
+  }));
+}
+
+bool altDown() {
+  return (GetKeyState(VK_MENU) & 0x8000) != 0;
+}
+
+} // namespace
+
+HybridNavigationSplit::HybridNavigationSplit()
+    : WinView(Kind::Container), _popListeners(std::make_shared<std::map<int, Callback<void(double)>>>()),
+      _collapsedListeners(std::make_shared<std::map<int, Callback<void(bool)>>>()),
+      _displayModeListeners(std::make_shared<std::map<int, Callback<void(SplitDisplayMode)>>>()),
+      _inspectorHiddenListeners(std::make_shared<std::map<int, Callback<void()>>>()) {
+  auto state = std::make_shared<SplitNative>();
+  state->owner = this;
+  setFillsAvailableSize(true);
+
+  auto outer = mux::Markup::XamlReader::Load(kMarkup).as<controls::Grid>();
+  outer.HorizontalAlignment(mux::HorizontalAlignment::Left);
+  outer.VerticalAlignment(mux::VerticalAlignment::Top);
+  state->outer = outer;
+  state->sidebarColumn = named<controls::ColumnDefinition>(outer, L"SidebarColumn");
+  state->sidebarDividerColumn = named<controls::ColumnDefinition>(outer, L"SidebarDividerColumn");
+  state->inspectorDividerColumn = named<controls::ColumnDefinition>(outer, L"InspectorDividerColumn");
+  state->inspectorColumn = named<controls::ColumnDefinition>(outer, L"InspectorColumn");
+  state->sidebar = named<controls::Grid>(outer, L"Sidebar");
+  state->sidebarTitle = named<controls::TextBlock>(outer, L"SidebarTitle");
+  state->sidebarDivider = named<mux::FrameworkElement>(outer, L"SidebarDivider");
+  state->detail = named<controls::Grid>(outer, L"Detail");
+  state->bar = named<controls::Grid>(outer, L"Bar");
+  state->toggle = named<controls::Button>(outer, L"Toggle");
+  state->back = named<controls::Button>(outer, L"Back");
+  state->title = named<controls::TextBlock>(outer, L"Title");
+  state->inspectorDivider = named<mux::FrameworkElement>(outer, L"InspectorDivider");
+  state->inspector = named<controls::Grid>(outer, L"Inspector");
+  state->inspectorTitle = named<controls::TextBlock>(outer, L"InspectorTitle");
+  state->sidebarPane.host = named<controls::Grid>(outer, L"SidebarPane");
+  state->inspectorPane.host = named<controls::Grid>(outer, L"InspectorPane");
+
+  // The detail column's screens, placed by frame like a stack's.
+  auto panel = _native->panel;
+  panel.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
+  panel.VerticalAlignment(mux::VerticalAlignment::Stretch);
+  controls::Grid::SetRow(panel, 1);
+  state->detail.Children().Append(panel);
+
+  auto* raw = state.get();
+  const auto guarded = [raw](auto&& action) {
+    if (auto* self = raw->owner.load()) {
+      try {
+        action(*self);
+      } catch (...) {
+        report();
+      }
+    }
+  };
+  state->backClicked = state->back.Click(winrt::auto_revoke, [guarded](auto&&, auto&&) { guarded([](HybridNavigationSplit& self) { self.goBack(); }); });
+  state->toggleClicked = state->toggle.Click(winrt::auto_revoke, [guarded](auto&&, auto&&) {
+    guarded([](HybridNavigationSplit& self) { self.setSidebarHidden(!self._sidebarHidden); });
+  });
+  state->detailSizeChanged = panel.SizeChanged(winrt::auto_revoke, [guarded](auto&&, mux::SizeChangedEventArgs const& args) {
+    const double width = args.NewSize().Width;
+    const double height = args.NewSize().Height;
+    guarded([width, height](HybridNavigationSplit& self) {
+      for (const auto& screen : self.detailScreens()) {
+        screen->controller()->setSize(width, height);
+      }
+    });
+  });
+  state->sidebarPane.sizeChanged =
+      state->sidebarPane.host.SizeChanged(winrt::auto_revoke, [guarded, raw](auto&&, auto&&) { guarded([raw](HybridNavigationSplit&) { raw->sidebarPane.fit(); }); });
+  state->inspectorPane.sizeChanged =
+      state->inspectorPane.host.SizeChanged(winrt::auto_revoke, [guarded, raw](auto&&, auto&&) { guarded([raw](HybridNavigationSplit&) { raw->inspectorPane.fit(); }); });
+  // Alt+Left and the Back key while focus is in the detail column; an inner stack takes them first.
+  state->keyDown = state->detail.KeyDown(winrt::auto_revoke, [guarded](auto&&, mux::Input::KeyRoutedEventArgs const& args) {
+    using winrt::Windows::System::VirtualKey;
+    if (args.Handled()) {
+      return;
+    }
+    const bool back = args.Key() == VirtualKey::GoBack || (args.Key() == VirtualKey::Left && altDown());
+    if (back) {
+      guarded([&args](HybridNavigationSplit& self) {
+        if (self.goBack()) {
+          args.Handled(true);
+        }
+      });
+    }
+  });
+  state->pointerPressed = winrt::box_value(mux::Input::PointerEventHandler(
+      [guarded](winrt::Windows::Foundation::IInspectable const& sender, mux::Input::PointerRoutedEventArgs const& args) {
+        guarded([&](HybridNavigationSplit& self) {
+          if (args.GetCurrentPoint(sender.as<mux::UIElement>()).Properties().IsXButton1Pressed() && self.goBack()) {
+            args.Handled(true);
+          }
+        });
+      }));
+  state->detail.AddHandler(mux::UIElement::PointerPressedEvent(), state->pointerPressed, true);
+  // The inspector's sheet needs the window.
+  state->loaded = outer.Loaded(winrt::auto_revoke, [guarded](auto&&, auto&&) { guarded([](HybridNavigationSplit& self) { self.updateInspector(); }); });
+
+  _native->element = outer;
+  _native->surface = outer;
+  _native->extension = state;
+  setUsesSystemBackground(true);
+  updateBar();
+}
+
+HybridNavigationSplit::~HybridNavigationSplit() {
+  // Any thread, before ~WinView hands the XAML to the UI thread. The inspector's sheet goes with its own deleter.
+  if (_native != nullptr && _native->extension != nullptr) {
+    std::static_pointer_cast<SplitNative>(_native->extension)->owner = nullptr;
+  }
+}
+
+// ------------------------------------------------------------------------------------------- Properties
+void HybridNavigationSplit::setPrefersCollapsed(bool prefersCollapsed) {
+  _prefersCollapsed = prefersCollapsed;
+  evaluateCollapsed();
+}
+
+void HybridNavigationSplit::setPreferredDisplayMode(SplitDisplayMode mode) {
+  _preferredDisplayMode = mode;
+  if (!_collapsed) {
+    setSidebarHidden(mode == SplitDisplayMode::DETAILONLY);
+  }
+}
+
+void HybridNavigationSplit::setShowsSidebarToggle(bool showsSidebarToggle) {
+  _showsSidebarToggle = showsSidebarToggle;
+  updateBar();
+}
+
+void HybridNavigationSplit::setPreferredSidebarWidth(const std::optional<double>& width) {
+  _preferredSidebarWidth = width;
+  updateColumns();
+}
+
+void HybridNavigationSplit::setMinimumSidebarWidth(const std::optional<double>& width) {
+  _minimumSidebarWidth = width;
+  evaluateCollapsed();
+  updateColumns();
+}
+
+void HybridNavigationSplit::setMaximumSidebarWidth(const std::optional<double>& width) {
+  _maximumSidebarWidth = width;
+  updateColumns();
+}
+
+void HybridNavigationSplit::setInspectorVisible(bool inspectorVisible) {
+  _inspectorVisible = inspectorVisible;
+  scheduleUpdate();
+}
+
+void HybridNavigationSplit::setPreferredInspectorWidth(const std::optional<double>& width) {
+  _preferredInspectorWidth = width;
+  updateColumns();
+}
+
+void HybridNavigationSplit::setMinimumDetailWidth(const std::optional<double>& width) {
+  _minimumDetailWidth = width;
+  evaluateCollapsed();
+}
+
+double HybridNavigationSplit::sidebarColumnWidth() const {
+  const double minimum = std::max(120.0, _minimumSidebarWidth.value_or(kMinimumSidebarWidth));
+  const double maximum = std::max(minimum, _maximumSidebarWidth.value_or(kMaximumSidebarWidth));
+  return std::clamp(_preferredSidebarWidth.value_or(std::max(minimum, kDefaultSidebarWidth)), minimum, maximum);
+}
+
+double HybridNavigationSplit::inspectorColumnWidth() const {
+  if (_preferredInspectorWidth.has_value()) {
+    return std::max(180.0, *_preferredInspectorWidth);
+  }
+  return kDefaultInspectorWidth;
+}
+
+double HybridNavigationSplit::minimumDetail() const {
+  return _minimumDetailWidth.has_value() ? std::max(180.0, *_minimumDetailWidth) : kMinimumDetailWidth;
+}
+
+// ------------------------------------------------------------------------------------------- Listeners
+void HybridNavigationSplit::attachTo(const std::shared_ptr<renderer::HybridViewControllerSpec>&) {
+  // The split lives in the parent controller's view tree already.
+  scheduleUpdate();
+}
+
+void HybridNavigationSplit::removeFromParent() {
+  if (auto sheet = std::move(_inspectorSheet)) {
+    sheet->close(false, [sheet] {});
+  }
+}
+
+ListenerSubscription HybridNavigationSplit::addOnCollapsedChangedListener(const Callback<void(bool)>& listener) {
+  return subscribe(_collapsedListeners, _nextListener++, listener);
+}
+
+ListenerSubscription HybridNavigationSplit::addOnPopListener(const Callback<void(double)>& listener) {
+  return subscribe(_popListeners, _nextListener++, listener);
+}
+
+ListenerSubscription HybridNavigationSplit::addOnDisplayModeChangedListener(const Callback<void(SplitDisplayMode)>& listener) {
+  return subscribe(_displayModeListeners, _nextListener++, listener);
+}
+
+ListenerSubscription HybridNavigationSplit::addOnInspectorHiddenListener(const Callback<void()>& listener) {
+  return subscribe(_inspectorHiddenListeners, _nextListener++, listener);
+}
+
+void HybridNavigationSplit::restoreScreens() {
+  _popped.clear();
+  scheduleUpdate();
+}
+
+void HybridNavigationSplit::showSidebar() {
+  if (!_collapsed) {
+    setSidebarHidden(false);
+  }
+}
+
+void HybridNavigationSplit::hideSidebar() {
+  if (!_collapsed) {
+    setSidebarHidden(true);
+  }
+}
+
+// ------------------------------------------------------------------------------------------- Screens
+std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationSplit::screens() const {
+  std::vector<std::shared_ptr<HybridNavigationScreen>> result;
+  for (const auto& child : children()) {
+    if (auto screen = std::dynamic_pointer_cast<HybridNavigationScreen>(child)) {
+      result.push_back(screen);
+    }
+  }
+  return result;
+}
+
+std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationSplit::routes() const {
+  const auto all = screens();
+  std::vector<std::shared_ptr<HybridNavigationScreen>> result;
+  for (size_t index = 2; index < all.size(); ++index) {
+    const bool popped = std::any_of(_popped.begin(), _popped.end(), [&](const auto& weak) { return weak.lock() == all[index]; });
+    if (!popped) {
+      result.push_back(all[index]);
+    }
+  }
+  return result;
+}
+
+std::shared_ptr<HybridNavigationScreen> HybridNavigationSplit::sidebarScreen() const {
+  const auto all = routes();
+  return _collapsed || all.empty() ? nullptr : all.front();
+}
+
+std::vector<std::shared_ptr<HybridNavigationScreen>> HybridNavigationSplit::detailScreens() const {
+  auto all = routes();
+  if (!_collapsed && !all.empty()) {
+    all.erase(all.begin());
+  }
+  if (all.empty()) {
+    // Nothing opened from the sidebar: the placeholder shows in its place.
+    const auto children = screens();
+    if (!children.empty()) {
+      all.push_back(children.front());
+    }
+  }
+  return all;
+}
+
+bool HybridNavigationSplit::inspectorInColumn() const {
+  return splitNative(*_native).inspectorPane.screen.lock() != nullptr;
+}
+
+bool HybridNavigationSplit::inspectorInSheet() const {
+  return _inspectorSheet != nullptr && _inspectorSheet->isOpen();
+}
+
+double HybridNavigationSplit::sidebarWidth() const {
+  const auto& state = splitNative(*_native);
+  return state.sidebar.Visibility() == mux::Visibility::Visible ? state.sidebar.ActualWidth() : 0;
+}
+
+double HybridNavigationSplit::detailWidth() const {
+  return splitNative(*_native).detail.ActualWidth();
+}
+
+double HybridNavigationSplit::inspectorWidth() const {
+  const auto& state = splitNative(*_native);
+  return state.inspector.Visibility() == mux::Visibility::Visible ? state.inspector.ActualWidth() : 0;
+}
+
+void HybridNavigationSplit::childrenChanged() {
+  // React's list is the truth again: a screen popped natively is gone from it.
+  std::erase_if(_popped, [this](const auto& weak) {
+    auto screen = weak.lock();
+    const auto all = screens();
+    return screen == nullptr || std::find(all.begin(), all.end(), screen) == all.end();
+  });
+  scheduleUpdate();
+}
+
+void HybridNavigationSplit::removeChildElement(uint32_t, WinView& child) {
+  auto& state = splitNative(*_native);
+  for (auto* pane : {&state.sidebarPane, &state.inspectorPane}) {
+    if (pane->screen.lock().get() == &child) {
+      pane->clear();
+    }
+  }
+  if (_inspectorSheet != nullptr && mux::Media::VisualTreeHelper::GetParent(child.native().element) != nullptr &&
+      SheetHost::sheetLayer(child.native().element) > 0) {
+    auto sheet = std::move(_inspectorSheet);
+    sheet->close(false, [sheet] {});
+  }
+  detach(child.native().element);
+}
+
+void HybridNavigationSplit::screenMetadataChanged() {
+  scheduleUpdate();
+}
+
+void HybridNavigationSplit::scheduleUpdate() {
+  // Once React's commit is done, so the screens it moves in one commit move once.
+  if (_updateScheduled) {
+    return;
+  }
+  _updateScheduled = true;
+  std::weak_ptr<HybridNavigationSplit> weak = std::dynamic_pointer_cast<HybridNavigationSplit>(shared_from_this());
+  winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue([weak] {
+    if (auto self = weak.lock()) {
+      self->_updateScheduled = false;
+      try {
+        self->update();
+      } catch (...) {
+        report();
+      }
+    }
+  });
+}
+
+void HybridNavigationSplit::update() {
+  auto& state = splitNative(*_native);
+  auto panel = _native->panel;
+  const auto sidebar = sidebarScreen();
+  const auto details = detailScreens();
+  const auto all = screens();
+  const auto inspector = all.size() > 1 ? all[1] : nullptr;
+
+  // Out of the detail column first: what moved to the sidebar or the inspector, and what left.
+  auto children = panel.Children();
+  for (int32_t index = static_cast<int32_t>(children.Size()) - 1; index >= 0; --index) {
+    const auto element = children.GetAt(static_cast<uint32_t>(index));
+    if (!std::any_of(details.begin(), details.end(), [&](const auto& screen) { return screen->native().element == element; })) {
+      children.RemoveAt(static_cast<uint32_t>(index));
+    }
+  }
+  state.sidebarPane.show(sidebar);
+  uint32_t position = 0;
+  for (const auto& screen : details) {
+    const auto element = screen->native().element;
+    uint32_t index = 0;
+    if (children.IndexOf(element, index)) {
+      if (index != position) {
+        children.Move(index, position);
+      }
+    } else {
+      detach(element);
+      children.InsertAt(position, element);
+    }
+    element.Visibility(screen == details.back() ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+    screen->controller()->setSize(panel.ActualWidth(), panel.ActualHeight());
+    ++position;
+  }
+  // The screens that are nowhere now (the inspector while hidden) keep no stale place.
+  for (const auto& screen : all) {
+    const bool placed = screen == sidebar || screen == inspector || std::find(details.begin(), details.end(), screen) != details.end();
+    if (!placed) {
+      const auto element = screen->native().element;
+      if (mux::Media::VisualTreeHelper::GetParent(element) != nullptr && SheetHost::sheetLayer(element) == 0) {
+        detach(element);
+      }
+    }
+  }
+  updateInspector();
+  updateColumns();
+  updateBar();
+}
+
+void HybridNavigationSplit::updateInspector() {
+  auto& state = splitNative(*_native);
+  const auto all = screens();
+  const auto inspector = all.size() > 1 ? all[1] : nullptr;
+  if (!_inspectorVisible || inspector == nullptr) {
+    state.inspectorPane.clear();
+    if (auto sheet = std::move(_inspectorSheet)) {
+      sheet->close(true, [sheet] {});
+    }
+    if (inspector != nullptr && SheetHost::sheetLayer(inspector->native().element) == 0) {
+      detach(inspector->native().element);
+    }
+    updateColumns();
+    return;
+  }
+  const std::string title = inspector->getTitle().value_or("");
+  state.inspectorTitle.Text(renderer::toHString(title));
+  if (!_collapsed) {
+    // In its column: a sheet it was in closes without taking it along.
+    if (auto sheet = std::move(_inspectorSheet)) {
+      sheet->close(false, [sheet] {});
+    }
+    state.inspectorPane.show(inspector);
+    updateColumns();
+    return;
+  }
+  // Where no column fits, in a sheet, as on iOS.
+  state.inspectorPane.clear();
+  updateColumns();
+  renderer::SheetOptions options{title, true, inspector->getHeaderTintColor(), std::nullopt, false, std::nullopt};
+  if (_inspectorSheet != nullptr && _inspectorSheet->isOpen()) {
+    _inspectorSheet->setOptions(options);
+    return;
+  }
+  if (_native->element.XamlRoot() == nullptr) {
+    return;
+  }
+  auto sheet = SheetHost::create(_native->element);
+  if (sheet == nullptr) {
+    return;
+  }
+  sheet->setOptions(options);
+  std::weak_ptr<HybridNavigationSplit> weakSplit = std::dynamic_pointer_cast<HybridNavigationSplit>(shared_from_this());
+  sheet->setOnDismissRequest([weakSplit] {
+    if (auto split = weakSplit.lock()) {
+      split->inspectorClosedByUser();
+    }
+  });
+  std::weak_ptr<HybridNavigationScreen> weakScreen = inspector;
+  _inspectorSheet = sheet;
+  sheet->show(
+      inspector->native().element,
+      [weakScreen](double width, double height) {
+        if (auto screen = weakScreen.lock()) {
+          screen->controller()->setSize(width, height);
+        }
+      },
+      true, nullptr);
+}
+
+void HybridNavigationSplit::updateColumns() {
+  auto& state = splitNative(*_native);
+  const bool sidebarShown = !_collapsed && !_sidebarHidden && sidebarScreen() != nullptr;
+  const auto pixels = [](double width) { return mux::GridLengthHelper::FromPixels(width); };
+  state.sidebar.Visibility(sidebarShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  state.sidebarDivider.Visibility(sidebarShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  state.sidebarColumn.Width(pixels(sidebarShown ? sidebarColumnWidth() : 0));
+  state.sidebarDividerColumn.Width(pixels(sidebarShown ? 1 : 0));
+  const bool inspectorShown = state.inspectorPane.screen.lock() != nullptr;
+  state.inspector.Visibility(inspectorShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  state.inspectorDivider.Visibility(inspectorShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  state.inspectorColumn.Width(pixels(inspectorShown ? inspectorColumnWidth() : 0));
+  state.inspectorDividerColumn.Width(pixels(inspectorShown ? 1 : 0));
+  if (const auto sidebar = sidebarScreen()) {
+    state.sidebarTitle.Text(renderer::toHString(sidebar->getTitle().value_or("")));
+    state.sidebarTitle.Visibility(sidebar->getHeaderShown() ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  }
+}
+
+void HybridNavigationSplit::updateBar() {
+  auto& state = splitNative(*_native);
+  const auto details = detailScreens();
+  const auto top = details.empty() ? nullptr : details.back();
+  const bool toggle = _showsSidebarToggle && !_collapsed && sidebarScreen() != nullptr;
+  // As the stack: a detail screen with its header hidden shows no Back button.
+  const bool canGoBack = details.size() > 1 && (top == nullptr || top->getHeaderShown());
+  const bool header = top == nullptr || top->getHeaderShown();
+  state.toggle.Visibility(toggle ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  const auto toggleName = winrt::hstring(_sidebarHidden ? L"Show sidebar" : L"Hide sidebar");
+  mux::Automation::AutomationProperties::SetName(state.toggle, toggleName);
+  controls::ToolTipService::SetToolTip(state.toggle, winrt::box_value(toggleName));
+  state.back.Visibility(canGoBack ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  state.title.Text(renderer::toHString(header && top != nullptr ? top->getTitle().value_or("") : std::string()));
+  state.bar.Visibility(toggle || canGoBack || header ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  if (const auto tint = top == nullptr ? std::nullopt : top->getHeaderTintColor()) {
+    const auto brush = renderer::toBrush(*tint);
+    state.title.Foreground(brush);
+    state.back.Foreground(brush);
+    state.toggle.Foreground(brush);
+  } else {
+    state.title.ClearValue(controls::TextBlock::ForegroundProperty());
+    state.back.ClearValue(controls::Control::ForegroundProperty());
+    state.toggle.ClearValue(controls::Control::ForegroundProperty());
+  }
+}
+
+// ------------------------------------------------------------------------------------------- Collapse and display mode
+void HybridNavigationSplit::frameChanged() {
+  // The frame, not the grid's size: fixed columns wider than the frame would make the grid report their width.
+  const auto& frame = this->frame();
+  auto& state = splitNative(*_native);
+  state.outer.Width(frame.width);
+  state.outer.Height(frame.height);
+  sizeChanged(frame.width);
+}
+
+void HybridNavigationSplit::sizeChanged(double width) {
+  _width = width;
+  evaluateCollapsed();
+}
+
+void HybridNavigationSplit::evaluateCollapsed() {
+  const double minimumSidebar = std::max(120.0, _minimumSidebarWidth.value_or(kMinimumSidebarWidth));
+  setCollapsed(_prefersCollapsed || (_width > 0 && _width < minimumSidebar + minimumDetail()));
+}
+
+void HybridNavigationSplit::setCollapsed(bool collapsed) {
+  if (_collapsed == collapsed) {
+    return;
+  }
+  _collapsed = collapsed;
+  if (!collapsed) {
+    _sidebarHidden = _preferredDisplayMode == SplitDisplayMode::DETAILONLY;
+  }
+  update();
+  notify(_collapsedListeners, collapsed);
+  if (!collapsed) {
+    reportDisplayMode();
+  }
+}
+
+void HybridNavigationSplit::setSidebarHidden(bool hidden) {
+  if (_collapsed) {
+    return;
+  }
+  _sidebarHidden = hidden;
+  updateColumns();
+  updateBar();
+  reportDisplayMode();
+}
+
+void HybridNavigationSplit::reportDisplayMode() {
+  if (_collapsed) {
+    return;
+  }
+  const auto mode = _sidebarHidden ? SplitDisplayMode::DETAILONLY : SplitDisplayMode::SIDEBARBESIDEDETAIL;
+  if (mode == _displayMode) {
+    return;
+  }
+  _displayMode = mode;
+  notify(_displayModeListeners, mode);
+}
+
+// ------------------------------------------------------------------------------------------- Back and the inspector
+bool HybridNavigationSplit::goBack() {
+  const auto details = detailScreens();
+  if (details.size() < 2 || !details.back()->getHeaderShown()) {
+    return false;
+  }
+  // Popped here first, as iOS pops before telling JS; JS then removes the screen, or asks to restore it.
+  _popped.push_back(details.back());
+  update();
+  notifyPop(1);
+  return true;
+}
+
+void HybridNavigationSplit::inspectorClosedByUser() {
+  _inspectorVisible = false;
+  updateInspector();
+  notify(_inspectorHiddenListeners);
+}
+
+void HybridNavigationSplit::notifyPop(size_t count) {
+  if (count > 0) {
+    notify(_popListeners, static_cast<double>(count));
+  }
+}
+
+} // namespace margelo::nitro::navigation
