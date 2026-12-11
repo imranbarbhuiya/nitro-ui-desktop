@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
 import { createBottomTabNavigator, NavigationContainer } from 'nitro-ui-navigation'
-import { Application, Image, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
+import { Application, Image, MaskedView, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
 import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
 import { GesturesScreen } from './GesturesScreen'
@@ -32,6 +32,14 @@ export function App() {
  * An SVG image, a Liquid Glass card (a plain rounded card where glass is unsupported, as on Windows), a label in a
  * bundled font and a paragraph cut at three lines, which the self-test checks render.
  */
+/** The gradient the Gallery's masked views show through a pill and through text. */
+const maskGradient = {
+  type: 'linear-gradient' as const,
+  colors: ['#2563eb', '#9333ea', '#ec4899'],
+  start: { x: 0, y: 0.5 },
+  end: { x: 1, y: 0.5 },
+}
+
 function GalleryScreen() {
   const theme = useExampleTheme()
   return (
@@ -49,6 +57,23 @@ function GalleryScreen() {
         A bundled font from the app's assets, and a paragraph that wraps onto more lines than the three it may show, so it
         ends in an ellipsis.
       </Text>
+      <View layout={{ flexDirection: 'row', gap: 20, alignItems: 'center' }}>
+        <MaskedView layout={{ width: 140, height: 54 }} maskElement={<View style={{ background: '#000000', cornerRadius: 27 }} layout={{ flex: 1 }} />}>
+          <View style={{ background: maskGradient }} layout={{ flex: 1 }} />
+        </MaskedView>
+        <MaskedView
+          layout={{ width: 220, height: 54 }}
+          maskElement={
+            <View layout={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+              <Text fontSize={32} fontWeight="bold" color="#000000">
+                NITRO UI
+              </Text>
+            </View>
+          }
+        >
+          <View style={{ background: maskGradient }} layout={{ flex: 1 }} />
+        </MaskedView>
+      </View>
     </View>
   )
 }

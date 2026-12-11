@@ -3,12 +3,12 @@
 // NITRO_WINDOWS_SELF_TEST=1 runs it after launch: it checks the JS probe (src/selfTestProbe.ts), the layout against
 // Starlight, a tap (a XAML hit test at the button's centre must reach the button, then the tap runs through the same
 // call a pointer release inside the view makes) and a UI Automation Invoke, an appearance change, an emulated display
-// scale change, a resize, the Gallery tab (selected through UI Automation: an SVG image, a Liquid Glass card, and
-// Linking refusing file: and shell: URLs), Linking opening a test URL scheme, the Scroll, Input, Gestures and Motion
-// tabs, key listeners, a runtime reload from the Counter tab, and finally the teardown. It sends no input to other
-// windows: UIA calls go to the app's own automation peers, keyboard messages to its own window, and synthetic touch and
-// pen input only where its own window is on top. Every "after X, expect Y" check polls for Y (up to 5 s) instead of
-// sleeping.
+// scale change, a resize, the Gallery tab (selected through UI Automation: an SVG image, a Liquid Glass card, a
+// bundled font, masked views read back from the composed window, and Linking refusing file: and shell: URLs),
+// Linking opening a test URL scheme, the Scroll, Input, Gestures and Motion tabs, key listeners, a runtime reload from
+// the Counter tab, and finally the teardown. It sends no input to other windows: UIA calls go to the app's own
+// automation peers, keyboard messages to its own window, and synthetic touch and pen input only where its own window
+// is on top. Every "after X, expect Y" check polls for Y (up to 5 s) instead of sleeping.
 //
 // Prints `SELF_TEST_RESULT:` and a JSON report (also written to NITRO_WINDOWS_SELF_TEST_OUTPUT when set), then exits
 // 0 when every check passed and 2 otherwise. NITRO_WINDOWS_SELF_TEST_SCREENSHOTS=<directory> saves light and dark
@@ -517,6 +517,74 @@ POINT screenPoint(const winrt::Microsoft::UI::Xaml::UIElement& element, HWND win
   return result;
 }
 
+#ifndef PW_RENDERFULLCONTENT
+#define PW_RENDERFULLCONTENT 0x00000002
+#endif
+
+/**
+ The client area of `window` as composed, Composition visuals included (RenderTargetBitmap leaves those out): 0xRRGGBB
+ pixels, row by row from the top. Empty if the window could not be printed. Reads only this app's own window.
+ */
+struct ClientPixels {
+  int width = 0;
+  int height = 0;
+  std::vector<uint32_t> pixels;
+  uint32_t at(int x, int y) const {
+    return x >= 0 && y >= 0 && x < width && y < height ? pixels[static_cast<size_t>(y) * width + x] & 0xffffffu : 0;
+  }
+};
+
+ClientPixels printClient(HWND window) {
+  ClientPixels result;
+  RECT client{};
+  GetClientRect(window, &client);
+  if (client.right <= 0 || client.bottom <= 0) {
+    return result;
+  }
+  HDC screen = GetDC(window);
+  HDC memory = CreateCompatibleDC(screen);
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = client.right;
+  info.bmiHeader.biHeight = -client.bottom;
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  info.bmiHeader.biCompression = BI_RGB;
+  void* bits = nullptr;
+  HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (bitmap != nullptr) {
+    const HGDIOBJ previous = SelectObject(memory, bitmap);
+    if (PrintWindow(window, memory, PW_CLIENTONLY | PW_RENDERFULLCONTENT)) {
+      result.width = client.right;
+      result.height = client.bottom;
+      const auto* first = static_cast<const uint32_t*>(bits);
+      result.pixels.assign(first, first + static_cast<size_t>(client.right) * client.bottom);
+    }
+    SelectObject(memory, previous);
+    DeleteObject(bitmap);
+  }
+  DeleteDC(memory);
+  ReleaseDC(window, screen);
+  return result;
+}
+
+/** Whether two 0xRRGGBB colors differ by at most `tolerance` in every channel. */
+bool similarColor(uint32_t a, uint32_t b, int tolerance) {
+  for (int shift : {0, 8, 16}) {
+    if (std::abs(static_cast<int>((a >> shift) & 0xff) - static_cast<int>((b >> shift) & 0xff)) > tolerance) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Whether a 0xRRGGBB color belongs to the Gallery's blue-purple-pink gradient (green low, blue high). */
+bool gradientColor(uint32_t color) {
+  const int green = (color >> 8) & 0xff;
+  const int blue = color & 0xff;
+  return green < 0x80 && blue > 0x80;
+}
+
 /** Whether a pointer at `point` reaches this app's window, not one on top of it. Injected input is only sent then. */
 bool pointReachesWindow(POINT point, HWND window) {
   const HWND hit = WindowFromPoint(point);
@@ -982,7 +1050,7 @@ private:
                        findLabel("Glass card") != nullptr,
                    glass == nullptr ? "no LiquidGlassView" : format("%.1fx%.1f, corner radius %.1f", glass->frame().width, glass->frame().height, radius));
             recordLayout("layout: the Gallery screen matches Starlight");
-            screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts(done); });
+            screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts([this, done] { checkMasks(done); }); });
           });
     });
   }
@@ -1050,6 +1118,71 @@ private:
     record("fonts: Fonts.registerFont makes a font available to Text by name; an unknown name throws", registeredApplies && unknown.find("No font named") == 0,
            format("registered family %s; unknown name: %s", registered.c_str(), unknown.c_str()));
     done();
+  }
+
+  // ------------------------------------------------------------------------------------------- MaskedView
+  /** What the window shows of a masked view: the pixel at its centre and at a corner, and its share of gradient pixels. */
+  struct MaskSample {
+    bool found = false;
+    uint32_t centre = 0;
+    uint32_t corner = 0;
+    double gradientShare = 0;
+  };
+
+  static MaskSample sampleMask(const ClientPixels& shot, size_t index) {
+    MaskSample sample;
+    auto* view = findVisible("MaskedView", index);
+    if (view == nullptr || shot.pixels.empty()) {
+      return sample;
+    }
+    const auto element = view->native().element;
+    const double scale = element.XamlRoot().RasterizationScale();
+    const auto origin = element.TransformToVisual(nullptr).TransformPoint({0, 0});
+    const int left = static_cast<int>(std::lround(origin.X * scale));
+    const int top = static_cast<int>(std::lround(origin.Y * scale));
+    const int width = static_cast<int>(std::lround(view->frame().width * scale));
+    const int height = static_cast<int>(std::lround(view->frame().height * scale));
+    if (width <= 4 || height <= 4) {
+      return sample;
+    }
+    sample.found = true;
+    sample.centre = shot.at(left + width / 2, top + height / 2);
+    sample.corner = shot.at(left + 1, top + 1);
+    size_t inGradient = 0;
+    for (int y = top; y < top + height; ++y) {
+      for (int x = left; x < left + width; ++x) {
+        inGradient += gradientColor(shot.at(x, y)) ? 1 : 0;
+      }
+    }
+    sample.gradientShare = static_cast<double>(inGradient) / (static_cast<double>(width) * height);
+    return sample;
+  }
+
+  void checkMasks(Done done) {
+    // The Gallery's masked views, as the window composes them: a gradient through a pill, and through "NITRO UI".
+    const uint32_t canvas = WinContext::isDark() ? 0x0f172au : 0xf3f5f9u;
+    const HWND hwnd = AppHost::rootWindow()->native().hwnd;
+    const auto masksShown = [hwnd, canvas] {
+      const auto shot = printClient(hwnd);
+      const auto pill = sampleMask(shot, 0);
+      const auto text = sampleMask(shot, 1);
+      return pill.found && text.found && gradientColor(pill.centre) && similarColor(pill.corner, canvas, 12) && similarColor(text.corner, canvas, 12) &&
+             text.gradientShare > 0.05 && text.gradientShare < 0.6;
+    };
+    waitUntil(masksShown, [this, done, hwnd, canvas](bool met) {
+      const auto shot = printClient(hwnd);
+      const auto pill = sampleMask(shot, 0);
+      const auto text = sampleMask(shot, 1);
+      record("masked view: a rounded mask shows the gradient inside it and the canvas at its cut corner",
+             met && pill.found && gradientColor(pill.centre) && similarColor(pill.corner, canvas, 12),
+             pill.found ? format("centre #%06x, corner #%06x (canvas #%06x)", pill.centre, pill.corner, canvas) + waited(met)
+                        : std::string(shot.pixels.empty() ? "the window could not be printed" : "no masked view on the Gallery screen"));
+      record("masked view: a text mask shows the gradient only through the letters", met && text.found && text.gradientShare > 0.05 && text.gradientShare < 0.6 &&
+                                                                                          similarColor(text.corner, canvas, 12),
+             text.found ? format("%.0f%% of its frame is gradient, corner #%06x", text.gradientShare * 100, text.corner) + waited(met)
+                        : std::string("no second masked view"));
+      done();
+    });
   }
 
   void checkLinks(Done done) {
