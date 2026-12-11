@@ -23,6 +23,7 @@
 #include "TestServer.hpp"
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUINetworking/NetworkingDiagnostics.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridFonts.hpp>
 #include <NitroUIRenderer/HybridLabel.hpp>
@@ -32,6 +33,7 @@
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
 #include <NitroWindows/AppHost.hpp>
 #include <UIAutomation.h>
+#include <jsi/instrumentation.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
 
@@ -63,6 +65,7 @@ using margelo::nitro::renderer::WinContext;
 using margelo::nitro::renderer::WinView;
 using margelo::nitro::windows::AppHost;
 namespace jsi = facebook::jsi;
+namespace networking = margelo::nitro::networking;
 
 constexpr double kTolerance = 0.51;
 constexpr uint32_t kLightCard = 0xffffffffu;
@@ -838,6 +841,8 @@ public:
         [this](Done done) { checkMotion(std::move(done)); },
         [this](Done done) { checkJs(std::move(done)); },
         [this](Done done) { checkNetworking(std::move(done)); },
+        [this](Done done) { checkNetworkingWindows(std::move(done)); },
+        [this](Done done) { checkFetchLifetimes(std::move(done)); },
         [this](Done done) { checkNetworkInFlight(1, "reload", std::move(done)); },
         [this](Done done) { checkReload(std::move(done)); },
         [this](Done done) { checkNetworkCancelled(1, "the reload", std::move(done)); },
@@ -4098,7 +4103,7 @@ private:
   std::vector<std::string> abortedStates(int tag) const {
     std::vector<std::string> states;
     for (const auto& id : inFlightIds(tag)) {
-      const auto response = selftest::loopbackGet(_serverPorts.first, L"/aborted?id=" + id, 2000);
+      const auto response = selftest::loopbackGet(_serverPorts.first, L"/aborted?id=" + id, 500);
       states.push_back(response.error.empty() ? response.body : response.error);
     }
     return states;
@@ -4154,26 +4159,7 @@ private:
     }
     const auto started = clockMs();
     auto seen = std::make_shared<size_t>(0);
-    const auto collect = [this, seen] {
-      const std::string results = probeString("network.results");
-      size_t end = 0;
-      while ((end = results.find('\n', *seen)) != std::string::npos) {
-        const std::string line = results.substr(*seen, end - *seen);
-        *seen = end + 1;
-        // PASS|FAIL, milliseconds, name, detail
-        std::vector<std::string> fields;
-        size_t start = 0;
-        for (size_t tab; fields.size() < 3 && (tab = line.find('\t', start)) != std::string::npos; start = tab + 1) {
-          fields.push_back(line.substr(start, tab - start));
-        }
-        fields.push_back(line.substr(start));
-        if (fields.size() < 4) {
-          record("networking: a result line", false, line);
-          continue;
-        }
-        record("networking: " + fields[2], fields[0] == "PASS", fields[1] + " ms" + (fields[3].empty() ? "" : "; " + fields[3]));
-      }
-    };
+    const auto collect = [this, seen] { recordResultLines("network.results", *seen); };
     waitUntilFor(
         300000,
         [collect] {
@@ -4188,6 +4174,125 @@ private:
                  format("%.0f of %.0f tests finished in %.0f s", completed, total, (clockMs() - started) / 1000) +
                      (met ? "" : " (still running after 300 s)"));
           done();
+        });
+  }
+
+  /**
+   Records the result lines JS appended to the string at `path` since `seen` (and moves `seen` past them): `PASS` or
+   `FAIL`, milliseconds, name and detail, separated by tabs.
+   */
+  void recordResultLines(const std::string& path, size_t& seen) {
+    const std::string results = probeString(path);
+    size_t end = 0;
+    while ((end = results.find('\n', seen)) != std::string::npos) {
+      const std::string line = results.substr(seen, end - seen);
+      seen = end + 1;
+      std::vector<std::string> fields;
+      size_t start = 0;
+      for (size_t tab; fields.size() < 3 && (tab = line.find('\t', start)) != std::string::npos; start = tab + 1) {
+        fields.push_back(line.substr(start, tab - start));
+      }
+      fields.push_back(line.substr(start));
+      if (fields.size() < 4) {
+        record("networking: a result line", false, line);
+        continue;
+      }
+      record("networking: " + fields[2], fields[0] == "PASS", fields[1] + " ms" + (fields[3].empty() ? "" : "; " + fields[3]));
+    }
+  }
+
+  /** What Windows adds to the ported suite (src/networkTests/windowsChecks.ts), and how WinHTTP's handles are set up. */
+  void checkNetworkingWindows(Done done) {
+    const auto policy = networking::diagnostics::requestPolicyStats();
+    if (_serverPorts.first == 0) {
+      record("networking: the Windows checks run", false, "the test server did not start");
+      done();
+      return;
+    }
+    const auto error = actInJs("networkWindowsChecks", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
+    if (!error.empty()) {
+      record("networking: the Windows checks run", false, error);
+      done();
+      return;
+    }
+    auto seen = std::make_shared<size_t>(0);
+    waitUntilFor(
+        120000,
+        [this, seen] {
+          recordResultLines("network.windows", *seen);
+          return probeBool("network.windowsDone");
+        },
+        [this, done, seen, policy](bool met) {
+          recordResultLines("network.windows", *seen);
+          const auto after = networking::diagnostics::requestPolicyStats();
+          record("networking: the Windows checks all ran", met, format("%.0f checks", probeNumber("network.windowsTotal")) + (met ? "" : " (still running after 120 s)"));
+          record("networking: every WinHTTP request handle had its authentication handling and autologon turned off",
+                 after.opened > policy.opened && after.restricted == after.opened,
+                 format("%zu opened (%zu during these checks), %zu restricted", after.opened, after.opened - policy.opened, after.restricted));
+          // WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 and _TLS1_3; TLS 1.2 alone where WinHTTP has no TLS 1.3.
+          constexpr uint32_t kTls12 = 0x00000800;
+          constexpr uint32_t kTls13 = 0x00002000;
+          const uint32_t protocols = networking::diagnostics::secureProtocols();
+          record("networking: the WinHTTP session accepts TLS 1.2 and 1.3 only", protocols == (kTls12 | kTls13) || protocols == kTls12,
+                 format("WINHTTP_OPTION_SECURE_PROTOCOLS 0x%04x", protocols));
+          done();
+        });
+  }
+
+  /** Collects the JS garbage now, as the runtime would at some point: what JS dropped is released. */
+  static void collectGarbage() {
+    if (auto* runtime = AppHost::runtime()) {
+      runtime->runtime().instrumentation().collectGarbage("self-test");
+    }
+  }
+
+  /** 100 requests and an endless one that JS dropped: once collected, no request is left alive and the endless one is cancelled. */
+  void checkFetchLifetimes(Done done) {
+    const std::string name = "networking: 100 requests and a dropped endless response leave no request alive after a garbage collection";
+    if (_serverPorts.first == 0) {
+      record(name, false, "the test server did not start");
+      done();
+      return;
+    }
+    const auto error = actInJs("networkLifetimes", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
+    if (!error.empty()) {
+      record(name, false, error);
+      done();
+      return;
+    }
+    waitUntilFor(
+        60000, [] { return probeString("network.lifetimes") != "running"; },
+        [this, done, name](bool) {
+          const std::string state = probeString("network.lifetimes");
+          if (state != "ready") {
+            record(name, false, "JS: " + state);
+            done();
+            return;
+          }
+          const size_t before = networking::diagnostics::liveFetchTasks();
+          auto collections = std::make_shared<int>(0);
+          auto lastCollection = std::make_shared<double>(0);
+          const auto endless = [this] {
+            const auto response = selftest::loopbackGet(_serverPorts.first, L"/aborted?id=lifetime-endless", 1000);
+            return response.error.empty() ? response.body : response.error;
+          };
+          waitUntilFor(
+              10000,
+              [collections, lastCollection, endless] {
+                if (clockMs() - *lastCollection > 500) {
+                  collectGarbage();
+                  ++*collections;
+                  *lastCollection = clockMs();
+                }
+                return networking::diagnostics::liveFetchTasks() == 0 && endless() == "{\"aborted\":true}";
+              },
+              [this, done, name, before, collections, endless](bool met) {
+                record(name, met,
+                       format("live requests %zu before and %zu after %d collection(s); endless response at the server: ", before,
+                              networking::diagnostics::liveFetchTasks(), *collections) +
+                           endless());
+                done();
+              });
         });
   }
 
@@ -4270,18 +4375,20 @@ private:
     record("teardown: a reload queued as the window closed did not run", _reloadAtExitError.empty() && AppHost::reloadCount() == _reloadsAtExit,
            _reloadAtExitError.empty() ? format("reloads %zu -> %zu", _reloadsAtExit, AppHost::reloadCount()) : _reloadAtExitError);
     checkExitCancelledNetworking();
+    checkNetworkingReleased();
     report();
     AppHost::setExitCode(failures() == 0 ? 0 : 2);
   }
 
   void checkExitCancelledNetworking() {
     // The runtime is gone: the request, stream and socket left open before the exit were cancelled, not just dropped
-    // when the process ends. Then the server stops.
+    // when the process ends. Then the server stops. The UI thread waits here: at most about 5 s.
     if (_inFlightTag == 2) {
       std::vector<std::string> states;
-      for (int attempt = 0; attempt < 50; ++attempt) {
+      const double deadline = clockMs() + 5000;
+      for (;;) {
         states = abortedStates(2);
-        if (allStates(states, "{\"aborted\":true}")) {
+        if (allStates(states, "{\"aborted\":true}") || clockMs() >= deadline) {
           break;
         }
         Sleep(100);
@@ -4291,6 +4398,14 @@ private:
       record("teardown: the exit cancelled the open request, stream and socket", false, "they were not open");
     }
     _server.stop();
+  }
+
+  /** The runtime is gone: no networking thread still runs, and no request is alive (the teardown waited for them). */
+  void checkNetworkingReleased() {
+    const size_t workers = networking::diagnostics::runningWorkers();
+    const size_t live = networking::diagnostics::liveFetchTasks();
+    record("teardown: no networking worker thread is left running and no request is alive", workers == 0 && live == 0,
+           format("workers %zu, live requests %zu", workers, live));
   }
 
   size_t failures() const {

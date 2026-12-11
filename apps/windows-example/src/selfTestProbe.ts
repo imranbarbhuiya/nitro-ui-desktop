@@ -2,6 +2,7 @@ import { Linking } from 'nitro-links'
 import { Platform } from 'nitro-ui-core'
 import { Appearance, Application, type ViewController } from 'nitro-ui-renderer'
 import { runNetworkTests, startInFlightNetworking } from './networkTests'
+import { runWindowsNetworkChecks, startFetchLifetimes } from './networkTests/windowsChecks'
 import { probeActions, probeState } from './probeState'
 
 /** One JS-side check, read by the native self-test (windows/native/SelfTest.cpp) through `globalThis.nitroWindowsExample`. */
@@ -123,6 +124,12 @@ export function installSelfTestProbe(controller: ViewController): void {
   }
   probeActions.networkInFlight = (port = 0, rawHeadersPort = 0, tag = 0) => {
     startInFlightNetworking(port, rawHeadersPort, tag)
+  }
+  probeActions.networkWindowsChecks = (port = 0, rawHeadersPort = 0) => {
+    runWindowsNetworkChecks(port, rawHeadersPort)
+  }
+  probeActions.networkLifetimes = (port = 0, rawHeadersPort = 0) => {
+    startFetchLifetimes(port, rawHeadersPort, 'lifetime-endless')
   }
   const act = (name: string, ...args: number[]): void => {
     const action = probeActions[name]

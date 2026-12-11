@@ -9,6 +9,8 @@
 import { Buffer } from 'node:buffer'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { createServer as createTlsServer } from 'node:tls'
+import { selfSignedCertificate } from './certificate'
 
 const port = Number(process.env.PORT ?? 0)
 const rawHeadersPort = Number(process.env.RAW_HEADERS_PORT ?? 0)
@@ -160,6 +162,49 @@ function delayed(request: Request, url: URL, seconds: number) {
   })
 }
 
+// Windows: the self-test's checks of the WinHTTP setup (src/networkTests/windowsChecks.ts).
+// Requests to /ntlm by `id`: how many came, and whether one carried Windows credentials. The server answers the first
+// with a bare NTLM challenge and any that carries an NTLM or Negotiate token with 403, never with a server challenge, so
+// no client ever computes a response from the user's password; the token itself is neither kept nor logged.
+const ntlmRequests = new Map<string, { requests: number; carried: boolean }>()
+// The close code each WebSocket with an `id` closed with, as the server received it.
+const closeCodes = new Map<string, number>()
+// Two TLS endpoints with a certificate no client trusts: one that speaks only TLS 1.0, one TLS 1.2 and 1.3. What each
+// saw: completed handshakes, handshakes that failed on the protocol version, and other failures.
+type TlsState = { port: number; handshakes: number; protocolErrors: number; otherErrors: string[] }
+const tls: Record<'tls10' | 'tls12', TlsState> = {
+  tls10: { port: 0, handshakes: 0, protocolErrors: 0, otherErrors: [] },
+  tls12: { port: 0, handshakes: 0, protocolErrors: 0, otherErrors: [] },
+}
+const certificate = selfSignedCertificate()
+for (const [name, minVersion, maxVersion] of [['tls10', 'TLSv1', 'TLSv1'], ['tls12', 'TLSv1.2', 'TLSv1.3']] as const) {
+  const state = tls[name]
+  const endpoint = createTlsServer({ ...certificate, minVersion: minVersion, maxVersion: maxVersion }, (socket) => {
+    state.handshakes++
+    socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok')
+  })
+  endpoint.on('tlsClientError', (error: Error & { code?: string }) => {
+    const code = error.code ?? error.message
+    if (/PROTOCOL_VERSION|UNSUPPORTED_PROTOCOL|VERSION_TOO_LOW|WRONG_VERSION/i.test(code)) state.protocolErrors++
+    else state.otherErrors.push(code)
+  })
+  endpoint.listen(0, '127.0.0.1', () => {
+    state.port = (endpoint.address() as AddressInfo).port
+  })
+}
+
+function ntlm(request: Request, url: URL) {
+  const id = url.searchParams.get('id') ?? ''
+  const state = ntlmRequests.get(id) ?? { requests: 0, carried: false }
+  ntlmRequests.set(id, state)
+  state.requests++
+  if (/^(NTLM|Negotiate)\s/i.test(request.headers.get('authorization') ?? '')) {
+    state.carried = true
+    return new Response('Windows credentials are refused here.', { status: 403 })
+  }
+  return new Response('Authentication required', { status: 401, headers: { 'WWW-Authenticate': 'NTLM' } })
+}
+
 const server = Bun.serve<SocketData>({
   port: port,
   // Windows: loopback only.
@@ -173,6 +218,18 @@ const server = Bun.serve<SocketData>({
     if (first === 'ws') {
       if (server.upgrade(request, { data: { path: path, params: url.searchParams } })) return undefined
       return new Response('Expected a WebSocket upgrade', { status: 400 })
+    }
+    // Windows: the checks of src/networkTests/windowsChecks.ts.
+    if (path === '/ws-redirect') return new Response(null, { status: 302, headers: { Location: '/ws/echo' } })
+    if (path === '/ntlm') return ntlm(request, url)
+    if (path === '/ntlm/state') return Response.json(ntlmRequests.get(url.searchParams.get('id') ?? '') ?? null)
+    if (path === '/closed') return Response.json({ code: closeCodes.get(url.searchParams.get('id') ?? '') ?? null })
+    if (path === '/tls') return Response.json(tls)
+    if (path === '/cookies/set') {
+      // Each query parameter becomes a cookie; an empty value removes it.
+      const headers = new Headers()
+      for (const [name, value] of url.searchParams) headers.append('Set-Cookie', `${name}=${value}; Path=/${value === '' ? '; Max-Age=0' : ''}`)
+      return new Response('ok', { headers: headers })
     }
     if (path === '/get') return Response.json(baseInfo(request, url))
     if (path === '/headers') return Response.json({ headers: headerRecord(request) })
@@ -203,11 +260,17 @@ const server = Bun.serve<SocketData>({
     return new Response('Not found', { status: 404 })
   },
   websocket: {
+    // Windows: room for the 17 MiB message of /ws/big, in both directions.
+    maxPayloadLength: 64 * 1024 * 1024,
+    backpressureLimit: 64 * 1024 * 1024,
     open(socket) {
       const id = socket.data.params.get('id')
       if (id !== null) dripAborted.set(id, false)
       const delay = Number(socket.data.params.get('delay') ?? 200)
-      if (socket.data.path === '/ws/close') {
+      if (socket.data.path === '/ws/big') {
+        // Windows: one binary message of `size` bytes.
+        socket.send(new Uint8Array(Number(socket.data.params.get('size') ?? 0)).fill(7))
+      } else if (socket.data.path === '/ws/close') {
         const code = Number(socket.data.params.get('code') ?? 1011)
         const reason = socket.data.params.get('reason') ?? 'server shutdown'
         setTimeout(() => socket.close(code, reason), delay)
@@ -219,9 +282,12 @@ const server = Bun.serve<SocketData>({
     message(socket, message) {
       socket.send(message)
     },
-    close(socket) {
+    close(socket, code) {
       const id = socket.data.params.get('id')
-      if (id !== null) dripAborted.set(id, true)
+      if (id !== null) {
+        dripAborted.set(id, true)
+        closeCodes.set(id, code)
+      }
     },
   },
 })

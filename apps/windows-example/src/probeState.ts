@@ -100,6 +100,12 @@ export const probeState = {
     results: '',
     /** The request, stream and socket `startInFlightNetworking` left open: `fetch:pending,stream:reading,socket:open`. */
     inFlight: '',
+    /** The Windows checks (src/networkTests/windowsChecks.ts): result lines as in `results`, their count, and whether all ran. */
+    windows: '',
+    windowsTotal: 0,
+    windowsDone: false,
+    /** `startFetchLifetimes`: `running`, then `ready` or why not. */
+    lifetimes: '',
   },
 }
 
