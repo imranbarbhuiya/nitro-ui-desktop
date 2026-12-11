@@ -73,6 +73,7 @@ export function cmakeLists(options: CMakeProjectOptions): string {
   }
   const winui = winuiLibraries(options.modules)
   const winuiSources = winui.flatMap((entry) => entry.sources.map((source) => `  "\${NITRO_WINDOWS}/${entry.directory}/src/${source}"`))
+  const winuiLibrariesToLink = [...new Set(winui.flatMap((entry) => entry.libraries ?? []))].map((library) => ` ${library}`).join('')
   const moduleTargets = options.modules.map((module) => cmakeTargetName(module.lib))
   const otherModules = others
     .map((module) => `nitro_windows_module(${cmakeTargetName(module.lib)} ${cmakeQuote(module.lib)})`)
@@ -313,7 +314,7 @@ target_include_directories(NitroWindowsUI PUBLIC
   "\${NITRO_WINUI_COMPONENT}"
   "\${NITRO_NUGET}/Microsoft.WindowsAppSDK.WinUI/include")
 target_precompile_headers(NitroWindowsUI PRIVATE "\${NITRO_WINDOWS}/nitro-ui-renderer/src/WinUI.hpp")
-target_link_libraries(NitroWindowsUI PUBLIC NitroWindowsGeneratedHeaders NitroModules NitroUILayout WindowsApp dwmapi)
+target_link_libraries(NitroWindowsUI PUBLIC NitroWindowsGeneratedHeaders NitroModules NitroUILayout WindowsApp dwmapi${winuiLibrariesToLink})
 
 # ---------------------------------------------------------------------------- App
 # The WinUI host, the module registration, and the app's own native sources (windows/native, staged by prepare).
@@ -362,7 +363,7 @@ endif()
 }
 
 /** The app's modules with WinUI implementations, in module order. */
-function winuiLibraries(modules: readonly CMakeModule[]): { lib: string; directory: string; sources: readonly string[] }[] {
+function winuiLibraries(modules: readonly CMakeModule[]): { lib: string; directory: string; sources: readonly string[]; libraries?: readonly string[] }[] {
   return modules.flatMap((module) => {
     const entry = WINUI_SOURCES[module.lib]
     return entry === undefined ? [] : [{ lib: module.lib, ...entry }]

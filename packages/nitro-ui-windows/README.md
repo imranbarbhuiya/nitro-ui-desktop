@@ -12,6 +12,7 @@ What works today:
 - **Layout**: Starlight. NitroUI points are WinUI DIPs: the window lays out again when it is resized or moved to a display with another scale.
 - **Input**: `TapGestureRecognizer` (double taps and multi-finger taps too), `LongPressGestureRecognizer` and `PanGestureRecognizer` with the primary mouse button, touch (with `numberOfTouches`) or the pen tip. The view captures the pointer; translation and velocity come in any view's coordinates; a scroll view that takes a touch over cancels the gesture; a right click starts nothing. Tappable container views are Buttons with the Invoke pattern in UI Automation, so screen readers and UI test tools can press them. `ViewController.addOnKeyPressedListener` gets keys while its view is shown, with `command` and `control` both meaning Ctrl.
 - **Animation**: `View.animate` (linear and ease curves) and `View.animateSpring` animate opacity, translation, scale and rotation with Composition; the returned `Animator` starts (after a delay too), pauses, resumes and stops, in place or at the end. Every run completes once, also when its view is removed or the app quits. With Windows' Animation effects off, changes apply at once.
+- **Networking**: `fetch` (with `Headers`, `AbortController` and streamed bodies) and `WebSocket` from `nitro-networking`, on WinHTTP: the system proxy settings and certificate store, HTTP/2, redirects with fetch's rules, backpressure on streamed bodies, and requests and sockets cancelled by a reload or the exit. WinHTTP decodes gzip and deflate itself and takes `Content-Encoding` and `Content-Length` out of the headers.
 - **Appearance**: light and dark, following the system setting or `Appearance.setColorScheme`.
 - **Navigation**: `createBottomTabNavigator`. Stacks, splits and sheets are not implemented yet.
 - **Also**: `Application.reloadRuntime` (a new runtime and root window in the old window's place), `Linking.openURL` (refuses file URLs like macOS, and `shell:` and other dangerous Windows schemes, a best-effort list, so allowlist the schemes you expect in untrusted input; an elevated app opens only web and mail URLs, through Explorer so they open unelevated), timers, `requestAnimationFrame`, `performance`, URL.
@@ -70,6 +71,7 @@ C++ files in the app's `windows/native/` are compiled into its executable. They 
 - `native/host/`: the WinUI 3 app host (`main.cpp`) and `AppHost`.
 - `native/nitro-ui-renderer/`: the renderer (`WinView` and the view classes, `Window`, `ViewController`, `Application`, `Appearance`, images) and the `NitroPanel` IDL.
 - `native/nitro-ui-navigation/`, `native/nitro-ui-glass/`, `native/nitro-links/`: the classes of those packages that the default template uses.
+- `native/nitro-networking/`: `fetch`'s native side (`Networking`, `Response`, `FetchCancellation`) and `WebSocket`, on WinHTTP.
 - `native/nitro-ui-core/`, `native/nitro-core/`, `native/nitro-ui-runtime/`: core classes, nitro-core's Windows platform files, and the Hermes runtime.
 
 All XAML is created, used and released on the UI thread. Hermes finalizes views on its own thread, so a view hands its XAML element to the UI thread instead of releasing it there.

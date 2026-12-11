@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 159 `works`, 8 `Windows equivalent`, 120 `missing`, 22 `partial`, 16 `no-op by design`.
+Totals: 184 `works`, 8 `Windows equivalent`, 95 `missing`, 22 `partial`, 16 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -74,37 +74,37 @@ Totals: 159 `works`, 8 `Windows equivalent`, 120 `missing`, 22 `partial`, 16 `no
 | --- | --- | --- |
 | `JSRuntime` | `Windows equivalent` | `native/nitro-ui-runtime`: Hermes (static VM, no Intl) with the Static Hermes framework unit compiled into Release executables |
 | App host | `Windows equivalent` | `native/host/main.cpp`: an unpackaged WinUI 3 app (Windows App SDK bootstrapper, `Application` and `Window` in code, `XamlControlsResources`, no `resources.pri`) that tears the runtime down on the UI thread |
-| JS globals (`console`, `URL`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed by the upstream `nitro-ui-runtime` JS entry; `fetch` and `WebSocket` need `nitro-networking`, which is stubbed |
+| JS globals (`console`, `URL`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed by the upstream `nitro-ui-runtime` JS entry; `fetch`, `Headers`, `AbortController` and `ReadableStream` come from `nitro-networking` (below) |
 
 ## nitro-networking
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `FetchCancellation` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `FetchCancellation` | `cancelled` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `FetchCancellation` | `cancel()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Networking` | `static fetch()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `headers` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `headerEntries` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `status` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `ok` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `statusText` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `url` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `redirected` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `type` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `bodyUsed` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `arrayBuffer()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `json()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `text()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `readBodyChunk()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `cancelBody()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `send()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `close()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `addOnOpenedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `addOnMessageReceivedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `addOnClosedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `addOnErrorListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `FetchCancellation` | `constructor` | `works` | A token passed to `Networking.fetch`; JS's `AbortController` uses it |
+| `FetchCancellation` | `cancelled` | `works` | True once `cancel()` ran |
+| `FetchCancellation` | `cancel()` | `works` | Closes the WinHTTP request at once (the server sees the connection go), rejects a pending fetch with the cancellation error and ends its body; later fetches with the token reject at once |
+| `Networking` | `static fetch()` | `works` | WinHTTP on a worker thread: the system proxy settings (automatic proxy), the Windows certificate store, HTTP/2 where the server offers it, gzip and deflate decoded by WinHTTP (which takes `Content-Encoding` and `Content-Length` out of the headers; iOS keeps them), 60 s timeouts as URLSession's default. Redirects are followed by the implementation, with fetch's method and body rules (301/302 POST and 303 become GET) and credentials dropped across origins; WinHTTP keeps and sends cookies unless `handleCookies` is false. URLs are checked and percent-encoded before WinHTTP sees them. Errors carry URLSession's messages for the common cases, otherwise WinHTTP's message and code. The reload and the exit cancel requests still running, and every promise settles once |
+| `Response` | `headers` | `works` | Names lowercased; a field sent more than once is joined with `, ` |
+| `Response` | `headerEntries` | `works` | Every header line in arrival order, each Set-Cookie line on its own |
+| `Response` | `status` | `works` | From WinHTTP's status line |
+| `Response` | `ok` | `works` | Status 200-299 |
+| `Response` | `statusText` | `works` | Empty, as on iOS and Android |
+| `Response` | `url` | `works` | The final URL after redirects, without the fragment |
+| `Response` | `redirected` | `works` | Whether a redirect was followed |
+| `Response` | `type` | `works` | `basic`, as upstream |
+| `Response` | `bodyUsed` | `works` | Set by the first read; a second whole-body read rejects |
+| `Response` | `arrayBuffer()` | `works` | The whole body, byte-exact |
+| `Response` | `json()` | `works` | The body as UTF-8 (a leading BOM skipped), parsed when it reaches JS |
+| `Response` | `text()` | `works` | Decoded in the Content-Type's charset when Windows has a code page for it, otherwise UTF-8; invalid UTF-8 becomes U+FFFD |
+| `Response` | `readBodyChunk()` | `works` | Chunks as they arrive; the worker stops reading while 1 MiB is unread (backpressure), as Android does. A connection that drops before a chunked body ends rejects the read, as Android does (iOS ends the stream) |
+| `Response` | `cancelBody()` | `works` | Closes the request at once and drops what is unread |
+| `WebSocket` | `constructor` | `works` | WinHTTP's WebSocket client (`WinHttpWebSocketCompleteUpgrade`), `ws:` and `wss:` (IPv6 literals included) through the system proxy and certificate store; any other URL throws. State as upstream's Android `WebSocketState`; one worker connects and receives, a second sends. The reload and the exit close sockets still open |
+| `WebSocket` | `send()` | `works` | Text or binary frames, in order, from a send worker; sends made while connecting wait for the open; rejects once the socket closed |
+| `WebSocket` | `close()` | `works` | Sends a close frame with status 1000; pending sends reject and the listeners are released |
+| `WebSocket` | `addOnOpenedListener()` | `works` | Called on the UI (JS) thread; a listener added late hears about a socket that already opened, as on Android |
+| `WebSocket` | `addOnMessageReceivedListener()` | `works` | Text as strings, binary as ArrayBuffers; messages that arrive before a listener exists are kept (up to 64 messages or 1 MiB, as upstream) and delivered to the first one; a message over the limit closes the socket with 1009 |
+| `WebSocket` | `addOnClosedListener()` | `works` | Called once when the socket is done (closed by either side, or failed), after any error listener |
+| `WebSocket` | `addOnErrorListener()` | `works` | Called once, before the closed listeners, for a failed handshake, a dropped connection or a receive buffer overflow; WinHTTP errors are mapped as for fetch |
 
 ## nitro-ui-dev
 

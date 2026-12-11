@@ -388,6 +388,8 @@ struct Host {
       } reloadingUntilReturn{reloading};
       // Animations complete while the old runtime can still run their callbacks; new ones run in the next runtime.
       renderer::HybridAnimator::finishAll(true);
+      // Requests, sockets and other native work the old runtime started are cancelled and settled while it exists.
+      margelo::nitro::windows::runRuntimeTeardownHooks();
       firstFrame.revoke();
       if (window != nullptr) {
         placement = window->placement();
@@ -544,6 +546,7 @@ struct Host {
     timers.clear();
     // Running, paused and delayed animations complete now, while the views and the runtime are still there.
     renderer::HybridAnimator::finishAll();
+    margelo::nitro::windows::runRuntimeTeardownHooks();
     firstFrame.revoke();
     margelo::nitro::core::setFrameSource(nullptr);
     window.reset();
