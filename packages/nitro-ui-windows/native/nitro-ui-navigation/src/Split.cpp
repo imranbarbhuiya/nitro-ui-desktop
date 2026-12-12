@@ -175,6 +175,8 @@ struct SplitNative {
   winrt::Windows::Foundation::IInspectable pointerPressed{nullptr};
   /** The element that had focus in a screen that moved and is not shown now, focused again once it shows. */
   winrt::weak_ref<mux::UIElement> rememberedFocus;
+  /** Where focus was parked while the remembered element was hidden: it goes back only from there (or from nowhere). */
+  winrt::weak_ref<mux::UIElement> parkedFocus;
   /** Cleared by `~HybridNavigationSplit` (any thread), so handlers stop reaching the view. */
   std::atomic<HybridNavigationSplit*> owner{nullptr};
 
@@ -273,24 +275,33 @@ void restoreFocus(HybridNavigationSplit& split, const mux::UIElement& focused) {
       state.rememberedFocus = winrt::make_weak(focused);
     } else if (focusRemembered()) {
       // The Back button went (expanded again): focus goes back where it was before the collapse.
+      state.parkedFocus = nullptr;
       return;
     }
     // Meanwhile the detail's Back button or its top screen has it, so the keys still reach the split.
     const auto details = split.detailScreens();
     if (state.back.Visibility() == mux::Visibility::Visible && shown(state.back) && state.back.Focus(mux::FocusState::Programmatic)) {
+      state.parkedFocus = winrt::make_weak(state.back.as<mux::UIElement>());
       return;
     }
     if (!details.empty()) {
       if (auto first = mux::Input::FocusManager::FindFirstFocusableElement(details.back()->native().element).try_as<mux::UIElement>()) {
-        first.Focus(mux::FocusState::Programmatic);
+        if (first.Focus(mux::FocusState::Programmatic)) {
+          state.parkedFocus = winrt::make_weak(first);
+        }
       }
     }
   } else if (remembered != nullptr && shown(remembered)) {
-    // Unless focus went elsewhere in the window meanwhile.
+    // Only while focus is still where it was parked (or nowhere): one the user moved since (to a detail field they are
+    // typing in, say) stays where they put it, and the remembered element is forgotten.
     auto root = state.outer.XamlRoot();
     auto now = root == nullptr ? nullptr : mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::UIElement>();
-    if (now == nullptr || within(now, state.outer)) {
+    const auto parked = state.parkedFocus.get();
+    state.parkedFocus = nullptr;
+    if (now == nullptr || (parked != nullptr && now == parked)) {
       focusRemembered();
+    } else {
+      state.rememberedFocus = nullptr;
     }
   }
 }
