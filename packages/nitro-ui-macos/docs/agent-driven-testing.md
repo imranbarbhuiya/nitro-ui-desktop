@@ -1,6 +1,6 @@
 # Agent-driven testing
 
-Drive the macOS app from a coding agent or an end-to-end test through the accessibility tree, with e2e, Argent or agent-device.
+Drive the macOS app from a coding agent or an end-to-end test through the accessibility tree, with e2e, Appium, Argent or agent-device.
 
 NitroUI renders AppKit views that report themselves to macOS accessibility: a view with a tap gesture is a button named by the text inside it, `Text` is static text, a `TextInput` is a text field, and a `List` is a list of rows. Tools that read the accessibility tree can find those elements by role and name, press them, type into them, and read text back, the same way they drive other Mac apps.
 
@@ -8,7 +8,7 @@ NitroUI renders AppKit views that report themselves to macOS accessibility: a vi
 
 - **A name on everything you press.** A pressable view is named by the text inside it, such as `Increment Counter`, and that text isn't listed again on its own. Text in a pressable nested inside it, or in a control, text input, scroll view or list inside it, isn't part of its name. A pressable that doesn't take clicks, because it or a view around it has `isUserInteractionEnabled={false}`, is listed as a disabled button. A pressable with only an icon has no name, so tools can only reach it by position. Put text in it.
 - **The build you mean.** Debug and Release builds share the bundle ID from [`bundleId`](configuration.md#bundleid), and so do other checkouts of the app. A tool that opens the app by bundle ID gets whichever copy macOS picks, so start the build you mean by its path, as below.
-- **Accessibility permission**, for e2e and agent-device, for the app that starts the tool, such as your terminal, IDE, or CI agent, in System Settings > Privacy & Security > Accessibility. Screenshots also need Screen Recording. Argent needs neither.
+- **Accessibility permission**, for e2e and agent-device, for the app that starts the tool, such as your terminal, IDE, or CI agent, in System Settings > Privacy & Security > Accessibility. Screenshots also need Screen Recording. Argent needs neither, and Appium has [its own setup](#appium).
 
 ## e2e
 
@@ -47,6 +47,88 @@ npx e2e run
 ```
 
 `app.open()` launches the build at `appPath` and quits it when the test ends. A copy of the app you opened yourself is left alone.
+
+## Appium
+
+[Appium](https://appium.io) drives the app from any WebDriver client through its [Mac2 driver](https://appium.github.io/appium-mac2-driver/), which runs on Apple's XCTest. Tested with Appium 4.1.0, the Mac2 driver 5.3.0 and WebdriverIO 10.1.0 on macOS 27 with Xcode 27.2. It needs Xcode itself, not only the command line tools.
+
+```sh
+npm install --save-dev --save-exact appium webdriverio
+npx appium driver install mac2
+npx appium driver doctor mac2
+```
+
+macOS asks for your password to turn on UI Automation when the first session starts. On a CI machine, `automationmodetool enable-automationmode-without-authentication` turns that prompt off. The driver's [setup guide](https://appium.github.io/appium-mac2-driver/latest/getting-started/) also has you give Xcode Helper the Accessibility permission.
+
+Build the app, then start the server, which listens on port 4723:
+
+```sh
+bunx nitro-ui-macos build --release
+npx appium
+```
+
+The first session builds the driver's test runner with Xcode, which took about a minute here. Later sessions start in a few seconds.
+
+```js title="tests/counter.mjs"
+import { remote } from 'webdriverio'
+
+const driver = await remote({
+  hostname: '127.0.0.1',
+  port: 4723,
+  capabilities: {
+    platformName: 'mac',
+    'appium:automationName': 'mac2',
+    'appium:bundleId': 'com.example.myapp',
+    'appium:appPath': `${process.cwd()}/macos/build/release/MyApp.app`,
+  },
+})
+try {
+  const byLabel = (text) => driver.$(`-ios predicate string:label == "${text}"`)
+  await byLabel('Count: 0').waitForExist()
+  await byLabel('Increment Counter').click()
+  await byLabel('Count: 1').waitForExist()
+} finally {
+  await driver.deleteSession()
+}
+```
+
+```sh
+node tests/counter.mjs
+```
+
+`appium:appPath` picks the build when several share the bundle ID. Ending the session quits the app. A Debug build needs `'appium:arguments': ['-NitroUINoDevServer', 'YES']` to run without a dev server.
+
+NitroUI views have a label but no accessibility identifier, so find them by label with a predicate string, a class chain or XPath. The `accessibility id`, `id` and `name` strategies, such as `$('~Increment Counter')`, match the identifier and find nothing.
+
+| In the app | Element in Appium |
+| --- | --- |
+| A pressable view | `XCUIElementTypeButton`, with the text inside it as its `label` |
+| `Text` | `XCUIElementTypeStaticText`, with the text as its `label` and `value` |
+| `TextInput` | `XCUIElementTypeTextField`, with its placeholder as its `label` and the text as its `value` |
+| A `List` row | `XCUIElementTypeTableRow` |
+| The window | `XCUIElementTypeWindow`, with its title as its `title` |
+| The menu bar | `XCUIElementTypeMenuBarItem` and, once a menu is open, `XCUIElementTypeMenuItem`, each with a `title` |
+
+The example app's Inputs tab and a text field in it, then its List tab:
+
+```js
+await byLabel('Tab:Inputs').click()
+const field = await byLabel('Second single-line input')
+await field.setValue('hello')
+await driver.execute('macos: keys', { keys: [' ', 'a', 'p', 'p', 'i', 'u', 'm'] })
+await field.getAttribute('value') // 'hello appium'
+
+await byLabel('Tab:List').click()
+const row = await driver.$('-ios class chain:**/XCUIElementTypeTableRow[2]')
+await driver.execute('macos: scroll', { elementId: row.elementId, deltaX: 0, deltaY: -400 })
+await byLabel('Row 8').waitForExist()
+```
+
+Limits:
+
+- Appium moves the real pointer to click and brings the app to the front, so leave the Mac alone while a test runs.
+- `setValue` replaces the text in a field, and so did `addValue` here. To type after the cursor, send `macos: keys`. A key with a modifier is `{ key: 'a', modifierFlags: 1 << 4 }`, which is Command-A.
+- A `List` has no scroll view element of its own. Scroll it by one of its rows, as above.
 
 ## Argent
 
