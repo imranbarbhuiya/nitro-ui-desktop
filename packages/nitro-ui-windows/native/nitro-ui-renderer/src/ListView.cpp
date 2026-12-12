@@ -1737,26 +1737,36 @@ void HybridListView::syncVisibleCells(bool atRest) {
 }
 
 void HybridListView::scheduleFill() {
-  if (_fillScheduled) {
-    return;
-  }
-  ++listStats.deferredFills;
-  std::weak_ptr<WinView> weak = sharedView();
   // At low priority while only rows around the view wait: input and rendering go between the turns that bind them. At
   // normal priority while a row in view has no cell or shows a stale row: low-priority work waits for as long as other
-  // work keeps coming, and those rows must not. Each fill binds at most a turn's budget, so input still goes between.
+  // work keeps coming, and those rows must not. Input does not go between normal-priority items (measured: a pointer
+  // move sent at the start of a second of them came after the last), so a fill is normal only while rows in view wait,
+  // and binding those takes a turn or two; the rest of the fills go at low priority.
   const bool urgent = rowsInViewWaiting();
+  if (_fillScheduled && (_fillUrgent || !urgent)) {
+    return;
+  }
+  if (_fillScheduled) {
+    // A low-priority fill is queued, and rows in view came to wait since (a width change or a snapshot made them stale
+    // with this turn's budget spent): one at normal priority goes ahead, and the low one does nothing when it runs.
+    ++listStats.fillsUpgraded;
+  } else {
+    ++listStats.deferredFills;
+    _fillQueuedAt = std::chrono::steady_clock::now();
+  }
   listStats.urgentFills += urgent ? 1 : 0;
-  _fillQueuedAt = std::chrono::steady_clock::now();
-  _fillScheduled = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(
+  std::weak_ptr<WinView> weak = sharedView();
+  const uint64_t generation = ++_fillGeneration;
+  const bool queued = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(
       urgent ? winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Normal : winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
-      [weak] {
+      [weak, generation] {
         auto self = listOf(weak);
-        if (self == nullptr) {
+        if (self == nullptr || self->_fillGeneration != generation) {
           return;
         }
         try {
           self->_fillScheduled = false;
+          self->_fillUrgent = false;
           ++listStats.fillsRun;
           listStats.longestFillWaitMicroseconds = std::max(listStats.longestFillWaitMicroseconds, microsecondsSince(self->_fillQueuedAt));
           self->_lastRange.reset();
@@ -1764,14 +1774,16 @@ void HybridListView::scheduleFill() {
             self->alignToAnchor(false);
           }
           self->syncVisibleCells();
-          if (!self->_anchorId.has_value()) {
-            // The rows bound now may have moved the content's start (compensate).
-            self->foldAtStartNow();
-          }
+          // The rows bound now may have moved the content's start (compensate). (Anchored, the anchor places the view.)
+          self->foldAtStartNow();
         } catch (...) {
           reportError();
         }
       });
+  if (queued) {
+    _fillScheduled = true;
+    _fillUrgent = urgent;
+  }
 }
 
 bool HybridListView::rowsInViewWaiting() const {
@@ -2461,6 +2473,7 @@ HybridListView::Metrics HybridListView::metrics() const {
   metrics.shift = _shift;
   metrics.pending = _pendingOffset.has_value();
   metrics.fillScheduled = _fillScheduled;
+  metrics.fillUrgent = _fillScheduled && _fillUrgent;
   metrics.bindBudget = _turnArmed ? _bindBudget : kMaxBindsPerTurn;
   metrics.moving = _moving;
   metrics.pendingOffset = _pendingOffset.value_or(NAN);

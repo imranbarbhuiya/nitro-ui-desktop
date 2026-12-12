@@ -125,8 +125,9 @@ public:
     double shift = 0;
     /** Whether a programmatic scroll has not landed yet. */
     bool pending = false;
-    /** Whether a fill (the rows a sync left for the next turn) is queued and has not run yet. */
+    /** Whether a fill (the rows a sync left for the next turn) is queued and has not run yet, and whether at normal priority. */
     bool fillScheduled = false;
+    bool fillUrgent = false;
     /** Rows with a cell that still shows the row as it was, or as bound for another width (bound again by a fill). */
     size_t staleRows = 0;
     /** Row renders a sync may still do in this turn of the UI thread (a full budget once the turn is over). */
@@ -193,8 +194,10 @@ public:
     /** Fills queued at normal priority (rows in view waiting), and the longest wait from queueing to running, in µs. */
     size_t urgentFills = 0;
     double longestFillWaitMicroseconds = 0;
-    /** Fills that ran (each queued one runs once, unless its list went away). */
+    /** Fills that ran (each queued one runs once, unless its list went away or a fill at normal priority replaced it). */
     size_t fillsRun = 0;
+    /** Low-priority fills replaced by one at normal priority: rows in view came to wait (stale) while they were queued. */
+    size_t fillsUpgraded = 0;
     /** Snapshots applied during a motion that kept the shift (the rows down to the view unchanged): no scroll. */
     size_t shiftsKept = 0;
   };
@@ -360,6 +363,9 @@ private:
   int _bindBudget = 0;
   bool _budgetExhausted = false;
   bool _fillScheduled = false;
+  /** The fill queued is at normal priority; the generation tells a replaced low-priority one to do nothing. */
+  bool _fillUrgent = false;
+  uint64_t _fillGeneration = 0;
   /** This turn's budget was given (armTurn). */
   bool _turnArmed = false;
   size_t _bindsThisTurn = 0;

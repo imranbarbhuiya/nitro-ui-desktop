@@ -353,6 +353,28 @@ std::string actInJs(const std::string& name, std::initializer_list<double> args)
   }
 }
 
+/** Runs the JS microtasks queued from native code (a view's frame set from here: the list's apply runs as one). */
+std::string drainJs() {
+  auto* runtime = AppHost::runtime();
+  if (runtime == nullptr) {
+    return "no JS runtime";
+  }
+  try {
+    runtime->runtime().drainMicrotasks();
+    return {};
+  } catch (const std::exception& error) {
+    return error.what();
+  }
+}
+
+/** Sets the width of `view`'s frame, as a layout pass would, and runs what that queued. Returns the error, or empty. */
+std::string setFrameWidth(WinView& view, double width) {
+  auto frame = view.getFrame();
+  frame.width = width;
+  view.setFrame(frame);
+  return drainJs();
+}
+
 JsReport readJsReport() {
   JsReport report;
   auto* runtime = AppHost::runtime();
@@ -991,6 +1013,7 @@ public:
         {"listThinRows", [this](Done done) { checkListThinRows(std::move(done)); }},
         {"listCellCap", [this](Done done) { checkListCellCap(std::move(done)); }},
         {"listCellCapScroll", [this](Done done) { checkListCellCapScroll(std::move(done)); }},
+        {"listFillUpgrade", [this](Done done) { checkListFillUpgrade(std::move(done)); }},
         {"listStartShiftHigh", [this](Done done) { checkListStartShift(6, 300, "above", std::move(done)); }},
         {"listStartShiftLow", [this](Done done) { checkListStartShift(7, 302, "below", std::move(done)); }},
         {"listFoldNotch", [this](Done done) { checkListFoldNotch(false, std::move(done)); }},
@@ -5394,7 +5417,7 @@ private:
            (metrics.moving ? ", moving" : "") + (std::isnan(metrics.foldTarget) ? "" : format(", a fold to %.1f on its way", metrics.foldTarget)) +
            (metrics.staleRows > 0 || metrics.fillScheduled
                 ? format(", %zu rows stale (%s, %d renders left this turn; %zu fills queued, %zu run, longest wait %.1f ms)", metrics.staleRows,
-                         metrics.fillScheduled ? "a fill queued" : "no fill queued", metrics.bindBudget, stats.deferredFills, stats.fillsRun,
+                         metrics.fillScheduled ? (metrics.fillUrgent ? "a fill queued at normal priority" : "a fill queued at low priority") : "no fill queued", metrics.bindBudget, stats.deferredFills, stats.fillsRun,
                          stats.longestFillWaitMicroseconds / 1000)
                 : "");
   }
@@ -6181,49 +6204,59 @@ private:
         const auto after = ListView::stats();
         record("list: the 400 thin rows bind again for a narrower list over several turns, at most 256 renders in each, the rows in view not waiting at low priority",
                met && narrowError.empty() && after.mostBindsPerTurn <= 256 && after.binds - narrowed.binds >= 400 && list != nullptr &&
-                   list->metrics().active == 400 && after.urgentFills > narrowed.urgentFills,
+                   list->metrics().active == 400 && after.urgentFills > narrowed.urgentFills && after.fillsRun > narrowed.fillsRun,
                format("%zu renders, at most %zu in one turn, %zu syncs left rows for the next turn, %zu fills ran (%zu at normal priority), ",
                       after.binds - narrowed.binds, after.mostBindsPerTurn, after.deferredFills - narrowed.deferredFills, after.fillsRun - narrowed.fillsRun,
                       after.urgentFills - narrowed.urgentFills) +
                    format("longest wait for a fill %.1f ms; ", after.longestFillWaitMicroseconds / 1000) + listState(list) + narrowError +
                    (met ? "" : " (still not there after 20 s)"));
-        // Wider again, and from the first frame after the list left rows for a fill, the UI thread kept busy: a stream of
-        // normal-priority work (each item queues the next, as a busy app's work would come) never leaves the queue empty, so
-        // low-priority work (and the app's timers) wait until it stops. The rows in view, stale until their fill, still render
-        // again in time: that fill does not wait at low priority.
-        namespace media = winrt::Microsoft::UI::Xaml::Media;
+        // Wider again, with the UI thread kept busy from the turn the rows go stale: a stream of normal-priority work (each
+        // item queues the next, as a busy app's work would come) never leaves the queue empty, so low-priority work (and the
+        // app's timers) wait until it stops. The rows in view, stale until their fill, still render again in time: that fill
+        // does not wait at low priority. The list's frame is set from here, as the layout would set it, after the stream
+        // started: the fill is queued while the stream runs, so the check cannot pass with a fill that ran before it.
         const auto widened = ListView::stats();
         const auto busy = std::make_shared<Busy>();
         busy->goal = [binds = widened.binds] {
           auto* list = listOfCount(400);
           return list != nullptr && ListView::stats().binds - binds >= 400 && list->metrics().staleRows == 0 && !list->metrics().fillScheduled;
         };
-        busy->frames = media::CompositionTarget::Rendering([busy, fills = widened.deferredFills](auto&&, auto&&) {
-          if (busy->started == 0 && !busy->stop && ListView::stats().deferredFills > fills) {
-            busy->started = GetTickCount64();
-            busy->until = busy->started + 5'000;
-            spin(busy);
-          }
-        });
-        const auto widenError = actInJs("listSceneWidth", {320});
+        busy->until = GetTickCount64() + 60'000;
+        spin(busy);
+        auto* narrow = listOfCount(400);
+        const std::string widenError = narrow == nullptr ? std::string("no list") : setFrameWidth(*narrow, 320);
+        const auto widening = narrow == nullptr ? ListView::Metrics{} : narrow->metrics();
+        // The 5 s from the end of this turn (its renders take a while on a slow host); the stream's first item is queued.
+        busy->started = GetTickCount64();
+        busy->until = busy->started + 5'000;
         // Polled from the stream itself too (a timer's tick waits behind it): met only while the stream ran.
-        waitUntilFor(15'000, [busy] { return busy->started != 0 && (busy->met || GetTickCount64() >= busy->until); }, [this, done, widened, widenError, busy](bool) {
+        waitUntilFor(15'000, [busy] { return busy->met || GetTickCount64() >= busy->until; }, [this, done, widened, widenError, widening, busy](bool) {
           busy->stop = true;
-          media::CompositionTarget::Rendering(busy->frames);
           const bool met = busy->met;
           auto* list = listOfCount(400);
           const auto after = ListView::stats();
-          record("list: with the UI thread kept busy by normal-priority work once rows wait for a fill, the 400 thin rows still render again for a wider "
-                 "list within 5 s",
-                 busy->started != 0 && met && widenError.empty() && after.mostBindsPerTurn <= 256 && after.binds - widened.binds >= 400,
-                 format("%s, %zu busy items ran, %s; %zu renders, %zu fills queued, %zu ran (%zu at normal priority); ",
-                        busy->started != 0 ? "the stream started" : "no fill was queued, so the stream never started", busy->spins,
-                        met ? format("the rows rendered again after %llu ms of it", busy->metAfter).c_str() : "the rows not rendered again while it ran",
+          record("list: with the UI thread kept busy by normal-priority work from the turn the rows go stale, the 400 thin rows still render again "
+                 "for a wider list within 5 s",
+                 widening.fillScheduled && widening.fillUrgent && busy->spins > 0 && met && widenError.empty() && after.mostBindsPerTurn <= 256 &&
+                     after.binds - widened.binds >= 400 && after.fillsRun > widened.fillsRun,
+                 format("once wider: %zu rows stale, %s; %zu busy items ran, %s; %zu renders, %zu fills queued, %zu ran (%zu at normal priority); ",
+                        widening.staleRows,
+                        widening.fillScheduled ? (widening.fillUrgent ? "a fill queued at normal priority" : "a fill queued at low priority") : "no fill queued",
+                        busy->spins, met ? format("the rows rendered again after %llu ms of it", busy->metAfter).c_str() : "the rows not rendered again while it ran",
                         after.binds - widened.binds, after.deferredFills - widened.deferredFills, after.fillsRun - widened.fillsRun,
                         after.urgentFills - widened.urgentFills) +
                      listState(list) + widenError);
-          // Back at rest before the next step, whatever happened.
-          waitUntil([] { return cellsWide(listOfCount(400), 320) && listSettled(listOfCount(400)); }, [done](bool) { done(); });
+          // Back to the layout's width (240), then wider through the app, as the steps after this one expect: at rest
+          // before the next step, whatever happened.
+          if (list != nullptr) {
+            setFrameWidth(*list, 240);
+          }
+          waitUntil([] { return cellsWide(listOfCount(400), 240) && listSettled(listOfCount(400)) && !listOfCount(400)->metrics().fillScheduled; },
+                    [this, done](bool) {
+                      actInJs("listSceneWidth", {320});
+                      waitUntil([] { return cellsWide(listOfCount(400), 320) && listSettled(listOfCount(400)) && !listOfCount(400)->metrics().fillScheduled; },
+                                [done](bool) { done(); });
+                    });
         });
       });
     });
@@ -6238,7 +6271,6 @@ private:
     bool met = false;
     ULONGLONG started = 0;
     ULONGLONG metAfter = 0;
-    winrt::event_token frames{};
   };
 
   /** Keeps a normal-priority item in the UI thread's queue until `busy` stops (or its time is up). */
@@ -6358,6 +6390,72 @@ private:
                         done();
                       });
                 });
+          });
+    });
+  }
+
+  void checkListFillUpgrade(Done done) {
+    // The harness scene, rows of 64 points. Steps of 60 points down, all in one turn: the rows a step brings into view were
+    // bound already, around the view (64 points of it), so each binds only rows around the view, until the turn's budget
+    // is spent and a fill is queued for those: at low priority. Then, with the UI thread kept busy by normal-priority work,
+    // the list narrower (its frame set from here, as the layout would): the rows in view are stale too, and the fill queued
+    // for the rows around the view must not keep waiting at low priority for them.
+    sceneKindStart(0, 1'000, 20'000, [this, done](bool shown, std::string error) {
+      waitUntil(
+          [] {
+            auto* list = listOfCount(1'000);
+            return list != nullptr && listSettled(list) && !list->metrics().fillScheduled;
+          },
+          [this, done, shown, error](bool settled) {
+            auto* list = listOfCount(1'000);
+            const auto before = ListView::stats();
+            int steps = 0;
+            while (list != nullptr && steps < 2'000 && !list->metrics().fillScheduled && list->metrics().offset + 60 <= list->metrics().maxOffset) {
+              list->scrollTo(list->metrics().offset + 60, false);
+              // The view's change comes with the layout: done now, so that the next step starts from it.
+              list->native().scroller.UpdateLayout();
+              ++steps;
+            }
+            const auto queued = list == nullptr ? ListView::Metrics{} : list->metrics();
+            const double width = list == nullptr ? 0 : list->getFrame().width;
+            const auto busy = std::make_shared<Busy>();
+            busy->goal = [width] {
+              auto* list = listOfCount(1'000);
+              return list != nullptr && cellsWide(list, width - 24);
+            };
+            busy->until = GetTickCount64() + 60'000;
+            spin(busy);
+            const std::string narrowError = list == nullptr ? std::string("no list") : setFrameWidth(*list, width - 24);
+            const auto narrowed = list == nullptr ? ListView::Metrics{} : list->metrics();
+            // The 5 s from the end of this turn; the stream's first item is queued.
+            busy->started = GetTickCount64();
+            busy->until = busy->started + 5'000;
+            waitUntilFor(15'000, [busy] { return busy->met || GetTickCount64() >= busy->until; },
+                         [this, done, shown, error, settled, before, steps, queued, narrowed, narrowError, busy, width](bool) {
+                           busy->stop = true;
+                           auto* list = listOfCount(1'000);
+                           const auto after = ListView::stats();
+                           const auto state = [](const ListView::Metrics& metrics) {
+                             return metrics.fillScheduled ? (metrics.fillUrgent ? "a fill queued at normal priority" : "a fill queued at low priority")
+                                                          : "no fill queued";
+                           };
+                           record("list: a fill queued at low priority for the rows around the view goes at normal priority once rows in view wait too, "
+                                  "with the UI thread kept busy by normal-priority work",
+                                  shown && settled && queued.fillScheduled && !queued.fillUrgent && narrowed.fillScheduled && narrowed.fillUrgent &&
+                                      busy->spins > 0 && busy->met && narrowError.empty() && after.fillsUpgraded > before.fillsUpgraded,
+                                  format("%d steps of 60 points, then %s with %zu rows in view blank; narrower: %zu rows stale, %s; %zu busy items ran, %s; "
+                                         "%zu fills upgraded, %zu run; ",
+                                         steps, state(queued), queued.blank, narrowed.staleRows, state(narrowed), busy->spins,
+                                         busy->met ? format("the rows in view rendered again after %llu ms of it", busy->metAfter).c_str()
+                                                   : "the rows in view not rendered again while it ran",
+                                         after.fillsUpgraded - before.fillsUpgraded, after.fillsRun - before.fillsRun) +
+                                      listState(list) + error + narrowError + waited(settled));
+                           // The layout's width again.
+                           if (list != nullptr) {
+                             setFrameWidth(*list, width);
+                           }
+                           waitUntil([width] { return cellsWide(listOfCount(1'000), width) && listSettled(listOfCount(1'000)); }, [done](bool) { done(); });
+                         });
           });
     });
   }
