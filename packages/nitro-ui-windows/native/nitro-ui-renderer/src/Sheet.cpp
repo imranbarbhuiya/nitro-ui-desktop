@@ -455,7 +455,12 @@ void SheetHost::finishTransition() {
   // Kept alive through the completion, which may let go of the sheet.
   auto keep = shared_from_this();
   if (_closing) {
-    removeOverlay();
+    // Contained: the completion below holds the sheet and its controller or screen, and is lost if this throws past it.
+    try {
+      removeOverlay();
+    } catch (...) {
+      report();
+    }
   }
   auto done = std::move(_transitionDone);
   _transitionDone = nullptr;
