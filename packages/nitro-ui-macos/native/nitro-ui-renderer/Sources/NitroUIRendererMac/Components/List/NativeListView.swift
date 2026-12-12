@@ -20,7 +20,17 @@ internal import QuartzCore
   public let visibleRange: ClosedRange<Int>?
   public let isRefreshing: Bool
   public let hasRefreshControl: Bool
+  /// Rows in view that should show a cell and have none. Collapsed rows don't count.
   public let blankVisibleRowCount: Int
+  /// Row renders since the list was created.
+  public let rowsBoundCount: Int
+  /// Most rows one sync rendered.
+  public let mostRowsBoundInOneSync: Int
+  /// Syncs that left rows to the next turn of the main run loop because their budget ran out.
+  public let deferredSyncCount: Int
+  /// Syncs after a scroll or layout that walked the rows in range, instead of finding the range
+  /// and its cells unchanged.
+  public let fullSyncCount: Int
 }
 
 /// Inspects mounted `ListView` instances inside an AppKit view hierarchy.
