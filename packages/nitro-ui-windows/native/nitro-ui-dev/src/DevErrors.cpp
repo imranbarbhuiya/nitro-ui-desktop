@@ -55,7 +55,10 @@ struct Report {
   std::optional<Source> source;
   std::vector<Frame> frames;
   int occurrences = 1;
-  bool symbolicationRequested = false;
+  /** Where the dev server's /symbolicate answer for this report is: asked once, then resolved or failed. */
+  enum class Symbolication { NotAsked, Pending, Done, Failed } symbolication = Symbolication::NotAsked;
+  /** Why it failed, for the sheet. */
+  std::string symbolicationError;
 
   bool isWarning() const {
     return title.ends_with("Warning");
@@ -259,10 +262,18 @@ void openInEditor(const std::string& location) {
 
 void render();
 
-void applySymbolication(uint64_t id, const std::string& body) {
-  auto parsed = parseSymbolication(body);
+/** The dev server's answer for report `id` arrived: `error` is empty for an HTTP 200, else why it failed. */
+void applySymbolication(uint64_t id, const std::string& body, const std::string& error) {
   auto* report = findReport(id);
-  if (!parsed.has_value() || report == nullptr) {
+  if (report == nullptr) {
+    return;
+  }
+  // The unsymbolicated report stays when the server can't symbolicate it; the sheet says so.
+  auto parsed = error.empty() ? parseSymbolication(body) : std::nullopt;
+  if (!parsed.has_value()) {
+    report->symbolication = Report::Symbolication::Failed;
+    report->symbolicationError = error.empty() ? "the answer is not a symbolicated stack" : error;
+    render();
     return;
   }
   auto& [message, frames, source] = *parsed;
@@ -271,6 +282,7 @@ void applySymbolication(uint64_t id, const std::string& body) {
   }
   report->frames = std::move(frames);
   report->source = std::move(source);
+  report->symbolication = Report::Symbolication::Done;
   render();
 }
 
@@ -312,29 +324,34 @@ void logSymbolication(const std::string& message, const HttpResult& result, cons
 void symbolicate(uint64_t id, const std::string& message, std::function<void()> then = nullptr) {
   auto& s = state();
   auto* report = findReport(id);
-  if (!s.serverURL.has_value() || report == nullptr || report->symbolicationRequested) {
+  if (!s.serverURL.has_value() || report == nullptr || report->symbolication != Report::Symbolication::NotAsked) {
     if (then) {
       then();
     }
     return;
   }
-  report->symbolicationRequested = true;
+  report->symbolication = Report::Symbolication::Pending;
   const bool started = runWorker([id, message, url = joinURL(*s.serverURL, "symbolicate"), then] {
     std::string response;
     const auto result = post(url, "text/plain; charset=utf-8", message, response, 10000, 8 * 1024 * 1024);
     logSymbolication(message, result, response);
-    windows::enqueueOnUIThread([id, ok = result.status == 200, response = std::move(response), then] {
-      // The unsymbolicated report stays when the server can't symbolicate it.
-      if (ok) {
-        guarded([&] { applySymbolication(id, response); });
-      }
+    std::string error;
+    if (result.status != 200) {
+      error = result.error.empty() ? "the dev server answered HTTP " + std::to_string(result.status) : result.error;
+    }
+    windows::enqueueOnUIThread([id, error = std::move(error), response = std::move(response), then] {
+      guarded([&] { applySymbolication(id, response, error); });
       if (then) {
         guarded(then);
       }
     });
   });
-  if (!started && then) {
-    then();
+  if (!started) {
+    report->symbolication = Report::Symbolication::Failed;
+    report->symbolicationError = "the app is exiting";
+    if (then) {
+      then();
+    }
   }
 }
 
@@ -526,8 +543,12 @@ void drawSheet() {
       });
       details.Children().Append(toggle);
     }
-  } else if (s.serverURL.has_value() && !report->symbolicationRequested) {
-    details.Children().Append(ui::text(L"Resolving the stack…", 12));
+  } else if (report->symbolication == Report::Symbolication::Pending || report->symbolication == Report::Symbolication::Failed) {
+    const bool failed = report->symbolication == Report::Symbolication::Failed;
+    auto status = ui::text(failed ? L"Could not resolve the stack: " + wide(report->symbolicationError) + L"." : L"Resolving the stack…", 12);
+    status.Opacity(0.75);
+    mux::Automation::AutomationProperties::SetAutomationId(status, L"DevErrorStackStatus");
+    details.Children().Append(status);
   }
   controls::ScrollViewer scroller;
   scroller.Content(details);
@@ -677,7 +698,7 @@ void show(const std::string& message, const std::string& title) {
     existing->occurrences += 1;
     s.selected = static_cast<size_t>(existing - s.reports.begin());
     id = existing->id;
-    needsSymbolication = !existing->symbolicationRequested;
+    needsSymbolication = existing->symbolication == Report::Symbolication::NotAsked;
   } else {
     Report report;
     report.id = s.nextId++;
@@ -690,10 +711,10 @@ void show(const std::string& message, const std::string& title) {
   if (!title.ends_with("Warning")) {
     s.sheetRequested = true;
   }
-  render();
   if (needsSymbolication) {
     symbolicate(id, message);
   }
+  render();
 }
 
 void showLoadError(const std::string& message, const std::string& title) {
@@ -711,8 +732,8 @@ void showBuildError(const std::string& message, const std::string& title) {
   report.title = title;
   const uint64_t id = report.id;
   s.buildError = std::move(report);
-  render();
   symbolicate(id, message, [] { present(); });
+  render();
 }
 
 void hideBuildError() {

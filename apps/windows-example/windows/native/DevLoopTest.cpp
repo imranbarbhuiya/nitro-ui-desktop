@@ -918,7 +918,22 @@ private:
         [this, done](Seen sheet) {
           record("launcher: a malformed build error from the server ends the load with the build error", sheet.ok && !dev::ui::isReloading(),
                  sheet.detail + (dev::ui::isReloading() ? ", still loading" : ", not loading"));
-          done();
+          // The stub has no /symbolicate: a console error's sheet says the stack could not be resolved, rather than
+          // resolving it forever.
+          dev::errors::hideBuildError();
+          dev::errors::show("Dev loop probe error the stub cannot symbolicate\n    at probe (nitro:///probe.js:1:1)", "Console Error");
+          until(
+              [](Uia& uia) -> Seen {
+                const bool resolving = uia.byName(L"Resolving the stack…") != nullptr;
+                auto status = uia.byId(L"DevErrorStackStatus");
+                const std::string text = status == nullptr ? std::string() : Uia::name(*status);
+                return {!resolving && text.find("Could not resolve the stack") != std::string::npos,
+                        std::string(resolving ? "still resolving" : "not resolving") + ", status \"" + text + "\""};
+              },
+              [this, done](Seen stack) {
+                record("errors: a stack the dev server cannot symbolicate says so", stack.ok, stack.detail);
+                done();
+              });
         });
   }
 
