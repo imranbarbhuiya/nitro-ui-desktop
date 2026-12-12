@@ -1,9 +1,10 @@
 import { open, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { writeDevServerMarker } from '#tooling/devServerMarker'
-import { fileExists, isMissingFile } from '#tooling/files'
+import { devServerMarkerPath, writeDevServerMarker } from '#tooling/devServerMarker'
+import { displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
-import { forwardSignals } from '#tooling/run'
+import { forwardSignals, runCapture } from '#tooling/run'
 import { readOptionalAppConfig, readWindowsConfig, WINDOWS_CONFIG_PATH } from './config'
 import { SERVE_HOST_VARIABLE } from './loopbackServer'
 import { resolutionRoots } from './packageDirectory'
@@ -152,9 +153,19 @@ export async function startWindowsDevServer(options: StartOptions): Promise<void
 
   // Ctrl+C reaches the dev server through the console it shares with this command (see awaitConsoleStop).
   const stopForwarding = process.platform === 'win32' ? awaitConsoleStop(server.pid) : forwardSignals(server)
-  const removeMarker = await writeDevServerMarker(root, 'windows', effectivePort)
-  const stopAppLog = hasProject ? followAppLog(appLogPath(root, 'Debug')) : () => {}
+  let removeMarker = () => {}
+  let stopAppLog = () => {}
   try {
+    try {
+      removeMarker = await writeDevServerMarker(root, 'windows', effectivePort)
+    } catch (error) {
+      // Without the marker `run` would take this server for someone else's: stop it rather than leave it serving.
+      if (process.platform === 'win32') await runCapture(['taskkill', '/PID', String(server.pid), '/T', '/F'], { cwd: tmpdir() })
+      else server.kill()
+      await server.exited
+      throw new Error(`Can't record the dev server in ${displayPath(devServerMarkerPath(root, 'windows'))}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (hasProject) stopAppLog = followAppLog(appLogPath(root, 'Debug'))
     const exitCode = await server.exited
     if (exitCode !== 0) process.exitCode = exitCode
   } finally {
