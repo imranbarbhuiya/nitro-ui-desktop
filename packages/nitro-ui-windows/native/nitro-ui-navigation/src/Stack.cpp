@@ -916,9 +916,12 @@ void HybridNavigationStack::updateModals() {
 void HybridNavigationStack::closeModals(size_t keep, bool animated) {
   while (_modals.size() > keep) {
     auto sheet = std::move(_modals.back().sheet);
+    // Its screen too, if JS still has it: collected during the close, it would clear the panel the sheet still shows
+    // sliding out.
+    auto screen = _modals.back().screen.lock();
     _modals.pop_back();
     // The sheet stays alive until it has closed.
-    sheet->close(animated, [sheet] {});
+    sheet->close(animated, [sheet, screen] {});
   }
 }
 

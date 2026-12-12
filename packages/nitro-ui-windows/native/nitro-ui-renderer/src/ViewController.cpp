@@ -308,7 +308,8 @@ void HybridViewController::closeChain(const std::shared_ptr<HybridViewController
     }
     const bool isBottom = *it == bottom;
     // The sheet stays alive until it is closed.
-    sheet->close(isBottom && animated, [sheet, done = isBottom ? done : nullptr] {
+    // The controller too: collected during the close, it would clear the panel the sheet still shows sliding out.
+    sheet->close(isBottom && animated, [sheet, controller = *it, done = isBottom ? done : nullptr] {
       if (done) {
         done();
       }
