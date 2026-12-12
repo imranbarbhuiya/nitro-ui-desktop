@@ -2285,6 +2285,9 @@ HybridListView::Metrics HybridListView::metrics() const {
       }
       const auto found = _active.find(index);
       if (found == _active.end()) {
+        if (_active.size() < kMaxActiveCells && metrics.blankReason.empty()) {
+          metrics.blankReason = "row " + std::to_string(index) + " has no cell";
+        }
         ++(_active.size() >= kMaxActiveCells ? metrics.overCap : metrics.blank);
         continue;
       }
@@ -2297,6 +2300,12 @@ HybridListView::Metrics HybridListView::metrics() const {
       // A row under half a physical pixel along the axis lays out to no size on the pixel grid: nothing to show.
       const bool sizeless = _extents->extent(index) * WinContext::scale() < 0.5;
       if (cell.element().Visibility() != mux::Visibility::Visible || across <= 0 || (along <= 0 && !sizeless) || std::abs(placed - expected) > 0.5) {
+        if (metrics.blankReason.empty()) {
+          char reason[200];
+          std::snprintf(reason, sizeof(reason), "row %zu: %s, %.1f by %.1f, placed at %.1f for %.1f", index,
+                        cell.element().Visibility() == mux::Visibility::Visible ? "shown" : "hidden", along, across, placed, expected);
+          metrics.blankReason = reason;
+        }
         ++metrics.blank;
       }
     }

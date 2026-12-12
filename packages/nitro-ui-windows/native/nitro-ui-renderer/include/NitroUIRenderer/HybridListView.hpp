@@ -110,6 +110,8 @@ public:
     int64_t firstVisible = -1;
     int64_t lastVisible = -1;
     size_t blank = 0;
+    /** Why the first blank row counts as blank (no cell, hidden, no size, or placed elsewhere than its row starts). */
+    std::string blankReason;
     /** Rows in the viewport without a cell because the list has as many as it keeps (kMaxActiveCells). */
     size_t overCap = 0;
     bool anchored = false;
