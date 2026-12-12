@@ -401,7 +401,7 @@ HybridImageLoader::Stats HybridImageLoader::stats() {
   const auto budget = images::budgetState();
   return {loadCount.load(),    decodeCount.load(),   decodeOnUIThreadCount.load(), failureCount.load(), runningCount.load(),
           abandonedCount.load(), images::budgetWaits(), budget.reservedBytes,        budget.holding,       budget.waiting,
-          budget.abandoned};
+          budget.abandoned,    budget.asked,         budget.made};
 }
 
 std::wstring HybridImageLoader::temporaryFolder() {

@@ -29,7 +29,8 @@ namespace margelo::nitro::renderer::images {
  - every decode first reserves what it may need while it runs (its source pixels, twice for any JPEG, whose decoder
    may keep every coefficient, and its output) from `kDecodeBudgetBytes` shared by all decodes, waiting in turn (first
    come, first served) while others hold it: a few large images decode one after another instead of all at once. A
-   waiting decode holds its thread (a pool thread, or the UI thread for a synchronous `ImageFactory` call);
+   decode of at most 16 MiB, or one on the UI thread (a synchronous `ImageFactory` call), goes ahead of the turns as
+   soon as it fits. A waiting decode holds its thread (a pool thread, or the UI thread for a synchronous call);
  - encoded data over `kMaxEncodedBytes` is refused; SVG renders only from the app's bundled images (as upstream, which
    never parses SVG from data), at most `kMaxPixels` large whatever size the document claims, and WebP decodes only
    from bundled images too: its WIC decoder comes from the Microsoft Store's WebP Image Extension, not from Windows.
@@ -55,12 +56,16 @@ struct Abandoned : std::runtime_error {
 /** How many decodes waited for memory another decode held (for the self-test). */
 size_t budgetWaits();
 
-/** The decode budget now, for the self-test: bytes reserved, decodes holding a reservation, waiting, and abandoned. */
+/** The decode budget now, for the self-test: bytes reserved, decodes holding a reservation, waiting, and abandoned while they waited. */
 struct BudgetState {
   uint64_t reservedBytes = 0;
   size_t holding = 0;
   size_t waiting = 0;
   size_t abandoned = 0;
+  /** Decodes that asked the budget for memory so far. */
+  size_t asked = 0;
+  /** Whether a decode (or a loader) made the budget yet, which registers its teardown hook; reading it does not. */
+  bool made = false;
 };
 BudgetState budgetState();
 

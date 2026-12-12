@@ -75,6 +75,10 @@ public:
     size_t decodesHolding = 0;
     size_t decodesWaiting = 0;
     size_t decodesAbandonedWaiting = 0;
+    /** Decodes (from any API) that asked the decode budget for memory so far. */
+    size_t decodesAsked = 0;
+    /** Whether any decode made the decode budget (and its teardown hook) yet; `stats()` does not make it. */
+    bool decodeBudgetMade = false;
   };
   static Stats stats();
   /** The folder images are saved in and may be read from besides the app's own (`saveToTemporaryFileAsync`). */

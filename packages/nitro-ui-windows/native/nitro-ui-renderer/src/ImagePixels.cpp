@@ -371,42 +371,69 @@ struct Budget {
   uint64_t generation = 0;
   size_t waits = 0;
   size_t holding = 0;
+  /** Decodes abandoned while they waited for memory. */
   size_t abandoned = 0;
-  /** The turns of the decodes waiting, oldest first. */
+  /** Decodes that asked for memory, whether they had to wait or not. */
+  size_t asked = 0;
+  /** The turns of the large decodes waiting, oldest first. */
   std::deque<uint64_t> queue;
+  /** Small or UI-thread decodes waiting for room, outside the turns. */
+  size_t waitingAhead = 0;
   uint64_t nextTurn = 0;
 };
+
+/** The budget once a decode (or a loader) made it; the self-test's reads do not make it. */
+std::atomic<Budget*> madeBudget{nullptr};
 
 Budget& budget() {
   static Budget* const shared = [] {
     // Every runtime teardown abandons the decodes started for it, whichever API started them (a loader, or ImageFactory).
     windows::addRuntimeTeardownHook([] { nextGeneration(); });
-    return new Budget();  // never destroyed: pool threads may use it while the process exits
+    auto* made = new Budget();  // never destroyed: pool threads may use it while the process exits
+    madeBudget.store(made);
+    return made;
   }();
   return *shared;
 }
 
+/** A decode reserving at most this goes ahead of the turns when it fits. */
+constexpr uint64_t kSmallDecodeBytes = 16ull * 1024 * 1024;
+
 /**
- `bytes` reserved from the budget until it goes out of scope. Decodes that must wait take turns in the order they
- asked, so a stream of small decodes cannot keep a large one waiting.
+ `bytes` reserved from the budget until it goes out of scope. Large decodes that must wait take turns in the order they
+ asked, so a stream of other large decodes cannot keep one waiting. A small decode, or one on the UI thread (a
+ synchronous `ImageFactory` call, which blocks the app while it waits), goes as soon as it fits instead of queueing
+ behind every large one.
  */
 class Reservation {
 public:
   Reservation(uint64_t bytes, uint64_t generation) : _bytes(bytes) {
     auto& shared = budget();
     std::unique_lock lock(shared.mutex);
+    shared.asked++;
     const auto room = [&] { return shared.used == 0 || shared.used + bytes <= kDecodeBudgetBytes; };
-    if (shared.generation == generation && (!shared.queue.empty() || !room())) {
+    const bool ahead = bytes <= kSmallDecodeBytes || (windows::uiThreadId() != 0 && GetCurrentThreadId() == windows::uiThreadId());
+    if (shared.generation == generation && ahead && !room()) {
+      shared.waitingAhead++;
+      shared.waits++;
+      shared.changed.wait(lock, [&] { return shared.generation != generation || room(); });
+      shared.waitingAhead--;
+      if (shared.generation != generation) {
+        shared.abandoned++;
+      }
+    } else if (shared.generation == generation && !ahead && (!shared.queue.empty() || !room())) {
       const uint64_t turn = shared.nextTurn++;
       shared.queue.push_back(turn);
       shared.waits++;
       shared.changed.wait(lock, [&] { return shared.generation != generation || (shared.queue.front() == turn && room()); });
       shared.queue.erase(std::find(shared.queue.begin(), shared.queue.end(), turn));
+      if (shared.generation != generation) {
+        shared.abandoned++;
+      }
       // The next in turn may fit too.
       shared.changed.notify_all();
     }
     if (shared.generation != generation) {
-      shared.abandoned++;
       throw Abandoned();
     }
     shared.used += bytes;
@@ -539,15 +566,21 @@ void nextGeneration() {
 }
 
 size_t budgetWaits() {
-  auto& shared = budget();
-  std::scoped_lock lock(shared.mutex);
-  return shared.waits;
+  auto* shared = madeBudget.load();
+  if (shared == nullptr) {
+    return 0;
+  }
+  std::scoped_lock lock(shared->mutex);
+  return shared->waits;
 }
 
 BudgetState budgetState() {
-  auto& shared = budget();
-  std::scoped_lock lock(shared.mutex);
-  return {shared.used, shared.holding, shared.queue.size(), shared.abandoned};
+  auto* shared = madeBudget.load();
+  if (shared == nullptr) {
+    return {};
+  }
+  std::scoped_lock lock(shared->mutex);
+  return {shared->used, shared->holding, shared->queue.size() + shared->waitingAhead, shared->abandoned, shared->asked, true};
 }
 
 uint16_t exifOrientation(const uint8_t* bytes, size_t size) {
