@@ -179,7 +179,8 @@ try {
       case 'start': {
         let port: number | undefined
         if (values.port !== undefined) {
-          port = Number(values.port)
+          // Decimal digits only: Number() would also take 0x50, 1e3 or 80.0.
+          port = /^\d+$/.test(values.port) ? Number(values.port) : Number.NaN
           if (Number.isInteger(port) === false || port < 1 || port > 65535) {
             throw new Error(`Invalid --port "${values.port}". Expected an integer between 1 and 65535.`)
           }

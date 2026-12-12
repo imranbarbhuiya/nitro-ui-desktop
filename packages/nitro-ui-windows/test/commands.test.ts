@@ -161,6 +161,12 @@ describe('cli', () => {
     const port = await cli('start', '--port', 'eighty')
     expect(port.exitCode).toBe(1)
     expect(port.output).toContain('--port')
+    // Number() reads these as 80, 1000, 80 and 8081.
+    for (const notDecimal of ['0x50', '1e3', '80.0', ' 8081']) {
+      const result = await cli('start', '--port', notDecimal)
+      expect(result.exitCode).toBe(1)
+      expect(result.output).toContain(`Invalid --port "${notDecimal}"`)
+    }
     const release = await cli('start', '--release')
     expect(release.exitCode).toBe(1)
     expect(release.output).toContain("start doesn't take --release")
