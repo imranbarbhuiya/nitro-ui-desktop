@@ -919,8 +919,12 @@ void AppHost::exit(int code) {
   host->exitCode = code;
   if (host->window != nullptr) {
     host->window->close();
-  } else {
-    mux::Application::Current().Exit();
+  } else if (!host->shutDown && !host->closing) {
+    // No root window (a Debug app showing the dev server launcher or a build error): torn down while XAML still runs, as
+    // the window's close does, then the exit.
+    host->closing = true;
+    host->shutdown();
+    host->exitAfterReleases();
   }
 }
 
