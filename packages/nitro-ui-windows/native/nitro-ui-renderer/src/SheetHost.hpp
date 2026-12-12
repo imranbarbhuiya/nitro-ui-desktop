@@ -97,6 +97,8 @@ private:
   static std::shared_ptr<SheetHost> topmost(const mux::Controls::Grid& host);
   /** The sheets of `host` under the topmost one stop taking input: their Close buttons are disabled. */
   static void updateCoverage(const mux::Controls::Grid& host);
+  /** Raises UI Automation events on the existing peers of the layers of `host` whose reach changed since the last call. */
+  static void announceCoverage(const mux::Controls::Grid& host);
   /** A focus about to move to something under this sheet moves to the sheet instead, while it is the topmost one. */
   void keepFocus(const mux::Input::GettingFocusEventArgs& args);
 

@@ -535,9 +535,54 @@ void SheetHost::updateCoverage(const controls::Grid& host) {
       sheet->_closeButton.IsEnabled(sheet == top || sheet->_closing || !sheet->_open);
     }
   }
+  announceCoverage(host);
+}
+
+void SheetHost::announceCoverage(const controls::Grid& host) {
+  namespace peers = winrt::Microsoft::UI::Xaml::Automation::Peers;
+  using winrt::Microsoft::UI::Xaml::Automation::AutomationElementIdentifiers;
+  // The top layer each window's content grid had when it was last announced.
+  static std::vector<std::pair<winrt::weak_ref<controls::Grid>, int>> announced;
+  std::erase_if(announced, [](const auto& entry) { return entry.first.get() == nullptr; });
+  auto entry = std::find_if(announced.begin(), announced.end(), [&](const auto& candidate) { return candidate.first.get() == host; });
+  if (entry == announced.end()) {
+    announced.emplace_back(winrt::make_weak(host), 0);
+    entry = std::prev(announced.end());
+  }
+  const int before = entry->second;
+  const int now = topLayer(host);
+  if (before == now) {
+    return;
+  }
+  entry->second = now;
+  // UI Automation clients that rebuild on events learn which of the window's layers the new top sheet put out of reach
+  // (or gave back). Peers are only looked up: an element no client asked for has nothing cached to update.
+  for (const auto& child : host.Children()) {
+    const int layer = sheetLayer(child);
+    const bool enabledBefore = layer >= before;
+    const bool enabledNow = layer >= now;
+    if (enabledBefore == enabledNow) {
+      continue;
+    }
+    if (auto peer = peers::FrameworkElementAutomationPeer::FromElement(child)) {
+      peer.RaisePropertyChangedEvent(AutomationElementIdentifiers::IsEnabledProperty(), winrt::box_value(enabledBefore), winrt::box_value(enabledNow));
+      peer.RaiseStructureChangedEvent(peers::AutomationStructureChangeType::ChildrenInvalidated, nullptr);
+    }
+  }
+  if (auto peer = peers::FrameworkElementAutomationPeer::FromElement(host)) {
+    peer.RaiseStructureChangedEvent(peers::AutomationStructureChangeType::ChildrenInvalidated, nullptr);
+  }
 }
 
 bool SheetHost::covered(const mux::UIElement& element) {
+  // Nothing is covered while no sheet is open, which every peer asks: no tree walk then.
+  const auto& list = sheets();
+  if (std::none_of(list.begin(), list.end(), [](const auto& weak) {
+        const auto sheet = weak.lock();
+        return sheet != nullptr && sheet->_open && !sheet->_closing;
+      })) {
+    return false;
+  }
   auto host = hostOf(element);
   return host != nullptr && topLayer(host) > sheetLayer(element);
 }
