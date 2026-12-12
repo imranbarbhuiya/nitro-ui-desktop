@@ -1,0 +1,66 @@
+#pragma once
+// What the host (native/host/main.cpp) and the Debug-only dev tools share. Debug builds only: the generated CMakeLists
+// builds nitro-ui-dev in Debug, and the host includes this header under `#if defined(DEBUG)`.
+
+#include "WinUI.hpp"
+#include <filesystem>
+#include <functional>
+#include <string>
+
+namespace margelo::nitro::dev {
+
+namespace mux = winrt::Microsoft::UI::Xaml;
+
+/** The scripts a Debug runtime runs: the dev client, then the app unless the server reported a build error. */
+struct DevScripts {
+  std::filesystem::path client;
+  /** Empty when the server could not build the app: the client runs alone and shows the build error. */
+  std::filesystem::path app;
+  /** The source URLs stack frames name, which the dev server's `/symbolicate` maps back to the sources. */
+  std::string clientURL;
+  std::string appURL;
+};
+
+/** What the host does for the dev loader. Every function runs on the UI thread. */
+struct DevHostDelegate {
+  /**
+   Creates a runtime and runs `client`, then `app` when there is one, and shows the root window the app registered.
+   Throws a `DevScriptError` naming the script that failed.
+   */
+  std::function<void(const DevScripts&)> run;
+  /** Destroys the runtime and its root window, if any, keeping the window's placement for the next one. */
+  std::function<void()> tearDown;
+  /** Quits the app: the dev server launcher was closed while no app was loaded. */
+  std::function<void()> quit;
+};
+
+/** A script failed to run: `app` false for the dev client, true for the app bundle. */
+struct DevScriptError : std::runtime_error {
+  DevScriptError(bool app, const std::string& message) : std::runtime_error(message), app(app) {}
+  bool app;
+};
+
+/** The Debug dev session: which dev server the app loads from, across reloads. UI thread. */
+class DevSession {
+public:
+  DevSession() = delete;
+
+  /** Whether this launch loads its JS from a dev server: Debug builds do, unless launched with `-NitroUINoDevServer YES`. */
+  static bool enabled();
+  /**
+   Loads from the server `-NitroUIDevServerURL <url>` (or `NITRO_DEV_SERVER_URL`) names, else the last one used, else
+   http://127.0.0.1:8081, showing the dev server launcher when that fails.
+   */
+  static void start(DevHostDelegate delegate);
+  /**
+   `Application.reloadRuntime` and Ctrl+R: downloads the scripts again (from the server `DevBundles.openAfterRestart`
+   chose, else the current one) while the current runtime keeps running, then replaces it.
+   */
+  static void reload();
+  /** The host showed the root window: the dev tools (loading indicator, error sheet, menu, shortcuts) move into it. */
+  static void windowShown(mux::Controls::Grid host);
+  /** The host is exiting: closes the launcher, stops downloads and waits for them. */
+  static void shutdown();
+};
+
+} // namespace margelo::nitro::dev

@@ -1,0 +1,161 @@
+#pragma once
+// The dev tools' shared state and UI. Everything here runs on the UI thread (which is also the JS thread).
+
+#include "DevHost.hpp"
+#include <NitroModules/Callback.hpp>
+#include <functional>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace margelo::nitro::dev {
+
+/** The server the current runtime loaded from. */
+struct Session {
+  std::string serverURL;
+  /** The scripts came from the saved bundle, not the server. */
+  bool fromCache = false;
+  /** The app bundle ran (not only the dev client, as when the server reported a build error). */
+  bool appLoaded = false;
+};
+
+/** A server to open: its URL, and whether to start from its saved bundle. */
+struct ServerChoice {
+  std::string url;
+  bool useSavedBundle = false;
+};
+
+using OpenHandler = std::function<void(const std::string& url, bool useSavedBundle)>;
+
+// ----------------------------------------------------------------------------------------- DevSession.cpp
+std::optional<Session>& currentSession();
+/** What `DevBundles.openAfterRestart` (or the launcher) chose for the next load. */
+std::optional<ServerChoice>& pendingServer();
+/** `-NitroUIDevServerURL <url>`, else `NITRO_DEV_SERVER_URL`. */
+std::optional<std::string> launchServerURL();
+/** `-NitroUITestRun YES`: an automated run, which neither saves bundles nor remembers its server. */
+bool isTestRun();
+/** The server the launcher shows first: the last one used, else http://127.0.0.1:8081. */
+std::string rememberedServerURL();
+void rememberServerURL(const std::string& url);
+/** Ctrl+R, the dev menu's and the error sheet's Reload: the JS client's reload when it set one, else a native reload. */
+void triggerReload();
+/** Loads from `url`, as the launcher's Connect does. */
+void loadFrom(const std::string& url, bool useSavedBundle);
+/** The app's name for dev window titles. */
+std::wstring appName();
+/** Whether a runtime currently runs. */
+bool hasRuntime();
+/** Quits the app, as closing its only window does. */
+void quitApp();
+/** Registers the dev UI's pieces with `ui::onLayerChanged` (DevUI.cpp, DevErrors.cpp). Once. */
+void registerUIRedraws();
+void registerErrorRedraws();
+
+struct SavedBundle {
+  std::string serverURL;
+  /** Local time, for the launcher. */
+  std::wstring savedAt;
+  uint64_t size = 0;
+};
+std::vector<SavedBundle> savedBundles();
+/** Where the saved bundle of `url` is kept, and the file that remembers the last server (the dev loop test checks them). */
+std::filesystem::path savedBundleDirectory(const std::string& url);
+std::filesystem::path rememberedServerFile();
+
+// ----------------------------------------------------------------------------------------- DevUI.cpp
+namespace ui {
+/**
+ The layer the dev UI draws in: on top of the root window's content, or of the launcher window's while there is no
+ root window (before the app loaded, or while the server reports a build error). `create` opens the launcher window
+ when needed.
+ */
+mux::Controls::Grid layer(bool create = true);
+/** The root window was shown: the dev UI moves into it, and the launcher closes unless it is picking a server. */
+void attachAppWindow(mux::Controls::Grid host);
+/** The root window is about to close (a reload): the dev UI moves to the launcher window when it is next needed. */
+void detachAppWindow();
+bool hasAppWindow();
+/** Registers a function that draws a piece of the dev UI again in a new layer. */
+void onLayerChanged(std::function<void()> redraw);
+/** Closes the launcher window and drops every element. At exit. */
+void shutdown();
+/** A brush from the dev UI's palette, for the current theme. */
+mux::Media::Brush brush(uint32_t lightRGB, uint32_t darkRGB);
+bool isDark();
+/** A card: rounded, bordered, the theme's background. */
+mux::Controls::Border card();
+mux::Controls::Button button(const std::wstring& text, std::function<void()> onClick);
+mux::Controls::TextBlock text(const std::wstring& value, double size = 13, bool bold = false);
+/** Takes `element` out of the panel it is in, if any. */
+void removeElement(const mux::UIElement& element);
+/** Runs `task` once after `milliseconds`. */
+void after(int milliseconds, std::function<void()> task);
+
+// Loading indicator
+void showLoading(bool reload);
+void hideLoading();
+/** A reload's indicator is showing: the error sheet waits for the new runtime. */
+bool isReloading();
+
+// Toast
+void showToast(const std::wstring& message, const std::string& symbol, std::function<void()> onPress);
+void hideToast();
+bool toastVisible();
+std::wstring toastText();
+
+// Dev menu
+void setSwitchServerHandler(std::optional<Callback<void()>> handler);
+void setConnected(bool connected);
+void toggleMenu();
+void hideMenu();
+bool menuVisible();
+/** Ctrl+Shift+D and the menu's Change Dev Server. */
+void switchServer();
+} // namespace ui
+
+// ----------------------------------------------------------------------------------------- Launcher (DevUI.cpp)
+namespace launcher {
+/**
+ Opens `onOpen` with the pending server, or on the first call with the launch argument's server (else the remembered
+ one); otherwise shows the server list until one is picked. `onClose` adds a Close button.
+ */
+void show(OpenHandler onOpen, std::function<void()> onClose, bool fromJs);
+/** Shows the server list with an error, as after a failed load. */
+void showWithError(const std::wstring& message, const std::string& attemptedURL, OpenHandler onOpen);
+/** Hides the server list (the launcher window closes when the root window shows the app). */
+void hide();
+bool visible();
+/** The launcher window's status line while there is no root window: loading, or waiting for a build. */
+void setStatus(const std::wstring& status);
+void markAppLoaded();
+/** Drops the JS callbacks before the runtime goes away. */
+void releaseJsCallbacks();
+} // namespace launcher
+
+// ----------------------------------------------------------------------------------------- DevErrors.cpp
+namespace errors {
+void setReloadHandler(std::optional<Callback<void()>> handler);
+bool hasReloadHandler();
+void callReloadHandler();
+void configure(const std::string& serverURL);
+void show(const std::string& message, const std::string& title);
+/** Shows a script that failed to run at once, as a full sheet. */
+void showLoadError(const std::string& message, const std::string& title);
+void showBuildError(const std::string& message, const std::string& title);
+void hideBuildError();
+void hide();
+/** Shows the sheet if one was asked for, unless a reload is loading. */
+void present();
+/** Draws the banner of errors and warnings the sheet isn't showing (or hides it). */
+void updateBanner();
+bool sheetVisible();
+/** Escape: closes the sheet unless it shows a build error. */
+bool dismissSheet();
+} // namespace errors
+
+/** Drops the error sheet's JS reload callback before the runtime goes away. */
+void releaseErrorCallbacks();
+
+} // namespace margelo::nitro::dev

@@ -1,0 +1,294 @@
+#include "DevHttp.hpp"
+#include "WinHttp.hpp"
+
+#include <NitroWindows/Prelude.h>
+#include <chrono>
+#include <condition_variable>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+namespace margelo::nitro::dev {
+
+namespace net = margelo::nitro::networking::detail;
+
+namespace {
+
+std::atomic<uint64_t> requestsOpened{0};
+std::atomic<uint64_t> requestsRestricted{0};
+
+/** The workers and the requests they have open, which `stopWorkers` aborts. */
+struct Workers {
+  std::mutex mutex;
+  std::condition_variable idle;
+  size_t running = 0;
+  bool stopping = false;
+  std::vector<std::weak_ptr<net::AbortableHandle>> handles;
+};
+
+Workers& workers() {
+  static auto* shared = new Workers();
+  return *shared;
+}
+
+/** Registers `handle` for `stopWorkers`; false when already stopping (the request must not start). */
+bool watch(const std::shared_ptr<net::AbortableHandle>& handle) {
+  auto& state = workers();
+  std::scoped_lock lock(state.mutex);
+  if (state.stopping) {
+    return false;
+  }
+  std::erase_if(state.handles, [](const auto& weak) { return weak.expired(); });
+  state.handles.push_back(handle);
+  return true;
+}
+
+struct ParsedURL {
+  std::wstring host;
+  INTERNET_PORT port = 0;
+  std::wstring pathAndQuery;
+  bool secure = false;
+};
+
+std::optional<ParsedURL> parse(const std::string& url) {
+  const auto normalized = net::normalizeUrl(url);
+  if (!normalized.has_value()) {
+    return std::nullopt;
+  }
+  const std::wstring wide = net::widen(*normalized);
+  URL_COMPONENTS parts{};
+  parts.dwStructSize = sizeof(parts);
+  parts.dwSchemeLength = static_cast<DWORD>(-1);
+  parts.dwHostNameLength = static_cast<DWORD>(-1);
+  parts.dwUrlPathLength = static_cast<DWORD>(-1);
+  parts.dwExtraInfoLength = static_cast<DWORD>(-1);
+  if (!WinHttpCrackUrl(wide.c_str(), static_cast<DWORD>(wide.size()), 0, &parts)) {
+    return std::nullopt;
+  }
+  if (parts.nScheme != INTERNET_SCHEME_HTTP && parts.nScheme != INTERNET_SCHEME_HTTPS) {
+    return std::nullopt;
+  }
+  ParsedURL parsed;
+  parsed.host.assign(parts.lpszHostName, parts.dwHostNameLength);
+  parsed.port = parts.nPort;
+  parsed.secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
+  parsed.pathAndQuery.assign(parts.lpszUrlPath, parts.dwUrlPathLength);
+  if (parts.lpszExtraInfo != nullptr) {
+    // The query, without a fragment.
+    std::wstring extra(parts.lpszExtraInfo, parts.dwExtraInfoLength);
+    parsed.pathAndQuery += extra.substr(0, extra.find(L'#'));
+  }
+  if (parsed.pathAndQuery.empty()) {
+    parsed.pathAndQuery = L"/";
+  }
+  if (parsed.host.empty()) {
+    return std::nullopt;
+  }
+  return parsed;
+}
+
+/**
+ Sends one request and hands each chunk of the body to `sink` (which returns false to stop). The connection and the
+ request are closed here, or by `stopWorkers` while a call blocks.
+ */
+HttpResult send(const std::string& url, const wchar_t* verb, const std::string* body, const std::wstring& headers, uint32_t timeoutMs,
+                uint64_t maxBytes, const std::function<bool(const char*, size_t)>& sink) {
+  HttpResult result;
+  const auto parsed = parse(url);
+  if (!parsed.has_value()) {
+    result.error = "Not an http or https URL: " + url;
+    return result;
+  }
+  HINTERNET session = net::session();
+  if (session == nullptr) {
+    result.error = net::errorMessage(GetLastError());
+    return result;
+  }
+  auto connect = std::make_shared<net::AbortableHandle>();
+  auto request = std::make_shared<net::AbortableHandle>();
+  if (!watch(connect) || !watch(request)) {
+    result.error = "The app is exiting.";
+    return result;
+  }
+  connect->reset(WinHttpConnect(session, parsed->host.c_str(), parsed->port, 0));
+  if (connect->get() == nullptr) {
+    result.error = connect->aborted() ? "The app is exiting." : net::errorMessage(GetLastError());
+    return result;
+  }
+  HINTERNET handle = net::openRequest(connect->get(), verb, parsed->pathAndQuery.c_str(), WINHTTP_FLAG_REFRESH | (parsed->secure ? WINHTTP_FLAG_SECURE : 0));
+  if (handle != nullptr) {
+    ++requestsOpened;
+  }
+  request->reset(handle);
+  if (request->get() == nullptr) {
+    result.error = request->aborted() ? "The app is exiting." : net::errorMessage(GetLastError());
+    return result;
+  }
+  // Never the user's Windows credentials, and no redirects: a dev server answers where it was asked.
+  if (const DWORD error = net::restrictRequest(request->get(), WINHTTP_DISABLE_REDIRECTS); error != ERROR_SUCCESS) {
+    result.error = net::errorMessage(error);
+    return result;
+  }
+  ++requestsRestricted;
+  const int timeout = static_cast<int>(timeoutMs);
+  WinHttpSetTimeouts(request->get(), timeout, timeout, timeout, timeout);
+  const bool sent = request->run([&](HINTERNET handle) {
+    return WinHttpSendRequest(handle, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(), headers.empty() ? 0 : static_cast<DWORD>(-1),
+                              body == nullptr ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body->data()),
+                              body == nullptr ? 0 : static_cast<DWORD>(body->size()), body == nullptr ? 0 : static_cast<DWORD>(body->size()), 0);
+  }) && request->run([](HINTERNET handle) { return WinHttpReceiveResponse(handle, nullptr); });
+  if (!sent) {
+    result.error = request->aborted() ? "The app is exiting." : net::errorMessage(GetLastError());
+    return result;
+  }
+  DWORD status = 0;
+  DWORD statusSize = sizeof(status);
+  WinHttpQueryHeaders(request->get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
+                      WINHTTP_NO_HEADER_INDEX);
+  std::vector<char> buffer(256 * 1024);
+  uint64_t total = 0;
+  for (;;) {
+    DWORD read = 0;
+    if (!request->run([&](HINTERNET handle) { return WinHttpReadData(handle, buffer.data(), static_cast<DWORD>(buffer.size()), &read); })) {
+      result.error = request->aborted() ? "The app is exiting." : net::errorMessage(GetLastError());
+      return result;
+    }
+    if (read == 0) {
+      break;
+    }
+    total += read;
+    if (total > maxBytes) {
+      result.error = "The response is larger than " + std::to_string(maxBytes / (1024 * 1024)) + " MB.";
+      return result;
+    }
+    if (!sink(buffer.data(), read)) {
+      result.error = "Could not save the response.";
+      return result;
+    }
+  }
+  result.status = static_cast<int>(status);
+  return result;
+}
+
+} // namespace
+
+std::optional<std::string> serverURL(const std::string& input) {
+  std::string trimmed = input;
+  const auto first = trimmed.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) {
+    return std::nullopt;
+  }
+  trimmed = trimmed.substr(first, trimmed.find_last_not_of(" \t\r\n") - first + 1);
+  if (trimmed.find("://") == std::string::npos) {
+    trimmed = "http://" + trimmed;
+  }
+  const auto schemeEnd = trimmed.find("://");
+  const std::string scheme = net::lowercase(trimmed.substr(0, schemeEnd));
+  if (scheme != "http" && scheme != "https") {
+    return std::nullopt;
+  }
+  // The bundle cache and the dev server compare the scheme as written, so it is stored in lower case.
+  trimmed = scheme + trimmed.substr(schemeEnd);
+  const auto parsed = parse(trimmed);
+  if (!parsed.has_value()) {
+    return std::nullopt;
+  }
+  // Without a trailing slash, so paths join the same way however the server was typed.
+  while (trimmed.size() > scheme.size() + 3 && trimmed.back() == '/') {
+    trimmed.pop_back();
+  }
+  return trimmed;
+}
+
+std::string joinURL(const std::string& serverURL, const std::string& path) {
+  std::string base = serverURL;
+  while (!base.empty() && base.back() == '/') {
+    base.pop_back();
+  }
+  return base + (path.starts_with('/') ? path : "/" + path);
+}
+
+HttpResult download(const std::string& url, const std::filesystem::path& file, uint32_t timeoutMs, uint64_t maxBytes) {
+  std::error_code ignored;
+  std::filesystem::create_directories(file.parent_path(), ignored);
+  std::ofstream out(file, std::ios::binary | std::ios::trunc);
+  if (!out) {
+    HttpResult result;
+    result.error = "Could not write " + file.filename().string() + ".";
+    return result;
+  }
+  auto result = send(url, L"GET", nullptr, L"Cache-Control: no-cache\r\n", timeoutMs, maxBytes, [&](const char* data, size_t size) {
+    out.write(data, static_cast<std::streamsize>(size));
+    return static_cast<bool>(out);
+  });
+  out.close();
+  if (!out && result.error.empty()) {
+    result.status = 0;
+    result.error = "Could not write " + file.filename().string() + ".";
+  }
+  return result;
+}
+
+HttpResult post(const std::string& url, const std::string& contentType, const std::string& body, std::string& response, uint32_t timeoutMs,
+                uint64_t maxBytes) {
+  response.clear();
+  const std::wstring headers = L"Content-Type: " + net::widen(contentType) + L"\r\n";
+  return send(url, L"POST", &body, headers, timeoutMs, maxBytes, [&](const char* data, size_t size) {
+    response.append(data, size);
+    return true;
+  });
+}
+
+bool runWorker(std::function<void()> work) {
+  auto& state = workers();
+  {
+    std::scoped_lock lock(state.mutex);
+    if (state.stopping) {
+      return false;
+    }
+    ++state.running;
+  }
+  std::thread([work = std::move(work)] {
+    SetThreadDescription(GetCurrentThread(), L"NitroUI dev request");
+    try {
+      work();
+    } catch (...) {
+      // A worker reports through the result it hands to the UI thread; nothing may escape the thread.
+    }
+    auto& state = workers();
+    std::scoped_lock lock(state.mutex);
+    --state.running;
+    state.idle.notify_all();
+  }).detach();
+  return true;
+}
+
+void stopWorkers() {
+  auto& state = workers();
+  std::vector<std::shared_ptr<net::AbortableHandle>> open;
+  {
+    std::scoped_lock lock(state.mutex);
+    state.stopping = true;
+    for (const auto& weak : state.handles) {
+      if (auto handle = weak.lock()) {
+        open.push_back(handle);
+      }
+    }
+    state.handles.clear();
+  }
+  for (const auto& handle : open) {
+    handle->abort();
+  }
+  std::unique_lock lock(state.mutex);
+  state.idle.wait_for(lock, std::chrono::seconds(5), [&] { return state.running == 0; });
+}
+
+HttpStats httpStats() {
+  auto& state = workers();
+  std::scoped_lock lock(state.mutex);
+  return {requestsOpened.load(), requestsRestricted.load(), state.running};
+}
+
+} // namespace margelo::nitro::dev
