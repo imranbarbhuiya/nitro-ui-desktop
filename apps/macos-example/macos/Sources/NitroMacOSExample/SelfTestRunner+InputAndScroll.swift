@@ -23,8 +23,12 @@ extension SelfTestRunner {
       let windowPoint = host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: nil)
       let hitView = contentView.superview?.hitTest(windowPoint) ?? contentView.hitTest(windowPoint)
       sendTrackedClick(in: window, at: windowPoint)
-      await sleepMs(60)
-      let focused = window.firstResponder === editor
+      let focused = await waitUntil { window.firstResponder === editor }
+      // An editor that does not track the mouse, as in a window that is not key, leaves the mouse-up queued, and a
+      // click sent while one is pending does not move focus. So wait until the app has taken it off the queue.
+      _ = await waitUntil {
+        NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .default, dequeue: false) == nil
+      }
       record(
         "textInput.clickFocus.\(name)",
         passed: focused,
@@ -113,6 +117,10 @@ extension SelfTestRunner {
     await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .mayBegin)
     await sendTrackpadPhase(in: window, at: point, deltas: [steps[0]], phase: .began)
     await sendTrackpadPhase(in: window, at: point, deltas: Array(steps.dropFirst()), phase: .changed)
+    // AppKit applies a gesture's deltas when the display next refreshes (never, while it is asleep), so wait for
+    // the view to catch up with the fingers. They stay down meanwhile, so nothing else moves it.
+    let draggedDistance = steps.reduce(0) { $0 - $1.width }
+    _ = await waitUntil { inner.contentView.bounds.origin.x - innerX0 >= draggedDistance - 2 }
     let innerXDrag = inner.contentView.bounds.origin.x
     let outerYDrag = outer.contentView.bounds.origin.y
     await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .ended)
@@ -142,7 +150,6 @@ extension SelfTestRunner {
     let innerXMomentum = inner.contentView.bounds.origin.x
     let outerYMomentum = outer.contentView.bounds.origin.y
 
-    let draggedDistance = steps.reduce(0) { $0 - $1.width }
     let tracksFingers = abs((innerXDrag - innerX0) - draggedDistance) <= 2
     // Momentum keeps the inner view moving the same way after the fingers lift. Without gesture
     // routing it lost the gesture's end and its momentum, and stopped dead at `ended`.
@@ -159,6 +166,11 @@ extension SelfTestRunner {
     let innerX1 = inner.contentView.bounds.origin.x
     let outerY1 = outer.contentView.bounds.origin.y
     let verticalSteps = [CGSize(width: 0, height: -4)] + Array(repeating: CGSize(width: 0, height: -10), count: 8)
+    let verticalDistance = verticalSteps.reduce(0) { $0 - $1.height }
+    // The outer view follows the fingers until it reaches its end.
+    let outerBottom = (outer.documentView?.frame.height ?? 0) - outer.contentView.bounds.height
+    let outerRoom = restingOrigin(of: outer, near: NSPoint(x: 0, y: outerBottom)).y - outerY1
+    let expectedOuterMove = min(verticalDistance, outerRoom)
     await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .mayBegin)
     await sendTrackpadPhase(in: window, at: point, deltas: [verticalSteps[0]], phase: .began)
     var outerTrace = [outer.contentView.bounds.origin.y]
@@ -166,15 +178,13 @@ extension SelfTestRunner {
       await sendTrackpadPhase(in: window, at: point, deltas: [step], phase: .changed)
       outerTrace.append(outer.contentView.bounds.origin.y)
     }
+    // As above: the last deltas land when the display next refreshes.
+    _ = await waitUntil { outer.contentView.bounds.origin.y - outerY1 >= expectedOuterMove - 2 }
     let outerYDragV = outer.contentView.bounds.origin.y
     await sendTrackpadPhase(in: window, at: point, deltas: [.zero], phase: .ended)
+    // The inner view must stay where it was, so give it time to move.
     await sleepMs(400)
     let innerX2 = inner.contentView.bounds.origin.x
-    let verticalDistance = verticalSteps.reduce(0) { $0 - $1.height }
-    // The outer view follows the fingers until it reaches its end.
-    let outerBottom = (outer.documentView?.frame.height ?? 0) - outer.contentView.bounds.height
-    let outerRoom = restingOrigin(of: outer, near: NSPoint(x: 0, y: outerBottom)).y - outerY1
-    let expectedOuterMove = min(verticalDistance, outerRoom)
     let outerMove = outerYDragV - outerY1
     recordUnlessDisplayAsleep(
       "\(prefix).trackpad.verticalSwipeScrollsOuter",

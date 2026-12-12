@@ -289,7 +289,8 @@ extension SelfTestRunner {
     let collapsedAtStart = !outline.isItemExpanded(group)
     outline.expandItem(group)
     _ = apiFixBridge("addSourceListItem()")
-    await sleepMs(120)
+    // React adds the row some time after the call.
+    _ = await waitFor { outline.numberOfRows == 5 ? true : nil }
     let newGroup = outline.numberOfRows > 1 ? outline.item(atRow: 1) : nil
     let expandedAfterUpdate = newGroup.map { outline.isItemExpanded($0) } ?? false
     let rowsAfterUpdate = outline.numberOfRows
