@@ -8,7 +8,7 @@
 // against a port nothing listens on to check the launcher. src/DevLoopProbe.tsx is put back and every process it
 // started is stopped on every exit path. Exits 0 when every check passed.
 import { spawn, spawnSync, type Subprocess } from 'bun'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -20,6 +20,7 @@ const { values } = parseArgs({ options: { out: { type: 'string' }, only: { type:
 if (values.only !== undefined && values.only !== 'app' && values.only !== 'launcher') throw new Error(`--only takes app or launcher, not ${values.only}`)
 const out = values.out ?? join(app, '.nitro', 'windows', 'logs', 'dev-loop-test')
 const acks = join(out, 'acks')
+const summaryFile = join(out, 'summary.txt')
 /** How many in-app checks each mode makes (see DevLoopTest.cpp): fewer means some were never reached. */
 const EXPECTED_CHECKS: Record<string, number> = { app: 23, launcher: 7 }
 
@@ -36,14 +37,20 @@ let stub: ReturnType<typeof Bun.serve> | undefined
 const results: string[] = []
 let failed = false
 
+/** Records a result, and appends it to summary.txt at once, so a run stopped from outside still leaves what it got to. */
+function record(line: string): void {
+  results.push(line)
+  appendFileSync(summaryFile, `${line}\n`)
+}
+
 function fail(message: string): void {
   failed = true
-  results.push(`FAIL ${message}`)
+  record(`FAIL ${message}`)
   console.error(`FAIL ${message}`)
 }
 
 function pass(message: string): void {
-  results.push(`PASS ${message}`)
+  record(`PASS ${message}`)
   console.log(`PASS ${message}`)
 }
 
@@ -80,9 +87,10 @@ async function until(what: string, check: () => Promise<boolean> | boolean, time
   }
 }
 
+/** Whether a dev server answers at `url`; a server that accepts the connection but never answers counts as not. */
 async function answers(url: string): Promise<boolean> {
   try {
-    return (await fetch(`${url}/client.js`, { method: 'HEAD', redirect: 'manual' })).ok
+    return (await fetch(`${url}/client.js`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(2000) })).ok
   } catch {
     return false
   }
@@ -200,7 +208,6 @@ function checkRun(name: string, run: AppRun): void {
 
 async function main(): Promise<void> {
   if (!existsSync(exe)) throw new Error(`${exe} is missing: run \`bun run build\` first.`)
-  mkdirSync(out, { recursive: true })
   writeFileSync(probe, original)
   const port = freePort()
   const serverURL = `http://127.0.0.1:${port}`
@@ -262,6 +269,8 @@ const interrupted = () => {
 process.on('SIGINT', interrupted)
 process.on('SIGTERM', interrupted)
 
+mkdirSync(out, { recursive: true })
+writeFileSync(summaryFile, '')
 try {
   await main()
 } catch (error) {
@@ -269,7 +278,8 @@ try {
 } finally {
   await cleanUp()
 }
-writeFileSync(join(out, 'summary.txt'), `${results.join('\n')}\n`)
 const passedCount = results.filter((line) => line.startsWith('PASS')).length
-console.log(`DEV_LOOP_TEST ${failed ? 'failed' : 'passed'}: ${passedCount} passed, ${results.length - passedCount} failed`)
+const verdict = `DEV_LOOP_TEST ${failed ? 'failed' : 'passed'}: ${passedCount} passed, ${results.length - passedCount} failed`
+appendFileSync(summaryFile, `${verdict}\n`)
+console.log(verdict)
 process.exit(failed ? 1 : 0)
