@@ -1,5 +1,19 @@
-import { useEffect, useMemo, useState } from 'react'
-import { createListDataSource, List, Text, View, type ListItem, type ListRenderers, type ScrollEvent } from 'nitro-ui-renderer'
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import {
+  createListDataSource,
+  GestureRecognizerState,
+  Image,
+  List,
+  PanGestureRecognizer,
+  TapGestureRecognizer,
+  Text,
+  TextInput,
+  View,
+  type ListItem,
+  type ListRenderers,
+  type ScrollEvent,
+} from 'nitro-ui-renderer'
+import { ImageFactory } from 'nitro-ui-renderer/hybrids'
 import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
 
@@ -11,8 +25,43 @@ const farIndex = 500
 
 type SceneTypes = { row: { index: number } }
 type Anchor = { type: 'row'; key: string; alignment: number }
+type BigAnchor = { type: keyof BigTypes; key: string; alignment: number }
 
-const sceneItems: readonly ListItem<SceneTypes>[] = Array.from({ length: itemCount }, (_, index) => ({ key: `${index}`, type: 'row', data: { index: index } }))
+/**
+ What the scene list shows, by the number the self-test passes: upstream's harness; rows whose render hides the list
+ (the data source goes during a bind); 50,000 rows of height 0 between two short runs; 600 rows half a point high;
+ 1,000,000 rows of 44 and of 440 points, anchored at the last one (long content).
+ */
+type SceneKind = 'harness' | 'hides' | 'zero' | 'thin' | 'long44' | 'long440'
+const sceneKinds: SceneKind[] = ['harness', 'hides', 'zero', 'thin', 'long44', 'long440']
+
+function sceneItemsOf(kind: SceneKind): ListItem<SceneTypes>[] {
+  const row = (index: number, height?: number): ListItem<SceneTypes> => ({ key: `${index}`, type: 'row', data: { index: index }, height: height })
+  switch (kind) {
+    case 'hides':
+      return Array.from({ length: 30 }, (_, index) => row(index))
+    case 'zero':
+      return Array.from({ length: 50_020 }, (_, index) => row(index, index < 10 || index >= 50_010 ? 44 : 0))
+    case 'thin':
+      return Array.from({ length: 600 }, (_, index) => row(index, 0.5))
+    case 'long44':
+      return Array.from({ length: 1_000_000 }, (_, index) => row(index, 44))
+    case 'long440':
+      // The last ten 44 points high, so that several show at once.
+      return Array.from({ length: 1_000_000 }, (_, index) => row(index, index < 999_990 ? 440 : 44))
+    default:
+      return Array.from({ length: itemCount }, (_, index) => row(index))
+  }
+}
+
+/** A row that hides the scene list from its layout effect, inside the bind that renders it (row 3). */
+function HidingRow({ index, hide }: { index: number; hide: () => void }) {
+  useLayoutEffect(() => {
+    if (index === 3) hide()
+  }, [index, hide])
+  return <View layout={{ height: itemSize }} />
+}
+
 const sceneRenderers: ListRenderers<SceneTypes> = {
   row: () => <View layout={{ width: itemSize, height: itemSize }} />,
 }
@@ -24,13 +73,39 @@ const anchors: (Anchor | undefined)[] = [
   { type: 'row', key: '0', alignment: 0 },
 ]
 
-// A long list of self-sizing rows of two types, for recycling, animated changes, refresh and frame times.
+// A long list of self-sizing rows, for recycling, animated changes, refresh and frame times: a header every 50 rows,
+// a text field in row 10 of each section, an image in row 25 (red and blue in turn), tappable rows in between.
 const bigCount = 100_000
 
-type BigTypes = { row: { n: number }; header: { title: string } }
+type BigTypes = { row: { n: number }; header: { title: string }; field: { n: number }; picture: { n: number } }
 
 function bigItem(n: number): ListItem<BigTypes> {
-  return n % 50 === 0 ? { key: `h${n}`, type: 'header', data: { title: `Section ${n / 50 + 1}` } } : { key: `r${n}`, type: 'row', data: { n: n } }
+  switch (n % 50) {
+    case 0:
+      return { key: `h${n}`, type: 'header', data: { title: `Section ${n / 50 + 1}` } }
+    case 10:
+      return { key: `f${n}`, type: 'field', data: { n: n } }
+    case 25:
+      return { key: `p${n}`, type: 'picture', data: { n: n } }
+    default:
+      return { key: `r${n}`, type: 'row', data: { n: n } }
+  }
+}
+
+const red = ImageFactory.createBlankImage(40, 20, true, { r: 1, g: 0, b: 0, a: 1 })
+const blue = ImageFactory.createBlankImage(40, 20, true, { r: 0, g: 0, b: 1, a: 1 })
+
+/** A tappable row of the long list. */
+function TapRow({ n, children }: { n: number; children: ReactNode }) {
+  const gestures = useMemo(() => {
+    const tap = new TapGestureRecognizer()
+    tap.onTap = () => {
+      probeState.list.taps++
+      probeState.list.tapped = n
+    }
+    return [tap]
+  }, [n])
+  return <View gestureRecognizers={gestures}>{children}</View>
 }
 
 let nextInserted = bigCount
@@ -41,19 +116,33 @@ let nextInserted = bigCount
  */
 export function ListExample() {
   const theme = useExampleTheme()
-  const [scene, setScene] = useState({ key: 0, horizontal: false, anchor: undefined as Anchor | undefined, shown: true })
+  const [scene, setScene] = useState({ key: 0, horizontal: false, anchor: undefined as Anchor | undefined, shown: true, kind: 'harness' as SceneKind })
   const sceneSource = useMemo(() => {
     const source = createListDataSource<SceneTypes>()
-    source.replaceData(sceneItems)
+    source.replaceData(sceneItemsOf(scene.kind))
     return source
     // A new source for each scene, as the harness's createScene makes one.
-  }, [scene.key])
+  }, [scene.key, scene.kind])
+  const hideScene = useMemo(
+    () => () => {
+      probeState.list.sceneHidden = true
+      setScene((current) => ({ ...current, shown: false }))
+    },
+    [],
+  )
+  const hidingRenderers: ListRenderers<SceneTypes> = useMemo(() => ({ row: ({ item }) => <HidingRow index={item.data.index} hide={hideScene} /> }), [hideScene])
+  const lineRenderers: ListRenderers<SceneTypes> = useMemo(
+    () => ({ row: ({ item }) => <View style={{ background: item.data.index % 2 === 0 ? theme.card : theme.chip }} layout={{ flex: 1 }} /> }),
+    [theme],
+  )
   const bigSource = useMemo(() => {
     const source = createListDataSource<BigTypes>()
     source.replaceData(Array.from({ length: bigCount }, (_, n) => bigItem(n)))
     return source
   }, [])
   const [refreshing, setRefreshing] = useState(false)
+  const [bigAnchor, setBigAnchor] = useState<BigAnchor | undefined>(undefined)
+  const [bigRefresh, setBigRefresh] = useState(true)
 
   useEffect(() => {
     probeActions.listScene = (horizontal = 0, anchor = 0) => {
@@ -62,7 +151,22 @@ export function ListExample() {
       probeState.list.minY = 0
       probeState.list.x = 0
       probeState.list.y = 0
-      setScene((current) => ({ key: current.key + 1, horizontal: horizontal !== 0, anchor: anchors[anchor], shown: true }))
+      setScene((current) => ({ key: current.key + 1, horizontal: horizontal !== 0, anchor: anchors[anchor], shown: true, kind: 'harness' }))
+    }
+    probeActions.listSceneKind = (kind = 0) => {
+      const sceneKind = sceneKinds[kind] ?? 'harness'
+      probeState.list.sceneHidden = false
+      const last = sceneItemsOf(sceneKind).length - 1
+      const anchor: Anchor | undefined = sceneKind === 'long44' || sceneKind === 'long440' ? { type: 'row', key: `${last}`, alignment: 1 } : undefined
+      setScene((current) => ({ key: current.key + 1, horizontal: false, anchor: anchor, shown: true, kind: sceneKind }))
+    }
+    probeActions.listBigAnchor = (on = 1) => {
+      const last = bigSource.getItem(bigSource.itemCount - 1)
+      setBigAnchor(on !== 0 ? { type: last.type, key: last.key, alignment: 1 } : undefined)
+    }
+    probeActions.listBigRefresh = (on = 1) => setBigRefresh(on !== 0)
+    probeActions.listTypedReset = () => {
+      probeState.list.typed = ''
     }
     probeActions.listAnchor = (anchor = 0) => setScene((current) => ({ ...current, anchor: anchors[anchor] }))
     probeActions.listSceneShown = (shown = 1) => setScene((current) => ({ ...current, shown: shown !== 0 }))
@@ -75,7 +179,20 @@ export function ListExample() {
     }
     probeActions.listRefreshDone = () => setRefreshing(false)
     return () => {
-      for (const name of ['listScene', 'listAnchor', 'listSceneShown', 'listInsert', 'listRemove', 'listMove', 'listUpdate', 'listRefreshDone']) {
+      for (const name of [
+        'listScene',
+        'listSceneKind',
+        'listBigAnchor',
+        'listBigRefresh',
+        'listTypedReset',
+        'listAnchor',
+        'listSceneShown',
+        'listInsert',
+        'listRemove',
+        'listMove',
+        'listUpdate',
+        'listRefreshDone',
+      ]) {
         delete probeActions[name]
       }
     }
@@ -83,7 +200,26 @@ export function ListExample() {
   useEffect(() => {
     probeState.list.count = bigSource.itemCount
     probeState.list.refreshing = refreshing
+    probeState.list.bigAnchored = bigAnchor !== undefined
   })
+  // A pan around the long list: a sideways touch drag on its rows is the pan's (the list scrolls vertically only).
+  const listPan = useMemo(() => {
+    const names: Record<GestureRecognizerState, string> = {
+      [GestureRecognizerState.Possible]: 'possible',
+      [GestureRecognizerState.Began]: 'began',
+      [GestureRecognizerState.Changed]: 'changed',
+      [GestureRecognizerState.Ended]: 'ended',
+      [GestureRecognizerState.Cancelled]: 'cancelled',
+      [GestureRecognizerState.Failed]: 'failed',
+    }
+    const pan = new PanGestureRecognizer()
+    pan.onPan = (recognizer) => {
+      if (recognizer.state === GestureRecognizerState.Changed) return
+      const name = names[recognizer.state]
+      probeState.list.pan = probeState.list.pan === '' ? name : `${probeState.list.pan},${name}`
+    }
+    return [pan]
+  }, [])
 
   const onSceneScroll = (event: ScrollEvent) => {
     const { x, y } = event.contentOffset
@@ -96,9 +232,27 @@ export function ListExample() {
   const bigRenderers: ListRenderers<BigTypes> = useMemo(
     () => ({
       row: ({ item }) => (
-        <View style={{ background: item.data.n % 2 === 0 ? theme.card : theme.canvas }} layout={{ paddingHorizontal: 16, paddingVertical: 8 + (item.data.n % 4) * 6, flexDirection: 'row', gap: 12 }}>
-          <Text fontSize={14} color={theme.textStrong}>{`Row ${item.data.n}`}</Text>
-          <Text fontSize={12} color={theme.textMuted}>{`height class ${item.data.n % 4}`}</Text>
+        <TapRow n={item.data.n}>
+          <View style={{ background: item.data.n % 2 === 0 ? theme.card : theme.canvas }} layout={{ paddingHorizontal: 16, paddingVertical: 8 + (item.data.n % 4) * 6, flexDirection: 'row', gap: 12 }}>
+            <Text fontSize={14} color={theme.textStrong}>{`Row ${item.data.n}`}</Text>
+            <Text fontSize={12} color={theme.textMuted}>{`height class ${item.data.n % 4}`}</Text>
+          </View>
+        </TapRow>
+      ),
+      field: ({ item }) => (
+        <View layout={{ paddingHorizontal: 16, paddingVertical: 6 }}>
+          <TextInput
+            placeholder={`Field ${item.data.n}`}
+            onTextChanged={(change) => {
+              probeState.list.typed += `${item.data.n}:${change.text};`
+            }}
+          />
+        </View>
+      ),
+      picture: ({ item }) => (
+        <View layout={{ paddingHorizontal: 16, paddingVertical: 6, flexDirection: 'row', gap: 12 }}>
+          <Image image={item.data.n % 100 === 25 ? red : blue} layout={{ width: 40, height: 20 }} />
+          <Text fontSize={12} color={theme.textMuted}>{`Picture ${item.data.n}`}</Text>
         </View>
       ),
       header: ({ item }) => (
@@ -120,7 +274,7 @@ export function ListExample() {
             <List
               key={scene.key}
               dataSource={sceneSource}
-              renderers={sceneRenderers}
+              renderers={scene.kind === 'hides' ? hidingRenderers : scene.kind === 'harness' ? sceneRenderers : lineRenderers}
               horizontal={scene.horizontal}
               anchorItem={scene.anchor}
               estimatedItemSize={itemSize}
@@ -130,19 +284,26 @@ export function ListExample() {
           </View>
         </View>
       ) : null}
+      <View gestureRecognizers={listPan} layout={{ flex: 1, flexDirection: 'column' }}>
       <List
         dataSource={bigSource}
         renderers={bigRenderers}
         estimatedItemSize={44}
-        refreshControl={{
-          refreshing: refreshing,
-          onRefresh: () => {
-            probeState.list.refreshes++
-            setRefreshing(true)
-          },
-        }}
+        anchorItem={bigAnchor}
+        refreshControl={
+          bigRefresh
+            ? {
+                refreshing: refreshing,
+                onRefresh: () => {
+                  probeState.list.refreshes++
+                  setRefreshing(true)
+                },
+              }
+            : undefined
+        }
         layout={{ flex: 1 }}
       />
+      </View>
     </View>
   )
 }

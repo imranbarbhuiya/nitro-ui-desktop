@@ -146,6 +146,17 @@ export const probeState = {
     count: 0,
     refreshes: 0,
     refreshing: false,
+    /** Taps on the long list's rows, and the row of the latest one. */
+    taps: 0,
+    tapped: -1,
+    /** What the text fields in the long list's rows reported, as `row:text;` entries. */
+    typed: '',
+    /** Whether the scene list a row render hid is gone. */
+    sceneHidden: false,
+    /** Whether JS gives the long list an anchor, as committed. */
+    bigAnchored: false,
+    /** The states the pan around the long list reported, comma-separated. */
+    pan: '',
   },
   images: {
     /** Whether the Images screen shows the test server's images. */
