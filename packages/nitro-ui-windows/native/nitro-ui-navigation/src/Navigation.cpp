@@ -1,4 +1,5 @@
 #include "NativeElement.hpp"
+#include "SheetHost.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSplit.hpp>
@@ -10,6 +11,7 @@ namespace margelo::nitro::navigation {
 
 namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
+using renderer::SheetHost;
 using renderer::WinView;
 
 // ------------------------------------------------------------------------------------------- Screen
@@ -168,6 +170,12 @@ HybridNavigationTabs::HybridNavigationTabs() : WinView(Kind::Container), _listen
   state->selectionChanged = bar.SelectionChanged(winrt::auto_revoke, [raw](controls::SelectorBar const& sender, auto&&) {
     auto* self = raw->owner.load();
     if (self == nullptr || self->_programmaticUpdates > 0) {
+      return;
+    }
+    // Under a sheet the tabs are out of reach: a selection made through a UI Automation reference taken before the sheet
+    // opened is put back, and JS is not told.
+    if (SheetHost::covered(self->_native->element)) {
+      self->applySelection();
       return;
     }
     uint32_t index = 0;

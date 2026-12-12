@@ -347,7 +347,12 @@ HybridNavigationSplit::HybridNavigationSplit()
   };
   state->backClicked = state->back.Click(winrt::auto_revoke, [guarded](auto&&, auto&&) { guarded([](HybridNavigationSplit& self) { self.goBack(); }); });
   state->toggleClicked = state->toggle.Click(winrt::auto_revoke, [guarded](auto&&, auto&&) {
-    guarded([](HybridNavigationSplit& self) { self.setSidebarHidden(!self._sidebarHidden); });
+    guarded([](HybridNavigationSplit& self) {
+      // Not under a sheet (a UI Automation reference taken before it opened can still invoke the button).
+      if (!SheetHost::covered(self._native->element)) {
+        self.setSidebarHidden(!self._sidebarHidden);
+      }
+    });
   });
   state->detailSizeChanged = panel.SizeChanged(winrt::auto_revoke, [guarded](auto&&, mux::SizeChangedEventArgs const& args) {
     const double width = args.NewSize().Width;
