@@ -73,6 +73,22 @@ function makeFixedItems(runs: readonly (readonly [number, number])[]): ListItem<
   return items
 }
 
+let unmeasuredBatch = 0
+
+/** One-line cards under keys no earlier batch used, so the list has no measured size for them. */
+function makeUnmeasuredItems(count: number): ListItem<ListRowTypes>[] {
+  unmeasuredBatch += 1
+  const items: ListItem<ListRowTypes>[] = []
+  for (let index = 0; index < count; index += 1) {
+    items.push({
+      key: `u-${unmeasuredBatch}-${index}`,
+      type: 'card',
+      data: { title: `Unmeasured ${index}`, subtitle: `Row #${index}`, badge: `#${index}`, lines: 1 },
+    })
+  }
+  return items
+}
+
 function makeShrinkingItems(count: number): ListItem<ListRowTypes>[] {
   const items: ListItem<ListRowTypes>[] = []
   for (let index = 0; index < count; index += 1) {
@@ -128,6 +144,10 @@ export interface ListBridgeApi {
   loadFixedRows: (runs: readonly (readonly [number, number])[], animated?: boolean) => void
   /** Replaces the rows with `count` self-sizing rows that shrink to no height after they mount. */
   loadShrinkingRows: (count: number) => void
+  /** Makes `count` self-sizing rows the list has never measured, and returns the last one's key. */
+  prepareUnmeasuredRows: (count: number) => string
+  /** Replaces the rows with the ones `prepareUnmeasuredRows` made. */
+  loadPreparedRows: () => void
   setEstimatedItemSize: (size: number) => void
   getItemCount: () => number
   getFirstKey: () => string
@@ -195,6 +215,7 @@ export function ListScreen() {
   const [mutationSeq, setMutationSeq] = useState(1)
   const refreshCountRef = useRef(0)
   const [scrollEventsEnabled, setScrollEventsEnabled] = useState(false)
+  const preparedRowsRef = useRef<ListItem<ListRowTypes>[]>([])
 
   const insertFirst = useCallback(() => {
     const seq = mutationSeq
@@ -297,6 +318,14 @@ export function ListScreen() {
       loadBulk: loadBulk,
       loadFixedRows: loadFixedRows,
       loadShrinkingRows: loadShrinkingRows,
+      prepareUnmeasuredRows: (count) => {
+        preparedRowsRef.current = makeUnmeasuredItems(count)
+        return preparedRowsRef.current.at(-1)?.key ?? ''
+      },
+      loadPreparedRows: () => {
+        dataSource.replaceData(preparedRowsRef.current, false)
+        setStatus(`Items: ${dataSource.itemCount}`)
+      },
       setEstimatedItemSize: setEstimatedItemSize,
       getItemCount: () => dataSource.itemCount,
       getFirstKey: () => (dataSource.itemCount > 0 ? dataSource.getItem(0).key : ''),

@@ -14,8 +14,7 @@ private final class ListFillProbe {
   }
 
   var samples: [Sample] = []
-  /// How many cells the list had at each timer tick.
-  var timerTicks: [Int] = []
+  var timerSamples: [Sample] = []
   var isRunning = true
 }
 
@@ -42,6 +41,7 @@ extension SelfTestRunner {
     await runCollapsedRunAnimationChecks(contentView: contentView)
     await runCollapsedRunAnchorChecks(contentView: contentView)
     await runEveryRowCollapsedChecks(contentView: contentView)
+    await runAnchoredSmallEstimateChecks(contentView: contentView)
     await runShrinkingRowChecks(contentView: contentView)
     await runThinRowChecks(window: window, contentView: contentView)
     await runDeferredSyncRetargetChecks(contentView: contentView)
@@ -76,13 +76,29 @@ extension SelfTestRunner {
     return (CACurrentMediaTime() - start) * 1000
   }
 
-  /// The bound rows' frames in the list's document view, by row index.
+  /// The row's index in the data source. Its accessibility index leaves collapsed rows out.
+  private func dataIndex(of row: NSView) -> Int {
+    NitroListDiagnostics.rowIndex(of: row) ?? -1
+  }
+
+  /// The bound rows' frames in the list's document view, by index in the data source.
   private func listRowFrames(in contentView: NSView) -> [Int: NSRect] {
     var frames: [Int: NSRect] = [:]
     for row in listRowViews(in: contentView) {
-      frames[row.accessibilityIndex()] = row.frame
+      frames[dataIndex(of: row)] = row.frame
     }
     return frames
+  }
+
+  /// The row count the list reports to accessibility, and each bound row's accessibility index
+  /// by its index in the data source.
+  private func listAccessibilityRows(in contentView: NSView) -> (count: Int, indices: [Int: Int]) {
+    let list = allSubviews(in: contentView).first { $0.accessibilityRole() == .list }
+    var indices: [Int: Int] = [:]
+    for row in listRowViews(in: contentView) {
+      indices[dataIndex(of: row)] = row.accessibilityIndex()
+    }
+    return (list?.accessibilityRowCount() ?? -1, indices)
   }
 
   /// Whether row `first` ends where row `second` starts.
@@ -191,6 +207,7 @@ extension SelfTestRunner {
     scrollList(in: contentView, toY: runOffset - 120)
     await sleepMs(40)
     let collapsed = listMetrics(in: contentView)
+    let collapsedAccessibility = listAccessibilityRows(in: contentView)
 
     // Scrolls that leave the range of rows as it is don't walk the run again. A row edge can pass
     // one end of the range during these five small scrolls, at most once per end.
@@ -213,6 +230,20 @@ extension SelfTestRunner {
     _ = await waitUntil { (self.listMetrics(in: contentView)?.contentSize.height ?? 0) > 1_000_000 }
     let expanded = listMetrics(in: contentView)
     let expandedFrames = listRowFrames(in: contentView)
+    let expandedAccessibility = listAccessibilityRows(in: contentView)
+    // VoiceOver counts the rows that show: the row after the collapsed run is row 501 of 1,000.
+    record(
+      "listCollapsed.accessibilitySkipsCollapsedRows",
+      passed: collapsedAccessibility.count == total - run
+        && collapsedAccessibility.indices[lead - 1] == lead - 1
+        && collapsedAccessibility.indices[lead + run] == lead
+        && expandedAccessibility.count == total
+        && expandedAccessibility.indices[lead - 1] == lead - 1
+        && expandedAccessibility.indices[lead] == lead,
+      detail: "collapsed: rowCount=\(collapsedAccessibility.count) row\(lead - 1)=\(String(describing: collapsedAccessibility.indices[lead - 1])) "
+        + "row\(lead + run)=\(String(describing: collapsedAccessibility.indices[lead + run])) | expanded: rowCount=\(expandedAccessibility.count) "
+        + "row\(lead)=\(String(describing: expandedAccessibility.indices[lead]))"
+    )
     let expandedOk = rowsMeet(lead - 1, lead, in: expandedFrames)
       && expandedFrames[lead + run] == nil
       && expanded?.blankVisibleRowCount == 0
@@ -266,7 +297,7 @@ extension SelfTestRunner {
     let fadeSampleEnd = CACurrentMediaTime() + 0.15
     while CACurrentMediaTime() < fadeSampleEnd {
       for row in listRowViews(in: contentView) where (row.layer?.presentation()?.opacity ?? 1) < 0.5 {
-        fadingRows.insert(row.accessibilityIndex())
+        fadingRows.insert(dataIndex(of: row))
       }
       await sleepMs(8)
     }
@@ -398,6 +429,58 @@ extension SelfTestRunner {
     )
   }
 
+  // MARK: - An anchored list with a small estimate
+
+  /// A list pinned to its last row, with an estimate far below what its rows measure, has more
+  /// rows in its range than one sync renders. The sync renders the ones next to the anchored row,
+  /// which are the ones in view once they are measured.
+  private func runAnchoredSmallEstimateChecks(contentView: NSView) async {
+    let count = 2_000
+    let lastKey = evalJS("globalThis.__nitroListBridge.prepareUnmeasuredRows(\(count))") ?? ""
+    _ = evalJS("globalThis.__nitroListBridge.setEstimatedItemSize(0.5); 'ok'")
+    _ = evalJS("globalThis.__nitroListBridge.setAnchor('card', '\(lastKey)', 1); 'ok'")
+    await sleepMs(150)
+    let boundBefore = listMetrics(in: contentView)?.rowsBoundCount ?? 0
+
+    _ = evalJS("globalThis.__nitroListBridge.loadPreparedRows(); 'ok'")
+    let first = listMetrics(in: contentView)
+    let firstFrames = listRowFrames(in: contentView)
+    let rowsBound = (first?.rowsBoundCount ?? Int.max) - boundBefore
+    /// How far the last row's bottom edge is from the bottom of the padded viewport.
+    func lastRowGap(_ metrics: NitroListMetrics?, _ frames: [Int: NSRect]) -> CGFloat? {
+      guard let metrics, let frame = frames[count - 1] else { return nil }
+      return metrics.scrollOffset.y + metrics.viewportSize.height - Self.listBottomPadding - frame.maxY
+    }
+    let firstGap = lastRowGap(first, firstFrames)
+
+    let settled = await waitForListToSettle(in: contentView)
+    let final = listMetrics(in: contentView)
+    let finalFrames = listRowFrames(in: contentView)
+    let finalGap = lastRowGap(final, finalFrames)
+    record(
+      "listCollapsed.anchoredSmallEstimateShowsAnchor",
+      passed: first?.totalItemCount == count
+        // The budget ran out, and went to the rows that end up in view.
+        && rowsBound == Self.rowsPerSync
+        && first?.blankVisibleRowCount == 0
+        && firstGap.map { abs($0) < 1 } == true
+        && settled && final?.blankVisibleRowCount == 0
+        && finalGap.map { abs($0) < 1 } == true
+        && cellAccounting(final).balanced,
+      detail: "rows=\(count) estimate=0.5 firstSync: rowsBound=\(rowsBound) blank=\(String(describing: first?.blankVisibleRowCount)) "
+        + "rows=\(describeRows(firstFrames)) visible=\(String(describing: first?.visibleRange)) lastRowGap=\(String(describing: firstGap)) | "
+        + "settled: blank=\(String(describing: final?.blankVisibleRowCount)) rows=\(describeRows(finalFrames)) "
+        + "lastRowGap=\(String(describing: finalGap)) \(cellAccounting(final).detail)"
+    )
+    _ = evalJS("globalThis.__nitroListBridge.setAnchor(undefined, undefined); 'ok'")
+    _ = evalJS("globalThis.__nitroListBridge.setEstimatedItemSize(56); 'ok'")
+    await sleepMs(150)
+    // Back to the top, where the next checks start.
+    loadFixedRows([(60, Self.collapsedRowHeight)])
+    scrollList(in: contentView, toY: 0)
+    await sleepMs(80)
+  }
+
   // MARK: - Self-sizing rows that shrink to no height
 
   /// A self-sizing row that measures 0 keeps its cell (its content may grow again), so every row
@@ -405,6 +488,7 @@ extension SelfTestRunner {
   /// 256 rows per sync.
   private func runShrinkingRowChecks(contentView: NSView) async {
     let count = 400
+    scrollList(in: contentView, toY: 0)
     let boundBefore = listMetrics(in: contentView)?.rowsBoundCount ?? 0
     let mountStart = CACurrentMediaTime()
     _ = evalJS("globalThis.__nitroListBridge.loadShrinkingRows(\(count)); 'ok'")
@@ -444,7 +528,7 @@ extension SelfTestRunner {
   /// Whether a row outside the viewport has a cell.
   private func hasOverscanCell(in contentView: NSView) -> Bool {
     let visible = listMetrics(in: contentView)?.visibleRange
-    return listRowViews(in: contentView).contains { !(visible?.contains($0.accessibilityIndex()) ?? false) }
+    return listRowViews(in: contentView).contains { !(visible?.contains(dataIndex(of: $0)) ?? false) }
   }
 
   /// Hundreds of rows a fraction of a point tall are in view at once, each with a cell by design.
@@ -493,10 +577,14 @@ extension SelfTestRunner {
     }
     // A timer beside the events. It fires between any two turns; a queued event reaches the app
     // between some of them, depending on what else the run loop has to do.
-    let ticker = Timer(timeInterval: 0.01, repeats: true) { _ in
+    let ticker = Timer(timeInterval: 0.01, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated {
-        guard probe.isRunning, let metrics = NitroListDiagnostics.inspect(in: contentView).first else { return }
-        probe.timerTicks.append(metrics.activeCellCount)
+        guard probe.isRunning, let self, let metrics = self.listMetrics(in: contentView) else { return }
+        probe.timerSamples.append(ListFillProbe.Sample(
+          activeCells: metrics.activeCellCount,
+          blankRows: metrics.blankVisibleRowCount,
+          hasOverscanCell: self.hasOverscanCell(in: contentView)
+        ))
       }
     }
     RunLoop.main.add(ticker, forMode: .common)
@@ -520,9 +608,11 @@ extension SelfTestRunner {
     // list's turns. The list has more cells after each turn, so the counts tell the turns apart.
     let duringFill = probe.samples.filter { $0.activeCells >= Self.rowsPerSync && $0.activeCells < filledActive }
     let turnsSeenByEvents = Set(duringFill.map(\.activeCells)).count
-    let turnsSeenByTimer = Set(probe.timerTicks.filter { $0 >= Self.rowsPerSync && $0 < filledActive }).count
+    let timerDuringFill = probe.timerSamples.filter { $0.activeCells >= Self.rowsPerSync && $0.activeCells < filledActive }
+    let turnsSeenByTimer = Set(timerDuringFill.map(\.activeCells)).count
     // A row outside the viewport never has a cell while a row inside it has none.
-    let overscanFirst = probe.samples.filter { $0.blankRows > 0 && $0.hasOverscanCell }.count
+    let samplesDuringFill = duringFill + timerDuringFill
+    let overscanFirst = samplesDuringFill.filter { $0.blankRows > 0 && $0.hasOverscanCell }.count
     let deferredSyncs = (atTop?.deferredSyncCount ?? 0) - syncsBefore
     record(
       "listCollapsed.thinRowsArriveOverTurns",
@@ -532,7 +622,8 @@ extension SelfTestRunner {
         && filledActive >= rowsInView && rowsInView > Self.rowsPerSync
         && deferredSyncs >= 1
         && (turnsSeenByTimer >= 1 || turnsSeenByEvents >= 1)
-        && overscanFirst == 0
+        // Samples with rows still blank exist, and none of them has a cell outside the viewport.
+        && samplesDuringFill.contains { $0.blankRows > 0 } && overscanFirst == 0
         && atTop?.blankVisibleRowCount == 0
         && cellAccounting(atTop).balanced,
       detail: "rows=\(Self.thinRowCount)x\(thinHeight)pt rowsInView=\(rowsInView) loadCall=\(format(loadMs))ms "
@@ -645,7 +736,9 @@ extension SelfTestRunner {
       && rowsBoundForReplace <= Self.rowsPerSync + Self.cellBound
       && cellAccounting(replaced).balanced
 
-    // The list unmounts in the turn the rows loaded, then the List tab mounts a new one.
+    // The list unmounts in the turn the rows loaded, which cancels its deferred sync. Then the List
+    // tab mounts a new one.
+    let cancelledBefore = NitroListDiagnostics.cancelledDeferredSyncCount
     loadFixedRows(thinRows)
     _ = evalJS("globalThis.__nitroMountListBench(5); 'ok'")
     await sleepMs(200)
@@ -655,7 +748,8 @@ extension SelfTestRunner {
     }
     await sleepMs(150)
     let fresh = listMetrics(in: contentView)
-    let removedOk = remounted && fresh?.totalItemCount == 60 && fresh?.blankVisibleRowCount == 0
+    let cancelled = NitroListDiagnostics.cancelledDeferredSyncCount - cancelledBefore
+    let removedOk = remounted && cancelled == 1 && fresh?.totalItemCount == 60 && fresh?.blankVisibleRowCount == 0
       && cellAccounting(fresh).balanced
 
     record(
@@ -666,7 +760,7 @@ extension SelfTestRunner {
         + "rowsBound=\(rowsBoundForScroll) active=\(String(describing: scrolled?.activeCellCount)) rows=\(describeRows(scrolledRows)) "
         + "firstRowAtOffset=\(firstRowAtOffset) | newSnapshot: rowsBound=\(rowsBoundForReplace) "
         + "active=\(String(describing: replaced?.activeCellCount)) items=\(String(describing: replaced?.totalItemCount)) | "
-        + "listRemoved: remounted=\(remounted) items=\(String(describing: fresh?.totalItemCount)) \(cellAccounting(fresh).detail)"
+        + "listRemoved: cancelledDeferredSyncs=\(cancelled) remounted=\(remounted) items=\(String(describing: fresh?.totalItemCount)) \(cellAccounting(fresh).detail)"
     )
   }
 
