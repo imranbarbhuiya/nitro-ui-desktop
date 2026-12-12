@@ -83,6 +83,8 @@ public:
   static size_t animatingCount();
   /** Ends every running transition now, running its completion: at a reload or the exit, while the runtime exists. */
   static void finishAllTransitions();
+  /** Ends at once the closing of a sheet that shows `content` (its close completes), so the content can be shown again. */
+  static void finishClosing(const mux::UIElement& content);
 
 private:
   explicit SheetHost(mux::Controls::Grid host);

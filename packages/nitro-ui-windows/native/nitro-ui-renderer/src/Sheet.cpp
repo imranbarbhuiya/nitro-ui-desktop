@@ -643,6 +643,15 @@ size_t SheetHost::animatingCount() {
   return animatingTransitions;
 }
 
+void SheetHost::finishClosing(const mux::UIElement& content) {
+  const auto list = sheets();
+  for (const auto& weak : list) {
+    if (auto sheet = weak.lock(); sheet != nullptr && sheet->_closing && sheet->_content != nullptr && sheet->_content == content) {
+      sheet->finishTransition();
+    }
+  }
+}
+
 void SheetHost::finishAllTransitions() {
   const auto list = sheets();
   for (const auto& weak : list) {
