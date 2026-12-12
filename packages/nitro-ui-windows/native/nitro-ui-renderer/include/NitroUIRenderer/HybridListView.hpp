@@ -114,6 +114,10 @@ public:
     bool refreshShown = false;
     /** Snapshot animations still running on cells that went back to their pool (none should). */
     size_t pooledAnimating = 0;
+    /** How far the rows' start is moved from the content's (rows above the view that measured themselves). */
+    double shift = 0;
+    /** Whether a programmatic scroll has not landed yet. */
+    bool pending = false;
   };
   Metrics metrics() const;
   bool horizontal() const {
@@ -211,14 +215,27 @@ private:
   void compensate(size_t index, double delta);
   /** At rest: the content's start goes back to its place if the view is near it. */
   void settleShift();
+  /**
+   Folds the shift if the view reached the content's start with it (a gap, or rows no scroll reaches). Without `scroll`
+   (inside ViewChanging, where a programmatic scroll does not land while the ScrollViewer animates) only a gap folds, by
+   moving the rows; the rest waits for ViewChanged.
+   */
+  bool foldAtStart(bool scroll = true);
   /** The content's start goes back to its place; the view goes with the rows (`keepView`) or stays. */
   void foldShift(bool keepView);
+  /** Moves the content's start and the rows by `delta`, not the view. */
+  void moveStart(double delta);
+  /** The first offset after the user moved the view while a fold's scroll was on its way: undoes it if it did not land. */
+  void resolveFold(double main);
   double leadingPadding() const;
   double trailingPadding() const;
   double viewportLength() const;
   double maxOffset() const;
-  /** Scrolls the ScrollViewer to `offset` along the scroll axis, clamped; the cells follow at once. */
-  void scrollProgrammatically(double offset);
+  /**
+   Scrolls the ScrollViewer to `offset` along the scroll axis, clamped; the cells follow at once. False if the
+   ScrollViewer refused the change for now: the offset stays pending and is asked for again (`reapplyPending`).
+   */
+  bool scrollProgrammatically(double offset);
   bool clampOffset();
   /** Releases the anchor if the ScrollViewer moved to `offset` on its own (see ListView.cpp). */
   void releaseAnchorIfMoved(double offset);
@@ -295,8 +312,12 @@ private:
   bool _estimateChanged = false;
   /** The ScrollViewer is on its way to the end of the content as it knew it. */
   bool _headingToEnd = false;
-  /** The ScrollViewer is on its way to the content's start (Home, a fling to the top). */
+  /** The ScrollViewer is on its way to the content's start (Home, a scroll bar taken to the start). */
   bool _headingToStart = false;
+  /** A press on a scroll bar is held. */
+  bool _scrollBarHeld = false;
+  /** A fold's scroll (foldShift keeping the view) on its way: the offset before it, and the shift folded. */
+  std::optional<std::pair<double, double>> _foldInFlight;
 };
 
 } // namespace margelo::nitro::renderer
