@@ -575,8 +575,12 @@ void SheetHost::announceCoverage(const controls::Grid& host) {
 }
 
 bool SheetHost::covered(const mux::UIElement& element) {
-  // Nothing is covered while no sheet is open, which every peer asks: no tree walk then.
-  const auto& list = sheets();
+  // Nothing is covered while no sheet is open, which every peer asks: no tree walk then. A copy, as everywhere a loop
+  // locks (see sheets()), once there is anything to copy.
+  if (sheets().empty()) {
+    return false;
+  }
+  const auto list = sheets();
   if (std::none_of(list.begin(), list.end(), [](const auto& weak) {
         const auto sheet = weak.lock();
         return sheet != nullptr && sheet->_open && !sheet->_closing;
