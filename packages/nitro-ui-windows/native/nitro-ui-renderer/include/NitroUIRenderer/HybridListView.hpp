@@ -79,10 +79,12 @@ public:
 
   // Windows side. UI thread.
   /** The ScrollViewer moved (`final`: it came to rest, or a programmatic change landed), or is about to (`final` false). */
-  void viewChanging(double x, double y, bool towardEnd);
+  void viewChanging(double x, double y, bool towardStart, bool towardEnd);
   void viewChanged(double x, double y, bool final);
-  /** The user scrolled (wheel, touch, keys, a scroll bar): an anchor no longer holds. */
+  /** The user scrolled (wheel, touch, keys, a scroll bar, UI Automation): an anchor no longer holds. */
   void userScrolled();
+  /** The ScrollViewer is in the tree (again). */
+  void scrollerLoaded();
   /** Asks the ScrollViewer again for a programmatic scroll that has not landed, once it can. */
   void reapplyPending();
   /** The user asked to refresh (F5, or a pull on touch). */
@@ -110,6 +112,8 @@ public:
     bool anchored = false;
     bool refreshing = false;
     bool refreshShown = false;
+    /** Snapshot animations still running on cells that went back to their pool (none should). */
+    size_t pooledAnimating = 0;
   };
   Metrics metrics() const;
   bool horizontal() const {
@@ -133,6 +137,19 @@ public:
     size_t animations = 0;
     size_t animationsRunning = 0;
     size_t appliedCalls = 0;
+    /** Syncs that left rows for the next turn, their budget of row renders spent. */
+    size_t deferredFills = 0;
+    /** Times F5 or a pull asked to refresh, whether or not one started. */
+    size_t refreshRequests = 0;
+    /** Times the ScrollViewer moved into or out of the RefreshContainer. */
+    size_t reparents = 0;
+    /** Times the cells' window moved, and lists reported as too long to place precisely (see ListView.cpp). */
+    size_t windowMoves = 0;
+    size_t lengthReports = 0;
+    /** The most rows one sync rendered. */
+    size_t mostBindsPerSync = 0;
+    /** Times the content's start went back to its place (see compensate in ListView.cpp). */
+    size_t shiftsFolded = 0;
   };
   static Stats stats();
   static void resetSyncTiming();
@@ -143,7 +160,13 @@ protected:
 private:
   struct Cell;
   struct Update;
+  class SyncScope;
   using Range = std::pair<size_t, size_t>;
+  /** What the ScrollViewer keeps through a move into or out of the RefreshContainer. */
+  struct Reparent {
+    double offset = 0;
+    bool focused = false;
+  };
 
   void scheduleApply();
   void applyPending();
@@ -152,12 +175,19 @@ private:
   void updateContentLayout(bool crossAxisChanged);
   /** Binds and places the rows in and near view; `atRest` when no ScrollViewer motion runs that a scroll would cut short. */
   void syncVisibleCells(bool atRest = true);
+  /** Another sync on the next turn: the last one spent its budget of row renders. */
+  void scheduleFill();
   void recycleOutside(const std::optional<Range>& range);
-  bool bindMissing(const Range& range);
-  bool bindUntilViewportFilled();
+  /**
+   Binds the rows of `range` that have no cell (skipping collapsed rows), within the sync's budget. Returns whether an
+   extent changed. A caller checks `_snapshot != snapshot` after it: a row render may have cleared the data source.
+   */
+  bool bindMissing(const Range& range, const std::shared_ptr<list::Snapshot>& snapshot);
+  bool bindUntilViewportFilled(const std::shared_ptr<list::Snapshot>& snapshot);
   void alignToAnchor(bool followUp);
   bool scrollToAnchorOnly();
-  double bind(Cell& cell, size_t index);
+  /** Renders row `index` of `snapshot` into `cell`; returns how much its extent changed (0 if the render cleared the list). */
+  double bind(Cell& cell, size_t index, const std::shared_ptr<list::Snapshot>& snapshot);
   std::shared_ptr<Cell> dequeue(const std::string& type);
   void recycle(const std::shared_ptr<Cell>& cell);
   void finishAnimations(int generation);
@@ -167,10 +197,22 @@ private:
   void updateContentSize();
   list::Extents makeExtents() const;
   std::optional<Range> desiredRange() const;
-  std::optional<Range> visibleRange() const;
-  void placeCell(Cell& cell, size_t index);
+  /** The rows in the viewport at `offset` along the scroll axis. */
+  std::optional<Range> visibleRange(double offset) const;
+  /** Places `cell` for row `index`, whose leading edge is at `main` along the scroll axis. */
+  void placeCell(Cell& cell, size_t index, double main, const list::Snapshot& snapshot);
+  /** Moves the cells' window near `main` along the scroll axis, if it is far from it. */
+  void moveWindow(double main);
   /** The cell's place in the content: x, y, width, height. */
-  void cellFrame(size_t index, double main, double extent, double frame[4]) const;
+  void cellFrame(size_t index, double main, double extent, double frame[4], const list::Snapshot& snapshot) const;
+  /** Where row `index` starts along the scroll axis. */
+  double rowStart(size_t index) const;
+  /** Keeps the rows in view in place when row `index` above them changes its extent by `delta`. */
+  void compensate(size_t index, double delta);
+  /** At rest: the content's start goes back to its place if the view is near it. */
+  void settleShift();
+  /** The content's start goes back to its place; the view goes with the rows (`keepView`) or stays. */
+  void foldShift(bool keepView);
   double leadingPadding() const;
   double trailingPadding() const;
   double viewportLength() const;
@@ -178,8 +220,11 @@ private:
   /** Scrolls the ScrollViewer to `offset` along the scroll axis, clamped; the cells follow at once. */
   void scrollProgrammatically(double offset);
   bool clampOffset();
+  /** Releases the anchor if the ScrollViewer moved to `offset` on its own (see ListView.cpp). */
+  void releaseAnchorIfMoved(double offset);
+  Reparent keepThroughReparent() const;
+  void restoreAfterReparent(const Reparent& kept);
   void updateScrollBars();
-  void updateScrollAnchoring();
   void updateRefreshIndicator();
   void attachHandlers();
 
@@ -216,9 +261,26 @@ private:
 
   Cell* _binding = nullptr;
   bool _syncing = false;
+  /** Row renders the running sync may still do, and whether it wanted more (SyncScope). */
+  int _bindBudget = 0;
+  bool _budgetExhausted = false;
+  bool _fillScheduled = false;
   bool _sizeRepositionScheduled = false;
   double _lastSyncOffset = 0;
   std::optional<Range> _lastRange;
+  /** How many cells were active when `_lastRange` was synced. */
+  size_t _lastRangeActive = 0;
+  /** Focus goes back to the ScrollViewer once it is loaded again (restoreAfterReparent). */
+  bool _refocus = false;
+  /** Where the cells' window is along the scroll axis. */
+  double _windowBase = 0;
+  /**
+   How far the content's start is from its place: rows above the view that measured themselves differently from their
+   estimate moved it, instead of the rows in view (compensate).
+   */
+  double _shift = 0;
+  /** The content is longer than placing is precise for, and that was reported. */
+  bool _lengthReported = false;
   /** The offset along the scroll axis the cells follow: the ScrollViewer's, or one asked of it that has not landed. */
   double _offset = 0;
   std::optional<double> _pendingOffset;
@@ -233,6 +295,8 @@ private:
   bool _estimateChanged = false;
   /** The ScrollViewer is on its way to the end of the content as it knew it. */
   bool _headingToEnd = false;
+  /** The ScrollViewer is on its way to the content's start (Home, a fling to the top). */
+  bool _headingToStart = false;
 };
 
 } // namespace margelo::nitro::renderer

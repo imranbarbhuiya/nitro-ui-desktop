@@ -1,10 +1,15 @@
+#include "Gestures.hpp"
 #include "ListModel.hpp"
 #include "NativeElement.hpp"
+#include "ScrollFollow.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridListView.hpp>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <stdexcept>
 
 namespace margelo::nitro::renderer {
 
@@ -14,7 +19,11 @@ using winrt::Windows::Foundation::IInspectable;
 
 namespace {
 
+/** UI thread only. */
 HybridListView::Stats listStats;
+/** A cell is finalized on the JS runtime's thread: these two counters are atomic. */
+std::atomic<size_t> cellsCreated{0};
+std::atomic<size_t> cellsLive{0};
 
 /** Inserted rows fade in, deleted ones fade out and moved ones slide, for as long as on macOS. */
 constexpr double kAnimationSeconds = 0.2;
@@ -25,6 +34,25 @@ constexpr double kAnimationSeconds = 0.2;
 constexpr int kMaxBindPasses = 48;
 /** How many times a programmatic scroll the ScrollViewer clamped (its extent was not updated yet) is asked again. */
 constexpr int kPendingRetries = 3;
+/**
+ Most rows one sync renders. Rows that need more (thousands of rows thinner than a point in view) bind over the next
+ turns of the UI thread, so no single sync blocks it. Rows with an explicit extent of 0 get no cell at all.
+ */
+constexpr int kMaxBindsPerSync = 256;
+/**
+ The cells sit in a Canvas (the window) placed at a multiple of this many points in the content, at their offsets from
+ it. WinUI keeps positions in 32-bit floats: a row's offset in a content millions of points long would round to half a
+ point or more, and rows would overlap or leave seams (at 150% and other scales). The window's own place is exact (a
+ multiple of 4 points lands on a physical pixel at every scale in steps of 25%), and the rows' offsets in it are small.
+ */
+constexpr double kWindowStep = 16384;
+/** The window moves once a row to place is further than this from it. */
+constexpr double kWindowReach = 65536;
+/**
+ Content longer than this is reported: 2^24, past which a 32-bit float no longer holds every whole point, so the
+ ScrollViewer itself scrolls in steps of two points and more.
+ */
+constexpr double kPreciseLength = 16'777'216;
 
 void reportError() {
   GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
@@ -34,6 +62,8 @@ void reportError() {
 struct ListNative {
   controls::ScrollViewer scroller{nullptr};
   controls::Canvas content{nullptr};
+  /** The Canvas the cells are in, inside `content` (kWindowStep). */
+  controls::Canvas window{nullptr};
   controls::RefreshContainer refresh{nullptr};
   controls::ProgressRing ring{nullptr};
   controls::ScrollViewer::ViewChanging_revoker viewChanging;
@@ -42,12 +72,24 @@ struct ListNative {
   mux::UIElement::KeyDown_revoker keyDown;
   mux::FrameworkElement::Loaded_revoker loaded;
   controls::RefreshContainer::RefreshRequested_revoker refreshRequested;
-  /** Added for handled events too: the ScrollViewer handles the wheel and the scroll bars handle presses. */
+  /** Added for handled events too: the ScrollViewer handles the wheel and the scroll keys, the scroll bars presses. */
   IInspectable wheel{nullptr};
   IInspectable pressed{nullptr};
+  IInspectable keys{nullptr};
   /** The running snapshot animations, stopped when they end or another snapshot comes. */
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer timer{nullptr};
   std::vector<std::pair<mux::UIElement, winrt::Microsoft::UI::Composition::CompositionAnimation>> animations;
+
+  /** Stops the running animations of one cell (it goes back to its pool, and may show another row next). */
+  void stopAnimationsOf(const mux::UIElement& element) {
+    std::erase_if(animations, [&element](auto& entry) {
+      if (entry.first != element) {
+        return false;
+      }
+      entry.first.StopAnimation(entry.second);
+      return true;
+    });
+  }
 
   void stopAnimations() {
     for (auto& [element, animation] : animations) {
@@ -70,12 +112,35 @@ struct ListNative {
       if (pressed != nullptr) {
         scroller.RemoveHandler(mux::UIElement::PointerPressedEvent(), pressed);
       }
+      if (keys != nullptr) {
+        scroller.RemoveHandler(mux::UIElement::KeyDownEvent(), keys);
+      }
     }
   }
 };
 
 ListNative& listNative(NativeElement& native) {
   return *std::static_pointer_cast<ListNative>(native.extension);
+}
+
+/** Whether `node` is `ancestor` or inside it. */
+bool within(mux::DependencyObject node, const mux::DependencyObject& ancestor) {
+  for (; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (node == ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether the keyboard focus is in `element`. */
+bool focusWithin(const mux::UIElement& element) {
+  const auto root = element.XamlRoot();
+  if (root == nullptr) {
+    return false;
+  }
+  const auto focused = mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::DependencyObject>();
+  return focused != nullptr && within(focused, element);
 }
 
 /** Whether `source` is in a scroll bar of `scroller`, or is one. */
@@ -86,6 +151,14 @@ bool inScrollBar(mux::DependencyObject source, const controls::ScrollViewer& scr
     }
   }
   return false;
+}
+
+/**
+ How close an offset the ScrollViewer reports counts as the one asked for: half a point, or what a 32-bit float holds
+ there in content longer than 2^24 points (the ScrollViewer rounds its offsets and extent to it; see kPreciseLength).
+ */
+double landing(double offset) {
+  return std::max(0.5, std::abs(offset) * 1.2e-7);
 }
 
 double microsecondsSince(std::chrono::steady_clock::time_point start) {
@@ -100,14 +173,14 @@ std::shared_ptr<HybridListView> listOf(const std::weak_ptr<WinView>& weak) {
 
 // ------------------------------------------------------------------------------------------- Cells
 ListCellView::ListCellView() {
-  ++listStats.cellsCreated;
-  ++listStats.cellsLive;
+  ++cellsCreated;
+  ++cellsLive;
   // A row for UI Automation: a list item named after the text in it, with its position in the list.
   winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(_native->panel)->listItem = true;
 }
 
 ListCellView::~ListCellView() {
-  --listStats.cellsLive;
+  --cellsLive;
 }
 
 void ListCellView::frameChanged() {
@@ -136,6 +209,12 @@ struct HybridListView::Cell {
   /** Where it is placed in the content. */
   double x = 0;
   double y = 0;
+  /** Shown (Visible), as last set: read on every sync, so not asked of XAML. */
+  bool shown = true;
+  /** The window's place along the scroll axis when the cell was last placed in it. */
+  double windowBase = 0;
+  /** In its pool. */
+  bool pooled = false;
 
   mux::FrameworkElement element() const {
     return view->native().element;
@@ -150,6 +229,50 @@ struct HybridListView::Update {
   std::optional<Callback<void()>> onApplied;
 };
 
+/**
+ Marks a sync running (a scroll then must not sync the cells again) until the scope ends, however it ends. The outermost
+ one gives the sync its budget of row renders, and asks for another sync once it is over if the budget ran out.
+ */
+class HybridListView::SyncScope {
+public:
+  explicit SyncScope(HybridListView& list) : _list(list), _outermost(!list._syncing) {
+    _list._syncing = true;
+    if (_outermost) {
+      _list._bindBudget = kMaxBindsPerSync;
+      _list._budgetExhausted = false;
+    }
+  }
+  ~SyncScope() {
+    release();
+  }
+  /** Ends the scope early. */
+  void release() {
+    if (_released) {
+      return;
+    }
+    _released = true;
+    if (!_outermost) {
+      return;
+    }
+    _list._syncing = false;
+    listStats.mostBindsPerSync = std::max<size_t>(listStats.mostBindsPerSync, static_cast<size_t>(std::max(0, kMaxBindsPerSync - _list._bindBudget)));
+    if (_list._budgetExhausted) {
+      try {
+        _list.scheduleFill();
+      } catch (...) {
+        reportError();
+      }
+    }
+  }
+  SyncScope(const SyncScope&) = delete;
+  SyncScope& operator=(const SyncScope&) = delete;
+
+private:
+  HybridListView& _list;
+  bool _outermost;
+  bool _released = false;
+};
+
 // ------------------------------------------------------------------------------------------- Setup
 HybridListView::HybridListView(const QueueMicrotask& queueMicrotask)
     : WinView(Kind::Scroll), _queueMicrotask(queueMicrotask), _extents(std::make_unique<list::Extents>()) {
@@ -157,9 +280,12 @@ HybridListView::HybridListView(const QueueMicrotask& queueMicrotask)
   auto scroller = _native->scroller;
   // The rows go into a Canvas as large as the content, at their offsets; the panel of a scroll view stays unused.
   controls::Canvas content;
+  markListContent(content);
   content.HorizontalAlignment(mux::HorizontalAlignment::Left);
   content.VerticalAlignment(mux::VerticalAlignment::Top);
   scroller.Content(content);
+  controls::Canvas window;
+  content.Children().Append(window);
   scroller.ZoomMode(controls::ZoomMode::Disabled);
   // A tab stop, so the keyboard scrolls it once it has focus; hit-testable over empty space for the wheel and touch.
   scroller.IsTabStop(true);
@@ -167,9 +293,13 @@ HybridListView::HybridListView(const QueueMicrotask& queueMicrotask)
   automation::AutomationProperties::SetAutomationControlType(scroller, automation::Peers::AutomationControlType::List);
   state->scroller = scroller;
   state->content = content;
+  state->window = window;
   _native->extension = std::move(state);
   updateScrollBars();
-  updateScrollAnchoring();
+  // The list keeps the rows in view in place itself (compensate): the ScrollViewer's anchoring would move the view again
+  // when the list places its rows (foldShift, moveWindow).
+  scroller.VerticalAnchorRatio(NAN);
+  scroller.HorizontalAnchorRatio(NAN);
 }
 
 HybridListView::~HybridListView() = default;
@@ -188,7 +318,7 @@ void HybridListView::attachHandlers() {
         const bool horizontal = self->horizontal();
         const double final = horizontal ? args.FinalView().HorizontalOffset() : args.FinalView().VerticalOffset();
         const double scrollable = horizontal ? viewer.ScrollableWidth() : viewer.ScrollableHeight();
-        self->viewChanging(args.NextView().HorizontalOffset(), args.NextView().VerticalOffset(), scrollable > 0 && final >= scrollable - 0.5);
+        self->viewChanging(args.NextView().HorizontalOffset(), args.NextView().VerticalOffset(), final <= 0.5, scrollable > 0 && final >= scrollable - 0.5);
       } catch (...) {
         reportError();
       }
@@ -232,16 +362,30 @@ void HybridListView::attachHandlers() {
   state.scroller.AddHandler(mux::UIElement::PointerPressedEvent(), state.pressed, true);
   // A programmatic scroll asked before the ScrollViewer was laid out, or clamped to an extent from before the content
   // grew, lands once the extent is there.
-  const auto extentChanged = [weak](mux::DependencyObject const&, mux::DependencyProperty const&) {
-    if (auto self = listOf(weak)) {
-      self->reapplyPending();
+  // The extent also decides which touch drags the list takes (followContent), as for a scroll view.
+  const auto extentChanged = [weak](mux::DependencyObject const& sender, mux::DependencyProperty const&) {
+    try {
+      if (const auto viewer = sender.try_as<controls::ScrollViewer>()) {
+        followContent(viewer);
+      }
+      if (auto self = listOf(weak)) {
+        self->reapplyPending();
+      }
+    } catch (...) {
+      reportError();
     }
   };
   state.scroller.RegisterPropertyChangedCallback(controls::ScrollViewer::ScrollableHeightProperty(), extentChanged);
   state.scroller.RegisterPropertyChangedCallback(controls::ScrollViewer::ScrollableWidthProperty(), extentChanged);
-  state.loaded = state.scroller.Loaded(winrt::auto_revoke, [weak](auto&&, auto&&) {
-    if (auto self = listOf(weak)) {
-      self->reapplyPending();
+  state.loaded = state.scroller.Loaded(winrt::auto_revoke, [weak](IInspectable const& sender, auto&&) {
+    try {
+      // In the tree (again): the scroll views around it may differ.
+      followContent(sender.as<controls::ScrollViewer>());
+      if (auto self = listOf(weak)) {
+        self->scrollerLoaded();
+      }
+    } catch (...) {
+      reportError();
     }
   });
   state.keyDown = state.scroller.KeyDown(winrt::auto_revoke, [weak](auto&&, mux::Input::KeyRoutedEventArgs const& args) {
@@ -259,39 +403,60 @@ void HybridListView::attachHandlers() {
         }
         args.Handled(true);
         break;
+      default:
+        break;
+    }
+  });
+  // The scroll keys, which the ScrollViewer handles. Only when it has the focus itself: a key a control in a row took
+  // (a caret move) scrolled nothing.
+  state.keys = winrt::box_value(mux::Input::KeyEventHandler([weak](IInspectable const& sender, mux::Input::KeyRoutedEventArgs const& args) {
+    auto self = listOf(weak);
+    if (self == nullptr || args.OriginalSource() != sender) {
+      return;
+    }
+    using winrt::Windows::System::VirtualKey;
+    switch (args.Key()) {
+      case VirtualKey::Home:
+        // The ScrollViewer can come to rest short of the start when rows on the way measure themselves: the list
+        // goes the rest of the way (viewChanged).
+        self->userScrolled();
+        self->_headingToStart = true;
+        break;
+      case VirtualKey::End:
+        self->userScrolled();
+        self->_headingToEnd = true;
+        break;
       case VirtualKey::Up:
       case VirtualKey::Down:
       case VirtualKey::Left:
       case VirtualKey::Right:
       case VirtualKey::PageUp:
       case VirtualKey::PageDown:
-      case VirtualKey::Home:
-      case VirtualKey::End:
       case VirtualKey::Space:
         self->userScrolled();
         break;
       default:
         break;
     }
-  });
+  }));
+  state.scroller.AddHandler(mux::UIElement::KeyDownEvent(), state.keys, true);
 }
 
 void HybridListView::updateScrollBars() {
   // Only the scroll axis scrolls; the other is the viewport's, so rows fill it. Hidden keeps the axis scrollable
-  // without its indicator.
+  // without its indicator. Which axis takes touch drags follows the content, as for a scroll view (followContent): a
+  // list with nothing to scroll leaves vertical drags to a scroll view around it, and a vertical list leaves sideways
+  // drags to the pan recognizers in and around it unless a scroll view around it scrolls sideways.
   auto scroller = _native->scroller;
   const auto visibility = [](bool shows) { return shows ? controls::ScrollBarVisibility::Auto : controls::ScrollBarVisibility::Hidden; };
   if (_horizontal) {
-    scroller.HorizontalScrollMode(controls::ScrollMode::Enabled);
     scroller.HorizontalScrollBarVisibility(visibility(_showsHorizontal));
-    scroller.VerticalScrollMode(controls::ScrollMode::Disabled);
     scroller.VerticalScrollBarVisibility(controls::ScrollBarVisibility::Disabled);
   } else {
-    scroller.VerticalScrollMode(controls::ScrollMode::Enabled);
     scroller.VerticalScrollBarVisibility(visibility(_showsVertical));
-    scroller.HorizontalScrollMode(controls::ScrollMode::Disabled);
     scroller.HorizontalScrollBarVisibility(controls::ScrollBarVisibility::Disabled);
   }
+  followContent(scroller);
 }
 
 // ------------------------------------------------------------------------------------------- Properties
@@ -312,22 +477,28 @@ void HybridListView::setOnScroll(const std::optional<OnScroll>& callback) {
 void HybridListView::setHorizontal(bool horizontal) {
   if (_horizontal != horizontal) {
     _lastRange.reset();
+    // The window goes back to the content's origin, along either axis.
+    _windowBase = 0;
+    auto window = listNative(*_native).window;
+    controls::Canvas::SetLeft(window, 0);
+    controls::Canvas::SetTop(window, 0);
   }
   _horizontal = horizontal;
   updateScrollBars();
-  updateScrollAnchoring();
 }
 
 void HybridListView::setAnchorItemId(const std::optional<std::string>& id, const std::optional<double>& alignment) {
   _anchorAlignment = alignment.value_or(0);
   _anchorId = id;
-  updateScrollAnchoring();
   // This runs inside a React commit, where binding rows with `flushSync` is not allowed.
   scheduleApply();
 }
 
 void HybridListView::setEstimatedItemSize(const std::optional<double>& size) {
   const double estimate = size.value_or(44);
+  if (!std::isfinite(estimate) || estimate <= 0) {
+    throw std::invalid_argument("List estimatedItemSize must be a positive, finite number.");
+  }
   if (estimate == _estimate) {
     return;
   }
@@ -376,7 +547,12 @@ void HybridListView::clearDataSource() {
 }
 
 void HybridListView::frameChanged() {
-  scheduleApply();
+  // Called from the layout pass: an error scheduling the apply is reported here instead of thrown into it.
+  try {
+    scheduleApply();
+  } catch (...) {
+    reportError();
+  }
 }
 
 // ------------------------------------------------------------------------------------------- Refresh
@@ -401,10 +577,12 @@ void HybridListView::setRefreshControl(const Callback<void()>& onRefresh, bool r
     auto surface = _native->surface;
     uint32_t at = 0;
     if (surface.Children().IndexOf(state.scroller, at)) {
+      const auto keep = keepThroughReparent();
       surface.Children().RemoveAt(at);
       controls::RefreshContainer container;
       container.Content(state.scroller);
       surface.Children().InsertAt(at, container);
+      restoreAfterReparent(keep);
       std::weak_ptr<WinView> weak = sharedView();
       state.refreshRequested = container.RefreshRequested(winrt::auto_revoke, [weak](auto&&, controls::RefreshRequestedEventArgs const& args) {
         // The list's own indicator shows the refresh from here on, while JS says it runs.
@@ -435,14 +613,40 @@ void HybridListView::clearRefreshControl() {
       auto surface = _native->surface;
       uint32_t at = 0;
       if (surface.Children().IndexOf(state.refresh, at)) {
+        const auto keep = keepThroughReparent();
         surface.Children().RemoveAt(at);
         state.refresh.Content(nullptr);
         surface.Children().InsertAt(at, state.scroller);
+        restoreAfterReparent(keep);
       }
       state.refresh = nullptr;
     }
   }
   updateRefreshIndicator();
+}
+
+HybridListView::Reparent HybridListView::keepThroughReparent() const {
+  return {_offset, focusWithin(_native->scroller)};
+}
+
+void HybridListView::restoreAfterReparent(const Reparent& kept) {
+  // The ScrollViewer left the tree and came back in a new parent: the view goes back where it was once it is loaded
+  // again (reapplyPending), and the keyboard focus it had comes back to it.
+  if (kept.offset > 0.5) {
+    _offset = kept.offset;
+    _pendingOffset = kept.offset;
+    _pendingRetries = 0;
+  }
+  _refocus = kept.focused;
+  ++listStats.reparents;
+}
+
+void HybridListView::scrollerLoaded() {
+  if (_refocus) {
+    _refocus = false;
+    _native->scroller.Focus(mux::FocusState::Programmatic);
+  }
+  reapplyPending();
 }
 
 void HybridListView::updateRefreshIndicator() {
@@ -473,6 +677,7 @@ void HybridListView::updateRefreshIndicator() {
 }
 
 void HybridListView::refreshRequested() {
+  ++listStats.refreshRequests;
   if (!_refreshConfigured || _refreshing || !_onRefresh.has_value()) {
     return;
   }
@@ -572,6 +777,7 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
     _lastRange.reset();
     _measured.clear();
     *_extents = list::Extents();
+    _shift = 0;
     disposeCells();
     updateContentSize();
     scrollProgrammatically(0);
@@ -579,18 +785,23 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
   }
 
   const auto previous = _snapshot;
-  const auto& target = *update.snapshot;
-  _snapshot = update.snapshot;
+  // Held here: a row render may clear the data source (it unmounts the list, or gives it another one), which resets
+  // `_snapshot` at once (clearDataSource).
+  const auto snapshot = update.snapshot;
+  const auto& target = *snapshot;
+  _snapshot = snapshot;
   _renderer = update.renderer;
   _onApplied = update.onApplied;
   _lastRange.reset();
   const bool animate = update.animated && HybridAnimator::animationsEnabled() && previous != nullptr;
+  const bool countChanged = previous == nullptr || previous->count() != target.count();
 
   // The cells shown now, by row id, with where they are.
   std::unordered_map<std::string, std::shared_ptr<Cell>> oldCells;
   std::unordered_map<std::string, std::pair<double, double>> oldPlaces;
   for (auto& [index, cell] : _active) {
-    if (cell->itemId.has_value()) {
+    // A second cell with an id (JS keeps ids unique) goes back to its pool rather than stay on screen unowned.
+    if (cell->itemId.has_value() && oldCells.count(*cell->itemId) == 0) {
       oldPlaces[*cell->itemId] = {cell->x, cell->y};
       oldCells[*cell->itemId] = cell;
     } else {
@@ -598,7 +809,7 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
     }
   }
   // Until the rows are bound and placed, a scroll (the anchor or clamp below) must not sync the cells.
-  _syncing = true;
+  SyncScope syncing(*this);
   _active.clear();
   *_extents = makeExtents();
   updateContentSize();
@@ -614,7 +825,8 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
   std::unordered_map<size_t, std::shared_ptr<Cell>> kept;
   for (auto& [id, cell] : oldCells) {
     if (const auto index = target.indexOf(id, cell->index)) {
-      if (range.has_value() && *index >= range->first && *index <= range->second && cell->type == target.type(*index)) {
+      if (range.has_value() && *index >= range->first && *index <= range->second && cell->type == target.type(*index) &&
+          !target.collapsed(*index, _horizontal)) {
         kept[*index] = cell;
       } else {
         recycle(cell);
@@ -625,29 +837,71 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
       recycle(cell);
     }
   }
+  // The data source was cleared during a row render: every cell goes back to its pool for the clear to dispose, and
+  // nothing reads this snapshot again.
+  const auto cleared = [&] {
+    if (_snapshot == snapshot) {
+      return false;
+    }
+    for (auto& [index, cell] : _active) {
+      recycle(cell);
+    }
+    _active.clear();
+    for (auto& [id, cell] : oldCells) {
+      recycle(cell);
+    }
+    for (const auto& cell : outgoing) {
+      recycle(cell);
+    }
+    return true;
+  };
 
   std::vector<std::shared_ptr<Cell>> inserted;
   bool extentChanged = false;
   if (range.has_value()) {
     for (size_t index = range->first; index <= range->second; ++index) {
+      if (target.collapsed(index, _horizontal)) {
+        continue;
+      }
       const bool isNew = animate && !previous->indexOf(target.id(index), index).has_value();
       if (const auto found = kept.find(index); found != kept.end()) {
         const auto& cell = found->second;
-        _active[index] = cell;
         const bool rebind = crossAxisChanged || cell->version != target.version(index) || cell->index != index || cell->cross != _crossAxis ||
                             cell->explicitWidth != target.width(index) || cell->explicitHeight != target.height(index);
-        if (rebind && std::abs(bind(*cell, index)) > 0.25) {
+        if (!rebind) {
+          _active[index] = cell;
+          if (countChanged) {
+            // Its position is the same; the number of rows UI Automation reads with it is not.
+            automation::AutomationProperties::SetSizeOfSet(cell->element(), static_cast<int32_t>(target.count()));
+          }
+          continue;
+        }
+        if (_bindBudget <= 0) {
+          // Bound on the next turn (scheduleFill), into a cell from the pool.
+          _budgetExhausted = true;
+          recycle(cell);
+          continue;
+        }
+        _active[index] = cell;
+        if (std::abs(bind(*cell, index, snapshot)) > 0.25) {
           extentChanged = true;
         }
       } else {
+        if (_bindBudget <= 0) {
+          _budgetExhausted = true;
+          continue;
+        }
         auto cell = dequeue(target.type(index));
         _active[index] = cell;
-        if (std::abs(bind(*cell, index)) > 0.25) {
+        if (std::abs(bind(*cell, index, snapshot)) > 0.25) {
           extentChanged = true;
         }
         if (isNew) {
           inserted.push_back(cell);
         }
+      }
+      if (cleared()) {
+        return;
       }
     }
   }
@@ -660,8 +914,11 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
   } else {
     clamped = clampOffset();
   }
-  if (bindUntilViewportFilled()) {
+  if (bindUntilViewportFilled(snapshot)) {
     extentChanged = true;
+  }
+  if (cleared()) {
+    return;
   }
   // The anchor and clamp scrolls may have moved the range off some of the rows bound above.
   recycleOutside(desiredRange());
@@ -673,18 +930,23 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
   auto& state = listNative(*_native);
   state.stopAnimations();
   std::vector<std::pair<std::shared_ptr<Cell>, std::pair<double, double>>> moved;
+  if (!_active.empty()) {
+    moveWindow(rowStart(_active.begin()->first));
+  }
   for (auto& [index, cell] : _active) {
-    placeCell(*cell, index);
+    placeCell(*cell, index, rowStart(index), target);
     if (animate) {
       if (const auto old = oldPlaces.find(target.id(index)); old != oldPlaces.end() && (old->second.first != cell->x || old->second.second != cell->y)) {
         moved.push_back({cell, old->second});
       }
     }
   }
-  _syncing = false;
-  if (!_anchorId.has_value() && !extentChanged && !clamped) {
+  const bool exhausted = _budgetExhausted;
+  syncing.release();
+  if (!_anchorId.has_value() && !extentChanged && !clamped && !exhausted) {
     const auto finalRange = desiredRange();
     _lastRange = finalRange == range ? finalRange : std::nullopt;
+    _lastRangeActive = _active.size();
   } else {
     _lastRange.reset();
   }
@@ -794,13 +1056,20 @@ void HybridListView::updateContentLayout(bool crossAxisChanged) {
   }
   if (crossAxisChanged) {
     _lastRange.reset();
-    _syncing = true;
-    for (auto& [index, cell] : _active) {
-      if (index < _snapshot->count()) {
-        bind(*cell, index);
+    const auto snapshot = _snapshot;
+    {
+      SyncScope syncing(*this);
+      // Copied: a row render may clear the data source, which disposes the cells (and the map) on the next apply.
+      std::vector<std::pair<size_t, std::shared_ptr<Cell>>> cells(_active.begin(), _active.end());
+      for (auto& [index, cell] : cells) {
+        if (index < snapshot->count()) {
+          bind(*cell, index, snapshot);
+        }
+        if (_snapshot != snapshot) {
+          return;
+        }
       }
     }
-    _syncing = false;
     updateContentSize();
   }
   if (_anchorId.has_value()) {
@@ -832,6 +1101,7 @@ void HybridListView::cellResized(ListCellView& view, double previousWidth, doubl
     return;
   }
   _measured[_snapshot->id(index)] = extent;
+  compensate(index, extent - _extents->extent(index));
   _extents->set(index, extent);
   _lastRange.reset();
   if (_sizeRepositionScheduled) {
@@ -859,12 +1129,15 @@ void HybridListView::cellResized(ListCellView& view, double previousWidth, doubl
 }
 
 // ------------------------------------------------------------------------------------------- Scrolling
-void HybridListView::viewChanging(double x, double y, bool towardEnd) {
+void HybridListView::viewChanging(double x, double y, bool towardStart, bool towardEnd) {
   if (_pendingOffset.has_value()) {
     return;
   }
-  // Kept for the whole motion: the ScrollViewer's anchoring shifts its final view as rows on the way measure themselves.
-  _headingToEnd = _headingToEnd || towardEnd;
+  releaseAnchorIfMoved(_horizontal ? x : y);
+  // Kept for the whole motion: rows on the way that measure themselves move the end it heads for.
+  _headingToEnd = (_headingToEnd || towardEnd) && !towardStart;
+  // Also kept: rows measured on the way to the start move it (the ScrollViewer can come to rest short of it).
+  _headingToStart = (_headingToStart || towardStart) && !towardEnd;
   // The offset of the coming frame: the rows are there when it renders. The ScrollViewer moves the view: no
   // programmatic scroll may cut that short.
   _offset = _horizontal ? x : y;
@@ -875,9 +1148,10 @@ void HybridListView::viewChanged(double x, double y, bool final) {
   const double main = _horizontal ? x : y;
   if (_pendingOffset.has_value()) {
     if (final) {
-      if (std::abs(main - *_pendingOffset) <= 0.5) {
+      if (std::abs(main - *_pendingOffset) <= landing(*_pendingOffset)) {
         _pendingOffset.reset();
-      } else if (_pendingRetries < kPendingRetries && *_pendingOffset <= maxOffset() + 0.5) {
+        settleShift();
+      } else if (_pendingRetries < kPendingRetries && *_pendingOffset <= maxOffset() + landing(*_pendingOffset)) {
         // Clamped to an extent from before the content grew: ask again.
         ++_pendingRetries;
         const double target = *_pendingOffset;
@@ -890,16 +1164,29 @@ void HybridListView::viewChanged(double x, double y, bool final) {
       }
     }
   } else {
+    releaseAnchorIfMoved(main);
     _offset = main;
     syncVisibleCells();
     // The ScrollViewer went to the end (End, a fling, a scroll bar drag to the bottom); the rows measured on the way
-    // moved it. The view goes to the end the content has now.
+    // moved it, by more than a viewport too (End from the top binds rows all the way). The view goes to the end the
+    // content has now.
     if (final && _headingToEnd) {
       _headingToEnd = false;
-      if (!_anchorId.has_value() && std::abs(_offset - maxOffset()) > 0.5 && _offset >= maxOffset() - viewportLength()) {
+      if (!_anchorId.has_value() && std::abs(_offset - maxOffset()) > 0.5) {
         scrollProgrammatically(maxOffset());
         syncVisibleCells();
       }
+    }
+    if (final && _headingToStart) {
+      _headingToStart = false;
+      if (!_anchorId.has_value() && _offset > 0.5) {
+        foldShift(false);
+        scrollProgrammatically(0);
+        syncVisibleCells();
+      }
+    }
+    if (final) {
+      settleShift();
     }
   }
   if (x == _reportedX && y == _reportedY) {
@@ -918,7 +1205,17 @@ void HybridListView::viewChanged(double x, double y, bool final) {
 void HybridListView::userScrolled() {
   _anchorId.reset();
   _pendingOffset.reset();
-  updateScrollAnchoring();
+  _headingToEnd = false;
+  _headingToStart = false;
+}
+
+void HybridListView::releaseAnchorIfMoved(double offset) {
+  // Anchored, the list moves the view itself (scrollProgrammatically, which waits for its offset to land). A move it
+  // did not ask for is the user's: a scroll key the ScrollViewer handled, UI Automation's Scroll pattern, a row brought
+  // into view as the focus moved into it. Not a clamp: the ScrollViewer keeps the view in a content that shrank.
+  if (_anchorId.has_value() && std::abs(offset - _offset) > 0.5 && _offset <= maxOffset() + 0.5) {
+    userScrolled();
+  }
 }
 
 void HybridListView::reapplyPending() {
@@ -928,21 +1225,11 @@ void HybridListView::reapplyPending() {
   auto scroller = _native->scroller;
   const double current = _horizontal ? scroller.HorizontalOffset() : scroller.VerticalOffset();
   const double scrollable = _horizontal ? scroller.ScrollableWidth() : scroller.ScrollableHeight();
-  if (std::abs(current - *_pendingOffset) <= 0.5 || *_pendingOffset > scrollable + 0.5) {
+  if (std::abs(current - *_pendingOffset) <= landing(*_pendingOffset) || *_pendingOffset > scrollable + landing(scrollable)) {
     return;
   }
   const double target = *_pendingOffset;
   _horizontal ? scroller.ChangeView(target, nullptr, nullptr, true) : scroller.ChangeView(nullptr, target, nullptr, true);
-}
-
-void HybridListView::updateScrollAnchoring() {
-  // Rows that measure differently from their estimate above the viewport would move the rows in view. The ScrollViewer's
-  // own anchoring keeps the cell in view where it was, also while it animates or the user pans (a programmatic scroll
-  // there would cancel that). An anchor row positions the list itself instead.
-  auto scroller = _native->scroller;
-  const double ratio = _anchorId.has_value() ? NAN : 0.0;
-  scroller.VerticalAnchorRatio(_horizontal ? NAN : ratio);
-  scroller.HorizontalAnchorRatio(_horizontal ? ratio : NAN);
 }
 
 void HybridListView::scrollProgrammatically(double offset) {
@@ -956,11 +1243,16 @@ void HybridListView::scrollProgrammatically(double offset) {
   _offset = clamped;
   _pendingOffset = clamped;
   _pendingRetries = 0;
+  // Where the view goes now: a motion toward the end or the start that was under way is over.
+  _headingToEnd = false;
+  _headingToStart = false;
   _horizontal ? scroller.ChangeView(clamped, nullptr, nullptr, true) : scroller.ChangeView(nullptr, clamped, nullptr, true);
 }
 
 void HybridListView::scrollTo(double offset, bool animated) {
   _anchorId.reset();
+  // An offset from code is one in the content without the shift.
+  foldShift(false);
   if (!animated) {
     scrollProgrammatically(offset);
     syncVisibleCells();
@@ -1001,7 +1293,9 @@ bool HybridListView::scrollToAnchorOnly() {
   if (!index.has_value()) {
     return false;
   }
-  const double origin = leadingPadding() + _extents->prefixSum(*index);
+  // The anchor moves the view anyway: the content's start goes back to its place first.
+  foldShift(false);
+  const double origin = rowStart(*index);
   const double extent = _extents->extent(*index);
   const double viewport = viewportLength() - leadingPadding() - trailingPadding();
   const double desired = origin - leadingPadding() - (viewport - extent) * _anchorAlignment;
@@ -1017,22 +1311,28 @@ void HybridListView::syncVisibleCells(bool atRest) {
   if (_snapshot == nullptr || _snapshot->empty() || _viewportWidth <= 0 || _viewportHeight <= 0 || _syncing) {
     return;
   }
+  const auto snapshot = _snapshot;
   // At the end (End, a fling to the bottom): rows measured there move the end, and the view stays at it.
   const bool atEnd = atRest && !_anchorId.has_value() && maxOffset() > 0 && _offset >= maxOffset() - 1;
   const auto initial = desiredRange();
-  if (initial == _lastRange && _active.size() == (initial.has_value() ? initial->second - initial->first + 1 : 0)) {
-    _lastSyncOffset = _offset - leadingPadding();
+  if (initial == _lastRange && _active.size() == _lastRangeActive) {
+    _lastSyncOffset = _offset - leadingPadding() - _shift;
     return;
   }
   const auto start = std::chrono::steady_clock::now();
-  _syncing = true;
+  SyncScope syncing(*this);
   // Recycle the cells that left the range and bind the rows that came in. Rows that measure shorter than their estimate
   // leave the range short of the viewport's end, so again with the range the measured extents give.
   auto range = initial;
   bool extentChanged = false;
   recycleOutside(range);
   for (int pass = 0; pass < kMaxBindPasses && range.has_value(); ++pass) {
-    if (!bindMissing(*range)) {
+    const bool changed = bindMissing(*range, snapshot);
+    if (_snapshot != snapshot) {
+      // Cleared by a row render: the clear disposes the cells.
+      return;
+    }
+    if (!changed) {
       break;
     }
     extentChanged = true;
@@ -1040,15 +1340,20 @@ void HybridListView::syncVisibleCells(bool atRest) {
     recycleOutside(range);
   }
   if (range.has_value()) {
+    // One prefix sum for the range, then a running offset.
+    double main = rowStart(range->first);
+    moveWindow(main);
     for (size_t index = range->first; index <= range->second; ++index) {
       if (const auto found = _active.find(index); found != _active.end()) {
-        placeCell(*found->second, index);
+        placeCell(*found->second, index, main, *snapshot);
       }
+      main += _extents->extent(index);
     }
   }
-  _lastRange = extentChanged ? std::nullopt : range;
-  _lastSyncOffset = _offset - leadingPadding();
-  _syncing = false;
+  _lastRange = extentChanged || _budgetExhausted ? std::nullopt : range;
+  _lastRangeActive = _active.size();
+  _lastSyncOffset = _offset - leadingPadding() - _shift;
+  syncing.release();
   if (atEnd && extentChanged && std::abs(_offset - maxOffset()) > 0.5) {
     scrollProgrammatically(maxOffset());
     syncVisibleCells();
@@ -1057,6 +1362,31 @@ void HybridListView::syncVisibleCells(bool atRest) {
   ++listStats.syncs;
   listStats.syncMicroseconds += elapsed;
   listStats.longestSyncMicroseconds = std::max(listStats.longestSyncMicroseconds, elapsed);
+}
+
+void HybridListView::scheduleFill() {
+  if (_fillScheduled) {
+    return;
+  }
+  _fillScheduled = true;
+  ++listStats.deferredFills;
+  std::weak_ptr<WinView> weak = sharedView();
+  winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue([weak] {
+    auto self = listOf(weak);
+    if (self == nullptr) {
+      return;
+    }
+    try {
+      self->_fillScheduled = false;
+      self->_lastRange.reset();
+      if (self->_anchorId.has_value()) {
+        self->alignToAnchor(false);
+      }
+      self->syncVisibleCells();
+    } catch (...) {
+      reportError();
+    }
+  });
 }
 
 void HybridListView::recycleOutside(const std::optional<Range>& range) {
@@ -1070,35 +1400,45 @@ void HybridListView::recycleOutside(const std::optional<Range>& range) {
   }
 }
 
-bool HybridListView::bindMissing(const Range& range) {
+bool HybridListView::bindMissing(const Range& range, const std::shared_ptr<list::Snapshot>& snapshot) {
   bool extentChanged = false;
   for (size_t index = range.first; index <= range.second; ++index) {
-    if (_active.count(index) != 0) {
+    if (_active.count(index) != 0 || snapshot->collapsed(index, _horizontal)) {
       continue;
     }
-    auto cell = dequeue(_snapshot->type(index));
+    if (_bindBudget <= 0) {
+      // The rest bind on the next turn (SyncScope, scheduleFill).
+      _budgetExhausted = true;
+      break;
+    }
+    auto cell = dequeue(snapshot->type(index));
     _active[index] = cell;
-    extentChanged = std::abs(bind(*cell, index)) > 0.25 || extentChanged;
+    extentChanged = std::abs(bind(*cell, index, snapshot)) > 0.25 || extentChanged;
+    if (_snapshot != snapshot) {
+      return false;
+    }
   }
   if (!extentChanged) {
     return false;
   }
-  // Rows above the viewport that changed size would move the rows in view: the ScrollViewer's anchoring keeps those
-  // where they are once the cells are placed (updateScrollAnchoring), as macOS does by moving the offset.
+  // Rows above the viewport that changed size moved the content's start instead (compensate in bind).
   updateContentSize();
   return true;
 }
 
-bool HybridListView::bindUntilViewportFilled() {
-  if (_snapshot == nullptr || _snapshot->empty()) {
+bool HybridListView::bindUntilViewportFilled(const std::shared_ptr<list::Snapshot>& snapshot) {
+  if (snapshot->empty()) {
     return false;
   }
-  const bool wasSyncing = _syncing;
-  _syncing = true;
+  SyncScope syncing(*this);
   bool extentChanged = false;
   for (int pass = 0; pass < kMaxBindPasses; ++pass) {
     const auto range = desiredRange();
-    if (!range.has_value() || !bindMissing(*range)) {
+    if (!range.has_value()) {
+      break;
+    }
+    const bool changed = bindMissing(*range, snapshot);
+    if (_snapshot != snapshot || !changed) {
       break;
     }
     extentChanged = true;
@@ -1106,7 +1446,6 @@ bool HybridListView::bindUntilViewportFilled() {
       scrollToAnchorOnly();
     }
   }
-  _syncing = wasSyncing;
   if (extentChanged) {
     _lastRange.reset();
   }
@@ -1114,7 +1453,7 @@ bool HybridListView::bindUntilViewportFilled() {
 }
 
 // ------------------------------------------------------------------------------------------- Cells
-double HybridListView::bind(Cell& cell, size_t index) {
+double HybridListView::bind(Cell& cell, size_t index, const std::shared_ptr<list::Snapshot>& held) {
   _binding = &cell;
   struct Reset {
     Cell*& binding;
@@ -1122,7 +1461,7 @@ double HybridListView::bind(Cell& cell, size_t index) {
       binding = nullptr;
     }
   } reset{_binding};
-  const auto& snapshot = *_snapshot;
+  const auto& snapshot = *held;
   const auto& itemId = snapshot.id(index);
   const auto explicitWidth = snapshot.width(index);
   const auto explicitHeight = snapshot.height(index);
@@ -1150,6 +1489,7 @@ double HybridListView::bind(Cell& cell, size_t index) {
   const auto element = cell.element();
   automation::AutomationProperties::SetPositionInSet(element, static_cast<int32_t>(index + 1));
   automation::AutomationProperties::SetSizeOfSet(element, static_cast<int32_t>(snapshot.count()));
+  --_bindBudget;
   if (_renderer.has_value()) {
     ++listStats.binds;
     // Copied: the render may clear the data source.
@@ -1160,7 +1500,8 @@ double HybridListView::bind(Cell& cell, size_t index) {
       reportError();
     }
   }
-  if (_snapshot == nullptr || index >= _snapshot->count()) {
+  if (_snapshot != held) {
+    // Cleared (or replaced) during the render: the caller stops; the extents are the next snapshot's.
     return 0;
   }
   const double previous = _extents->extent(index);
@@ -1177,17 +1518,22 @@ double HybridListView::bind(Cell& cell, size_t index) {
   }
   const double delta = next - previous;
   if (std::abs(delta) > 0.25) {
+    compensate(index, delta);
     _extents->set(index, next);
   }
   return delta;
 }
 
 std::shared_ptr<HybridListView::Cell> HybridListView::dequeue(const std::string& type) {
+  auto& state = listNative(*_native);
   auto& pool = _pools[type];
   if (!pool.empty()) {
     auto cell = std::move(pool.back());
     pool.pop_back();
+    cell->pooled = false;
+    // Shown before the render, as a new cell is.
     cell->element().Visibility(mux::Visibility::Visible);
+    cell->shown = true;
     return cell;
   }
   auto cell = std::make_shared<Cell>();
@@ -1195,35 +1541,46 @@ std::shared_ptr<HybridListView::Cell> HybridListView::dequeue(const std::string&
   cell->view->list = sharedView();
   cell->type = type;
   cell->id = _nextCellId++;
-  auto& state = listNative(*_native);
-  state.content.Children().Append(cell->element());
-  state.scroller.RegisterAnchorCandidate(cell->element());
+  state.window.Children().Append(cell->element());
   return cell;
 }
 
 void HybridListView::recycle(const std::shared_ptr<Cell>& cell) {
+  if (cell->pooled) {
+    return;
+  }
+  cell->pooled = true;
   cell->itemId.reset();
   cell->index.reset();
   cell->version.reset();
   cell->cross = -1;
   cell->explicitWidth.reset();
   cell->explicitHeight.reset();
+  auto& state = listNative(*_native);
   const auto element = cell->element();
+  // The next row it shows must not take over what happened in this one: its fade or slide, a press under way (it would
+  // end as a tap on that row), the keyboard focus (typing would go into that row).
+  state.stopAnimationsOf(element);
+  if (focusWithin(element)) {
+    state.scroller.Focus(mux::FocusState::Programmatic);
+  }
+  GestureTracker::detached(*cell->view);
   element.Opacity(1);
   element.Translation({0, 0, 0});
   element.Visibility(mux::Visibility::Collapsed);
+  cell->shown = false;
   _pools[cell->type].push_back(cell);
 }
 
 void HybridListView::disposeCells() {
-  auto content = listNative(*_native).content;
-  auto scroller = _native->scroller;
-  const auto remove = [&content, &scroller](const std::shared_ptr<Cell>& cell) {
-    scroller.UnregisterAnchorCandidate(cell->element());
+  auto content = listNative(*_native).window;
+  const auto remove = [&content](const std::shared_ptr<Cell>& cell) {
     uint32_t at = 0;
     if (content.Children().IndexOf(cell->element(), at)) {
       content.Children().RemoveAt(at);
     }
+    // A press under way on it ends (its views have no parent to put them back).
+    GestureTracker::detached(*cell->view);
     cell->view->list.reset();
   };
   for (auto& [index, cell] : _active) {
@@ -1242,36 +1599,108 @@ void HybridListView::disposeCells() {
   _pools.clear();
 }
 
-void HybridListView::placeCell(Cell& cell, size_t index) {
+void HybridListView::placeCell(Cell& cell, size_t index, double main, const list::Snapshot& snapshot) {
   double place[4];
-  cellFrame(index, leadingPadding() + _extents->prefixSum(index), _extents->extent(index), place);
+  cellFrame(index, main, _extents->extent(index), place, snapshot);
   const auto element = cell.element();
-  if (cell.x != place[0] || element.Visibility() != mux::Visibility::Visible) {
-    controls::Canvas::SetLeft(element, place[0]);
+  const bool moved = cell.windowBase != _windowBase || !cell.shown;
+  // In the window: its offset along the scroll axis from the window's place.
+  if (cell.x != place[0] || moved) {
+    controls::Canvas::SetLeft(element, _horizontal ? place[0] - _windowBase : place[0]);
   }
-  if (cell.y != place[1] || element.Visibility() != mux::Visibility::Visible) {
-    controls::Canvas::SetTop(element, place[1]);
+  if (cell.y != place[1] || moved) {
+    controls::Canvas::SetTop(element, _horizontal ? place[1] : place[1] - _windowBase);
   }
+  cell.windowBase = _windowBase;
   cell.x = place[0];
   cell.y = place[1];
-  element.Visibility(mux::Visibility::Visible);
+  if (!cell.shown) {
+    element.Visibility(mux::Visibility::Visible);
+    cell.shown = true;
+  }
 }
 
-void HybridListView::cellFrame(size_t index, double main, double extent, double place[4]) const {
+void HybridListView::moveWindow(double main) {
+  if (std::abs(main - _windowBase) <= kWindowReach) {
+    return;
+  }
+  _windowBase = std::floor(main / kWindowStep) * kWindowStep;
+  ++listStats.windowMoves;
+  auto window = listNative(*_native).window;
+  controls::Canvas::SetLeft(window, _horizontal ? _windowBase : 0);
+  controls::Canvas::SetTop(window, _horizontal ? 0 : _windowBase);
+}
+
+void HybridListView::cellFrame(size_t index, double main, double extent, double place[4], const list::Snapshot& snapshot) const {
   if (_horizontal) {
     place[0] = main;
     place[1] = _padding.top;
     place[2] = extent;
-    place[3] = _snapshot->height(index).value_or(_crossAxis);
+    place[3] = snapshot.height(index).value_or(_crossAxis);
   } else {
     place[0] = _padding.left;
     place[1] = main;
-    place[2] = _snapshot->width(index).value_or(_crossAxis);
+    place[2] = snapshot.width(index).value_or(_crossAxis);
     place[3] = extent;
   }
 }
 
 // ------------------------------------------------------------------------------------------- Geometry
+double HybridListView::rowStart(size_t index) const {
+  return leadingPadding() + _shift + _extents->prefixSum(index);
+}
+
+void HybridListView::compensate(size_t index, double delta) {
+  // A row that starts above the view's leading edge grows or shrinks toward the content's start: the rows in view stay
+  // where they are, also while the ScrollViewer animates or the user pans (a programmatic scroll would cut that short).
+  // The content's start moves instead, until the view comes to rest (settleShift). Anchored, the anchor places the view.
+  if (!_anchorId.has_value() && rowStart(index) < _offset - 0.25) {
+    _shift -= delta;
+  }
+}
+
+void HybridListView::settleShift() {
+  if (_shift == 0 || _anchorId.has_value() || _snapshot == nullptr) {
+    return;
+  }
+  // Only near the content's start, where the shift shows (rows cut off above it, or a gap). Elsewhere a fold would be a
+  // programmatic scroll at every rest, cutting short the next wheel notch.
+  if (_offset > std::abs(_shift) + 2 * viewportLength()) {
+    return;
+  }
+  // At the start (Home, a fling to the top) the view goes to the first row; otherwise it stays on the rows it shows.
+  foldShift(_offset > 0.5);
+}
+
+void HybridListView::foldShift(bool keepView) {
+  if (_shift == 0 || _snapshot == nullptr) {
+    return;
+  }
+  const double shift = _shift;
+  _shift = 0;
+  ++listStats.shiftsFolded;
+  updateContentSize();
+  // The rows go to their places without the shift; the view goes with them (nothing moves on screen), or, at the start of
+  // the content, to the first row.
+  for (auto& [index, cell] : _active) {
+    placeCell(*cell, index, rowStart(index), *_snapshot);
+  }
+  for (const auto& cell : _outgoing) {
+    auto& main = _horizontal ? cell->x : cell->y;
+    main -= shift;
+    _horizontal ? controls::Canvas::SetLeft(cell->element(), main - cell->windowBase) : controls::Canvas::SetTop(cell->element(), main - cell->windowBase);
+  }
+  _lastRange.reset();
+  _lastSyncOffset -= shift;
+  if (keepView) {
+    scrollProgrammatically(_offset - shift);
+  } else if (!_anchorId.has_value() && _offset <= 0.5) {
+    scrollProgrammatically(0);
+  }
+  // The rows for where the view is now (a sync running, or the scroll after this, does it otherwise).
+  syncVisibleCells();
+}
+
 double HybridListView::leadingPadding() const {
   return _horizontal ? _padding.left : _padding.top;
 }
@@ -1289,7 +1718,7 @@ double HybridListView::maxOffset() const {
 }
 
 void HybridListView::updateContentSize() {
-  const double length = leadingPadding() + _extents->total() + trailingPadding();
+  const double length = leadingPadding() + _shift + _extents->total() + trailingPadding();
   double width = 0;
   double height = 0;
   if (_horizontal) {
@@ -1304,6 +1733,18 @@ void HybridListView::updateContentSize() {
   }
   _contentWidth = width;
   _contentHeight = height;
+  if (length > kPreciseLength && !_lengthReported) {
+    _lengthReported = true;
+    ++listStats.lengthReports;
+    char message[400];
+    std::snprintf(message, sizeof(message),
+                  "This List's content is %.0f points long. Windows scrolls and places content precisely up to 16,777,216 points (WinUI keeps "
+                  "positions in 32-bit floats); past that, scrolling moves in steps of 2 points or more. Keep a list shorter (sections, paging).",
+                  length);
+    GlobalErrorHandler::reportError(ErrorSource::UICallback, std::make_exception_ptr(std::length_error(message)));
+  } else if (length <= kPreciseLength) {
+    _lengthReported = false;
+  }
   auto content = listNative(*_native).content;
   content.Width(width);
   content.Height(height);
@@ -1345,7 +1786,7 @@ std::optional<HybridListView::Range> HybridListView::desiredRange() const {
   if (viewport <= 0) {
     return std::nullopt;
   }
-  const double start = _offset - leadingPadding();
+  const double start = _offset - leadingPadding() - _shift;
   const double end = start + viewport;
   // A big jump in one frame (a scroll bar drag, a far anchor) binds only the viewport, without the rows around it.
   const double overscan = std::abs(start - _lastSyncOffset) > viewport * 0.6 ? 0.0 : std::min(120.0, std::max(64.0, viewport * 0.18));
@@ -1357,11 +1798,11 @@ std::optional<HybridListView::Range> HybridListView::desiredRange() const {
   return Range{*first, std::min(_extents->count() - 1, std::max(*first, *last))};
 }
 
-std::optional<HybridListView::Range> HybridListView::visibleRange() const {
+std::optional<HybridListView::Range> HybridListView::visibleRange(double offset) const {
   if (_extents->count() == 0 || viewportLength() <= 0) {
     return std::nullopt;
   }
-  const double start = _offset - leadingPadding();
+  const double start = offset - leadingPadding() - _shift;
   const double end = start + viewportLength();
   if (end <= 0 || start >= _extents->total()) {
     return std::nullopt;
@@ -1383,7 +1824,7 @@ HybridListView::Metrics HybridListView::metrics() const {
     metrics.pooled += pool.size();
   }
   metrics.outgoing = _outgoing.size();
-  metrics.mounted = listNative(*_native).content.Children().Size();
+  metrics.mounted = listNative(*_native).window.Children().Size();
   metrics.horizontal = _horizontal;
   auto scroller = _native->scroller;
   metrics.offset = _horizontal ? scroller.HorizontalOffset() : scroller.VerticalOffset();
@@ -1394,10 +1835,15 @@ HybridListView::Metrics HybridListView::metrics() const {
   metrics.refreshing = _refreshing;
   const auto& state = listNative(*_native);
   metrics.refreshShown = state.ring != nullptr && state.ring.Visibility() == mux::Visibility::Visible && state.ring.IsActive();
-  if (const auto visible = visibleRange()) {
+  // The rows the ScrollViewer shows (its offset), not the ones the list synced for.
+  if (const auto visible = visibleRange(metrics.offset)) {
     metrics.firstVisible = static_cast<int64_t>(visible->first);
     metrics.lastVisible = static_cast<int64_t>(visible->second);
     for (size_t index = visible->first; index <= visible->second; ++index) {
+      if (_snapshot != nullptr && index < _snapshot->count() && _snapshot->collapsed(index, _horizontal)) {
+        // Nothing to show.
+        continue;
+      }
       const auto found = _active.find(index);
       if (found == _active.end()) {
         ++metrics.blank;
@@ -1405,10 +1851,17 @@ HybridListView::Metrics HybridListView::metrics() const {
       }
       const auto& cell = *found->second;
       const auto& size = cell.view->frame();
-      const double expected = leadingPadding() + _extents->prefixSum(index);
+      const double expected = rowStart(index);
       const double placed = _horizontal ? cell.x : cell.y;
       if (cell.element().Visibility() != mux::Visibility::Visible || size.width <= 0 || size.height <= 0 || std::abs(placed - expected) > 0.5) {
         ++metrics.blank;
+      }
+    }
+  }
+  for (const auto& [element, animation] : state.animations) {
+    for (const auto& [type, pool] : _pools) {
+      for (const auto& cell : pool) {
+        metrics.pooledAnimating += cell->element() == element ? 1 : 0;
       }
     }
   }
@@ -1429,7 +1882,10 @@ double HybridListView::cellOffset(size_t index) const {
 }
 
 HybridListView::Stats HybridListView::stats() {
-  return listStats;
+  auto stats = listStats;
+  stats.cellsCreated = cellsCreated.load();
+  stats.cellsLive = cellsLive.load();
+  return stats;
 }
 
 void HybridListView::resetSyncTiming() {

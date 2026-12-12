@@ -92,6 +92,11 @@ public:
     value = horizontal ? _width : _height;
     return horizontal ? _uniformWidth : _uniformHeight;
   }
+  /** Whether row `index` has an explicit extent of 0 along the axis: it shows nothing, and gets no cell. */
+  bool collapsed(size_t index, bool horizontal) const {
+    const auto extent = explicitMainExtent(index, horizontal);
+    return extent.has_value() && *extent <= 0;
+  }
   /** The index of `id`, checking `hint` first. */
   std::optional<size_t> indexOf(const std::string& id, std::optional<size_t> hint = std::nullopt) const {
     if (hint.has_value() && *hint < _count && _ids[*hint] == id) {
