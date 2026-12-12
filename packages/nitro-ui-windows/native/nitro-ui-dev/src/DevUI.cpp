@@ -923,12 +923,10 @@ void switchServer() {
     s.onSwitchServer->callAndForget();
     return;
   }
-  launcher::show(
-      [](const std::string& url, bool useSavedBundle) {
-        pendingServer() = ServerChoice{url, useSavedBundle};
-        triggerReload();
-      },
-      nullptr, false);
+  // No dev client to ask (a reload is on its way): the native list. What it picks loads directly; a reload through the
+  // client would load the client's own server, as the next runtime's client may have its handler set by then.
+  launcher::show([](const std::string& url, bool useSavedBundle) { loadFrom(url, useSavedBundle); },
+                 hasAppWindow() ? std::function<void()>([] {}) : nullptr, false);
 }
 
 LauncherProbe launcherProbe() {
@@ -1034,9 +1032,14 @@ void markAppLoaded() {
 void releaseJsCallbacks() {
   auto& s = state();
   if (s.launcher.fromJs) {
+    s.launcher.fromJs = false;
+    // A list the runtime opened can't open anything once it is gone: it closes (the next runtime's client opens it
+    // again if it needs it).
+    if (s.launcher.picking) {
+      hide();
+    }
     s.launcher.onOpen = nullptr;
     s.launcher.onClose = nullptr;
-    s.launcher.fromJs = false;
   }
   s.onSwitchServer.reset();
   // The toast's action may be a JS callback.

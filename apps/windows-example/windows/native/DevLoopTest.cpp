@@ -265,6 +265,8 @@ public:
           [this](Done done) { checkMenu(std::move(done)); },
           [this](Done done) { checkControlR(std::move(done)); },
           [this](Done done) { checkReloadKeepsChosenServer(std::move(done)); },
+          [this](Done done) { checkSwitchServerDuringReload(std::move(done)); },
+          [this](Done done) { checkRuntimeLauncherEndsWithIt(std::move(done)); },
           [this](Done done) { checkDisconnect(std::move(done)); },
           [this](Done done) { checkNothingSaved(std::move(done)); },
       };
@@ -661,6 +663,115 @@ private:
    A reload while the server chosen last is still downloading (Ctrl+R right after picking another server) loads that
    server, not the one the app ran from. The other server is this one as `localhost`.
    */
+  /** Reloads from the test's server (after a check that loaded from another), then `then`. */
+  void backToTestServer(std::function<void(bool)> then) {
+    const size_t back = AppHost::reloadCount();
+    dev::pendingServer() = dev::ServerChoice{_serverURL, false};
+    dev::DevSession::reload();
+    waitFor(
+        [this, back] {
+          return AppHost::reloadCount() > back && AppHost::rootWindow() != nullptr && dev::currentSession().has_value() &&
+                 dev::currentSession()->serverURL == _serverURL && dev::currentSession()->appLoaded;
+        },
+        [this, then = std::move(then)](bool returned) {
+          until(loadingHidden, [this, then, returned](Seen loading) {
+            if (!returned || !loading.ok) {
+              record("dev loop: the app loads from the test's server again", false, loading.detail);
+            }
+            then(returned && loading.ok);
+          });
+        },
+        60'000);
+  }
+
+  /** Whether the dev server launcher window is open. */
+  static bool launcherWindowOpen() {
+    for (const HWND window : processWindows()) {
+      if (windowTitle(window).find(L"Dev Server") != std::wstring::npos) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   Ctrl+Shift+D while a reload downloads (the dev client let go of its handlers): the native server list opens, stays
+   while the new runtime starts, and what it picks then loads, even though the new runtime's client has its reload
+   handler (which reloads the client's own server).
+   */
+  void checkSwitchServerDuringReload(Done done) {
+    const std::string other = "http://localhost" + _serverURL.substr(_serverURL.rfind(':'));
+    const size_t reloads = AppHost::reloadCount();
+    // As the dev client's reload does (its handlers go, then the runtime reloads), with Ctrl+Shift+D before the scripts
+    // are back: a reload from cached scripts can be over within one poll.
+    dev::ui::setSwitchServerHandler(std::nullopt);
+    dev::DevSession::reload();
+    const bool started = dev::ui::isReloading();
+    dev::ui::switchServer();
+    const bool listShown = dev::launcher::visible();
+    waitFor(
+        [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr && dev::errors::hasReloadHandler() && !dev::ui::isReloading(); },
+        [this, done, other, started, listShown](bool reloaded) {
+          const bool listKept = dev::launcher::visible() && launcherWindowOpen();
+          const size_t picked = AppHost::reloadCount();
+          const std::wstring url(winrt::to_hstring(other));
+          until(
+              [url](Uia& uia) -> Seen {
+                auto field = uia.byId(L"DevServerURL");
+                auto connect = uia.byName(L"Connect");
+                if (field == nullptr || connect == nullptr) {
+                  return {false, "no URL field or Connect button"};
+                }
+                return {Uia::setValue(*field, url) && Uia::invoke(*connect), "URL set and Connect invoked"};
+              },
+              [this, done, other, started, listShown, reloaded, listKept, picked](Seen connected) {
+                waitFor(
+                    [picked] { return AppHost::reloadCount() > picked && AppHost::rootWindow() != nullptr && dev::currentSession().has_value(); },
+                    [this, done, other, started, listShown, reloaded, listKept, connected](bool loaded) {
+                      const auto& session = dev::currentSession();
+                      const std::string loadedFrom = session.has_value() ? session->serverURL : std::string("no session");
+                      record("dev loop: a server picked from the list opened during a reload loads, after the new runtime started",
+                             started && listShown && reloaded && listKept && connected.ok && loaded && loadedFrom == other,
+                             std::string(listShown ? "list shown" : "no list") + (listKept ? ", kept through the reload, " : ", gone after the reload, ") +
+                                 connected.detail + ", loaded from " + loadedFrom + ", picked " + other);
+                      backToTestServer([done](bool) { done(); });
+                    },
+                    60'000);
+              });
+        },
+        60'000);
+  }
+
+  /**
+   The list a runtime opened (its client's, with its callbacks) when that runtime goes while it shows: it closes rather
+   than stay with a Connect that does nothing. As an app's own reload with the dev client's list opened meanwhile.
+   */
+  void checkRuntimeLauncherEndsWithIt(Done done) {
+    const size_t reloads = AppHost::reloadCount();
+    auto opened = std::make_shared<int>(0);
+    dev::DevSession::reload();
+    dev::launcher::show([opened](const std::string&, bool) { ++*opened; }, [] {}, true);
+    const bool listShown = dev::launcher::visible();
+    waitFor(
+        [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr && !dev::ui::isReloading(); },
+        [this, done, listShown](bool reloaded) {
+          waitFor(
+              [] { return !dev::launcher::visible() && !launcherWindowOpen(); },
+              [this, done, listShown, reloaded](bool closed) {
+                record("dev loop: a list the old runtime opened closes with it", listShown && reloaded && closed,
+                       std::string(listShown ? "list shown" : "no list") + (reloaded ? ", reloaded" : ", no reload") +
+                           (closed ? ", list closed" : (dev::launcher::visible() ? ", list still picking" : ", launcher window still open")));
+                // The list from a later check opens fresh.
+                if (dev::launcher::visible()) {
+                  dev::launcher::hide();
+                }
+                until(loadingHidden, [done](Seen) { done(); });
+              },
+              5'000);
+        },
+        60'000);
+  }
+
   void checkReloadKeepsChosenServer(Done done) {
     const std::string port = _serverURL.substr(_serverURL.rfind(':'));
     const std::string other = "http://localhost" + port;
@@ -681,23 +792,7 @@ private:
                  format("reloads %zu -> %zu, superseded downloads ended %llu, ", reloads, AppHost::reloadCount(), static_cast<unsigned long long>(ended)) +
                      "loaded from " + loadedFrom + ", chosen " + other);
           // Back to the test's server for the checks after this one.
-          const size_t back = AppHost::reloadCount();
-          dev::pendingServer() = dev::ServerChoice{_serverURL, false};
-          dev::DevSession::reload();
-          waitFor(
-              [this, back] {
-                return AppHost::reloadCount() > back && AppHost::rootWindow() != nullptr && dev::currentSession().has_value() &&
-                       dev::currentSession()->serverURL == _serverURL && dev::currentSession()->appLoaded;
-              },
-              [this, done](bool returned) {
-                until(loadingHidden, [this, done, returned](Seen loading) {
-                  if (!returned || !loading.ok) {
-                    record("dev loop: the app loads from the test's server again", false, loading.detail);
-                  }
-                  done();
-                });
-              },
-              60'000);
+          backToTestServer([done](bool) { done(); });
         },
         60'000);
   }
