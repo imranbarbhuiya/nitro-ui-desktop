@@ -13,17 +13,24 @@ import {
 } from 'nitro-ui-renderer'
 import { useExampleTheme } from '../theme'
 
-type ListRowTypes = {
+type SampleRowTypes = {
   header: { title: string }
   card: { title: string; subtitle: string; badge: string; lines: number }
+}
+
+type ListRowTypes = SampleRowTypes & {
+  /** A row with an explicit height, which may be 0 (a collapsed row). */
+  fixed: { label: string }
+  /** A self-sizing row that shrinks to no height after it mounts. */
+  shrinking: { label: string }
 }
 
 type HorizontalTypes = {
   pill: { label: string; color: string }
 }
 
-function makeSampleItems(count: number): ListItem<ListRowTypes>[] {
-  const items: ListItem<ListRowTypes>[] = []
+function makeSampleItems(count: number): ListItem<SampleRowTypes>[] {
+  const items: ListItem<SampleRowTypes>[] = []
   for (let index = 0; index < count; index += 1) {
     if (index % 25 === 0) {
       items.push({
@@ -54,6 +61,46 @@ function makeSampleItems(count: number): ListItem<ListRowTypes>[] {
   return items
 }
 
+/** Rows with explicit heights: `runs` lists `[count, height]` in order. Row `n` has the key `f-n`. */
+function makeFixedItems(runs: readonly (readonly [number, number])[]): ListItem<ListRowTypes>[] {
+  const items: ListItem<ListRowTypes>[] = []
+  for (const [count, height] of runs) {
+    for (let added = 0; added < count; added += 1) {
+      const index = items.length
+      items.push({ key: `f-${index}`, type: 'fixed', height: height, data: { label: `Fixed ${index}` } })
+    }
+  }
+  return items
+}
+
+function makeShrinkingItems(count: number): ListItem<ListRowTypes>[] {
+  const items: ListItem<ListRowTypes>[] = []
+  for (let index = 0; index < count; index += 1) {
+    items.push({ key: `s-${index}`, type: 'shrinking', data: { label: `Shrinking ${index}` } })
+  }
+  return items
+}
+
+/** Starts 36 points tall and drops to no height on a later turn, like a row that dismisses itself. */
+function ShrinkingRow({ label }: { label: string }) {
+  const [height, setHeight] = useState(36)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setHeight(0)
+    }, 0)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [])
+  return (
+    <View style={{ background: '#fef3c7' }} layout={{ height: height, overflow: 'hidden', paddingHorizontal: 14 }}>
+      <Text fontSize={12} color="#92400e">
+        {label}
+      </Text>
+    </View>
+  )
+}
+
 function makeHorizontalItems(count: number): ListItem<HorizontalTypes>[] {
   const palette = ['#2563eb', '#0ea5e9', '#7c3aed', '#059669', '#d97706', '#dc2626']
   const items: ListItem<HorizontalTypes>[] = []
@@ -74,9 +121,13 @@ export interface ListBridgeApi {
   updateFirst: () => void
   moveFirstToThird: () => void
   removeFirst: () => void
-  setAnchor: (type: 'header' | 'card' | undefined, key: string | undefined, alignment?: number) => void
+  setAnchor: (type: 'header' | 'card' | 'fixed' | undefined, key: string | undefined, alignment?: number) => void
   setRefreshing: (refreshing: boolean) => void
   loadBulk: (count: number) => void
+  /** Replaces the rows with explicit-height rows, `[count, height]` per run; a height of 0 collapses the run. */
+  loadFixedRows: (runs: readonly (readonly [number, number])[], animated?: boolean) => void
+  /** Replaces the rows with `count` self-sizing rows that shrink to no height after they mount. */
+  loadShrinkingRows: (count: number) => void
   setEstimatedItemSize: (size: number) => void
   getItemCount: () => number
   getFirstKey: () => string
@@ -136,7 +187,7 @@ export function ListScreen() {
   }, [])
 
   const [anchorItem, setAnchorItem] = useState<
-    { type: 'header' | 'card'; key: string; alignment?: number } | undefined
+    { type: 'header' | 'card' | 'fixed'; key: string; alignment?: number } | undefined
   >(undefined)
   const [refreshing, setRefreshing] = useState(false)
   const [estimatedItemSize, setEstimatedItemSize] = useState(56)
@@ -177,7 +228,7 @@ export function ListScreen() {
           lines: 2,
         },
       })
-    } else {
+    } else if (existing.type === 'header') {
       dataSource.updateItem(0, {
         key: existing.key,
         type: 'header',
@@ -211,6 +262,22 @@ export function ListScreen() {
     [dataSource],
   )
 
+  const loadFixedRows = useCallback(
+    (runs: readonly (readonly [number, number])[], animated = false) => {
+      dataSource.replaceData(makeFixedItems(runs), animated)
+      setStatus(`Items: ${dataSource.itemCount}`)
+    },
+    [dataSource],
+  )
+
+  const loadShrinkingRows = useCallback(
+    (count: number) => {
+      dataSource.replaceData(makeShrinkingItems(count), false)
+      setStatus(`Items: ${dataSource.itemCount}`)
+    },
+    [dataSource],
+  )
+
   useEffect(() => {
     globalThis.__nitroListBridge = {
       insertFirst: insertFirst,
@@ -228,6 +295,8 @@ export function ListScreen() {
         setRefreshing(next)
       },
       loadBulk: loadBulk,
+      loadFixedRows: loadFixedRows,
+      loadShrinkingRows: loadShrinkingRows,
       setEstimatedItemSize: setEstimatedItemSize,
       getItemCount: () => dataSource.itemCount,
       getFirstKey: () => (dataSource.itemCount > 0 ? dataSource.getItem(0).key : ''),
@@ -245,7 +314,7 @@ export function ListScreen() {
     return () => {
       globalThis.__nitroListBridge = undefined
     }
-  }, [dataSource, insertFirst, loadBulk, moveFirstToThird, removeFirst, updateFirst])
+  }, [dataSource, insertFirst, loadBulk, loadFixedRows, loadShrinkingRows, moveFirstToThird, removeFirst, updateFirst])
 
   const renderers: ListRenderers<ListRowTypes> = useMemo(
     () => ({
@@ -287,6 +356,17 @@ export function ListScreen() {
           <View style={{ background: '#e2e8f0' }} layout={{ height: 1 }} />
         </View>
       ),
+      fixed: ({ item, index }) => (
+        <View
+          style={{ background: index % 2 === 0 ? '#ecfeff' : '#cffafe' }}
+          layout={{ flex: 1, justifyContent: 'center', paddingHorizontal: 14, overflow: 'hidden' }}
+        >
+          <Text fontSize={12} color="#155e75">
+            {item.data.label}
+          </Text>
+        </View>
+      ),
+      shrinking: ({ item }) => <ShrinkingRow key={item.key} label={item.data.label} />,
     }),
     [],
   )
@@ -408,12 +488,12 @@ export function ListScreen() {
 
 export function ListBenchScreen({ count }: { count: number }) {
   const dataSource = useMemo(() => {
-    const ds = createListDataSource<ListRowTypes>()
+    const ds = createListDataSource<SampleRowTypes>()
     ds.replaceData(makeSampleItems(count), false)
     return ds
   }, [count])
 
-  const renderers: ListRenderers<ListRowTypes> = useMemo(
+  const renderers: ListRenderers<SampleRowTypes> = useMemo(
     () => ({
       header: ({ item }) => (
         <View
