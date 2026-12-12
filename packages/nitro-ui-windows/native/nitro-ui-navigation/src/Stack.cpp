@@ -477,6 +477,10 @@ void HybridNavigationStack::removeChildElement(uint32_t, WinView& child) {
     const bool leavingTop = SheetHost::inWindow(_native->element) && !_placed.empty() && _placed.back().lock().get() == &child;
     if (!stillCard && !leavingTop) {
       _native->panel.Children().RemoveAt(index);
+    } else if (!stillCard) {
+      if (auto screen = std::dynamic_pointer_cast<HybridNavigationScreen>(child.sharedView())) {
+        _leaving.push_back(std::move(screen));
+      }
     }
   }
 }
@@ -506,6 +510,9 @@ bool HybridNavigationStack::placedAre(const std::vector<std::shared_ptr<HybridNa
 }
 
 void HybridNavigationStack::updateCards(bool animated) {
+  // Alive for this update (the transition holds the card's element from here on).
+  const auto kept = std::move(_leaving);
+  _leaving.clear();
   auto& state = stackNative(*_native);
   auto panel = _native->panel;
   const auto desired = cards();

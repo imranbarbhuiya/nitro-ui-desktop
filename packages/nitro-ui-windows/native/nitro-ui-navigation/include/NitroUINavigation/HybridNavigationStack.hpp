@@ -118,6 +118,11 @@ private:
   std::vector<std::weak_ptr<HybridNavigationScreen>> _placed;
   /** The cards the user popped, until JS removes them (or keeps them: a change of the children that removes none). */
   std::vector<std::weak_ptr<HybridNavigationScreen>> _popped;
+  /**
+   The top card JS removed, kept alive until the update that slides it out (scheduleUpdate): only JS held it, which may
+   collect it before then, and the pop would then change the stack at once.
+   */
+  std::vector<std::shared_ptr<HybridNavigationScreen>> _leaving;
   std::vector<Modal> _modals;
   double _contentWidth = 0;
   double _contentHeight = 0;
