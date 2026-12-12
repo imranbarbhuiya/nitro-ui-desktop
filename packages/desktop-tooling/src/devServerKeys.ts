@@ -157,9 +157,7 @@ export function startKeyCommand(command: string[], options: { cwd: string; env: 
       if (done || child.pid === undefined) return
       try {
         if (ownGroup) process.kill(-child.pid, 'SIGTERM')
-        else if (process.platform === 'win32') {
-          spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).once('error', () => {})
-        } else child.kill()
+        else spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).once('error', () => {})
       } catch {
         // It exited in the meantime.
       }
