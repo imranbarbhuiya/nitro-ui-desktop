@@ -466,22 +466,26 @@ void HybridNavigationStack::removeChildElement(uint32_t, WinView& child) {
   // still in the content area that is no longer a card of this stack goes now.
   auto& state = stackNative(*_native);
   const auto element = child.native().element;
+  uint32_t index = 0;
+  if (!_native->panel.Children().IndexOf(element, index)) {
+    return;
+  }
+  const auto current = cards();
+  const bool stillCard = std::any_of(current.begin(), current.end(), [&](const auto& screen) { return screen->native().element == element; });
+  // The top card stays for its transition out (childrenChanged starts it), alive until the scheduled update moves it:
+  // also one still sliding in, popped by JS during its push.
+  const bool leavingTop = SheetHost::inWindow(_native->element) && !_placed.empty() && _placed.back().lock().get() == &child;
+  if (!stillCard && leavingTop) {
+    if (auto screen = std::dynamic_pointer_cast<HybridNavigationScreen>(child.sharedView())) {
+      _leaving.push_back(std::move(screen));
+    }
+  }
+  // A card a running transition moves is taken out when it ends.
   if (element == state.outgoing || element == state.incoming) {
     return;
   }
-  uint32_t index = 0;
-  if (_native->panel.Children().IndexOf(element, index)) {
-    const auto current = cards();
-    const bool stillCard = std::any_of(current.begin(), current.end(), [&](const auto& screen) { return screen->native().element == element; });
-    // The top card stays for its transition out (childrenChanged starts it).
-    const bool leavingTop = SheetHost::inWindow(_native->element) && !_placed.empty() && _placed.back().lock().get() == &child;
-    if (!stillCard && !leavingTop) {
-      _native->panel.Children().RemoveAt(index);
-    } else if (!stillCard) {
-      if (auto screen = std::dynamic_pointer_cast<HybridNavigationScreen>(child.sharedView())) {
-        _leaving.push_back(std::move(screen));
-      }
-    }
+  if (!stillCard && !leavingTop) {
+    _native->panel.Children().RemoveAt(index);
   }
 }
 
