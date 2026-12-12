@@ -1307,16 +1307,23 @@ void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
     }
     throw std::runtime_error("Cannot write the image file \"" + path + "\" (error " + std::to_string(code) + ").");
   }
-  const bool created = GetLastError() != ERROR_ALREADY_EXISTS;
+  // A file this call made is deleted again on any failure from here on (a refusal, a check that throws, a failed write),
+  // through its handle before the handle closes.
+  struct DeleteOnFailure {
+    HANDLE file;
+    bool armed;
+    ~DeleteOnFailure() {
+      if (armed) {
+        FILE_DISPOSITION_INFO disposition{TRUE};
+        SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
+      }
+    }
+  } deleteOnFailure{file.value, GetLastError() != ERROR_ALREADY_EXISTS};
   BY_HANDLE_FILE_INFORMATION information{};
   const bool plainFile = GetFileInformationByHandle(file.value, &information) &&
                          (information.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) == 0;
   const bool allowed = plainFile && finalPathAllowed(file.value);
   if (!allowed) {
-    if (created) {
-      FILE_DISPOSITION_INFO disposition{TRUE};
-      SetFileInformationByHandle(file.value, FileDispositionInfo, &disposition, sizeof(disposition));
-    }
     throw refused(path, !plainFile ? "it is a link or junction." : "it leads outside the app's folders through a link or junction.");
   }
   LARGE_INTEGER start{};
@@ -1327,6 +1334,7 @@ void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
   if (!bytes.empty() && (!WriteFile(file.value, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) || written != bytes.size())) {
     throw std::runtime_error("Cannot write the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
   }
+  deleteOnFailure.armed = false;
 }
 
 } // namespace margelo::nitro::renderer::images
