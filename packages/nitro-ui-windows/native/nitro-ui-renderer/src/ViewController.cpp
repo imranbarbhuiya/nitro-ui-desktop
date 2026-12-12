@@ -218,6 +218,10 @@ void HybridViewController::present(const std::shared_ptr<HybridViewControllerSpe
   if (presented == self) {
     throw std::invalid_argument("A view controller cannot present itself.");
   }
+  // One whose sheet is still closing (dismissed just now) finishes closing first, so it can be presented again at once.
+  // Before anything is checked or picked: the close's completion is JS, which may present or dismiss, and everything
+  // below reads the links it can change.
+  SheetHost::finishClosing(presented->_view->native().element);
   if (presented->_sheet != nullptr || presented->_presenting.lock() != nullptr) {
     throw std::invalid_argument("The view controller is already presented.");
   }
@@ -229,8 +233,6 @@ void HybridViewController::present(const std::shared_ptr<HybridViewControllerSpe
   if (presenter == presented) {
     throw std::invalid_argument("The view controller is already presented.");
   }
-  // One whose sheet is still closing (dismissed just now) finishes closing first, so it can be presented again at once.
-  SheetHost::finishClosing(presented->_view->native().element);
   // A controller shown already (a window's root controller, a screen's): a sheet would take its view from where it is,
   // and the two controllers would present each other.
   if (mux::Media::VisualTreeHelper::GetParent(presented->shownView()->native().element) != nullptr) {
