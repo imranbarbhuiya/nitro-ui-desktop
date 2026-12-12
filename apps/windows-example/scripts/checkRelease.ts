@@ -1,9 +1,10 @@
 // Checks that windows/build/Release holds a release build: Hermes bytecode instead of the JS source, no debug database,
 // and none of the strings only development builds carry (nitro-core's NITRO_DEBUG checks, React's development warnings).
 // The dev loop (nitro-ui-dev: the dev server loader, error sheet, dev menu) is compiled into Debug only, so its strings
-// must not be in the Release exe either. When windows/build/Debug exists, it must contain all of those strings, so the
-// markers are known to still mean something. The Release exe also loads no DLL at start-up that only development or
-// crash reporting needs (DbgHelp): it is not in its imports, nor its delay-loaded imports.
+// must not be in the Release exe either. When windows/build/Debug exists, its exe must contain all of those strings, so
+// the markers are known to still mean something; a Debug folder without the exe is an error rather than a skipped check.
+// The Release exe also loads no DLL at start-up that only development or crash reporting needs (DbgHelp): it is not
+// in its imports, nor its delay-loaded imports.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -111,14 +112,17 @@ if (existsSync(releaseExe)) {
   }
 }
 
-if (existsSync(debug)) {
-  const debugBinaries = [`${NAME}.exe`, 'main.js'].map((file) => join(debug, file)).filter((file) => existsSync(file))
+const debugExe = join(debug, `${NAME}.exe`)
+const checkDebug = existsSync(debug)
+if (checkDebug && !existsSync(debugExe)) {
+  errors.push(`${debug} has no ${NAME}.exe, so the markers cannot be checked against it: build Debug again or delete the folder`)
+} else if (checkDebug) {
+  const debugBinaries = [debugExe, join(debug, 'main.js')].filter((file) => existsSync(file))
   for (const marker of DEV_MARKERS) {
     if (!debugBinaries.some((file) => contains(file, marker))) errors.push(`No Debug binary contains "${marker}": update DEV_MARKERS`)
   }
-  const debugExe = join(debug, `${NAME}.exe`)
   for (const marker of DEV_LOOP_MARKERS) {
-    if (existsSync(debugExe) && !contains(debugExe, marker)) errors.push(`The Debug exe does not contain "${marker}": update DEV_LOOP_MARKERS`)
+    if (!contains(debugExe, marker)) errors.push(`The Debug exe does not contain "${marker}": update DEV_LOOP_MARKERS`)
   }
 }
 
@@ -127,5 +131,5 @@ if (errors.length > 0) {
   process.exit(1)
 }
 console.log(
-  `Release build has no development-only strings (${DEV_MARKERS.length} markers checked, plus ${DEV_LOOP_MARKERS.length} of the dev loop${existsSync(debug) ? ', all present in Debug' : ''}), and of its ${importCount} imported DLLs none is ${NOT_IMPORTED.join(' or ')}.`,
+  `Release build has no development-only strings (${DEV_MARKERS.length} markers checked, plus ${DEV_LOOP_MARKERS.length} of the dev loop${checkDebug ? ', all present in the Debug build' : '; no Debug build to check them against'}), and of its ${importCount} imported DLLs none is ${NOT_IMPORTED.join(' or ')}.`,
 )
