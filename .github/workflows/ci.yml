@@ -352,6 +352,14 @@ jobs:
             }
           ' "$RUNNER_TEMP/windows-debug-selftest.json"
 
+      - name: Run the dev loop test
+        working-directory: apps/windows-example
+        # Starts the dev server on 127.0.0.1 and the Debug build against it, then the launcher against a port nothing
+        # listens on. Each app run ends itself within 8 minutes; every process the script starts is stopped on every exit
+        # path, and src/DevLoopProbe.tsx is put back.
+        timeout-minutes: 20
+        run: bun run dev-loop-test --out "$RUNNER_TEMP/windows-dev-loop"
+
       # The Release build as an app ships it, checked for development-only code. The self-test then runs a build of the
       # same sources with symbols (below), whose exe differs in more than its debug directory: that exe is checked too.
       - name: Build Release windows-example
@@ -441,6 +449,7 @@ jobs:
           path: |
             ${{ runner.temp }}/windows-*-selftest.json
             ${{ runner.temp }}/windows-*-screenshots
+            ${{ runner.temp }}/windows-dev-loop
             apps/windows-example/.nitro/windows/logs
           if-no-files-found: ignore
           retention-days: 7
