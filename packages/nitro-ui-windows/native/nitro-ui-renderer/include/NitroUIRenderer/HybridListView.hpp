@@ -306,7 +306,7 @@ private:
    estimate moved it, instead of the rows in view (compensate).
    */
   double _shift = 0;
-  /** The content is longer than placing is precise for, and that was reported. */
+  /** The content is longer than placing is precise for, and that was reported (once per data source). */
   bool _lengthReported = false;
   /** The offset along the scroll axis the cells follow: the ScrollViewer's, or one asked of it that has not landed. */
   double _offset = 0;

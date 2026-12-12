@@ -459,7 +459,7 @@ void HybridListView::attachHandlers() {
       case VirtualKey::Right:
       case VirtualKey::PageUp:
       case VirtualKey::PageDown:
-      case VirtualKey::Space:
+        // Not Space: the ScrollViewer does not scroll on it.
         self->userScrolled();
         break;
       default:
@@ -814,6 +814,8 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
     *_extents = list::Extents();
     _shift = 0;
     _foldInFlight.reset();
+    // Once per data source: self-sizing rows around the limit would report it again at every crossing.
+    _lengthReported = false;
     disposeCells();
     updateContentSize();
     scrollProgrammatically(0);
@@ -1789,6 +1791,12 @@ void HybridListView::moveWindow(double main) {
   auto window = listNative(*_native).window;
   controls::Canvas::SetLeft(window, _horizontal ? _windowBase : 0);
   controls::Canvas::SetTop(window, _horizontal ? 0 : _windowBase);
+  // The rows fading out stay where they are in the content (the active ones are placed by the caller).
+  for (const auto& cell : _outgoing) {
+    const double main = _horizontal ? cell->x : cell->y;
+    _horizontal ? controls::Canvas::SetLeft(cell->element(), main - _windowBase) : controls::Canvas::SetTop(cell->element(), main - _windowBase);
+    cell->windowBase = _windowBase;
+  }
 }
 
 void HybridListView::cellFrame(size_t index, double main, double extent, double place[4], const list::Snapshot& snapshot) const {
@@ -1971,8 +1979,6 @@ void HybridListView::updateContentSize() {
                   "positions in 32-bit floats); past that, scrolling moves in steps of 2 points or more. Keep a list shorter (sections, paging).",
                   length);
     GlobalErrorHandler::reportError(ErrorSource::UICallback, std::make_exception_ptr(std::length_error(message)));
-  } else if (length <= kPreciseLength) {
-    _lengthReported = false;
   }
   auto content = listNative(*_native).content;
   content.Width(width);
