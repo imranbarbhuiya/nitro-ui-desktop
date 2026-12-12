@@ -3,7 +3,9 @@
 #include <NitroUIRenderer/HybridListViewStub.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -127,10 +129,22 @@ public:
     bool fillScheduled = false;
     /** Rows with a cell that still shows the row as it was, or as bound for another width (bound again by a fill). */
     size_t staleRows = 0;
-    /** Row renders left in this turn of the UI thread (the budget comes back on the next turn). */
+    /** Row renders a sync may still do in this turn of the UI thread (a full budget once the turn is over). */
     int bindBudget = 0;
+    /** The ScrollViewer moves (a ViewChanging came, and no final ViewChanged since). */
+    bool moving = false;
+    /** The offset a programmatic scroll asked for that has not landed, or NaN. */
+    double pendingOffset = NAN;
+    /** A fold's scroll on its way: where it goes, and the shift it folded (NaN and 0 when none). */
+    double foldTarget = NAN;
+    double foldShift = 0;
   };
   Metrics metrics() const;
+  /**
+   For tests: while set, every list hands it a line for each decision about its scroll (a snapshot keeping or folding the
+   shift, a fold, a programmatic scroll and what ChangeView said, the view's events). Unset with nullptr.
+   */
+  static void setTrace(std::function<void(const HybridListView&, const std::string&)> sink);
   bool horizontal() const {
     return _horizontal;
   }
@@ -200,6 +214,17 @@ private:
     double offset = 0;
     bool focused = false;
   };
+  /** A fold's scroll on its way (foldShift keeping the view, or a snapshot's): where it goes, and where it left the view if dropped. */
+  struct FoldInFlight {
+    /** ChangeView's target (clamped to the content). */
+    double target = 0;
+    /**
+     Where the ScrollViewer is if the scroll was dropped, with the shift to put back from there: the place before this
+     fold, and before each fold still on its way that this one adds onto (from the earliest).
+     */
+    std::vector<std::pair<double, double>> dropped;
+  };
+
 
   void scheduleApply();
   void applyPending();
@@ -267,6 +292,14 @@ private:
   void moveStart(double delta);
   /** The first offset after the user moved the view while a fold's scroll was on its way: undoes it if it did not land. */
   void resolveFold(double main);
+  /** Records a fold's scroll from `from` (where the view was) by `shift` as on its way, adding onto one still on its way. */
+  void foldOnItsWay(const std::optional<FoldInFlight>& before, double from, double shift);
+  /** The user's input or the view's events: the rest check runs once the view has been still for a while (restCheck). */
+  void armRestCheck();
+  /** No view event for a while: a fold's scroll the user's input may have dropped is resolved, and a motion no final ViewChanged ended is over. */
+  void restCheck();
+  /** A motion is over without a final ViewChanged (the view did not move, or the ScrollViewer left the tree). */
+  void endMotion();
   double leadingPadding() const;
   double trailingPadding() const;
   double viewportLength() const;
@@ -284,6 +317,8 @@ private:
   void updateScrollBars();
   void updateRefreshIndicator();
   void attachHandlers();
+  /** A line for the test's trace (setTrace), if one is set. */
+  void trace(const char* pattern, ...) const;
 
   QueueMicrotask _queueMicrotask;
   std::optional<Callback<void()>> _apply;
@@ -359,12 +394,21 @@ private:
   bool _headingToStart = false;
   /** A press on a scroll bar is held. */
   bool _scrollBarHeld = false;
-  /** A fold's scroll (foldShift keeping the view) on its way: the offset before it, and the shift folded. */
-  std::optional<std::pair<double, double>> _foldInFlight;
-  /** A check of `_foldInFlight` is queued (userScrolled): the user's motion may not move the view, as at offset 0. */
-  bool _foldCheckQueued = false;
-  /** The ScrollViewer moves (ViewChanging came, ViewChanged with its final view has not). */
+  std::optional<FoldInFlight> _foldInFlight;
+  /**
+   The view moves, or the user's input is about to move it: from the input (userScrolled) or the first ViewChanging to the
+   final ViewChanged, or to a rest check that saw no view event for a while (a wheel at the wall moves nothing; the
+   ScrollViewer may leave the tree mid-motion). No programmatic scroll then: one asked between the input and the motion's
+   first frame leaves the ScrollViewer's offset and what it shows apart.
+   */
   bool _moving = false;
+  /** A touch or touchpad manipulation holds the view (DirectManipulationStarted, until Completed). */
+  bool _manipulating = false;
+  /** View events so far, and how many there were when the rest check was armed. */
+  uint64_t _viewEvents = 0;
+  uint64_t _restEvents = 0;
+  /** Rest checks in a row that found the view still (restCheck). */
+  int _quietChecks = 0;
   /** When the fill on its way was queued, for Stats::longestFillWaitMicroseconds. */
   std::chrono::steady_clock::time_point _fillQueuedAt{};
 };

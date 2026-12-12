@@ -23,7 +23,8 @@ const viewportSize = 320
 const itemCount = 1000
 const farIndex = 500
 
-type SceneTypes = { row: { index: number; size?: number } }
+/** `alt` rows render as `row` ones: a row changing between the two changes type, not size. */
+type SceneTypes = { row: { index: number; size?: number }; alt: { index: number; size?: number } }
 type Anchor = { type: 'row'; key: string; alignment: number }
 type BigAnchor = { type: keyof BigTypes; key: string; alignment: number }
 
@@ -80,6 +81,7 @@ function HidingRow({ index, hide }: { index: number; hide: () => void }) {
 
 const sceneRenderers: ListRenderers<SceneTypes> = {
   row: ({ item }) => <View layout={{ width: itemSize, height: item.data.size ?? itemSize }} />,
+  alt: ({ item }) => <View layout={{ width: itemSize, height: item.data.size ?? itemSize }} />,
 }
 /** The anchors by the number the self-test passes: none, the far row, the end, the start. */
 const anchors: (Anchor | undefined)[] = [
@@ -125,6 +127,7 @@ function TapRow({ n, children }: { n: number; children: ReactNode }) {
 }
 
 let nextInserted = bigCount
+let nextSceneRow = 0
 
 /**
  * The List tab: upstream's harness scene (its anchors driven by the self-test) above a list of 100,000 rows the
@@ -146,8 +149,19 @@ export function ListExample() {
       const item = sceneSource.getItem(index)
       sceneSource.updateItem(index, { ...item, data: { ...item.data, size: size } })
     }
+    // A new row at `index`, `size` points high.
+    probeActions.listSceneInsert = (index = 0, size = itemSize) => {
+      sceneSource.insertItem(index, { key: `n${nextSceneRow++}`, type: 'row', data: { index: -1, size: size } })
+    }
+    // The row at `index` of the other type (rendered the same).
+    probeActions.listSceneType = (index = 0) => {
+      const item = sceneSource.getItem(index)
+      sceneSource.updateItem(index, item.type === 'row' ? { key: item.key, type: 'alt', data: item.data } : { key: item.key, type: 'row', data: item.data })
+    }
     return () => {
       delete probeActions.listSceneRowSize
+      delete probeActions.listSceneInsert
+      delete probeActions.listSceneType
     }
   }, [sceneSource])
   const hideScene = useMemo(
@@ -157,9 +171,18 @@ export function ListExample() {
     },
     [],
   )
-  const hidingRenderers: ListRenderers<SceneTypes> = useMemo(() => ({ row: ({ item }) => <HidingRow index={item.data.index} hide={hideScene} /> }), [hideScene])
+  const hidingRenderers: ListRenderers<SceneTypes> = useMemo(
+    () => ({
+      row: ({ item }) => <HidingRow index={item.data.index} hide={hideScene} />,
+      alt: ({ item }) => <HidingRow index={item.data.index} hide={hideScene} />,
+    }),
+    [hideScene],
+  )
   const lineRenderers: ListRenderers<SceneTypes> = useMemo(
-    () => ({ row: ({ item }) => <View style={{ background: item.data.index % 2 === 0 ? theme.card : theme.chip }} layout={{ flex: 1 }} /> }),
+    () => ({
+      row: ({ item }) => <View style={{ background: item.data.index % 2 === 0 ? theme.card : theme.chip }} layout={{ flex: 1 }} />,
+      alt: ({ item }) => <View style={{ background: item.data.index % 2 === 0 ? theme.card : theme.chip }} layout={{ flex: 1 }} />,
+    }),
     [theme],
   )
   const bigSource = useMemo(() => {
