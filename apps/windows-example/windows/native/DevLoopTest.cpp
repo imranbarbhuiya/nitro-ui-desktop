@@ -1,0 +1,759 @@
+// The dev loop test's in-app side, compiled into Debug builds only (the dev loop is not in Release).
+//
+// scripts/devLoopTest.ts starts `nitro-ui-windows start` on a free loopback port and launches the Debug app against it
+// with -NitroUITestRun YES and NITRO_WINDOWS_DEV_TEST:
+//
+//   app       Fast Refresh, the error sheet (console errors symbolicated by the dev server, build errors), the dev menu
+//             (Ctrl+D), Ctrl+R, the toast when the dev server stops and the reload when it is back, nothing saved for
+//             a test run, and the dev downloads' counters at exit.
+//   launcher  Launched against a port nothing listens on: the dev server launcher shows the error, a URL typed through
+//             UI Automation connects, and the app loads.
+//
+// What only the script can do (edit src/DevLoopProbe.tsx, stop and start the dev server) the app asks for with a
+// `NITRO_DEV_TEST_REQUEST <n> <action>` line on stdout; the script writes `ack-<n>` into NITRO_WINDOWS_DEV_TEST_DIR when it
+// is done. Every check polls for what it expects. Input goes only to this app: UI Automation calls on its own
+// elements and keyboard messages posted to its own window. Prints `DEV_TEST <PASS|FAIL> <name>: <detail>` lines and
+// `DEV_TEST_SUMMARY passed=<n> failed=<n> skipped=0`.
+#if defined(DEBUG)
+
+#include "DevHttp.hpp"
+#include "NativeWindow.hpp"
+#include "DevInternal.hpp"
+#include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUIRenderer/HybridWindow.hpp>
+#include <NitroWindows/AppHost.hpp>
+#include <UIAutomation.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using margelo::nitro::windows::AppHost;
+namespace dev = margelo::nitro::dev;
+
+std::wstring env(const wchar_t* name) {
+  wchar_t buffer[2048];
+  const DWORD length = GetEnvironmentVariableW(name, buffer, static_cast<DWORD>(std::size(buffer)));
+  return length > 0 && length < std::size(buffer) ? std::wstring(buffer, length) : std::wstring();
+}
+
+std::string narrow(BSTR text) {
+  return text == nullptr ? std::string() : winrt::to_string(std::wstring_view(text, SysStringLen(text)));
+}
+
+std::string format(const char* pattern, auto... values) {
+  char buffer[512];
+  std::snprintf(buffer, sizeof(buffer), pattern, values...);
+  return buffer;
+}
+
+/** The visible top-level windows of this process: the app's window and the dev server launcher's. */
+std::vector<HWND> processWindows() {
+  std::vector<HWND> windows;
+  EnumWindows(
+      [](HWND window, LPARAM context) -> BOOL {
+        DWORD process = 0;
+        GetWindowThreadProcessId(window, &process);
+        if (process == GetCurrentProcessId() && IsWindowVisible(window)) {
+          reinterpret_cast<std::vector<HWND>*>(context)->push_back(window);
+        }
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&windows));
+  return windows;
+}
+
+/** The window title, for finding the launcher ("<app> – Dev Server"). */
+std::wstring windowTitle(HWND window) {
+  wchar_t title[256];
+  const int length = GetWindowTextW(window, title, static_cast<int>(std::size(title)));
+  return std::wstring(title, static_cast<size_t>(std::max(length, 0)));
+}
+
+/** What a UI Automation look found: whether it matched, and what it saw (for the check's detail). */
+struct Seen {
+  bool ok = false;
+  std::string detail;
+};
+
+/** A UI Automation client and the elements of this process's windows. */
+struct Uia {
+  IUIAutomation& automation;
+  std::vector<winrt::com_ptr<IUIAutomationElement>> roots;
+
+  winrt::com_ptr<IUIAutomationCondition> condition(PROPERTYID property, const std::wstring& value) const {
+    VARIANT variant{};
+    variant.vt = VT_BSTR;
+    variant.bstrVal = SysAllocString(value.c_str());
+    winrt::com_ptr<IUIAutomationCondition> created;
+    const HRESULT result = automation.CreatePropertyCondition(property, variant, created.put());
+    VariantClear(&variant);
+    winrt::check_hresult(result);
+    return created;
+  }
+
+  winrt::com_ptr<IUIAutomationElement> find(PROPERTYID property, const std::wstring& value) const {
+    const auto byValue = condition(property, value);
+    for (const auto& root : roots) {
+      winrt::com_ptr<IUIAutomationElement> element;
+      if (SUCCEEDED(root->FindFirst(TreeScope_Descendants, byValue.get(), element.put())) && element != nullptr) {
+        return element;
+      }
+    }
+    return nullptr;
+  }
+
+  winrt::com_ptr<IUIAutomationElement> byId(const std::wstring& id) const {
+    return find(UIA_AutomationIdPropertyId, id);
+  }
+
+  winrt::com_ptr<IUIAutomationElement> byName(const std::wstring& name) const {
+    return find(UIA_NamePropertyId, name);
+  }
+
+  static std::string name(IUIAutomationElement& element) {
+    BSTR value = nullptr;
+    std::string result;
+    if (SUCCEEDED(element.get_CurrentName(&value))) {
+      result = narrow(value);
+      SysFreeString(value);
+    }
+    return result;
+  }
+
+  /** The names of `element` and every element under it, joined with " | ". */
+  std::string names(IUIAutomationElement& element) const {
+    winrt::com_ptr<IUIAutomationCondition> all;
+    winrt::check_hresult(automation.CreateTrueCondition(all.put()));
+    winrt::com_ptr<IUIAutomationElementArray> found;
+    std::string joined = name(element);
+    if (SUCCEEDED(element.FindAll(TreeScope_Descendants, all.get(), found.put())) && found != nullptr) {
+      int count = 0;
+      found->get_Length(&count);
+      for (int index = 0; index < count; ++index) {
+        winrt::com_ptr<IUIAutomationElement> child;
+        if (SUCCEEDED(found->GetElement(index, child.put())) && child != nullptr) {
+          const auto text = name(*child);
+          if (!text.empty()) {
+            joined += " | " + text;
+          }
+        }
+      }
+    }
+    return joined;
+  }
+
+  static bool invoke(IUIAutomationElement& element) {
+    winrt::com_ptr<IUIAutomationInvokePattern> pattern;
+    return SUCCEEDED(element.GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), pattern.put_void())) && pattern != nullptr &&
+           SUCCEEDED(pattern->Invoke());
+  }
+
+  static bool select(IUIAutomationElement& element) {
+    winrt::com_ptr<IUIAutomationSelectionItemPattern> pattern;
+    return SUCCEEDED(element.GetCurrentPatternAs(UIA_SelectionItemPatternId, __uuidof(IUIAutomationSelectionItemPattern), pattern.put_void())) &&
+           pattern != nullptr && SUCCEEDED(pattern->Select());
+  }
+
+  static bool setValue(IUIAutomationElement& element, const std::wstring& value) {
+    winrt::com_ptr<IUIAutomationValuePattern> pattern;
+    if (FAILED(element.GetCurrentPatternAs(UIA_ValuePatternId, __uuidof(IUIAutomationValuePattern), pattern.put_void())) || pattern == nullptr) {
+      return false;
+    }
+    BSTR text = SysAllocString(value.c_str());
+    const HRESULT result = pattern->SetValue(text);
+    SysFreeString(text);
+    return SUCCEEDED(result);
+  }
+};
+
+/**
+ Runs `work` with a UI Automation client on a worker thread (a client on the UI thread would wait on providers that run
+ on that same thread), then `done` with what it saw on the UI thread.
+ */
+void runUia(std::function<Seen(Uia&)> work, std::function<void(Seen)> done) {
+  const auto windows = processWindows();
+  std::thread([windows, work = std::move(work), done = std::move(done)] {
+    Seen seen;
+    const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    try {
+      winrt::com_ptr<IUIAutomation> automation;
+      winrt::check_hresult(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), automation.put_void()));
+      Uia uia{*automation, {}};
+      for (const HWND window : windows) {
+        winrt::com_ptr<IUIAutomationElement> root;
+        if (SUCCEEDED(automation->ElementFromHandle(window, root.put())) && root != nullptr) {
+          uia.roots.push_back(std::move(root));
+        }
+      }
+      seen = work(uia);
+    } catch (const winrt::hresult_error& error) {
+      seen = {false, format("UI Automation failed: 0x%08lx", static_cast<unsigned long>(error.code()))};
+    } catch (const std::exception& error) {
+      seen = {false, error.what()};
+    }
+    if (SUCCEEDED(apartment)) {
+      CoUninitialize();
+    }
+    margelo::nitro::windows::enqueueOnUIThread([done, seen] { done(seen); });
+  }).detach();
+}
+
+/** The child window XAML reads keyboard messages from: posting to it reaches only this app's window. */
+HWND inputSite(HWND window) {
+  HWND found = nullptr;
+  EnumChildWindows(
+      window,
+      [](HWND child, LPARAM context) -> BOOL {
+        wchar_t name[128];
+        GetClassNameW(child, name, static_cast<int>(std::size(name)));
+        if (std::wstring_view(name).find(L"InputSite") != std::wstring_view::npos) {
+          *reinterpret_cast<HWND*>(context) = child;
+          return FALSE;
+        }
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&found));
+  return found;
+}
+
+void postKey(HWND target, UINT key) {
+  const UINT scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
+  const LPARAM down = 1 | (static_cast<LPARAM>(scan) << 16);
+  PostMessageW(target, WM_KEYDOWN, key, down);
+  PostMessageW(target, WM_KEYUP, key, down | (static_cast<LPARAM>(1) << 30) | (static_cast<LPARAM>(1) << 31));
+}
+
+class DevLoopTest {
+public:
+  using Done = std::function<void()>;
+  using Step = std::function<void(Done)>;
+
+  explicit DevLoopTest(bool launcherMode) : _launcherMode(launcherMode) {}
+
+  void start() {
+    _directory = env(L"NITRO_WINDOWS_DEV_TEST_DIR");
+    _serverURL = winrt::to_string(env(L"NITRO_WINDOWS_DEV_TEST_SERVER"));
+    if (_launcherMode) {
+      _steps = {
+          [this](Done done) { checkLauncherError(std::move(done)); },
+          [this](Done done) { checkLauncherConnect(std::move(done)); },
+      };
+    } else {
+      _steps = {
+          [this](Done done) { checkLoaded(std::move(done)); },
+          [this](Done done) { checkFastRefresh(std::move(done)); },
+          [this](Done done) { checkConsoleError(std::move(done)); },
+          [this](Done done) { checkBuildError(std::move(done)); },
+          [this](Done done) { checkMenu(std::move(done)); },
+          [this](Done done) { checkControlR(std::move(done)); },
+          [this](Done done) { checkDisconnect(std::move(done)); },
+          [this](Done done) { checkNothingSaved(std::move(done)); },
+      };
+    }
+    AppHost::after(kRunLimit, [this] {
+      if (!_finished) {
+        record("the dev loop test finishes in time", false, "timed out in step " + std::to_string(_next));
+        finish();
+      }
+    });
+    AppHost::onTornDown([this] { checkTeardown(); });
+    runNext();
+  }
+
+private:
+  /** Generous: the hosted runner is slower, and the dev server builds the bundle again for some steps. */
+  static constexpr double kWait = 30'000;
+  static constexpr double kRunLimit = 420'000;
+  static constexpr double kPoll = 100;
+
+  void record(const std::string& name, bool passed, const std::string& detail) {
+    (passed ? _passed : _failed)++;
+    std::printf("DEV_TEST %s %s: %s\n", passed ? "PASS" : "FAIL", name.c_str(), detail.c_str());
+    std::fflush(stdout);
+  }
+
+  void runNext() {
+    if (_finished) {
+      return;
+    }
+    if (_next >= _steps.size()) {
+      finish();
+      return;
+    }
+    auto step = _steps[_next++];
+    try {
+      step([this] { AppHost::after(0, [this] { runNext(); }); });
+    } catch (const std::exception& error) {
+      record("step " + std::to_string(_next) + " runs", false, error.what());
+      AppHost::after(0, [this] { runNext(); });
+    } catch (const winrt::hresult_error& error) {
+      record("step " + std::to_string(_next) + " runs", false, winrt::to_string(error.message()));
+      AppHost::after(0, [this] { runNext(); });
+    }
+  }
+
+  void finish() {
+    if (_finished) {
+      return;
+    }
+    _finished = true;
+    std::printf("DEV_TEST_SUMMARY passed=%d failed=%d skipped=0\n", _passed, _failed);
+    std::fflush(stdout);
+    AppHost::exit(_failed == 0 ? 0 : 2);
+  }
+
+  /** At exit, after the runtime is gone: the dev downloads were all restricted and no worker is left. */
+  void checkTeardown() {
+    const auto stats = dev::httpStats();
+    const bool passed = stats.opened > 0 && stats.opened == stats.restricted && stats.workersRunning == 0;
+    std::printf("DEV_TEST %s dev requests go through fetch's policy and stop at exit: %s\n", passed ? "PASS" : "FAIL",
+                format("%llu opened, %llu restricted, %llu workers running", static_cast<unsigned long long>(stats.opened), static_cast<unsigned long long>(stats.restricted), static_cast<unsigned long long>(stats.workersRunning)).c_str());
+    std::printf("DEV_TEST_TEARDOWN failed=%d\n", passed ? 0 : 1);
+    std::fflush(stdout);
+    if (!passed) {
+      AppHost::setExitCode(2);
+    }
+  }
+
+  /** Polls `look` (UI Automation, on a worker) until it matches or `timeout` ms passed. */
+  void until(std::function<Seen(Uia&)> look, std::function<void(Seen)> then, double timeout = kWait) {
+    poll(std::move(look), std::move(then), GetTickCount64() + static_cast<ULONGLONG>(timeout));
+  }
+
+  void poll(std::function<Seen(Uia&)> look, std::function<void(Seen)> then, ULONGLONG deadline) {
+    runUia(look, [this, look, then = std::move(then), deadline](Seen seen) mutable {
+      if (seen.ok || GetTickCount64() >= deadline) {
+        if (!seen.ok) {
+          seen.detail += " (still not there after the wait)";
+        }
+        then(seen);
+        return;
+      }
+      AppHost::after(kPoll, [this, look = std::move(look), then = std::move(then), deadline]() mutable { poll(std::move(look), std::move(then), deadline); });
+    });
+  }
+
+  /** Polls a native condition every 100 ms. */
+  void waitFor(std::function<bool()> predicate, std::function<void(bool)> then, double timeout = kWait) {
+    waitPoll(std::move(predicate), std::move(then), GetTickCount64() + static_cast<ULONGLONG>(timeout));
+  }
+
+  void waitPoll(std::function<bool()> predicate, std::function<void(bool)> then, ULONGLONG deadline) {
+    const bool met = predicate();
+    if (met || GetTickCount64() >= deadline) {
+      then(met);
+      return;
+    }
+    AppHost::after(kPoll, [this, predicate = std::move(predicate), then = std::move(then), deadline]() mutable {
+      waitPoll(std::move(predicate), std::move(then), deadline);
+    });
+  }
+
+  /** Asks the script for `action` and calls `then(acknowledged)` once it is done. */
+  void request(const std::string& action, std::function<void(bool)> then) {
+    const int number = ++_requests;
+    std::printf("NITRO_DEV_TEST_REQUEST %d %s\n", number, action.c_str());
+    std::fflush(stdout);
+    const auto ack = std::filesystem::path(_directory) / ("ack-" + std::to_string(number));
+    waitFor([ack] { return std::filesystem::exists(ack); }, std::move(then), 90'000);
+  }
+
+  /** Invokes the element named `name` (a button, or a view with a tap gesture), then `then(found and invoked)`. */
+  void invoke(const std::wstring& name, std::function<void(Seen)> then) {
+    until(
+        [name](Uia& uia) -> Seen {
+          auto element = uia.byName(name);
+          if (element == nullptr) {
+            return {false, "no element named " + winrt::to_string(name)};
+          }
+          return {Uia::invoke(*element), "invoked " + winrt::to_string(name)};
+        },
+        std::move(then));
+  }
+
+  static Seen nameShown(Uia& uia, const std::wstring& name) {
+    return uia.byName(name) != nullptr ? Seen{true, winrt::to_string(name) + " shown"} : Seen{false, winrt::to_string(name) + " not shown"};
+  }
+
+  static Seen loadingHidden(Uia& uia) {
+    auto loading = uia.byId(L"DevLoading");
+    return loading == nullptr ? Seen{true, "no loading indicator"} : Seen{false, "loading indicator still shown: " + Uia::name(*loading)};
+  }
+
+  /** Selects the Dev tab (the probe screen), then `then`. */
+  void openDevTab(std::function<void(Seen)> then) {
+    until(
+        [](Uia& uia) -> Seen {
+          auto tab = uia.byName(L"Dev");
+          if (tab == nullptr) {
+            return {false, "no Dev tab"};
+          }
+          Uia::select(*tab);
+          return nameShown(uia, L"Log a probe error");
+        },
+        std::move(then));
+  }
+
+  HWND site() const {
+    auto window = AppHost::rootWindow();
+    return window == nullptr ? nullptr : inputSite(window->native().hwnd);
+  }
+
+  /** Presses `key` with Ctrl (and Shift when `shift`) held for this thread, as the shortcut handlers read them. */
+  void pressShortcut(UINT key, bool shift, std::function<bool()> handled, std::function<void(bool)> then) {
+    const HWND target = site();
+    BYTE state[256];
+    GetKeyboardState(state);
+    state[VK_CONTROL] |= 0x80;
+    state[VK_LCONTROL] |= 0x80;
+    if (shift) {
+      state[VK_SHIFT] |= 0x80;
+      state[VK_LSHIFT] |= 0x80;
+    }
+    SetKeyboardState(state);
+    if (target != nullptr) {
+      postKey(target, key);
+    }
+    waitFor(std::move(handled), [then = std::move(then)](bool met) {
+      BYTE state[256];
+      GetKeyboardState(state);
+      for (const UINT vk : {VK_CONTROL, VK_LCONTROL, VK_SHIFT, VK_LSHIFT}) {
+        state[vk] &= 0x7f;
+      }
+      SetKeyboardState(state);
+      then(met);
+    });
+  }
+
+  // ----------------------------------------------------------------------------------------------- app mode
+  void checkLoaded(Done done) {
+    waitFor([] { return AppHost::rootWindow() != nullptr; }, [this, done](bool shown) {
+      const auto& session = dev::currentSession();
+      const bool fromServer = session.has_value() && session->serverURL == _serverURL && !session->fromCache && session->appLoaded;
+      record("dev loop: the app loads its bundle from the dev server", shown && fromServer,
+             session.has_value() ? format("server %s, saved bundle %s, app loaded %s", session->serverURL.c_str(), session->fromCache ? "yes" : "no",
+                                          session->appLoaded ? "yes" : "no")
+                                 : std::string("no dev session"));
+      _reloads = AppHost::reloadCount();
+      until(loadingHidden, [this, done](Seen seen) {
+        record("dev loop: the loading indicator goes once the app rendered", seen.ok, seen.detail);
+        openDevTab([this, done](Seen seen) {
+          record("dev loop: the Dev tab shows the probe", seen.ok, seen.detail);
+          done();
+        });
+      });
+    });
+  }
+
+  void checkFastRefresh(Done done) {
+    invoke(L"Probe taps: 0", [this, done](Seen) {
+      invoke(L"Probe taps: 1", [this, done](Seen) {
+        until([](Uia& uia) { return nameShown(uia, L"Probe taps: 2"); }, [this, done](Seen tapped) {
+          const size_t reloads = AppHost::reloadCount();
+          request("edit-probe v2", [this, done, tapped, reloads](bool acknowledged) {
+            until([](Uia& uia) { return nameShown(uia, L"Dev loop probe v2"); }, [this, done, tapped, reloads, acknowledged](Seen edited) {
+              record("fast refresh: an edit to a component shows without a reload", acknowledged && tapped.ok && edited.ok && AppHost::reloadCount() == reloads,
+                     edited.detail + format(", reloads %zu -> %zu", reloads, AppHost::reloadCount()));
+              until(
+                  [](Uia& uia) -> Seen {
+                    auto kept = nameShown(uia, L"Probe taps: 2");
+                    auto loading = loadingHidden(uia);
+                    return {kept.ok && loading.ok, kept.detail + ", " + loading.detail};
+                  },
+                  [this, done](Seen kept) {
+                    record("fast refresh: the edited component keeps its state, and the indicator goes", kept.ok, kept.detail);
+                    done();
+                  });
+            });
+          });
+        });
+      });
+    });
+  }
+
+  void checkConsoleError(Done done) {
+    invoke(L"Log a probe error", [this, done](Seen) {
+      until(
+          [](Uia& uia) -> Seen {
+            auto sheet = uia.byId(L"DevErrorSheet");
+            auto message = uia.byId(L"DevErrorMessage");
+            auto frames = uia.byId(L"DevErrorFrames");
+            if (sheet == nullptr || message == nullptr) {
+              return {false, "no error sheet"};
+            }
+            const std::string title = Uia::name(*sheet);
+            const std::string text = uia.names(*message);
+            const std::string stack = frames == nullptr ? std::string() : uia.names(*frames);
+            // Symbolicated by the dev server: a frame names this source file, not the bundle. (The whole sheet in the
+            // detail: the source card and a "Show N internal frames" button say what came back when no frame shows.)
+            const bool ok = title == "Console Error" && text.find("Dev loop probe error") != std::string::npos &&
+                            stack.find("DevLoopProbe.tsx") != std::string::npos;
+            return {ok, "title \"" + title + "\", message \"" + text.substr(0, 120) + "\", frames \"" + stack.substr(0, 200) + "\"" +
+                            (ok ? std::string() : ", sheet \"" + uia.names(*sheet).substr(0, 400) + "\"")};
+          },
+          [this, done](Seen sheet) {
+            record("errors: console.error shows the error sheet with frames symbolicated to the source file", sheet.ok, sheet.detail);
+            invoke(L"Dismiss", [this, done](Seen) {
+              until(
+                  [](Uia& uia) -> Seen {
+                    auto banner = uia.byId(L"DevErrorBanner");
+                    const bool sheetGone = uia.byId(L"DevErrorSheet") == nullptr;
+                    const std::string label = banner == nullptr ? std::string() : Uia::name(*banner);
+                    return {sheetGone && label.find("1 error") != std::string::npos, std::string(sheetGone ? "sheet dismissed" : "sheet still shown") + ", banner \"" + label + "\""};
+                  },
+                  [this, done](Seen banner) {
+                    record("errors: Dismiss closes the sheet and the banner counts the error", banner.ok, banner.detail);
+                    until(
+                        [](Uia& uia) -> Seen {
+                          auto element = uia.byId(L"DevErrorBanner");
+                          if (element != nullptr) {
+                            Uia::invoke(*element);
+                          }
+                          return {uia.byId(L"DevErrorSheet") != nullptr, "sheet reopened from the banner"};
+                        },
+                        [this, done](Seen reopened) {
+                          record("errors: the banner opens the sheet again", reopened.ok, reopened.detail);
+                          invoke(L"Dismiss", [this, done](Seen) {
+                            until([](Uia& uia) { return Seen{uia.byId(L"DevErrorSheet") == nullptr, "sheet dismissed"}; }, [done](Seen) { done(); });
+                          });
+                        });
+                  });
+            });
+          });
+    });
+  }
+
+  void checkBuildError(Done done) {
+    request("break-probe", [this, done](bool acknowledged) {
+      until(
+          [](Uia& uia) -> Seen {
+            auto sheet = uia.byId(L"DevErrorSheet");
+            if (sheet == nullptr) {
+              return {false, "no error sheet"};
+            }
+            auto message = uia.byId(L"DevErrorMessage");
+            const std::string title = Uia::name(*sheet);
+            const std::string text = message == nullptr ? std::string() : uia.names(*message);
+            // The message is the compiler's first line; the file is in the source excerpt and the frame the dev server
+            // symbolicated (its "at compile" line), elsewhere in the sheet.
+            const std::string all = uia.names(*sheet);
+            // A build error blocks: the sheet has no Dismiss, only Reload.
+            const bool blocking = uia.byName(L"Dismiss") == nullptr && uia.byName(L"Reload") != nullptr;
+            const bool ok = title == "Syntax Error" && !text.empty() && all.find("DevLoopProbe.tsx") != std::string::npos && blocking;
+            return {ok, "title \"" + title + "\", blocking " + (blocking ? "yes" : "no") + ", message \"" + text.substr(0, 160) + "\", sheet \"" +
+                            all.substr(0, 400) + "\""};
+          },
+          [this, done, acknowledged](Seen sheet) {
+            record("errors: a syntax error shows the dev server's build error, which cannot be dismissed", acknowledged && sheet.ok, sheet.detail);
+            request("restore-probe v2", [this, done](bool acknowledged) {
+              until(
+                  [](Uia& uia) -> Seen {
+                    const bool sheetGone = uia.byId(L"DevErrorSheet") == nullptr;
+                    auto label = nameShown(uia, L"Dev loop probe v2");
+                    return {sheetGone && label.ok, std::string(sheetGone ? "sheet gone" : "sheet still shown") + ", " + label.detail};
+                  },
+                  [this, done, acknowledged](Seen fixed) {
+                    record("errors: fixing the syntax error hides the build error and the app shows the fixed code", acknowledged && fixed.ok,
+                           fixed.detail + format(", reloads %zu", AppHost::reloadCount()));
+                    done();
+                  });
+            });
+          });
+    });
+  }
+
+  void checkMenu(Done done) {
+    pressShortcut(
+        'D', false, [] { return dev::ui::menuVisible(); },
+        [this, done](bool) {
+          until(
+              [](Uia& uia) -> Seen {
+                auto menu = uia.byId(L"DevMenu");
+                auto status = uia.byId(L"DevMenuStatus");
+                if (menu == nullptr || status == nullptr) {
+                  return {false, "no dev menu"};
+                }
+                const std::string text = Uia::name(*status);
+                const bool hasItems = uia.byName(L"Reload app (Ctrl+R)") != nullptr || uia.names(*menu).find("Reload") != std::string::npos;
+                return {text.find("Connected") != std::string::npos && text.find("Disconnected") == std::string::npos && hasItems,
+                        "status \"" + text + "\", items \"" + uia.names(*menu).substr(0, 200) + "\""};
+              },
+              [this, done](Seen menu) {
+                record("dev menu: Ctrl+D opens it, connected to the dev server", menu.ok, menu.detail);
+                const HWND target = site();
+                if (target != nullptr) {
+                  postKey(target, VK_ESCAPE);
+                }
+                until([](Uia& uia) { return Seen{uia.byId(L"DevMenu") == nullptr, "menu closed"}; }, [this, done](Seen closed) {
+                  record("dev menu: Escape closes it", closed.ok, closed.detail);
+                  done();
+                });
+              });
+        });
+  }
+
+  void checkControlR(Done done) {
+    const size_t reloads = AppHost::reloadCount();
+    pressShortcut(
+        'R', false, [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr; },
+        [this, done, reloads](bool reloaded) {
+          openDevTab([this, done, reloads, reloaded](Seen) {
+            until(
+                [](Uia& uia) -> Seen {
+                  auto fresh = nameShown(uia, L"Probe taps: 0");
+                  auto loading = loadingHidden(uia);
+                  return {fresh.ok && loading.ok, fresh.detail + ", " + loading.detail};
+                },
+                [this, done, reloads, reloaded](Seen fresh) {
+                  record("dev loop: Ctrl+R reloads the app from the dev server", reloaded && AppHost::reloadCount() == reloads + 1 && fresh.ok,
+                         format("reloads %zu -> %zu, ", reloads, AppHost::reloadCount()) + fresh.detail);
+                  done();
+                });
+          });
+        });
+  }
+
+  void checkDisconnect(Done done) {
+    const size_t reloads = AppHost::reloadCount();
+    request("stop-server", [this, done, reloads](bool acknowledged) {
+      until(
+          [](Uia& uia) -> Seen {
+            auto toast = uia.byId(L"DevToast");
+            const std::string text = toast == nullptr ? std::string() : Uia::name(*toast);
+            return {text == "Bundler disconnected", "toast \"" + text + "\""};
+          },
+          [this, done, reloads, acknowledged](Seen toast) {
+            record("dev loop: a toast says when the dev server stops", acknowledged && toast.ok, toast.detail);
+            request("start-server", [this, done, reloads](bool acknowledged) {
+              waitFor(
+                  [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr; },
+                  [this, done, reloads, acknowledged](bool reloaded) {
+                    until(
+                        [](Uia& uia) -> Seen {
+                          auto loading = loadingHidden(uia);
+                          const bool toastGone = uia.byId(L"DevToast") == nullptr;
+                          return {toastGone && loading.ok, std::string(toastGone ? "toast gone" : "toast still shown") + ", " + loading.detail};
+                        },
+                        [this, done, reloads, reloaded, acknowledged](Seen back) {
+                          record("dev loop: the app reconnects to the restarted dev server and reloads from it",
+                                 acknowledged && reloaded && back.ok && dev::currentSession().has_value() && dev::currentSession()->serverURL == _serverURL,
+                                 format("reloads %zu -> %zu, ", reloads, AppHost::reloadCount()) + back.detail);
+                          done();
+                        });
+                  },
+                  60'000);
+            });
+          });
+    });
+  }
+
+  void checkNothingSaved(Done done) {
+    // -NitroUITestRun YES: no saved bundle and no remembered server for the test's server.
+    const auto saved = dev::savedBundleDirectory(_serverURL);
+    std::string remembered;
+    {
+      std::ifstream in(dev::rememberedServerFile(), std::ios::binary);
+      std::getline(in, remembered);
+    }
+    std::error_code error;
+    const bool passed = !std::filesystem::exists(saved, error) && remembered != _serverURL;
+    record("dev loop: a test run saves no bundle and does not remember its server", passed,
+           std::string(std::filesystem::exists(saved, error) ? "a saved bundle exists" : "no saved bundle") + ", remembered server " +
+               (remembered == _serverURL ? "is the test's" : "is not the test's"));
+    done();
+  }
+
+  // ----------------------------------------------------------------------------------------------- launcher mode
+  void checkLauncherError(Done done) {
+    until(
+        [](Uia& uia) -> Seen {
+          auto error = uia.byId(L"DevLauncherError");
+          auto field = uia.byId(L"DevServerURL");
+          const std::string text = error == nullptr ? std::string() : Uia::name(*error);
+          return {error != nullptr && field != nullptr && text.find("Could not connect") != std::string::npos, "error \"" + text + "\""};
+        },
+        [this, done](Seen seen) {
+          bool launcherWindow = false;
+          for (const HWND window : processWindows()) {
+            launcherWindow = launcherWindow || windowTitle(window).find(L"Dev Server") != std::wstring::npos;
+          }
+          record("launcher: an unreachable dev server shows the launcher with the error", seen.ok && launcherWindow && AppHost::rootWindow() == nullptr,
+                 seen.detail + (launcherWindow ? ", in the launcher window" : ", no launcher window"));
+          done();
+        },
+        60'000);
+  }
+
+  void checkLauncherConnect(Done done) {
+    const std::wstring url(winrt::to_hstring(_serverURL));
+    until(
+        [url](Uia& uia) -> Seen {
+          auto field = uia.byId(L"DevServerURL");
+          auto connect = uia.byName(L"Connect");
+          if (field == nullptr || connect == nullptr) {
+            return {false, "no URL field or Connect button"};
+          }
+          const bool typed = Uia::setValue(*field, url);
+          return {typed && Uia::invoke(*connect), typed ? "URL set and Connect invoked" : "the URL field takes no value"};
+        },
+        [this, done](Seen typed) {
+          waitFor([] { return AppHost::rootWindow() != nullptr; }, [this, done, typed](bool shown) {
+            until(
+                [](Uia&) -> Seen {
+                  for (const HWND window : processWindows()) {
+                    if (windowTitle(window).find(L"Dev Server") != std::wstring::npos) {
+                      return {false, "launcher window still open"};
+                    }
+                  }
+                  return {true, "launcher window closed"};
+                },
+                [this, done, typed, shown](Seen closed) {
+                  const auto& session = dev::currentSession();
+                  record("launcher: a URL typed through UI Automation connects and the app loads",
+                         typed.ok && shown && closed.ok && session.has_value() && session->serverURL == _serverURL && session->appLoaded,
+                         typed.detail + ", " + closed.detail + (shown ? ", app window shown" : ", no app window"));
+                  done();
+                });
+          }, 60'000);
+        });
+  }
+
+  const bool _launcherMode;
+  std::wstring _directory;
+  std::string _serverURL;
+  std::vector<Step> _steps;
+  size_t _next = 0;
+  int _passed = 0;
+  int _failed = 0;
+  int _requests = 0;
+  size_t _reloads = 0;
+  bool _finished = false;
+};
+
+const bool registered = [] {
+  const auto mode = env(L"NITRO_WINDOWS_DEV_TEST");
+  if (mode != L"app" && mode != L"launcher") {
+    return false;
+  }
+  // Lives until the process exits: the teardown hook runs after everything else is gone.
+  static DevLoopTest test(mode == L"launcher");
+  if (mode == L"launcher") {
+    AppHost::onStarted([] { test.start(); });
+  } else {
+    AppHost::onLaunched([] { test.start(); });
+  }
+  return true;
+}();
+
+} // namespace
+
+#endif

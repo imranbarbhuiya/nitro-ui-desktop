@@ -1,0 +1,238 @@
+// The dev loop test: runs `nitro-ui-windows start` on a free loopback port and the Debug build against it (see
+// windows/native/DevLoopTest.cpp for the checks the app makes).
+//
+//   bun scripts/devLoopTest.ts [--out <directory>]
+//
+// Needs a Debug build (`bun run build`). It checks that the dev server listens on 127.0.0.1 only, answers the app's
+// requests (edit src/DevLoopProbe.tsx, break and fix it, stop and restart the dev server), then launches the app
+// against a port nothing listens on to check the launcher. src/DevLoopProbe.tsx is put back and every process it
+// started is stopped on every exit path. Exits 0 when every check passed.
+import { spawn, spawnSync, type Subprocess } from 'bun'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { networkInterfaces } from 'node:os'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+
+const app = join(import.meta.dir, '..')
+const exe = join(app, 'windows', 'build', 'Debug', 'NitroUIExample.exe')
+const probe = join(app, 'src', 'DevLoopProbe.tsx')
+const { values } = parseArgs({ options: { out: { type: 'string' } } })
+const out = values.out ?? join(app, '.nitro', 'windows', 'logs', 'dev-loop-test')
+const acks = join(out, 'acks')
+
+const original = readFileSync(probe, 'utf8')
+const V1 = "const PROBE_LABEL = 'Dev loop probe v1'"
+if (!original.includes(V1)) throw new Error(`${probe} does not hold the line the test edits: ${V1}`)
+const v2 = original.replace(V1, "const PROBE_LABEL = 'Dev loop probe v2'")
+// A syntax error the dev server reports as a build error.
+const broken = `${v2}\nexport const broken = ;\n`
+
+const children = new Set<Subprocess>()
+const results: string[] = []
+let failed = false
+
+function fail(message: string): void {
+  failed = true
+  results.push(`FAIL ${message}`)
+  console.error(`FAIL ${message}`)
+}
+
+function pass(message: string): void {
+  results.push(`PASS ${message}`)
+  console.log(`PASS ${message}`)
+}
+
+/** Ends `child` and everything it started (`bun x` starts the dev server as a grandchild). */
+async function stop(child: Subprocess): Promise<void> {
+  if (child.exitCode === null && child.signalCode === null) {
+    spawnSync(['taskkill', '/PID', String(child.pid), '/T', '/F'], { stdout: 'ignore', stderr: 'ignore', windowsHide: true })
+  }
+  await child.exited
+  children.delete(child)
+}
+
+async function cleanUp(): Promise<void> {
+  writeFileSync(probe, original)
+  await Promise.all([...children].map(stop))
+  rmSync(acks, { recursive: true, force: true })
+}
+
+/** A loopback port nothing listens on right now. */
+function freePort(): number {
+  const listener = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
+  const port = listener.port
+  listener.stop(true)
+  return port
+}
+
+async function until(what: string, check: () => Promise<boolean> | boolean, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`Timed out after ${timeoutMs / 1000} s waiting for ${what}`)
+    await Bun.sleep(100)
+  }
+}
+
+async function answers(url: string): Promise<boolean> {
+  try {
+    return (await fetch(`${url}/client.js`, { method: 'HEAD', redirect: 'manual' })).ok
+  } catch {
+    return false
+  }
+}
+
+let serverRun = 0
+async function startServer(port: number): Promise<Subprocess> {
+  serverRun += 1
+  const log = Bun.file(join(out, `dev-server-${serverRun}.log`))
+  const server = spawn(['bun', 'x', 'nitro-ui-windows', 'start', '--port', String(port)], {
+    cwd: app,
+    stdin: 'ignore',
+    stdout: log,
+    stderr: log,
+    windowsHide: true,
+  })
+  children.add(server)
+  // The first build takes a while on a slow runner.
+  await until(`the dev server on port ${port}`, () => answers(`http://127.0.0.1:${port}`), 180_000)
+  return server
+}
+
+/** Every socket on `port` is bound to 127.0.0.1, and the PC's other addresses are refused. */
+async function checkLoopbackOnly(port: number): Promise<void> {
+  const listing = spawnSync(
+    ['powershell', '-NoProfile', '-NonInteractive', '-Command', `Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue | ForEach-Object { $_.LocalAddress }`],
+    { windowsHide: true },
+  )
+  const addresses = [...new Set(listing.stdout.toString().split(/\r?\n/).map((line) => line.trim()).filter(Boolean))]
+  if (addresses.length > 0 && addresses.every((address) => address === '127.0.0.1')) pass(`dev server: its sockets are bound to 127.0.0.1 only (${addresses.join(', ')})`)
+  else fail(`dev server: sockets on port ${port} are bound to ${addresses.join(', ') || 'nothing found'}`)
+  const others = Object.values(networkInterfaces())
+    .flat()
+    .filter((entry) => entry !== undefined && !entry.internal && !entry.address.startsWith('fe80'))
+    .map((entry) => (entry!.family === 'IPv6' ? `[${entry!.address}]` : entry!.address))
+  const reached: string[] = []
+  for (const address of [...others, '[::1]']) {
+    if (await answers(`http://${address}:${port}`)) reached.push(address)
+  }
+  if (reached.length === 0) pass(`dev server: not reachable through ::1 or the PC's ${others.length} other addresses`)
+  else fail(`dev server: reachable through ${reached.join(', ')}`)
+}
+
+interface AppRun {
+  exitCode: number
+  lines: string[]
+}
+
+/** Runs the Debug app with `args`, answering its requests through `onRequest`. */
+async function runApp(name: string, args: string[], mode: string, serverURL: string, onRequest: (action: string) => Promise<void>): Promise<AppRun> {
+  rmSync(acks, { recursive: true, force: true })
+  mkdirSync(acks, { recursive: true })
+  const child = spawn([exe, ...args, '-NitroUITestRun', 'YES'], {
+    cwd: app,
+    env: { ...process.env, NITRO_WINDOWS_DEV_TEST: mode, NITRO_WINDOWS_DEV_TEST_DIR: acks, NITRO_WINDOWS_DEV_TEST_SERVER: serverURL },
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: Bun.file(join(out, `${name}.err.log`)),
+  })
+  children.add(child)
+  const lines: string[] = []
+  const timeout = setTimeout(() => {
+    fail(`${name}: the app did not exit within 8 minutes`)
+    void stop(child)
+  }, 480_000)
+  let pending = Promise.resolve()
+  const decoder = new TextDecoder()
+  let buffered = ''
+  for await (const chunk of child.stdout as ReadableStream<Uint8Array>) {
+    buffered += decoder.decode(chunk, { stream: true })
+    const parts = buffered.split(/\r?\n/)
+    buffered = parts.pop() ?? ''
+    for (const line of parts) {
+      lines.push(line)
+      console.log(`  ${line}`)
+      const request = /^NITRO_DEV_TEST_REQUEST (\d+) (.+)$/.exec(line)
+      if (request !== null) {
+        const [, number, action] = request
+        // In order, one at a time: the app waits for each acknowledgement before it asks for the next.
+        pending = pending.then(async () => {
+          try {
+            await onRequest(action!)
+            writeFileSync(join(acks, `ack-${number}`), 'done')
+          } catch (error) {
+            fail(`${name}: request "${action}": ${error instanceof Error ? error.message : String(error)}`)
+          }
+        })
+      }
+    }
+  }
+  const exitCode = await child.exited
+  clearTimeout(timeout)
+  children.delete(child)
+  await pending
+  writeFileSync(join(out, `${name}.log`), lines.join('\n'))
+  return { exitCode, lines }
+}
+
+/** The app's own verdict and the host's teardown counters. */
+function checkRun(name: string, run: AppRun): void {
+  for (const line of run.lines.filter((candidate) => candidate.startsWith('DEV_TEST FAIL'))) fail(`${name}: ${line.slice('DEV_TEST FAIL '.length)}`)
+  const summary = run.lines.find((line) => line.startsWith('DEV_TEST_SUMMARY'))
+  const teardown = run.lines.find((line) => line.startsWith('DEV_TEST_TEARDOWN'))
+  const destroyed = run.lines.find((line) => line.startsWith('NITRO_RUNTIME_DESTROYED'))
+  const passed = /passed=(\d+) failed=0 skipped=0/.exec(summary ?? '')
+  if (passed === null) fail(`${name}: ${summary ?? 'no DEV_TEST_SUMMARY'}`)
+  else pass(`${name}: ${passed[1]} in-app checks passed, 0 failed, 0 skipped`)
+  if (teardown !== 'DEV_TEST_TEARDOWN failed=0') fail(`${name}: ${teardown ?? 'no DEV_TEST_TEARDOWN'}`)
+  if (destroyed === undefined || !/released_off_ui_thread=0 leaked=0 live_views=0/.test(destroyed)) fail(`${name}: ${destroyed ?? 'no NITRO_RUNTIME_DESTROYED'}`)
+  else pass(`${name}: ${destroyed.replace('NITRO_RUNTIME_DESTROYED ', 'teardown ')}`)
+  if (run.exitCode !== 0) fail(`${name}: the app exited with ${run.exitCode}`)
+}
+
+async function main(): Promise<void> {
+  if (!existsSync(exe)) throw new Error(`${exe} is missing: run \`bun run build\` first.`)
+  mkdirSync(out, { recursive: true })
+  writeFileSync(probe, original)
+  const port = freePort()
+  const serverURL = `http://127.0.0.1:${port}`
+  let server = await startServer(port)
+  await checkLoopbackOnly(port)
+
+  const appRun = await runApp('app', ['-NitroUIDevServerURL', serverURL], 'app', serverURL, async (action) => {
+    if (action === 'edit-probe v2' || action === 'restore-probe v2') writeFileSync(probe, v2)
+    else if (action === 'break-probe') writeFileSync(probe, broken)
+    else if (action === 'stop-server') {
+      await stop(server)
+      await until('the dev server to stop', async () => !(await answers(serverURL)), 30_000)
+    } else if (action === 'start-server') server = await startServer(port)
+    else throw new Error(`unknown request "${action}"`)
+  })
+  checkRun('app', appRun)
+  writeFileSync(probe, original)
+
+  // A port nothing listens on: the launcher shows, and the app connects to the real server from it.
+  const closed = freePort()
+  const launcherRun = await runApp('launcher', ['-NitroUIDevServerURL', `http://127.0.0.1:${closed}`], 'launcher', serverURL, async (action) => {
+    throw new Error(`unknown request "${action}"`)
+  })
+  checkRun('launcher', launcherRun)
+  await stop(server)
+}
+
+const interrupted = () => {
+  void cleanUp().then(() => process.exit(130))
+}
+process.on('SIGINT', interrupted)
+process.on('SIGTERM', interrupted)
+
+try {
+  await main()
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error))
+} finally {
+  await cleanUp()
+}
+writeFileSync(join(out, 'summary.txt'), `${results.join('\n')}\n`)
+const passedCount = results.filter((line) => line.startsWith('PASS')).length
+console.log(`DEV_LOOP_TEST ${failed ? 'failed' : 'passed'}: ${passedCount} passed, ${results.length - passedCount} failed`)
+process.exit(failed ? 1 : 0)
