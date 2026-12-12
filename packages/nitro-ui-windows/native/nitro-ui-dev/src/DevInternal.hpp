@@ -113,6 +113,16 @@ void hideMenu();
 bool menuVisible();
 /** Ctrl+Shift+D and the menu's Change Dev Server. */
 void switchServer();
+
+/** The launcher window as the dev loop test sees it: how often it was activated, and its server field. */
+struct LauncherProbe {
+  bool open = false;
+  uint64_t activations = 0;
+  bool fieldShown = false;
+  bool fieldFocused = false;
+  std::wstring fieldText;
+};
+LauncherProbe launcherProbe();
 } // namespace ui
 
 // ----------------------------------------------------------------------------------------- Launcher (DevUI.cpp)

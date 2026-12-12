@@ -25,6 +25,19 @@ struct Surface {
   winrt::Windows::Foundation::IInspectable keys{nullptr};
 };
 
+/**
+ The server list's parts that change while it shows. It is built once each time the list opens: what the user typed in
+ the text box, and the focus, stay while the error, the saved bundles or the Close button change.
+ */
+struct Picker {
+  controls::TextBlock error{nullptr};
+  controls::TextBox box{nullptr};
+  controls::StackPanel saved{nullptr};
+  /** What the saved bundle buttons show, to rebuild them only when that changed. */
+  std::vector<std::wstring> savedLabels;
+  controls::Button close{nullptr};
+};
+
 struct LauncherWindow {
   mux::Window window{nullptr};
   controls::Grid root{nullptr};
@@ -33,6 +46,7 @@ struct LauncherWindow {
   mux::Window::Closed_revoker closed;
   /** The window was closed by this code (not the user): its Closed handler only forgets it. */
   bool closingInCode = false;
+  std::optional<Picker> picker;
 };
 
 struct LauncherState {
@@ -54,6 +68,8 @@ struct UIState {
   std::vector<std::function<void()>> redraws;
   std::vector<winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer> timers;
   LauncherState launcher;
+  /** The launcher window's activations (the dev loop test checks the list does not take the foreground again). */
+  uint64_t launcherActivations = 0;
   bool shutDown = false;
 
   controls::Border loading{nullptr};
@@ -250,6 +266,7 @@ LauncherWindow& launcherWindow() {
   }
   s.launcherWindow = std::move(created);
   renderLauncherPanel();
+  ++s.launcherActivations;
   s.launcherWindow->window.Activate();
   return *s.launcherWindow;
 }
@@ -300,44 +317,35 @@ void select(const std::string& input, bool useSavedBundle) {
   }
 }
 
-void renderLauncherPanel() {
-  auto& s = state();
-  if (!s.launcherWindow.has_value()) {
+/** Focuses `control` now, or once it is in the tree (before its first layout, Focus does nothing). */
+void focusWhenLoaded(const controls::Control& control) {
+  if (control.Focus(mux::FocusState::Programmatic)) {
     return;
   }
-  auto panel = s.launcherWindow->panel;
+  auto loaded = std::make_shared<winrt::event_token>();
+  *loaded = control.Loaded([loaded](winrt::Windows::Foundation::IInspectable const& sender, mux::RoutedEventArgs const&) {
+    const auto element = sender.as<controls::Control>();
+    element.Loaded(*loaded);
+    guarded([&] { element.Focus(mux::FocusState::Programmatic); });
+  });
+}
+
+/** The server list, built when it opens. */
+void buildPicker(LauncherWindow& window) {
+  auto& s = state();
+  auto panel = window.panel;
   panel.Children().Clear();
+  Picker picker;
   controls::StackPanel stack;
   stack.Spacing(12);
   stack.Padding(mux::Thickness{28, 24, 28, 24});
-  if (!s.launcher.picking) {
-    // The status while there is no root window: loading, or waiting for a build that works.
-    stack.VerticalAlignment(mux::VerticalAlignment::Center);
-    stack.HorizontalAlignment(mux::HorizontalAlignment::Center);
-    if (s.loadingShown) {
-      controls::ProgressRing ring;
-      ring.IsActive(true);
-      ring.Width(32);
-      ring.Height(32);
-      stack.Children().Append(ring);
-    }
-    auto status = ui::text(s.launcher.status.empty() ? appName() : s.launcher.status, 14);
-    status.HorizontalAlignment(mux::HorizontalAlignment::Center);
-    status.TextAlignment(mux::TextAlignment::Center);
-    mux::Automation::AutomationProperties::SetAutomationId(status, L"DevLauncherStatus");
-    stack.Children().Append(status);
-    panel.Children().Append(stack);
-    return;
-  }
   stack.Children().Append(ui::text(L"Connect to a dev server", 20, true));
   stack.Children().Append(ui::text(L"Run `nitro-ui-windows start` in the app's folder, then connect to the address it prints.", 13));
-  if (s.launcher.errorMessage.has_value()) {
-    auto error = ui::text(*s.launcher.errorMessage, 13);
-    error.Foreground(ui::brush(0xc42b1c, 0xff99a4));
-    error.IsTextSelectionEnabled(true);
-    mux::Automation::AutomationProperties::SetAutomationId(error, L"DevLauncherError");
-    stack.Children().Append(error);
-  }
+  picker.error = ui::text(L"", 13);
+  picker.error.Foreground(ui::brush(0xc42b1c, 0xff99a4));
+  picker.error.IsTextSelectionEnabled(true);
+  mux::Automation::AutomationProperties::SetAutomationId(picker.error, L"DevLauncherError");
+  stack.Children().Append(picker.error);
   controls::TextBox box;
   box.Header(winrt::box_value(L"Server"));
   const std::string initial = s.launcher.attemptedURL.value_or(currentSession().has_value() ? currentSession()->serverURL : rememberedServerURL());
@@ -346,48 +354,118 @@ void renderLauncherPanel() {
   mux::Automation::AutomationProperties::SetName(box, L"Dev server URL");
   mux::Automation::AutomationProperties::SetAutomationId(box, L"DevServerURL");
   stack.Children().Append(box);
-  auto connect = ui::button(L"Connect", [box] { select(winrt::to_string(box.Text()), false); });
+  // Weak: the box holds these handlers.
+  const winrt::weak_ref<controls::TextBox> weakBox = box;
+  auto connect = ui::button(L"Connect", [weakBox] {
+    if (const auto box = weakBox.get()) {
+      select(winrt::to_string(box.Text()), false);
+    }
+  });
   if (auto style = accentStyle()) {
     connect.Style(style);
   }
   connect.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
   stack.Children().Append(connect);
-  box.KeyDown([box](auto&&, const mux::Input::KeyRoutedEventArgs& args) {
-    if (args.Key() == VirtualKey::Enter) {
+  box.KeyDown([weakBox](auto&&, const mux::Input::KeyRoutedEventArgs& args) {
+    if (args.Key() == VirtualKey::Enter && !args.KeyStatus().WasKeyDown) {
       args.Handled(true);
-      guarded([&] { select(winrt::to_string(box.Text()), false); });
+      guarded([&] {
+        if (const auto box = weakBox.get()) {
+          select(winrt::to_string(box.Text()), false);
+        }
+      });
     }
   });
-  const auto saved = savedBundles();
-  if (!saved.empty()) {
-    stack.Children().Append(ui::text(L"Saved bundles", 14, true));
-    for (const auto& entry : saved) {
-      const double megabytes = static_cast<double>(entry.size) / (1024.0 * 1024.0);
-      wchar_t size[32];
-      swprintf(size, std::size(size), L"%.1f MB", megabytes);
-      auto open = ui::button(wide(entry.serverURL) + L" · saved " + entry.savedAt + L" · " + size, [url = entry.serverURL] { select(url, true); });
-      open.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
-      open.HorizontalContentAlignment(mux::HorizontalAlignment::Left);
-      stack.Children().Append(open);
+  picker.box = box;
+  picker.saved = controls::StackPanel();
+  picker.saved.Spacing(12);
+  stack.Children().Append(picker.saved);
+  picker.close = ui::button(L"Close", [] {
+    auto& launcher = state().launcher;
+    auto onClose = std::move(launcher.onClose);
+    launcher.attemptedURL.reset();
+    launcher.errorMessage.reset();
+    launcher::hide();
+    if (onClose) {
+      onClose();
     }
-  }
-  if (s.launcher.onClose) {
-    auto close = ui::button(L"Close", [] {
-      auto& launcher = state().launcher;
-      auto onClose = std::move(launcher.onClose);
-      launcher.attemptedURL.reset();
-      launcher.errorMessage.reset();
-      launcher::hide();
-      if (onClose) {
-        onClose();
-      }
-    });
-    close.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
-    stack.Children().Append(close);
-  }
+  });
+  picker.close.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
+  stack.Children().Append(picker.close);
   controls::ScrollViewer scroller;
   scroller.Content(stack);
   panel.Children().Append(scroller);
+  window.picker = std::move(picker);
+  focusWhenLoaded(box);
+}
+
+/** What changes while the list shows: the error, the saved bundles and whether it can be closed. Not the text box. */
+void updatePicker(Picker& picker) {
+  auto& s = state();
+  const auto& error = s.launcher.errorMessage;
+  picker.error.Text(winrt::hstring(error.value_or(L"")));
+  picker.error.Visibility(error.has_value() ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  picker.close.Visibility(s.launcher.onClose ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  const auto saved = savedBundles();
+  std::vector<std::wstring> labels;
+  for (const auto& entry : saved) {
+    const double megabytes = static_cast<double>(entry.size) / (1024.0 * 1024.0);
+    wchar_t size[32];
+    swprintf(size, std::size(size), L"%.1f MB", megabytes);
+    labels.push_back(wide(entry.serverURL) + L" · saved " + entry.savedAt + L" · " + size);
+  }
+  if (labels == picker.savedLabels) {
+    return;
+  }
+  picker.savedLabels = labels;
+  picker.saved.Children().Clear();
+  if (saved.empty()) {
+    return;
+  }
+  picker.saved.Children().Append(ui::text(L"Saved bundles", 14, true));
+  for (size_t index = 0; index < saved.size(); ++index) {
+    auto open = ui::button(labels[index], [url = saved[index].serverURL] { select(url, true); });
+    open.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
+    open.HorizontalContentAlignment(mux::HorizontalAlignment::Left);
+    picker.saved.Children().Append(open);
+  }
+}
+
+void renderLauncherPanel() {
+  auto& s = state();
+  if (!s.launcherWindow.has_value()) {
+    return;
+  }
+  auto& window = *s.launcherWindow;
+  if (s.launcher.picking) {
+    if (!window.picker.has_value()) {
+      buildPicker(window);
+    }
+    updatePicker(*window.picker);
+    return;
+  }
+  window.picker.reset();
+  auto panel = window.panel;
+  panel.Children().Clear();
+  // The status while there is no root window: loading, or waiting for a build that works.
+  controls::StackPanel stack;
+  stack.Spacing(12);
+  stack.Padding(mux::Thickness{28, 24, 28, 24});
+  stack.VerticalAlignment(mux::VerticalAlignment::Center);
+  stack.HorizontalAlignment(mux::HorizontalAlignment::Center);
+  if (s.loadingShown) {
+    controls::ProgressRing ring;
+    ring.IsActive(true);
+    ring.Width(32);
+    ring.Height(32);
+    stack.Children().Append(ring);
+  }
+  auto status = ui::text(s.launcher.status.empty() ? appName() : s.launcher.status, 14);
+  status.HorizontalAlignment(mux::HorizontalAlignment::Center);
+  status.TextAlignment(mux::TextAlignment::Center);
+  mux::Automation::AutomationProperties::SetAutomationId(status, L"DevLauncherStatus");
+  stack.Children().Append(status);
+  panel.Children().Append(stack);
 }
 
 void present() {
@@ -396,10 +474,20 @@ void present() {
     return;
   }
   ui::hideToast();
+  // Showing it again while it shows (the dev client asks after each failed reconnect) keeps what was typed, and does not
+  // take the foreground from the window the user went to.
+  const bool opening = !s.launcher.picking || !s.launcherWindow.has_value();
+  const bool created = !s.launcherWindow.has_value();
+  if (opening && !created) {
+    s.launcherWindow->picker.reset();
+  }
   s.launcher.picking = true;
   auto& window = launcherWindow();
   renderLauncherPanel();
-  window.window.Activate();
+  if (opening && !created) {
+    ++s.launcherActivations;
+    window.window.Activate();
+  }
   errors::updateBanner();
 }
 
@@ -561,16 +649,8 @@ void drawMenu() {
   });
   layer.Children().Append(menu);
   s.menu = menu;
-  // Focus goes in once the button is in the tree: before its first layout, Focus does nothing and the key focus would
-  // stay in the app under the menu.
-  if (!reload.Focus(mux::FocusState::Programmatic)) {
-    auto loaded = std::make_shared<winrt::event_token>();
-    *loaded = reload.Loaded([loaded](winrt::Windows::Foundation::IInspectable const& sender, mux::RoutedEventArgs const&) {
-      const auto button = sender.as<controls::Button>();
-      button.Loaded(*loaded);
-      guarded([&] { button.Focus(mux::FocusState::Programmatic); });
-    });
-  }
+  // Focus goes in once the button is in the tree, or the key focus would stay in the app under the menu.
+  focusWhenLoaded(reload);
 }
 
 } // namespace
@@ -843,6 +923,24 @@ void switchServer() {
         triggerReload();
       },
       nullptr, false);
+}
+
+LauncherProbe launcherProbe() {
+  auto& s = state();
+  LauncherProbe probe;
+  probe.activations = s.launcherActivations;
+  if (!s.launcherWindow.has_value()) {
+    return probe;
+  }
+  probe.open = true;
+  const auto& picker = s.launcherWindow->picker;
+  if (picker.has_value()) {
+    probe.fieldShown = true;
+    probe.fieldText = std::wstring(picker->box.Text());
+    const auto root = picker->box.XamlRoot();
+    probe.fieldFocused = root != nullptr && mux::Input::FocusManager::GetFocusedElement(root) == picker->box;
+  }
+  return probe;
 }
 
 } // namespace ui

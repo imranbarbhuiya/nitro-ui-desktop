@@ -163,6 +163,10 @@ struct Uia {
            pattern != nullptr && SUCCEEDED(pattern->Select());
   }
 
+  static bool focus(IUIAutomationElement& element) {
+    return SUCCEEDED(element.SetFocus());
+  }
+
   static bool setValue(IUIAutomationElement& element, const std::wstring& value) {
     winrt::com_ptr<IUIAutomationValuePattern> pattern;
     if (FAILED(element.GetCurrentPatternAs(UIA_ValuePatternId, __uuidof(IUIAutomationValuePattern), pattern.put_void())) || pattern == nullptr) {
@@ -245,6 +249,7 @@ public:
     if (_launcherMode) {
       _steps = {
           [this](Done done) { checkLauncherError(std::move(done)); },
+          [this](Done done) { checkLauncherKeepsTyping(std::move(done)); },
           [this](Done done) { checkLauncherConnect(std::move(done)); },
       };
     } else {
@@ -691,6 +696,58 @@ private:
           done();
         },
         60'000);
+  }
+
+  /**
+   While the server list shows, what changes around the text box (an error, a warning the app logged, the dev client
+   asking for the list again after each failed reconnect) keeps what was typed and the focus, and does not activate the
+   window again.
+   */
+  void checkLauncherKeepsTyping(Done done) {
+    static const std::wstring typed = L"http://127.0.0.1:9/typed-here";
+    until(
+        [](Uia& uia) -> Seen {
+          auto field = uia.byId(L"DevServerURL");
+          if (field == nullptr) {
+            return {false, "no URL field"};
+          }
+          const bool set = Uia::setValue(*field, typed);
+          const bool focused = Uia::focus(*field);
+          return {set, std::string(set ? "typed" : "the URL field takes no value") + (focused ? ", focused" : ", not focused")};
+        },
+        [this, done](Seen typedSeen) {
+          waitFor(
+              [] {
+                const auto probe = dev::ui::launcherProbe();
+                return probe.fieldText == typed && probe.fieldFocused;
+              },
+              [this, done, typedSeen](bool ready) {
+                const auto before = dev::ui::launcherProbe();
+                // As the app (a warning, which hides the loading indicator) and the dev client (the list again, then a
+                // failed load's error) do.
+                dev::errors::show("Dev loop probe warning", "Warning");
+                dev::launcher::show([](const std::string& url, bool saved) { dev::loadFrom(url, saved); }, nullptr, false);
+                dev::launcher::showWithError(L"Dev loop probe: still not connected", "http://127.0.0.1:9",
+                                             [](const std::string& url, bool saved) { dev::loadFrom(url, saved); });
+                until(
+                    [](Uia& uia) -> Seen {
+                      auto error = uia.byId(L"DevLauncherError");
+                      const std::string text = error == nullptr ? std::string() : Uia::name(*error);
+                      return {text == "Dev loop probe: still not connected", "error \"" + text + "\""};
+                    },
+                    [this, done, typedSeen, ready, before](Seen error) {
+                      const auto after = dev::ui::launcherProbe();
+                      record("launcher: an error or a warning while the list shows keeps the typed text and the focus, and does not activate it again",
+                             typedSeen.ok && ready && error.ok && after.fieldText == typed && after.fieldFocused && after.activations == before.activations,
+                             typedSeen.detail + ", " + error.detail + ", text \"" + winrt::to_string(after.fieldText) + "\"" +
+                                 (after.fieldFocused ? ", focused" : ", not focused") +
+                                 format(", activations %llu -> %llu", static_cast<unsigned long long>(before.activations),
+                                        static_cast<unsigned long long>(after.activations)));
+                      done();
+                    });
+              },
+              5'000);
+        });
   }
 
   void checkLauncherConnect(Done done) {
