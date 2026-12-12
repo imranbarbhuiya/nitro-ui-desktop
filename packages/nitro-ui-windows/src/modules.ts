@@ -30,6 +30,8 @@ export interface WindowsModule {
   nitroJson: NitroJson
   /** Part of NitroUI itself, rather than an app dependency or local module. */
   framework: boolean
+  /** Built, linked and registered in Debug builds only (NitroUI's dev tools). */
+  debugOnly?: boolean
 }
 
 export interface SkippedModule {
@@ -41,8 +43,14 @@ export interface SkippedModule {
 export const FRAMEWORK_MODULES = ['nitro-ui-core', 'nitro-ui-renderer', 'nitro-ui-navigation', 'nitro-networking'] as const
 
 /**
- * Packages with a nitro.json that the Windows build leaves out: NitroUI's dev tools (Debug-only, ported later), and the
- * desktop packages for other platforms.
+ * NitroUI's dev tools (the dev bundle loader, error sheet, dev menu): part of every app's Debug build, and of no
+ * Release build. They come with nitro-ui-windows, so an app doesn't depend on them itself.
+ */
+export const DEBUG_MODULES = ['nitro-ui-dev'] as const
+
+/**
+ * Packages with a nitro.json that the Windows build doesn't link as app modules: the Debug-only dev tools (linked as
+ * DEBUG_MODULES instead), and the desktop packages for other platforms.
  */
 export const NEVER_LINKED = new Set(['nitro-ui-dev', 'nitro-ui-macos', 'nitro-ui-desktop', 'nitro-ui-windows'])
 
@@ -118,6 +126,14 @@ export async function discoverModules(options: {
     const module = await toModule(name, directory, true)
     if (module === undefined) throw new Error(`${name} has no nitro.json.`)
     modules.push(module)
+    seen.add(name)
+  }
+  for (const name of DEBUG_MODULES) {
+    const directory = tryPackageDirectory(name, searchRoots)
+    if (directory === undefined) throw new Error(`Cannot find required package "${name}". Run \`bun install\`.`)
+    const module = await toModule(name, directory, true)
+    if (module === undefined) throw new Error(`${name} has no nitro.json.`)
+    modules.push({ ...module, debugOnly: true })
     seen.add(name)
   }
 

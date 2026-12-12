@@ -33,6 +33,11 @@ public:
 
   /** Runs `hook` after the bundle registered its root and the root window was created and shown. */
   static void onLaunched(std::function<void()> hook);
+  /**
+   Runs `hook` once the host started, before the first bundle runs: in a Debug build that loads from a dev server,
+   before the dev server launcher shows or the bundle downloads.
+   */
+  static void onStarted(std::function<void()> hook);
 
   /** The window `registerApp` created, or nullptr before launch and after teardown. */
   static std::shared_ptr<renderer::HybridWindow> rootWindow();

@@ -227,7 +227,7 @@ export async function prepareWindows(
 
   // Sources and the CMake project.
   const generated = join(stageRoot, 'generated')
-  const cmakeModules = discovery.modules.map((module) => ({ lib: module.lib, namespace: module.namespace }))
+  const cmakeModules = discovery.modules.map((module) => ({ lib: module.lib, namespace: module.namespace, debugOnly: module.debugOnly }))
   await writeChanged(
     join(generated, 'NitroWindowsModules.cpp'),
     modulesSource(cmakeModules, { displayName: config.displayName, windowsAppSdk: WINDOWS_APP_SDK_VERSION }),
