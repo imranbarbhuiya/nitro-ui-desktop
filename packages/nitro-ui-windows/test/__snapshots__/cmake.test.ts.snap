@@ -108,3 +108,29 @@ BEGIN
 END
 "
 `;
+
+exports[`the Debug-only dev tools are built, linked and announced to the app in one Debug section 1`] = `
+"# ---------------------------------------------------------------------------- Debug only
+# NitroUI's dev tools (the dev bundle loader, error sheet and dev menu): built, linked and registered in Debug only, so
+# no Release build contains them. The build type is compared the way $<CONFIG:Debug> compares it, ignoring case, and
+# the app's sources see NITRO_WINDOWS_DEV_TOOLS exactly when this section is on, so what they include is always built.
+string(TOLOWER "\${CMAKE_BUILD_TYPE}" NITRO_BUILD_TYPE)
+if(NITRO_BUILD_TYPE STREQUAL "debug")
+  target_compile_definitions(NitroWindowsApp PRIVATE NITRO_WINDOWS_DEV_TOOLS)
+  nitro_windows_module(NitroUIDev "NitroUIDev")
+  target_include_directories(NitroUIDev PUBLIC "\${NITRO_WINDOWS}/nitro-ui-dev/include")
+  add_library(NitroWindowsDevUI STATIC
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevErrors.cpp"
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevHttp.cpp"
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevSession.cpp"
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevUI.cpp"
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/HybridDev.cpp")
+  add_dependencies(NitroWindowsDevUI NitroWinComponent)
+  target_include_directories(NitroWindowsDevUI PUBLIC "\${NITRO_WINDOWS}/nitro-ui-dev/src")
+  # The dev loader downloads bundles through the WinHTTP session and request policy fetch uses.
+  target_include_directories(NitroWindowsDevUI PRIVATE "\${NITRO_WINDOWS}/nitro-networking/src")
+  target_precompile_headers(NitroWindowsDevUI PRIVATE "\${NITRO_WINDOWS}/nitro-ui-renderer/src/WinUI.hpp")
+  target_link_libraries(NitroWindowsDevUI PUBLIC NitroWindowsUI NitroUIDev winhttp)
+  target_link_libraries(NitroWindowsApp PRIVATE NitroUIDev NitroWindowsDevUI)
+endif()"
+`;

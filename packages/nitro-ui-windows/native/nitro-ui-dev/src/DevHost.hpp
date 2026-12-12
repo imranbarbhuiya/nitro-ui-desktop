@@ -1,6 +1,7 @@
 #pragma once
 // What the host (native/host/main.cpp) and the Debug-only dev tools share. Debug builds only: the generated CMakeLists
-// builds nitro-ui-dev in Debug, and the host includes this header under `#if defined(DEBUG)`.
+// builds nitro-ui-dev in Debug and defines NITRO_WINDOWS_DEV_TOOLS for the app there, and the host includes this header
+// under `#if defined(NITRO_WINDOWS_DEV_TOOLS)`.
 
 #include "WinUI.hpp"
 #include <filesystem>

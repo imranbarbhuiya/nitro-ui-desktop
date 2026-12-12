@@ -28,7 +28,7 @@
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
 #include <NitroWindows/AppHost.hpp>
-#if defined(DEBUG)
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
 #include <DevHost.hpp>
 #endif
 #include <winrt/Windows.Graphics.Imaging.h>
@@ -305,7 +305,7 @@ struct Host {
   bool reported = false;
   /** The test script and the launch hooks ran (after the first launch that showed a window). */
   bool launchHooksRan = false;
-#if defined(DEBUG)
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
   /** Debug builds load the app from a dev server unless launched with `-NitroUINoDevServer YES`. */
   bool dev = false;
   /** Runtimes the dev loader started, and the last root window's placement for the next one. */
@@ -335,7 +335,7 @@ struct Host {
     for (auto& hook : startedHooks()) {
       hook();
     }
-#if defined(DEBUG)
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
     dev = margelo::nitro::dev::DevSession::enabled();
     if (dev) {
       startDevSession();
@@ -367,7 +367,7 @@ struct Host {
     }
   }
 
-#if defined(DEBUG)
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
   /**
    The dev loader (nitro-ui-dev) downloads the dev client and the app from the dev server and asks the host to run
    them; a reload downloads again while the current runtime keeps running, then asks the host to replace it.
@@ -506,7 +506,7 @@ struct Host {
     if (shutDown || reloading || closing || (window != nullptr && window->native().closed)) {
       return;
     }
-#if defined(DEBUG)
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
     if (dev) {
       // Downloads again; the dev loader replaces the runtime once the scripts are here.
       line("NITRO_HOST %s\n", "reloading from the dev server");
@@ -682,7 +682,7 @@ struct Host {
       timer.Stop();
     }
     timers.clear();
-#if defined(DEBUG)
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
     if (dev) {
       // Downloads stop, and the launcher window and the dev UI go while the runtime is still there.
       margelo::nitro::dev::DevSession::shutdown();
@@ -696,7 +696,7 @@ struct Host {
     window.reset();
     renderer::HybridApplication::reset();
     runtime.reset();
-#if defined(DEBUG)
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
     if (dev) {
       // The scripts the runtime ran, now that it is gone.
       margelo::nitro::dev::DevSession::deleteScripts();

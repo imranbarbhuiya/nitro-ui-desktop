@@ -14,7 +14,7 @@
 // is done. Every check polls for what it expects. Input goes only to this app: UI Automation calls on its own
 // elements and keyboard messages posted to its own window. Prints `DEV_TEST <PASS|FAIL> <name>: <detail>` lines and
 // `DEV_TEST_SUMMARY passed=<n> failed=<n> skipped=0`.
-#if defined(DEBUG)
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
 
 #include "DevHttp.hpp"
 #include "NativeWindow.hpp"

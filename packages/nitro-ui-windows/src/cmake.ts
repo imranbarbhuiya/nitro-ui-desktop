@@ -88,8 +88,11 @@ export function cmakeLists(options: CMakeProjectOptions): string {
   const debugSection = debugModules.length === 0 ? '' : `
 # ---------------------------------------------------------------------------- Debug only
 # NitroUI's dev tools (the dev bundle loader, error sheet and dev menu): built, linked and registered in Debug only, so
-# no Release build contains them.
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+# no Release build contains them. The build type is compared the way $<CONFIG:Debug> compares it, ignoring case, and
+# the app's sources see NITRO_WINDOWS_DEV_TOOLS exactly when this section is on, so what they include is always built.
+string(TOLOWER "\${CMAKE_BUILD_TYPE}" NITRO_BUILD_TYPE)
+if(NITRO_BUILD_TYPE STREQUAL "debug")
+  target_compile_definitions(${APP_TARGET} PRIVATE NITRO_WINDOWS_DEV_TOOLS)
 ${debugModules.map((module) => `  nitro_windows_module(${cmakeTargetName(module.lib)} ${cmakeQuote(module.lib)})`).join('\n')}
 ${debugModules
   .flatMap((module) => winuiDebug.map((entry) => `  target_include_directories(${cmakeTargetName(module.lib)} PUBLIC "\${NITRO_WINDOWS}/${entry.directory}/include")`))
@@ -447,8 +450,8 @@ export function windowsAppSdkVersionNumbers(version: string): { majorMinor: stri
  * the app's display name and the Windows App SDK release it was built against.
  */
 export function modulesSource(modules: readonly CMakeModule[], app: { displayName: string; windowsAppSdk: string }): string {
-  // DEBUG is defined in Debug builds only (see NitroModules), where the debug-only modules are built.
-  const debugOnly = (module: CMakeModule, line: string) => (module.debugOnly === true ? `#if defined(DEBUG)\n${line}\n#endif` : line)
+  // NITRO_WINDOWS_DEV_TOOLS is defined where the debug-only modules are built (see the Debug section of cmakeLists).
+  const debugOnly = (module: CMakeModule, line: string) => (module.debugOnly === true ? `#if defined(NITRO_WINDOWS_DEV_TOOLS)\n${line}\n#endif` : line)
   const includes = modules.map((module) => debugOnly(module, `#include <${module.lib}/private/${module.lib}OnLoad.hpp>`))
   const calls = modules.map((module) => debugOnly(module, `    margelo::nitro::${module.namespace}::registerAllNatives();`))
   const sdk = windowsAppSdkVersionNumbers(app.windowsAppSdk)
