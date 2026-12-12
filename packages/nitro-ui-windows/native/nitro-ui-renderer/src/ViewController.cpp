@@ -219,9 +219,12 @@ void HybridViewController::present(const std::shared_ptr<HybridViewControllerSpe
     throw std::invalid_argument("A view controller cannot present itself.");
   }
   // One whose sheet is still closing (dismissed just now) finishes closing first, so it can be presented again at once.
-  // Before anything is checked or picked: the close's completion is JS, which may present or dismiss, and everything
-  // below reads the links it can change.
+  // This one's own sheet too, if it is closing: its view is still in the window until then, so a sheet would open from
+  // a controller about to leave it, stay open when it has, and be out of reach once JS lets go of this one. Finished, the
+  // view is out of the window and the presenter check below throws. Before anything is checked or picked: the close's
+  // completion is JS, which may present or dismiss, and everything below reads the links it can change.
   SheetHost::finishClosing(presented->_view->native().element);
+  SheetHost::finishClosing(self->_view->native().element);
   if (presented->_sheet != nullptr || presented->_presenting.lock() != nullptr) {
     throw std::invalid_argument("The view controller is already presented.");
   }
