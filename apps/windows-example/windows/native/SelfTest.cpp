@@ -26,6 +26,8 @@
 #include <NitroUINetworking/NetworkingDiagnostics.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridFonts.hpp>
+#include <NitroUIRenderer/HybridImageLoader.hpp>
+#include <NitroUIRenderer/HybridImageView.hpp>
 #include <NitroUIRenderer/HybridLabel.hpp>
 #include <NitroUIRenderer/HybridTextInput.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
@@ -42,6 +44,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -50,6 +54,9 @@
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <cstring>
+#include <winioctl.h>
+#include <psapi.h>
 #include <string>
 #include <thread>
 #include <vector>
@@ -59,6 +66,8 @@ namespace {
 using margelo::nitro::renderer::Frame;
 using margelo::nitro::renderer::HybridAnimator;
 using margelo::nitro::renderer::HybridFonts;
+using margelo::nitro::renderer::HybridImageLoader;
+using margelo::nitro::renderer::HybridImageView;
 using margelo::nitro::renderer::HybridLabel;
 using margelo::nitro::renderer::HybridWindow;
 using margelo::nitro::renderer::WinContext;
@@ -820,35 +829,48 @@ public:
 
   void start() {
     _screenshots = env(L"NITRO_WINDOWS_SELF_TEST_SCREENSHOTS");
-    _steps = {
-        [this](Done done) { waitForLaunch(std::move(done)); },
-        [this](Done done) { checkLaunch(std::move(done)); },
-        [this](Done done) { startTestServer(std::move(done)); },
-        [this](Done done) { checkTap(std::move(done)); },
-        [this](Done done) { checkUia(std::move(done)); },
-        [this](Done done) { checkAppearance(std::move(done)); },
-        [this](Done done) { checkScale(std::move(done)); },
-        [this](Done done) { checkResize(std::move(done)); },
-        [this](Done done) { checkGallery(std::move(done)); },
-        [this](Done done) { checkLinks(std::move(done)); },
-        [this](Done done) { checkRefusals(std::move(done)); },
-        [this](Done done) { checkLinkLaunch(std::move(done)); },
-        [this](Done done) { checkScroll(std::move(done)); },
-        [this](Done done) { checkInput(std::move(done)); },
-        [this](Done done) { checkKeys(std::move(done)); },
-        [this](Done done) { checkGestures(std::move(done)); },
-        [this](Done done) { checkNesting(std::move(done)); },
-        [this](Done done) { checkMotion(std::move(done)); },
-        [this](Done done) { checkJs(std::move(done)); },
-        [this](Done done) { checkNetworking(std::move(done)); },
-        [this](Done done) { checkNetworkingWindows(std::move(done)); },
-        [this](Done done) { checkFetchLifetimes(std::move(done)); },
-        [this](Done done) { checkNetworkInFlight(1, "reload", std::move(done)); },
-        [this](Done done) { checkReload(std::move(done)); },
-        [this](Done done) { checkNetworkCancelled(1, "the reload", std::move(done)); },
-        [this](Done done) { checkNetworkInFlight(2, "exit", std::move(done)); },
-        [this](Done done) { checkMotionShutdown(std::move(done)); },
+    // NITRO_WINDOWS_SELF_TEST_ONLY=<names, comma-separated> runs only those steps (and the launch and test server ones),
+    // to repeat a few checks while working on them; CI runs every step.
+    const std::vector<std::pair<std::string, Step>> steps = {
+        {"waitForLaunch", [this](Done done) { waitForLaunch(std::move(done)); }},
+        {"launch", [this](Done done) { checkLaunch(std::move(done)); }},
+        {"startTestServer", [this](Done done) { startTestServer(std::move(done)); }},
+        {"tap", [this](Done done) { checkTap(std::move(done)); }},
+        {"uia", [this](Done done) { checkUia(std::move(done)); }},
+        {"appearance", [this](Done done) { checkAppearance(std::move(done)); }},
+        {"scale", [this](Done done) { checkScale(std::move(done)); }},
+        {"resize", [this](Done done) { checkResize(std::move(done)); }},
+        {"gallery", [this](Done done) { checkGallery(std::move(done)); }},
+        {"links", [this](Done done) { checkLinks(std::move(done)); }},
+        {"refusals", [this](Done done) { checkRefusals(std::move(done)); }},
+        {"linkLaunch", [this](Done done) { checkLinkLaunch(std::move(done)); }},
+        {"scroll", [this](Done done) { checkScroll(std::move(done)); }},
+        {"input", [this](Done done) { checkInput(std::move(done)); }},
+        {"keys", [this](Done done) { checkKeys(std::move(done)); }},
+        {"gestures", [this](Done done) { checkGestures(std::move(done)); }},
+        {"nesting", [this](Done done) { checkNesting(std::move(done)); }},
+        {"motion", [this](Done done) { checkMotion(std::move(done)); }},
+        {"js", [this](Done done) { checkJs(std::move(done)); }},
+        {"networking", [this](Done done) { checkNetworking(std::move(done)); }},
+        {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
+        {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
+        {"images", [this](Done done) { checkImages(std::move(done)); }},
+        {"inFlightReload", [this](Done done) { checkNetworkInFlight(1, "reload", std::move(done)); }},
+        {"imagesInFlightReload", [this](Done done) { checkImagesInFlight(1, "reload", std::move(done)); }},
+        {"reload", [this](Done done) { checkReload(std::move(done)); }},
+        {"cancelled", [this](Done done) { checkNetworkCancelled(1, "the reload", std::move(done)); }},
+        {"imagesAbandoned", [this](Done done) { checkImagesAbandoned(std::move(done)); }},
+        {"inFlightExit", [this](Done done) { checkNetworkInFlight(2, "exit", std::move(done)); }},
+        {"imagesInFlightExit", [this](Done done) { checkImagesInFlight(2, "exit", std::move(done)); }},
+        {"motionShutdown", [this](Done done) { checkMotionShutdown(std::move(done)); }},
     };
+    const std::string only = winrt::to_string(env(L"NITRO_WINDOWS_SELF_TEST_ONLY"));
+    for (const auto& [name, step] : steps) {
+      const bool always = name == "waitForLaunch" || name == "launch" || name == "startTestServer";
+      if (only.empty() || always || ("," + only + ",").find("," + name + ",") != std::string::npos) {
+        _steps.push_back(step);
+      }
+    }
     // A step that never calls back (a hung UIA call) still ends the run.
     AppHost::after(kRunLimit, [this] {
       if (!_finished) {
@@ -1209,15 +1231,19 @@ private:
             auto* title = findLabel("NitroUI for Windows");
             record("tabs: the Gallery screen shows and the Counter screen hides",
                    image != nullptr && !hiddenInTree(*image) && title != nullptr && hiddenInTree(*title), waited(met));
-            // The renderer sets an SVG source only after SvgImageSource.SetSourceAsync reported Success (Image.cpp), so a
-            // source that failed to decode is never there.
-            const bool imageRendered = image != nullptr &&
-                                       image->native().image.Source().try_as<winrt::Microsoft::UI::Xaml::Media::Imaging::SvgImageSource>() != nullptr &&
-                                       image->native().image.ActualWidth() > 0;
-            record("image: the SVG image loads and renders", imageRendered,
+            // The SVG renders off the UI thread at the view's size in pixels (cover: at least that large on both axes) and
+            // shows as a bitmap; one that failed to decode never gets there.
+            auto* imageView = dynamic_cast<HybridImageView*>(image);
+            const auto [shownWidth, shownHeight] = imageView == nullptr ? std::pair<uint32_t, uint32_t>{0, 0} : imageView->shownPixelSize();
+            const double scale = WinContext::scale();
+            const bool imageRendered = imageView != nullptr && imageView->hasLoadedImage() &&
+                                       image->native().image.Source().try_as<winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap>() != nullptr &&
+                                       image->native().image.ActualWidth() > 0 && shownWidth >= std::ceil(image->frame().width * scale - 0.001) &&
+                                       shownHeight >= std::ceil(image->frame().height * scale - 0.001);
+            record("image: the SVG image loads and renders at the view's pixel size", imageRendered,
                    image == nullptr ? "no ImageView"
-                                    : format("frame %.1fx%.1f, rendered %.1f wide", image->frame().width, image->frame().height,
-                                             image->native().image.ActualWidth()));
+                                    : format("frame %.1fx%.1f at scale %.2f, bitmap %ux%u, rendered %.1f wide", image->frame().width, image->frame().height,
+                                             scale, shownWidth, shownHeight, image->native().image.ActualWidth()));
             const auto radius = glass == nullptr || glass->native().surface == nullptr ? 0.0 : glass->native().surface.CornerRadius().TopLeft;
             record("glass: the Liquid Glass card lays out with its corner radius",
                    glass != nullptr && glass->frame().width > 0 && glass->native().element.ActualWidth() > 0 && std::abs(radius - 22) < 0.01 &&
@@ -2869,6 +2895,531 @@ private:
                   });
   }
 
+  // ------------------------------------------------------------------------------------------- Images
+  /** The image view above the label `tag` on the Images screen (src/ImagesScreen.tsx): label, box, image. */
+  static HybridImageView* taggedImage(const std::string& tag) {
+    auto* label = findLabel(tag);
+    auto column = label == nullptr ? nullptr : label->parentView();
+    if (column == nullptr || column->children().empty() || column->children().front()->children().empty()) {
+      return nullptr;
+    }
+    return dynamic_cast<HybridImageView*>(column->children().front()->children().front().get());
+  }
+
+  static std::pair<uint32_t, uint32_t> shownSize(const std::string& tag) {
+    auto* view = taggedImage(tag);
+    return view == nullptr ? std::pair<uint32_t, uint32_t>{0, 0} : view->shownPixelSize();
+  }
+
+  static bool loaded(const std::string& tag) {
+    auto* view = taggedImage(tag);
+    return view != nullptr && view->hasLoadedImage();
+  }
+
+  /**
+   The pixel size an image of `width` by `height` pixels decodes at in a view of `viewWidth` by `viewHeight` points, as
+   upstream's iOS loader computes it (ImageDecodeTarget.swift): scaled down to fit (contain) or cover the view's pixels.
+   */
+  static std::pair<uint32_t, uint32_t> decodedSize(double width, double height, double viewWidth, double viewHeight, bool contain) {
+    const double scale = WinContext::scale();
+    const double horizontal = std::ceil(viewWidth * scale - 0.001) / width;
+    const double vertical = std::ceil(viewHeight * scale - 0.001) / height;
+    const double factor = contain ? std::min(horizontal, vertical) : std::max(horizontal, vertical);
+    if (factor >= 1) {
+      return {static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
+    }
+    const auto side = [](double value) {
+      const double rounded = std::round(value);
+      return static_cast<uint32_t>(std::max(1.0, std::abs(value - rounded) < 0.001 ? rounded : std::ceil(value)));
+    };
+    return {side(width * factor), side(height * factor)};
+  }
+
+  static std::string sizeText(std::pair<uint32_t, uint32_t> size) {
+    return format("%ux%u", size.first, size.second);
+  }
+
+  /** The premultiplied BGRA pixels of the bitmap an image view shows. */
+  static std::vector<uint8_t> shownPixels(HybridImageView& view) {
+    auto bitmap = view.native().image.Source().try_as<winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap>();
+    if (bitmap == nullptr) {
+      return {};
+    }
+    auto buffer = bitmap.PixelBuffer();
+    return std::vector<uint8_t>(buffer.data(), buffer.data() + buffer.Length());
+  }
+
+  struct MemorySample {
+    size_t privateBytes = 0;
+    size_t workingSet = 0;
+  };
+  static MemorySample memorySample() {
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = sizeof(counters);
+    GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters));
+    return {counters.PrivateUsage, counters.WorkingSetSize};
+  }
+
+  /**
+   The most memory the process used while it ran: a thread samples private bytes and the working set every 2 ms (the
+   process's own peak counter cannot be reset, and earlier steps already set it).
+   */
+  struct MemorySampler {
+    std::atomic<bool> stop{false};
+    std::atomic<size_t> maxPrivateBytes{0};
+    std::atomic<size_t> maxWorkingSet{0};
+    std::thread thread;
+    MemorySampler() {
+      thread = std::thread([this] {
+        while (!stop.load()) {
+          const auto sample = memorySample();
+          maxPrivateBytes.store(std::max(maxPrivateBytes.load(), sample.privateBytes));
+          maxWorkingSet.store(std::max(maxWorkingSet.load(), sample.workingSet));
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+      });
+    }
+    ~MemorySampler() {
+      finish();
+    }
+    void finish() {
+      stop.store(true);
+      if (thread.joinable()) {
+        thread.join();
+      }
+    }
+  };
+
+  /** The folder images are saved in (HybridImageLoader::temporaryFolder()), and where the path checks' junction goes. */
+  static std::filesystem::path imagesTemporaryDirectory() {
+    return std::filesystem::path(HybridImageLoader::temporaryFolder());
+  }
+  /** A folder outside the image folders the junction leads to, with a file in it. */
+  static std::filesystem::path escapeTarget() {
+    wchar_t temp[MAX_PATH + 1];
+    const DWORD length = GetTempPathW(MAX_PATH + 1, temp);
+    return std::filesystem::path(std::wstring(temp, length)) / (L"nitro-image-escape-" + std::to_wstring(GetCurrentProcessId()));
+  }
+
+  /** Makes `link` a junction (a mount point, which needs no administrator) to `target`. Returns why not, or nothing. */
+  static std::string makeJunction(const std::filesystem::path& link, const std::filesystem::path& target) {
+    std::error_code error;
+    std::filesystem::create_directories(link.parent_path(), error);
+    RemoveDirectoryW(link.c_str());  // one an earlier run left
+    if (!CreateDirectoryW(link.c_str(), nullptr)) {
+      return format("CreateDirectory failed (%lu)", GetLastError());
+    }
+    HANDLE handle = CreateFileW(link.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+      const DWORD code = GetLastError();
+      RemoveDirectoryW(link.c_str());
+      return format("opening the folder failed (%lu)", code);
+    }
+    // REPARSE_DATA_BUFFER's mount point form: tag, data length, reserved, then the substitute and print names.
+    const std::wstring print = target.wstring();
+    const std::wstring substitute = L"\\??\\" + print;
+    const size_t namesBytes = (substitute.size() + 1 + print.size() + 1) * sizeof(wchar_t);
+    std::vector<uint8_t> buffer(16 + namesBytes);
+    const auto put16 = [&](size_t offset, size_t value) {
+      const auto word = static_cast<WORD>(value);
+      std::memcpy(buffer.data() + offset, &word, sizeof(word));
+    };
+    const DWORD tag = IO_REPARSE_TAG_MOUNT_POINT;
+    std::memcpy(buffer.data(), &tag, sizeof(tag));
+    put16(4, 8 + namesBytes);
+    put16(8, 0);
+    put16(10, substitute.size() * sizeof(wchar_t));
+    put16(12, (substitute.size() + 1) * sizeof(wchar_t));
+    put16(14, print.size() * sizeof(wchar_t));
+    std::memcpy(buffer.data() + 16, substitute.c_str(), (substitute.size() + 1) * sizeof(wchar_t));
+    std::memcpy(buffer.data() + 16 + (substitute.size() + 1) * sizeof(wchar_t), print.c_str(), (print.size() + 1) * sizeof(wchar_t));
+    DWORD returned = 0;
+    const BOOL made = DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, buffer.data(), static_cast<DWORD>(buffer.size()), nullptr, 0, &returned, nullptr);
+    const DWORD code = GetLastError();
+    CloseHandle(handle);
+    if (!made) {
+      RemoveDirectoryW(link.c_str());
+      return format("FSCTL_SET_REPARSE_POINT failed (%lu)", code);
+    }
+    return {};
+  }
+
+  /** What the escape target holds besides its own file: anything an image save made through the junction. */
+  static std::vector<std::string> escapeTargetExtras() {
+    std::vector<std::string> extras;
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator(escapeTarget(), error)) {
+      if (entry.path().filename() != L"outside.png") {
+        extras.push_back(winrt::to_string(entry.path().filename().wstring()));
+      }
+    }
+    return extras;
+  }
+
+  /** Removes the junction, the folder it led to, and what the checks saved in the images' temporary folder. */
+  void removeEscape() {
+    // The junction first, so nothing is removed through it.
+    RemoveDirectoryW((imagesTemporaryDirectory() / L"escape").c_str());
+    std::error_code error;
+    std::filesystem::remove_all(escapeTarget(), error);
+    if (!std::filesystem::exists(imagesTemporaryDirectory() / L"escape", error)) {
+      std::filesystem::remove_all(imagesTemporaryDirectory(), error);
+    }
+  }
+
+  /** The 0xRRGGBB color the window shows at the centre of the image view above `tag`, read from the composed window. */
+  static std::optional<uint32_t> renderedColor(const std::string& tag) {
+    auto* view = taggedImage(tag);
+    auto window = AppHost::rootWindow();
+    if (view == nullptr || window == nullptr) {
+      return std::nullopt;
+    }
+    auto element = view->native().element;
+    const auto size = element.ActualSize();
+    const auto centre = element.TransformToVisual(nullptr).TransformPoint({size.x / 2, size.y / 2});
+    const double scale = WinContext::scale();
+    const auto pixels = printClient(window->native().hwnd);
+    if (pixels.pixels.empty()) {
+      return std::nullopt;
+    }
+    return pixels.at(static_cast<int>(std::lround(centre.X * scale)), static_cast<int>(std::lround(centre.Y * scale)));
+  }
+
+  /**
+   The Images screen: a 9000x6000 remote image decoded at its view's size (and what that cost in memory), the checks of
+   src/imageTests.ts, and each view: its decoded size per resize mode, tint, drop shadows, an Image source, a data URI,
+   caching, broken and oversized images, a fallback, and a recycling key.
+   */
+  void checkImages(Done done) {
+    if (_serverPorts.first == 0) {
+      record("images: the image checks run", false, "the test server did not start");
+      done();
+      return;
+    }
+    // A junction in the images' temporary folder to a folder outside it: reading, writing and making folders through it
+    // must be refused.
+    std::error_code error;
+    std::filesystem::create_directories(escapeTarget(), error);
+    {
+      std::ofstream outside(escapeTarget() / L"outside.png", std::ios::binary);
+      outside << "not an image";
+    }
+    const std::string junctionError = makeJunction(imagesTemporaryDirectory() / L"escape", escapeTarget());
+    // A sparse 300 MiB file (no disk space used) that reading must refuse by its size.
+    {
+      HANDLE large = CreateFileW((imagesTemporaryDirectory() / L"large.bin").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+      if (large != INVALID_HANDLE_VALUE) {
+        DWORD returned = 0;
+        DeviceIoControl(large, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &returned, nullptr);
+        LARGE_INTEGER length{};
+        length.QuadPart = 300ll * 1024 * 1024;
+        SetFilePointerEx(large, length, nullptr, FILE_BEGIN);
+        SetEndOfFile(large);
+        CloseHandle(large);
+      }
+    }
+    selectTab(
+        L"Images", [] { return taggedImage("img:tint") != nullptr && loaded("img:tint"); },
+        [this, done, junctionError](bool met) {
+          record("images: the Images screen shows its bundled images", met, waited(met));
+          record("images: the junction for the path checks is made", junctionError.empty(), junctionError.empty() ? "made" : junctionError);
+          const auto before = memorySample();
+          auto sampler = std::make_shared<MemorySampler>();
+          const auto statsBefore = HybridImageLoader::stats();
+          const auto bigError = actInJs("imagesBig", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
+          waitUntilFor(
+              30000, [bigError] { return !bigError.empty() || loaded("img:big"); },
+              [this, done, before, sampler, statsBefore, bigError](bool met) {
+                sampler->finish();
+                if (!bigError.empty()) {
+                  record("images: a 9000x6000 remote image decodes at its view's pixel size", false, bigError);
+                }
+                const auto shown = shownSize("img:big");
+                const auto expected = decodedSize(9000, 6000, 60, 40, false);
+                record("images: a 9000x6000 remote image decodes at its view's pixel size", met && shown == expected,
+                       format("bitmap %s, expected %s", sizeText(shown).c_str(), sizeText(expected).c_str()) + waited(met));
+                const double privateGrowth = (static_cast<double>(sampler->maxPrivateBytes.load()) - static_cast<double>(before.privateBytes)) / 1048576.0;
+                const double workingSetGrowth = (static_cast<double>(sampler->maxWorkingSet.load()) - static_cast<double>(before.workingSet)) / 1048576.0;
+                record("images: decoding it costs far less than its 216 MB of pixels (most memory while it loaded, sampled every 2 ms)",
+                       met && privateGrowth < 100 && workingSetGrowth < 100,
+                       format("private bytes %.0f MB before, at most %.0f MB more; working set %.0f MB before, at most %.0f MB more",
+                              before.privateBytes / 1048576.0, privateGrowth, before.workingSet / 1048576.0, workingSetGrowth));
+                const auto error = actInJs("imagesStart", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
+                if (!error.empty()) {
+                  record("images: the image checks run", false, error);
+                  removeEscape();
+                  done();
+                  return;
+                }
+                auto seen = std::make_shared<size_t>(0);
+                waitUntilFor(
+                    120000,
+                    [this, seen, statsBefore] {
+                      recordResultLines("images.results", *seen, "images: ");
+                      const bool viewsDone = loaded("img:cover") && loaded("img:contain") && loaded("img:center") && loaded("img:stretch") &&
+                                             loaded("img:original") && loaded("img:uncached1") && loaded("img:uncached2") && loaded("img:fallback") &&
+                                             loaded("img:recycle") && loaded("img:bigTint") && loaded("img:exif") &&
+                                             HybridImageLoader::stats().failures >= statsBefore.failures + 2;
+                      return probeBool("images.done") && viewsDone;
+                    },
+                    [this, done, seen, statsBefore](bool met) {
+                      recordResultLines("images.results", *seen, "images: ");
+                      record("images: the image checks all ran and the views settled", met,
+                             format("%.0f checks", probeNumber("images.total")) + (met ? "" : " (still running after 120 s)"));
+                      checkImageViews(statsBefore);
+                      checkImageScale([this, done] {
+                        // The memory check first, before the large images below leave their memory to the heap.
+                        checkImageMemory([this, done] { checkImageTwins([this, done] { checkRecycling([this, done] { checkImageOversized(done); }); }); });
+                      });
+                    });
+              });
+        });
+  }
+
+  void checkImageViews(const HybridImageLoader::Stats& statsBefore) {
+    // Resize modes: the 200x100 image decodes at each view's pixel size, as upstream does; center and decodeSize
+    // original keep the source size.
+    struct Mode {
+      const char* tag;
+      double width;
+      double height;
+      bool contain;
+      bool original;
+      winrt::Microsoft::UI::Xaml::Media::Stretch stretch;
+    };
+    using winrt::Microsoft::UI::Xaml::Media::Stretch;
+    const Mode modes[] = {
+        {"img:cover", 60, 60, false, false, Stretch::UniformToFill}, {"img:contain", 60, 60, true, false, Stretch::Uniform},
+        {"img:center", 60, 60, false, true, Stretch::Fill},          {"img:stretch", 60, 30, false, false, Stretch::Fill},
+        {"img:original", 60, 60, false, true, Stretch::UniformToFill},
+    };
+    std::string detail;
+    bool passed = true;
+    for (const auto& mode : modes) {
+      auto* view = taggedImage(mode.tag);
+      const auto shown = shownSize(mode.tag);
+      const auto expected = mode.original ? std::pair<uint32_t, uint32_t>{200, 100} : decodedSize(200, 100, mode.width, mode.height, mode.contain);
+      const bool stretchMatches = view != nullptr && view->native().image.Stretch() == mode.stretch;
+      passed = passed && shown == expected && stretchMatches;
+      detail += format("%s %s (expected %s)%s; ", mode.tag + 4, sizeText(shown).c_str(), sizeText(expected).c_str(), stretchMatches ? "" : ", wrong stretch");
+    }
+    auto* center = taggedImage("img:center");
+    const double centerWidth = center == nullptr ? 0 : center->native().image.Width();
+    passed = passed && std::abs(centerWidth - 200) < 0.01;
+    record("images: each resize mode decodes at the view's pixel size and shows with its stretch", passed,
+           detail + format("center shows %.1f points wide", centerWidth));
+
+    // Tint: every visible pixel is the tint color (#00c000) at its own alpha.
+    auto* tint = taggedImage("img:tint");
+    size_t visible = 0;
+    size_t wrong = 0;
+    if (tint != nullptr) {
+      const auto pixels = shownPixels(*tint);
+      for (size_t index = 0; index + 3 < pixels.size(); index += 4) {
+        const int alpha = pixels[index + 3];
+        if (alpha == 0) {
+          continue;
+        }
+        visible++;
+        const int green = (0xc0 * alpha + 127) / 255;
+        if (pixels[index] != 0 || pixels[index + 2] != 0 || std::abs(pixels[index + 1] - green) > 1) {
+          wrong++;
+        }
+      }
+    }
+    record("images: a tint color paints every visible pixel of the image", tint != nullptr && tint->hasLoadedImage() && visible > 0 && wrong == 0,
+           format("%zu visible pixels, %zu not the tint", visible, wrong));
+
+    auto* shadow = taggedImage("img:shadow");
+    record("images: drop shadows draw one Composition shadow each", shadow != nullptr && shadow->hasLoadedImage() && shadow->shadowCount() == 2,
+           format("%zu shadows", shadow == nullptr ? 0 : shadow->shadowCount()));
+
+    auto* object = taggedImage("img:object");
+    const auto objectSize = shownSize("img:object");
+    const double objectWidth = object == nullptr ? 0 : object->native().image.Width();
+    record("images: an Image shows as it is (center: at its size in points)",
+           object != nullptr && object->hasLoadedImage() && objectSize == std::pair<uint32_t, uint32_t>{40, 20} && std::abs(objectWidth - 40) < 0.01,
+           format("bitmap %s, %.1f points wide", sizeText(objectSize).c_str(), objectWidth));
+
+    record("images: a data URI decoded in JavaScript loads through an ImageLoader", loaded("img:data") && shownSize("img:data") == std::pair<uint32_t, uint32_t>{3, 2},
+           "bitmap " + sizeText(shownSize("img:data")));
+    record("images: an uncached loader loads for each view", loaded("img:uncached1") && loaded("img:uncached2"),
+           sizeText(shownSize("img:uncached1")) + " and " + sizeText(shownSize("img:uncached2")));
+    const auto stats = HybridImageLoader::stats();
+    record("images: bytes that are not an image and a 100000x100000 header fail without a crash, reported to the error handler, and show nothing",
+           !loaded("img:broken") && !loaded("img:bomb") && stats.failures >= statsBefore.failures + 2,
+           format("broken %s, bomb %s, %zu failures reported", loaded("img:broken") ? "shown" : "empty", loaded("img:bomb") ? "shown" : "empty",
+                  stats.failures - statsBefore.failures));
+    record("images: a loader's fallback shows when the remote image is missing", loaded("img:fallback") && shownSize("img:fallback") == std::pair<uint32_t, uint32_t>{16, 16},
+           "bitmap " + sizeText(shownSize("img:fallback")));
+    record("images: loaders decode on the thread pool, never on the UI thread", stats.decodes > statsBefore.decodes && stats.decodesOnUIThread == 0,
+           format("%zu decodes, %zu on the UI thread; load ran %zu times", stats.decodes, stats.decodesOnUIThread, stats.loads));
+    const auto extras = escapeTargetExtras();
+    std::string made;
+    for (const auto& name : extras) {
+      made += (made.empty() ? "" : ", ") + name;
+    }
+    record("images: nothing was made outside the app's folders through the junction", extras.empty(), extras.empty() ? "nothing" : made);
+
+    // An 800x600 image at its original size, tinted on the thread pool (over 512x512 pixels).
+    auto* bigTint = taggedImage("img:bigTint");
+    size_t tintVisible = 0;
+    size_t tintWrong = 0;
+    if (bigTint != nullptr) {
+      const auto pixels = shownPixels(*bigTint);
+      for (size_t index = 0; index + 3 < pixels.size(); index += 4) {
+        if (pixels[index + 3] == 0) {
+          continue;
+        }
+        tintVisible++;
+        if (pixels[index] != 0 || pixels[index + 2] != 0 || std::abs(pixels[index + 1] - 0xc0) > 1) {
+          tintWrong++;
+        }
+      }
+    }
+    record("images: an image over 512x512 pixels is tinted on the thread pool, every pixel",
+           loaded("img:bigTint") && shownSize("img:bigTint") == std::pair<uint32_t, uint32_t>{800, 600} && tintVisible == 800 * 600 && tintWrong == 0,
+           format("bitmap %s, %zu visible pixels, %zu not the tint", sizeText(shownSize("img:bigTint")).c_str(), tintVisible, tintWrong));
+    record("images: a loader's TIFF with EXIF orientation 6 shows turned (64x32 stored, 32x64 shown)",
+           loaded("img:exif") && shownSize("img:exif") == std::pair<uint32_t, uint32_t>{32, 64}, "bitmap " + sizeText(shownSize("img:exif")));
+  }
+
+  /**
+   Two views waiting on one decode, the first failing to put the image on screen: the failure is reported, and the other
+   view still shows the image.
+   */
+  void checkImageTwins(Done done) {
+    const auto before = HybridImageLoader::stats();
+    HybridImageView::failNextPutsForTesting(1);
+    const auto error = actInJs("imagesTwins", {});
+    waitUntilFor(
+        10000, [before] { return (loaded("img:twin1") || loaded("img:twin2")) && HybridImageLoader::stats().failures >= before.failures + 1; },
+        [this, done, before, error](bool met) {
+          HybridImageView::failNextPutsForTesting(0);
+          const auto after = HybridImageLoader::stats();
+          record("images: a view that fails to show an image does not keep it from another view waiting on the same decode",
+                 met && error.empty() && after.failures == before.failures + 1,
+                 format("twin 1 %s, twin 2 %s, %zu failure(s) reported", loaded("img:twin1") ? "shown" : "empty", loaded("img:twin2") ? "shown" : "empty",
+                        after.failures - before.failures) +
+                     error + (met ? "" : " (not after 10 s)"));
+          done();
+        });
+  }
+
+  /**
+   A 32768x1 image (wider than Direct3D's largest texture, 16384) and an 8192x8192 one at its own size (center): both
+   show, read back from the composed window.
+   */
+  void checkImageOversized(Done done) {
+    const auto error = actInJs("imagesOversized", {});
+    waitUntilFor(
+        15000, [] { return loaded("img:wide") && loaded("img:large"); },
+        [this, done, error](bool met) {
+          // Composed a frame later than the bitmap is set: poll the window.
+          waitUntilFor(
+              5000,
+              [] {
+                const auto wide = renderedColor("img:wide");
+                const auto large = renderedColor("img:large");
+                return wide.has_value() && large.has_value() && similarColor(*wide, 0x0080ff, 8) && similarColor(*large, 0xff8000, 8);
+              },
+              [this, done, error, met](bool shown) {
+                const auto wide = renderedColor("img:wide");
+                const auto large = renderedColor("img:large");
+                record("images: an image wider than Direct3D's largest texture (32768x1) shows, scaled to 16384 pixels wide",
+                       met && shown && shownSize("img:wide") == std::pair<uint32_t, uint32_t>{16384, 1},
+                       format("bitmap %s, window shows #%06x", sizeText(shownSize("img:wide")).c_str(), wide.value_or(0)) + error);
+                record("images: an 8192x8192 image shows at its own size (center)",
+                       met && shown && shownSize("img:large") == std::pair<uint32_t, uint32_t>{8192, 8192},
+                       format("bitmap %s, window shows #%06x", sizeText(shownSize("img:large")).c_str(), large.value_or(0)));
+                actInJs("imagesOversizedDone", {});
+                done();
+              });
+        });
+  }
+
+  /**
+   Images too large for the decoder are refused from their header, and four that each need much of the decode memory
+   budget decode for their views one or two at a time: the process's memory, sampled every 2 ms, stays within the
+   budget.
+   */
+  void checkImageMemory(Done done) {
+    const auto before = memorySample();
+    auto sampler = std::make_shared<MemorySampler>();
+    const auto statsBefore = HybridImageLoader::stats();
+    const auto error = actInJs("imagesHeavy", {});
+    waitUntilFor(
+        90000,
+        [statsBefore] {
+          return HybridImageLoader::stats().failures >= statsBefore.failures + 3 && loaded("img:prog1") && loaded("img:prog2") && loaded("img:prog3") &&
+                 loaded("img:prog4");
+        },
+        [this, done, before, sampler, statsBefore, error](bool met) {
+          sampler->finish();
+          const auto stats = HybridImageLoader::stats();
+          const double privateGrowth = (static_cast<double>(sampler->maxPrivateBytes.load()) - static_cast<double>(before.privateBytes)) / 1048576.0;
+          const double workingSetGrowth = (static_cast<double>(sampler->maxWorkingSet.load()) - static_cast<double>(before.workingSet)) / 1048576.0;
+          record("images: an 11585x11585 interlaced 16-bit PNG, a 16384x8192 progressive JPEG and an 8192x8192 16-bit PNG (512 MiB in its own format) "
+                 "are refused from their headers",
+                 !loaded("img:deep11585") && !loaded("img:jpeg16384") && !loaded("img:deep8192") && stats.failures >= statsBefore.failures + 3,
+                 format("%s, %s, %s; %zu failures reported", loaded("img:deep11585") ? "shown" : "refused", loaded("img:jpeg16384") ? "shown" : "refused",
+                        loaded("img:deep8192") ? "shown" : "refused", stats.failures - statsBefore.failures) +
+                     error);
+          record("images: four 8192x8192 progressive JPEGs decode for their views within the 1 GiB decode budget, waiting for each other",
+                 met && stats.budgetWaits > statsBefore.budgetWaits && privateGrowth < 1100,
+                 format("%s; %zu waited for memory; private bytes %.0f MB before, at most %.0f MB more; working set %.0f MB before, at most %.0f MB more",
+                        met ? "all shown" : "not all shown after 90 s", stats.budgetWaits - statsBefore.budgetWaits, before.privateBytes / 1048576.0,
+                        privateGrowth, before.workingSet / 1048576.0, workingSetGrowth));
+          actInJs("imagesHeavyDone", {});
+          done();
+        });
+  }
+
+  void checkImageScale(Done done) {
+    // A display with another scale: each view decodes again at its new size in pixels, as iOS does when the display
+    // traits change, and back.
+    auto window = AppHost::rootWindow();
+    const auto before = shownSize("img:cover");
+    window->setTestScale(2.0);
+    waitUntil([] { return shownSize("img:cover") == decodedSize(200, 100, 60, 60, false) && shownSize("img:contain") == decodedSize(200, 100, 60, 60, true); },
+              [this, done, window, before](bool met) {
+                const auto cover = shownSize("img:cover");
+                const auto expected = decodedSize(200, 100, 60, 60, false);
+                const double scale = WinContext::scale();
+                window->setTestScale(1.0);
+                waitUntil([before] { return shownSize("img:cover") == before; }, [this, done, before, cover, expected, scale, met](bool back) {
+                  record("images: at another display scale the views decode again at their new pixel size, and again when it goes back",
+                         met && back,
+                         format("cover at scale %.2f: %s (expected %s); back: %s (expected %s)", scale, sizeText(cover).c_str(), sizeText(expected).c_str(),
+                                sizeText(shownSize("img:cover")).c_str(), sizeText(before).c_str()) +
+                             waited(met && back));
+                  done();
+                });
+              });
+  }
+
+  void checkRecycling(Done done) {
+    const auto before = shownSize("img:recycle");
+    // The new image's loader waits for imagesRecycleRelease: the view must be empty until then.
+    const auto error = actInJs("imagesRecycle", {});
+    waitUntilFor(
+        10000, [] { return !loaded("img:recycle"); },
+        [this, done, before, error](bool cleared) {
+          record("images: a new recyclingKey clears the old image while the new one loads",
+                 error.empty() && cleared && before == std::pair<uint32_t, uint32_t>{40, 40}, "before: " + sizeText(before) + waited(cleared) + error);
+          actInJs("imagesRecycleRelease", {});
+          waitUntilFor(
+              10000, [] { return loaded("img:recycle") && shownSize("img:recycle") == std::pair<uint32_t, uint32_t>{30, 30}; },
+              [this, done](bool met) {
+                record("images: then the new image shows", met, "bitmap " + sizeText(shownSize("img:recycle")) + waited(met));
+                screenshot(WinContext::isDark() ? L"images-dark.png" : L"images-light.png", [this, done] {
+                  removeEscape();
+                  done();
+                });
+              });
+        });
+  }
+
   // ------------------------------------------------------------------------------------------- Nesting
   /** The Nesting tab's list item showing `Item <name>` (it has a tap), the list around the items (a pan), its text
    field (a tap of its own), and the view with a tap and a pan around its scroll view. */
@@ -4308,7 +4859,7 @@ private:
    Records the result lines JS appended to the string at `path` since `seen` (and moves `seen` past them): `PASS` or
    `FAIL`, milliseconds, name and detail, separated by tabs.
    */
-  void recordResultLines(const std::string& path, size_t& seen) {
+  void recordResultLines(const std::string& path, size_t& seen, const std::string& prefix = "networking: ") {
     const std::string results = probeString(path);
     size_t end = 0;
     while ((end = results.find('\n', seen)) != std::string::npos) {
@@ -4321,10 +4872,10 @@ private:
       }
       fields.push_back(line.substr(start));
       if (fields.size() < 4) {
-        record("networking: a result line", false, line);
+        record(prefix + "a result line", false, line);
         continue;
       }
-      record("networking: " + fields[2], fields[0] == "PASS", fields[1] + " ms" + (fields[3].empty() ? "" : "; " + fields[3]));
+      record(prefix + fields[2], fields[0] == "PASS", fields[1] + " ms" + (fields[3].empty() ? "" : "; " + fields[3]));
     }
   }
 
@@ -4466,6 +5017,44 @@ private:
         });
   }
 
+  /** Leaves image decodes running (and waiting for decode memory) for the reload (`tag` 1) or the exit (2). */
+  void checkImagesInFlight(int tag, const std::string& what, Done done) {
+    const std::string name = "images: decodes are running and waiting for memory before the " + what;
+    if (_serverPorts.first == 0) {
+      record(name, false, "the test server did not start");
+      done();
+      return;
+    }
+    _imageStatsBefore = HybridImageLoader::stats();
+    const auto error = actInJs("imagesInFlight", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
+    waitUntilFor(
+        30000, [] { return HybridImageLoader::stats().running >= 2; },
+        [this, done, name, tag, error](bool met) {
+          const auto stats = HybridImageLoader::stats();
+          record(name, met && error.empty(), format("%zu running", stats.running) + error + (met ? "" : " (not after 30 s)"));
+          _imagesInFlightTag = met ? tag : 0;
+          done();
+        });
+  }
+
+  /** After the reload: the old runtime's decodes were abandoned (none delivered), and none is left running. */
+  void checkImagesAbandoned(Done done) {
+    const std::string name = "images: the reload abandons the decodes in flight: their results are dropped and none keeps running";
+    if (_imagesInFlightTag != 1) {
+      record(name, false, "no decode was in flight");
+      done();
+      return;
+    }
+    waitUntilFor(
+        30000, [] { return HybridImageLoader::stats().running == 0; },
+        [this, done, name](bool met) {
+          const auto stats = HybridImageLoader::stats();
+          record(name, met && stats.abandoned >= _imageStatsBefore.abandoned + 3,
+                 format("%zu abandoned, %zu running", stats.abandoned - _imageStatsBefore.abandoned, stats.running) + (met ? "" : " (after 30 s)"));
+          done();
+        });
+  }
+
   void checkJs(Done done) {
     const auto report = readJsReport();
     if (!report.error.empty()) {
@@ -4503,6 +5092,7 @@ private:
            _reloadAtExitError.empty() ? format("reloads %zu -> %zu", _reloadsAtExit, AppHost::reloadCount()) : _reloadAtExitError);
     checkExitCancelledNetworking();
     checkNetworkingReleased();
+    checkImagesReleased();
     report();
     AppHost::setExitCode(failures() == 0 ? 0 : 2);
   }
@@ -4525,6 +5115,25 @@ private:
       record("teardown: the exit cancelled the open request, stream and socket", false, "they were not open");
     }
     _server.stop();
+  }
+
+  /**
+   The runtime is gone: the decodes left running at the exit were abandoned, those waiting for memory at once, the one
+   decoding when it finishes. The UI thread waits here: at most about 15 s.
+   */
+  void checkImagesReleased() {
+    const std::string name = "teardown: the exit abandons the image decodes in flight, and none is left running";
+    if (_imagesInFlightTag != 2) {
+      record(name, false, "no decode was in flight");
+      return;
+    }
+    const double deadline = clockMs() + 15000;
+    while (HybridImageLoader::stats().running > 0 && clockMs() < deadline) {
+      Sleep(50);
+    }
+    const auto stats = HybridImageLoader::stats();
+    record(name, stats.running == 0 && stats.abandoned >= _imageStatsBefore.abandoned + 3,
+           format("%zu abandoned, %zu running", stats.abandoned - _imageStatsBefore.abandoned, stats.running));
   }
 
   /** The runtime is gone: no networking thread still runs, and no request is alive (the teardown waited for them). */
@@ -4586,6 +5195,9 @@ private:
   std::pair<int, int> _serverPorts{0, 0};
   /** The tag of the in-flight work last seen open (checkNetworkInFlight). */
   int _inFlightTag = 0;
+  /** The tag of the image decodes last seen in flight (checkImagesInFlight), and the image stats before they started. */
+  int _imagesInFlightTag = 0;
+  HybridImageLoader::Stats _imageStatsBefore;
   std::vector<Result> _results;
   std::wstring _screenshots;
   std::optional<uint32_t> _cardColorAtLaunch;

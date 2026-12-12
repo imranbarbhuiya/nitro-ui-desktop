@@ -108,6 +108,14 @@ export const probeState = {
     /** `startFetchLifetimes`: `running`, then `ready` or why not. */
     lifetimes: '',
   },
+  images: {
+    /** Whether the Images screen shows the test server's images. */
+    shown: false,
+    /** The image checks (src/imageTests.ts): result lines as in `network.results`, their count, and whether all ran. */
+    results: '',
+    total: 0,
+    done: false,
+  },
 }
 
 /**

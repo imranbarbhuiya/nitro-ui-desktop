@@ -6,6 +6,7 @@ import { Fonts, type Label } from 'nitro-ui-renderer/hybrids'
 import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
 import { GesturesScreen } from './GesturesScreen'
+import { ImagesScreen } from './ImagesScreen'
 import { InputScreen } from './InputScreen'
 import { MotionScreen } from './MotionScreen'
 import { NestingScreen } from './NestingScreen'
@@ -15,7 +16,7 @@ import { useExampleTheme } from './theme'
 
 const Tab = createBottomTabNavigator()
 
-/** The Counter screen, a Gallery screen with an image and a glass card, and the Scroll, Input, Gestures and Motion screens. */
+/** The Counter screen, a Gallery screen with an image and a glass card, and the Scroll, Input, Gestures, Motion, Nesting and Images screens. */
 export function App() {
   return (
     <NavigationContainer>
@@ -27,6 +28,7 @@ export function App() {
         <Tab.Screen name="Gestures" component={GesturesScreen} />
         <Tab.Screen name="Motion" component={MotionScreen} />
         <Tab.Screen name="Nesting" component={NestingScreen} />
+        <Tab.Screen name="Images" component={ImagesScreen} />
       </Tab.Navigator>
     </NavigationContainer>
   )

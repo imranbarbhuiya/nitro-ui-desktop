@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 184 `works`, 8 `Windows equivalent`, 95 `missing`, 22 `partial`, 16 `no-op by design`.
+Totals: 209 `works`, 17 `Windows equivalent`, 63 `missing`, 19 `partial`, 17 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -245,48 +245,48 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `TapGestureRecognizer` | `numberOfTouchesRequired` | `works` | Fires only when that many fingers were down together; a mouse or pen tap is a one-touch tap |
 | `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
 | `TapGestureRecognizer` | `onTap` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
-| `Image` | `width` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `height` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `toRawPixelData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `toRawPixelDataAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `toEncodedImageData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `toEncodedImageDataAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `toBase64Async()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `resize()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `resizeAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `rotate()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `rotateAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `crop()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `cropAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `mirrorHorizontally()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `mirrorHorizontallyAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `saveToFileAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `saveToTemporaryFileAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `renderInto()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `renderIntoAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static createBlankImage()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static createBlankImageAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromFile()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromFileAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromResources()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromResourcesAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static hasResource()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromSymbol()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromRawPixelData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromRawPixelDataAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromEncodedImageData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromEncodedImageDataAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageLoader` | `constructor` | `works` | Caches loaded images per source |
-| `ImageLoader` | `loadImage()` | `missing` | Throws |
-| `ImageLoader` | `requestImage()` | `works` | Loads bundled assets from the `assets` folder next to the executable (SVG through `SvgImageSource`, bitmaps through `BitmapImage`) |
-| `ImageLoader` | `dropImage()` | `works` | Releases the cached image |
-| `ImageView` | `constructor` | `works` | WinUI `Image` |
-| `ImageView` | `setDropShadows()` | `partial` | An empty list works; shadows throw |
-| `ImageView` | `setTintColor()` | `partial` | `undefined` works; a color throws |
-| `ImageView` | `image` | `partial` | Bundled image assets (SVG, PNG, JPEG) through `ImageLoader`; an `Image` object throws |
-| `ImageView` | `resizeMode` | `works` | WinUI `Image` |
-| `ImageView` | `decodeSize` | `works` | WinUI `Image` |
-| `ImageView` | `recyclingKey` | `works` | WinUI `Image` |
+| `Image` | `width` | `works` | In points: pixels divided by the image's density (2 for a bundled `@2x` variant, 1 for decoded data) |
+| `Image` | `height` | `works` | In points, as `width` |
+| `Image` | `toRawPixelData()` | `works` | A copy of the pixels as `BGRA` with premultiplied alpha; `allowGpu` has no effect |
+| `Image` | `toRawPixelDataAsync()` | `works` | As `toRawPixelData()`, on the thread pool |
+| `Image` | `toEncodedImageData()` | `Windows equivalent` | PNG and JPEG (quality 0 to 100) through WIC; HEIC only where the HEIF and HEVC Video Extensions from the Microsoft Store are installed, otherwise it throws saying so |
+| `Image` | `toEncodedImageDataAsync()` | `Windows equivalent` | As `toEncodedImageData()`, on the thread pool |
+| `Image` | `toBase64Async()` | `Windows equivalent` | The encoded data as base64, as `toEncodedImageData()` |
+| `Image` | `resize()` | `works` | A new image of that many pixels, at density 1, as on iOS; at most 32768 pixels a side and 64 Mi pixels |
+| `Image` | `resizeAsync()` | `works` | As `resize()`, on the thread pool |
+| `Image` | `rotate()` | `works` | Rotates the pixels (Direct2D) into a bounding box; `allowFastFlagRotation` is ignored, as a flag would be lost by every consumer of the pixels |
+| `Image` | `rotateAsync()` | `works` | As `rotate()`, on the thread pool |
+| `Image` | `crop()` | `works` | In points (times the image's density), clamped to the image; an empty size throws with iOS's message, a rectangle outside the image throws |
+| `Image` | `cropAsync()` | `works` | As `crop()`, on the thread pool |
+| `Image` | `mirrorHorizontally()` | `works` | Mirrors the pixels |
+| `Image` | `mirrorHorizontallyAsync()` | `works` | As `mirrorHorizontally()`, on the thread pool |
+| `Image` | `saveToFileAsync()` | `Windows equivalent` | Saves only inside the app's temporary folder (`NitroUI\<executable name>-<hash of its path>\images` in the user's temporary folder, from `GetTempPath2W`), making sub folders; iOS and Android save wherever the app may write. Device, UNC, `file:`, drive-relative and alternate-stream paths, device names, `..` out of the folder, and links or junctions out of it are refused. Nothing cleans the folder: files stay until the app deletes them (or Windows' Storage Sense clears the temporary folder), where iOS purges its temporary directory |
+| `Image` | `saveToTemporaryFileAsync()` | `works` | A new file with a random name in the app's temporary folder; returns its path |
+| `Image` | `renderInto()` | `works` | Draws the other image (Direct2D) into a copy of this one at the rectangle, in points |
+| `Image` | `renderIntoAsync()` | `works` | As `renderInto()`, on the thread pool |
+| `ImageFactory` | `static createBlankImage()` | `works` | Transparent, or black without alpha, or the fill color; at most 32768 pixels a side and 64 Mi pixels |
+| `ImageFactory` | `static createBlankImageAsync()` | `works` | As `createBlankImage()`, on the thread pool |
+| `ImageFactory` | `static loadFromFile()` | `Windows equivalent` | Reads only inside the app's folder (relative paths start there) or its temporary folder, by final path, so a link or junction out of them is refused; iOS and Android read any path the app may read. The same paths as `saveToFileAsync()` are refused, and so is anything that is not a file on a disk (a pipe or a device) or is over 256 MiB; it decodes as `loadFromEncodedImageData()` (no SVG) and is bounded (see **Images** in the README) |
+| `ImageFactory` | `static loadFromFileAsync()` | `Windows equivalent` | As `loadFromFile()`, on the thread pool |
+| `ImageFactory` | `static loadFromResources()` | `works` | A bundled image by name, from the `assets` folder next to the executable: the bundler's `<name>.imageset` (SVG, rendered with Direct2D, or the `@1x`, `@2x`, `@3x` PNG or JPEG nearest the display's scale, picked as iOS does) and `<name>_<n>x.dataset` WebP variants; a name that is a path is refused. Bundled images are the only SVG that renders |
+| `ImageFactory` | `static loadFromResourcesAsync()` | `works` | As `loadFromResources()`, on the thread pool |
+| `ImageFactory` | `static hasResource()` | `works` | Whether a bundled image has that name |
+| `ImageFactory` | `static loadFromSymbol()` | `no-op by design` | SF Symbols are Apple's: throws "SF Symbols are only available on iOS and macOS.", as on Android |
+| `ImageFactory` | `static loadFromRawPixelData()` | `works` | Any of the ten pixel formats, converted to premultiplied `BGRA`; a buffer shorter than width by height by the format's bytes a pixel (4, or 3 for `RGB` and `BGR`) throws before anything is allocated |
+| `ImageFactory` | `static loadFromRawPixelDataAsync()` | `works` | As `loadFromRawPixelData()`; the bytes are copied on the JS thread, then converted on the thread pool |
+| `ImageFactory` | `static loadFromEncodedImageData()` | `Windows equivalent` | PNG, JPEG, GIF, BMP, TIFF, ICO and WebP with Windows' own WIC decoders, picked by the data's first bytes, so no other codec installed on the PC is reached (Store extensions such as HEIF and AVIF, camera raw codecs, third-party packs): HEIC from `toEncodedImageData()` does not decode back. A GIF gives its first frame as stored (not composed onto its logical screen), an ICO its first image (not the largest); embedded color profiles are ignored (pixels as stored); EXIF orientation is applied. SVG data is refused, as upstream decodes only bitmaps from data (SVG renders only from bundled images). A truncated or corrupt PNG decodes what WIC can read of it, as ImageIO and BitmapFactory decode partial images; decoding is bounded (see **Images** in the README) |
+| `ImageFactory` | `static loadFromEncodedImageDataAsync()` | `Windows equivalent` | As `loadFromEncodedImageData()`; the bytes are copied on the JS thread, then decoded on the thread pool |
+| `ImageLoader` | `constructor` | `works` | A source function (called on the JS thread) or an `Image`; as on iOS, the source is loaded once and kept while `allowCaching` is true, with one decoded copy for the last view size and density. `decodeOnLoad` has no effect: views decode at their own size |
+| `ImageLoader` | `loadImage()` | `works` | The source image at full size; decoding is bounded (see **Images** in the README). A decode still running at a reload or the exit is abandoned: its result is dropped and its promise released on the UI thread |
+| `ImageLoader` | `requestImage()` | `works` | Decodes on the thread pool at the view's size in pixels (unless `decodeSize` is `original` or the resize mode is `center`), as iOS does with ImageIO thumbnails; a failed load is reported to the error handler and leaves the view empty, and so is a view that fails to show the image, without keeping it from other views waiting on the same decode. Remote images and data URIs are loaded in JS (with `fetch`, which goes through WinHTTP with its TLS, credential and size rules), as upstream has no URL source |
+| `ImageLoader` | `dropImage()` | `works` | Cancels the view's request and clears it |
+| `ImageView` | `constructor` | `works` | WinUI `Image` showing a `WriteableBitmap` (each view its own copy of the pixels); an image over 16384 pixels a side, Direct3D's largest texture, is shown scaled down to it, at its own size in points; requests its image when it enters a window and on size or density changes, and drops it when it leaves the window. A tab hidden by the tab bar keeps its images (WinUI collapses it rather than removing it) |
+| `ImageView` | `setDropShadows()` | `Windows equivalent` | One Composition `DropShadow` per entry, masked by the image's alpha, drawn behind the image (iOS chains them, each shadowing the one before); `standardDeviation` becomes a blur radius of twice its value |
+| `ImageView` | `setTintColor()` | `works` | Template rendering, as on iOS: every pixel takes the tint color at its own alpha; large images are tinted on the thread pool |
+| `ImageView` | `image` | `works` | An `ImageLoader` or an `Image`; the same one again changes nothing |
+| `ImageView` | `resizeMode` | `works` | `cover`, `contain`, `stretch` (`UniformToFill`, `Uniform`, `Fill`), and `center` at the image's own size in points |
+| `ImageView` | `decodeSize` | `works` | `original` decodes at full size; otherwise at the view's size |
+| `ImageView` | `recyclingKey` | `works` | A new key clears the shown image until the next one loads, as on iOS |
 | `ImageView` | `androidEnableHardwareBitmap` | `no-op by design` | Android-only |
 | `Keyboard` | `static dismiss()` | `Windows equivalent` | Moves keyboard focus out of the focused input when `keepFocus` is false, which also hides the touch keyboard; resolves without changes when `keepFocus` is true (hardware keyboard). Finds the input from XAML's focus state in every window, so it also ends editing in a window that is not active (where the input stays focused and gets the keyboard back on activation); iOS acts only on the key window of the active scene. Rejects if an input keeps focus. Moving focus in an inactive window of the foreground app activates that window (XAML moves Win32 focus with it) |
 | `Label` | `constructor` | `works` | WinUI `TextBlock`, measured for Starlight |
