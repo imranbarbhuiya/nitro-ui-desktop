@@ -1188,11 +1188,14 @@ std::pair<std::filesystem::path, std::filesystem::path> lexicalPath(const std::s
  Whether the final path of `handle` is inside one of the allowed folders: the app's folder by its final path (an app
  may be installed behind a link), the temporary folder only while no link is on its way (`trustedTemporaryFinalPath`).
  */
-bool finalPathAllowed(HANDLE handle) {
+bool finalPathAllowed(HANDLE handle, bool temporaryAllowed = true) {
   const std::wstring path = finalPath(handle);
   std::error_code error;
   if (std::filesystem::is_directory(executableDirectory(), error) && isInside(path, finalFolderPath(executableDirectory()))) {
     return true;
+  }
+  if (!temporaryAllowed) {
+    return false;
   }
   const auto temporary = trustedTemporaryFinalPath();
   return temporary.has_value() && isInside(path, *temporary);
@@ -1230,15 +1233,16 @@ std::filesystem::path temporaryDirectory() {
   return folder;
 }
 
-std::vector<uint8_t> readFile(const std::string& path) {
+std::vector<uint8_t> readFile(const std::string& path, Folders folders) {
   const auto [absolute, folder] = lexicalPath(path);
   Handle file(CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
   if (!file.valid()) {
     const DWORD error = GetLastError();
     throw std::invalid_argument("Cannot open the image file \"" + path + "\" (error " + std::to_string(error) + ").");
   }
-  if (!finalPathAllowed(file.value)) {
-    throw refused(path, "it leads outside the app's folders through a link or junction.");
+  if (!finalPathAllowed(file.value, folders == Folders::AppAndTemporary)) {
+    throw refused(path, folders == Folders::AppAndTemporary ? "it leads outside the app's folders through a link or junction."
+                                                             : "it leads outside the app's own folder through a link or junction.");
   }
   if (GetFileType(file.value) != FILE_TYPE_DISK) {
     throw refused(path, "it is not a file on a disk.");

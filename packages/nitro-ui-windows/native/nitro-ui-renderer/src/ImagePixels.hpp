@@ -170,9 +170,12 @@ std::filesystem::path temporaryDirectory();
  The bytes of the file `path` names: absolute, or relative to the executable's folder; not a `file://` URL, a device or
  UNC path, an alternate data stream or a reserved device name. Its final path (after links and junctions), read from
  the open file, must be inside the folders above, and it must be a file on a disk (not a pipe or a device), at most
- `kMaxEncodedBytes` long. Throws std::invalid_argument naming the refusal.
+ `kMaxEncodedBytes` long. `Folders::AppOnly` (the bundled images) allows only the app's folder: a link among the assets
+ that leads to the temporary folder must not make bytes JavaScript wrote count as bundled. Throws std::invalid_argument
+ naming the refusal.
  */
-std::vector<uint8_t> readFile(const std::string& path);
+enum class Folders { AppAndTemporary, AppOnly };
+std::vector<uint8_t> readFile(const std::string& path, Folders folders = Folders::AppAndTemporary);
 
 /**
  Writes `bytes` to `path`, under the same rules; missing folders are created inside the allowed ones. An existing file

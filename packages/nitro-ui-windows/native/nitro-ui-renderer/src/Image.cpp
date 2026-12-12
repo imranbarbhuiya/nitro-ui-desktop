@@ -414,8 +414,9 @@ HybridImageLoader::Resource HybridImageLoader::readResource(const std::string& n
     throw std::invalid_argument("No bundled image named \"" + name + "\" in the app's assets folder.");
   }
   const auto& [path, density, vector] = *file;
-  // Through the file rules: the final path (after links and junctions) must stay inside the app's folder.
-  return {images::readFile(winrt::to_string(path.native())), density, vector};
+  // Through the file rules: the final path (after links and junctions) must stay inside the app's own folder (not the
+  // temporary one, where JavaScript writes).
+  return {images::readFile(winrt::to_string(path.native()), images::Folders::AppOnly), density, vector};
 }
 
 bool HybridImageLoader::hasResource(const std::string& name) {
