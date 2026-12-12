@@ -288,21 +288,23 @@ extension SelfTestRunner {
     }
     let collapsedAtStart = !outline.isItemExpanded(group)
     outline.expandItem(group)
-    _ = apiFixBridge("addSourceListItem()")
-    // React adds the row some time after the call.
+    // The fixture installs its setter from an effect, which can run after the outline first shows its rows: the call
+    // is repeated until the setter was there to take it. React then adds the row some time after the call.
+    let added = await waitFor { self.apiFixBridge("addSourceListItem()") == "true" ? true : nil } ?? false
     _ = await waitFor { outline.numberOfRows == 5 ? true : nil }
     let newGroup = outline.numberOfRows > 1 ? outline.item(atRow: 1) : nil
     let expandedAfterUpdate = newGroup.map { outline.isItemExpanded($0) } ?? false
     let rowsAfterUpdate = outline.numberOfRows
     // A re-render passes an equal `expandedIds` array, which must not collapse the group.
-    _ = apiFixBridge("rerenderSourceList()")
+    let rerendered = await waitFor { self.apiFixBridge("rerenderSourceList()") == "true" ? true : nil } ?? false
     _ = await waitFor { outline.toolTip == "renders 1" ? true : nil }
     let expandedAfterRerender = outline.numberOfRows > 1 && outline.item(atRow: 1).map { outline.isItemExpanded($0) } == true
     record(
       "desktopApi.sourceList.keepsUserExpansion",
       passed: collapsedAtStart && expandedAfterUpdate && rowsAfterUpdate == 5 && expandedAfterRerender
         && outline.toolTip == "renders 1",
-      detail: "collapsedAtStart=\(collapsedAtStart) expandedAfterUpdate=\(expandedAfterUpdate) rows=\(rowsAfterUpdate) expandedAfterRerender=\(expandedAfterRerender)"
+      detail: "collapsedAtStart=\(collapsedAtStart) added=\(added) expandedAfterUpdate=\(expandedAfterUpdate) rows=\(rowsAfterUpdate) "
+        + "rerendered=\(rerendered) expandedAfterRerender=\(expandedAfterRerender)"
     )
 
     let rowRect = outline.rect(ofRow: 1)
