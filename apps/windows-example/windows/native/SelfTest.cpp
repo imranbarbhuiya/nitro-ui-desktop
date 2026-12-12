@@ -6365,6 +6365,9 @@ private:
     std::string gapFrames;
     std::string jumpFrames;
     std::string blankFrameList;
+    /** Frames in a row with rows in view blank so far, and the runs of two or more (blank on screen, not only at this event). */
+    int blankStreak = 0;
+    int blankRuns = 0;
   };
 
   /** Outcome of wheelToStart. */
@@ -6593,13 +6596,19 @@ private:
                 fflush(stdout);
               }
               // Rows in the viewport without a cell in their place (cellOffset's -1 is no test: with the start moved above the
-              // content, a row's place can be negative).
-              if (metrics.firstVisible < 0 || metrics.blank > 0) {
+              // content, a row's place can be negative). The wheel moves the ScrollViewer before the list hears of it, and this
+              // event comes before the frame's layout, where the list syncs for the new offset: a row blank here in one frame
+              // only may never be on screen. Blank in two frames in a row, it was.
+              const bool blank = metrics.firstVisible < 0 || metrics.blank > 0;
+              run->blankStreak = blank ? run->blankStreak + 1 : 0;
+              run->blankRuns += run->blankStreak == 2 ? 1 : 0;
+              if (blank) {
                 ++run->blankFrames;
                 if (run->blankFrames <= 6) {
-                  run->blankFrameList += format(" [frame %d: rows %lld-%lld, %zu blank, offset %.1f, shift %.1f]", run->frames,
+                  run->blankFrameList += format(" [frame %d: rows %lld-%lld, %zu blank, offset %.1f, shift %.1f", run->frames,
                                                 static_cast<long long>(metrics.firstVisible), static_cast<long long>(metrics.lastVisible), metrics.blank,
-                                                metrics.offset, metrics.shift);
+                                                metrics.offset, metrics.shift) +
+                                         (metrics.blankReason.empty() ? "" : "; " + metrics.blankReason) + "]";
                 }
                 if (metrics.firstVisible < 0) {
                   return;
@@ -6653,12 +6662,13 @@ private:
                       const size_t pins = after.startPins - before.startPins;
                       record(name,
                              shown && middle && wheeled == Wheeled::Reached && top && run->frames > 0 && run->gaps == 0 && run->jumps == 0 &&
-                                 run->forward == 0 && run->blankFrames == 0 && folds > 0 && (!above || pins > 0),
+                                 run->forward == 0 && run->blankRuns == 0 && folds > 0 && (!above || pins > 0),
                              format("from row %lld: %d frames, %d with a gap above the first row (at most %.1f points), %d where the first row in view "
                                     "went back more than a viewport (at most %lld rows), ",
                                     static_cast<long long>(from), run->frames, run->gaps, run->worstGap, run->jumps, static_cast<long long>(run->worstJump)) +
-                                 format("%d where it went forward more than a viewport (at most %lld rows), %d with rows in view blank; ", run->forward,
-                                        static_cast<long long>(run->worstForward), run->blankFrames) +
+                                 format("%d where it went forward more than a viewport (at most %lld rows), %d with rows in view blank (%d runs of two "
+                                        "frames or more); ",
+                                        run->forward, static_cast<long long>(run->worstForward), run->blankFrames, run->blankRuns) +
                                  format("%zu folds at the start (%zu holding the first row at the top), %zu folds in all; ", folds, pins,
                                         after.shiftsFolded - before.shiftsFolded) +
                                  listState(listOfCount(count)) + (run->gapFrames.empty() ? "" : ";" + run->gapFrames) +
