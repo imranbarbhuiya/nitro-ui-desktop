@@ -991,6 +991,7 @@ public:
         {"listCellCap", [this](Done done) { checkListCellCap(std::move(done)); }},
         {"listStartShiftHigh", [this](Done done) { checkListStartShift(6, 300, "above", std::move(done)); }},
         {"listStartShiftLow", [this](Done done) { checkListStartShift(7, 302, "below", std::move(done)); }},
+        {"listFoldNotch", [this](Done done) { checkListFoldNotch(std::move(done)); }},
         {"listLongContent", [this](Done done) { checkListLongContent(std::move(done)); }},
         {"listHorizontal", [this](Done done) { checkListHorizontal(std::move(done)); }},
         {"listRecycling", [this](Done done) { checkListRecycling(std::move(done)); }},
@@ -6311,6 +6312,110 @@ private:
     });
   }
 
+  /** Where row `index`'s cell is on screen along the list's axis (as XAML renders it), or NaN without a cell. */
+  static double shownAt(ListView& list, size_t index) {
+    const auto cell = list.cellAt(index);
+    if (cell == nullptr) {
+      return NAN;
+    }
+    const auto origin = cell->native().element.TransformToVisual(AppHost::rootView()->native().element).TransformPoint({0, 0});
+    return list.metrics().horizontal ? origin.X : origin.Y;
+  }
+
+  /**
+   Wheel notches up over the scene list of `count` rows, each sent as soon as the one before stopped moving the view (one
+   poll without change: the end of its motion, when a fold at rest sends its own scroll), until the first row in view is
+   `stopAt` or less. How far a row in view moved on screen with each notch goes into `moves`.
+   */
+  void foldNotches(const std::string& name, size_t count, int64_t stopAt, int left, std::shared_ptr<std::vector<double>> moves,
+                   std::function<void(Wheeled)> then) {
+    auto* list = listOfCount(count);
+    if (list == nullptr) {
+      then(Wheeled::NotReached);
+      return;
+    }
+    const auto metrics = list->metrics();
+    if (metrics.firstVisible >= 0 && metrics.firstVisible <= stopAt) {
+      then(Wheeled::Reached);
+      return;
+    }
+    if (left == 0) {
+      then(Wheeled::NotReached);
+      return;
+    }
+    const auto row = static_cast<size_t>((metrics.firstVisible + metrics.lastVisible) / 2);
+    const double before = shownAt(*list, row);
+    const double start = metrics.offset;
+    const POINT point = pointIn(*list, 0.5, 0.5);
+    sendMouse({{point, 0, {}}, {point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, WHEEL_DELTA}},
+              [this, name, count, stopAt, left, moves, then, row, before, start](Injection injection) {
+                if (!injected(name, injection)) {
+                  then(Wheeled::NotSent);
+                  return;
+                }
+                waitUntil([count, start] { return listOfCount(count) != nullptr && std::abs(listOfCount(count)->metrics().offset - start) > 0.5; },
+                          [this, name, count, stopAt, left, moves, then, row, before](bool moved) {
+                            auto last = std::make_shared<double>(NAN);
+                            waitUntil(
+                                [count, last] {
+                                  auto* list = listOfCount(count);
+                                  if (list == nullptr) {
+                                    return false;
+                                  }
+                                  const double offset = list->metrics().offset;
+                                  const bool same = offset == *last;
+                                  *last = offset;
+                                  return same;
+                                },
+                                [this, name, count, stopAt, left, moves, then, row, before, moved](bool stopped) {
+                                  auto* list = listOfCount(count);
+                                  moves->push_back(list == nullptr || !moved ? NAN : shownAt(*list, row) - before);
+                                  if (!moved || !stopped) {
+                                    then(Wheeled::NotReached);
+                                    return;
+                                  }
+                                  foldNotches(name, count, stopAt, left - 1, moves, then);
+                                });
+                          });
+              });
+  }
+
+  void checkListFoldNotch(Done done) {
+    // Rows of 64 points estimated at 24, from the middle: the rows above measure taller as the wheel brings them in, and
+    // near the start the list folds that at each rest with a scroll of its own. Each notch goes as soon as the one before
+    // ended, as a user spinning the wheel, so it can meet that scroll: the rows in view still move by the same distance.
+    const std::string name = "list: wheel notches up, each as the last one ends, move the rows in view by the same distance while the list folds rows "
+                             "measured above into the content";
+    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+      if (auto* list = listOfCount(302)) {
+        list->scrollTo(0.5 * list->metrics().maxOffset, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(302);
+            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20;
+          },
+          [this, done, name, shown, error](bool middle) {
+            const auto before = ListView::stats();
+            auto moves = std::make_shared<std::vector<double>>();
+            foldNotches(name, 302, 8, 200, moves, [this, done, name, shown, error, middle, before, moves](Wheeled wheeled) {
+              const auto after = ListView::stats();
+              if (wheeled != Wheeled::NotSent) {
+                double spread = 0;
+                const std::string text = movesText(*moves, spread);
+                record(name,
+                       shown && middle && wheeled == Wheeled::Reached && moves->size() >= 5 && spread <= 1 && moves->front() > 10 &&
+                           after.shiftsFolded > before.shiftsFolded,
+                       format("%zu notches, a row in view moved by (points): ", moves->size()) + text +
+                           format("; spread %.1f; %zu folds; ", spread, after.shiftsFolded - before.shiftsFolded) +
+                           listState(listOfCount(302)) + error + waited(middle));
+              }
+              done();
+            });
+          });
+    });
+  }
+
   void checkListStartShift(int kind, size_t count, const std::string& estimate, Done done) {
     // Rows of 64 points, estimated at 150 (the rows above the view measure shorter as they come in: the content's start
     // moves toward the end, and would show a gap above the first row) or at 24 (taller: the start moves above the
@@ -6560,7 +6665,7 @@ private:
         const std::string text = movesText(*moves, spread);
         if (notched || moves->size() == 30) {
           record(name, ready && notched && moves->size() == 30 && spread <= 1 && moves->front() > 10,
-                 format("a row in view moved by (points): %s; spread %.1f; ", text.c_str(), spread) + listState(bigList()));
+                 "a row in view moved by (points): " + text + format("; spread %.1f; ", spread) + listState(bigList()));
         }
         done();
       });
@@ -6605,7 +6710,7 @@ private:
               auto* list = bigList();
               if (notched || moves->size() == 30) {
                 record(name, notched && moves->size() == 30 && spread <= 1 && moves->front() > 10 && list != nullptr && !list->metrics().anchored,
-                       format("a row in view moved by (points): %s; spread %.1f; ", text.c_str(), spread) + listState(list));
+                       "a row in view moved by (points): " + text + format("; spread %.1f; ", spread) + listState(list));
               }
               done();
             });
