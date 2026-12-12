@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -12,7 +13,8 @@ namespace margelo::nitro::renderer::list {
 
 /**
  The rows of a snapshot in columns, as macOS keeps them: repeated types interned, and no per-row width or height when
- every row has the same one. The id to index map is built on the first lookup (JS already keeps ids unique).
+ every row has the same one. The id to index map is built on the first lookup, keyed by views of the ids it holds (JS
+ already keeps ids unique; a repeated id maps to its first row).
  */
 class Snapshot {
 public:
@@ -98,10 +100,10 @@ public:
     if (_indices.empty() && _count > 0) {
       _indices.reserve(_count);
       for (size_t index = 0; index < _count; ++index) {
-        _indices.try_emplace(_ids[index], index);
+        _indices.try_emplace(std::string_view(_ids[index]), index);
       }
     }
-    const auto found = _indices.find(id);
+    const auto found = _indices.find(std::string_view(id));
     if (found == _indices.end()) {
       return std::nullopt;
     }
@@ -124,7 +126,8 @@ private:
   std::optional<double> _height;
   std::vector<double> _widths;
   std::vector<double> _heights;
-  mutable std::unordered_map<std::string, size_t> _indices;
+  /** Views into `_ids`, which never changes once built. */
+  mutable std::unordered_map<std::string_view, size_t> _indices;
 };
 
 /**
