@@ -122,6 +122,11 @@ const optionalAppConfigSchema = z.object({
     plugins: z.array(bundlerPluginEntrySchema).default([]),
   }).prefault({}),
   modules: z.array(z.string().min(1)).default(['Modules/*']),
+  // The dev server `start` runs takes the iOS project for its `i` key.
+  ios: z.object({
+    project: z.string().min(1).default('ios/NitroUI.xcodeproj'),
+    scheme: z.string().min(1).default('NitroUI'),
+  }).prefault({}),
 })
 
 type OptionalAppConfig = z.infer<typeof optionalAppConfigSchema>

@@ -327,7 +327,7 @@ jobs:
             NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-debug-selftest.json" \
             NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-debug-screenshots" \
             NITRO_WINDOWS_CRASH_DUMPS="$RUNNER_TEMP/windows-crash-dumps/debug" \
-            bun run nitro-ui-windows run --attach --skip-build
+            bun run nitro-ui-windows run --attach --skip-build --no-dev-server
 
       - name: Show how the Debug self-test ended
         if: failure() && steps.windows-debug-self-test.outcome == 'failure'

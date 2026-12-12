@@ -1,0 +1,133 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { serveOnHost } from '../src/loopbackServer'
+import { effectiveServerURL, launchArguments, parseServerURL } from '../src/runApp'
+import { followAppLog, requestedPort } from '../src/start'
+import { devServerURL, launchCommand, launchKeys } from '../src/startKeys'
+
+async function until(check: () => boolean, timeoutMs = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (check() === false) {
+    if (Date.now() > deadline) throw new Error('Timed out')
+    await Bun.sleep(20)
+  }
+}
+
+describe('start', () => {
+  test('uses --port, else the port of NITRO_DEV_SERVER_URL, else 8081', () => {
+    expect(requestedPort(9000, 'http://127.0.0.1:7000')).toBe(9000)
+    expect(requestedPort(undefined, 'http://127.0.0.1:7000')).toBe(7000)
+    expect(requestedPort(undefined, 'http://127.0.0.1')).toBe(8081)
+    expect(requestedPort(undefined, 'not a url')).toBe(8081)
+    expect(requestedPort(undefined, undefined)).toBe(8081)
+  })
+
+  test('d builds and opens the app against its own loopback server, shift+d only opens it', () => {
+    expect(devServerURL(8081)).toBe('http://127.0.0.1:8081')
+    const keys = launchKeys({ bun: 'bun.exe', cli: 'cli.ts', root: 'C:\\My App', port: '9000' })
+    expect(keys.map((key) => [key.text, key.label])).toEqual([
+      ['d', 'd'],
+      ['D', 'shift+d'],
+    ])
+    expect(keys[0]!.command).toEqual(['bun.exe', 'cli.ts', 'run', '--root', 'C:\\My App', '--server', 'http://127.0.0.1:9000'])
+    expect(keys[1]!.command).toEqual(launchCommand({ bun: 'bun.exe', cli: 'cli.ts', root: 'C:\\My App', port: '9000', skipBuild: true }))
+    expect(keys[1]!.command.at(-1)).toBe('--skip-build')
+  })
+
+  test('makes Bun.serve listen on loopback unless the caller names an address', () => {
+    const calls: unknown[] = []
+    const fake = { serve: ((options: unknown) => calls.push(options)) as unknown as typeof Bun.serve }
+    serveOnHost('127.0.0.1', fake)
+    fake.serve({ port: 8081, fetch: () => new Response() })
+    fake.serve({ port: 8082, hostname: '0.0.0.0', fetch: () => new Response() })
+    expect(calls).toMatchObject([
+      { port: 8081, hostname: '127.0.0.1' },
+      { port: 8082, hostname: '0.0.0.0' },
+    ])
+  })
+
+  test('a server started through the preload patch listens on 127.0.0.1', () => {
+    const bun = { serve: Bun.serve }
+    serveOnHost('127.0.0.1', bun)
+    const server = bun.serve({ port: 0, fetch: () => new Response('ok') })
+    try {
+      expect(server.hostname).toBe('127.0.0.1')
+    } finally {
+      server.stop(true)
+    }
+  })
+
+  describe('follows the app log', () => {
+    let directory: string
+    beforeEach(async () => {
+      directory = await mkdtemp(join(tmpdir(), 'nitro-ui-windows-start-'))
+    })
+    afterEach(async () => {
+      await rm(directory, { recursive: true, force: true })
+    })
+
+    test('from where it is, and from the start again when the app writes a new log', async () => {
+      const log = join(directory, 'app.log')
+      await writeFile(log, 'an earlier session\n')
+      let output = ''
+      const stop = followAppLog(log, (text) => {
+        output += text
+      })
+      try {
+        // Lines written before the first poll count as the earlier session: keep writing until they come through.
+        let written = 0
+        await until(() => {
+          written += 1
+          void appendFile(log, `line ${written}\n`)
+          return output.includes('line ')
+        })
+        expect(output).not.toContain('an earlier session')
+        await writeFile(log, 'new\n')
+        await until(() => output.includes('new\n'))
+      } finally {
+        stop()
+      }
+    })
+
+    test('waits for a log that is not there yet', async () => {
+      const log = join(directory, 'later.log')
+      let output = ''
+      const stop = followAppLog(log, (text) => {
+        output += text
+      })
+      try {
+        await writeFile(log, 'hello\n')
+        await until(() => output === 'hello\n')
+      } finally {
+        stop()
+      }
+    })
+  })
+})
+
+describe('run against the dev server', () => {
+  test('uses --server, else NITRO_DEV_SERVER_URL, else the default loopback server', () => {
+    expect(effectiveServerURL('http://127.0.0.1:9000', { NITRO_DEV_SERVER_URL: 'http://127.0.0.1:7000' })).toBe('http://127.0.0.1:9000')
+    expect(effectiveServerURL(undefined, { NITRO_DEV_SERVER_URL: 'http://127.0.0.1:7000' })).toBe('http://127.0.0.1:7000')
+    expect(effectiveServerURL(undefined, {})).toBe('http://127.0.0.1:8081')
+  })
+
+  test('takes http and https server URLs only', () => {
+    expect(parseServerURL('http://127.0.0.1:8081').port).toBe('8081')
+    expect(() => parseServerURL('ftp://127.0.0.1')).toThrow(/Invalid dev server URL/)
+    expect(() => parseServerURL('127.0.0.1:8081')).toThrow(/Invalid dev server URL/)
+    expect(() => parseServerURL('file:///C:/app.js')).toThrow(/Invalid dev server URL/)
+  })
+
+  test('passes the server to a Debug app, nothing to a Release one', () => {
+    expect(launchArguments({ release: false, serverURL: 'http://127.0.0.1:8081', appArgs: ['--x'] })).toEqual([
+      '-NitroUIDevServerURL',
+      'http://127.0.0.1:8081',
+      '--x',
+    ])
+    expect(launchArguments({ release: false, noDevServer: true, serverURL: 'http://127.0.0.1:8081', appArgs: [] })).toEqual(['-NitroUINoDevServer', 'YES'])
+    expect(launchArguments({ release: true, serverURL: 'http://127.0.0.1:8081', appArgs: ['--x'] })).toEqual(['--x'])
+  })
+})

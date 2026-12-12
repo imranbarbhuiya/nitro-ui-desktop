@@ -21,14 +21,19 @@ Commands:
   prepare [--clean]
       Verify NitroUI/nitro-core versions, run the Windows nitrogen pass, and stage .nitro/windows (CMake project,
       stubs, Windows App SDK, C++/WinRT projection).
+  start [--port <port>]
+      Start the NitroUI dev server with the Windows platform transform, on 127.0.0.1 only. Debug apps' output prints here.
+      In its terminal, d builds and launches the Windows app and shift+d launches the last build.
   build [--release [--symbols <directory>]] [--arch x64] [--jobs <n>] [--clean]
       Bundle JS and build windows/build/<Debug|Release>/<Name>.exe.
       --symbols writes a Release build's PDB (line tables, for crash dumps) to <directory>, not next to the exe.
-  run [--release] [--attach] [--build-only | --skip-build] [-- <app args...>]
+  run [--release] [--attach] [--build-only | --skip-build] [--server <url>] [--no-dev-server] [-- <app args...>]
       Build and launch the app, replacing a running instance, and return (alias: windows).
+      A Debug app loads its JS from the dev server (--server, default http://127.0.0.1:8081); --no-dev-server runs
+      the JS bundled into the build. Release apps always run their own bundle.
       --attach stays attached, streaming .nitro/windows/logs/<config>.log, and exits with the app's exit code.
       Also takes build's --arch and --jobs.
-  create, start
+  create
       Coming in a later preview.
 
 Global options:
@@ -40,7 +45,7 @@ Global options:
 
 const GLOBAL_OPTIONS = ['verbose', 'help', 'version']
 const BUILD_OPTIONS = ['root', 'arch', 'jobs']
-const RUN_OPTIONS = ['release', 'attach', 'build-only', 'skip-build', ...BUILD_OPTIONS]
+const RUN_OPTIONS = ['release', 'attach', 'build-only', 'skip-build', 'server', 'no-dev-server', ...BUILD_OPTIONS]
 
 /** The options each command takes, besides the global ones. */
 export const COMMAND_OPTIONS: Record<string, readonly string[]> = {
@@ -51,7 +56,7 @@ export const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   run: RUN_OPTIONS,
   windows: RUN_OPTIONS,
   create: [],
-  start: ['root'],
+  start: ['root', 'port'],
 }
 
 function appRoot(path: string): string {
@@ -86,6 +91,9 @@ try {
       'skip-build': { type: 'boolean', default: false },
       'build-only': { type: 'boolean', default: false },
       attach: { type: 'boolean', default: false },
+      server: { type: 'string' },
+      'no-dev-server': { type: 'boolean', default: false },
+      port: { type: 'string' },
       verbose: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
@@ -155,18 +163,28 @@ try {
           attach: values.attach,
           buildOnly: values['build-only'],
           skipBuild: values['skip-build'],
+          serverURL: values.server,
+          noDevServer: values['no-dev-server'],
           appArgs: passthroughArgs,
           verbose: verbose,
         })
         break
       }
+      case 'start': {
+        let port: number | undefined
+        if (values.port !== undefined) {
+          port = Number(values.port)
+          if (Number.isInteger(port) === false || port < 1 || port > 65535) {
+            throw new Error(`Invalid --port "${values.port}". Expected an integer between 1 and 65535.`)
+          }
+        }
+        const { startWindowsDevServer } = await import('./start')
+        await startWindowsDevServer({ root: root, port: port })
+        break
+      }
       case 'create':
-      case 'start':
         throw new Error(
-          `nitro-ui-windows ${command} is coming in a later preview. ` +
-          (command === 'create'
-            ? 'Create the app with `bunx create-nitro-ui`, then run `nitro-ui-windows init` in it.'
-            : 'Use `nitro-ui-windows run`, which bundles the JS into the build.'),
+          'nitro-ui-windows create is coming in a later preview. Create the app with `bunx create-nitro-ui`, then run `nitro-ui-windows init` in it.',
         )
       default:
         throw new Error(`Unknown command: ${command}. Run \`nitro-ui-windows --help\` for available commands.`)

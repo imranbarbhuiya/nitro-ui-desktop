@@ -1,0 +1,158 @@
+import { open, stat } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { writeDevServerMarker } from '#tooling/devServerMarker'
+import { fileExists, isMissingFile } from '#tooling/files'
+import { packageDirectory } from '#tooling/packageDirectory'
+import { forwardSignals } from '#tooling/run'
+import { readOptionalAppConfig, readWindowsConfig, WINDOWS_CONFIG_PATH } from './config'
+import { SERVE_HOST_VARIABLE } from './loopbackServer'
+import { resolutionRoots } from './packageDirectory'
+import { appLogPath, awaitConsoleStop } from './runApp'
+import { DEFAULT_DEV_SERVER_PORT, DEV_SERVER_HOST, devServerURL, START_PORT_VARIABLE, START_ROOT_VARIABLE } from './startKeys'
+import { verifyInstalledVersions } from './versions'
+
+interface StartOptions {
+  root: string
+  port?: number
+}
+
+/** `--port`, else the port of `NITRO_DEV_SERVER_URL`, else 8081. */
+export function requestedPort(explicitPort: number | undefined, envURL: string | undefined): number {
+  if (explicitPort !== undefined) return explicitPort
+  if (envURL !== undefined && envURL !== '') {
+    try {
+      const parsed = new URL(envURL)
+      const numeric = Number(parsed.port)
+      if (parsed.port !== '' && Number.isInteger(numeric) && numeric >= 1 && numeric <= 65535) return numeric
+    } catch {
+      // A malformed URL falls back to the default port.
+    }
+  }
+  return DEFAULT_DEV_SERVER_PORT
+}
+
+/** Fails when something on this PC already listens on `port` (on the loopback address `start` uses). */
+export async function assertPortAvailable(port: number): Promise<void> {
+  let listener: { stop(closeActiveConnections?: boolean): void } | undefined
+  try {
+    listener = Bun.listen({ hostname: DEV_SERVER_HOST, port: port, socket: { data() {} } })
+  } catch (error) {
+    const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : ''
+    const message = error instanceof Error ? error.message : String(error)
+    if (code === 'EADDRINUSE' || message.includes('EADDRINUSE') || message.toLowerCase().includes('in use') || message.includes('Failed to listen')) {
+      throw new Error(`Port ${port} is already in use. Stop the process using it or pass \`--port <port>\`.`)
+    }
+    throw error
+  } finally {
+    listener?.stop(true)
+  }
+}
+
+/**
+ * Prints what the Debug app writes to its log (`run` sends its stdout and stderr there, JS `console` output included)
+ * until the returned function is called. `run` starts the log afresh at each launch, so a file that got shorter is
+ * read again from the start.
+ */
+export function followAppLog(path: string, write: (text: string) => void = (text) => process.stdout.write(text)): () => void {
+  let position: number | undefined
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const decoder = new TextDecoder()
+  const buffer = Buffer.alloc(64 * 1024)
+  const poll = async (): Promise<void> => {
+    try {
+      const size = (await stat(path)).size
+      // What the log held before `start` ran is an earlier session's output.
+      if (position === undefined || size < position) position = position === undefined ? size : 0
+      if (size > position) {
+        const file = await open(path, 'r')
+        try {
+          for (;;) {
+            const { bytesRead } = await file.read(buffer, 0, buffer.length, position)
+            if (bytesRead === 0) break
+            position += bytesRead
+            if (stopped === false) write(decoder.decode(buffer.subarray(0, bytesRead), { stream: true }))
+          }
+        } finally {
+          await file.close()
+        }
+      }
+    } catch (error) {
+      if (isMissingFile(error) === false && stopped === false) console.warn(`Can't follow ${path}: ${error instanceof Error ? error.message : String(error)}`)
+      if (isMissingFile(error)) position = 0
+    }
+    if (stopped === false) timer = setTimeout(() => void poll(), 250)
+  }
+  void poll()
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+  }
+}
+
+export async function startWindowsDevServer(options: StartOptions): Promise<void> {
+  const { root, port } = options
+  const hasProject = await fileExists(join(root, WINDOWS_CONFIG_PATH))
+  // windows/config.json can override the entry; everything else comes from app.json.
+  const windowsConfig = hasProject ? await readWindowsConfig(root) : undefined
+  const appConfig = await readOptionalAppConfig(root)
+  const entry = windowsConfig?.entry ?? appConfig.entry
+
+  const effectivePort = requestedPort(port, process.env.NITRO_DEV_SERVER_URL)
+  await assertPortAvailable(effectivePort)
+
+  const roots = resolutionRoots(root)
+  await verifyInstalledVersions({ root: root, searchRoots: roots, layoutEngine: appConfig.layoutEngine })
+
+  const bundlerDirectory = packageDirectory('nitro-ui-bundler', roots)
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts'),
+    // The dev server takes its port from this URL, and prints it.
+    NITRO_DEV_SERVER_URL: devServerURL(effectivePort),
+    [SERVE_HOST_VARIABLE]: DEV_SERVER_HOST,
+  }
+  // The preload adds `d` and `shift+d` to the dev server's keys when there is a Windows project to build.
+  if (hasProject) {
+    env[START_ROOT_VARIABLE] = root
+    env[START_PORT_VARIABLE] = String(effectivePort)
+  }
+
+  const server = Bun.spawn(
+    [
+      process.execPath,
+      '--preload',
+      resolve(import.meta.dir, 'preload.ts'),
+      join(bundlerDirectory, 'src', 'dev.ts'),
+      resolve(root, entry),
+      '--ios-project',
+      resolve(root, appConfig.ios.project),
+      '--ios-scheme',
+      appConfig.ios.scheme,
+      '--react-compiler',
+      String(appConfig.reactCompiler),
+      '--root',
+      resolve(root),
+      '--plugins',
+      JSON.stringify(appConfig.bundler.plugins),
+    ],
+    { cwd: root, env: env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' },
+  )
+  console.log(
+    `This dev server builds Windows bundles and listens on ${DEV_SERVER_HOST} only. Run iOS apps against \`nitro-ui start\`; ` +
+    'pressing `i` here would give the iOS app the Windows bundle.',
+  )
+
+  // Ctrl+C reaches the dev server through the console it shares with this command (see awaitConsoleStop).
+  const stopForwarding = process.platform === 'win32' ? awaitConsoleStop(server.pid) : forwardSignals(server)
+  const removeMarker = await writeDevServerMarker(root, 'windows', effectivePort)
+  const stopAppLog = hasProject ? followAppLog(appLogPath(root, 'Debug')) : () => {}
+  try {
+    const exitCode = await server.exited
+    if (exitCode !== 0) process.exitCode = exitCode
+  } finally {
+    stopAppLog()
+    stopForwarding()
+    removeMarker()
+  }
+}

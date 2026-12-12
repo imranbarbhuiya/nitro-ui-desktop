@@ -3,12 +3,14 @@ import { closeSync, openSync } from 'node:fs'
 import { mkdir, open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { isDesktopDevServer } from '#tooling/devServerMarker'
 import { displayPath, fileExists } from '#tooling/files'
 import { FORWARDED_SIGNALS, forwardSignals, runCapture } from '#tooling/run'
 import { buildWindows, configurationName, executablePath, type BuildArch, type BuildConfiguration } from './build'
 import { readWindowsConfig } from './config'
 import { sameWindowsPath } from './paths'
 import { STAGE_DIRECTORY } from './prepare'
+import { DEFAULT_DEV_SERVER_PORT, devServerURL } from './startKeys'
 
 export interface RunOptions {
   root: string
@@ -18,8 +20,61 @@ export interface RunOptions {
   attach: boolean
   buildOnly: boolean
   skipBuild: boolean
+  /** Debug only: the dev server the app loads its JS from (default: `NITRO_DEV_SERVER_URL`, then 127.0.0.1:8081). */
+  serverURL?: string
+  /** Debug only: run the JS bundled into the build instead of loading it from a dev server. */
+  noDevServer?: boolean
   appArgs: string[]
   verbose?: boolean
+}
+
+/** The dev server URL a Debug `run` uses: `--server`, else `NITRO_DEV_SERVER_URL`, else `start`'s default. */
+export function effectiveServerURL(serverURL: string | undefined, env: Record<string, string | undefined>): string {
+  const url = serverURL ?? env.NITRO_DEV_SERVER_URL
+  return url === undefined || url === '' ? devServerURL(DEFAULT_DEV_SERVER_PORT) : url
+}
+
+/** An http or https URL with a host, as the app's dev loader accepts. */
+export function parseServerURL(serverURL: string): URL {
+  let url: URL | undefined
+  try {
+    url = new URL(serverURL)
+  } catch {
+    url = undefined
+  }
+  if (url === undefined || (url.protocol !== 'http:' && url.protocol !== 'https:') || url.hostname === '') {
+    throw new Error(`Invalid dev server URL "${serverURL}". Pass an http URL such as --server ${devServerURL(DEFAULT_DEV_SERVER_PORT)}.`)
+  }
+  return url
+}
+
+/** Fails unless a dev server answers at `serverURL`. */
+export async function assertDevServerReachable(serverURL: string): Promise<void> {
+  const probeURL = new URL('/client.js', parseServerURL(serverURL))
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 1500)
+  try {
+    const response = await fetch(probeURL, { method: 'HEAD', signal: controller.signal, redirect: 'manual' })
+    if (response.ok || response.status === 405) return
+    throw new Error(`HTTP ${response.status}`)
+  } catch {
+    throw new Error(
+      `Dev server is not running at ${serverURL}. Start it with \`nitro-ui-windows start\` (\`bun run windows:start\`), ` +
+      'pass `--server <url>` if it runs elsewhere, or pass `--no-dev-server` to run the JS bundled into the build.',
+    )
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** The app's arguments: in Debug, the dev server to load from (or none), then the ones given after `--`. */
+export function launchArguments(options: { release: boolean; noDevServer?: boolean; serverURL: string; appArgs: readonly string[] }): string[] {
+  const args: string[] = []
+  if (options.release === false) {
+    if (options.noDevServer === true) args.push('-NitroUINoDevServer', 'YES')
+    else args.push('-NitroUIDevServerURL', options.serverURL)
+  }
+  return [...args, ...options.appArgs]
 }
 
 /** `.nitro/windows/logs/<debug|release>.log`: the app's stdout and stderr from the last `run`. */
@@ -123,7 +178,7 @@ export async function followFile(path: string, done: Promise<unknown>, write: (t
  * down on it. Bun's `kill()` on Windows is TerminateProcess, which would cut that short, so instead of forwarding the
  * signal this keeps the CLI waiting for the app, and force-stops the app if it's still running 5 seconds later.
  */
-function awaitConsoleStop(pid: number): () => void {
+export function awaitConsoleStop(pid: number): () => void {
   let forceStop: ReturnType<typeof setTimeout> | undefined
   const handler = (): void => {
     forceStop ??= setTimeout(() => void runCapture(['taskkill', '/PID', String(pid), '/T', '/F'], { cwd: tmpdir() }), 5000)
@@ -143,6 +198,19 @@ async function stopInstances(executable: string): Promise<void> {
 export async function runWindows(options: RunOptions): Promise<void> {
   const { root } = options
   const configuration = configurationName(options.release)
+  const serverURL = effectiveServerURL(options.serverURL, process.env)
+  const usesDevServer = options.release === false && options.noDevServer !== true && options.buildOnly === false
+  if (usesDevServer) {
+    await assertDevServerReachable(serverURL)
+    if ((await isDesktopDevServer(root, 'windows', serverURL)) === false) {
+      console.warn(
+        `The dev server at ${serverURL} wasn't started by \`nitro-ui-windows start\` for this app. ` +
+        "If it is `nitro-ui start`, it serves the iOS bundle: `Platform.OS` is 'ios' and desktop APIs throw. " +
+        'Run `bun run windows:start` on its own port instead (see --port and --server).',
+      )
+    }
+  }
+  const appArgs = launchArguments({ release: options.release, noDevServer: options.noDevServer, serverURL: serverURL, appArgs: options.appArgs })
   let executable: string
   if (options.skipBuild) {
     executable = executablePath(root, await readWindowsConfig(root), configuration)
@@ -171,7 +239,7 @@ export async function runWindows(options: RunOptions): Promise<void> {
   try {
     if (options.attach === false) {
       // Detached, without a console, so it outlives this command and its terminal.
-      const child = spawn(executable, options.appArgs, {
+      const child = spawn(executable, appArgs, {
         cwd: dirname(executable),
         detached: true,
         windowsHide: true,
@@ -182,11 +250,15 @@ export async function runWindows(options: RunOptions): Promise<void> {
         child.once('spawn', () => resolvePid(child.pid ?? 0))
       })
       child.unref()
-      console.log(`Launched ${displayPath(executable)} (pid ${pid}). Its output goes to ${displayPath(logPath)}; \`run --attach\` streams it.`)
+      console.log(
+        usesDevServer
+          ? `Launched ${displayPath(executable)} (pid ${pid}) against ${serverURL}. Its output goes to ${displayPath(logPath)}, which \`nitro-ui-windows start\` prints.`
+          : `Launched ${displayPath(executable)} (pid ${pid}). Its output goes to ${displayPath(logPath)}; \`run --attach\` streams it.`,
+      )
       return
     }
 
-    const child = Bun.spawn([executable, ...options.appArgs], {
+    const child = Bun.spawn([executable, ...appArgs], {
       cwd: dirname(executable),
       // The app is a GUI-subsystem exe: this makes it join the CLI's console, through which Ctrl+C reaches it.
       env: { ...process.env, NITRO_WINDOWS_ATTACH_CONSOLE: '1' },
