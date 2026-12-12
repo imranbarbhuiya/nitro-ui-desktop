@@ -543,6 +543,9 @@ void drawToast() {
     return;
   }
   auto layer = ui::layer(true);
+  if (layer == nullptr) {
+    return;
+  }
   controls::Button pill;
   controls::StackPanel row;
   row.Orientation(controls::Orientation::Horizontal);
@@ -585,6 +588,9 @@ void drawMenu() {
     return;
   }
   auto layer = ui::layer(true);
+  if (layer == nullptr) {
+    return;
+  }
   auto menu = ui::card();
   menu.HorizontalAlignment(mux::HorizontalAlignment::Center);
   menu.VerticalAlignment(mux::VerticalAlignment::Center);
@@ -788,6 +794,7 @@ void shutdown() {
   s.launcher.onOpen = nullptr;
   s.launcher.onClose = nullptr;
   s.redraws.clear();
+  errors::shutdown();
 }
 
 bool isDark() {

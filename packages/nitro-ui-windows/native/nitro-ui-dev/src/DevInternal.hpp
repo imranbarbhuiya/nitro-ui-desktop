@@ -173,6 +173,8 @@ void updateBanner();
 bool sheetVisible();
 /** Escape: closes the sheet unless it shows a build error. */
 bool dismissSheet();
+/** Drops the sheet, the banner and the reports, and their XAML. At exit. */
+void shutdown();
 } // namespace errors
 
 /** Drops the error sheet's JS reload callback before the runtime goes away. */

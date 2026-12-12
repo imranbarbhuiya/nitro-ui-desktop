@@ -197,9 +197,12 @@ fs::path rememberedServerFile() {
 
 namespace {
 
-/** The saved client and app for `url`, if a complete pair is there. */
+/** The saved client and app for `url`, if a complete pair is there (and saved for that server, not one with the same key). */
 std::optional<std::pair<fs::path, fs::path>> savedFiles(const std::string& url) {
   const fs::path server = savedBundleDirectory(url);
+  if (readFile(server / L"server.txt", 4096) != url) {
+    return std::nullopt;
+  }
   const std::string version = readFile(server / L"current", 64);
   if (version.empty() || version.find_first_not_of("0123456789abcdef") != std::string::npos) {
     return std::nullopt;
@@ -379,7 +382,7 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
   }
 }
 
-void deliver(uint64_t generation, const std::string& url, bool useSavedBundle, Downloaded loaded) {
+void deliver(uint64_t generation, const std::string& url, Downloaded loaded) {
   auto& s = state();
   if (generation != s.generation || s.shutDown) {
     if (!loaded.fromCache) {
@@ -409,7 +412,6 @@ void deliver(uint64_t generation, const std::string& url, bool useSavedBundle, D
           failLoadAfterException(url);
         }
       });
-  (void)useSavedBundle;
   (void)queued;
 }
 
@@ -422,17 +424,15 @@ std::string jsonText(const winrt::Windows::Data::Json::JsonObject& object, const
   return value.ValueType() == winrt::Windows::Data::Json::JsonValueType::String ? winrt::to_string(value.GetString()) : fallback;
 }
 
-/** Downloads the dev client and the app into `loaded` (or its saved bundle when offline). Worker; may throw. */
-void downloadScripts(Downloaded& loaded, const std::string& url, bool useSavedBundle, Cancellation* cancellation) {
+/** Downloads the dev client and the app into `loaded`. Worker; may throw. */
+void downloadScripts(Downloaded& loaded, const std::string& url, Cancellation* cancellation) {
   loaded.client = temporaryScript("client.js");
   loaded.app = temporaryScript("app.js");
   const auto client = download(joinURL(url, "client.js"), loaded.client, kClientTimeoutMs, kMaxScriptBytes, cancellation);
-  bool connected = client.status != 0;
   if (client.status != 200) {
     loaded.error = client.error.empty() ? "the dev client answered HTTP " + std::to_string(client.status) : client.error;
   } else {
     const auto app = download(joinURL(url, "app.js?platform=ios"), loaded.app, kAppTimeoutMs, kMaxScriptBytes, cancellation);
-    connected = app.status != 0;
     if (app.status == 500) {
       // The dev server's build error, read leniently: a field of another type (a null message) gives the default.
       winrt::Windows::Data::Json::JsonObject object{nullptr};
@@ -452,30 +452,21 @@ void downloadScripts(Downloaded& loaded, const std::string& url, bool useSavedBu
       loaded.error = app.error.empty() ? "the app bundle answered HTTP " + std::to_string(app.status) : app.error;
     }
   }
-  // Offline: the saved bundle, when one was asked for.
-  if (!connected && useSavedBundle) {
-    if (const auto saved = savedFiles(url)) {
-      std::error_code ignored;
-      fs::remove(loaded.client, ignored);
-      fs::remove(loaded.app, ignored);
-      loaded = Downloaded{saved->first, saved->second, true, std::nullopt, {}};
-    }
-  }
 }
 
 /** Downloads on a worker; `deliver` always gets the result on the UI thread, an error included. */
-void startDownload(uint64_t generation, const std::string& url, bool useSavedBundle, std::shared_ptr<Cancellation> cancellation) {
-  runWorker([generation, url, useSavedBundle, cancellation] {
+void startDownload(uint64_t generation, const std::string& url, std::shared_ptr<Cancellation> cancellation) {
+  runWorker([generation, url, cancellation] {
     Downloaded loaded;
     try {
-      downloadScripts(loaded, url, useSavedBundle, cancellation.get());
+      downloadScripts(loaded, url, cancellation.get());
     } catch (...) {
       loaded.buildError.reset();
       loaded.error = "the download failed: " + exceptionMessage();
     }
-    windows::enqueueOnUIThread([generation, url, useSavedBundle, loaded = std::move(loaded)]() mutable {
+    windows::enqueueOnUIThread([generation, url, loaded = std::move(loaded)]() mutable {
       try {
-        deliver(generation, url, useSavedBundle, std::move(loaded));
+        deliver(generation, url, std::move(loaded));
       } catch (...) {
         failLoadAfterException(url);
       }
@@ -557,7 +548,7 @@ void loadFrom(const std::string& url, bool useSavedBundle) {
       // After the current task, as a download's result arrives.
       windows::enqueueOnUIThread([generation, url, files = *saved] {
         try {
-          deliver(generation, url, true, Downloaded{files.first, files.second, true, std::nullopt, {}});
+          deliver(generation, url, Downloaded{files.first, files.second, true, std::nullopt, {}});
         } catch (...) {
           failLoadAfterException(url);
         }
@@ -565,7 +556,7 @@ void loadFrom(const std::string& url, bool useSavedBundle) {
       return;
     }
   }
-  startDownload(generation, url, useSavedBundle, s.download);
+  startDownload(generation, url, s.download);
 }
 
 uint64_t loadsStarted() {

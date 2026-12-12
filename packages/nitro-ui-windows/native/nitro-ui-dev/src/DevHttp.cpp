@@ -150,6 +150,8 @@ HttpResult send(const std::string& url, const wchar_t* verb, const std::string* 
   }
   ++requestsRestricted;
   const int timeout = static_cast<int>(timeoutMs);
+  // Each step, the response's headers included: this sets WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT (90 s by default) as
+  // well as the receive timeout (measured with WinHttpQueryOption).
   WinHttpSetTimeouts(request->get(), timeout, timeout, timeout, timeout);
   const bool sent = request->run([&](HINTERNET handle) {
     return WinHttpSendRequest(handle, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(), headers.empty() ? 0 : static_cast<DWORD>(-1),
@@ -309,18 +311,27 @@ bool runWorker(std::function<void()> work) {
     }
     ++state.running;
   }
-  std::thread([work = std::move(work)] {
-    SetThreadDescription(GetCurrentThread(), L"NitroUI dev request");
-    try {
-      work();
-    } catch (...) {
-      // A worker reports through the result it hands to the UI thread; nothing may escape the thread.
-    }
+  const auto finished = [] {
     auto& state = workers();
     std::scoped_lock lock(state.mutex);
     --state.running;
     state.idle.notify_all();
-  }).detach();
+  };
+  try {
+    std::thread([work = std::move(work), finished] {
+      SetThreadDescription(GetCurrentThread(), L"NitroUI dev request");
+      try {
+        work();
+      } catch (...) {
+        // A worker reports through the result it hands to the UI thread; nothing may escape the thread.
+      }
+      finished();
+    }).detach();
+  } catch (...) {
+    // No thread: nothing runs, and the exit does not wait for it.
+    finished();
+    return false;
+  }
   return true;
 }
 

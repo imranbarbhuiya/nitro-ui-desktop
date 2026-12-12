@@ -804,6 +804,17 @@ bool dismissSheet() {
   return true;
 }
 
+void shutdown() {
+  auto& s = state();
+  s.reports.clear();
+  s.buildError.reset();
+  s.sheetRequested = false;
+  s.onReload.reset();
+  s.sheet = nullptr;
+  s.banner = nullptr;
+  s.returnFocus = nullptr;
+}
+
 } // namespace errors
 
 void registerErrorRedraws() {
