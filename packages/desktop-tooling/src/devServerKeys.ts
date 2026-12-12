@@ -126,7 +126,8 @@ export function createKeyCommandRunner(start: (command: string[]) => KeyCommandP
  * Starts a command that prints to this terminal and reads nothing from it, so the dev server keeps the keyboard.
  * It leads its own process group where the platform has them, and `stop` signals the whole group: the command's own
  * child processes (a bundler, a build) would otherwise outlive it. Compiler jobs a build has already started are in
- * groups of their own and finish what they are compiling.
+ * groups of their own and finish what they are compiling. Windows has no process groups to signal: there `stop` ends
+ * the command's process tree with `taskkill /T`.
  */
 export function startKeyCommand(command: string[], options: { cwd: string; env: Record<string, string | undefined> }): KeyCommandProcess {
   const [executable, ...args] = command
@@ -156,7 +157,9 @@ export function startKeyCommand(command: string[], options: { cwd: string; env: 
       if (done || child.pid === undefined) return
       try {
         if (ownGroup) process.kill(-child.pid, 'SIGTERM')
-        else child.kill()
+        else if (process.platform === 'win32') {
+          spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).once('error', () => {})
+        } else child.kill()
       } catch {
         // It exited in the meantime.
       }
