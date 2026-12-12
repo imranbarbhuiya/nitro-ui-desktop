@@ -3963,7 +3963,8 @@ private:
   /**
    References a UI Automation client took before a sheet opened, used once it is up: a tab selected through one goes back
    (the Stack tab stays and JS hears nothing), while the Stack note field, one of XAML's own controls, still takes a value
-   (the limit PARITY states). Hit-testing through UI Automation at a covered button's centre does not find the button, and
+   (the limit PARITY states). Hit-testing through UI Automation at a covered button's centre does not find the button; at a
+   point the dimmed layer alone covers, where the Split tab was found before, it finds the window's unnamed root pane; and
    a programmatic focus on a tab item under the sheet is moved into the sheet.
    */
   void checkHeldUnderSheet(Done done) {
@@ -3977,17 +3978,16 @@ private:
         const auto element = push->native().element;
         pushCenter = screenPoint(element, window, {static_cast<float>(element.ActualWidth() / 2), static_cast<float>(element.ActualHeight() / 2)});
       }
-      // Over the dimmed layer only: the strip a sheet leaves above itself (24 points), in the middle of the window.
-      RECT client{};
-      GetClientRect(window, &client);
-      POINT dimPoint{(client.right - client.left) / 2, 8};
-      ClientToScreen(window, &dimPoint);
+      // Over the dimmed layer only: the strip a sheet leaves above itself (24 points), in screen pixels.
+      POINT stripTop{0, 0};
+      ClientToScreen(window, &stripTop);
+      const LONG stripBottom = stripTop.y + static_cast<LONG>(std::lround(24.0 * GetDpiForWindow(window) / 96.0));
       const bool pushFound = push != nullptr;
       const std::string before = routes();
       auto opened = std::make_shared<std::promise<bool>>();
       runUia(
           window,
-          [this, opened, pushCenter, dimPoint, pushFound](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+          [this, opened, pushCenter, stripTop, stripBottom, pushFound](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
             const auto named = [&](const wchar_t* name) {
               VARIANT value{};
               value.vt = VT_BSTR;
@@ -4009,6 +4009,14 @@ private:
               }
               return description;
             };
+            // What PARITY says a hit over the dimmed layer alone finds: the window's root pane, which has no name. By control
+            // type, not its localized name.
+            const auto unnamedPaneAt = [&](POINT point) {
+              winrt::com_ptr<IUIAutomationElement> hit;
+              CONTROLTYPEID type = 0;
+              return SUCCEEDED(automation.ElementFromPoint(point, hit.put())) && hit != nullptr && elementName(*hit).empty() &&
+                     SUCCEEDED(hit->get_CurrentControlType(&type)) && type == UIA_PaneControlTypeId;
+            };
             // Hit-testing finds the button while nothing covers it, so finding something else later means the sheet.
             const std::string hitBefore = pushFound ? hitAt(pushCenter) : std::string("no Push detail");
             // Taken while nothing covers them.
@@ -4017,6 +4025,22 @@ private:
             if (note == nullptr || tab == nullptr) {
               return {false, std::string("references taken before the sheet: note ") + (note != nullptr ? "found" : "missing") + ", Split tab " +
                                  (tab != nullptr ? "found" : "missing")};
+            }
+            // A point the dimmed layer alone will cover that has a covered element under it: the Split tab, where it reaches
+            // into the strip above the sheet. Hit-testing finds that tab there now (the first such point up from the strip's
+            // bottom edge, on the tab's centre line); under the sheet, it must not.
+            RECT tabBounds{};
+            const bool tabMeasured = SUCCEEDED(tab->get_CurrentBoundingRectangle(&tabBounds));
+            POINT dimPoint{(tabBounds.left + tabBounds.right) / 2, 0};
+            std::string dimBefore = "no point of the Split tab in the strip";
+            bool dimOverTab = false;
+            for (LONG y = std::min(stripBottom, tabBounds.bottom) - 2; tabMeasured && !dimOverTab && y > std::max(stripTop.y, tabBounds.top); --y) {
+              dimPoint.y = y;
+              const std::string hit = hitAt(dimPoint);
+              dimOverTab = hit.starts_with("\"Split\"");
+              if (dimOverTab) {
+                dimBefore = hit;
+              }
             }
             auto future = opened->get_future();
             margelo::nitro::windows::enqueueOnUIThread([this, opened] {
@@ -4045,12 +4069,16 @@ private:
               selected = item->Select();
             }
             const std::string hitUnder = hitAt(pushCenter);
-            const std::string hitDim = hitAt(dimPoint);
-            detail = format("note SetValue 0x%08lx, Split tab Select 0x%08lx; at Push detail's centre %s before the sheet, %s under it; over the dimmed "
-                            "layer alone %s",
-                            static_cast<unsigned long>(set), static_cast<unsigned long>(selected), hitBefore.c_str(), hitUnder.c_str(), hitDim.c_str());
+            const std::string hitDim = dimOverTab ? hitAt(dimPoint) : std::string("not tested");
+            const bool dimPane = dimOverTab && unnamedPaneAt(dimPoint);
+            detail = std::string("note SetValue ") + format("0x%08lx", static_cast<unsigned long>(set)) + ", Split tab Select " +
+                     format("0x%08lx", static_cast<unsigned long>(selected)) + "; at Push detail's centre " + hitBefore + " before the sheet, " + hitUnder +
+                     " under it; over the dimmed layer alone, at the Split tab (strip " + std::to_string(stripBottom - stripTop.y) + " px, tab top " +
+                     std::to_string(tabBounds.top - stripTop.y) + " px, hit " + (dimOverTab ? std::to_string(dimPoint.y - stripTop.y) + " px" : std::string("nowhere")) +
+                     " down) " + dimBefore + " before the sheet, " + hitDim + " under it (" +
+                     (dimPane ? "the unnamed root pane" : "not the unnamed root pane") + ")";
             return {pushFound && selected == S_OK && hitBefore.starts_with("\"Push detail\"") && !hitUnder.starts_with("\"Push detail\"") && hitUnder != "nothing" &&
-                        !hitDim.starts_with("\"Push detail\"") && hitDim != "nothing",
+                        dimOverTab && dimBefore.starts_with("\"Split\"") && dimPane,
                     detail};
           },
           [this, done, home, before](UiaOutcome outcome) {
@@ -4077,16 +4105,16 @@ private:
               const bool took = item != nullptr && item.Focus(winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
               // Looked at once the dispatcher had a turn: a focus change XAML defers would land by then.
               margelo::nitro::windows::enqueueOnUIThread([this, done, item, took] {
-              waitUntil([] { return focusedSheetLayer() > 0; }, [this, done, item, took](bool kept) {
-                record("present: focusing a tab item under the sheet (Control.Focus) leaves focus in the sheet", item != nullptr && kept,
-                       format("tab item %s, Focus() %s; focus in sheet layer %d; ", item != nullptr ? "found" : "missing", took ? "true" : "false", focusedSheetLayer()) +
-                           focusDescription() + waited(kept));
-                if (auto note = stackNote()) {
-                  note->setText("");
-                }
-                actInJs("stackDismissFromPresenter", {0});
-                stackHome([done](bool) { done(); });
-              });
+                waitUntil([] { return focusedSheetLayer() > 0; }, [this, done, item, took](bool kept) {
+                  record("present: focusing a tab item under the sheet (Control.Focus) leaves focus in the sheet", item != nullptr && kept,
+                         format("tab item %s, Focus() %s; focus in sheet layer %d; ", item != nullptr ? "found" : "missing", took ? "true" : "false", focusedSheetLayer()) +
+                             focusDescription() + waited(kept));
+                  if (auto note = stackNote()) {
+                    note->setText("");
+                  }
+                  actInJs("stackDismissFromPresenter", {0});
+                  stackHome([done](bool) { done(); });
+                });
               });
             });
           });
@@ -4208,6 +4236,11 @@ private:
             winrt::check_hresult(automation.CreateCacheRequest(cache.put()));
             cache->AddProperty(UIA_NamePropertyId);
             auto log = winrt::make_self<UiaEventLog>();
+            // The handlers go on every way out, a check below that throws included (declared after the log, so it runs first).
+            struct RemoveHandlers {
+              IUIAutomation& automation;
+              ~RemoveHandlers() { automation.RemoveAllEventHandlers(); }
+            } removeHandlers{automation};
             PROPERTYID enabled = UIA_IsEnabledPropertyId;
             winrt::check_hresult(automation.AddPropertyChangedEventHandlerNativeArray(&root, TreeScope_Subtree, cache.get(), log.get(), &enabled, 1));
             winrt::check_hresult(automation.AddStructureChangedEventHandler(&root, TreeScope_Subtree, cache.get(), log.get()));
@@ -4283,7 +4316,6 @@ private:
               waitUntil([] { return routes() == "StackHome,Sheet" && SheetHost::openCount() == 1 && stackSettled() && SheetHost::transitionCount() == 0; }, then);
             });
             const auto uncovered = collect([&](const auto& events) { return has(events, "IsEnabled true", isDialog) && has(events, "ChildrenInvalidated", isDialog); });
-            automation.RemoveAllEventHandlers();
             const bool ok = first && second && closed && has(opened, "IsEnabled false", rootView) && has(opened, "ChildrenInvalidated", rootView) &&
                             has(covered, "IsEnabled false", isDialog) && has(covered, "ChildrenInvalidated", isDialog) && has(uncovered, "IsEnabled true", isDialog) &&
                             has(uncovered, "ChildrenInvalidated", isDialog);
@@ -4311,7 +4343,8 @@ private:
    A pop JS makes, with the JS garbage collected throughout the slide: the screen going out keeps its content until its
    transition ends (the transition holds it), rather than going blank mid-slide when the runtime finalizes it. Once the
    slide is over and the garbage collected again, nothing holds the screen any more: what kept it was the transition (and
-   JS's reference, which the counts per sample show going), not a leak.
+   JS's reference, which the counts per sample show going), not a leak. At least one sample must find the transition the
+   only owner, or the slide passed with JS still holding the screen and the hold went untested.
    */
   void checkStackPopCollected(Done done, int attempt = 1) {
     stackWithDetail([this, done, attempt](bool ready) {
@@ -4330,9 +4363,10 @@ private:
       const auto error = actInJs("stackPop", {});
       auto samples = std::make_shared<size_t>(0);
       auto blank = std::make_shared<size_t>(0);
+      auto alone = std::make_shared<size_t>(0);
       auto counts = std::make_shared<std::string>();
       waitUntil(
-          [panel, before, samples, blank, counts, screen] {
+          [panel, before, samples, blank, alone, counts, screen] {
             collectGarbage();
             const auto stats = NavigationStack::transitionStats();
             if (stats.started > before.started && stats.running > 0) {
@@ -4340,12 +4374,14 @@ private:
               *blank += panel.Children().Size() == 0 ? 1 : 0;
               // Owners besides the transition: JS's reference until it is collected, the stack's lists.
               *counts += (counts->empty() ? "" : ",") + std::to_string(screen.use_count());
+              *alone += screen.use_count() == 1 ? 1 : 0;
             }
             return stats.started > before.started && stats.running == 0 && atHome();
           },
-          [this, done, attempt, name, children, samples, blank, counts, screen, error](bool met) {
-            if (met && *samples == 0 && attempt < 3) {
-              // A stall on a slow runner let the whole slide pass between two polls: again, as the check needs a sample in it.
+          [this, done, attempt, name, children, samples, blank, alone, counts, screen, error](bool met) {
+            if (met && (*samples == 0 || *alone == 0) && attempt < 3) {
+              // A stall on a slow runner let the whole slide pass between two polls, or the garbage collection JS's
+              // reference waited for: again, as the check needs a sample in the slide with the transition the only owner.
               checkStackPopCollected(done, attempt + 1);
               return;
             }
@@ -4354,11 +4390,13 @@ private:
                   collectGarbage();
                   return screen.expired();
                 },
-                [this, done, attempt, name, met, children, samples, blank, counts, screen, error](bool released) {
-                  record(name, met && children > 0 && *samples > 0 && *blank == 0 && released,
-                         format("attempt %d; %zu children before; %zu samples during the slide, %zu blank; owners per sample %s; after it %s", attempt, children,
-                                *samples, *blank, counts->empty() ? "none" : counts->c_str(), released ? "released" : format("still %ld owners", screen.use_count()).c_str()) +
-                             error + waited(met && released));
+                [this, done, attempt, name, met, children, samples, blank, alone, counts, screen, error](bool released) {
+                  // Built without format() for the owner list, which can run past its buffer.
+                  record(name, met && children > 0 && *samples > 0 && *blank == 0 && *alone > 0 && released,
+                         format("attempt %d; %zu children before; %zu samples during the slide, %zu blank, %zu with the transition the only owner; ", attempt,
+                                children, *samples, *blank, *alone) +
+                             "owners per sample " + (counts->empty() ? std::string("none") : *counts) + "; after it " +
+                             (released ? std::string("released") : format("still %ld owners", screen.use_count())) + error + waited(met && released));
                   done();
                 });
           });
@@ -4469,28 +4507,41 @@ private:
     });
   }
 
-  /** Alt+Left held with focus in the split's detail column, two screens on it: one pop. */
+  /**
+   Alt+Left held with focus in the split's detail column, three screens on it: one pop. With three, a second pop is
+   possible (Back pops while two or more are left), so only the once-per-press guard keeps it to one.
+   */
   void checkSplitHeldAltLeft(Done done) {
     splitStart([this, done](bool ready) {
-      press(L"Open related item", [this, done, ready](bool pressed) {
-        waitUntil([] { return splitDetails().starts_with("Item 1,Item 1") && splitDetails().size() > 7 && splitBackShown() && splitTopPlaced(); },
-                  [this, done, ready, pressed](bool pushed) {
-                    bringToFront();
-                    const std::string unready = clearTextFocus();
-                    auto root = splitRoot();
-                    auto back = root == nullptr ? nullptr : root.FindName(L"Back").try_as<winrt::Microsoft::UI::Xaml::Controls::Button>();
-                    const bool focused = back != nullptr && back.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard);
-                    holdKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_LEFT, {VK_MENU, VK_LMENU},
-                            [] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1"; },
-                            [this, done, ready, pressed, pushed, focused, unready](bool popped) {
-                              afterMs(500, [this, done, ready, pressed, pushed, focused, unready, popped] {
-                                const bool once = splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1";
-                                record("split: a held Alt+Left (key repeats) with focus in the detail column pops one screen",
-                                       ready && pressed && pushed && focused && popped && once,
-                                       format("focus moved in %s; ", focused ? "yes" : "no") + splitState() + failureDetail(popped && once, unready) + waited(popped));
-                                splitStart([done](bool) { done(); });
-                              });
-                            });
+      press(L"Open related item", [this, done, ready](bool first) {
+        waitUntil([] { return occurrences(splitDetails(), "Item") == 2 && splitDetails().starts_with("Item 1,Item 1") && splitBackShown() && splitTopPlaced(); },
+                  [this, done, ready, first](bool one) {
+                    // What the column holds once the hold popped one screen of three.
+                    const std::string two = splitDetails();
+                    press(L"Open related item", [this, done, ready, first, one, two](bool second) {
+                      waitUntil([two] { return occurrences(splitDetails(), "Item") == 3 && splitDetails().starts_with(two + ",") && splitTopPlaced(); },
+                                [this, done, ready, first, one, two, second](bool pushed) {
+                                  bringToFront();
+                                  const std::string unready = clearTextFocus();
+                                  auto root = splitRoot();
+                                  auto back = root == nullptr ? nullptr : root.FindName(L"Back").try_as<winrt::Microsoft::UI::Xaml::Controls::Button>();
+                                  const bool focused = back != nullptr && back.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard);
+                                  const auto atTwo = [two] { return splitAt("Library", two, false) && probeString("split.routes") == "Library," + two; };
+                                  holdKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_LEFT, {VK_MENU, VK_LMENU}, atTwo,
+                                          [this, done, ready, first, one, second, pushed, focused, unready, atTwo](bool popped) {
+                                            // One pop is also the state on the way to a second: still so a moment later.
+                                            afterMs(500, [this, done, ready, first, one, second, pushed, focused, unready, atTwo, popped] {
+                                              const bool once = atTwo();
+                                              record("split: a held Alt+Left (key repeats) with focus in the detail column, three screens on it, pops one",
+                                                     ready && first && one && second && pushed && focused && popped && once,
+                                                     format("pushes %s/%s, three screens %s; focus moved in %s; ", first ? "yes" : "no", second ? "yes" : "no",
+                                                            one && pushed ? "yes" : "no", focused ? "yes" : "no") +
+                                                         splitState() + failureDetail(popped && once, unready) + waited(popped));
+                                              splitStart([done](bool) { done(); });
+                                            });
+                                          });
+                                });
+                    });
                   });
       });
     });
