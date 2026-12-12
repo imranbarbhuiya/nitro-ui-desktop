@@ -232,7 +232,8 @@ async function launcherMode(serverURL: string): Promise<void> {
     fetch(request) {
       const path = new URL(request.url).pathname
       if (path === '/client.js') return new Response('// A dev client that does nothing.\n', { headers: { 'Content-Type': 'application/javascript' } })
-      if (path === '/app.js') return Response.json({ title: 42, message: null }, { status: 500 })
+      // After a moment, for the app's loading indicator to show.
+      if (path === '/app.js') return Bun.sleep(2000).then(() => Response.json({ title: 42, message: null }, { status: 500 }))
       return new Response('Not found', { status: 404 })
     },
   })

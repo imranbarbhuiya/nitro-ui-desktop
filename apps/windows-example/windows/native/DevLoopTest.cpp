@@ -409,6 +409,10 @@ private:
   }
 
   static Seen loadingHidden(Uia& uia) {
+    // Something gone counts only where there are windows to look in.
+    if (uia.roots.empty()) {
+      return {false, "no windows to look in"};
+    }
     auto loading = uia.byId(L"DevLoading");
     return loading == nullptr ? Seen{true, "no loading indicator"} : Seen{false, "loading indicator still shown: " + Uia::name(*loading)};
   }
@@ -545,7 +549,7 @@ private:
               until(
                   [](Uia& uia) -> Seen {
                     auto banner = uia.byId(L"DevErrorBanner");
-                    const bool sheetGone = uia.byId(L"DevErrorSheet") == nullptr;
+                    const bool sheetGone = !uia.roots.empty() && uia.byId(L"DevErrorSheet") == nullptr;
                     const std::string label = banner == nullptr ? std::string() : Uia::name(*banner);
                     return {sheetGone && label.find("1 error") != std::string::npos, std::string(sheetGone ? "sheet dismissed" : "sheet still shown") + ", banner \"" + label + "\""};
                   },
@@ -561,8 +565,12 @@ private:
                         },
                         [this, done](Seen reopened) {
                           record("errors: the banner opens the sheet again", reopened.ok, reopened.detail);
-                          invoke(L"Dismiss", [this, done](Seen) {
-                            until([](Uia& uia) { return Seen{uia.byId(L"DevErrorSheet") == nullptr, "sheet dismissed"}; }, [done](Seen) { done(); });
+                          invoke(L"Dismiss", [this, done](Seen invoked) {
+                            until([](Uia& uia) { return Seen{!uia.roots.empty() && uia.byId(L"DevErrorSheet") == nullptr, "sheet dismissed"}; },
+                                  [this, done, invoked](Seen dismissed) {
+                                    record("errors: Dismiss closes the reopened sheet", invoked.ok && dismissed.ok, invoked.detail + ", " + dismissed.detail);
+                                    done();
+                                  });
                           });
                         });
                   });
@@ -596,7 +604,7 @@ private:
             request("restore-probe v2", [this, done](bool acknowledged) {
               until(
                   [](Uia& uia) -> Seen {
-                    const bool sheetGone = uia.byId(L"DevErrorSheet") == nullptr;
+                    const bool sheetGone = !uia.roots.empty() && uia.byId(L"DevErrorSheet") == nullptr;
                     auto label = nameShown(uia, L"Dev loop probe v2");
                     return {sheetGone && label.ok, std::string(sheetGone ? "sheet gone" : "sheet still shown") + ", " + label.detail};
                   },
@@ -985,7 +993,7 @@ private:
                     until(
                         [](Uia& uia) -> Seen {
                           auto loading = loadingHidden(uia);
-                          const bool toastGone = uia.byId(L"DevToast") == nullptr;
+                          const bool toastGone = !uia.roots.empty() && uia.byId(L"DevToast") == nullptr;
                           return {toastGone && loading.ok, std::string(toastGone ? "toast gone" : "toast still shown") + ", " + loading.detail};
                         },
                         [this, done, reloads, reloaded, acknowledged](Seen back) {
@@ -1053,6 +1061,21 @@ private:
       return;
     }
     dev::loadFrom(_stubURL, false);
+    // The stub answers app.js after 2 s: the loading indicator shows meanwhile, over the app still running.
+    until(
+        [](Uia& uia) -> Seen {
+          auto loading = uia.byId(L"DevLoading");
+          const std::string name = loading == nullptr ? std::string() : Uia::name(*loading);
+          return {name == "Loading bundle", "loading indicator \"" + name + "\""};
+        },
+        [this, done](Seen loading) {
+          record("dev loop: the loading indicator shows while a bundle downloads", loading.ok, loading.detail);
+          checkMalformedBuildErrorShown(std::move(done));
+        },
+        5'000);
+  }
+
+  void checkMalformedBuildErrorShown(Done done) {
     until(
         [](Uia& uia) -> Seen {
           auto sheet = uia.byId(L"DevErrorSheet");
