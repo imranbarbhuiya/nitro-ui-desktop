@@ -5,6 +5,7 @@
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridListView.hpp>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -36,10 +37,17 @@ constexpr int kMaxBindPasses = 48;
 /** How many times a programmatic scroll the ScrollViewer clamped (its extent was not updated yet) is asked again. */
 constexpr int kPendingRetries = 3;
 /**
- Most rows one sync renders. Rows that need more (thousands of rows thinner than a point in view) bind over the next
- turns of the UI thread, so no single sync blocks it. Rows with an explicit extent of 0 get no cell at all.
+ Most rows one list renders in one turn of the UI thread, whatever syncs the turn runs. Rows that need more (thousands of
+ rows thinner than a point in view, every row again after the list's width changed) bind over the next turns, so no turn
+ blocks the UI thread. Rows with an explicit extent of 0 get no cell at all.
  */
-constexpr int kMaxBindsPerSync = 256;
+constexpr int kMaxBindsPerTurn = 256;
+/**
+ Most cells one list has at once. A viewport of rows thinner than a point, or of rows that measured themselves to 0 after
+ they were bound, would otherwise need a cell for each; past this the rows in view nearest its start have cells, and the
+ rest show nothing (Metrics::overCap).
+ */
+constexpr size_t kMaxActiveCells = 512;
 /**
  The cells sit in a Canvas (the window) placed at a multiple of this many points in the content, at their offsets from
  it. WinUI keeps positions in 32-bit floats: a row's offset in a content millions of points long would round to half a
@@ -222,6 +230,8 @@ struct HybridListView::Cell {
   double windowBase = 0;
   /** In its pool. */
   bool pooled = false;
+  /** Shows its row as it was: to bind again (a new version or the list's width) once the budget allows (bindMissing). */
+  bool stale = false;
 
   mux::FrameworkElement element() const {
     return view->native().element;
@@ -245,7 +255,7 @@ public:
   explicit SyncScope(HybridListView& list) : _list(list), _outermost(!list._syncing) {
     _list._syncing = true;
     if (_outermost) {
-      _list._bindBudget = kMaxBindsPerSync;
+      _list.armTurn();
       _list._budgetExhausted = false;
     }
   }
@@ -262,7 +272,7 @@ public:
       return;
     }
     _list._syncing = false;
-    listStats.mostBindsPerSync = std::max<size_t>(listStats.mostBindsPerSync, static_cast<size_t>(std::max(0, kMaxBindsPerSync - _list._bindBudget)));
+    listStats.mostActive = std::max(listStats.mostActive, _list._active.size());
     if (_list._budgetExhausted) {
       try {
         _list.scheduleFill();
@@ -915,19 +925,23 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
           }
           continue;
         }
+        _active[index] = cell;
         if (_bindBudget <= 0) {
-          // Bound on the next turn (scheduleFill), into a cell from the pool.
+          // Bound on the next turn (scheduleFill); until then it shows its row as it was, and keeps the keyboard focus
+          // if it has it (a field the user is typing in).
           _budgetExhausted = true;
-          recycle(cell);
+          cell->stale = true;
           continue;
         }
-        _active[index] = cell;
         if (std::abs(bind(*cell, index, snapshot)) > 0.25) {
           extentChanged = true;
         }
       } else {
         if (_bindBudget <= 0) {
           _budgetExhausted = true;
+          continue;
+        }
+        if (_active.size() >= kMaxActiveCells) {
           continue;
         }
         auto cell = dequeue(target.type(index));
@@ -1098,12 +1112,22 @@ void HybridListView::updateContentLayout(bool crossAxisChanged) {
     const auto snapshot = _snapshot;
     {
       SyncScope syncing(*this);
-      // Copied: a row render may clear the data source, which disposes the cells (and the map) on the next apply.
+      // Copied: a row render may clear the data source, which disposes the cells (and the map) on the next apply. The
+      // rows in view first; those past the turn's budget keep their content until the next turns bind them (bindMissing).
       std::vector<std::pair<size_t, std::shared_ptr<Cell>>> cells(_active.begin(), _active.end());
+      if (const auto visible = visibleRange(_offset)) {
+        std::stable_partition(cells.begin(), cells.end(), [&visible](const auto& entry) { return entry.first >= visible->first && entry.first <= visible->second; });
+      }
       for (auto& [index, cell] : cells) {
-        if (index < snapshot->count()) {
-          bind(*cell, index, snapshot);
+        if (index >= snapshot->count()) {
+          continue;
         }
+        if (_bindBudget <= 0) {
+          cell->stale = true;
+          _budgetExhausted = true;
+          continue;
+        }
+        bind(*cell, index, snapshot);
         if (_snapshot != snapshot) {
           return;
         }
@@ -1410,14 +1434,21 @@ void HybridListView::syncVisibleCells(bool atRest) {
     recycleOutside(range);
   }
   if (range.has_value()) {
-    // One prefix sum for the range, then a running offset.
-    double main = rowStart(range->first);
-    moveWindow(main);
-    for (size_t index = range->first; index <= range->second; ++index) {
-      if (const auto found = _active.find(index); found != _active.end()) {
-        placeCell(*found->second, index, main, *snapshot);
+    moveWindow(rowStart(range->first));
+    if (range->second - range->first + 1 > 4 * std::max<size_t>(_active.size(), 16)) {
+      // Far more rows than cells (a run of collapsed rows, the cap): a prefix sum for each cell.
+      for (auto& [index, cell] : _active) {
+        placeCell(*cell, index, rowStart(index), *snapshot);
       }
-      main += _extents->extent(index);
+    } else {
+      // One prefix sum for the range, then a running offset.
+      double main = rowStart(range->first);
+      for (size_t index = range->first; index <= range->second; ++index) {
+        if (const auto found = _active.find(index); found != _active.end()) {
+          placeCell(*found->second, index, main, *snapshot);
+        }
+        main += _extents->extent(index);
+      }
     }
   }
   _lastRange = extentChanged || _budgetExhausted ? std::nullopt : range;
@@ -1438,25 +1469,43 @@ void HybridListView::scheduleFill() {
   if (_fillScheduled) {
     return;
   }
-  _fillScheduled = true;
   ++listStats.deferredFills;
   std::weak_ptr<WinView> weak = sharedView();
-  winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue([weak] {
-    auto self = listOf(weak);
-    if (self == nullptr) {
-      return;
-    }
-    try {
-      self->_fillScheduled = false;
-      self->_lastRange.reset();
-      if (self->_anchorId.has_value()) {
-        self->alignToAnchor(false);
-      }
-      self->syncVisibleCells();
-    } catch (...) {
-      reportError();
-    }
-  });
+  // At low priority: input and rendering go between the turns that bind the rest.
+  _fillScheduled = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(
+      winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak] {
+        auto self = listOf(weak);
+        if (self == nullptr) {
+          return;
+        }
+        try {
+          self->_fillScheduled = false;
+          self->_lastRange.reset();
+          if (self->_anchorId.has_value()) {
+            self->alignToAnchor(false);
+          }
+          self->syncVisibleCells();
+        } catch (...) {
+          reportError();
+        }
+      });
+}
+
+void HybridListView::armTurn() {
+  if (_turnArmed) {
+    return;
+  }
+  _bindBudget = kMaxBindsPerTurn;
+  _bindsThisTurn = 0;
+  // The budget comes back once this turn of the UI thread is over (before a fill, which runs at low priority). If the
+  // queue refuses (shutting down), each sync has its own budget.
+  std::weak_ptr<WinView> weak = sharedView();
+  _turnArmed = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(
+      winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::High, [weak] {
+        if (auto self = listOf(weak)) {
+          self->_turnArmed = false;
+        }
+      });
 }
 
 void HybridListView::recycleOutside(const std::optional<Range>& range) {
@@ -1472,21 +1521,58 @@ void HybridListView::recycleOutside(const std::optional<Range>& range) {
 
 bool HybridListView::bindMissing(const Range& range, const std::shared_ptr<list::Snapshot>& snapshot) {
   bool extentChanged = false;
-  for (size_t index = range.first; index <= range.second; ++index) {
-    if (_active.count(index) != 0 || snapshot->collapsed(index, _horizontal)) {
-      continue;
+  bool stop = false;
+  // Whether to go on.
+  const auto bindRow = [&](size_t index) {
+    if (snapshot->collapsed(index, _horizontal)) {
+      return true;
+    }
+    std::shared_ptr<Cell> cell;
+    if (const auto found = _active.find(index); found != _active.end()) {
+      if (!found->second->stale && found->second->cross == _crossAxis) {
+        return true;
+      }
+      // Its row as it was, or bound for another width: bound again, in the same cell.
+      cell = found->second;
     }
     if (_bindBudget <= 0) {
       // The rest bind on the next turn (SyncScope, scheduleFill).
       _budgetExhausted = true;
-      break;
-    }
-    auto cell = dequeue(snapshot->type(index));
-    _active[index] = cell;
-    extentChanged = std::abs(bind(*cell, index, snapshot)) > 0.25 || extentChanged;
-    if (_snapshot != snapshot) {
       return false;
     }
+    if (cell == nullptr) {
+      if (_active.size() >= kMaxActiveCells) {
+        return false;
+      }
+      cell = dequeue(snapshot->type(index));
+      _active[index] = cell;
+    }
+    extentChanged = std::abs(bind(*cell, index, snapshot)) > 0.25 || extentChanged;
+    stop = _snapshot != snapshot;
+    return !stop;
+  };
+  // The rows in view first, then the ones around them nearest first: with the budget or the cells short, the rows on
+  // screen have theirs.
+  auto visible = visibleRange(_offset);
+  if (!visible.has_value() || visible->second < range.first || visible->first > range.second) {
+    visible = Range{range.first, range.first};
+  }
+  const size_t first = std::max(range.first, visible->first);
+  const size_t last = std::min(range.second, visible->second);
+  bool going = true;
+  for (size_t index = first; going && index <= last; ++index) {
+    going = bindRow(index);
+  }
+  for (size_t index = last + 1, above = first; going && (index <= range.second || above > range.first);) {
+    if (above > range.first) {
+      going = bindRow(--above);
+    }
+    if (going && index <= range.second) {
+      going = bindRow(index++);
+    }
+  }
+  if (stop) {
+    return false;
   }
   if (!extentChanged) {
     return false;
@@ -1559,7 +1645,10 @@ double HybridListView::bind(Cell& cell, size_t index, const std::shared_ptr<list
   const auto element = cell.element();
   automation::AutomationProperties::SetPositionInSet(element, static_cast<int32_t>(index + 1));
   automation::AutomationProperties::SetSizeOfSet(element, static_cast<int32_t>(snapshot.count()));
+  cell.stale = false;
   --_bindBudget;
+  ++_bindsThisTurn;
+  listStats.mostBindsPerTurn = std::max(listStats.mostBindsPerTurn, _bindsThisTurn);
   if (_renderer.has_value()) {
     ++listStats.binds;
     // Copied: the render may clear the data source.
@@ -1620,6 +1709,7 @@ void HybridListView::recycle(const std::shared_ptr<Cell>& cell) {
     return;
   }
   cell->pooled = true;
+  cell->stale = false;
   cell->itemId.reset();
   cell->index.reset();
   cell->version.reset();
@@ -1987,14 +2077,18 @@ HybridListView::Metrics HybridListView::metrics() const {
       }
       const auto found = _active.find(index);
       if (found == _active.end()) {
-        ++metrics.blank;
+        ++(_active.size() >= kMaxActiveCells ? metrics.overCap : metrics.blank);
         continue;
       }
       const auto& cell = *found->second;
       const auto& size = cell.view->frame();
       const double expected = rowStart(index);
       const double placed = _horizontal ? cell.x : cell.y;
-      if (cell.element().Visibility() != mux::Visibility::Visible || size.width <= 0 || size.height <= 0 || std::abs(placed - expected) > 0.5) {
+      const double along = _horizontal ? size.width : size.height;
+      const double across = _horizontal ? size.height : size.width;
+      // A row under half a physical pixel along the axis lays out to no size on the pixel grid: nothing to show.
+      const bool sizeless = _extents->extent(index) * WinContext::scale() < 0.5;
+      if (cell.element().Visibility() != mux::Visibility::Visible || across <= 0 || (along <= 0 && !sizeless) || std::abs(placed - expected) > 0.5) {
         ++metrics.blank;
       }
     }

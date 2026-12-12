@@ -6129,9 +6129,9 @@ private:
       const auto after = ListView::stats();
       record("list: 600 rows half a point high, all in view, bind over several turns of at most 256 renders each, until every one shows",
              shown && metrics.blank == 0 && metrics.firstVisible == 0 && metrics.lastVisible == 599 && metrics.active == 600 &&
-                 after.deferredFills >= before.deferredFills + 2 && after.mostBindsPerSync <= 256,
-             format("%zu syncs left rows for the next turn, at most %zu renders in one sync; ", after.deferredFills - before.deferredFills,
-                    after.mostBindsPerSync) +
+                 after.deferredFills >= before.deferredFills + 2 && after.mostBindsPerTurn <= 256,
+             format("%zu syncs left rows for the next turn, at most %zu renders in one turn; ", after.deferredFills - before.deferredFills,
+                    after.mostBindsPerTurn) +
                  listState(list) + error);
       done();
     });

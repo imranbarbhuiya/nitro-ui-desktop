@@ -109,6 +109,8 @@ public:
     int64_t firstVisible = -1;
     int64_t lastVisible = -1;
     size_t blank = 0;
+    /** Rows in the viewport without a cell because the list has as many as it keeps (kMaxActiveCells). */
+    size_t overCap = 0;
     bool anchored = false;
     bool refreshing = false;
     bool refreshShown = false;
@@ -150,8 +152,10 @@ public:
     /** Times the cells' window moved, and lists reported as too long to place precisely (see ListView.cpp). */
     size_t windowMoves = 0;
     size_t lengthReports = 0;
-    /** The most rows one sync rendered. */
-    size_t mostBindsPerSync = 0;
+    /** The most rows one list rendered in one turn of the UI thread, counted at each render. */
+    size_t mostBindsPerTurn = 0;
+    /** The most cells one list had at once, after a sync. */
+    size_t mostActive = 0;
     /** Times the content's start went back to its place (see compensate in ListView.cpp). */
     size_t shiftsFolded = 0;
   };
@@ -181,10 +185,13 @@ private:
   void syncVisibleCells(bool atRest = true);
   /** Another sync on the next turn: the last one spent its budget of row renders. */
   void scheduleFill();
+  /** Gives the list its budget of row renders for this turn of the UI thread, once per turn. */
+  void armTurn();
   void recycleOutside(const std::optional<Range>& range);
   /**
-   Binds the rows of `range` that have no cell (skipping collapsed rows), within the sync's budget. Returns whether an
-   extent changed. A caller checks `_snapshot != snapshot` after it: a row render may have cleared the data source.
+   Binds the rows of `range` that have no cell (skipping collapsed rows) or show a stale row, those in view first, within
+   the turn's budget and the cap on cells. Returns whether an extent changed. A caller checks `_snapshot != snapshot`
+   after it: a row render may have cleared the data source.
    */
   bool bindMissing(const Range& range, const std::shared_ptr<list::Snapshot>& snapshot);
   bool bindUntilViewportFilled(const std::shared_ptr<list::Snapshot>& snapshot);
@@ -282,6 +289,9 @@ private:
   int _bindBudget = 0;
   bool _budgetExhausted = false;
   bool _fillScheduled = false;
+  /** This turn's budget was given (armTurn). */
+  bool _turnArmed = false;
+  size_t _bindsThisTurn = 0;
   bool _sizeRepositionScheduled = false;
   double _lastSyncOffset = 0;
   std::optional<Range> _lastRange;
