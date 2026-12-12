@@ -71,6 +71,11 @@ struct StackNative {
   /** The screens a running transition moves: the one coming in and the one going out (removed at the end if it left). */
   mux::FrameworkElement incoming{nullptr};
   mux::FrameworkElement outgoing{nullptr};
+  /**
+   The screen going out, alive until the transition ends: JS may drop it (a pop) and the runtime finalize it within the
+   transition, which would clear its panel mid-slide. Its parent link is weak, so this holds no cycle.
+   */
+  std::shared_ptr<HybridNavigationScreen> outgoingScreen;
   /** The screen that slides, its own opacity and translation (put back at the end), and its animations. */
   mux::FrameworkElement moving{nullptr};
   double movingOpacity = 1;
@@ -579,6 +584,7 @@ void HybridNavigationStack::updateCards(bool animated) {
     startTransition(newTop, previousTop, !pop);
     if (leaving) {
       state.outgoing = previousTop->native().element;
+      state.outgoingScreen = previousTop;
     }
     return;
   }
@@ -618,6 +624,7 @@ void HybridNavigationStack::startTransition(const std::shared_ptr<HybridNavigati
   animatedTransitions += animate ? 1 : 0;
   state.incoming = in;
   state.outgoing = push ? nullptr : out;
+  state.outgoingScreen = push ? nullptr : outgoing;
 
   // A shared element transition, as on macOS: the screens change at once and the shared view moves from where it was
   // on the screen that goes to where it is on the one that comes. The pushed screen's ID selects it, also on the way back.
@@ -804,6 +811,9 @@ bool HybridNavigationStack::endTransition() {
   state.slide = nullptr;
   state.fade = nullptr;
   auto outgoing = state.outgoing;
+  // Released when this returns, after its element left the content area.
+  const auto outgoingScreen = std::move(state.outgoingScreen);
+  state.outgoingScreen = nullptr;
   state.incoming = nullptr;
   state.outgoing = nullptr;
   // The screen that went out leaves the content area if it is no longer a card, and is kept (collapsed) otherwise.
