@@ -1884,12 +1884,14 @@ private:
     }
     const bool isElevated = HybridLinking::isElevated();
     const bool hasExplorer = GetShellWindow() != nullptr;
-    const auto finish = [output, done] {
+    const auto finish = [this, output, done] {
       HybridLinking::setShellSchemeForTesting("");
       RegDeleteTreeW(HKEY_CURRENT_USER, kTestSchemeKey);
       std::error_code ignored;
       std::filesystem::remove(output, ignored);
-      done();
+      // A handler started through the shell takes the foreground, and when it exits Windows activates the window that
+      // had it before this app, which may cover it: the window comes back to the front before the next step.
+      waitUntil(bringToFront, [done](bool) { done(); });
     };
     const auto viaExplorer = [this, output, finish, hasExplorer] {
       HybridLinking::setShellSchemeForTesting("nitro-selftest");
@@ -6553,7 +6555,8 @@ private:
     auto window = AppHost::rootWindow();
     auto scroller = list->native().scroller;
     scroller.ChangeView(nullptr, 0.0, nullptr, true);
-    waitUntil([scroller] { return scroller.VerticalOffset() == 0; }, [this, done](bool) { touchScrollList(done); });
+    // In front, as pointer input goes only where nothing covers the window.
+    waitUntil([scroller] { return scroller.VerticalOffset() == 0 && bringToFront(); }, [this, done](bool) { touchScrollList(done); });
   }
 
   void touchScrollList(Done done) {
