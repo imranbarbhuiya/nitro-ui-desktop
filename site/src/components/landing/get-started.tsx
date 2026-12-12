@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router';
 import project from 'virtual:project-data';
 
 import { CopyBlock } from './copy-command';
+import { CreateWalkthrough } from './create-walkthrough';
 
 export function GetStarted() {
 	return (
@@ -26,6 +27,7 @@ export function GetStarted() {
 					<p>
 						A NitroUI app with a <code>macos/</code> target, ready to run.
 					</p>
+					<CreateWalkthrough />
 				</li>
 				<li>
 					<h3>Start the dev server</h3>

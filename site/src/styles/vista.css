@@ -1,0 +1,335 @@
+.nd-landing {
+	.vista {
+		position: relative;
+		isolation: isolate;
+		background: linear-gradient(#79c4ff, #cbecff 55%, #3965a0);
+		color: #0a2042;
+		--glass: #ffffffad;
+		--button: #102346;
+		--label: white;
+	}
+	.vista[data-sky='Night'] {
+		color: #fff;
+		--glass: #12204dc7;
+		--button: white;
+		--label: #102346;
+	}
+	.vista canvas {
+		image-rendering: pixelated;
+	}
+	.vista > canvas {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		z-index: -1;
+	}
+	.vista-layout {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		min-height: clamp(680px, 54vw, 850px);
+		padding: min(5vw, 80px) min(4vw, 60px) min(16vw, 245px);
+		gap: 32px;
+	}
+	.vista h1 {
+		font-size: clamp(48px, 5.5vw, 84px);
+		letter-spacing: -0.06em;
+		line-height: 0.99;
+		font-weight: 650;
+		margin: 24px 0 20px;
+	}
+	.vista-copy p {
+		font: 450 clamp(17px, 1.45vw, 21px)/1.45 var(--font);
+		max-width: 43ch;
+		text-wrap: pretty;
+	}
+	.release-note,
+	.vista-actions a {
+		display: inline-flex;
+		align-items: center;
+		gap: 9px;
+		text-decoration: none;
+		background: var(--glass);
+		border: 1px solid #ffffff61;
+		backdrop-filter: blur(14px);
+	}
+	.release-note {
+		font-size: 13px;
+		padding: 4px 9px 4px 4px;
+		border-radius: 30px;
+		font-weight: 500;
+	}
+	.release-note b {
+		background: var(--button);
+		color: var(--label);
+		font: 500 11px var(--mono);
+		padding: 4px 8px;
+		border-radius: 20px;
+	}
+	.vista-actions {
+		display: flex;
+		gap: 12px;
+		margin-top: 30px;
+	}
+	.vista-actions a {
+		font-size: 16px;
+		font-weight: 600;
+		border-radius: 12px;
+		padding: 12px 21px;
+		box-shadow: 0 3px 6px #19376414;
+	}
+	.vista-actions a:first-child {
+		background: var(--button);
+		color: var(--label);
+		border-color: transparent;
+	}
+
+	.example-window {
+		flex: none;
+		width: clamp(382px, 35vw, 472px);
+		background: #101a30f5;
+		color: #ebf3ff;
+		--code-keyword: #caadff;
+		--code-string: #a5e6cd;
+		--code-tag: #8fcdff;
+		--code-number: #ffc387;
+		--l-window: #ffda95;
+		border-radius: 19px;
+		text-align: left;
+		backdrop-filter: blur(18px);
+		box-shadow:
+			inset 0 0 0 1px #ffffff33,
+			0 25px 55px -10px #11244666,
+			0 6px 12px #142a5033;
+		font: 500 14px/1.3 var(--sys);
+		padding: 0 12px 12px;
+	}
+	.vista button {
+		cursor: pointer;
+	}
+	.example-window pre {
+		font: 500 clamp(13px, 1.07vw, 15px)/1.65 var(--mono);
+		overflow: auto;
+		padding: 19px 12px 23px;
+	}
+	.example-tabs {
+		display: flex;
+		gap: 18px;
+		padding-inline: 12px;
+		border-bottom: 1px solid #ffffff20;
+	}
+	.example-title .copy {
+		position: absolute;
+		right: 0;
+		background: transparent;
+		color: #c8d8f3;
+		border: 0;
+	}
+	.example-tabs code {
+		margin-left: auto;
+		align-self: center;
+		color: #a5e6cd;
+		font-size: 12px;
+	}
+	.example-tabs button {
+		padding: 8px 2px 10px;
+		font-size: 13px;
+		color: #b3bed4;
+		border-bottom: 2px solid transparent;
+	}
+	.example-tabs button:hover,
+	.example-tabs button[aria-pressed='true'] {
+		color: white;
+		border-color: #8ec5ff;
+	}
+	.example-result {
+		background: #f4f7ff;
+		color: #111b33;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+		padding: 16px;
+		border-radius: 11px;
+	}
+	.example-result small {
+		color: #525e76;
+		display: block;
+		font-size: 12px;
+		margin-bottom: 3px;
+	}
+	.example-result a,
+	.example-result label,
+	.example-result button {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.example-result a:hover {
+		text-decoration: underline;
+	}
+	.example-result button {
+		padding: 8px 14px;
+		background: linear-gradient(#2585ff, #0560e1);
+		box-shadow:
+			0 1px 3px #00184433,
+			inset 0 0 0 1px #0054be44;
+		border-radius: 9px;
+		color: #fff;
+	}
+	.example-result button:active {
+		scale: 0.96;
+	}
+	.example-result input {
+		cursor: pointer;
+		accent-color: #1675fa;
+	}
+	.example-result input[type='range'] {
+		width: clamp(76px, 12vw, 144px);
+	}
+	.example-result output {
+		width: 39px;
+		text-align: right;
+	}
+	.example-result input[type='checkbox'] {
+		appearance: none;
+		width: 38px;
+		height: 23px;
+		border-radius: 18px;
+		background: #a6b1c6;
+		padding: 2px;
+	}
+	.example-result input:checked {
+		background: #1674fa;
+	}
+	.example-result input[type='checkbox']::before {
+		content: '';
+		display: block;
+		background: white;
+		width: 19px;
+		height: 19px;
+		border-radius: 100%;
+		box-shadow: 0 1px 4px #0003;
+	}
+	.example-result input:checked::before {
+		transform: translateX(15px);
+	}
+	.sky-picker {
+		position: absolute;
+		bottom: 22px;
+		left: 50%;
+		transform: translateX(-50%);
+		display: flex;
+		background: #101a30aa;
+		color: white;
+		backdrop-filter: blur(15px);
+		border: 1px solid #ffffff50;
+		padding: 4px;
+		border-radius: 30px;
+	}
+	.sky-picker button {
+		padding: 9px 14px;
+		border-radius: 25px;
+	}
+	.sky-picker button:hover {
+		background: #ffffff29;
+	}
+	.sky-picker button[aria-pressed='true'] {
+		background: white;
+		color: #102346;
+	}
+	.vista-actions a:hover,
+	.release-note:hover {
+		box-shadow: 0 4px 15px #10204030;
+	}
+	.example-title {
+		height: 48px;
+		position: relative;
+		display: grid;
+		place-items: center;
+		color: #cfdaec;
+		font-weight: 600;
+	}
+	.example-title span {
+		display: flex;
+		gap: 7px;
+		position: absolute;
+		left: 6px;
+	}
+	.example-title i {
+		width: 12px;
+		height: 12px;
+		border-radius: 100%;
+		background: #ff5f57;
+		box-shadow: inset 0 0 0 1px #0001;
+	}
+	.example-title i:nth-child(2) {
+		background: #ffbd2e;
+	}
+	.example-title i:last-child {
+		background: #28c840;
+	}
+	@media (max-width: 1100px) {
+		.vista-layout {
+			padding-inline: 1%;
+		}
+	}
+	@media (max-width: 920px) {
+		.vista {
+			background: #79c4ff;
+		}
+		.vista[data-sky='Night'] {
+			background: #0e1249;
+		}
+		.vista[data-sky='Sunset'] {
+			background: #acafff;
+		}
+		.vista > canvas {
+			top: auto;
+			height: 540px;
+		}
+		.vista-copy p {
+			max-width: 36ch;
+			text-wrap: balance;
+		}
+
+		.vista-layout {
+			flex-direction: column;
+			text-align: center;
+			padding: 44px 0 238px;
+			gap: 38px;
+		}
+		.vista h1 {
+			font-size: clamp(38px, 10.6vw, 68px);
+		}
+		.vista-actions {
+			justify-content: center;
+			margin-top: 22px;
+		}
+		.example-window {
+			width: min(100%, 460px);
+		}
+		.vista-actions a {
+			padding: 11px 14px;
+			font-size: 14px;
+		}
+		.release-note {
+			font-size: 12px;
+			gap: 5px;
+		}
+		.example-window pre {
+			font-size: clamp(10px, 2.8vw, 14px);
+			padding-inline: 4px;
+		}
+	}
+}
+@media (max-width: 420px) {
+	.nd-landing .example-tabs {
+		padding-inline: 3px;
+		gap: 9px;
+	}
+	.nd-landing .example-tabs code {
+		font-size: 10px;
+	}
+}

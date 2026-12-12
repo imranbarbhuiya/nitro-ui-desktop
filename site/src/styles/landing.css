@@ -1,17 +1,17 @@
 .nd-landing {
 	color-scheme: light;
-	/* Light: warm paper with white cards, so raised things read as raised instead of beige on beige. */
-	--canvas: #f5f4ef;
+	/* Light: cool white surfaces with blue accents. */
+	--canvas: #f8faff;
 	--raised: #ffffff;
-	--sunk: #ebeae4;
-	--line: #d8d7cf;
-	--ink: #15171c;
+	--sunk: #edf2fa;
+	--line: #d9e1ef;
+	--ink: #101c36;
 	--muted: #4a4f58;
 	/* The quietest text colour still passes 4.5:1 on --canvas, --raised and --sunk, in both themes. */
 	--faint: #646973;
 	--accent: #3350c8;
 	--accent-ink: #ffffff;
-	--stage: linear-gradient(180deg, #fdfcfa, #efeee8);
+	--stage: linear-gradient(180deg, #e7f3ff, #cedbfc);
 
 	--l-window: #3350c8;
 	--l-shell: #6a49d6;
@@ -49,11 +49,11 @@
 
 	.dark & {
 		color-scheme: dark;
-		--canvas: #1d2027;
-		--raised: #262a33;
-		--sunk: #181b21;
+		--canvas: #0c1426;
+		--raised: #151f35;
+		--sunk: #0a1121;
 		--line: #343a46;
-		--ink: #eceae4;
+		--ink: #f3f7ff;
 		--muted: #a0a6b1;
 		--faint: #8a92a0;
 		--accent: #a3bcff;
@@ -236,77 +236,6 @@
 		margin-left: 6px;
 	}
 
-	/* ---------------- hero ---------------- */
-	.hero {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		text-align: center;
-		padding-top: clamp(36px, 7vh, 84px);
-	}
-	.status-pill {
-		display: inline-flex;
-		align-items: center;
-		gap: 10px;
-		padding: 5px 14px 5px 5px;
-		border: 1px solid var(--line);
-		border-radius: var(--radius-full);
-		background: var(--raised);
-		font-size: var(--text-xs);
-		color: var(--muted);
-		text-decoration: none;
-		transition: border-color var(--dur-fast);
-	}
-	.status-pill:hover {
-		border-color: var(--faint);
-	}
-	.status-pill b {
-		font: 600 var(--text-2xs) / 1 var(--mono);
-		color: var(--accent-ink);
-		background: var(--accent);
-		padding: 5px 8px;
-		border-radius: var(--radius-full);
-	}
-	.status-pill span + span::before {
-		content: '';
-		display: inline-block;
-		width: 3px;
-		height: 3px;
-		margin-right: 10px;
-		border-radius: 50%;
-		background: var(--faint);
-		vertical-align: middle;
-	}
-	.hero h1 {
-		margin: 22px 0 0;
-		font-size: clamp(2.5rem, 6.4vw, var(--text-5xl));
-		font-weight: 600;
-		line-height: 0.98;
-		letter-spacing: -0.045em;
-		text-wrap: balance;
-	}
-	/* The second line takes the layer hues: the page's one loud moment. */
-	.hero h1 span {
-		display: block;
-		padding-bottom: 0.08em;
-		background: linear-gradient(95deg, var(--l-window) 5%, var(--l-shell) 45%, var(--l-sidebar) 90%);
-		background-clip: text;
-		-webkit-background-clip: text;
-		color: transparent;
-	}
-	.lede {
-		margin: 20px 0 0;
-		color: var(--muted);
-		font-size: clamp(var(--text-md), 1.5vw, 1.1875rem);
-		line-height: 1.5;
-		max-width: 56ch;
-		text-wrap: pretty;
-	}
-	.lede code,
-	.lede a {
-		color: var(--ink);
-	}
-	.lede a,
 	footer p a {
 		text-decoration: underline;
 		text-underline-offset: 3px;
@@ -467,76 +396,37 @@
 		background: color-mix(in srgb, var(--ink) 5%, transparent);
 	}
 
-	/* three measured numbers under the call to action */
-	.proof {
-		margin-top: clamp(28px, 4.5vh, 44px);
-		display: grid;
-		justify-items: center;
-		gap: 14px;
-	}
-	.proof ul {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: center;
-	}
-	.proof li {
-		display: grid;
-		gap: 2px;
-		padding: 2px clamp(16px, 3vw, 36px);
-	}
-	.proof li + li {
-		border-left: 1px solid var(--line);
-	}
-	.proof b {
-		font: 600 clamp(1.5rem, 2.6vw, var(--text-2xl)) / 1.1 var(--display);
-		letter-spacing: -0.02em;
-		font-variant-numeric: tabular-nums;
-	}
-	.proof span {
-		font-size: var(--text-sm);
-		color: var(--muted);
-	}
-	.proof small {
-		font: 400 var(--text-xs) / 1.4 var(--mono);
-		color: var(--faint);
-	}
-	.proof .textlink {
-		font-size: var(--text-sm);
-	}
-
 	/* ---------------- workbench: the code beside the app it draws ---------------- */
 	.bench {
 		display: grid;
 		grid-template-columns: minmax(0, 432px) minmax(0, 1fr);
 		column-gap: clamp(28px, 4vw, 56px);
 		align-items: start;
-		margin-top: clamp(40px, 7vh, 80px);
+		margin-top: 20px;
 	}
-	.bench-rail {
-		min-width: 0;
-		/* Room for the last step to reach the reading line while the stage is still in view. */
-		padding-bottom: 16vh;
-	}
+	.bench-rail,
 	.bench-stage {
-		position: sticky;
-		top: calc(var(--header-h) + 14px);
 		min-width: 0;
 	}
-	.bench-head {
-		margin-top: clamp(56px, 9vh, 96px);
+	.topics {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin-top: 32px;
 	}
-	.bench-head h2 {
-		margin: 8px 0 0;
-		font-size: clamp(1.875rem, 3vw, 2.5rem);
-		line-height: 1.08;
+	.topics button {
+		padding: 9px 15px;
+		font: 550 15px var(--font);
+		background: var(--sunk);
+		border-radius: 24px;
+		cursor: pointer;
 	}
-	.bench-head p:last-child {
-		margin: 14px 0 0;
-		color: var(--muted);
-		text-wrap: pretty;
+	.topics button:hover {
+		background: var(--line);
+	}
+	.topics button[aria-pressed='true'] {
+		background: var(--ink);
+		color: var(--canvas);
 	}
 	.eyebrow {
 		margin: 0;
@@ -556,55 +446,11 @@
 		background: var(--stripe);
 	}
 
-	.ideas {
-		margin: 32px 0 0;
-		padding: 0;
-		list-style: none;
-		display: grid;
-		gap: 14px;
-	}
 	.idea {
-		position: relative;
-		padding: 18px 20px 16px;
+		padding: 20px;
 		border: 1px solid var(--line);
 		border-radius: var(--radius-lg);
-		background: color-mix(in srgb, var(--raised) 55%, transparent);
-		opacity: 0.6;
-		transition:
-			opacity var(--dur-slow) var(--ease-out),
-			border-color var(--dur-slow),
-			background-color var(--dur-slow),
-			box-shadow var(--dur-slow);
-	}
-	.idea.on {
-		opacity: 1;
 		background: var(--raised);
-		border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
-		box-shadow: 0 18px 44px -28px color-mix(in srgb, var(--accent) 70%, transparent);
-	}
-	/* Shown only where the steps are swiped through sideways. */
-	.ideas-dots {
-		display: none;
-		justify-content: center;
-		gap: 7px;
-		margin: 12px 0 0;
-	}
-	.ideas-dots i {
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: var(--line);
-		transition:
-			background-color var(--dur-base),
-			scale var(--dur-base);
-	}
-	.ideas-dots i.on {
-		background: var(--accent);
-		scale: 1.35;
-	}
-	.idea-n {
-		font: 500 var(--text-xs) / 1 var(--mono);
-		color: var(--accent);
 	}
 	.idea h3 {
 		margin: 8px 0 0;
@@ -1876,7 +1722,7 @@
 
 	/* ---------------- sections below the hero ---------------- */
 	section.block {
-		padding-top: 128px;
+		padding-top: clamp(72px, 7vw, 104px);
 	}
 	.head {
 		display: grid;
@@ -1896,16 +1742,6 @@
 		font-size: var(--text-md);
 		max-width: 56ch;
 		text-wrap: pretty;
-	}
-	/* Each section's heading eases in as it scrolls onto the screen, where the browser can tie motion to scroll. */
-	@supports (animation-timeline: view()) {
-		@media (prefers-reduced-motion: no-preference) {
-			.head {
-				animation: head-in linear both;
-				animation-timeline: view();
-				animation-range: entry 0% entry 55%;
-			}
-		}
 	}
 	.head > p code {
 		color: var(--ink);
@@ -2466,22 +2302,16 @@
 
 	/* ---------------- responsive ---------------- */
 	@media (max-width: 1100px) {
-		/* One column: the stage goes first and stays under the header, and the code and the steps scroll beneath it. */
 		.bench {
 			grid-template-columns: minmax(0, 1fr);
+			gap: 18px;
 		}
 		.bench-stage {
 			order: -1;
-			top: var(--header-h);
-			z-index: 5;
-			margin-inline: calc((100vw - 100%) / -2);
-			padding: 10px calc((100vw - 100%) / 2) 10px;
-			background: color-mix(in srgb, var(--canvas) 92%, transparent);
-			backdrop-filter: blur(12px);
-			border-bottom: 1px solid var(--line);
 		}
-		.bench-rail {
-			padding: 20px 0 8vh;
+		.topics button {
+			font-size: 14px;
+			padding: 8px 12px;
 		}
 		.stage {
 			height: clamp(230px, 38svh, 440px);
@@ -2490,9 +2320,6 @@
 		.tags,
 		.wires {
 			display: none;
-		}
-		.bench-head {
-			margin-top: 56px;
 		}
 		.head,
 		.api,
@@ -2541,12 +2368,6 @@
 			font-size: 17px;
 			gap: 8px;
 		}
-		.hero {
-			padding-top: 28px;
-		}
-		.hero h1 {
-			margin-top: 18px;
-		}
 		.cmd {
 			font-size: var(--text-xs);
 			padding-left: 12px;
@@ -2561,15 +2382,6 @@
 			flex: 1 1 auto;
 			justify-content: center;
 		}
-		.proof li {
-			padding-inline: 12px;
-		}
-		.proof b {
-			font-size: var(--text-lg);
-		}
-		.proof span {
-			font-size: var(--text-xs);
-		}
 		.stage-ui {
 			inset: 8px 8px auto;
 		}
@@ -2582,29 +2394,6 @@
 		}
 		.code-panel pre {
 			font-size: 12px;
-		}
-		/* A phone reads the steps as a row to swipe, which keeps the stage and the step on one screen. */
-		.ideas {
-			display: flex;
-			gap: 12px;
-			margin-inline: -16px;
-			padding: 4px 16px 6px;
-			overflow-x: auto;
-			scroll-snap-type: x mandatory;
-			scrollbar-width: none;
-		}
-		.ideas > li {
-			flex: 0 0 88%;
-			scroll-snap-align: center;
-		}
-		.idea {
-			height: 100%;
-		}
-		.ideas-dots {
-			display: flex;
-		}
-		.bench-rail {
-			padding-bottom: 8px;
 		}
 		.code-tip {
 			display: none;
@@ -2647,9 +2436,6 @@
 			font-size: 16px;
 			min-width: 0;
 		}
-		.status-pill span + span {
-			display: none;
-		}
 	}
 	.tw {
 		animation: twinkle 4s ease-in-out infinite;
@@ -2679,12 +2465,6 @@
 	}
 	to {
 		background: color-mix(in srgb, var(--accent) 9%, transparent);
-	}
-}
-@keyframes head-in {
-	from {
-		opacity: 0;
-		translate: 0 24px;
 	}
 }
 @keyframes dialog-in {
