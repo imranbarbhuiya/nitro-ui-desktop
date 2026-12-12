@@ -1,7 +1,7 @@
 // The dev loop test: runs `nitro-ui-windows start` on a free loopback port and the Debug build against it (see
 // windows/native/DevLoopTest.cpp for the checks the app makes).
 //
-//   bun scripts/devLoopTest.ts [--out <directory>]
+//   bun scripts/devLoopTest.ts [--out <directory>] [--only app|launcher]
 //
 // Needs a Debug build (`bun run build`). It checks that the dev server listens on 127.0.0.1 only, answers the app's
 // requests (edit src/DevLoopProbe.tsx, break and fix it, stop and restart the dev server), then launches the app
@@ -16,7 +16,8 @@ import { parseArgs } from 'node:util'
 const app = join(import.meta.dir, '..')
 const exe = join(app, 'windows', 'build', 'Debug', 'NitroUIExample.exe')
 const probe = join(app, 'src', 'DevLoopProbe.tsx')
-const { values } = parseArgs({ options: { out: { type: 'string' } } })
+const { values } = parseArgs({ options: { out: { type: 'string' }, only: { type: 'string' } } })
+if (values.only !== undefined && values.only !== 'app' && values.only !== 'launcher') throw new Error(`--only takes app or launcher, not ${values.only}`)
 const out = values.out ?? join(app, '.nitro', 'windows', 'logs', 'dev-loop-test')
 const acks = join(out, 'acks')
 
@@ -198,25 +199,32 @@ async function main(): Promise<void> {
   let server = await startServer(port)
   await checkLoopbackOnly(port)
 
+  if (values.only !== 'launcher') await appMode(serverURL, port, () => server, (next) => (server = next))
+  if (values.only !== 'app') await launcherMode(serverURL)
+  await stop(server)
+}
+
+async function appMode(serverURL: string, port: number, current: () => Subprocess, replace: (next: Subprocess) => void): Promise<void> {
   const appRun = await runApp('app', ['-NitroUIDevServerURL', serverURL], 'app', serverURL, async (action) => {
     if (action === 'edit-probe v2' || action === 'restore-probe v2') writeFileSync(probe, v2)
     else if (action === 'break-probe') writeFileSync(probe, broken)
     else if (action === 'stop-server') {
-      await stop(server)
+      await stop(current())
       await until('the dev server to stop', async () => !(await answers(serverURL)), 30_000)
-    } else if (action === 'start-server') server = await startServer(port)
+    } else if (action === 'start-server') replace(await startServer(port))
     else throw new Error(`unknown request "${action}"`)
   })
   checkRun('app', appRun)
   writeFileSync(probe, original)
+}
 
+async function launcherMode(serverURL: string): Promise<void> {
   // A port nothing listens on: the launcher shows, and the app connects to the real server from it.
   const closed = freePort()
   const launcherRun = await runApp('launcher', ['-NitroUIDevServerURL', `http://127.0.0.1:${closed}`], 'launcher', serverURL, async (action) => {
     throw new Error(`unknown request "${action}"`)
   })
   checkRun('launcher', launcherRun)
-  await stop(server)
 }
 
 const interrupted = () => {
