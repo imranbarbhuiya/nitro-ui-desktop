@@ -6271,10 +6271,21 @@ private:
     /** Frames whose first row in view was more than a viewport of rows before the last frame's, and the most rows. */
     int jumps = 0;
     int64_t worstJump = 0;
+    /** The same forward: the view thrown past rows it had not shown yet. */
+    int forward = 0;
+    int64_t worstForward = 0;
+    /** Frames where the viewport had rows without a cell in their place (or none at all). */
+    int blankFrames = 0;
     int64_t previous = -1;
+    double previousOffset = 0;
+    double previousShift = 0;
     bool finished = false;
-    /** The first few gap frames: the row, where it is, the view's offset, the list's shift and whether a scroll was pending. */
+    /** NITRO_WINDOWS_SELF_TEST_LIST_TRACE=1: every frame's first row in view, offset and shift on stdout. */
+    bool trace = false;
+    /** The first few gap, jump and blank frames: the row, where it is, the view's offset, the list's shift and whether a scroll was pending. */
     std::string gapFrames;
+    std::string jumpFrames;
+    std::string blankFrameList;
   };
 
   /** Outcome of wheelToStart. */
@@ -6423,7 +6434,8 @@ private:
     const std::string name = format("list: rows of 64 points estimated %s, wheeled up from the middle without pause, reach the first row with no gap above "
                                     "it and no rows skipped in any frame",
                                     estimate == "above" ? "at 150 points" : "at 24 points");
-    sceneKindStart(kind, count, 20'000, [this, done, count, name](bool shown, std::string error) {
+    const bool above = estimate == "above";
+    sceneKindStart(kind, count, 20'000, [this, done, count, name, above](bool shown, std::string error) {
       if (auto* list = listOfCount(count)) {
         list->scrollTo(0.5 * list->metrics().maxOffset, false);
       }
@@ -6432,11 +6444,12 @@ private:
             auto* list = listOfCount(count);
             return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20;
           },
-          [this, done, count, name, shown, error](bool middle) {
+          [this, done, count, name, shown, error, above](bool middle) {
             namespace media = winrt::Microsoft::UI::Xaml::Media;
             const auto before = ListView::stats();
             const auto run = std::make_shared<StartRun>();
             run->count = count;
+            run->trace = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
             run->token = media::CompositionTarget::Rendering([run](auto&&, auto&&) {
               auto* list = listOfCount(run->count);
               if (run->finished || list == nullptr) {
@@ -6444,8 +6457,23 @@ private:
               }
               const auto metrics = list->metrics();
               ++run->frames;
-              if (metrics.firstVisible < 0) {
-                return;
+              if (run->trace) {
+                printf("NITRO_LIST_FRAME %d: row %lld, offset %.1f, shift %.1f%s%s\n", run->frames, static_cast<long long>(metrics.firstVisible), metrics.offset,
+                       metrics.shift, metrics.pending ? ", pending" : "", metrics.blank > 0 ? format(", %zu blank", metrics.blank).c_str() : "");
+                fflush(stdout);
+              }
+              // Rows in the viewport without a cell in their place (cellOffset's -1 is no test: with the start moved above the
+              // content, a row's place can be negative).
+              if (metrics.firstVisible < 0 || metrics.blank > 0) {
+                ++run->blankFrames;
+                if (run->blankFrames <= 6) {
+                  run->blankFrameList += format(" [frame %d: rows %lld-%lld, %zu blank, offset %.1f, shift %.1f]", run->frames,
+                                                static_cast<long long>(metrics.firstVisible), static_cast<long long>(metrics.lastVisible), metrics.blank,
+                                                metrics.offset, metrics.shift);
+                }
+                if (metrics.firstVisible < 0) {
+                  return;
+                }
               }
               const double place = list->cellOffset(static_cast<size_t>(metrics.firstVisible));
               if (place >= 0 && place > metrics.offset + 0.5) {
@@ -6461,29 +6489,51 @@ private:
                 ++run->jumps;
                 run->worstJump = std::max(run->worstJump, run->previous - metrics.firstVisible);
               }
+              // Wheeled up, the first row in view never goes forward by more than a viewport: that would throw the view past
+              // rows it then scrolls through again.
+              if (run->previous >= 0 && metrics.firstVisible - run->previous > rows) {
+                ++run->forward;
+                run->worstForward = std::max(run->worstForward, metrics.firstVisible - run->previous);
+                if (run->forward <= 6) {
+                  run->jumpFrames += format(" [frame %d: row %lld -> %lld, offset %.1f -> %.1f, shift %.1f -> %.1f%s]", run->frames,
+                                            static_cast<long long>(run->previous), static_cast<long long>(metrics.firstVisible), run->previousOffset,
+                                            metrics.offset, run->previousShift, metrics.shift, metrics.pending ? ", pending" : "");
+                }
+              }
               run->previous = metrics.firstVisible;
+              run->previousOffset = metrics.offset;
+              run->previousShift = metrics.shift;
             });
             const auto from = listOfCount(count) == nullptr ? -1 : listOfCount(count)->metrics().firstVisible;
-            wheelToStart(name, count, 0, [this, done, count, name, shown, error, middle, before, run, from](Wheeled wheeled) {
+            wheelToStart(name, count, 0, [this, done, count, name, shown, error, middle, before, run, from, above](Wheeled wheeled) {
               waitUntil(
                   [count] {
                     auto* list = listOfCount(count);
                     return list != nullptr && listSettled(list) && list->metrics().offset <= 0.5 && list->metrics().firstVisible == 0;
                   },
-                  [this, done, count, name, shown, error, middle, before, run, from, wheeled](bool top) {
+                  [this, done, count, name, shown, error, middle, before, run, from, wheeled, above](bool top) {
                     run->finished = true;
                     media::CompositionTarget::Rendering(run->token);
                     const auto after = ListView::stats();
                     if (wheeled != Wheeled::NotSent) {
-                      // The shift folded on the way (so there was one to fold): the check went through the case it is about.
+                      // The list folded at the start on the way (so there was a moved start to fold there, not only the fold at rest
+                      // further down): the check went through the case it is about. Estimated above, the first row was held at the
+                      // view's top during the motion at least once (the gap it would have shown).
+                      const size_t folds = after.foldsAtStart - before.foldsAtStart;
+                      const size_t pins = after.startPins - before.startPins;
                       record(name,
                              shown && middle && wheeled == Wheeled::Reached && top && run->frames > 0 && run->gaps == 0 && run->jumps == 0 &&
-                                 after.shiftsFolded > before.shiftsFolded,
+                                 run->forward == 0 && run->blankFrames == 0 && folds > 0 && (!above || pins > 0),
                              format("from row %lld: %d frames, %d with a gap above the first row (at most %.1f points), %d where the first row in view "
-                                    "went back more than a viewport (at most %lld rows); %zu folds; ",
-                                    static_cast<long long>(from), run->frames, run->gaps, run->worstGap, run->jumps, static_cast<long long>(run->worstJump),
-                                    after.shiftsFolded - before.shiftsFolded) +
-                                 listState(listOfCount(count)) + (run->gapFrames.empty() ? "" : ";" + run->gapFrames) + error + waited(top));
+                                    "went back more than a viewport (at most %lld rows), ",
+                                    static_cast<long long>(from), run->frames, run->gaps, run->worstGap, run->jumps, static_cast<long long>(run->worstJump)) +
+                                 format("%d where it went forward more than a viewport (at most %lld rows), %d with rows in view blank; ", run->forward,
+                                        static_cast<long long>(run->worstForward), run->blankFrames) +
+                                 format("%zu folds at the start (%zu holding the first row at the top), %zu folds in all; ", folds, pins,
+                                        after.shiftsFolded - before.shiftsFolded) +
+                                 listState(listOfCount(count)) + (run->gapFrames.empty() ? "" : ";" + run->gapFrames) +
+                                 (run->jumpFrames.empty() ? "" : "; forward:" + run->jumpFrames) + (run->blankFrameList.empty() ? "" : "; blank:" + run->blankFrameList) +
+                                 error + waited(top));
                     }
                     done();
                   });
