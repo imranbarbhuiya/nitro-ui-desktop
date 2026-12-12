@@ -991,7 +991,9 @@ public:
         {"listCellCap", [this](Done done) { checkListCellCap(std::move(done)); }},
         {"listStartShiftHigh", [this](Done done) { checkListStartShift(6, 300, "above", std::move(done)); }},
         {"listStartShiftLow", [this](Done done) { checkListStartShift(7, 302, "below", std::move(done)); }},
-        {"listFoldNotch", [this](Done done) { checkListFoldNotch(std::move(done)); }},
+        {"listFoldNotch", [this](Done done) { checkListFoldNotch(false, std::move(done)); }},
+        {"listFoldNotchSnapshots", [this](Done done) { checkListFoldNotch(true, std::move(done)); }},
+        {"listSnapshotShift", [this](Done done) { checkListSnapshotShift(std::move(done)); }},
         {"listLongContent", [this](Done done) { checkListLongContent(std::move(done)); }},
         {"listHorizontal", [this](Done done) { checkListHorizontal(std::move(done)); }},
         {"listRecycling", [this](Done done) { checkListRecycling(std::move(done)); }},
@@ -6338,7 +6340,7 @@ private:
    poll without change: the end of its motion, when a fold at rest sends its own scroll), until the first row in view is
    `stopAt` or less. How far a row in view moved on screen with each notch goes into `moves`.
    */
-  void foldNotches(const std::string& name, size_t count, int64_t stopAt, int left, std::shared_ptr<std::vector<double>> moves,
+  void foldNotches(const std::string& name, size_t count, int64_t stopAt, int left, bool snapshots, std::shared_ptr<std::vector<double>> moves,
                    std::function<void(Wheeled)> then) {
     auto* list = listOfCount(count);
     if (list == nullptr) {
@@ -6359,13 +6361,18 @@ private:
     const double start = metrics.offset;
     const POINT point = pointIn(*list, 0.5, 0.5);
     sendMouse({{point, 0, {}}, {point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, WHEEL_DELTA}},
-              [this, name, count, stopAt, left, moves, then, row, before, start](Injection injection) {
+              [this, name, count, stopAt, left, snapshots, moves, then, row, before, start](Injection injection) {
                 if (!injected(name, injection)) {
                   then(Wheeled::NotSent);
                   return;
                 }
+                if (snapshots) {
+                  // A new snapshot while the notch moves the view (and the fold at its rest may be under way): the last row,
+                  // far below, takes a new version of another height.
+                  actInJs("listSceneRowSize", {static_cast<double>(count - 1), left % 2 == 0 ? 40.0 : 64.0});
+                }
                 waitUntil([count, start] { return listOfCount(count) != nullptr && std::abs(listOfCount(count)->metrics().offset - start) > 0.5; },
-                          [this, name, count, stopAt, left, moves, then, row, before](bool moved) {
+                          [this, name, count, stopAt, left, snapshots, moves, then, row, before](bool moved) {
                             auto last = std::make_shared<double>(NAN);
                             waitUntil(
                                 [count, last] {
@@ -6378,26 +6385,27 @@ private:
                                   *last = offset;
                                   return same;
                                 },
-                                [this, name, count, stopAt, left, moves, then, row, before, moved](bool stopped) {
+                                [this, name, count, stopAt, left, snapshots, moves, then, row, before, moved](bool stopped) {
                                   auto* list = listOfCount(count);
                                   moves->push_back(list == nullptr || !moved ? NAN : shownAt(*list, row) - before);
                                   if (!moved || !stopped) {
                                     then(Wheeled::NotReached);
                                     return;
                                   }
-                                  foldNotches(name, count, stopAt, left - 1, moves, then);
+                                  foldNotches(name, count, stopAt, left - 1, snapshots, moves, then);
                                 });
                           });
               });
   }
 
-  void checkListFoldNotch(Done done) {
+  void checkListFoldNotch(bool snapshots, Done done) {
     // Rows of 64 points estimated at 24, from the middle: the rows above measure taller as the wheel brings them in, and
     // near the start the list folds that at each rest with a scroll of its own. Each notch goes as soon as the one before
     // ended, as a user spinning the wheel, so it can meet that scroll: the rows in view still move by the same distance.
-    const std::string name = "list: wheel notches up, each as the last one ends, move the rows in view by the same distance while the list folds rows "
-                             "measured above into the content";
-    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+    const std::string name = std::string("list: wheel notches up, each as the last one ends, move the rows in view by the same distance while the list folds "
+                                         "rows measured above into the content") +
+                             (snapshots ? ", with a new snapshot from the app at each notch" : "");
+    sceneKindStart(7, 302, 20'000, [this, done, name, snapshots](bool shown, std::string error) {
       if (auto* list = listOfCount(302)) {
         list->scrollTo(0.5 * list->metrics().maxOffset, false);
       }
@@ -6406,10 +6414,10 @@ private:
             auto* list = listOfCount(302);
             return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20;
           },
-          [this, done, name, shown, error](bool middle) {
+          [this, done, name, shown, error, snapshots](bool middle) {
             const auto before = ListView::stats();
             auto moves = std::make_shared<std::vector<double>>();
-            foldNotches(name, 302, 8, 200, moves, [this, done, name, shown, error, middle, before, moves](Wheeled wheeled) {
+            foldNotches(name, 302, 8, 200, snapshots, moves, [this, done, name, shown, error, middle, before, moves](Wheeled wheeled) {
               const auto after = ListView::stats();
               if (wheeled != Wheeled::NotSent) {
                 double spread = 0;
@@ -6418,11 +6426,56 @@ private:
                        shown && middle && wheeled == Wheeled::Reached && moves->size() >= 5 && spread <= 1 && moves->front() > 10 &&
                            after.shiftsFolded > before.shiftsFolded,
                        format("%zu notches, a row in view moved by (points): ", moves->size()) + text +
-                           format("; spread %.1f; %zu folds; ", spread, after.shiftsFolded - before.shiftsFolded) +
+                           format("; spread %.1f; %zu folds, %zu at the start, %zu undone (the wheel dropped their scroll), %zu snapshots kept the shift; ",
+                                  spread, after.shiftsFolded - before.shiftsFolded, after.foldsAtStart - before.foldsAtStart,
+                                  after.foldsUndone - before.foldsUndone, after.shiftsKept - before.shiftsKept) +
                            listState(listOfCount(302)) + error + waited(middle));
               }
               done();
             });
+          });
+    });
+  }
+
+  void checkListSnapshotShift(Done done) {
+    // Rows of 64 points measured (as estimated), no anchor, the view 10 points down: row 0 takes a new version 40 points
+    // shorter. The bind keeps row 1 where it was on screen and moves the rows' start, so row 0 ends up below the view's
+    // top: the list folds that at once (no scroll follows to do it), and at rest the first row starts at the view's top.
+    const std::string name = "list: a row above the view's top that a new snapshot makes shorter, the view 10 points down, leaves no gap above the first "
+                             "row at rest";
+    sceneKindStart(0, 1'000, 20'000, [this, done, name](bool shown, std::string error) {
+      if (auto* list = listOfCount(1'000)) {
+        list->scrollTo(10, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(1'000);
+            return list != nullptr && listSettled(list) && !list->metrics().pending && std::abs(list->metrics().offset - 10) < 0.5;
+          },
+          [this, done, name, shown, error](bool placed) {
+            const auto before = ListView::stats();
+            const auto actError = actInJs("listSceneRowSize", {0, 24});
+            waitUntil(
+                [] {
+                  auto* list = listOfCount(1'000);
+                  const auto cell = list == nullptr ? nullptr : list->cellAt(0);
+                  return cell != nullptr && std::abs(cell->frame().height - 24) < 0.5 && listSettled(list) && !list->metrics().pending &&
+                         list->metrics().shift == 0;
+                },
+                [this, done, name, shown, error, placed, before, actError](bool met) {
+                  auto* list = listOfCount(1'000);
+                  const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+                  const auto after = ListView::stats();
+                  const double place = list == nullptr || metrics.firstVisible < 0 ? -1 : list->cellOffset(static_cast<size_t>(metrics.firstVisible));
+                  const auto cell = list == nullptr ? nullptr : list->cellAt(0);
+                  record(name,
+                         shown && placed && met && actError.empty() && metrics.firstVisible == 0 && cell != nullptr && place >= 0 &&
+                             place <= metrics.offset + 0.5 && metrics.offset <= 10.5 && after.foldsAtStart > before.foldsAtStart,
+                         format("row 0 %.1f points high at %.1f, offset %.1f; %zu folds at the start; ", cell == nullptr ? 0.0 : cell->frame().height, place,
+                                metrics.offset, after.foldsAtStart - before.foldsAtStart) +
+                             listState(list) + error + actError + (placed ? "" : " (not 10 points down)") + waited(met));
+                  done();
+                });
           });
     });
   }

@@ -23,7 +23,7 @@ const viewportSize = 320
 const itemCount = 1000
 const farIndex = 500
 
-type SceneTypes = { row: { index: number } }
+type SceneTypes = { row: { index: number; size?: number } }
 type Anchor = { type: 'row'; key: string; alignment: number }
 type BigAnchor = { type: keyof BigTypes; key: string; alignment: number }
 
@@ -79,7 +79,7 @@ function HidingRow({ index, hide }: { index: number; hide: () => void }) {
 }
 
 const sceneRenderers: ListRenderers<SceneTypes> = {
-  row: () => <View layout={{ width: itemSize, height: itemSize }} />,
+  row: ({ item }) => <View layout={{ width: itemSize, height: item.data.size ?? itemSize }} />,
 }
 /** The anchors by the number the self-test passes: none, the far row, the end, the start. */
 const anchors: (Anchor | undefined)[] = [
@@ -140,6 +140,16 @@ export function ListExample() {
     return source
     // A new source for each scene, as the harness's createScene makes one.
   }, [scene.key, scene.kind])
+  useEffect(() => {
+    // A new version of a scene row that renders `size` points high (64 by default).
+    probeActions.listSceneRowSize = (index = 0, size = itemSize) => {
+      const item = sceneSource.getItem(index)
+      sceneSource.updateItem(index, { ...item, data: { ...item.data, size: size } })
+    }
+    return () => {
+      delete probeActions.listSceneRowSize
+    }
+  }, [sceneSource])
   const hideScene = useMemo(
     () => () => {
       probeState.list.sceneHidden = true
