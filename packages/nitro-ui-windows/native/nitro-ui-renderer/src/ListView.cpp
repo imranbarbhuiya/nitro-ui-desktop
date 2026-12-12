@@ -801,6 +801,19 @@ bool HybridListView::updateFrame() {
   return crossAxisChanged || paddingChanged;
 }
 
+bool HybridListView::rowsKept(const list::Snapshot& previous, const list::Snapshot& target, size_t last) const {
+  if (target.count() <= last) {
+    return false;
+  }
+  for (size_t index = 0; index <= last; ++index) {
+    if (previous.id(index) != target.id(index) || previous.version(index) != target.version(index) || previous.width(index) != target.width(index) ||
+        previous.height(index) != target.height(index) || previous.type(index) != target.type(index)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void HybridListView::apply(Update& update, bool crossAxisChanged) {
   const int generation = ++_applyGeneration;
   cancelOutgoing();
@@ -823,6 +836,15 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
   }
 
   const auto previous = _snapshot;
+  // During a motion (a wheel notch, a fling, a pan), a snapshot that keeps every row down to the first one in view as it
+  // was (same id, version and size) keeps the shift too: folding it here would be a programmatic scroll, which cuts the
+  // motion short. It folds when the view rests, or reaches the start, as without a snapshot.
+  bool keepShift = false;
+  if (_shift != 0 && _moving && !crossAxisChanged && !_anchorId.has_value() && previous != nullptr && update.snapshot != nullptr) {
+    if (const auto shown = visibleRange(_offset)) {
+      keepShift = shown->first < previous->count() && rowsKept(*previous, *update.snapshot, shown->first);
+    }
+  }
   // Held here: a row render may clear the data source (it unmounts the list, or gives it another one), which resets
   // `_snapshot` at once (clearDataSource).
   const auto snapshot = update.snapshot;
@@ -852,8 +874,8 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
   // The new rows are placed from the content's own start: the shift goes, and the view stays on the same offset in the
   // content without it (a shorter list clamps it below). With it, the range would be computed past the new end and rows
   // placed at coordinates no scroll reaches until a fold.
-  const double shift = std::exchange(_shift, 0.0);
-  _foldInFlight.reset();
+  const double shift = keepShift ? 0.0 : std::exchange(_shift, 0.0);
+  listStats.shiftsKept += keepShift ? 1 : 0;
   if (shift != 0) {
     ++listStats.shiftsFolded;
     _offset -= shift;
