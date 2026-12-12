@@ -29,11 +29,19 @@ type BigAnchor = { type: keyof BigTypes; key: string; alignment: number }
 
 /**
  What the scene list shows, by the number the self-test passes: upstream's harness; rows whose render hides the list
- (the data source goes during a bind); 50,000 rows of height 0 between two short runs; 600 rows half a point high;
- 1,000,000 rows of 44 and of 440 points, anchored at the last one (long content).
+ (the data source goes during a bind); 50,000 rows of height 0 between two short runs; 400 rows half a point high;
+ long content anchored at the last row (400,000 rows of 44 points, 17.6 million points; 200,000 rows of 2,200, 440
+ million); 300 self-sizing rows of 64 points estimated at 150 and 302 estimated at 24; 2,000 rows a tenth of a point
+ high; 200,000 rows of 44 points (8.8 million, placed precisely).
  */
-type SceneKind = 'harness' | 'hides' | 'zero' | 'thin' | 'long44' | 'long440'
-const sceneKinds: SceneKind[] = ['harness', 'hides', 'zero', 'thin', 'long44', 'long440']
+type SceneKind = 'harness' | 'hides' | 'zero' | 'thin' | 'long44' | 'long440' | 'estHigh' | 'estLow' | 'tiny' | 'long8'
+const sceneKinds: SceneKind[] = ['harness', 'hides', 'zero', 'thin', 'long44', 'long440', 'estHigh', 'estLow', 'tiny', 'long8']
+const longKinds: SceneKind[] = ['long44', 'long440', 'long8']
+
+/** The estimated row size the scene list is given: far above or below the 64 points its rows measure, for two kinds. */
+function estimateOf(kind: SceneKind): number {
+  return kind === 'estHigh' ? 150 : kind === 'estLow' ? 24 : itemSize
+}
 
 function sceneItemsOf(kind: SceneKind): ListItem<SceneTypes>[] {
   const row = (index: number, height?: number): ListItem<SceneTypes> => ({ key: `${index}`, type: 'row', data: { index: index }, height: height })
@@ -43,12 +51,20 @@ function sceneItemsOf(kind: SceneKind): ListItem<SceneTypes>[] {
     case 'zero':
       return Array.from({ length: 50_020 }, (_, index) => row(index, index < 10 || index >= 50_010 ? 44 : 0))
     case 'thin':
-      return Array.from({ length: 600 }, (_, index) => row(index, 0.5))
+      return Array.from({ length: 400 }, (_, index) => row(index, 0.5))
     case 'long44':
-      return Array.from({ length: 1_000_000 }, (_, index) => row(index, 44))
+      return Array.from({ length: 400_000 }, (_, index) => row(index, 44))
     case 'long440':
       // The last ten 44 points high, so that several show at once.
-      return Array.from({ length: 1_000_000 }, (_, index) => row(index, index < 999_990 ? 440 : 44))
+      return Array.from({ length: 200_000 }, (_, index) => row(index, index < 199_990 ? 2_200 : 44))
+    case 'estHigh':
+      return Array.from({ length: 300 }, (_, index) => row(index))
+    case 'estLow':
+      return Array.from({ length: 302 }, (_, index) => row(index))
+    case 'tiny':
+      return Array.from({ length: 2_000 }, (_, index) => row(index, 0.1))
+    case 'long8':
+      return Array.from({ length: 200_001 }, (_, index) => row(index, 44))
     default:
       return Array.from({ length: itemCount }, (_, index) => row(index))
   }
@@ -117,6 +133,7 @@ let nextInserted = bigCount
 export function ListExample() {
   const theme = useExampleTheme()
   const [scene, setScene] = useState({ key: 0, horizontal: false, anchor: undefined as Anchor | undefined, shown: true, kind: 'harness' as SceneKind })
+  const [sceneWidth, setSceneWidth] = useState(viewportSize)
   const sceneSource = useMemo(() => {
     const source = createListDataSource<SceneTypes>()
     source.replaceData(sceneItemsOf(scene.kind))
@@ -157,7 +174,7 @@ export function ListExample() {
       const sceneKind = sceneKinds[kind] ?? 'harness'
       probeState.list.sceneHidden = false
       const last = sceneItemsOf(sceneKind).length - 1
-      const anchor: Anchor | undefined = sceneKind === 'long44' || sceneKind === 'long440' ? { type: 'row', key: `${last}`, alignment: 1 } : undefined
+      const anchor: Anchor | undefined = longKinds.includes(sceneKind) ? { type: 'row', key: `${last}`, alignment: 1 } : undefined
       setScene((current) => ({ key: current.key + 1, horizontal: false, anchor: anchor, shown: true, kind: sceneKind }))
     }
     probeActions.listBigAnchor = (on = 1) => {
@@ -170,6 +187,7 @@ export function ListExample() {
     }
     probeActions.listAnchor = (anchor = 0) => setScene((current) => ({ ...current, anchor: anchors[anchor] }))
     probeActions.listSceneShown = (shown = 1) => setScene((current) => ({ ...current, shown: shown !== 0 }))
+    probeActions.listSceneWidth = (width = viewportSize) => setSceneWidth(width)
     probeActions.listInsert = (index = 0) => bigSource.insertItem(index, { key: `i${nextInserted}`, type: 'row', data: { n: nextInserted++ } })
     probeActions.listRemove = (index = 0) => bigSource.removeItem(index)
     probeActions.listMove = (from = 0, to = 1) => bigSource.moveItem(from, to)
@@ -187,6 +205,7 @@ export function ListExample() {
         'listTypedReset',
         'listAnchor',
         'listSceneShown',
+        'listSceneWidth',
         'listInsert',
         'listRemove',
         'listMove',
@@ -264,7 +283,7 @@ export function ListExample() {
     [theme],
   )
 
-  const sceneLayout = scene.horizontal ? { flex: 0, width: viewportSize, height: itemSize } : { flex: 0, width: viewportSize, height: viewportSize }
+  const sceneLayout = scene.horizontal ? { flex: 0, width: viewportSize, height: itemSize } : { flex: 0, width: sceneWidth, height: viewportSize }
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'row', padding: 12, gap: 12 }}>
       {scene.shown ? (
@@ -274,10 +293,12 @@ export function ListExample() {
             <List
               key={scene.key}
               dataSource={sceneSource}
-              renderers={scene.kind === 'hides' ? hidingRenderers : scene.kind === 'harness' ? sceneRenderers : lineRenderers}
+              renderers={
+                scene.kind === 'hides' ? hidingRenderers : scene.kind === 'harness' || scene.kind === 'estHigh' || scene.kind === 'estLow' ? sceneRenderers : lineRenderers
+              }
               horizontal={scene.horizontal}
               anchorItem={scene.anchor}
-              estimatedItemSize={itemSize}
+              estimatedItemSize={estimateOf(scene.kind)}
               onScroll={onSceneScroll}
               layout={sceneLayout}
             />

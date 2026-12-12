@@ -988,6 +988,9 @@ public:
         {"listHidesInBind", [this](Done done) { checkListHidesInBind(std::move(done)); }},
         {"listZeroRows", [this](Done done) { checkListZeroRows(std::move(done)); }},
         {"listThinRows", [this](Done done) { checkListThinRows(std::move(done)); }},
+        {"listCellCap", [this](Done done) { checkListCellCap(std::move(done)); }},
+        {"listStartShiftHigh", [this](Done done) { checkListStartShift(6, 300, "above", std::move(done)); }},
+        {"listStartShiftLow", [this](Done done) { checkListStartShift(7, 302, "below", std::move(done)); }},
         {"listLongContent", [this](Done done) { checkListLongContent(std::move(done)); }},
         {"listHorizontal", [this](Done done) { checkListHorizontal(std::move(done)); }},
         {"listRecycling", [this](Done done) { checkListRecycling(std::move(done)); }},
@@ -5378,7 +5381,8 @@ private:
                   "%zu outgoing, %zu mounted, %zu live in all lists%s",
                   metrics.items, metrics.offset, metrics.maxOffset, metrics.contentLength, metrics.viewportLength, static_cast<long long>(metrics.firstVisible),
                   static_cast<long long>(metrics.lastVisible), metrics.blank, metrics.active, metrics.pooled, metrics.outgoing, metrics.mounted, stats.cellsLive,
-                  metrics.anchored ? ", anchored" : "");
+                  metrics.anchored ? ", anchored" : "") +
+           (metrics.shift != 0 ? format(", start moved by %.1f", metrics.shift) : "") + (metrics.pending ? ", a scroll pending" : "");
   }
 
   static std::string sceneOffsets() {
@@ -6000,10 +6004,12 @@ private:
         return;
       }
       // What this frame shows: the rows synced for the previous step.
-      if (list->metrics().blank > 0) {
+      const auto metrics = list->metrics();
+      if (metrics.blank > 0) {
         ++run->blankFrames;
       }
-      run->mostCells = std::max(run->mostCells, ListView::stats().cellsLive);
+      // This list's own cells (other lists' wait for the JS garbage collector after their scenes went).
+      run->mostCells = std::max(run->mostCells, metrics.active + metrics.pooled + metrics.outgoing);
       run->offset += run->step;
       list->scrollTo(run->offset, false);
     });
@@ -6025,28 +6031,31 @@ private:
     }
     waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [this, done](bool top) {
       const size_t memoryStart = privateBytes();
+      const std::string start = top ? "" : "; not at the top first: " + listState(bigList());
       // About 3,600 points a second at 60 Hz: a fast fling, down 300 frames, then back up, then down again.
-      scrollFrames(60, 300, [this, done, top, memoryStart](std::shared_ptr<ListFrames> down) {
+      scrollFrames(60, 300, [this, done, top, memoryStart, start](std::shared_ptr<ListFrames> down) {
         const size_t memoryDown = privateBytes();
         const std::string downText = framesText(*down);
-        scrollFrames(-60, 300, [this, done, top, memoryStart, memoryDown, down, downText](std::shared_ptr<ListFrames> up) {
+        scrollFrames(-60, 300, [this, done, top, memoryStart, memoryDown, down, downText, start](std::shared_ptr<ListFrames> up) {
           const size_t memoryUp = privateBytes();
           const std::string upText = framesText(*up);
           // A second pass over the same rows: memory must stay flat once the cells exist.
-          scrollFrames(60, 300, [this, done, top, memoryStart, memoryDown, memoryUp, down, up, downText, upText](std::shared_ptr<ListFrames> again) {
+          scrollFrames(60, 300, [this, done, top, memoryStart, memoryDown, memoryUp, down, up, downText, upText, start](std::shared_ptr<ListFrames> again) {
             const size_t memoryAgain = privateBytes();
             const double megabyte = 1024.0 * 1024.0;
             const double growth = (static_cast<double>(memoryAgain) - static_cast<double>(memoryDown)) / megabyte;
-            // Frame times and memory depend on the machine: reported, not checked. Blank rows and the cells are.
-            record("list: scrolling 100,000 rows every frame shows every row in view in every frame, with a bounded set of cells (frame times and memory "
-                   "reported)",
+            // Frame times depend on the machine: reported, not checked. Blank rows and the cells are, and memory loosely: once
+            // the cells exist, a second pass over the same rows must not take tens of megabytes.
+            record("list: scrolling 100,000 rows every frame shows every row in view in every frame, with a bounded set of cells and under 64 MB more "
+                   "memory over a second pass (frame times reported)",
                    top && down->blankFrames == 0 && up->blankFrames == 0 && again->blankFrames == 0 && down->mostCells < 80 && up->mostCells < 80 &&
-                       again->mostCells < 80,
+                       again->mostCells < 80 && growth < 64,
                    "down: " + downText + "; up: " + upText + "; down again: " + framesText(*again) +
                        format("; private bytes %.1f MB at the start, %.1f MB after the first pass, %.1f MB after the way back, %.1f MB after the second "
                               "pass (%+.1f MB over the second pass)",
                               static_cast<double>(memoryStart) / megabyte, static_cast<double>(memoryDown) / megabyte, static_cast<double>(memoryUp) / megabyte,
-                              static_cast<double>(memoryAgain) / megabyte, growth));
+                              static_cast<double>(memoryAgain) / megabyte, growth) +
+                       start);
             auto* list = bigList();
             if (list != nullptr) {
               list->scrollTo(0, false);
@@ -6120,20 +6129,81 @@ private:
     });
   }
 
+  /** Whether every cell of `list` is `width` points wide (its rows bound again for a new width). */
+  static bool cellsWide(ListView* list, double width) {
+    if (list == nullptr) {
+      return false;
+    }
+    const auto metrics = list->metrics();
+    for (int64_t index = metrics.firstVisible; index >= 0 && index <= metrics.lastVisible; ++index) {
+      const auto cell = list->cellAt(static_cast<size_t>(index));
+      if (cell == nullptr || std::abs(cell->frame().width - width) > 0.5) {
+        return false;
+      }
+    }
+    return metrics.firstVisible >= 0;
+  }
+
   void checkListThinRows(Done done) {
-    // 600 rows half a point high: all of them in the 320-point viewport.
+    // 400 rows half a point high: all of them in the 320-point viewport.
     const auto before = ListView::stats();
-    sceneKindStart(3, 600, 20'000, [this, done, before](bool shown, std::string error) {
-      auto* list = listOfCount(600);
+    sceneKindStart(3, 400, 20'000, [this, done, before](bool shown, std::string error) {
+      auto* list = listOfCount(400);
       const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
       const auto after = ListView::stats();
-      record("list: 600 rows half a point high, all in view, bind over several turns of at most 256 renders each, until every one shows",
-             shown && metrics.blank == 0 && metrics.firstVisible == 0 && metrics.lastVisible == 599 && metrics.active == 600 &&
-                 after.deferredFills >= before.deferredFills + 2 && after.mostBindsPerTurn <= 256,
+      // Counted at each render (not from the budget): more than 256 in one turn of the UI thread fails, whatever ran them.
+      record("list: 400 rows half a point high, all in view, bind over several turns of at most 256 renders each, until every one shows",
+             shown && metrics.blank == 0 && metrics.firstVisible == 0 && metrics.lastVisible == 399 && metrics.active == 400 &&
+                 after.deferredFills >= before.deferredFills + 1 && after.mostBindsPerTurn <= 256,
              format("%zu syncs left rows for the next turn, at most %zu renders in one turn; ", after.deferredFills - before.deferredFills,
                     after.mostBindsPerTurn) +
                  listState(list) + error);
-      done();
+      // A narrower list: every row binds again for the new width, also within 256 renders a turn.
+      const auto narrowed = ListView::stats();
+      const auto narrowError = actInJs("listSceneWidth", {240});
+      waitUntil([] { return cellsWide(listOfCount(400), 240) && listSettled(listOfCount(400)); }, [this, done, narrowed, narrowError](bool met) {
+        auto* list = listOfCount(400);
+        const auto after = ListView::stats();
+        record("list: the 400 thin rows bind again for a narrower list over several turns, at most 256 renders in each",
+               met && narrowError.empty() && after.mostBindsPerTurn <= 256 && after.binds - narrowed.binds >= 400 && list != nullptr &&
+                   list->metrics().active == 400,
+               format("%zu renders, at most %zu in one turn, %zu syncs left rows for the next turn; ", after.binds - narrowed.binds, after.mostBindsPerTurn,
+                      after.deferredFills - narrowed.deferredFills) +
+                   listState(list) + narrowError + waited(met));
+        actInJs("listSceneWidth", {320});
+        waitUntil([] { return cellsWide(listOfCount(400), 320) && listSettled(listOfCount(400)); }, [done](bool) { done(); });
+      });
+    });
+  }
+
+  void checkListCellCap(Done done) {
+    // 2,000 rows a tenth of a point high, all in view: the list keeps at most 512 cells, for the rows nearest the start.
+    sceneKindStart(8, 2'000, 20'000, [this, done](bool shown, std::string error) {
+      waitUntil(
+          [] {
+            auto* list = listOfCount(2'000);
+            return list != nullptr && listSettled(list) && list->metrics().active == 512;
+          },
+          [this, done, shown, error](bool met) {
+            auto* list = listOfCount(2'000);
+            const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+            const auto stats = ListView::stats();
+            const bool nearest = list != nullptr && list->cellAt(0) != nullptr && list->cellAt(511) != nullptr && list->cellAt(512) == nullptr;
+            std::string cells;
+            for (const size_t index : {size_t{0}, size_t{100}, size_t{511}}) {
+              const auto cell = list == nullptr ? nullptr : list->cellAt(index);
+              if (cell != nullptr) {
+                const auto& frame = cell->frame();
+                cells += format("row %zu frame %.3fx%.3f, %s, placed at %.3f; ", index, frame.width, frame.height,
+                                cell->native().element.Visibility() == winrt::Microsoft::UI::Xaml::Visibility::Visible ? "visible" : "collapsed", list->cellOffset(index));
+              }
+            }
+            record("list: 2,000 rows a tenth of a point high, all in view, get at most 512 cells, the rows nearest the start, and no more renders",
+                   shown && met && metrics.active == 512 && metrics.overCap == 2'000 - 512 && metrics.blank == 0 && stats.mostActive <= 512 && nearest,
+                   format("%zu rows in view without a cell over the cap, at most %zu cells at once in any list; ", metrics.overCap, stats.mostActive) + cells +
+                       listState(list) + error + waited(met));
+            done();
+          });
     });
   }
 
@@ -6189,26 +6259,153 @@ private:
     return seams;
   }
 
-  /** The long scene list (1,000,000 rows of `rowSize` points, anchored at its last row), checked for seams. */
-  void longScene(int kind, double rowSize, double length, std::function<void()> then) {
-    const auto before = ListView::stats();
-    sceneKindStart(kind, 1'000'000, 60'000, [this, rowSize, length, before, then = std::move(then)](bool shown, std::string error) {
+  /** What each frame showed while the wheel took a scene list to its start (checkListStartShift). */
+  struct StartRun {
+    winrt::event_token token{};
+    size_t count = 0;
+    int frames = 0;
+    /** Frames whose first row in view started below the view's top edge, and by how much at most. */
+    int gaps = 0;
+    double worstGap = 0;
+    /** Frames whose first row in view was more than a viewport of rows before the last frame's, and the most rows. */
+    int jumps = 0;
+    int64_t worstJump = 0;
+    int64_t previous = -1;
+    bool finished = false;
+    /** The first few gap frames: the row, where it is, the view's offset, the list's shift and whether a scroll was pending. */
+    std::string gapFrames;
+  };
+
+  /** Outcome of wheelToStart. */
+  enum class Wheeled { Reached, NotReached, NotSent };
+
+  /** Wheel notches up over the scene list of `count` rows, 40 at a time about 32 ms apart, until it shows its first row at its start. */
+  void wheelToStart(const std::string& name, size_t count, int rounds, std::function<void(Wheeled)> then) {
+    auto* list = listOfCount(count);
+    if (list == nullptr) {
+      then(Wheeled::NotReached);
+      return;
+    }
+    const auto metrics = list->metrics();
+    if (metrics.offset <= 0.5 && metrics.firstVisible == 0) {
+      then(Wheeled::Reached);
+      return;
+    }
+    if (rounds >= 25) {
+      then(Wheeled::NotReached);
+      return;
+    }
+    // Without waiting for the motion of a notch to end: back-to-back notches, as a user spinning the wheel.
+    const POINT point = pointIn(*list, 0.5, 0.5);
+    std::vector<MouseFrame> frames{{point, 0, {}}};
+    for (int notch = 0; notch < 40; ++notch) {
+      frames.push_back({point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, WHEEL_DELTA});
+      frames.push_back({point, 0, {}});
+    }
+    sendMouse(std::move(frames), [this, name, count, rounds, then](Injection injection) {
+      if (!injected(name, injection)) {
+        then(Wheeled::NotSent);
+        return;
+      }
+      wheelToStart(name, count, rounds + 1, then);
+    });
+  }
+
+  void checkListStartShift(int kind, size_t count, const std::string& estimate, Done done) {
+    // Rows of 64 points, estimated at 150 (the rows above the view measure shorter as they come in: the content's start
+    // moves toward the end, and would show a gap above the first row) or at 24 (taller: the start moves above the
+    // content, and the ScrollViewer would stop at offset 0 with rows still above, then jump to the first row).
+    const std::string name = format("list: rows of 64 points estimated %s, wheeled up from the middle without pause, reach the first row with no gap above "
+                                    "it and no rows skipped in any frame",
+                                    estimate == "above" ? "at 150 points" : "at 24 points");
+    sceneKindStart(kind, count, 20'000, [this, done, count, name](bool shown, std::string error) {
+      if (auto* list = listOfCount(count)) {
+        list->scrollTo(0.5 * list->metrics().maxOffset, false);
+      }
       waitUntil(
-          [] {
-            auto* list = listOfCount(1'000'000);
-            return list != nullptr && listSettled(list) && list->metrics().lastVisible == 999'999;
+          [count] {
+            auto* list = listOfCount(count);
+            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20;
           },
-          [this, rowSize, length, before, shown, error, then](bool met) {
-            auto* list = listOfCount(1'000'000);
+          [this, done, count, name, shown, error](bool middle) {
+            namespace media = winrt::Microsoft::UI::Xaml::Media;
+            const auto before = ListView::stats();
+            const auto run = std::make_shared<StartRun>();
+            run->count = count;
+            run->token = media::CompositionTarget::Rendering([run](auto&&, auto&&) {
+              auto* list = listOfCount(run->count);
+              if (run->finished || list == nullptr) {
+                return;
+              }
+              const auto metrics = list->metrics();
+              ++run->frames;
+              if (metrics.firstVisible < 0) {
+                return;
+              }
+              const double place = list->cellOffset(static_cast<size_t>(metrics.firstVisible));
+              if (place >= 0 && place > metrics.offset + 0.5) {
+                ++run->gaps;
+                run->worstGap = std::max(run->worstGap, place - metrics.offset);
+                if (run->gaps <= 6) {
+                  run->gapFrames += format(" [frame %d: row %lld at %.1f, offset %.1f, shift %.1f%s]", run->frames, static_cast<long long>(metrics.firstVisible),
+                                           place, metrics.offset, metrics.shift, metrics.pending ? ", pending" : "");
+                }
+              }
+              const auto rows = static_cast<int64_t>(std::ceil(metrics.viewportLength / 64)) + 1;
+              if (run->previous >= 0 && run->previous - metrics.firstVisible > rows) {
+                ++run->jumps;
+                run->worstJump = std::max(run->worstJump, run->previous - metrics.firstVisible);
+              }
+              run->previous = metrics.firstVisible;
+            });
+            const auto from = listOfCount(count) == nullptr ? -1 : listOfCount(count)->metrics().firstVisible;
+            wheelToStart(name, count, 0, [this, done, count, name, shown, error, middle, before, run, from](Wheeled wheeled) {
+              waitUntil(
+                  [count] {
+                    auto* list = listOfCount(count);
+                    return list != nullptr && listSettled(list) && list->metrics().offset <= 0.5 && list->metrics().firstVisible == 0;
+                  },
+                  [this, done, count, name, shown, error, middle, before, run, from, wheeled](bool top) {
+                    run->finished = true;
+                    media::CompositionTarget::Rendering(run->token);
+                    const auto after = ListView::stats();
+                    if (wheeled != Wheeled::NotSent) {
+                      // The shift folded on the way (so there was one to fold): the check went through the case it is about.
+                      record(name,
+                             shown && middle && wheeled == Wheeled::Reached && top && run->frames > 0 && run->gaps == 0 && run->jumps == 0 &&
+                                 after.shiftsFolded > before.shiftsFolded,
+                             format("from row %lld: %d frames, %d with a gap above the first row (at most %.1f points), %d where the first row in view "
+                                    "went back more than a viewport (at most %lld rows); %zu folds; ",
+                                    static_cast<long long>(from), run->frames, run->gaps, run->worstGap, run->jumps, static_cast<long long>(run->worstJump),
+                                    after.shiftsFolded - before.shiftsFolded) +
+                                 listState(listOfCount(count)) + (run->gapFrames.empty() ? "" : ";" + run->gapFrames) + error + waited(top));
+                    }
+                    done();
+                  });
+            });
+          });
+    });
+  }
+
+  /** A long scene list (`count` rows, mostly of `rowSize` points, anchored at its last row), checked for seams. */
+  void longScene(int kind, size_t count, double rowSize, double length, std::function<void()> then) {
+    const auto before = ListView::stats();
+    sceneKindStart(kind, count, 60'000, [this, count, rowSize, length, before, then = std::move(then)](bool shown, std::string error) {
+      waitUntil(
+          [count] {
+            auto* list = listOfCount(count);
+            return list != nullptr && listSettled(list) && list->metrics().lastVisible == static_cast<int64_t>(count - 1);
+          },
+          [this, count, rowSize, length, before, shown, error, then](bool met) {
+            auto* list = listOfCount(count);
             const auto found = list == nullptr ? Seams{} : seams(*list);
             const auto after = ListView::stats();
-            // Past 2^24 points WinUI's floats do not hold every point (the report says so): there the rows are only checked to
-            // show, and their edges reported. Below it they meet exactly.
+            // Past 2^24 points WinUI's floats do not hold every point (the report says so, once): there the rows are only checked
+            // to show, and their edges reported. Below it they meet exactly, and nothing is reported.
             const bool precise = length <= 16'777'216;
-            record(format("list: 1,000,000 rows of %.0f points (%.0f points of content), anchored at the last row, show%s, and the length past "
-                          "16,777,216 points is reported once",
-                          rowSize, length, precise ? " edge to edge" : " (edges reported, not checked)"),
-                   shown && met && (!precise || found.clean()) && found.compared > 0 && after.lengthReports == before.lengthReports + 1,
+            record(format("list: %zu rows of %.0f points (%.0f points of content), anchored at the last row, show%s", count, rowSize, length,
+                          precise ? " edge to edge, with no length report" : " (edges reported, not checked), and the length is reported once"),
+                   shown && met && (!precise || found.clean()) && found.compared > 0 && after.lengthReports == before.lengthReports + (precise ? 0 : 1),
                    found.text() + format("; %zu length reports, the window moved %zu times; ", after.lengthReports - before.lengthReports,
                                          after.windowMoves - before.windowMoves) +
                        listState(list) + error + waited(met));
@@ -6218,12 +6415,16 @@ private:
   }
 
   void checkListLongContent(Done done) {
-    // 1,000,000 rows of 440 points stand in for 10,000,000 of 44 (the same length, a tenth of the rows to build in JS).
-    longScene(4, 44, 44'000'000, [this, done] {
-      longScene(5, 440, 999'990 * 440.0 + 10 * 44.0, [this, done] {
-        // Its million rows go before the checks after these.
-        actInJs("listSceneShown", {0});
-        waitUntil([] { return listOfCount(1'000'000) == nullptr && listSettled(bigList()); }, [done](bool) { done(); });
+    // 8.8 million points (under 2^24, placed precisely, so the seams are checked), 17.6 million (just past it), and 440
+    // million: 200,000 rows of 2,200 points stand in for 10,000,000 of 44 (the same length, a fiftieth of the rows to
+    // build in JS).
+    longScene(9, 200'001, 44, 200'001 * 44.0, [this, done] {
+      longScene(4, 400'000, 44, 400'000 * 44.0, [this, done] {
+        longScene(5, 200'000, 2'200, 199'990 * 2'200.0 + 10 * 44.0, [this, done] {
+          // Its rows go before the checks after these.
+          actInJs("listSceneShown", {0});
+          waitUntil([] { return listOfCount(200'000) == nullptr && listSettled(bigList()); }, [done](bool) { done(); });
+        });
       });
     });
   }
@@ -6303,22 +6504,28 @@ private:
     const auto metrics = list->metrics();
     const auto row = static_cast<size_t>((metrics.firstVisible + metrics.lastVisible) / 2);
     const double before = list->cellOffset(row) - metrics.offset;
+    const double start = metrics.offset;
     const POINT point = pointIn(*list, 0.5, 0.5);
     sendMouse({{point, 0, {}}, {point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, up ? WHEEL_DELTA : -WHEEL_DELTA}},
-              [this, name, left, up, moves, then, row, before](Injection injection) {
+              [this, name, left, up, moves, then, row, before, start](Injection injection) {
                 if (!injected(name, injection)) {
                   then(false);
                   return;
                 }
-                waitUntil(listStill(), [this, name, left, up, moves, then, row, before](bool met) {
-                  auto* list = bigList();
-                  const double place = list == nullptr ? -1 : list->cellOffset(row);
-                  moves->push_back(list == nullptr || place < 0 ? NAN : place - list->metrics().offset - before);
-                  if (!met) {
-                    then(false);
-                    return;
-                  }
-                  listNotches(name, left - 1, up, moves, then);
+                // The wheel handled first (the offset moved), then the motion over: on a slow runner the list can be still
+                // for three polls before the wheel reaches it.
+                waitUntil([start] { return bigList() != nullptr && std::abs(bigList()->metrics().offset - start) > 0.5; }, [this, name, left, up, moves, then, row,
+                                                                                                                             before](bool moved) {
+                  waitUntil(listStill(), [this, name, left, up, moves, then, row, before, moved](bool met) {
+                    auto* list = bigList();
+                    const double place = list == nullptr ? -1 : list->cellOffset(row);
+                    moves->push_back(list == nullptr || place < 0 ? NAN : place - list->metrics().offset - before);
+                    if (!met || !moved) {
+                      then(false);
+                      return;
+                    }
+                    listNotches(name, left - 1, up, moves, then);
+                  });
                 });
               });
   }
