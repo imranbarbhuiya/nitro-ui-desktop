@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { closeSync, writeSync } from 'node:fs'
 import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serveOnHost } from '../src/loopbackServer'
-import { effectiveServerURL, launchArguments, parseServerURL } from '../src/runApp'
+import { effectiveServerURL, launchArguments, openFreshLog, parseServerURL } from '../src/runApp'
 import { followAppLog, requestedPort } from '../src/start'
 import { devServerURL, launchCommand, launchKeys } from '../src/startKeys'
 
@@ -86,6 +87,33 @@ describe('start', () => {
         expect(output).not.toContain('an earlier session')
         await writeFile(log, 'new\n')
         await until(() => output.includes('new\n'))
+      } finally {
+        stop()
+      }
+    })
+
+    test('reads a new log from the start even when it is already longer than the old one', async () => {
+      const log = join(directory, 'app.log')
+      await writeFile(log, 'an earlier session\n')
+      let output = ''
+      const stop = followAppLog(log, (text) => {
+        output += text
+      })
+      try {
+        let written = 0
+        await until(() => {
+          written += 1
+          void appendFile(log, `line ${written}\n`)
+          return output.includes('line ')
+        })
+        await Bun.sleep(300)
+        // The next launch's log, past the old one's length before the follower looks again (nothing awaits in between).
+        const fresh = `the next launch\n${'x'.repeat(200)}\n`
+        const descriptor = openFreshLog(log)
+        writeSync(descriptor, fresh)
+        closeSync(descriptor)
+        await until(() => output.endsWith('x\n'))
+        expect(output).toContain(fresh)
       } finally {
         stop()
       }

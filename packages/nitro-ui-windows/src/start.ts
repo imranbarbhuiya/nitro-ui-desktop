@@ -50,20 +50,24 @@ export async function assertPortAvailable(port: number): Promise<void> {
 
 /**
  * Prints what the Debug app writes to its log (`run` sends its stdout and stderr there, JS `console` output included)
- * until the returned function is called. `run` starts the log afresh at each launch, so a file that got shorter is
- * read again from the start.
+ * until the returned function is called. `run` starts a new log file at each launch, so a file with another ID, or one
+ * that got shorter, is read again from the start.
  */
 export function followAppLog(path: string, write: (text: string) => void = (text) => process.stdout.write(text)): () => void {
   let position: number | undefined
+  let fileID: bigint | undefined
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const decoder = new TextDecoder()
   const buffer = Buffer.alloc(64 * 1024)
   const poll = async (): Promise<void> => {
     try {
-      const size = (await stat(path)).size
+      const info = await stat(path, { bigint: true })
+      const size = Number(info.size)
       // What the log held before `start` ran is an earlier session's output.
-      if (position === undefined || size < position) position = position === undefined ? size : 0
+      if (position === undefined) position = size
+      else if (info.ino !== fileID || size < position) position = 0
+      fileID = info.ino
       if (size > position) {
         const file = await open(path, 'r')
         try {
@@ -79,7 +83,10 @@ export function followAppLog(path: string, write: (text: string) => void = (text
       }
     } catch (error) {
       if (isMissingFile(error) === false && stopped === false) console.warn(`Can't follow ${path}: ${error instanceof Error ? error.message : String(error)}`)
-      if (isMissingFile(error)) position = 0
+      if (isMissingFile(error)) {
+        position = 0
+        fileID = undefined
+      }
     }
     if (stopped === false) timer = setTimeout(() => void poll(), 250)
   }
