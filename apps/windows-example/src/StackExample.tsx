@@ -182,6 +182,19 @@ function StackHome() {
       }
       presented = other
     }
+    probeActions.stackPresentAgain = () => {
+      // Dismissed with its animation and presented again at once: the closing sheet finishes first, so this must not throw.
+      if (presented === undefined) return
+      dismissFrom(presented, true)
+      try {
+        controller.present(presented, true, () => {
+          probeState.stack.presentCompletions++
+        })
+        probeState.stack.presentError = ''
+      } catch (error) {
+        probeState.stack.presentError = error instanceof Error ? error.message : String(error)
+      }
+    }
     probeActions.stackPresentTwice = () => {
       // The same controller twice: the second present must throw, and complete nothing.
       const other = present(controller, false)
@@ -198,7 +211,7 @@ function StackHome() {
     }
     return () => {
       subscription.remove()
-      for (const name of ['stackPush', 'stackReplace', 'stackPop', 'stackPopToTop', 'stackSheet', 'stackSmallSheet', 'stackHero', 'stackNested', 'stackPresent', 'stackDismissFromPresenter', 'stackDismissFromPresented', 'stackPresentShown', 'stackPresentTwice']) {
+      for (const name of ['stackPush', 'stackReplace', 'stackPop', 'stackPopToTop', 'stackSheet', 'stackSmallSheet', 'stackHero', 'stackNested', 'stackPresent', 'stackDismissFromPresenter', 'stackDismissFromPresented', 'stackPresentShown', 'stackPresentTwice', 'stackPresentAgain']) {
         delete probeActions[name]
       }
     }

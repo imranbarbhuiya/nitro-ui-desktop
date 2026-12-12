@@ -157,6 +157,8 @@ function Item() {
       <Text fontSize={16} color={theme.textStrong}>{`Item content ${n}`}</Text>
       <Button label="Open related item" onTap={() => navigation.push('Item', { n: 100 + nextItem++ })} />
       <Button label="Show inspector" onTap={() => split.showInspector()} />
+      {/* Clicked while the split is collapsed in the self-test, which checks focus stays here when it expands. */}
+      <TextInput placeholder="Item note" layout={{ width: 180 }} />
     </View>
   )
 }
