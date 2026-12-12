@@ -773,8 +773,9 @@ void HybridNavigationStack::finishTransition() {
   if (!endTransition()) {
     return;
   }
-  // Back in stack order, the top shown and the rest collapsed.
-  updateCards(false);
+  // Back in stack order, the top shown and the rest collapsed. A card JS took out meanwhile, whose update is still
+  // scheduled, slides out now rather than going at once.
+  updateCards(_updateScheduled && !_leaving.empty());
   keepFocus(*this, spot);
 }
 
