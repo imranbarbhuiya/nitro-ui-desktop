@@ -1794,19 +1794,20 @@ bool HybridListView::rowsInViewWaiting() const {
   return false;
 }
 
-bool HybridListView::freeOverscanCell() {
-  const auto visible = visibleRange(_offset);
-  if (!visible.has_value()) {
-    return false;
-  }
+bool HybridListView::freeOverscanCell(const Range& inView, size_t index) {
+  // The row around the view farthest from it; with none (every cell on a row in view: the view moved toward the start),
+  // the row in view farthest from its start, if farther than `index`.
   auto farthest = _active.end();
   size_t distance = 0;
   for (auto it = _active.begin(); it != _active.end(); ++it) {
-    const size_t away = it->first < visible->first ? visible->first - it->first : it->first > visible->second ? it->first - visible->second : 0;
+    const size_t away = it->first < inView.first ? inView.first - it->first : it->first > inView.second ? it->first - inView.second : 0;
     if (away > distance) {
       distance = away;
       farthest = it;
     }
+  }
+  if (farthest == _active.end() && !_active.empty() && _active.rbegin()->first > index) {
+    farthest = std::prev(_active.end());
   }
   if (farthest == _active.end()) {
     return false;
@@ -1846,6 +1847,8 @@ void HybridListView::recycleOutside(const std::optional<Range>& range) {
 }
 
 bool HybridListView::bindMissing(const Range& range, const std::shared_ptr<list::Snapshot>& snapshot) {
+  // One view for the whole pass: the rows it binds that measure differently must not move a row out of "in view" that a
+  // row bound before it took a cell for (freeOverscanCell), nor bring one in.
   const auto inView = visibleRange(_offset);
   bool extentChanged = false;
   bool stop = false;
@@ -1869,7 +1872,7 @@ bool HybridListView::bindMissing(const Range& range, const std::shared_ptr<list:
     }
     if (cell == nullptr) {
       // At the cap, a row in view takes the cell of a row around the view (the farthest); one around it waits.
-      if (_active.size() >= kMaxActiveCells && !(inView.has_value() && index >= inView->first && index <= inView->second && freeOverscanCell())) {
+      if (_active.size() >= kMaxActiveCells && !(inView.has_value() && index >= inView->first && index <= inView->second && freeOverscanCell(*inView, index))) {
         return false;
       }
       cell = dequeue(snapshot->type(index));
@@ -1881,7 +1884,7 @@ bool HybridListView::bindMissing(const Range& range, const std::shared_ptr<list:
   };
   // The rows in view first, then the ones around them nearest first: with the budget or the cells short, the rows on
   // screen have theirs.
-  auto visible = visibleRange(_offset);
+  auto visible = inView;
   if (!visible.has_value() || visible->second < range.first || visible->first > range.second) {
     visible = Range{range.first, range.first};
   }

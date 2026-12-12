@@ -33,10 +33,11 @@ type BigAnchor = { type: keyof BigTypes; key: string; alignment: number }
  (the data source goes during a bind); 50,000 rows of height 0 between two short runs; 400 rows half a point high;
  long content anchored at the last row (400,000 rows of 44 points, 17.6 million points; 200,000 rows of 2,200, 440
  million); 300 self-sizing rows of 64 points estimated at 150 and 302 estimated at 24; 2,000 rows a tenth of a point
- high; 200,000 rows of 44 points (8.8 million, placed precisely).
+ high; 200,000 rows of 44 points (8.8 million, placed precisely); 4,000 rows half a point high (640 in view, over the
+ cap on cells).
  */
-type SceneKind = 'harness' | 'hides' | 'zero' | 'thin' | 'long44' | 'long440' | 'estHigh' | 'estLow' | 'tiny' | 'long8'
-const sceneKinds: SceneKind[] = ['harness', 'hides', 'zero', 'thin', 'long44', 'long440', 'estHigh', 'estLow', 'tiny', 'long8']
+type SceneKind = 'harness' | 'hides' | 'zero' | 'thin' | 'long44' | 'long440' | 'estHigh' | 'estLow' | 'tiny' | 'long8' | 'fine'
+const sceneKinds: SceneKind[] = ['harness', 'hides', 'zero', 'thin', 'long44', 'long440', 'estHigh', 'estLow', 'tiny', 'long8', 'fine']
 const longKinds: SceneKind[] = ['long44', 'long440', 'long8']
 
 /** The estimated row size the scene list is given: far above or below the 64 points its rows measure, for two kinds. */
@@ -66,6 +67,8 @@ function sceneItemsOf(kind: SceneKind): ListItem<SceneTypes>[] {
       return Array.from({ length: 2_000 }, (_, index) => row(index, 0.1))
     case 'long8':
       return Array.from({ length: 200_001 }, (_, index) => row(index, 44))
+    case 'fine':
+      return Array.from({ length: 4_000 }, (_, index) => row(index, 0.5))
     default:
       return Array.from({ length: itemCount }, (_, index) => row(index))
   }

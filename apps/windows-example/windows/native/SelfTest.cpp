@@ -990,6 +990,7 @@ public:
         {"listZeroRows", [this](Done done) { checkListZeroRows(std::move(done)); }},
         {"listThinRows", [this](Done done) { checkListThinRows(std::move(done)); }},
         {"listCellCap", [this](Done done) { checkListCellCap(std::move(done)); }},
+        {"listCellCapScroll", [this](Done done) { checkListCellCapScroll(std::move(done)); }},
         {"listStartShiftHigh", [this](Done done) { checkListStartShift(6, 300, "above", std::move(done)); }},
         {"listStartShiftLow", [this](Done done) { checkListStartShift(7, 302, "below", std::move(done)); }},
         {"listFoldNotch", [this](Done done) { checkListFoldNotch(false, std::move(done)); }},
@@ -6288,6 +6289,75 @@ private:
                        cells +
                        listState(list) + error + waited(met));
             done();
+          });
+    });
+  }
+
+  void checkListCellCapScroll(Done done) {
+    // 4,000 rows half a point high, 640 in view: the 512 cells go to the rows nearest the view's start. A step of 10 points
+    // down takes 20 rows out of the view's start (around it now, their cells kept) and brings 20 more of the rows nearest
+    // the start into the view's first 512: at the cap, those take the cells of the rows around the view (the farthest
+    // first), so the 512 rows nearest the view's start still have cells. Back up by 10 points, the 20 rows coming in at
+    // the view's start find every cell on a row in view: they take those of the rows farthest from the view's start.
+    sceneKindStart(10, 4'000, 20'000, [this, done](bool shown, std::string error) {
+      if (auto* list = listOfCount(4'000)) {
+        list->scrollTo(500, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(4'000);
+            return list != nullptr && listSettled(list) && std::abs(list->metrics().offset - 500) < 0.5 && list->metrics().active == 512 &&
+                   !list->metrics().fillScheduled;
+          },
+          [this, done, shown, error](bool atMiddle) {
+            auto* list = listOfCount(4'000);
+            const int64_t first = list == nullptr ? -1 : list->metrics().firstVisible;
+            if (list != nullptr) {
+              list->scrollTo(510, false);
+            }
+            waitUntil(
+                [] {
+                  auto* list = listOfCount(4'000);
+                  return list != nullptr && listSettled(list) && std::abs(list->metrics().offset - 510) < 0.5 && !list->metrics().fillScheduled;
+                },
+                [this, done, shown, error, atMiddle, first](bool stepped) {
+                  // The 512 rows nearest the view's start without a cell.
+                  const auto missingNearStart = [](ListView* list) {
+                    const auto metrics = list->metrics();
+                    size_t missing = 0;
+                    for (int64_t index = metrics.firstVisible; index >= 0 && index < metrics.firstVisible + 512; ++index) {
+                      missing += list->cellAt(static_cast<size_t>(index)) == nullptr ? 1 : 0;
+                    }
+                    return missing;
+                  };
+                  auto* list = listOfCount(4'000);
+                  const auto down = list == nullptr ? ListView::Metrics{} : list->metrics();
+                  const size_t missingDown = list == nullptr ? 512 : missingNearStart(list);
+                  const bool gone = list != nullptr && first >= 0 && list->cellAt(static_cast<size_t>(first)) == nullptr;
+                  if (list != nullptr) {
+                    list->scrollTo(500, false);
+                  }
+                  waitUntil(
+                      [] {
+                        auto* list = listOfCount(4'000);
+                        return list != nullptr && listSettled(list) && std::abs(list->metrics().offset - 500) < 0.5 && !list->metrics().fillScheduled;
+                      },
+                      [this, done, shown, error, atMiddle, first, stepped, down, missingDown, gone, missingNearStart](bool back) {
+                        auto* list = listOfCount(4'000);
+                        const auto up = list == nullptr ? ListView::Metrics{} : list->metrics();
+                        const size_t missingUp = list == nullptr ? 512 : missingNearStart(list);
+                        record("list: at the cap of 512 cells, rows coming into the view's first 512 take the cells of rows around the view, or of the rows in "
+                               "view farthest from its start, so the rows nearest the view's start keep cells",
+                               shown && atMiddle && stepped && back && down.firstVisible == first + 20 && down.active == 512 && missingDown == 0 && gone &&
+                                   up.firstVisible == first && up.active == 512 && missingUp == 0,
+                               format("first row in view %lld; 10 points down %lld, %zu of the 512 rows nearest the view's start without a cell, the row that "
+                                      "left the view %s; back up %lld, %zu without a cell; ",
+                                      static_cast<long long>(first), static_cast<long long>(down.firstVisible), missingDown,
+                                      gone ? "gave its cell up" : "kept its cell", static_cast<long long>(up.firstVisible), missingUp) +
+                                   listState(list) + error + waited(atMiddle && stepped && back));
+                        done();
+                      });
+                });
           });
     });
   }

@@ -239,8 +239,11 @@ private:
   bool rowsInViewWaiting() const;
   /** Whether `target` has the rows 0 to `last` as `previous` has them: same ids, versions, sizes and types. */
   bool rowsKept(const list::Snapshot& previous, const list::Snapshot& target, size_t last) const;
-  /** Frees a cell kept for a row outside the viewport (the farthest), for a row in view at the cap on cells. */
-  bool freeOverscanCell();
+  /**
+   Frees a cell for row `index`, in view, at the cap on cells: the one kept for the row outside `inView` farthest from it,
+   or else the one of the row in view farthest from its start, if farther than `index`.
+   */
+  bool freeOverscanCell(const Range& inView, size_t index);
   /** Gives the list its budget of row renders for this turn of the UI thread, once per turn. */
   void armTurn();
   void recycleOutside(const std::optional<Range>& range);
