@@ -1,6 +1,5 @@
-// Draw the same scene at desktop, thumbnail and wallpaper sizes. Each layer gets
-// its own seed so adjusting the weather never moves the mountains.
-export const skies = {
+// Use independent seeds so the terrain stays fixed as the light changes.
+const skies = {
 	Morning: [
 		'#79c4ff',
 		'#cbecff',
@@ -60,7 +59,7 @@ function randomStream(seed: number) {
 	};
 }
 
-export function paint(canvas: HTMLCanvasElement, sky: Sky, clouds: number, snow: boolean) {
+export function paint(canvas: HTMLCanvasElement, sky: Sky) {
 	const ctx = canvas.getContext('2d');
 	if (!ctx) return;
 	const { width: w, height: h } = canvas;
@@ -97,7 +96,7 @@ export function paint(canvas: HTMLCanvasElement, sky: Sky, clouds: number, snow:
 		rect(sun, cx - dx, cy + y, 2 * dx + 1);
 	}
 	const weather = randomStream(3_876);
-	for (let i = 0; i < (clouds * w) / 1_900; i++) {
+	for (let i = 0; i < w / 40; i++) {
 		const x = weather() * w;
 		const y = (0.06 + weather() * 0.59) * h;
 		const size = (0.25 + weather()) * unit;
@@ -181,13 +180,6 @@ export function paint(canvas: HTMLCanvasElement, sky: Sky, clouds: number, snow:
 			if (y >= h) continue;
 			rect(color, x, y, 1, h - y);
 			if (random() > 0.64) tree(x, y + 2, (0.03 + random() ** 2 * 0.32) * h * edge ** 4, color, random);
-		}
-	}
-	if (snow) {
-		const flakes = randomStream(764);
-		for (let i = 0; i < w; i++) {
-			const size = i % 6 ? 1 : 2;
-			rect('#fff', flakes() * w, flakes() * h, size, size);
 		}
 	}
 }
