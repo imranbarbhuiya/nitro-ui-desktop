@@ -237,13 +237,18 @@ function checks(loaders: ImageCheckLoaders): Check[] {
       },
     },
     {
-      name: 'decoding is bounded: huge headers, a 96-megapixel image, broken data, SVG data and a huge bundled SVG are refused or scaled, without a crash (WIC decodes what a truncated or corrupt PNG has, as ImageIO and BitmapFactory decode partial images)',
+      name: 'decoding is bounded: huge headers, a 96-megapixel image, broken data, an ICO around a PNG larger than an icon, SVG data and a huge bundled SVG are refused or scaled, without a crash (WIC decodes what a truncated or corrupt PNG has, as ImageIO and BitmapFactory decode partial images)',
       run: async () => {
         const header = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf('/image/header?w=100000&h=100000'))))
         const area = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf('/image/header?w=20000&h=20000'))))
         const full = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf('/image/png?w=12000&h=8000&gray&id=full'))))
         const truncated = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf('/image/truncated'))))
         const corrupt = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf('/image/corrupt'))))
+        // An ICO around a PNG larger than an icon can be is refused from that PNG's own header, though WIC's ICO decoder
+        // would decode these (8-bit RGBA PNGs; it refuses other PNGs in an ICO itself); one of 256 a side decodes.
+        const icoWide = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf('/image/ico?w=257&h=1&id=icoLimit'))))
+        const icoTall = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf('/image/ico?w=1&h=8192&id=icoLimit'))))
+        const icoLargest = await outcomeAsync(async () => size(await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf('/image/ico?w=256&h=256&id=icoLimit'))))
         const garbage = outcome(() => size(ImageFactory.loadFromEncodedImageData(new Uint8Array(64).fill(7).buffer)))
         const empty = outcome(() => size(ImageFactory.loadFromEncodedImageData(new ArrayBuffer(0))))
         // SVG renders only from the app's bundled images: from data it is refused, whatever the document holds.
@@ -261,13 +266,15 @@ function checks(loaders: ImageCheckLoaders): Check[] {
         const resize = outcome(() => size(ImageFactory.createBlankImage(2, 2, true).resize(30000, 30000)))
         // Past uint32_t: clamped before the conversion, so it is refused rather than wrapping to 100 pixels.
         const wrap = outcome(() => size(ImageFactory.createBlankImage(2, 2, true).resize(4294967396, 10)))
-        const detail = `100000x100000 header: ${header}; 20000x20000 header: ${area}; 96-megapixel image: ${full}; truncated: ${truncated}; corrupt: ${corrupt}; garbage: ${garbage}; empty: ${empty}; SVG data 1000000x1000000: ${wide}; SVG data with entity expansion: ${laughs}; bundled SVG 1000000x1000000: ${bundled}; blank 10000x10000: ${blank}; blank 40000x1: ${side}; resize to 30000x30000: ${resize}; resize to 4294967396x10: ${wrap}`
+        const detail = `100000x100000 header: ${header}; 20000x20000 header: ${area}; 96-megapixel image: ${full}; truncated: ${truncated}; corrupt: ${corrupt}; garbage: ${garbage}; empty: ${empty}; SVG data 1000000x1000000: ${wide}; SVG data with entity expansion: ${laughs}; bundled SVG 1000000x1000000: ${bundled}; blank 10000x10000: ${blank}; blank 40000x1: ${side}; resize to 30000x30000: ${resize}; resize to 4294967396x10: ${wrap}; ICO around a 257x1 PNG: ${icoWide}; around a 1x8192 PNG: ${icoTall}; around a 256x256 PNG: ${icoLargest}`
         const pixels = /^accepted: (\d+)x(\d+) pixels$/.exec(bundled)
         const passed =
           header.includes('32768 a side') && area.includes('67108864 pixels') && full.includes('67108864 pixels') && (truncated === 'accepted: 64x64' || truncated.includes('could not be decoded')) &&
           (corrupt === 'accepted: 64x64' || corrupt.includes('could not be decoded')) &&
           garbage.includes('not an image') && empty.includes('empty') && pixels !== null && Number(pixels[1]) * Number(pixels[2]) <= 64 * 1024 * 1024 &&
-          wide.includes('SVG') && wide.includes('bundled') && laughs.includes('SVG') && laughs.includes('bundled') && blank.includes('MiB') && side.includes('32768') && resize.includes('MiB') && wrap.includes('32768')
+          wide.includes('SVG') && wide.includes('bundled') && laughs.includes('SVG') && laughs.includes('bundled') && blank.includes('MiB') && side.includes('32768') && resize.includes('MiB') && wrap.includes('32768') &&
+          icoWide.includes('PNG of 257x1') && icoWide.includes('at most 256 a side') && icoTall.includes('PNG of 1x8192') && icoTall.includes('at most 256 a side') &&
+          icoLargest === 'accepted: 256x256'
         if (!passed) throw new Error(detail)
         return detail
       },
@@ -287,7 +294,7 @@ function checks(loaders: ImageCheckLoaders): Check[] {
       },
     },
     {
-      name: 'each EXIF orientation (1 to 8) turns and mirrors the pixels as the tag says, at full size and when decoded smaller',
+      name: 'each EXIF orientation (1 to 8) turns and mirrors the pixels as the tag says, at full size and when decoded smaller; 0 and 9 are ignored, and a big-endian TIFF is read too',
       run: async () => {
         const seen: string[] = []
         let passed = true
@@ -301,16 +308,28 @@ function checks(loaders: ImageCheckLoaders): Check[] {
           passed = passed && ok
           seen.push(`${orientation}: ${size(image)} ${shown}${ok ? '' : ` (expected ${expected})`}`)
         }
+        // A value outside 1 to 8 is ignored (shown as stored), and a big-endian TIFF's tag is read too.
+        for (const [query, label, expected, expectedSize] of [
+          ['orientation=0', '0', orientedQuadrants[1], '64x32'],
+          ['orientation=9', '9', orientedQuadrants[1], '64x32'],
+          ['orientation=6&mm', 'big-endian 6', orientedQuadrants[6], '32x64'],
+        ] as const) {
+          const image = await ImageFactory.loadFromEncodedImageDataAsync(await bytesOf(`/image/tiff?w=64&h=32&quadrants&raw&${query}&id=orientation`))
+          const shown = quadrants(image)
+          const ok = shown === expected && size(image) === expectedSize
+          passed = passed && ok
+          seen.push(`${label}: ${size(image)} ${shown}${ok ? '' : ` (expected ${expected})`}`)
+        }
         const detail = seen.join('; ')
         if (!passed) throw new Error(detail)
         return detail
       },
     },
     {
-      name: "a JPEG's EXIF orientation is read in either byte order, and a broken EXIF segment (an offset past its end, a wrong type, a cut entry) is ignored",
+      name: "a JPEG's EXIF orientation is read in either byte order and after an XMP segment, and a broken EXIF segment (an offset past its end, a wrong type, a cut entry) is ignored",
       run: async () => {
-        const forms = ['ii', 'mm', 'offset', 'type', 'cut'] as const
-        const expected = { ii: '32x64', mm: '32x64', offset: '64x32', type: '64x32', cut: '64x32' }
+        const forms = ['ii', 'mm', 'xmp', 'offset', 'type', 'cut'] as const
+        const expected = { ii: '32x64', mm: '32x64', xmp: '32x64', offset: '64x32', type: '64x32', cut: '64x32' }
         const seen: string[] = []
         let passed = true
         for (const form of forms) {

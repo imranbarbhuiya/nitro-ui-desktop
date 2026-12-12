@@ -77,6 +77,57 @@ probeActions.imagesFactoryInFlight = (port = 0, rawHeadersPort = 0) => {
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+/** The images `imagesAheadDecode` decodes ahead of the queue: 3000x2000 (24 MiB) and 1024x1024 (4 MiB). */
+let aheadImages: [ArrayBuffer, ArrayBuffer] | undefined
+
+// Three large ImageFactory decodes queued for memory (one decoding, two waiting), and the images to decode ahead of them
+// fetched: `probeState.images.ahead` says `ready`.
+probeActions.imagesAheadQueue = (port = 0, rawHeadersPort = 0) => {
+  configureTestServer(port, rawHeadersPort)
+  probeState.images.ahead = ''
+  Promise.all([
+    fetchImage(`${BASE}/image/jpeg?w=8192&h=8192&progressive&r=90&g=90&b=90&id=inflight`),
+    fetchImage(`${BASE}/image/png?w=3000&h=2000&id=ahead`),
+    fetchImage(`${BASE}/image/png?w=1024&h=1024&id=ahead`),
+  ])
+    .then(([large, medium, small]) => {
+      for (let index = 0; index < 3; index++) inFlight.push(ImageFactory.loadFromEncodedImageDataAsync(large).catch(() => undefined))
+      aheadImages = [medium, small]
+      probeState.images.ahead = 'ready'
+    })
+    .catch((error: unknown) => {
+      probeState.images.ahead = `error: ${errorText(error)}`
+    })
+}
+
+// With those queued: a synchronous decode, which holds the UI thread, and a small one on the pool go as soon as they fit
+// instead of waiting for every queued large decode to have its turn.
+probeActions.imagesAheadDecode = () => {
+  probeState.images.ahead = 'decoding'
+  const images = aheadImages
+  if (!images) {
+    probeState.images.ahead = 'error: nothing fetched'
+    return
+  }
+  const started = Date.now()
+  let sync: NativeImage
+  try {
+    sync = ImageFactory.loadFromEncodedImageData(images[0])
+  } catch (error) {
+    probeState.images.ahead = `error: ${errorText(error)}`
+    return
+  }
+  const syncMs = Date.now() - started
+  ImageFactory.loadFromEncodedImageDataAsync(images[1]).then(
+    (pooled) => {
+      probeState.images.ahead = `synchronous ${sync.width}x${sync.height} in ${syncMs} ms; pool ${pooled.width}x${pooled.height} in ${Date.now() - started - syncMs} ms`
+    },
+    (error: unknown) => {
+      probeState.images.ahead = `error: ${errorText(error)}`
+    },
+  )
+}
+
 /** The app's temporary image folder, found by saving an image there (`imagesLinkedPrepare`). */
 let temporaryFolder = ''
 

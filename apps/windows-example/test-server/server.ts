@@ -244,10 +244,11 @@ stallServer.listen(0, '127.0.0.1', () => {
 // - `/image/header`: a PNG whose header claims `w` by `h` but holds almost no pixel data (as a decompression bomb does);
 // - `/image/truncated`: a PNG cut in the middle of its pixels; `/image/corrupt`: pixel data that is not a zlib stream;
 //   `/image/garbage`: not an image at all;
-// - `/image/tiff`: deflate (or `raw`) RGB in one strip, with an `orientation` tag, one color or the `quadrants`;
+// - `/image/tiff`: deflate (or `raw`) RGB in one strip, with an `orientation` tag, one color or the `quadrants`,
+//   big-endian when `mm`;
 // - `/image/jpeg`: one color, baseline or `progressive`, with an EXIF `orientation`;
 //   a baseline one may have a scan per component (`separate`), and either a `stray` byte before its frame header,
-//   and its EXIF segment big-endian or broken (`exif`: `mm`, `offset`, `type`, `cut`);
+//   and its EXIF segment big-endian, after an XMP segment, or broken (`exif`: `mm`, `xmp`, `offset`, `type`, `cut`);
 // - `/image/gif`, `/image/bmp`: the quadrants; `/image/ico`: one PNG of one color;
 // - `/image/deep`: a transparent 16-bit RGBA PNG, `interlaced` or not, about a thousandth of its size in zeros;
 // - `/image/icodeep`: an ICO around that PNG.
@@ -283,7 +284,9 @@ function image(url: URL, kind: string | undefined): Response {
   }
   const orientation = url.searchParams.has('orientation') ? Number(url.searchParams.get('orientation')) : undefined
   if (kind === 'png') return generated(100_000_000, () => makePng(width, height, gray, rgb), 'image/png')
-  if (kind === 'tiff') return generated(64 * 1024 * 1024, () => makeTiff(width, height, orientation, url.searchParams.has('quadrants'), rgb, url.searchParams.has('raw')), 'image/tiff')
+  if (kind === 'tiff') {
+    return generated(64 * 1024 * 1024, () => makeTiff(width, height, orientation, url.searchParams.has('quadrants'), rgb, url.searchParams.has('raw'), url.searchParams.has('mm')), 'image/tiff')
+  }
   if (kind === 'jpeg') {
     // A JPEG keeps its sides in 16 bits.
     if (width > 65535 || height > 65535) return new Response('A JPEG is at most 65535 pixels a side', { status: 400 })

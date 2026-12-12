@@ -98,8 +98,11 @@ function colorAt(x: number, y: number, width: number, height: number, quadrants:
 }
 
 // ------------------------------------------------------------------------------------------- TIFF
-/** An RGB TIFF in one strip, deflate-compressed unless `raw`, with an Orientation tag when `orientation` is given. */
-export function makeTiff(width: number, height: number, orientation: number | undefined, quadrants: boolean, rgb: Rgb, raw: boolean): Buffer {
+/**
+ An RGB TIFF in one strip, deflate-compressed unless `raw`, with an Orientation tag when `orientation` is given,
+ little-endian unless `bigEndian`.
+ */
+export function makeTiff(width: number, height: number, orientation: number | undefined, quadrants: boolean, rgb: Rgb, raw: boolean, bigEndian = false): Buffer {
   const rows: Buffer[] = []
   let previous: Buffer | undefined
   let previousKey = ''
@@ -134,22 +137,25 @@ export function makeTiff(width: number, height: number, orientation: number | un
     [284, SHORT, 1, 1],
   ]
   const directoryOffset = stripOffset + strip.length + (strip.length % 2)
+  const u16 = (buffer: Buffer, value: number, at: number) => (bigEndian ? buffer.writeUInt16BE(value, at) : buffer.writeUInt16LE(value, at))
+  const u32 = (buffer: Buffer, value: number, at: number) => (bigEndian ? buffer.writeUInt32BE(value, at) : buffer.writeUInt32LE(value, at))
   const header = Buffer.alloc(14)
-  header.write('II', 0, 'latin1')
-  header.writeUInt16LE(42, 2)
-  header.writeUInt32LE(directoryOffset, 4)
-  header.writeUInt16LE(8, 8)
-  header.writeUInt16LE(8, 10)
-  header.writeUInt16LE(8, 12)
+  header.write(bigEndian ? 'MM' : 'II', 0, 'latin1')
+  u16(header, 42, 2)
+  u32(header, directoryOffset, 4)
+  u16(header, 8, 8)
+  u16(header, 8, 10)
+  u16(header, 8, 12)
   const directory = Buffer.alloc(2 + entries.length * 12 + 4)
-  directory.writeUInt16LE(entries.length, 0)
+  u16(directory, entries.length, 0)
   entries.forEach(([tag, type, count, value], index) => {
     const at = 2 + index * 12
-    directory.writeUInt16LE(tag, at)
-    directory.writeUInt16LE(type, at + 2)
-    directory.writeUInt32LE(count, at + 4)
-    if (type === SHORT && count === 1) directory.writeUInt16LE(value, at + 8)
-    else directory.writeUInt32LE(value, at + 8)
+    u16(directory, tag, at)
+    u16(directory, type, at + 2)
+    u32(directory, count, at + 4)
+    // A SHORT kept in the entry sits in its first two bytes, in either byte order.
+    if (type === SHORT && count === 1) u16(directory, value, at + 8)
+    else u32(directory, value, at + 8)
   })
   return Buffer.concat([header, strip, Buffer.alloc(strip.length % 2), directory])
 }
@@ -226,11 +232,17 @@ function writeEobRuns(bits: BitWriter, blocks: number) {
 }
 
 /**
- How an EXIF segment is written: little-endian (the default), big-endian (`mm`), or broken so that a reader must not
- use it: its directory's offset past the segment's end (`offset`), its tag stored as a LONG (`type`), or its one entry
- cut off by the segment's end (`cut`).
+ How an EXIF segment is written: little-endian (the default), big-endian (`mm`), after an XMP APP1 segment (`xmp`, so
+ the first APP1 is not the Exif one), or broken so that a reader must not use it: its directory's offset past the
+ segment's end (`offset`), its tag stored as a LONG (`type`), or its one entry cut off by the segment's end (`cut`).
  */
-export type ExifForm = 'ii' | 'mm' | 'offset' | 'type' | 'cut'
+export type ExifForm = 'ii' | 'mm' | 'xmp' | 'offset' | 'type' | 'cut'
+
+/** An XMP APP1 segment, which some cameras and editors write before the Exif one. */
+function xmpSegment(): Buffer {
+  const packet = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/></x:xmpmeta>'
+  return segment(0xe1, Buffer.from(`http://ns.adobe.com/xap/1.0/\0${packet}`, 'latin1'))
+}
 
 /** An EXIF APP1 segment with only an Orientation tag. */
 function exifOrientation(orientation: number, form: ExifForm = 'ii'): Buffer {
@@ -279,6 +291,7 @@ export function makeJpeg(width: number, height: number, rgb: Rgb, progressive: b
   frame[5] = 3
   for (let component = 0; component < 3; component++) frame.set([component + 1, 0x11, 0], 6 + component * 3)
   const parts = [Buffer.from([0xff, 0xd8])]
+  if (orientation !== undefined && layout.exif === 'xmp') parts.push(xmpSegment())
   if (orientation !== undefined) parts.push(exifOrientation(orientation, layout.exif))
   parts.push(segment(0xdb, Buffer.concat([Buffer.from([0]), Buffer.alloc(64, 1)])))
   if (layout.strayByte) parts.push(Buffer.from([0x00]))

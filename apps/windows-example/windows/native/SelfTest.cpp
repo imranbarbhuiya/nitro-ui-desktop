@@ -822,12 +822,35 @@ PointerScript pointerScript(POINTER_INPUT_TYPE type, const std::vector<POINT>& c
   return script;
 }
 
+/** What the self-test's teardown hook saw of the decodes waiting for memory (`checkFactoryInFlight`). */
+struct FactoryTeardown {
+  std::atomic<bool> armed{false};
+  bool hookFirst = false;
+  bool seen = false;
+  size_t waiting = 0;
+};
+
+FactoryTeardown& factoryTeardown() {
+  static FactoryTeardown state;
+  return state;
+}
+
 class SelfTest {
 public:
   using Done = std::function<void()>;
   using Step = std::function<void(Done)>;
 
   void start() {
+    // The decodes waiting at the moment a teardown begins are exactly the ones it abandons, when this hook runs before
+    // the images' own (registered when the first decode makes the decode budget).
+    factoryTeardown().hookFirst = !HybridImageLoader::stats().decodeBudgetMade;
+    margelo::nitro::windows::addRuntimeTeardownHook([] {
+      auto& teardown = factoryTeardown();
+      if (teardown.armed.exchange(false)) {
+        teardown.waiting = HybridImageLoader::stats().decodesWaiting;
+        teardown.seen = true;
+      }
+    });
     _screenshots = env(L"NITRO_WINDOWS_SELF_TEST_SCREENSHOTS");
     // NITRO_WINDOWS_SELF_TEST_ONLY=<names, comma-separated> runs only those steps (and the launch and test server ones),
     // to repeat a few checks while working on them; CI runs every step.
@@ -856,6 +879,7 @@ public:
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
         {"images", [this](Done done) { checkImages(std::move(done)); }},
         {"inFlightReload", [this](Done done) { checkNetworkInFlight(1, "reload", std::move(done)); }},
+        {"imagesAheadOfQueue", [this](Done done) { checkAheadOfQueue(std::move(done)); }},
         {"imagesInFlightReload", [this](Done done) { checkImagesInFlight(1, "reload", std::move(done)); }},
         {"imagesFactoryInFlight", [this](Done done) { checkFactoryInFlight(std::move(done)); }},
         {"reload", [this](Done done) { checkReload(std::move(done)); }},
@@ -3403,9 +3427,11 @@ private:
                              : variant == 2 ? "progressive JPEGs with a stray byte before their frame header"
                                             : "progressive JPEGs";
           // The budget is 1024 MiB; the process's own growth besides the decoders' buffers (the views' bitmaps, the
-          // heap's slack) gets the rest of the bound.
-          record(format("images: four 8192x8192 %s decode for their views within the 1 GiB decode budget, waiting for each other", what),
-                 met && stats.budgetWaits > statsBefore.budgetWaits && privateGrowth < 1536,
+          // heap's slack) gets the rest of the bound. Each decode reserves 384 MiB, so two run at once (768 MiB) and
+          // never three (1152 MiB).
+          const double maxReserved = sampler->maxReserved.load() / 1048576.0;
+          record(format("images: four 8192x8192 %s decode for their views within the 1 GiB decode budget, two at a time, waiting for each other", what),
+                 met && stats.budgetWaits > statsBefore.budgetWaits && privateGrowth < 1536 && maxReserved >= 768 && maxReserved <= 1024,
                  format("%s; %zu waited for memory; at most %.0f MB reserved at once; private bytes %.0f MB before, at most %.0f MB more; working set "
                         "%.0f MB before, at most %.0f MB more",
                         met ? "all shown" : "not all shown after 90 s", stats.budgetWaits - statsBefore.budgetWaits, sampler->maxReserved.load() / 1048576.0,
@@ -3444,7 +3470,33 @@ private:
    a file in it, as another process of the user could plant: reading and saving through the temporary folder are
    refused, and nothing is written outside. The real folder is moved aside meanwhile and put back on every path.
    */
+  /**
+   Undoes what a run stopped between moving a folder aside and putting it back left behind (the junction, and the real
+   folder beside it), so one crash does not fail every later run.
+   */
+  static void restoreTemporaryLinks() {
+    const auto images = imagesTemporaryDirectory();
+    for (const auto& real : {images.parent_path(), images}) {
+      const auto aside = real.parent_path() / (real.filename().native() + L"-aside");
+      const DWORD attributes = GetFileAttributesW(real.c_str());
+      if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        RemoveDirectoryW(real.c_str());  // the junction only, not what it leads to
+      }
+      const DWORD asideAttributes = GetFileAttributesW(aside.c_str());
+      if (asideAttributes == INVALID_FILE_ATTRIBUTES || (asideAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        continue;
+      }
+      if (GetFileAttributesW(real.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        MoveFileExW(aside.c_str(), real.c_str(), 0);
+      } else {
+        std::error_code error;
+        std::filesystem::remove_all(aside, error);
+      }
+    }
+  }
+
   void checkTemporaryLinks(Done done) {
+    restoreTemporaryLinks();
     const auto error = actInJs("imagesLinkedPrepare", {});
     waitUntilFor(
         10000, [] { return !probeString("images.linked").empty(); },
@@ -5157,8 +5209,65 @@ private:
   }
 
   /**
-   ImageFactory decodes only (`imagesFactoryInFlight`), left waiting for memory for the reload. In a run of these steps
-   alone no ImageLoader decodes first, so only the images' own teardown hook can abandon them.
+   With three large ImageFactory decodes queued for memory (one decoding, two waiting their turn), a synchronous decode
+   of 3000x2000 (24 MiB, more than a small decode; it holds the UI thread) and a 4 MiB decode on the pool both go at once
+   (the budget counts no wait for them), as they fit beside the large decode running. Queued behind every large decode
+   in turn, they would each wait. The large decodes stay queued for the reload, which abandons them.
+   */
+  void checkAheadOfQueue(Done done) {
+    const std::string name = "images: a synchronous decode on the UI thread and a small decode go ahead of large decodes queued for memory";
+    if (_serverPorts.first == 0) {
+      record(name, false, "the test server did not start");
+      done();
+      return;
+    }
+    const size_t asked = HybridImageLoader::stats().decodesAsked;
+    const auto error = actInJs("imagesAheadQueue", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
+    waitUntilFor(
+        60000,
+        [asked] {
+          const auto stats = HybridImageLoader::stats();
+          return probeString("images.ahead") != "" && (probeString("images.ahead") != "ready" ||
+                                                       (stats.decodesAsked >= asked + 3 && stats.decodesHolding >= 1 && stats.decodesWaiting >= 2));
+        },
+        [this, done, name, error](bool queued) {
+          const auto before = HybridImageLoader::stats();
+          if (!queued || probeString("images.ahead") != "ready") {
+            record(name, false,
+                   format("large decodes not queued: %s; %zu decoding, %zu waiting", probeString("images.ahead").c_str(), before.decodesHolding, before.decodesWaiting) +
+                       error + waited(queued));
+            done();
+            return;
+          }
+          const auto decodeError = actInJs("imagesAheadDecode", {});
+          waitUntilFor(
+              120000,
+              [] {
+                const std::string result = probeString("images.ahead");
+                return result.starts_with("synchronous ") || result.starts_with("error: ");
+              },
+              [this, done, name, before, decodeError](bool met) {
+                const auto stats = HybridImageLoader::stats();
+                const std::string result = probeString("images.ahead");
+                const size_t waits = stats.budgetWaits - before.budgetWaits;
+                record(name,
+                       met && decodeError.empty() && result.starts_with("synchronous 3000x2000 ") && result.find("; pool 1024x1024 ") != std::string::npos &&
+                           waits == 0,
+                       format("%s; %zu of them waited for memory; large decodes waiting %zu before, %zu after", result.c_str(), waits, before.decodesWaiting,
+                              stats.decodesWaiting) +
+                           decodeError + (met ? "" : " (no result after 120 s)"));
+                done();
+              });
+        });
+  }
+
+  /**
+   ImageFactory decodes only (`imagesFactoryInFlight`), left waiting for memory for the reload. The three are counted
+   by the decodes that asked the budget since the step began (in a full run the loaders' in-flight decodes are still
+   there, some finishing meanwhile), and the decodes
+   waiting just before the reload are what the reload must abandon. In a run of these steps alone no ImageLoader decoded
+   first and reading the stats does not make the budget, so only the hook these ImageFactory calls registered can
+   abandon them; the detail says which case ran.
    */
   void checkFactoryInFlight(Done done) {
     const std::string name = "images: ImageFactory decodes are decoding and waiting for memory before the reload";
@@ -5167,17 +5276,28 @@ private:
       done();
       return;
     }
-    _factoryAbandonedBefore = HybridImageLoader::stats().decodesAbandonedWaiting;
+    const auto before = HybridImageLoader::stats();
+    const size_t queuedBefore = before.decodesHolding + before.decodesWaiting;
+    const bool madeBefore = before.decodeBudgetMade;
     const auto error = actInJs("imagesFactoryInFlight", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
     waitUntilFor(
         30000,
-        [] {
+        [asked = before.decodesAsked] {
           const auto stats = HybridImageLoader::stats();
-          return stats.decodesHolding >= 1 && stats.decodesWaiting >= 2;
+          return stats.decodesAsked >= asked + 3 && stats.decodesHolding >= 1 && stats.decodesWaiting >= 2;
         },
-        [this, done, name, error](bool met) {
+        [this, done, name, error, queuedBefore, madeBefore, asked = before.decodesAsked](bool met) {
           const auto stats = HybridImageLoader::stats();
-          record(name, met && error.empty(), format("%zu decoding, %zu waiting", stats.decodesHolding, stats.decodesWaiting) + error + (met ? "" : " (not after 30 s)"));
+          // Just before the reload step: the decodes waiting now are the ones it must abandon.
+          _factoryWaitingAtReload = stats.decodesWaiting;
+          _factoryAbandonedBefore = stats.decodesAbandonedWaiting;
+          factoryTeardown().seen = false;
+          factoryTeardown().armed = met;
+          record(name, met && error.empty(),
+                 format("%zu decoding, %zu waiting (%zu in the budget before these three, %zu decodes asked it for memory since); the decode budget %s",
+                        stats.decodesHolding, stats.decodesWaiting, queuedBefore, stats.decodesAsked - asked,
+                        madeBefore ? "was made by earlier decodes" : "was first made by these ImageFactory calls") +
+                     error + (met ? "" : " (not after 30 s)"));
           _factoryInFlight = met;
           done();
         });
@@ -5185,7 +5305,7 @@ private:
 
   /** After the reload: the ImageFactory decodes still waiting for memory were abandoned, not run for a runtime that is gone. */
   void checkFactoryAbandoned(Done done) {
-    const std::string name = "images: the reload abandons the ImageFactory decodes waiting for memory, also where no ImageLoader decoded first";
+    const std::string name = "images: the reload abandons every decode waiting for memory, the ImageFactory ones among them";
     if (!_factoryInFlight) {
       record(name, false, "no decode was in flight");
       done();
@@ -5199,9 +5319,15 @@ private:
         },
         [this, done, name](bool met) {
           const auto stats = HybridImageLoader::stats();
-          record(name, met && stats.decodesAbandonedWaiting >= _factoryAbandonedBefore + 2,
-                 format("%zu abandoned while waiting, %zu decoding, %zu waiting", stats.decodesAbandonedWaiting - _factoryAbandonedBefore, stats.decodesHolding,
-                        stats.decodesWaiting) +
+          const size_t abandoned = stats.decodesAbandonedWaiting - _factoryAbandonedBefore;
+          // Exact when the self-test's teardown hook ran before the images' one; else the count just before the reload
+          // step (a decode that started between the two is not abandoned).
+          const auto& teardown = factoryTeardown();
+          const bool exact = teardown.seen && teardown.hookFirst;
+          const size_t expected = exact ? teardown.waiting : _factoryWaitingAtReload;
+          record(name, met && abandoned == expected && abandoned >= 2,
+                 format("%zu abandoned while waiting; %zu were waiting %s, %zu before the reload step; %zu decoding, %zu waiting", abandoned, expected,
+                        exact ? "when the teardown began" : "before the reload step", _factoryWaitingAtReload, stats.decodesHolding, stats.decodesWaiting) +
                      (met ? "" : " (after 30 s)"));
           done();
         });
@@ -5370,6 +5496,7 @@ private:
   /** Whether ImageFactory decodes were left in flight for the reload, and how many the budget had abandoned before. */
   bool _factoryInFlight = false;
   size_t _factoryAbandonedBefore = 0;
+  size_t _factoryWaitingAtReload = 0;
   HybridImageLoader::Stats _imageStatsBefore;
   std::vector<Result> _results;
   std::wstring _screenshots;
