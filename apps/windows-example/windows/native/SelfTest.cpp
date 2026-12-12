@@ -20,9 +20,14 @@
 // screenshots rendered in-process.
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
+#include "SheetHost.hpp"
 #include "TestServer.hpp"
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUINavigation/HybridNavigationScreen.hpp>
+#include <NitroUINavigation/HybridNavigationSharedElement.hpp>
+#include <NitroUINavigation/HybridNavigationSplit.hpp>
+#include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUINetworking/NetworkingDiagnostics.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridFonts.hpp>
@@ -30,6 +35,7 @@
 #include <NitroUIRenderer/HybridImageView.hpp>
 #include <NitroUIRenderer/HybridLabel.hpp>
 #include <NitroUIRenderer/HybridTextInput.hpp>
+#include <NitroUIRenderer/HybridViewController.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
@@ -52,12 +58,14 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <cstring>
 #include <winioctl.h>
 #include <psapi.h>
 #include <string>
+#include <future>
 #include <thread>
 #include <vector>
 
@@ -524,6 +532,54 @@ bool hasPattern(IUIAutomationElement& element, PROPERTYID availability) {
 }
 
 /**
+ The UI Automation events a client gets: IsEnabled changes and structure changes, with their sender (its name cached at
+ the event), collected from UIA's own threads.
+ */
+struct UiaEventLog : winrt::implements<UiaEventLog, IUIAutomationPropertyChangedEventHandler, IUIAutomationStructureChangedEventHandler> {
+  struct Event {
+    /** "IsEnabled true", "IsEnabled false" or a structure change ("ChildrenInvalidated", "change N"). */
+    std::string what;
+    std::string sender;
+    winrt::com_ptr<IUIAutomationElement> element;
+  };
+
+  HRESULT __stdcall HandlePropertyChangedEvent(IUIAutomationElement* sender, PROPERTYID property, VARIANT value) noexcept override {
+    if (property == UIA_IsEnabledPropertyId) {
+      add(sender, value.vt == VT_BOOL ? (value.boolVal == VARIANT_TRUE ? "IsEnabled true" : "IsEnabled false") : "IsEnabled ?");
+    }
+    return S_OK;
+  }
+
+  HRESULT __stdcall HandleStructureChangedEvent(IUIAutomationElement* sender, StructureChangeType change, SAFEARRAY*) noexcept override {
+    add(sender, change == StructureChangeType_ChildrenInvalidated ? std::string("ChildrenInvalidated") : format("change %d", static_cast<int>(change)));
+    return S_OK;
+  }
+
+  std::vector<Event> take() {
+    std::lock_guard lock(_mutex);
+    return std::exchange(_events, {});
+  }
+
+private:
+  void add(IUIAutomationElement* sender, std::string what) {
+    Event event{std::move(what), "", nullptr};
+    if (sender != nullptr) {
+      event.element.copy_from(sender);
+      BSTR name = nullptr;
+      if (SUCCEEDED(sender->get_CachedName(&name)) && name != nullptr) {
+        event.sender = narrow(name);
+        SysFreeString(name);
+      }
+    }
+    std::lock_guard lock(_mutex);
+    _events.push_back(std::move(event));
+  }
+
+  std::mutex _mutex;
+  std::vector<Event> _events;
+};
+
+/**
  The child window XAML reads keyboard and mouse messages from (the content island's input site). Posting to it reaches
  only this app's own window: nothing goes to the desktop or another app.
  */
@@ -878,6 +934,50 @@ public:
         {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
         {"images", [this](Done done) { checkImages(std::move(done)); }},
+        {"stackShown", [this](Done done) { checkStackShown(std::move(done)); }},
+        {"stackPush", [this](Done done) { checkStackPush(std::move(done)); }},
+        {"stackBack", [this](Done done) { checkStackBack(std::move(done)); }},
+        {"stackKeys", [this](Done done) { checkStackKeys(std::move(done)); }},
+        {"stackMouseBack", [this](Done done) { checkStackMouseBack(std::move(done)); }},
+        {"stackReplace", [this](Done done) { checkStackReplace(std::move(done)); }},
+        {"stackPopToTop", [this](Done done) { checkStackPopToTop(std::move(done)); }},
+        {"stackAnimationsOff", [this](Done done) { checkStackAnimationsOff(std::move(done)); }},
+        {"stackSharedElement", [this](Done done) { checkStackSharedElement(std::move(done)); }},
+        {"stackSheet", [this](Done done) { checkStackSheet(std::move(done)); }},
+        {"stackSheetLightDismiss", [this](Done done) { checkStackSheetLightDismiss(std::move(done)); }},
+        {"stackSheetsStacked", [this](Done done) { checkStackSheetsStacked(std::move(done)); }},
+        {"stackSheetEscapeTyping", [this](Done done) { checkStackSheetEscapeTyping(std::move(done)); }},
+        {"stackHeldEscape", [this](Done done) { checkStackHeldEscape(std::move(done)); }},
+        {"stackHeldAltLeft", [this](Done done) { checkStackHeldAltLeft(std::move(done)); }},
+        {"stackBackTwice", [this](Done done) { checkStackBackTwice(std::move(done)); }},
+        {"stackPopDuringPush", [this](Done done) { checkStackPopDuringPush(std::move(done)); }},
+        {"stackPopCollected", [this](Done done) { checkStackPopCollected(std::move(done)); }},
+        {"stackFocusAfterPop", [this](Done done) { checkStackFocusAfterPop(std::move(done)); }},
+        {"stackNestedMouseBack", [this](Done done) { checkStackNestedMouseBack(std::move(done)); }},
+        {"present", [this](Done done) { checkPresent(std::move(done)); }},
+        {"presentFromPresenter", [this](Done done) { checkPresentFromPresenter(std::move(done)); }},
+        {"presentModal", [this](Done done) { checkStackSheetModal(std::move(done)); }},
+        {"presentKeepsFocus", [this](Done done) { checkPresentKeepsFocus(std::move(done)); }},
+        {"presentLost", [this](Done done) { checkPresentLost(std::move(done)); }},
+        {"presentShownView", [this](Done done) { checkPresentShownView(std::move(done)); }},
+        {"presentRemovedAnchor", [this](Done done) { checkRemovedAnchor(std::move(done)); }},
+        {"presentHeldReferences", [this](Done done) { checkHeldUnderSheet(std::move(done)); }},
+        {"presentAgainWhileClosing", [this](Done done) { checkPresentAgainWhileClosing(std::move(done)); }},
+        {"presentReentrant", [this](Done done) { checkPresentReentrant(std::move(done)); }},
+        {"presentCoverageEvents", [this](Done done) { checkCoverageEvents(std::move(done)); }},
+        {"splitShown", [this](Done done) { checkSplitShown(std::move(done)); }},
+        {"splitDetail", [this](Done done) { checkSplitDetail(std::move(done)); }},
+        {"splitToggle", [this](Done done) { checkSplitToggle(std::move(done)); }},
+        {"splitCollapse", [this](Done done) { checkSplitCollapse(std::move(done)); }},
+        {"splitInspector", [this](Done done) { checkSplitInspector(std::move(done)); }},
+        {"splitPreferences", [this](Done done) { checkSplitPreferences(std::move(done)); }},
+        {"splitInspectorFits", [this](Done done) { checkSplitInspectorFits(std::move(done)); }},
+        {"splitToggleUnderSheet", [this](Done done) { checkSplitToggleUnderSheet(std::move(done)); }},
+        {"splitHeldAltLeft", [this](Done done) { checkSplitHeldAltLeft(std::move(done)); }},
+        {"splitHeaderlessBack", [this](Done done) { checkSplitHeaderlessBack(std::move(done)); }},
+        {"splitKeyBack", [this](Done done) { checkSplitKeyBack(std::move(done)); }},
+        {"splitCollapseFocus", [this](Done done) { checkSplitCollapseFocus(std::move(done)); }},
+        {"splitFocusMovedWhileCollapsed", [this](Done done) { checkSplitFocusMovedWhileCollapsed(std::move(done)); }},
         {"inFlightReload", [this](Done done) { checkNetworkInFlight(1, "reload", std::move(done)); }},
         {"imagesAheadOfQueue", [this](Done done) { checkAheadOfQueue(std::move(done)); }},
         {"imagesInFlightReload", [this](Done done) { checkImagesInFlight(1, "reload", std::move(done)); }},
@@ -886,9 +986,11 @@ public:
         {"cancelled", [this](Done done) { checkNetworkCancelled(1, "the reload", std::move(done)); }},
         {"imagesAbandoned", [this](Done done) { checkImagesAbandoned(std::move(done)); }},
         {"imagesFactoryAbandoned", [this](Done done) { checkFactoryAbandoned(std::move(done)); }},
+        {"presentAtReload", [this](Done done) { checkPresentAtReload(std::move(done)); }},
         {"inFlightExit", [this](Done done) { checkNetworkInFlight(2, "exit", std::move(done)); }},
         {"imagesInFlightExit", [this](Done done) { checkImagesInFlight(2, "exit", std::move(done)); }},
         {"motionShutdown", [this](Done done) { checkMotionShutdown(std::move(done)); }},
+        {"preparePresentAtExit", [this](Done done) { preparePresentAtExit(std::move(done)); }},
     };
     const std::string only = winrt::to_string(env(L"NITRO_WINDOWS_SELF_TEST_ONLY"));
     for (const auto& [name, step] : steps) {
@@ -1782,12 +1884,14 @@ private:
     }
     const bool isElevated = HybridLinking::isElevated();
     const bool hasExplorer = GetShellWindow() != nullptr;
-    const auto finish = [output, done] {
+    const auto finish = [this, output, done] {
       HybridLinking::setShellSchemeForTesting("");
       RegDeleteTreeW(HKEY_CURRENT_USER, kTestSchemeKey);
       std::error_code ignored;
       std::filesystem::remove(output, ignored);
-      done();
+      // A handler started through the shell takes the foreground, and when it exits Windows activates the window that
+      // had it before this app, which may cover it: the window comes back to the front before the next step.
+      waitUntil(bringToFront, [done](bool) { done(); });
     };
     const auto viaExplorer = [this, output, finish, hasExplorer] {
       HybridLinking::setShellSchemeForTesting("nitro-selftest");
@@ -1894,14 +1998,21 @@ private:
     POINT restore;
     bool down;
     std::vector<double> sent;
+    /** The back (X1) button is down. */
+    bool xDown = false;
   };
 
   void mouseFrame(std::shared_ptr<MouseRun> run, size_t index, std::function<void(Injection)> done) {
     const auto finish = [run, done](Injection::Outcome outcome, std::string detail) {
-      if (run->down) {
+      if (run->down || run->xDown) {
         POINT at{};
         GetCursorPos(&at);
-        mouseInput(at, MOUSEEVENTF_LEFTUP);
+        if (run->down) {
+          mouseInput(at, MOUSEEVENTF_LEFTUP);
+        }
+        if (run->xDown) {
+          mouseInput(at, MOUSEEVENTF_XUP, XBUTTON1);
+        }
       }
       SetCursorPos(run->restore.x, run->restore.y);
       done({outcome, std::move(detail), run->sent});
@@ -1932,6 +2043,11 @@ private:
       run->down = true;
     } else if ((frame.buttons & MOUSEEVENTF_LEFTUP) != 0) {
       run->down = false;
+    }
+    if ((frame.buttons & MOUSEEVENTF_XDOWN) != 0) {
+      run->xDown = true;
+    } else if ((frame.buttons & MOUSEEVENTF_XUP) != 0) {
+      run->xDown = false;
     }
     AppHost::after(16, [this, run, index, done = std::move(done)]() mutable { mouseFrame(run, index + 1, std::move(done)); });
   }
@@ -2931,6 +3047,2259 @@ private:
                                         : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
                     waitUntil(std::move(ready), std::move(then));
                   });
+  }
+
+  // ------------------------------------------------------------------------------------------- Stack
+  // The Stack tab (src/StackExample.tsx): a stack navigator with a home screen, detail screens, two modal screens and a
+  // view controller presented over the window. Each check starts from the home screen with nothing over it.
+  using NavigationStack = margelo::nitro::navigation::HybridNavigationStack;
+  using SheetHost = margelo::nitro::renderer::SheetHost;
+  using ViewControllerStats = margelo::nitro::renderer::HybridViewController::CompletionStats;
+
+  static NavigationStack* stackView() {
+    return dynamic_cast<NavigationStack*>(findView([](WinView& view) { return std::string_view(view.typeName()) == "NavigationStack"; }));
+  }
+
+  /** The stack's navigation bar (the first child of its outer grid), its title and whether Back shows. */
+  static winrt::Microsoft::UI::Xaml::Controls::Grid stackBar(NavigationStack& stack) {
+    namespace controls = winrt::Microsoft::UI::Xaml::Controls;
+    return stack.native().element.as<controls::Grid>().Children().GetAt(0).as<controls::Grid>();
+  }
+  static std::string barTitle() {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    auto* stack = stackView();
+    if (stack == nullptr) {
+      return "(no stack)";
+    }
+    auto bar = stackBar(*stack);
+    if (bar.Visibility() != xaml::Visibility::Visible) {
+      return "(bar hidden)";
+    }
+    return winrt::to_string(bar.FindName(L"Title").as<xaml::Controls::TextBlock>().Text());
+  }
+  static winrt::Microsoft::UI::Xaml::Controls::Button backButton() {
+    auto* stack = stackView();
+    return stack == nullptr ? nullptr : stackBar(*stack).FindName(L"Back").as<winrt::Microsoft::UI::Xaml::Controls::Button>();
+  }
+  static bool backShown() {
+    auto back = backButton();
+    return back != nullptr && back.Visibility() == winrt::Microsoft::UI::Xaml::Visibility::Visible;
+  }
+
+  /** No push, pop or sheet transition runs. */
+  static bool stackSettled() {
+    auto* stack = stackView();
+    return stack != nullptr && !stack->transitioning() && SheetHost::transitionCount() == 0;
+  }
+
+  /**
+   The cards as the content area has them: the top one shown, the ones below collapsed, nothing else in it. Returns
+   what differs, or empty.
+   */
+  static std::string cardsProblem() {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    auto* stack = stackView();
+    if (stack == nullptr) {
+      return "no stack";
+    }
+    const auto cards = stack->cards();
+    auto children = stack->native().panel.Children();
+    if (children.Size() != cards.size()) {
+      return format("%zu cards, %u elements in the content area", cards.size(), children.Size());
+    }
+    for (size_t index = 0; index < cards.size(); ++index) {
+      const auto element = cards[index]->native().element;
+      if (children.GetAt(static_cast<uint32_t>(index)) != element) {
+        return format("card %zu is not in its place", index);
+      }
+      const bool top = index + 1 == cards.size();
+      if ((element.Visibility() == xaml::Visibility::Visible) != top) {
+        return format("card %zu is %s", index, top ? "collapsed" : "shown");
+      }
+      if (top && (element.Opacity() != 1 || element.Translation().x != 0)) {
+        return format("the top card rests at opacity %.2f, x %.1f", element.Opacity(), element.Translation().x);
+      }
+    }
+    return {};
+  }
+
+  static std::string routes() {
+    return probeString("stack.routes");
+  }
+
+  /** For a detail: routes, cards, bar and transitions now. */
+  static std::string stackState() {
+    auto* stack = stackView();
+    const auto problem = cardsProblem();
+    return format("routes %s; %zu cards (%s); bar \"%s\", Back %s; %zu sheets open; %s", routes().c_str(), stack == nullptr ? 0 : stack->cards().size(),
+                  problem.empty() ? "in order" : problem.c_str(), barTitle().c_str(), backShown() ? "shown" : "hidden", SheetHost::openCount(),
+                  stackSettled() ? "settled" : "transitioning");
+  }
+
+  static bool atHome() {
+    return routes() == "StackHome" && stackSettled() && SheetHost::openCount() == 0 && cardsProblem().empty();
+  }
+
+  /** The stack's top detail route's number: `Detail 7` gives 7, or -1. */
+  static int topDetail() {
+    const auto all = routes();
+    const auto at = all.rfind("Detail ");
+    return at == std::string::npos ? -1 : std::atoi(all.c_str() + at + 7);
+  }
+
+  /** Back on the home screen with nothing over it, as each stack check starts. */
+  void stackHome(std::function<void(bool)> then) {
+    HybridAnimator::overrideAnimationsEnabled(true);
+    if (atHome()) {
+      then(true);
+      return;
+    }
+    actInJs("dismissOverRoot", {0});
+    actInJs("stackDismissFromPresenter", {0});
+    actInJs("stackPopToTop", {});
+    waitUntil(atHome, std::move(then));
+  }
+
+  /** `actInJs`, then waits for `ready`; `then` gets whether both went well and the error, if any. */
+  void actAndWait(const std::string& action, std::initializer_list<double> args, std::function<bool()> ready, std::function<void(bool, std::string)> then) {
+    const auto error = actInJs(action, args);
+    if (!error.empty()) {
+      then(false, error);
+      return;
+    }
+    waitUntil(std::move(ready), [then = std::move(then)](bool met) { then(met, met ? "" : std::string(" (still not there after 5 s)")); });
+  }
+
+  void checkStackShown(Done done) {
+    HybridAnimator::overrideAnimationsEnabled(true);
+    selectTab(
+        L"Stack", [] { return stackView() != nullptr && findLabel("Home taps: 0") != nullptr && atHome() && barTitle() == "Stack home"; },
+        [this, done](bool met) {
+          record("stack: the Stack tab shows its first screen, titled in the navigation bar, with no Back button",
+                 met && barTitle() == "Stack home" && !backShown() && cardsProblem().empty(), stackState() + waited(met));
+          done();
+        });
+  }
+
+  void checkStackPush(Done done) {
+    stackHome([this, done](bool home) {
+      const auto stats = NavigationStack::transitionStats();
+      const double taps = probeNumber("stack.homeTaps");
+      auto* stack = stackView();
+      std::weak_ptr<margelo::nitro::navigation::HybridNavigationScreen> homeScreen;
+      if (stack != nullptr && !stack->cards().empty()) {
+        homeScreen = stack->cards().front();
+      }
+      press(L"Count on home", [this, done, home, stats, taps, homeScreen](bool counted) {
+        waitUntil([taps] { return probeNumber("stack.homeTaps") == taps + 1; }, [this, done, home, stats, taps, homeScreen, counted](bool) {
+          press(L"Push detail", [this, done, home, stats, taps, homeScreen, counted](bool pushed) {
+            waitUntil([] { return topDetail() > 0 && stackSettled() && cardsProblem().empty(); },
+                      [this, done, home, stats, taps, homeScreen, counted, pushed](bool met) {
+                        const auto now = NavigationStack::transitionStats();
+                        const int detail = topDetail();
+                        record("stack: Push detail (UIA Invoke) pushes a card that slides in, titled in the bar, with a Back button",
+                               home && counted && pushed && met && routes() == format("StackHome,Detail %d", detail) &&
+                                   barTitle() == format("Detail %d", detail) && backShown() && now.started == stats.started + 1 &&
+                                   now.animated == stats.animated + 1,
+                               format("pressed %s/%s; transitions %zu -> %zu (animated %zu -> %zu); ", counted ? "yes" : "no", pushed ? "yes" : "no",
+                                      stats.started, now.started, stats.animated, now.animated) +
+                                   stackState() + waited(met));
+                        auto* stack = stackView();
+                        const auto home = homeScreen.lock();
+                        record("stack: the screen below stays (collapsed) with its state",
+                               stack != nullptr && stack->cards().size() == 2 && stack->cards().front() == home && home != nullptr &&
+                                   probeNumber("stack.homeTaps") == taps + 1,
+                               format("home taps %.0f -> %.0f, home screen %s", taps, probeNumber("stack.homeTaps"),
+                                      home == nullptr ? "released" : (stack != nullptr && !stack->cards().empty() && stack->cards().front() == home ? "kept" : "replaced")));
+                        done();
+                      });
+          });
+        });
+      });
+    });
+  }
+
+  /** Pushes a detail screen (through JS) when the stack has none, then runs `then`. */
+  void stackWithDetail(std::function<void(bool)> then) {
+    if (topDetail() > 0 && stackSettled() && SheetHost::openCount() == 0) {
+      then(true);
+      return;
+    }
+    stackHome([this, then = std::move(then)](bool) {
+      actAndWait("stackPush", {}, [] { return topDetail() > 0 && stackSettled() && cardsProblem().empty(); }, [then](bool met, std::string) { then(met); });
+    });
+  }
+
+  void checkStackBack(Done done) {
+    stackWithDetail([this, done](bool ready) {
+      const auto stats = NavigationStack::transitionStats();
+      const auto homeTaps = probeNumber("stack.homeTaps");
+      actThroughUia(AppHost::rootWindow()->native().hwnd, L"Back", true, UiaAction::Invoke, [this, done, ready, stats, homeTaps](UiaResult result) {
+        waitUntil(atHome, [this, done, ready, stats, homeTaps, result](bool met) {
+          const auto now = NavigationStack::transitionStats();
+          record("stack: Back is a button with the Invoke pattern; invoking it pops the top screen (sliding out) and JS's state follows",
+                 ready && result.found && result.hasInvoke && SUCCEEDED(result.invoked) && met && now.animated == stats.animated + 1 && !backShown() &&
+                     barTitle() == "Stack home",
+                 format("Back %s; transitions animated %zu -> %zu; ", result.found ? "found" : "not found", stats.animated, now.animated) + stackState() +
+                     waited(met));
+          // The push check counted one tap on the home screen first.
+          record("stack: the home screen's state survived the pop", homeTaps > 0 && findLabel(format("Home taps: %.0f", homeTaps)) != nullptr,
+                 labelText("Home taps: "));
+          done();
+        });
+      });
+    });
+  }
+
+  /** Puts keyboard focus on the stack's Back button, so key presses go to the stack. */
+  static bool focusInStack() {
+    auto back = backButton();
+    return back != nullptr && back.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard);
+  }
+
+  void checkStackKeys(Done done) {
+    stackWithDetail([this, done](bool ready) {
+      bringToFront();
+      const std::string unready = clearTextFocus();
+      const bool focused = focusInStack();
+      const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+      pressHolding(site, VK_LEFT, {VK_MENU, VK_LMENU}, atHome, [this, done, ready, focused, unready, site](bool met) {
+        record("stack: Alt+Left with focus in the stack pops the top screen", ready && focused && met,
+               format("focus moved in %s; ", focused ? "yes" : "no") + stackState() + failureDetail(met, unready) + waited(met));
+        stackWithDetail([this, done, site](bool ready) {
+          bringToFront();
+          const bool focused = focusInStack();
+          postKey(site, VK_BROWSER_BACK);
+          waitUntil(atHome, [this, done, ready, focused](bool met) {
+            record("stack: the keyboard's Back key with focus in the stack pops the top screen", ready && focused && met,
+                   format("focus moved in %s; ", focused ? "yes" : "no") + stackState() + failureDetail(met, {}) + waited(met));
+            done();
+          });
+        });
+      });
+    });
+  }
+
+  void checkStackMouseBack(Done done) {
+    // Three screens: one press pops exactly one (no second pop from a Back key the same click might send).
+    stackWithDetail([this, done](bool ready) {
+      actAndWait("stackPush", {}, [] { return occurrences(routes(), "Detail") == 2 && stackSettled() && cardsProblem().empty(); },
+                 [this, done, ready](bool pushed, std::string error) {
+                   const std::string name = "stack: the mouse's back button over the stack pops the top screen, one per press";
+                   auto* stack = stackView();
+                   if (!ready || !pushed || stack == nullptr || stack->cards().size() != 3) {
+                     record(name, false, "no two detail screens to pop; " + stackState() + error);
+                     done();
+                     return;
+                   }
+                   const POINT point = pointIn(*stack->cards().back(), 0.6, 0.6);
+                   mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}}, done, [this, name](Done next) {
+                     waitUntil([] { return occurrences(routes(), "Detail") == 1 && stackSettled(); }, [this, name, next](bool met) {
+                       // Time for a second pop that must not come.
+                       afterMs(400, [this, name, next, met] {
+                         record(name, met && occurrences(routes(), "Detail") == 1 && stackView() != nullptr && stackView()->cards().size() == 2,
+                                stackState() + waited(met));
+                         stackHome([next](bool) { next(); });
+                       });
+                     });
+                   });
+                 });
+    });
+  }
+
+  void checkStackReplace(Done done) {
+    stackWithDetail([this, done](bool ready) {
+      const int before = topDetail();
+      const auto stats = NavigationStack::transitionStats();
+      actAndWait("stackReplace", {}, [before] { return topDetail() > before && stackSettled() && cardsProblem().empty(); },
+                 [this, done, ready, before, stats](bool met, std::string error) {
+                   const int after = topDetail();
+                   const auto now = NavigationStack::transitionStats();
+                   record("stack: replace swaps the top screen with a push transition; the old one leaves the content area",
+                          ready && met && routes() == format("StackHome,Detail %d", after) && barTitle() == format("Detail %d", after) && backShown() &&
+                              now.animated == stats.animated + 1,
+                          format("Detail %d -> %d; transitions animated %zu -> %zu; ", before, after, stats.animated, now.animated) + stackState() + error);
+                   done();
+                 });
+    });
+  }
+
+  void checkStackPopToTop(Done done) {
+    stackWithDetail([this, done](bool ready) {
+      actAndWait("stackPush", {}, [] { return occurrences(routes(), "Detail") == 2 && stackSettled() && cardsProblem().empty(); },
+                 [this, done, ready](bool pushed, std::string pushError) {
+                   const auto stats = NavigationStack::transitionStats();
+                   actAndWait("stackPopToTop", {}, atHome, [this, done, ready, pushed, pushError, stats](bool met, std::string error) {
+                     const auto now = NavigationStack::transitionStats();
+                     record("stack: popping two screens at once slides the top one out and takes both out of the content area",
+                            ready && pushed && met && now.animated == stats.animated + 1,
+                            format("transitions animated %zu -> %zu; ", stats.animated, now.animated) + stackState() + pushError + error);
+                     done();
+                   });
+                 });
+    });
+  }
+
+  void checkStackAnimationsOff(Done done) {
+    stackHome([this, done](bool home) {
+      // Windows' animation effects off (emulated): the stack changes at once.
+      HybridAnimator::overrideAnimationsEnabled(false);
+      const auto stats = NavigationStack::transitionStats();
+      const auto error = actInJs("stackPush", {});
+      waitUntil([] { return topDetail() > 0 && cardsProblem().empty() && stackSettled(); }, [this, done, home, stats, error](bool pushed) {
+        const auto now = NavigationStack::transitionStats();
+        HybridAnimator::overrideAnimationsEnabled(true);
+        record("stack: with animation effects off, a push shows the new screen at once, without a slide",
+               home && error.empty() && pushed && now.started == stats.started + 1 && now.animated == stats.animated,
+               format("transitions %zu -> %zu (animated %zu -> %zu); ", stats.started, now.started, stats.animated, now.animated) + stackState() + error);
+        done();
+      });
+    });
+  }
+
+  struct DialogResult {
+    bool found = false;
+    bool dialog = false;
+    bool invoked = false;
+    std::string error;
+  };
+
+  /**
+   UI Automation on a worker thread: looks for a dialog named `name` in the window, and invokes the button named `button`
+   inside it (when given). Only inside the dialog, so a button of the same name elsewhere (the title bar's Close) is not
+   touched.
+   */
+  static void dialogAction(HWND window, std::wstring name, std::wstring button, std::function<void(DialogResult)> done) {
+    std::thread([window, name, button, done = std::move(done)] {
+      DialogResult result;
+      const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+      try {
+        winrt::com_ptr<IUIAutomation> automation;
+        winrt::check_hresult(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), automation.put_void()));
+        winrt::com_ptr<IUIAutomationElement> root;
+        winrt::check_hresult(automation->ElementFromHandle(window, root.put()));
+        const auto byName = [&](const std::wstring& text) {
+          VARIANT label{};
+          label.vt = VT_BSTR;
+          label.bstrVal = SysAllocString(text.c_str());
+          winrt::com_ptr<IUIAutomationCondition> condition;
+          const HRESULT created = automation->CreatePropertyCondition(UIA_NamePropertyId, label, condition.put());
+          VariantClear(&label);
+          winrt::check_hresult(created);
+          return condition;
+        };
+        VARIANT isDialog{};
+        isDialog.vt = VT_BOOL;
+        isDialog.boolVal = VARIANT_TRUE;
+        winrt::com_ptr<IUIAutomationCondition> byDialog;
+        winrt::check_hresult(automation->CreatePropertyCondition(UIA_IsDialogPropertyId, isDialog, byDialog.put()));
+        const auto named = byName(name);
+        winrt::com_ptr<IUIAutomationElement> any;
+        winrt::check_hresult(root->FindFirst(TreeScope_Descendants, named.get(), any.put()));
+        result.found = any != nullptr;
+        winrt::com_ptr<IUIAutomationCondition> both;
+        winrt::check_hresult(automation->CreateAndCondition(byDialog.get(), named.get(), both.put()));
+        winrt::com_ptr<IUIAutomationElement> dialog;
+        winrt::check_hresult(root->FindFirst(TreeScope_Descendants, both.get(), dialog.put()));
+        result.dialog = dialog != nullptr;
+        if (dialog != nullptr && !button.empty()) {
+          winrt::com_ptr<IUIAutomationElement> target;
+          winrt::check_hresult(dialog->FindFirst(TreeScope_Descendants, byName(button).get(), target.put()));
+          winrt::com_ptr<IUIAutomationInvokePattern> invoke;
+          if (target != nullptr &&
+              SUCCEEDED(target->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
+            result.invoked = SUCCEEDED(invoke->Invoke());
+          }
+        }
+      } catch (const winrt::hresult_error& error) {
+        result.error = winrt::to_string(error.message());
+      }
+      if (SUCCEEDED(apartment)) {
+        CoUninitialize();
+      }
+      margelo::nitro::windows::enqueueOnUIThread([done, result] { done(result); });
+    }).detach();
+  }
+
+  /** Whether keyboard focus is inside an open sheet (its layer among the window's sheets), or 0. */
+  static int focusedSheetLayer() {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    auto root = AppHost::rootView()->native().element.XamlRoot();
+    auto focused = root == nullptr ? nullptr : xaml::Input::FocusManager::GetFocusedElement(root).try_as<xaml::UIElement>();
+    return focused == nullptr ? 0 : SheetHost::sheetLayer(focused);
+  }
+
+  /** The sheet layer of the label `text` (in any view tree: a presented controller's is not under the root view), or 0. */
+  static int labelSheetLayer(const std::string& text) {
+    int layer = 0;
+    WinContext::forEachView([&](WinView& view) {
+      if (layer == 0 && view.ownText() == text && view.native().element != nullptr) {
+        layer = SheetHost::sheetLayer(view.native().element);
+      }
+    });
+    return layer;
+  }
+
+  static std::shared_ptr<margelo::nitro::renderer::HybridTextInput> stackNote() {
+    return inputWithPlaceholder("Stack note");
+  }
+
+  using SharedBox = NavigationStack::SharedTransition::Box;
+
+  /** The top card's shared element "hero" in the stack's content area, or an empty box. */
+  static SharedBox heroOnTop() {
+    auto* stack = stackView();
+    if (stack == nullptr || stack->cards().empty()) {
+      return {};
+    }
+    auto* hero = margelo::nitro::navigation::HybridNavigationSharedElement::find(*stack->cards().back(), "hero");
+    if (hero == nullptr) {
+      return {};
+    }
+    auto element = hero->native().element.as<winrt::Microsoft::UI::Xaml::FrameworkElement>();
+    const auto bounds = element.TransformToVisual(stack->native().panel)
+                            .TransformBounds({0, 0, static_cast<float>(element.ActualWidth()), static_cast<float>(element.ActualHeight())});
+    return {bounds.X, bounds.Y, bounds.Width, bounds.Height};
+  }
+
+  /** The top card's hero at rest: no move or scale left on it, fully shown. */
+  static bool heroAtRest() {
+    auto* stack = stackView();
+    if (stack == nullptr || stack->cards().empty()) {
+      return false;
+    }
+    auto* hero = margelo::nitro::navigation::HybridNavigationSharedElement::find(*stack->cards().back(), "hero");
+    if (hero == nullptr) {
+      return false;
+    }
+    const auto element = hero->native().element;
+    const auto translation = element.Translation();
+    const auto scale = element.Scale();
+    return element.Opacity() == 1 && translation.x == 0 && translation.y == 0 && scale.x == 1 && scale.y == 1;
+  }
+
+  static bool sameBox(const SharedBox& a, const SharedBox& b) {
+    return std::abs(a.x - b.x) < 1 && std::abs(a.y - b.y) < 1 && std::abs(a.width - b.width) < 1 && std::abs(a.height - b.height) < 1;
+  }
+
+  static std::string boxText(const SharedBox& box) {
+    return format("%.0f,%.0f %.0fx%.0f", box.x, box.y, box.width, box.height);
+  }
+
+  void checkStackSharedElement(Done done) {
+    stackHome([this, done](bool home) {
+      // Where the home screen's hero is before the push; the transition starts there.
+      waitUntil([] { return heroOnTop().width > 0; }, [this, done, home](bool) {
+        const auto homeHero = heroOnTop();
+        const auto stats = NavigationStack::transitionStats();
+        actAndWait("stackHero", {}, [] { return routes() == "StackHome,Hero" && stackSettled() && cardsProblem().empty(); },
+                   [this, done, home, homeHero, stats](bool pushed, std::string pushError) {
+                     const auto now = NavigationStack::transitionStats();
+                     const auto last = NavigationStack::lastSharedTransition();
+                     const auto heroHero = heroOnTop();
+                     record("stack: pushing a screen with a sharedElementId moves the shared view from the screen below to its place, then leaves it at rest",
+                            home && pushed && now.shared == stats.shared + 1 && now.animated == stats.animated + 1 && last.id == "hero" && last.moved &&
+                                sameBox(last.from, homeHero) && sameBox(last.to, heroHero) && heroHero.width == 240 && heroHero.height == 120 &&
+                                heroAtRest(),
+                            format("shared transitions %zu -> %zu; moved %s from %s (home %s) to %s (Hero screen %s); at rest %s; ", stats.shared, now.shared,
+                                   last.moved ? "yes" : "no", boxText(last.from).c_str(), boxText(homeHero).c_str(), boxText(last.to).c_str(),
+                                   boxText(heroHero).c_str(), heroAtRest() ? "yes" : "no") +
+                                stackState() + pushError);
+                     const auto popStats = NavigationStack::transitionStats();
+                     actAndWait("stackPop", {}, atHome, [this, done, heroHero, popStats](bool popped, std::string popError) {
+                       const auto now = NavigationStack::transitionStats();
+                       const auto last = NavigationStack::lastSharedTransition();
+                       const auto homeHero = heroOnTop();
+                       record("stack: popping it moves the shared view back to the screen below",
+                              popped && now.shared == popStats.shared + 1 && last.moved && sameBox(last.from, heroHero) && sameBox(last.to, homeHero) &&
+                                  homeHero.width == 96 && heroAtRest(),
+                              format("shared transitions %zu -> %zu; moved %s from %s to %s (home %s); at rest %s; ", popStats.shared, now.shared,
+                                     last.moved ? "yes" : "no", boxText(last.from).c_str(), boxText(last.to).c_str(), boxText(homeHero).c_str(),
+                                     heroAtRest() ? "yes" : "no") +
+                                  stackState() + popError);
+                       // Without animation effects the screens change at once and nothing moves.
+                       HybridAnimator::overrideAnimationsEnabled(false);
+                       const auto offStats = NavigationStack::transitionStats();
+                       actAndWait("stackHero", {}, [] { return routes() == "StackHome,Hero" && stackSettled() && cardsProblem().empty(); },
+                                  [this, done, offStats](bool pushed, std::string error) {
+                                    const auto now = NavigationStack::transitionStats();
+                                    HybridAnimator::overrideAnimationsEnabled(true);
+                                    record("stack: with animation effects off the shared screen shows at once, nothing moving",
+                                           pushed && now.shared == offStats.shared && now.animated == offStats.animated && heroAtRest(),
+                                           format("shared %zu -> %zu, animated %zu -> %zu; ", offStats.shared, now.shared, offStats.animated, now.animated) +
+                                               stackState() + error);
+                                    stackHome([done](bool) { done(); });
+                                  });
+                     });
+                   });
+      });
+    });
+  }
+
+  void checkStackSheet(Done done) {
+    stackHome([this, done](bool home) {
+      bringToFront();
+      auto note = stackNote();
+      const bool noted = note != nullptr && note->focus() && note->getIsFocused();
+      press(L"Open sheet", [this, done, home, note, noted](bool pressed) {
+        waitUntil([] { return routes() == "StackHome,Sheet" && SheetHost::openCount() == 1 && stackSettled() && focusedSheetLayer() > 0; },
+                  [this, done, home, note, noted, pressed](bool met) {
+                    auto* stack = stackView();
+                    record("stack: a modal screen opens in a sheet over the window and keyboard focus moves into it",
+                           home && pressed && met && stack != nullptr && stack->openModals().size() == 1 && stack->cards().size() == 1,
+                           format("pressed %s; focus in sheet layer %d; ", pressed ? "yes" : "no", focusedSheetLayer()) + stackState() + waited(met));
+                    dialogAction(AppHost::rootWindow()->native().hwnd, L"Sheet screen", L"", [this, done, note, noted](DialogResult result) {
+                      record("stack: UI Automation sees the sheet as a dialog named after the screen's title", result.found && result.dialog,
+                             format("named element %s, dialog %s", result.found ? "found" : "not found", result.dialog ? "yes" : "no") + result.error);
+                      bringToFront();
+                      postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_ESCAPE);
+                      waitUntil([note] { return atHome() && note != nullptr && note->getIsFocused(); }, [this, done, note, noted](bool met) {
+                        record("stack: Escape dismisses the sheet, JS's stack follows, and focus goes back to the field that had it",
+                               noted && met, format("note focused before %s, after %s; ", noted ? "yes" : "no", note != nullptr && note->getIsFocused() ? "yes" : "no") +
+                                                 stackState() + (met ? "" : "; " + focusDescription()) + waited(met));
+                        if (note != nullptr) {
+                          note->blur();
+                        }
+                        done();
+                      });
+                    });
+                  });
+      });
+    });
+  }
+
+  void checkStackSheetLightDismiss(Done done) {
+    stackHome([this, done](bool home) {
+      actAndWait("stackSmallSheet", {}, [] { return routes() == "StackHome,SmallSheet" && SheetHost::openCount() == 1 && stackSettled(); },
+                 [this, done, home](bool open, std::string error) {
+                   const std::string name = "stack: a click outside a sheet (on the dimmed window) dismisses it";
+                   if (!home || !open) {
+                     record(name, false, "the small sheet did not open: " + stackState() + error);
+                     done();
+                     return;
+                   }
+                   // Near the top of the window's content: the small sheet covers only its lower part.
+                   auto root = AppHost::rootView();
+                   const POINT point = screenPoint(root->native().element, AppHost::rootWindow()->native().hwnd, {static_cast<float>(root->frame().width / 2), 40});
+                   mouseStep(name, mouseClick(point), done, [this, name](Done next) {
+                     waitUntil(atHome, [this, name, next](bool met) {
+                       record(name, met, stackState() + waited(met));
+                       next();
+                     });
+                   });
+                 });
+    });
+  }
+
+  void checkStackSheetsStacked(Done done) {
+    stackHome([this, done](bool home) {
+      actAndWait("stackSheet", {}, [] { return SheetHost::openCount() == 1 && stackSettled(); }, [this, done, home](bool first, std::string firstError) {
+        actAndWait("stackSmallSheet", {}, [] { return routes() == "StackHome,Sheet,SmallSheet" && SheetHost::openCount() == 2 && stackSettled(); },
+                   [this, done, home, first, firstError](bool second, std::string secondError) {
+                     record("stack: a second modal screen opens in a sheet over the first", home && first && second && focusedSheetLayer() > 0,
+                            format("focus in sheet layer %d; ", focusedSheetLayer()) + stackState() + firstError + secondError);
+                     bringToFront();
+                     postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_ESCAPE);
+                     waitUntil([] { return routes() == "StackHome,Sheet" && SheetHost::openCount() == 1 && stackSettled(); }, [this, done](bool met) {
+                       record("stack: Escape dismisses only the topmost sheet", met, stackState() + waited(met));
+                       dialogAction(AppHost::rootWindow()->native().hwnd, L"Sheet screen", L"Close", [this, done](DialogResult result) {
+                         waitUntil(atHome, [this, done, result](bool met) {
+                           record("stack: the sheet's Close button (UIA Invoke inside the dialog) dismisses it", result.dialog && result.invoked && met,
+                                  format("dialog %s, Close %s; ", result.dialog ? "found" : "not found", result.invoked ? "invoked" : "not invoked") +
+                                      stackState() + result.error + waited(met));
+                           done();
+                         });
+                       });
+                     });
+                   });
+      });
+    });
+  }
+
+  void checkPresent(Done done) {
+    stackHome([this, done](bool home) {
+      bringToFront();
+      clearTextFocus();
+      const double completions = probeNumber("stack.presentCompletions");
+      const auto stats = margelo::nitro::renderer::HybridViewController::completionStats();
+      press(L"Present controller", [this, done, home, completions, stats](bool pressed) {
+        waitUntil([completions] { return probeNumber("stack.presentCompletions") == completions + 1 && SheetHost::openCount() == 1 && stackSettled(); },
+                  [this, done, home, completions, stats, pressed](bool met) {
+                    record("present: ViewController.present shows the controller in a sheet over the window and completes once the sheet is up",
+                           home && pressed && met && labelSheetLayer("Presented 1") > 0 && focusedSheetLayer() > 0,
+                           format("completions %.0f -> %.0f; focus in sheet layer %d; %zu sheets", completions, probeNumber("stack.presentCompletions"),
+                                  focusedSheetLayer(), SheetHost::openCount()) +
+                               waited(met));
+                    checkPresentKeys([this, done, completions, stats] { checkPresentOver(done, completions, stats); });
+                  });
+      });
+    });
+  }
+
+  void checkPresentKeys(Done done) {
+    // Key listeners follow the topmost shown controller: J reaches the presented one, not the screen under its sheet, and
+    // the root controller's K listener hears nothing while the sheet covers it.
+    const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+    bringToFront();
+    const double screenJ = probeNumber("stack.screenJ");
+    const double presentedJ = probeNumber("stack.presentedJ");
+    const double k = probeNumber("keys.k");
+    // K first: once J arrived, K was handled too.
+    postKey(site, 'K');
+    postKey(site, 'J');
+    waitUntil([presentedJ] { return probeNumber("stack.presentedJ") == presentedJ + 1; }, [this, done, screenJ, presentedJ, k](bool met) {
+      {
+        const bool passed = met && probeNumber("stack.screenJ") == screenJ && probeNumber("keys.k") == k;
+        record("present: key listeners follow the presented controller; the controllers under its sheet hear nothing", passed,
+               format("presented J %.0f -> %.0f, screen J %.0f -> %.0f, root K %.0f -> %.0f", presentedJ, probeNumber("stack.presentedJ"), screenJ,
+                      probeNumber("stack.screenJ"), k, probeNumber("keys.k")) +
+                   failureDetail(passed, {}) + waited(met));
+        done();
+      }
+    });
+  }
+
+  void checkPresentOver(Done done, double completions, ViewControllerStats stats) {
+    press(L"Present over 1", [this, done, completions, stats](bool pressed) {
+      waitUntil([completions] { return probeNumber("stack.presentCompletions") == completions + 2 && SheetHost::openCount() == 2 && stackSettled(); },
+                [this, done, completions, stats, pressed](bool met) {
+                  record("present: a presented controller presents another over its sheet", pressed && met && labelSheetLayer("Presented 2") > labelSheetLayer("Presented 1") && labelSheetLayer("Presented 1") > 0,
+                         format("%zu sheets; completions %.0f -> %.0f", SheetHost::openCount(), completions, probeNumber("stack.presentCompletions")) +
+                             waited(met));
+                  bringToFront();
+                  postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_ESCAPE);
+                  waitUntil([] { return SheetHost::openCount() == 1 && stackSettled(); }, [this, done, stats](bool met) {
+                    record("present: Escape dismisses the topmost presented controller only", met && labelSheetLayer("Presented 2") == 0 && labelSheetLayer("Presented 1") > 0,
+                           format("%zu sheets", SheetHost::openCount()) + waited(met));
+                    const double dismissals = probeNumber("stack.dismissCompletions");
+                    press(L"Dismiss presented 1", [this, done, stats, dismissals](bool pressed) {
+                      waitUntil([dismissals] { return probeNumber("stack.dismissCompletions") == dismissals + 1 && SheetHost::openCount() == 0 && stackSettled(); },
+                                [this, done, stats, dismissals, pressed](bool met) {
+                                  record("present: dismiss from the presented controller closes its sheet and completes", pressed && met,
+                                         format("%zu sheets; dismissals %.0f -> %.0f", SheetHost::openCount(), dismissals,
+                                                probeNumber("stack.dismissCompletions")) +
+                                             waited(met));
+                                  // With the sheets gone, J reaches the screen's controller again.
+                                  const double screenJ = probeNumber("stack.screenJ");
+                                  bringToFront();
+                                  postKey(inputSite(AppHost::rootWindow()->native().hwnd), 'J');
+                                  waitUntil([screenJ] { return probeNumber("stack.screenJ") == screenJ + 1; }, [this, done, stats, screenJ](bool met) {
+                                    record("present: after the dismissal, key listeners follow the screen's controller again", met,
+                                           format("screen J %.0f -> %.0f", screenJ, probeNumber("stack.screenJ")) + waited(met));
+                                    const auto now = margelo::nitro::renderer::HybridViewController::completionStats();
+                                    record("present: each completion ran exactly once",
+                                           now.requested - stats.requested == 3 && now.run - stats.run == 3 && now.repeated == stats.repeated,
+                                           format("taken %zu, run %zu, run again %zu", now.requested - stats.requested, now.run - stats.run,
+                                                  now.repeated - stats.repeated));
+                                    done();
+                                  });
+                                });
+                    });
+                  });
+                });
+    });
+  }
+
+  void checkPresentFromPresenter(Done done) {
+    stackHome([this, done](bool home) {
+      const auto stats = margelo::nitro::renderer::HybridViewController::completionStats();
+      const double completions = probeNumber("stack.presentCompletions");
+      const double dismissals = probeNumber("stack.dismissCompletions");
+      actAndWait("stackPresent", {1}, [completions] { return probeNumber("stack.presentCompletions") == completions + 1 && stackSettled(); },
+                 [this, done, home, stats, completions, dismissals](bool presented, std::string error) {
+                   actAndWait("stackDismissFromPresenter", {1},
+                              [dismissals] { return probeNumber("stack.dismissCompletions") == dismissals + 1 && SheetHost::openCount() == 0 && stackSettled(); },
+                              [this, done, home, stats, completions, dismissals, presented, error](bool dismissed, std::string dismissError) {
+                                // Time for a second completion, which must not come.
+                                afterMs(400, [this, done, home, stats, completions, dismissals, presented, dismissed, error, dismissError] {
+                                  record("present: dismiss from the presenting controller closes the sheet; each completion runs once",
+                                         home && presented && dismissed && probeNumber("stack.presentCompletions") == completions + 1 &&
+                                             probeNumber("stack.dismissCompletions") == dismissals + 1,
+                                         format("completions %.0f -> %.0f, dismissals %.0f -> %.0f, %zu sheets", completions,
+                                                probeNumber("stack.presentCompletions"), dismissals, probeNumber("stack.dismissCompletions"),
+                                                SheetHost::openCount()) +
+                                             error + dismissError);
+                                  // Nothing presented: the completion runs at once, as UIKit's does.
+                                  const double before = probeNumber("stack.dismissCompletions");
+                                  const auto nothingError = actInJs("stackDismissFromPresenter", {1});
+                                  record("present: dismiss with nothing presented completes at once",
+                                         nothingError.empty() && probeNumber("stack.dismissCompletions") == before + 1,
+                                         format("dismissals %.0f -> %.0f", before, probeNumber("stack.dismissCompletions")) + nothingError);
+                                  checkPresentTwice(done, stats);
+                                });
+                              });
+                 });
+    });
+  }
+
+  void checkPresentTwice(Done done, ViewControllerStats stats) {
+    const double completions = probeNumber("stack.presentCompletions");
+    const auto error = actInJs("stackPresentTwice", {});
+    waitUntil([completions] { return probeNumber("stack.presentCompletions") == completions + 1 && stackSettled(); }, [this, done, stats, completions, error](bool met) {
+      afterMs(300, [this, done, stats, completions, error, met] {
+        const auto message = probeString("stack.presentError");
+        record("present: presenting a controller that is already presented throws, and the second completion never runs",
+               error.empty() && met && message.find("already presented") != std::string::npos && probeNumber("stack.presentCompletions") == completions + 1 &&
+                   SheetHost::openCount() == 1,
+               format("error \"%s\"; completions %.0f -> %.0f; %zu sheets", message.c_str(), completions, probeNumber("stack.presentCompletions"),
+                      SheetHost::openCount()) +
+                   error);
+        // Interrupted: a dismiss while the present still animates. Both complete, once each.
+        actInJs("stackDismissFromPresented", {0});
+        waitUntil([] { return SheetHost::openCount() == 0 && stackSettled(); }, [this, done, stats](bool) {
+          const double presents = probeNumber("stack.presentCompletions");
+          const double dismissals = probeNumber("stack.dismissCompletions");
+          const auto present = actInJs("stackPresent", {1});
+          const auto dismiss = actInJs("stackDismissFromPresenter", {1});
+          // The present was still opening: the close animates from there, not at once.
+          const bool closing = SheetHost::animatingCount() == 1 && SheetHost::openCount() == 1;
+          record("present: a dismiss while the present still opens closes the sheet animated", present.empty() && dismiss.empty() && closing,
+                 format("%zu animating, %zu open", SheetHost::animatingCount(), SheetHost::openCount()));
+          waitUntil([presents, dismissals] { return probeNumber("stack.presentCompletions") == presents + 1 && probeNumber("stack.dismissCompletions") == dismissals + 1 && SheetHost::openCount() == 0 && stackSettled(); },
+                    [this, done, stats, presents, dismissals, present, dismiss](bool met) {
+                      afterMs(300, [this, done, stats, presents, dismissals, present, dismiss, met] {
+                        record("present: a dismiss while the present animates closes the sheet; both complete once",
+                               met && present.empty() && dismiss.empty() && probeNumber("stack.presentCompletions") == presents + 1 &&
+                                   probeNumber("stack.dismissCompletions") == dismissals + 1 && SheetHost::openCount() == 0,
+                               format("completions %.0f -> %.0f, dismissals %.0f -> %.0f, %zu sheets", presents, probeNumber("stack.presentCompletions"), dismissals,
+                                      probeNumber("stack.dismissCompletions"), SheetHost::openCount()) +
+                                   present + dismiss + waited(met));
+                        const auto now = margelo::nitro::renderer::HybridViewController::completionStats();
+                        record("present: no completion ran twice", now.repeated == stats.repeated && now.requested - stats.requested == now.run - stats.run,
+                               format("taken %zu, run %zu, run again %zu", now.requested - stats.requested, now.run - stats.run, now.repeated - stats.repeated));
+                        stackHome([done](bool) { done(); });
+                      });
+                    });
+        });
+      });
+    });
+  }
+
+  void checkPresentAtReload(Done done) {
+    // A present still animating when the runtime reloads: its completion runs once, before the old runtime goes.
+    auto window = AppHost::rootWindow();
+    if (window == nullptr) {
+      done();
+      return;
+    }
+    const auto stats = margelo::nitro::renderer::HybridViewController::completionStats();
+    const size_t reloads = AppHost::reloadCount();
+    window.reset();
+    HybridAnimator::overrideAnimationsEnabled(true);
+    const auto present = actInJs("presentOverRoot", {1});
+    const bool running = SheetHost::animatingCount() > 0;
+    const auto reload = actInJs("reload", {});
+    waitUntil([reloads] { return AppHost::reloadCount() == reloads + 1 && AppHost::rootWindow() != nullptr && findLabel("Count: 0") != nullptr; },
+              [this, done, stats, present, running, reload](bool met) {
+                const auto now = margelo::nitro::renderer::HybridViewController::completionStats();
+                record("present: a present still animating at a reload completes exactly once, and its sheet goes with the old window",
+                       met && present.empty() && reload.empty() && running && now.requested - stats.requested == 1 && now.run - stats.run == 1 &&
+                           now.repeated == stats.repeated && SheetHost::openCount() == 0 && SheetHost::transitionCount() == 0,
+                       format("animating at the reload %s; taken %zu, run %zu, run again %zu; %zu sheets open", running ? "yes" : "no",
+                              now.requested - stats.requested, now.run - stats.run, now.repeated - stats.repeated, SheetHost::openCount()) +
+                           present + reload + waited(met));
+                done();
+              });
+  }
+
+  void preparePresentAtExit(Done done) {
+    // A presented controller the exit's dismissal (in finish) closes while it animates; the teardown checks it completed.
+    const double completions = probeNumber("stack.presentCompletions");
+    const auto error = actInJs("presentOverRoot", {0});
+    waitUntil([completions] { return probeNumber("stack.presentCompletions") == completions + 1 && SheetHost::transitionCount() == 0; },
+              [this, done, completions, error](bool met) {
+                record("present: an unanimated present completes on its own", met && error.empty() && SheetHost::openCount() == 1,
+                       format("completions %.0f -> %.0f, %zu sheets", completions, probeNumber("stack.presentCompletions"), SheetHost::openCount()) + error +
+                           waited(met));
+                done();
+              });
+  }
+
+  // ------------------------------------------------------------------------------------------- Stack: modality, back, focus
+  /**
+   The text input with `placeholder` shown in the window (in any view tree, a sheet's too), or null. Not one of a screen
+   that closed: its views live on until the runtime collects them.
+   */
+  static std::shared_ptr<margelo::nitro::renderer::HybridTextInput> inputWithPlaceholder(const std::string& placeholder) {
+    std::shared_ptr<margelo::nitro::renderer::HybridTextInput> found;
+    WinContext::forEachView([&](WinView& view) {
+      auto* input = dynamic_cast<margelo::nitro::renderer::HybridTextInput*>(&view);
+      if (found == nullptr && input != nullptr && input->getPlaceholder().value_or("") == placeholder && !hiddenInTree(view) &&
+          SheetHost::inWindow(view.native().element)) {
+        found = std::dynamic_pointer_cast<margelo::nitro::renderer::HybridTextInput>(input->sharedView());
+      }
+    });
+    return found;
+  }
+
+  /** Whether the text input with `placeholder` is shown and loaded (a sheet's content loads after the sheet opened). */
+  static bool inputLoaded(const std::string& placeholder) {
+    auto input = inputWithPlaceholder(placeholder);
+    return input != nullptr && input->native().element.IsLoaded();
+  }
+
+  /** The element with keyboard focus in the window, or null. */
+  static winrt::Windows::Foundation::IInspectable focusedElement() {
+    auto root = AppHost::rootView()->native().element.XamlRoot();
+    return root == nullptr ? nullptr : winrt::Microsoft::UI::Xaml::Input::FocusManager::GetFocusedElement(root);
+  }
+
+  /** Presses Tab `remaining` times, each once focus moved; `then` hears whether it stayed in a sheet each time. */
+  void tabInSheet(int remaining, std::string trail, std::function<void(bool, std::string)> then) {
+    const auto before = focusedElement();
+    bringToFront();
+    postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_TAB);
+    waitUntil([before] { return focusedElement() != before; }, [this, remaining, trail, then = std::move(then)](bool moved) mutable {
+      const int layer = focusedSheetLayer();
+      trail += format("%s%d", trail.empty() ? "" : ",", layer);
+      if (!moved || layer == 0) {
+        then(false, trail + (moved ? "" : " (focus did not move)"));
+      } else if (remaining > 1) {
+        tabInSheet(remaining - 1, std::move(trail), std::move(then));
+      } else {
+        then(true, trail);
+      }
+    });
+  }
+
+  void checkStackSheetModal(Done done) {
+    // The home screen under a presented controller: what is under the sheet is out of reach of the keyboard and of UI
+    // Automation.
+    stackHome([this, done](bool home) {
+      bringToFront();
+      clearTextFocus();
+      const double completions = probeNumber("stack.presentCompletions");
+      const auto error = actInJs("stackPresent", {1});
+      waitUntil([completions] {
+        return probeNumber("stack.presentCompletions") == completions + 1 && SheetHost::openCount() == 1 && stackSettled() && focusedSheetLayer() > 0 &&
+               inputLoaded("Presented note 1") && inputLoaded("Presented field 1");
+      },
+                [this, done, home, error](bool presented) {
+                  tabInSheet(4, "", [this, done, home, error, presented](bool stayed, std::string trail) {
+                    record("present: Tab moves focus around the presented sheet only", home && presented && stayed,
+                           "focus in sheet layers " + trail + error + waited(presented));
+                    // JS's focus() on a field under the sheet.
+                    auto note = stackNote();
+                    if (note != nullptr) {
+                      note->focus();
+                    }
+                    const bool noteFocused = note != nullptr && note->getIsFocused();
+                    record("present: focusing a field under the sheet (TextInput.focus) leaves focus in the sheet",
+                           note != nullptr && !noteFocused && focusedSheetLayer() > 0,
+                           format("Stack note %s, focused %s; focus in sheet layer %d; ", note == nullptr ? "missing" : "found", noteFocused ? "yes" : "no",
+                                  focusedSheetLayer()) +
+                               focusDescription());
+                    // The focused field in the sheet goes: the window moves focus on, not under the sheet.
+                    auto presentedNote = inputWithPlaceholder("Presented note 1");
+                    const bool found = presentedNote != nullptr;
+                    const bool focusedNote = found && presentedNote->focus() && presentedNote->getIsFocused();
+                    presentedNote.reset();
+                    const auto hideError = actInJs("stackPresentedNote1", {0});
+                    waitUntil([] { return inputWithPlaceholder("Presented note 1") == nullptr && focusedElement() != nullptr && focusedSheetLayer() > 0; },
+                              [this, done, found, focusedNote, hideError](bool kept) {
+                                record("present: when the focused field in the sheet goes, focus stays in the sheet", focusedNote && hideError.empty() && kept,
+                                       format("field %s, focused before %s; focus in sheet layer %d; ", found ? "found" : "missing", focusedNote ? "yes" : "no",
+                                              focusedSheetLayer()) +
+                                           focusDescription() + hideError + waited(kept));
+                                const std::string before = routes();
+                                actThroughUia(AppHost::rootWindow()->native().hwnd, L"Push detail", true, UiaAction::Invoke, [this, done, before](UiaResult push) {
+                                  // Time for a push that must not come.
+                                  afterMs(400, [this, done, before, push] {
+                                    const bool reached = push.found && push.hasInvoke && SUCCEEDED(push.invoked);
+                                    record("present: a button under the sheet is out of reach of UI Automation",
+                                           !reached && routes() == before && SheetHost::openCount() == 1,
+                                           format("Push detail %s%s; routes %s -> %s; %zu sheets", push.found ? "found" : "not found", reached ? " and invoked" : "",
+                                                  before.c_str(), routes().c_str(), SheetHost::openCount()));
+                                    actInJs("stackDismissFromPresenter", {0});
+                                    stackHome([this, done](bool) { checkBackUnderSheet(done); });
+                                  });
+                                });
+                              });
+                  });
+                });
+    });
+  }
+
+  void checkBackUnderSheet(Done done) {
+    // A detail screen under a presented controller: the stack's Back is out of reach and its back action does nothing.
+    stackWithDetail([this, done](bool ready) {
+      const double completions = probeNumber("stack.presentCompletions");
+      const auto error = actInJs("stackPresent", {1});
+      waitUntil([completions] { return probeNumber("stack.presentCompletions") == completions + 1 && SheetHost::openCount() == 1 && stackSettled(); },
+                [this, done, ready, error](bool presented) {
+                  const std::string before = routes();
+                  actThroughUia(AppHost::rootWindow()->native().hwnd, L"Back", true, UiaAction::Invoke, [this, done, ready, error, presented, before](UiaResult back) {
+                    auto* stack = stackView();
+                    const bool refused = stack != nullptr && !stack->goBack();
+                    afterMs(400, [this, done, ready, error, presented, before, back, refused] {
+                      const bool reached = back.found && back.hasInvoke && SUCCEEDED(back.invoked);
+                      record("present: under the sheet the stack's Back is out of reach of UI Automation and its back action does nothing",
+                             ready && presented && !reached && refused && routes() == before && SheetHost::openCount() == 1,
+                             format("Back %s%s; goBack %s; routes %s -> %s; %zu sheets", back.found ? "found" : "not found", reached ? " and invoked" : "",
+                                    refused ? "refused" : "popped", before.c_str(), routes().c_str(), SheetHost::openCount()) +
+                                 error);
+                      actInJs("stackDismissFromPresenter", {0});
+                      stackHome([done](bool) { done(); });
+                    });
+                  });
+                });
+    });
+  }
+
+  /** The first XAML element of type `T` under `root` (depth first) that `match` accepts. */
+  template <typename T>
+  static T findXaml(const winrt::Microsoft::UI::Xaml::DependencyObject& root, const std::function<bool(const T&)>& match) {
+    using winrt::Microsoft::UI::Xaml::Media::VisualTreeHelper;
+    if (auto typed = root.try_as<T>(); typed != nullptr && match(typed)) {
+      return typed;
+    }
+    const int32_t count = VisualTreeHelper::GetChildrenCount(root);
+    for (int32_t index = 0; index < count; ++index) {
+      if (auto found = findXaml<T>(VisualTreeHelper::GetChild(root, index), match)) {
+        return found;
+      }
+    }
+    return nullptr;
+  }
+
+  /**
+   References a UI Automation client took before a sheet opened, used once it is up: a tab selected through one goes back
+   (the Stack tab stays and JS hears nothing), while the Stack note field, one of XAML's own controls, still takes a value
+   (the limit PARITY states). Hit-testing through UI Automation at a covered button's centre does not find the button; at a
+   point the dimmed layer alone covers, where the Split tab was found before, it finds the window's unnamed root pane; and
+   a programmatic focus on a tab item under the sheet is moved into the sheet.
+   */
+  void checkHeldUnderSheet(Done done) {
+    stackHome([this, done](bool home) {
+      bringToFront();
+      clearTextFocus();
+      const HWND window = AppHost::rootWindow()->native().hwnd;
+      auto* push = findLabel("Push detail");
+      POINT pushCenter{};
+      if (push != nullptr) {
+        const auto element = push->native().element;
+        pushCenter = screenPoint(element, window, {static_cast<float>(element.ActualWidth() / 2), static_cast<float>(element.ActualHeight() / 2)});
+      }
+      // Over the dimmed layer only: the strip a sheet leaves above itself (24 points), in screen pixels.
+      POINT stripTop{0, 0};
+      ClientToScreen(window, &stripTop);
+      const LONG stripBottom = stripTop.y + static_cast<LONG>(std::lround(24.0 * GetDpiForWindow(window) / 96.0));
+      const bool pushFound = push != nullptr;
+      const std::string before = routes();
+      auto opened = std::make_shared<std::promise<bool>>();
+      runUia(
+          window,
+          [this, opened, pushCenter, stripTop, stripBottom, pushFound](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+            const auto named = [&](const wchar_t* name) {
+              VARIANT value{};
+              value.vt = VT_BSTR;
+              value.bstrVal = SysAllocString(name);
+              auto found = findAll(automation, root, UIA_NamePropertyId, value);
+              return found.empty() ? winrt::com_ptr<IUIAutomationElement>{} : found.front();
+            };
+            const auto hitAt = [&](POINT point) {
+              winrt::com_ptr<IUIAutomationElement> hit;
+              std::string description = "nothing";
+              if (SUCCEEDED(automation.ElementFromPoint(point, hit.put())) && hit != nullptr) {
+                BSTR type = nullptr;
+                std::string typeName;
+                if (SUCCEEDED(hit->get_CurrentLocalizedControlType(&type)) && type != nullptr) {
+                  typeName = narrow(type);
+                  SysFreeString(type);
+                }
+                description = "\"" + elementName(*hit) + "\" (" + typeName + ")";
+              }
+              return description;
+            };
+            // What PARITY says a hit over the dimmed layer alone finds: the window's root pane, which has no name. By control
+            // type, not its localized name.
+            const auto unnamedPaneAt = [&](POINT point) {
+              winrt::com_ptr<IUIAutomationElement> hit;
+              CONTROLTYPEID type = 0;
+              return SUCCEEDED(automation.ElementFromPoint(point, hit.put())) && hit != nullptr && elementName(*hit).empty() &&
+                     SUCCEEDED(hit->get_CurrentControlType(&type)) && type == UIA_PaneControlTypeId;
+            };
+            // Hit-testing finds the button while nothing covers it, so finding something else later means the sheet.
+            const std::string hitBefore = pushFound ? hitAt(pushCenter) : std::string("no Push detail");
+            // Taken while nothing covers them.
+            auto note = named(L"Stack note");
+            auto tab = named(L"Split");
+            if (note == nullptr || tab == nullptr) {
+              return {false, std::string("references taken before the sheet: note ") + (note != nullptr ? "found" : "missing") + ", Split tab " +
+                                 (tab != nullptr ? "found" : "missing")};
+            }
+            // A point the dimmed layer alone will cover that has a covered element under it: the Split tab, where it reaches
+            // into the strip above the sheet. Hit-testing finds that tab there now (the first such point up from the strip's
+            // bottom edge, on the tab's centre line); under the sheet, it must not.
+            RECT tabBounds{};
+            const bool tabMeasured = SUCCEEDED(tab->get_CurrentBoundingRectangle(&tabBounds));
+            POINT dimPoint{(tabBounds.left + tabBounds.right) / 2, 0};
+            std::string dimBefore = "no point of the Split tab in the strip";
+            bool dimOverTab = false;
+            for (LONG y = std::min(stripBottom, tabBounds.bottom) - 2; tabMeasured && !dimOverTab && y > std::max(stripTop.y, tabBounds.top); --y) {
+              dimPoint.y = y;
+              const std::string hit = hitAt(dimPoint);
+              dimOverTab = hit.starts_with("\"Split\"");
+              if (dimOverTab) {
+                dimBefore = hit;
+              }
+            }
+            auto future = opened->get_future();
+            margelo::nitro::windows::enqueueOnUIThread([this, opened] {
+              const double completions = probeNumber("stack.presentCompletions");
+              actInJs("stackPresent", {1});
+              waitUntil(
+                  [completions] {
+                    return probeNumber("stack.presentCompletions") == completions + 1 && SheetHost::openCount() == 1 && stackSettled() && focusedSheetLayer() > 0;
+                  },
+                  [opened](bool met) { opened->set_value(met); });
+            });
+            if (future.wait_for(std::chrono::seconds(60)) != std::future_status::ready || !future.get()) {
+              return {false, "the sheet did not open"};
+            }
+            std::string detail;
+            winrt::com_ptr<IUIAutomationValuePattern> value;
+            HRESULT set = E_NOINTERFACE;
+            if (SUCCEEDED(note->GetCurrentPatternAs(UIA_ValuePatternId, __uuidof(IUIAutomationValuePattern), value.put_void())) && value != nullptr) {
+              BSTR text = SysAllocString(L"Set under a sheet");
+              set = value->SetValue(text);
+              SysFreeString(text);
+            }
+            winrt::com_ptr<IUIAutomationSelectionItemPattern> item;
+            HRESULT selected = E_NOINTERFACE;
+            if (SUCCEEDED(tab->GetCurrentPatternAs(UIA_SelectionItemPatternId, __uuidof(IUIAutomationSelectionItemPattern), item.put_void())) && item != nullptr) {
+              selected = item->Select();
+            }
+            const std::string hitUnder = hitAt(pushCenter);
+            const std::string hitDim = dimOverTab ? hitAt(dimPoint) : std::string("not tested");
+            const bool dimPane = dimOverTab && unnamedPaneAt(dimPoint);
+            detail = std::string("note SetValue ") + format("0x%08lx", static_cast<unsigned long>(set)) + ", Split tab Select " +
+                     format("0x%08lx", static_cast<unsigned long>(selected)) + "; at Push detail's centre " + hitBefore + " before the sheet, " + hitUnder +
+                     " under it; over the dimmed layer alone, at the Split tab (strip " + std::to_string(stripBottom - stripTop.y) + " px, tab top " +
+                     std::to_string(tabBounds.top - stripTop.y) + " px, hit " + (dimOverTab ? std::to_string(dimPoint.y - stripTop.y) + " px" : std::string("nowhere")) +
+                     " down) " + dimBefore + " before the sheet, " + hitDim + " under it (" +
+                     (dimPane ? "the unnamed root pane" : "not the unnamed root pane") + ")";
+            return {pushFound && selected == S_OK && hitBefore.starts_with("\"Push detail\"") && !hitUnder.starts_with("\"Push detail\"") && hitUnder != "nothing" &&
+                        dimOverTab && dimBefore.starts_with("\"Split\"") && dimPane,
+                    detail};
+          },
+          [this, done, home, before](UiaOutcome outcome) {
+            // Time for a tab change or a push that must not come.
+            afterMs(400, [this, done, home, before, outcome] {
+              auto* stack = stackView();
+              const bool stackShown = stack != nullptr && !hiddenInTree(*stack);
+              auto note = stackNote();
+              const std::string text = note != nullptr ? note->getText() : "<no note>";
+              winrt::Microsoft::UI::Xaml::DependencyObject root = AppHost::rootWindow()->native().host;
+              // The tab bar's own selection, not only what the tabs show.
+              auto bar = root == nullptr ? nullptr : findXaml<winrt::Microsoft::UI::Xaml::Controls::SelectorBar>(root, [](const auto&) { return true; });
+              auto selectedItem = bar == nullptr ? nullptr : bar.SelectedItem();
+              const std::string selectedTab = selectedItem == nullptr ? std::string("none") : winrt::to_string(selectedItem.Text());
+              record("present: a tab selected through a UI Automation reference taken before the sheet opened goes back, and UI Automation's "
+                     "hit-testing at a covered button finds the sheet",
+                     home && outcome.ok && stackShown && selectedTab == "Stack" && routes() == before && SheetHost::openCount() == 1,
+                     outcome.detail + format("; the tab bar selects %s; Stack tab %s; routes %s -> %s; the note (XAML's own text box, a limit PARITY states) holds \"%s\"",
+                                             selectedTab.c_str(), stackShown ? "still shown" : "hidden", before.c_str(), routes().c_str(), text.c_str()));
+              // A programmatic focus on a tab item under the sheet.
+              auto item = root == nullptr ? nullptr : findXaml<winrt::Microsoft::UI::Xaml::Controls::SelectorBarItem>(root, [](const auto& candidate) {
+                return candidate.Text() == L"Split";
+              });
+              const bool took = item != nullptr && item.Focus(winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
+              // Looked at once the dispatcher had a turn: a focus change XAML defers would land by then.
+              margelo::nitro::windows::enqueueOnUIThread([this, done, item, took] {
+                waitUntil([] { return focusedSheetLayer() > 0; }, [this, done, item, took](bool kept) {
+                  record("present: focusing a tab item under the sheet (Control.Focus) leaves focus in the sheet", item != nullptr && kept,
+                         format("tab item %s, Focus() %s; focus in sheet layer %d; ", item != nullptr ? "found" : "missing", took ? "true" : "false", focusedSheetLayer()) +
+                             focusDescription() + waited(kept));
+                  if (auto note = stackNote()) {
+                    note->setText("");
+                  }
+                  actInJs("stackDismissFromPresenter", {0});
+                  stackHome([done](bool) { done(); });
+                });
+              });
+            });
+          });
+    });
+  }
+
+  /** A controller dismissed with its animation and presented again at once (its sheet still closing) shows again. */
+  void checkPresentAgainWhileClosing(Done done) {
+    stackHome([this, done](bool home) {
+      const double completions = probeNumber("stack.presentCompletions");
+      const auto error = actInJs("stackPresent", {1});
+      waitUntil([completions] { return probeNumber("stack.presentCompletions") == completions + 1 && SheetHost::openCount() == 1 && stackSettled(); },
+                [this, done, home, completions, error](bool presented) {
+                  const auto againError = actInJs("stackPresentAgain", {});
+                  waitUntil([completions] { return probeNumber("stack.presentCompletions") == completions + 2 && SheetHost::openCount() == 1 && stackSettled(); },
+                            [this, done, home, completions, presented, error, againError](bool again) {
+                              const std::string thrown = probeString("stack.presentError");
+                              record("present: a controller dismissed and presented again while its sheet closes shows again (the close finishes first)",
+                                     home && presented && again && thrown.empty() && labelSheetLayer("Presented 1") > 0,
+                                     format("completions %.0f -> %.0f; %zu sheets; error \"%s\"", completions, probeNumber("stack.presentCompletions"),
+                                            SheetHost::openCount(), thrown.c_str()) +
+                                         error + againError + waited(presented && again));
+                              actInJs("stackDismissFromPresenter", {0});
+                              stackHome([done](bool) { done(); });
+                            });
+                });
+    });
+  }
+
+  /**
+   A present that has to finish a closing sheet first, whose close completion (JS) presents or dismisses: what is checked
+   and which controller presents come after it. Sequence 0: b's close completion presents c, so b goes over c, and the
+   presenter's dismiss closes both. Sequence 1: b presented over p2, b's close completion dismisses p2 at once, so b is
+   presented from the controller itself, and the controller's dismiss closes it. Sequence 2: x presented from p2 while
+   p2's own sheet closes throws (p2's view is leaving the window, and a sheet from it would outlive it out of reach), and
+   x is then presented from the controller, which closes it with its dismiss.
+   */
+  void checkPresentReentrant(Done done, int sequence = 0) {
+    stackHome([this, done, sequence](bool home) {
+      const auto error = actInJs("stackPresentReentrant", {static_cast<double>(sequence)});
+      const auto shown = [sequence] {
+        if (SheetHost::transitionCount() != 0 || !stackSettled()) {
+          return false;
+        }
+        if (sequence == 0) {
+          return SheetHost::openCount() == 2 && labelSheetLayer("Presented 1") > labelSheetLayer("Presented 5") && labelSheetLayer("Presented 5") > 0;
+        }
+        if (sequence == 1) {
+          return SheetHost::openCount() == 1 && labelSheetLayer("Presented 3") > 0 && labelSheetLayer("Presented 2") == 0;
+        }
+        return SheetHost::openCount() == 1 && labelSheetLayer("Presented 7") > 0 && labelSheetLayer("Presented 6") == 0;
+      };
+      waitUntil(shown, [this, done, sequence, home, error](bool met) {
+        const std::string layers =
+            sequence == 0   ? format("c (Presented 5) in sheet layer %d, b (Presented 1) in layer %d", labelSheetLayer("Presented 5"), labelSheetLayer("Presented 1"))
+            : sequence == 1 ? format("p2 (Presented 2) in sheet layer %d, b (Presented 3) in layer %d", labelSheetLayer("Presented 2"), labelSheetLayer("Presented 3"))
+                            : format("p2 (Presented 6) in sheet layer %d, x (Presented 7) in layer %d", labelSheetLayer("Presented 6"), labelSheetLayer("Presented 7"));
+        const size_t open = SheetHost::openCount();
+        const std::string errors = probeString("stack.reentrantErrors");
+        actInJs("stackDismissFromPresenter", {0});
+        waitUntil([] { return SheetHost::openCount() == 0 && SheetHost::transitionCount() == 0; }, [this, done, sequence, home, error, met, layers, open, errors](bool closed) {
+          // Sequence 2 expects one error: x from p2, refused as p2 is no longer shown in a window.
+          const bool errorsAsExpected = sequence == 2 ? errors.find("needs the presenting view controller to be shown in a window") != std::string::npos &&
+                                                            errors.find("; ") == std::string::npos
+                                                      : errors.empty();
+          record(sequence == 0   ? "present: presenting a controller whose sheet closes, while that close's completion presents another, puts it over that one; the "
+                                   "presenter's dismiss closes both"
+                 : sequence == 1 ? "present: presenting a controller whose sheet closes, while that close's completion dismisses its presenter, presents it from the "
+                                   "controller asked; its dismiss closes it"
+                                 : "present: presenting from a controller whose own sheet is closing throws, and leaves the other controller free to be presented "
+                                   "from one that is shown",
+                 home && met && errorsAsExpected && closed,
+                 format("%zu sheets; ", open) + layers + "; errors \"" + errors + "\"" + format("; after the presenter's dismiss %zu sheets", SheetHost::openCount()) +
+                     error + waited(met && closed));
+          // Whatever the run left open goes.
+          actInJs("stackDismissReentrant", {});
+          waitUntil([] { return SheetHost::openCount() == 0 && SheetHost::transitionCount() == 0; }, [this, done, sequence](bool) {
+            if (sequence < 2) {
+              checkPresentReentrant(done, sequence + 1);
+            } else {
+              stackHome([done](bool) { done(); });
+            }
+          });
+        });
+      });
+    });
+  }
+
+  /** From a UI Automation thread: runs `step` on the UI thread and waits (at most a minute) for what it passes on. */
+  static bool stepOnUIThread(std::function<void(std::function<void(bool)>)> step) {
+    auto promise = std::make_shared<std::promise<bool>>();
+    auto future = promise->get_future();
+    margelo::nitro::windows::enqueueOnUIThread([step = std::move(step), promise] { step([promise](bool met) { promise->set_value(met); }); });
+    return future.wait_for(std::chrono::seconds(60)) == std::future_status::ready && future.get();
+  }
+
+  /**
+   What a UI Automation client listening for events hears as sheets cover the window: when the first sheet opens, the
+   root view (the layer under it) loses IsEnabled and its children are invalidated; when a second sheet covers the
+   first, the first sheet's dialog does the same, and gets IsEnabled back when the second closes. (The element above the
+   layers belongs to the XAML island, which no XAML peer raises events for: PARITY says so.)
+   */
+  void checkCoverageEvents(Done done) {
+    stackHome([this, done](bool home) {
+      bringToFront();
+      const HWND window = AppHost::rootWindow()->native().hwnd;
+      runUia(
+          window,
+          [this](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+            // A client that walked the window before the sheets came, as one that holds elements has.
+            VARIANT push{};
+            push.vt = VT_BSTR;
+            push.bstrVal = SysAllocString(L"Push detail");
+            const auto pushes = findAll(automation, root, UIA_NamePropertyId, push);
+            if (pushes.empty()) {
+              return {false, "no \"Push detail\" before the sheets"};
+            }
+            winrt::com_ptr<IUIAutomationCacheRequest> cache;
+            winrt::check_hresult(automation.CreateCacheRequest(cache.put()));
+            cache->AddProperty(UIA_NamePropertyId);
+            auto log = winrt::make_self<UiaEventLog>();
+            // The handlers go on every way out, a check below that throws included (declared after the log, so it runs first).
+            struct RemoveHandlers {
+              IUIAutomation& automation;
+              ~RemoveHandlers() { automation.RemoveAllEventHandlers(); }
+            } removeHandlers{automation};
+            PROPERTYID enabled = UIA_IsEnabledPropertyId;
+            winrt::check_hresult(automation.AddPropertyChangedEventHandlerNativeArray(&root, TreeScope_Subtree, cache.get(), log.get(), &enabled, 1));
+            winrt::check_hresult(automation.AddStructureChangedEventHandler(&root, TreeScope_Subtree, cache.get(), log.get()));
+            winrt::com_ptr<IUIAutomationTreeWalker> walker;
+            winrt::check_hresult(automation.get_RawViewWalker(walker.put()));
+            // The elements "Push detail" is in, up to the window, while nothing covers them: the root view among them.
+            std::vector<winrt::com_ptr<IUIAutomationElement>> ancestors;
+            for (winrt::com_ptr<IUIAutomationElement> node = pushes.front(); node != nullptr;) {
+              winrt::com_ptr<IUIAutomationElement> parent;
+              if (FAILED(walker->GetParentElement(node.get(), parent.put()))) {
+                break;
+              }
+              if (parent != nullptr) {
+                ancestors.push_back(parent);
+              }
+              node = parent;
+            }
+            const auto same = [&](IUIAutomationElement* a, IUIAutomationElement* b) {
+              BOOL equal = FALSE;
+              return a != nullptr && b != nullptr && SUCCEEDED(automation.CompareElements(a, b, &equal)) && equal == TRUE;
+            };
+            const auto describe = [](const std::vector<UiaEventLog::Event>& events) {
+              std::string text;
+              for (const auto& event : events) {
+                text += (text.empty() ? "" : ", ") + (event.sender.empty() ? std::string("(unnamed)") : event.sender) + " " + event.what;
+              }
+              return text.empty() ? std::string("none") : text;
+            };
+            // The events so far, polled until `wanted` holds of them, for up to 10 seconds: they come on UIA's threads.
+            const auto collect = [&](const std::function<bool(const std::vector<UiaEventLog::Event>&)>& wanted) {
+              std::vector<UiaEventLog::Event> events;
+              const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+              while (true) {
+                auto more = log->take();
+                events.insert(events.end(), more.begin(), more.end());
+                if (wanted(events) || std::chrono::steady_clock::now() > deadline) {
+                  return events;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+              }
+            };
+            // Whether `events` hold `what` from an element `match` accepts.
+            const auto has = [](const std::vector<UiaEventLog::Event>& events, const std::string& what, const std::function<bool(IUIAutomationElement*)>& match) {
+              return std::any_of(events.begin(), events.end(), [&](const UiaEventLog::Event& event) { return event.what == what && match(event.element.get()); });
+            };
+            const bool first = stepOnUIThread([this](std::function<void(bool)> then) {
+              actInJs("stackSheet", {});
+              waitUntil([] { return routes() == "StackHome,Sheet" && SheetHost::openCount() == 1 && stackSettled() && SheetHost::transitionCount() == 0; }, then);
+            });
+            // The sheet itself (a dialog), not its header's title of the same name, and the element above the layers.
+            VARIANT name{};
+            name.vt = VT_BSTR;
+            name.bstrVal = SysAllocString(L"Sheet screen");
+            winrt::com_ptr<IUIAutomationElement> dialog;
+            for (const auto& candidate : findAll(automation, root, UIA_NamePropertyId, name)) {
+              if (dialog == nullptr && hasPattern(*candidate, UIA_IsDialogPropertyId)) {
+                dialog = candidate;
+              }
+            }
+            // The root view, or a view in it holding "Push detail": not the window itself.
+            const auto rootView = [&](IUIAutomationElement* element) {
+              return !same(element, &root) && std::any_of(ancestors.begin(), ancestors.end(), [&](const auto& ancestor) { return same(element, ancestor.get()); });
+            };
+            const auto isDialog = [&](IUIAutomationElement* element) { return same(element, dialog.get()); };
+            const auto opened = collect([&](const auto& events) { return has(events, "IsEnabled false", rootView) && has(events, "ChildrenInvalidated", rootView); });
+            const bool second = first && dialog != nullptr && stepOnUIThread([this](std::function<void(bool)> then) {
+              actInJs("stackSmallSheet", {});
+              waitUntil([] { return routes() == "StackHome,Sheet,SmallSheet" && SheetHost::openCount() == 2 && stackSettled() && SheetHost::transitionCount() == 0; }, then);
+            });
+            const auto covered = collect([&](const auto& events) { return has(events, "IsEnabled false", isDialog) && has(events, "ChildrenInvalidated", isDialog); });
+            const bool closed = second && stepOnUIThread([this](std::function<void(bool)> then) {
+              actInJs("stackPop", {});
+              waitUntil([] { return routes() == "StackHome,Sheet" && SheetHost::openCount() == 1 && stackSettled() && SheetHost::transitionCount() == 0; }, then);
+            });
+            const auto uncovered = collect([&](const auto& events) { return has(events, "IsEnabled true", isDialog) && has(events, "ChildrenInvalidated", isDialog); });
+            const bool ok = first && second && closed && has(opened, "IsEnabled false", rootView) && has(opened, "ChildrenInvalidated", rootView) &&
+                            has(covered, "IsEnabled false", isDialog) && has(covered, "ChildrenInvalidated", isDialog) && has(uncovered, "IsEnabled true", isDialog) &&
+                            has(uncovered, "ChildrenInvalidated", isDialog);
+            const auto mark = [](bool heard, const char* what) { return std::string(heard ? what : "no ") + (heard ? "" : what); };
+            // Built without format(): the event lists run past its buffer.
+            std::string detail = std::string("first sheet opened ") + (first ? "yes" : "no") + " (the root view: " +
+                                 mark(has(opened, "IsEnabled false", rootView), "IsEnabled false") + ", " + mark(has(opened, "ChildrenInvalidated", rootView), "ChildrenInvalidated") +
+                                 "): " + describe(opened) + "; second opened " + (second ? "yes" : "no") + " (the first sheet: " +
+                                 mark(has(covered, "IsEnabled false", isDialog), "IsEnabled false") + ", " + mark(has(covered, "ChildrenInvalidated", isDialog), "ChildrenInvalidated") +
+                                 "): " + describe(covered) + "; it closed " + (closed ? "yes" : "no") + " (the first sheet: " +
+                                 mark(has(uncovered, "IsEnabled true", isDialog), "IsEnabled true") + ", " + mark(has(uncovered, "ChildrenInvalidated", isDialog), "ChildrenInvalidated") +
+                                 "): " + describe(uncovered);
+            return {ok, detail};
+          },
+          [this, done, home](UiaOutcome outcome) {
+            record("present: a UI Automation client hears the layer a sheet covers lose IsEnabled with its children invalidated (the root view under the first "
+                   "sheet, the first sheet's dialog under a second), and get IsEnabled back when the covering sheet closes",
+                   home && outcome.ok, outcome.detail);
+            stackHome([done](bool) { done(); });
+          });
+    });
+  }
+
+  /**
+   A pop JS makes, with the JS garbage collected throughout the slide: the screen going out keeps its content until its
+   transition ends (the transition holds it), rather than going blank mid-slide when the runtime finalizes it. Once the
+   slide is over and the garbage collected again, nothing holds the screen any more: what kept it was the transition (and
+   JS's reference, which the counts per sample show going), not a leak. At least one sample must find the transition the
+   only owner, or the slide passed with JS still holding the screen and the hold went untested.
+   */
+  void checkStackPopCollected(Done done, int attempt = 1) {
+    stackWithDetail([this, done, attempt](bool ready) {
+      const std::string name = "stack: a popped screen keeps its content through its slide while the JS garbage is collected, and is released after it";
+      auto* stack = stackView();
+      const auto cards = stack != nullptr ? stack->cards() : decltype(stack->cards()){};
+      if (!ready || cards.size() < 2) {
+        record(name, false, "no detail screen: " + stackState());
+        stackHome([done](bool) { done(); });
+        return;
+      }
+      std::weak_ptr<margelo::nitro::navigation::HybridNavigationScreen> screen = cards.back();
+      auto panel = cards.back()->native().panel;
+      const size_t children = panel.Children().Size();
+      const auto before = NavigationStack::transitionStats();
+      const auto error = actInJs("stackPop", {});
+      auto samples = std::make_shared<size_t>(0);
+      auto blank = std::make_shared<size_t>(0);
+      auto alone = std::make_shared<size_t>(0);
+      auto counts = std::make_shared<std::string>();
+      waitUntil(
+          [panel, before, samples, blank, alone, counts, screen] {
+            collectGarbage();
+            const auto stats = NavigationStack::transitionStats();
+            if (stats.started > before.started && stats.running > 0) {
+              ++*samples;
+              *blank += panel.Children().Size() == 0 ? 1 : 0;
+              // Owners besides the transition: JS's reference until it is collected, the stack's lists.
+              *counts += (counts->empty() ? "" : ",") + std::to_string(screen.use_count());
+              *alone += screen.use_count() == 1 ? 1 : 0;
+            }
+            return stats.started > before.started && stats.running == 0 && atHome();
+          },
+          [this, done, attempt, name, children, samples, blank, alone, counts, screen, error](bool met) {
+            if (met && (*samples == 0 || *alone == 0) && attempt < 3) {
+              // A stall on a slow runner let the whole slide pass between two polls, or the garbage collection JS's
+              // reference waited for: again, as the check needs a sample in the slide with the transition the only owner.
+              checkStackPopCollected(done, attempt + 1);
+              return;
+            }
+            waitUntil(
+                [screen] {
+                  collectGarbage();
+                  return screen.expired();
+                },
+                [this, done, attempt, name, met, children, samples, blank, alone, counts, screen, error](bool released) {
+                  // Built without format() for the owner list, which can run past its buffer.
+                  record(name, met && children > 0 && *samples > 0 && *blank == 0 && *alone > 0 && released,
+                         format("attempt %d; %zu children before; %zu samples during the slide, %zu blank, %zu with the transition the only owner; ", attempt,
+                                children, *samples, *blank, *alone) +
+                             "owners per sample " + (counts->empty() ? std::string("none") : *counts) + "; after it " +
+                             (released ? std::string("released") : format("still %ld owners", screen.use_count())) + error + waited(met && released));
+                  done();
+                });
+          });
+    });
+  }
+
+  void checkStackSheetEscapeTyping(Done done) {
+    stackHome([this, done](bool home) {
+      actAndWait("stackSheet", {}, [] { return routes() == "StackHome,Sheet" && SheetHost::openCount() == 1 && stackSettled() && focusedSheetLayer() > 0 && inputLoaded("Sheet note"); },
+                 [this, done, home](bool open, std::string error) {
+                   auto note = inputWithPlaceholder("Sheet note");
+                   const bool found = note != nullptr;
+                   const bool took = found && note->focus();
+                   const bool focused = found && note->getIsFocused();
+                   const std::string where = focusDescription();
+                   bringToFront();
+                   postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_ESCAPE);
+                   waitUntil(atHome, [this, done, home, open, found, took, focused, where, error](bool met) {
+                     record("stack: Escape closes a sheet while a text field in it is being edited", home && open && focused && met,
+                            format("field %s, focus() %s, focused %s (%s); ", found ? "found" : "missing", took ? "true" : "false", focused ? "yes" : "no", where.c_str()) +
+                                stackState() + error + waited(met));
+                     done();
+                   });
+                 });
+    });
+  }
+
+  void checkStackHeldEscape(Done done) {
+    stackHome([this, done](bool home) {
+      actAndWait("stackSheet", {}, [] { return SheetHost::openCount() == 1 && stackSettled(); }, [this, done, home](bool first, std::string firstError) {
+        actAndWait("stackSmallSheet", {}, [] { return routes() == "StackHome,Sheet,SmallSheet" && SheetHost::openCount() == 2 && stackSettled(); },
+                   [this, done, home, first, firstError](bool second, std::string secondError) {
+                     // Escape held: a press, then key repeats (the previous key state set), then the release.
+                     bringToFront();
+                     const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+                     const LPARAM down = 1 | (static_cast<LPARAM>(MapVirtualKeyW(VK_ESCAPE, MAPVK_VK_TO_VSC)) << 16);
+                     const LPARAM repeat = down | (static_cast<LPARAM>(1) << 30);
+                     PostMessageW(site, WM_KEYDOWN, VK_ESCAPE, down);
+                     PostMessageW(site, WM_KEYDOWN, VK_ESCAPE, repeat);
+                     PostMessageW(site, WM_KEYDOWN, VK_ESCAPE, repeat);
+                     PostMessageW(site, WM_KEYUP, VK_ESCAPE, repeat | (static_cast<LPARAM>(1) << 31));
+                     waitUntil([] { return SheetHost::openCount() <= 1 && stackSettled(); }, [this, done, home, first, second, firstError, secondError](bool closed) {
+                       // The repeats were handled before the first sheet finished closing; JS follows the one dismissal.
+                       waitUntil([] { return routes() == "StackHome,Sheet"; }, [this, done, home, first, second, firstError, secondError, closed](bool) {
+                         // That state is also on the way to a second dismissal: still so a moment later.
+                         afterMs(500, [this, done, home, first, second, firstError, secondError, closed] {
+                           record("stack: a held Escape (key repeats) dismisses the topmost sheet only",
+                                  home && first && second && closed && routes() == "StackHome,Sheet" && SheetHost::openCount() == 1 && stackSettled(),
+                                  stackState() + firstError + secondError + waited(closed));
+                           stackHome([done](bool) { done(); });
+                         });
+                       });
+                     });
+                   });
+      });
+    });
+  }
+
+  /**
+   Posts `key` held: a press, two key repeats (the previous key state set) and the release, with `modifiers` down in the
+   thread's keyboard state meanwhile. `then` runs once `settled` holds (or the wait gives up), with the modifiers up again.
+   */
+  void holdKey(HWND site, UINT key, std::vector<UINT> modifiers, std::function<bool()> settled, std::function<void(bool)> then) {
+    BYTE state[256];
+    GetKeyboardState(state);
+    for (const UINT vk : modifiers) {
+      state[vk] |= 0x80;
+    }
+    SetKeyboardState(state);
+    const LPARAM down = 1 | (static_cast<LPARAM>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC)) << 16);
+    const LPARAM repeat = down | (static_cast<LPARAM>(1) << 30);
+    PostMessageW(site, WM_KEYDOWN, key, down);
+    PostMessageW(site, WM_KEYDOWN, key, repeat);
+    PostMessageW(site, WM_KEYDOWN, key, repeat);
+    PostMessageW(site, WM_KEYUP, key, repeat | (static_cast<LPARAM>(1) << 31));
+    waitUntil(std::move(settled), [modifiers, then = std::move(then)](bool met) {
+      BYTE state[256];
+      GetKeyboardState(state);
+      for (const UINT vk : modifiers) {
+        state[vk] &= 0x7f;
+      }
+      SetKeyboardState(state);
+      then(met);
+    });
+  }
+
+  /** Alt+Left held (key repeats) with focus in the stack, two screens over its home: one pop, not one per repeat. */
+  void checkStackHeldAltLeft(Done done) {
+    stackWithDetail([this, done](bool ready) {
+      actAndWait("stackPush", {}, [] { return occurrences(routes(), "Detail") == 2 && stackSettled() && cardsProblem().empty(); },
+                 [this, done, ready](bool pushed, std::string error) {
+                   bringToFront();
+                   const std::string unready = clearTextFocus();
+                   const bool focused = focusInStack();
+                   holdKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_LEFT, {VK_MENU, VK_LMENU},
+                           [] { return occurrences(routes(), "Detail") < 2 && stackSettled(); },
+                           [this, done, ready, pushed, error, focused, unready](bool popped) {
+                             // One pop is also the state on the way to a second: still so a moment later.
+                             afterMs(500, [this, done, ready, pushed, error, focused, unready, popped] {
+                               const bool once = occurrences(routes(), "Detail") == 1 && stackSettled();
+                               record("stack: a held Alt+Left (key repeats) with focus in the stack pops one screen", ready && pushed && focused && popped && once,
+                                      format("focus moved in %s; ", focused ? "yes" : "no") + stackState() + error + failureDetail(popped && once, unready) +
+                                          waited(popped));
+                               stackHome([done](bool) { done(); });
+                             });
+                           });
+                 });
+    });
+  }
+
+  /**
+   Alt+Left held with focus in the split's detail column, three screens on it: one pop. With three, a second pop is
+   possible (Back pops while two or more are left), so only the once-per-press guard keeps it to one.
+   */
+  void checkSplitHeldAltLeft(Done done) {
+    splitStart([this, done](bool ready) {
+      press(L"Open related item", [this, done, ready](bool first) {
+        waitUntil([] { return occurrences(splitDetails(), "Item") == 2 && splitDetails().starts_with("Item 1,Item 1") && splitBackShown() && splitTopPlaced(); },
+                  [this, done, ready, first](bool one) {
+                    // What the column holds once the hold popped one screen of three.
+                    const std::string two = splitDetails();
+                    press(L"Open related item", [this, done, ready, first, one, two](bool second) {
+                      waitUntil([two] { return occurrences(splitDetails(), "Item") == 3 && splitDetails().starts_with(two + ",") && splitTopPlaced(); },
+                                [this, done, ready, first, one, two, second](bool pushed) {
+                                  bringToFront();
+                                  const std::string unready = clearTextFocus();
+                                  auto root = splitRoot();
+                                  auto back = root == nullptr ? nullptr : root.FindName(L"Back").try_as<winrt::Microsoft::UI::Xaml::Controls::Button>();
+                                  const bool focused = back != nullptr && back.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard);
+                                  const auto atTwo = [two] { return splitAt("Library", two, false) && probeString("split.routes") == "Library," + two; };
+                                  holdKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_LEFT, {VK_MENU, VK_LMENU}, atTwo,
+                                          [this, done, ready, first, one, second, pushed, focused, unready, atTwo](bool popped) {
+                                            // One pop is also the state on the way to a second: still so a moment later.
+                                            afterMs(500, [this, done, ready, first, one, second, pushed, focused, unready, atTwo, popped] {
+                                              const bool once = atTwo();
+                                              record("split: a held Alt+Left (key repeats) with focus in the detail column, three screens on it, pops one",
+                                                     ready && first && one && second && pushed && focused && popped && once,
+                                                     format("pushes %s/%s, three screens %s; focus moved in %s; ", first ? "yes" : "no", second ? "yes" : "no",
+                                                            one && pushed ? "yes" : "no", focused ? "yes" : "no") +
+                                                         splitState() + failureDetail(popped && once, unready) + waited(popped));
+                                              splitStart([done](bool) { done(); });
+                                            });
+                                          });
+                                });
+                    });
+                  });
+      });
+    });
+  }
+
+  void checkStackBackTwice(Done done) {
+    stackWithDetail([this, done](bool ready) {
+      actAndWait("stackPush", {}, [] { return occurrences(routes(), "Detail") == 2 && stackSettled() && cardsProblem().empty(); },
+                 [this, done, ready](bool pushed, std::string error) {
+                   auto* stack = stackView();
+                   const auto stats = NavigationStack::transitionStats();
+                   bool first = false;
+                   bool second = false;
+                   size_t cardsAfter = 0;
+                   bool sliding = false;
+                   if (stack != nullptr && stack->cards().size() == 3) {
+                     const auto before = stack->cards();
+                     // Back twice in a row, before JS removed the first popped screen: the entry point of the Back button,
+                     // the back keys and the mouse's back button, called directly so nothing runs in between.
+                     first = stack->goBack();
+                     second = stack->goBack();
+                     cardsAfter = stack->cards().size();
+                     uint32_t index = 0;
+                     const auto middle = before[1]->native().element;
+                     sliding = stack->transitioning() && stack->native().panel.Children().IndexOf(middle, index) &&
+                               middle.Visibility() == winrt::Microsoft::UI::Xaml::Visibility::Visible;
+                   }
+                   waitUntil(atHome, [this, done, ready, pushed, error, stats, first, second, cardsAfter, sliding](bool met) {
+                     const auto now = NavigationStack::transitionStats();
+                     record("stack: Back twice in a row pops two screens: the second slides out, the first does not show again, JS follows",
+                            ready && pushed && first && second && cardsAfter == 1 && sliding && met && now.animated == stats.animated + 2,
+                            format("pops %s/%s; %zu cards after both; second sliding out %s; transitions animated %zu -> %zu; ", first ? "yes" : "no",
+                                   second ? "yes" : "no", cardsAfter, sliding ? "yes" : "no", stats.animated, now.animated) +
+                                stackState() + error + waited(met));
+                     done();
+                   });
+                 });
+    });
+  }
+
+  void checkStackPopDuringPush(Done done, int attempt = 1) {
+    stackHome([this, done, attempt](bool home) {
+      const auto stats = NavigationStack::transitionStats();
+      const auto error = actInJs("stackPush", {});
+      // The pop goes in the same poll that sees the push sliding in.
+      auto popError = std::make_shared<std::string>();
+      auto popped = std::make_shared<bool>(false);
+      waitUntil(
+          [popError, popped, started = stats.started] {
+            auto* stack = stackView();
+            if (stack != nullptr && stack->transitioning() && topDetail() > 0) {
+              *popError = actInJs("stackPop", {});
+              *popped = true;
+              return true;
+            }
+            // Missed: the push's transition started and ended between two polls (JS's routes change before it starts).
+            return topDetail() > 0 && NavigationStack::transitionStats().started > started && stackSettled();
+          },
+          [this, done, home, stats, error, popError, popped, attempt](bool) {
+            const bool pushing = *popped;
+            if (!pushing && attempt < 3) {
+              // A stall on a slow runner let the push finish before a poll saw it: again, as the check needs a pop mid-push.
+              actInJs("stackPop", {});
+              waitUntil(atHome, [this, done, attempt](bool) { checkStackPopDuringPush(done, attempt + 1); });
+              return;
+            }
+            waitUntil(atHome, [this, done, home, stats, error, popError, pushing, attempt](bool met) {
+              const auto now = NavigationStack::transitionStats();
+              record("stack: a pop while the push still slides in slides the screen out again (it is not taken out first)",
+                     home && pushing && met && now.detached == stats.detached && now.animated >= stats.animated + 2,
+                     format("attempt %d, popped while pushing %s; transitions started %zu -> %zu, animated %zu -> %zu, with a screen missing %zu -> %zu; ", attempt,
+                            pushing ? "yes" : "no", stats.started, now.started, stats.animated, now.animated, stats.detached, now.detached) +
+                         stackState() + error + *popError + waited(met));
+              done();
+            });
+          });
+    });
+  }
+
+  void checkStackFocusAfterPop(Done done) {
+    // Focus in the home screen; two pushes; Alt+Left twice without putting focus anywhere: home again, focus back in its
+    // field.
+    stackHome([this, done](bool home) {
+      bringToFront();
+      auto note = stackNote();
+      const bool noted = note != nullptr && note->focus() && note->getIsFocused();
+      press(L"Push detail", [this, done, home, note, noted](bool pushed) {
+        waitUntil([] { return occurrences(routes(), "Detail") == 1 && stackSettled() && cardsProblem().empty(); }, [this, done, home, note, noted, pushed](bool first) {
+          const std::string afterPush = focusDescription();
+          actAndWait("stackPush", {}, [] { return occurrences(routes(), "Detail") == 2 && stackSettled() && cardsProblem().empty(); },
+                     [this, done, home, note, noted, pushed, first, afterPush](bool second, std::string error) {
+                       bringToFront();
+                       const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+                       pressHolding(site, VK_LEFT, {VK_MENU, VK_LMENU}, [] { return occurrences(routes(), "Detail") == 1 && stackSettled(); },
+                                    [this, done, home, note, noted, pushed, first, second, error, afterPush, site](bool once) {
+                                      bringToFront();
+                                      pressHolding(site, VK_LEFT, {VK_MENU, VK_LMENU}, [note] { return atHome() && note != nullptr && note->getIsFocused(); },
+                                                   [this, done, home, note, noted, pushed, first, second, error, afterPush, once](bool twice) {
+                                                     record("stack: with focus in a screen, push twice, then Alt+Left twice without refocusing: home again, focus "
+                                                            "back in its field",
+                                                            home && noted && pushed && first && second && once && twice,
+                                                            format("note focused %s; after the push focus on %s; Alt+Left popped %s then %s; now ", noted ? "yes" : "no",
+                                                                   afterPush.c_str(), once ? "yes" : "no", twice ? "yes" : "no") +
+                                                                focusDescription() + "; " + stackState() + error);
+                                                     if (note != nullptr) {
+                                                       note->blur();
+                                                     }
+                                                     done();
+                                                   });
+                                    });
+                     });
+        });
+      });
+    });
+  }
+
+  /** The stack inside the Nested screen, or null. */
+  static NavigationStack* innerStackView() {
+    auto* outer = stackView();
+    return dynamic_cast<NavigationStack*>(
+        findView([outer](WinView& view) { return std::string_view(view.typeName()) == "NavigationStack" && &view != static_cast<WinView*>(outer); }));
+  }
+  /** The inner stack shows `count` cards, placed in the window, with no transition running. */
+  static bool innerPlaced(size_t count) {
+    auto* inner = innerStackView();
+    if (inner == nullptr || inner->transitioning() || inner->cards().size() != count) {
+      return false;
+    }
+    const auto cards = inner->cards();
+    return std::all_of(cards.begin(), cards.end(), [](const auto& card) { return SheetHost::inWindow(card->native().element); });
+  }
+
+  void checkStackNestedMouseBack(Done done) {
+    stackHome([this, done](bool home) {
+      // Placed, not only in JS's state: the stacks update once React's commit is over.
+      actAndWait("stackNested", {}, [] { return routes() == "StackHome,Nested" && probeString("stack.innerRoutes") == "InnerHome" && stackSettled() && cardsProblem().empty() && innerPlaced(1); },
+                 [this, done, home](bool nested, std::string nestedError) {
+                   actAndWait("stackInnerPush", {}, [] { return probeString("stack.innerRoutes") == "InnerHome,InnerDetail" && innerPlaced(2); },
+                              [this, done, home, nested, nestedError](bool pushed, std::string pushError) {
+                                const std::string name = "stack: the mouse's back button over a stack inside a stack's screen pops the inner stack only";
+                                auto* inner = innerStackView();
+                                if (!home || !nested || !pushed || inner == nullptr || inner->cards().empty()) {
+                                  record(name, false, "no inner detail to pop: " + stackState() + "; inner " + probeString("stack.innerRoutes") + nestedError + pushError);
+                                  stackHome([done](bool) { done(); });
+                                  return;
+                                }
+                                const POINT point = pointIn(*inner->cards().back(), 0.6, 0.6);
+                                mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}},
+                                          [this, done] { stackHome([done](bool) { done(); }); },
+                                          [this, name](Done next) {
+                                            waitUntil([] { return probeString("stack.innerRoutes") == "InnerHome" && innerPlaced(1) && stackSettled(); },
+                                                      [this, name, next](bool met) {
+                                                        // The outer stack would have popped natively in the same press.
+                                                        auto* outer = stackView();
+                                                        record(name, met && outer != nullptr && outer->cards().size() == 2 && routes() == "StackHome,Nested",
+                                                               stackState() + "; inner " + probeString("stack.innerRoutes") + waited(met));
+                                                        next();
+                                                      });
+                                          });
+                              });
+                 });
+    });
+  }
+
+  void checkPresentKeepsFocus(Done done) {
+    // A field in a sheet's content focused right after the sheet opened (as JS's focus() in an effect) keeps focus: the
+    // sheet takes focus only if nothing in it has it.
+    stackHome([this, done](bool home) {
+      namespace xaml = winrt::Microsoft::UI::Xaml;
+      bringToFront();
+      clearTextFocus();
+      HybridAnimator::overrideAnimationsEnabled(true);
+      auto sheet = SheetHost::create(AppHost::rootView()->native().element);
+      xaml::Controls::TextBox box;
+      box.Width(200);
+      bool took = false;
+      if (sheet != nullptr) {
+        xaml::Controls::Grid content;
+        content.Children().Append(box);
+        sheet->show(content, nullptr, true, nullptr);
+        AppHost::rootWindow()->native().host.UpdateLayout();
+        took = box.Focus(xaml::FocusState::Programmatic);
+      }
+      waitUntil([] { return SheetHost::transitionCount() == 0; }, [this, done, home, sheet, box, took](bool met) {
+        const bool kept = box.FocusState() != winrt::Microsoft::UI::Xaml::FocusState::Unfocused;
+        record("present: a field in a sheet focused right after it opened keeps focus once the sheet is up", home && sheet != nullptr && took && met && kept,
+               format("focus() %s; ", took ? "true" : "false") + focusDescription() + waited(met));
+        if (sheet != nullptr) {
+          sheet->close(false, [sheet] {});
+        }
+        waitUntil([] { return SheetHost::openCount() == 0; }, [done](bool) { done(); });
+      });
+    });
+  }
+
+  void checkPresentLost(Done done) {
+    // The owner of a sheet lets go of it while it opens (a presented controller collected with the screen that presented
+    // it): the opening still completes, then the sheet goes.
+    stackHome([this, done](bool home) {
+      HybridAnimator::overrideAnimationsEnabled(true);
+      auto shown = std::make_shared<bool>(false);
+      bool animating = false;
+      {
+        auto sheet = SheetHost::create(AppHost::rootView()->native().element);
+        if (sheet != nullptr) {
+          winrt::Microsoft::UI::Xaml::Controls::Border content;
+          sheet->show(content, nullptr, true, [shown] { *shown = true; });
+          animating = SheetHost::animatingCount() > 0;
+        }
+      }
+      waitUntil([shown] { return *shown && SheetHost::openCount() == 0 && SheetHost::transitionCount() == 0; }, [this, done, home, shown, animating](bool met) {
+        record("present: a sheet its owner lets go of while it opens still completes the opening, then goes",
+               home && animating && met, format("animating %s; completed %s; %zu sheets open", animating ? "yes" : "no", *shown ? "yes" : "no", SheetHost::openCount()) + waited(met));
+        done();
+      });
+    });
+  }
+
+  void checkPresentShownView(Done done) {
+    stackHome([this, done](bool home) {
+      const auto error = actInJs("stackPresentShown", {});
+      waitUntil([] { return SheetHost::openCount() == 1 && stackSettled(); }, [this, done, home, error](bool met) {
+        const auto message = probeString("stack.presentError");
+        record("present: presenting a controller whose view is shown already (a screen's) throws and leaves the view where it is",
+               home && met && error.empty() && message.find("already shown") != std::string::npos && SheetHost::openCount() == 1 && routes() == "StackHome" &&
+                   cardsProblem().empty() && labelSheetLayer(labelText("Home taps: ")) == 0,
+               format("error \"%s\"; %zu sheets; ", message.c_str(), SheetHost::openCount()) + stackState() + error + waited(met));
+        stackHome([done](bool) { done(); });
+      });
+    });
+  }
+
+  void checkRemovedAnchor(Done done) {
+    // An element taken out of the window: no sheet over the window for it, whatever its XamlRoot says.
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    auto panel = AppHost::rootView()->native().panel;
+    xaml::Controls::Border probe;
+    probe.Width(10);
+    probe.Height(10);
+    panel.Children().Append(probe);
+    panel.UpdateLayout();
+    const bool rootBefore = probe.XamlRoot() != nullptr;
+    const bool createdBefore = SheetHost::create(probe) != nullptr;
+    uint32_t index = 0;
+    if (panel.Children().IndexOf(probe, index)) {
+      panel.Children().RemoveAt(index);
+    }
+    const bool rootAfter = probe.XamlRoot() != nullptr;
+    const bool createdAfter = SheetHost::create(probe) != nullptr;
+    // An element whose XamlRoot is certainly set but which is not in the window's content: one in an open popup. Without
+    // this the check could not fail on a build where removal clears XamlRoot (then the null root alone refuses it).
+    xaml::Controls::Primitives::Popup popup;
+    popup.XamlRoot(panel.XamlRoot());
+    xaml::Controls::Border inPopup;
+    inPopup.Width(10);
+    inPopup.Height(10);
+    popup.Child(inPopup);
+    popup.IsOpen(true);
+    inPopup.UpdateLayout();
+    const bool popupRoot = inPopup.XamlRoot() != nullptr;
+    const bool createdInPopup = SheetHost::create(inPopup) != nullptr;
+    popup.IsOpen(false);
+    popup.Child(nullptr);
+    record("present: an element outside the window's content gets no sheet, also with its XamlRoot set (taken out, or in a popup)",
+           rootBefore && createdBefore && !createdAfter && popupRoot && !createdInPopup,
+           format("XamlRoot set before %s, after removal %s; sheet before %s, after removal %s; in a popup XamlRoot %s, sheet %s", rootBefore ? "yes" : "no",
+                  rootAfter ? "yes" : "no", createdBefore ? "yes" : "no", createdAfter ? "yes" : "no", popupRoot ? "set" : "not set",
+                  createdInPopup ? "made" : "refused"));
+    done();
+  }
+
+  // ------------------------------------------------------------------------------------------- Split
+  // The Split tab (src/SplitExample.tsx): a library in the sidebar, items beside it with an inspector, a placeholder.
+  using NavigationSplit = margelo::nitro::navigation::HybridNavigationSplit;
+
+  static NavigationSplit* splitView() {
+    return dynamic_cast<NavigationSplit*>(findView([](WinView& view) { return std::string_view(view.typeName()) == "NavigationSplit"; }));
+  }
+
+  /** The screen's title, or its first label's text for the placeholder (which has no title). */
+  static std::string screenName(const std::shared_ptr<margelo::nitro::navigation::HybridNavigationScreen>& screen) {
+    if (screen == nullptr) {
+      return "none";
+    }
+    const auto title = screen->getTitle().value_or("");
+    if (!title.empty()) {
+      return title;
+    }
+    std::string text;
+    visit(*screen, [&](WinView& view, double, double) {
+      if (text.empty() && !view.ownText().empty()) {
+        text = view.ownText();
+      }
+    });
+    return text.empty() ? "untitled" : "(" + text + ")";
+  }
+
+  static std::string splitDetails() {
+    auto* split = splitView();
+    std::string result;
+    if (split != nullptr) {
+      for (const auto& screen : split->detailScreens()) {
+        result += (result.empty() ? "" : ",") + screenName(screen);
+      }
+    }
+    return result;
+  }
+
+  static std::string splitState() {
+    auto* split = splitView();
+    if (split == nullptr) {
+      return "no split";
+    }
+    return format("routes %s; sidebar %s (%.0f wide), detail [%s] (%.0f wide), inspector %s (%.0f wide); native %s, JS %s %s; bar \"%s\", Back %s",
+                  probeString("split.routes").c_str(), screenName(split->sidebarScreen()).c_str(), split->sidebarWidth(), splitDetails().c_str(),
+                  split->detailWidth(), split->inspectorInColumn() ? "in its column" : (split->inspectorInSheet() ? "in a sheet" : "hidden"),
+                  split->inspectorWidth(), split->getIsCollapsed() ? "collapsed" : "expanded", probeBool("split.collapsed") ? "collapsed" : "expanded",
+                  probeString("split.displayMode").c_str(), splitBarTitle().c_str(), splitBackShown() ? "shown" : "hidden");
+  }
+
+  static winrt::Microsoft::UI::Xaml::Controls::Grid splitRoot() {
+    auto* split = splitView();
+    return split == nullptr ? nullptr : split->native().element.as<winrt::Microsoft::UI::Xaml::Controls::Grid>();
+  }
+  static std::string splitBarTitle() {
+    auto root = splitRoot();
+    return root == nullptr ? "" : winrt::to_string(root.FindName(L"Title").as<winrt::Microsoft::UI::Xaml::Controls::TextBlock>().Text());
+  }
+  static bool splitNamedShown(const wchar_t* name) {
+    auto root = splitRoot();
+    auto element = root == nullptr ? nullptr : root.FindName(name).try_as<winrt::Microsoft::UI::Xaml::UIElement>();
+    return element != nullptr && element.Visibility() == winrt::Microsoft::UI::Xaml::Visibility::Visible;
+  }
+  static bool splitBackShown() {
+    return splitNamedShown(L"Back");
+  }
+
+  static bool splitAt(const std::string& sidebar, const std::string& details, bool collapsed) {
+    auto* split = splitView();
+    return split != nullptr && screenName(split->sidebarScreen()) == sidebar && splitDetails() == details && split->getIsCollapsed() == collapsed &&
+           probeBool("split.collapsed") == collapsed && SheetHost::transitionCount() == 0;
+  }
+
+  /** The window's content size before the split checks narrow it. */
+  struct {
+    double width = 0;
+    double height = 0;
+  } _splitWide;
+
+  void resizeTo(double width, double height, std::function<void(bool)> then) {
+    AppHost::rootWindow()->resizeClient(width, height);
+    waitUntil([width, height] { return nearSize(AppHost::rootView()->frame(), width, height); }, std::move(then));
+  }
+
+  /** Back to the window's size, the split expanded with the library and only its first item open, as each split check starts. */
+  void splitStart(std::function<void(bool)> then) {
+    HybridAnimator::overrideAnimationsEnabled(true);
+    actInJs("splitPrefersCollapsed", {0});
+    actInJs("splitDisplayMode", {0});
+    actInJs("splitHideInspector", {});
+    resizeTo(_splitWide.width, _splitWide.height, [this, then = std::move(then)](bool) {
+      actInJs("splitShowSidebar", {});
+      actInJs("splitShowDetail", {1});
+      waitUntil([] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1" && splitNamedShown(L"Sidebar"); },
+                then);
+    });
+  }
+
+  void checkSplitShown(Done done) {
+    HybridAnimator::overrideAnimationsEnabled(true);
+    _splitWide.width = AppHost::rootView()->frame().width;
+    _splitWide.height = AppHost::rootView()->frame().height;
+    selectTab(
+        L"Split", [] { return splitView() != nullptr && splitAt("Library", "(Pick an item)", false) && std::abs(splitView()->sidebarWidth() - 224) <= 1; },
+        [this, done](bool met) {
+          auto* split = splitView();
+          record("split: the sidebar shows the first route beside the placeholder, with a sidebar toggle",
+                 met && split != nullptr && std::abs(split->sidebarWidth() - 224) <= 1 && splitNamedShown(L"Toggle") && !splitBackShown() &&
+                     probeString("split.displayMode") == "sidebarBesideDetail",
+                 splitState() + waited(met));
+          done();
+        });
+  }
+
+  void checkSplitDetail(Done done) {
+    press(L"Show item 1", [this, done](bool pressed) {
+      waitUntil([] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1"; }, [this, done, pressed](bool met) {
+        record("split: showDetail (a sidebar button, UIA Invoke) shows the item beside the sidebar, titled in the detail's bar",
+               pressed && met && splitBarTitle() == "Item 1" && !splitBackShown(), splitState() + waited(met));
+        press(L"Open related item", [this, done](bool pressed) {
+          waitUntil([] { return splitDetails().starts_with("Item 1,Item 1") && splitDetails().size() > 7 && splitBackShown(); }, [this, done, pressed](bool met) {
+            record("split: a screen pushed in the detail column shows a Back button", pressed && met, splitState() + waited(met));
+            actThroughUia(AppHost::rootWindow()->native().hwnd, L"Back", true, UiaAction::Invoke, [this, done](UiaResult result) {
+              waitUntil([] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1"; }, [this, done, result](bool met) {
+                record("split: Back (UIA Invoke) pops the detail column's top screen and JS's routes follow",
+                       result.found && result.hasInvoke && met && !splitBackShown(), splitState() + waited(met));
+                done();
+              });
+            });
+          });
+        });
+      });
+    });
+  }
+
+  void checkSplitToggle(Done done) {
+    splitStart([this, done](bool ready) {
+      const auto events = probeString("split.displayModeEvents");
+      press(L"Hide sidebar", [this, done, ready, events](bool pressed) {
+        waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() == 0 && probeString("split.displayMode") == "detailOnly"; },
+                  [this, done, ready, events, pressed](bool met) {
+                    record("split: the toggle (UIA Invoke) hides the sidebar; the display mode becomes detailOnly and onDisplayModeChange hears it",
+                           ready && pressed && met && probeString("split.displayModeEvents").substr(events.size()) == "detailOnly,",
+                           splitState() + "; events " + probeString("split.displayModeEvents").substr(events.size()) + waited(met));
+                    press(L"Show sidebar", [this, done](bool pressed) {
+                      waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() > 0 && probeString("split.displayMode") == "sidebarBesideDetail"; },
+                                [this, done, pressed](bool met) {
+                                  record("split: the toggle shows the sidebar again", pressed && met, splitState() + waited(met));
+                                  done();
+                                });
+                    });
+                  });
+      });
+    });
+  }
+
+  void checkSplitCollapse(Done done) {
+    splitStart([this, done](bool ready) {
+      // Narrower than the sidebar's 180 points and the detail's 320.
+      resizeTo(440, _splitWide.height, [this, done, ready](bool) {
+        waitUntil([] { return splitAt("none", "Library,Item 1", true); }, [this, done, ready](bool met) {
+          record("split: narrower than the sidebar and the detail, it collapses: every route on the detail column's stack, no toggle",
+                 ready && met && splitBackShown() && !splitNamedShown(L"Toggle") && splitBarTitle() == "Item 1", splitState() + waited(met));
+          // The mouse's back button over the detail column pops in the collapsed split too.
+          auto* split = splitView();
+          const auto details = split == nullptr ? std::vector<std::shared_ptr<margelo::nitro::navigation::HybridNavigationScreen>>{} : split->detailScreens();
+          const std::string name = "split: the mouse's back button over the collapsed split pops to the sidebar's screen";
+          if (details.empty()) {
+            record(name, false, splitState());
+            done();
+            return;
+          }
+          const POINT point = pointIn(*details.back(), 0.5, 0.6);
+          mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}}, [this, done] { checkSplitExpand(done); },
+                    [this, name](Done next) {
+                      waitUntil([] { return splitAt("none", "Library", true) && probeString("split.routes") == "Library"; }, [this, name, next](bool met) {
+                        record(name, met && !splitBackShown(), splitState() + waited(met));
+                        next();
+                      });
+                    });
+        });
+      });
+    });
+  }
+
+  void checkSplitExpand(Done done) {
+    actInJs("splitShowDetail", {2});
+    waitUntil([] { return splitAt("none", "Library,Item 2", true); }, [this, done](bool collapsedReady) {
+      resizeTo(_splitWide.width, _splitWide.height, [this, done, collapsedReady](bool) {
+        waitUntil([] { return splitAt("Library", "Item 2", false) && splitNamedShown(L"Sidebar"); }, [this, done, collapsedReady](bool met) {
+          record("split: wide again, it expands: the sidebar's screen back in its column, the item beside it",
+                 collapsedReady && met && splitNamedShown(L"Toggle") && !splitBackShown() && probeString("split.displayMode") == "sidebarBesideDetail",
+                 splitState() + waited(met));
+          done();
+        });
+      });
+    });
+  }
+
+  void checkSplitInspector(Done done) {
+    splitStart([this, done](bool start) {
+      // The sidebar hidden, so the inspector's column leaves the detail its minimum width (checkSplitInspectorFits).
+      actAndWait("splitHideSidebar", {}, [] { auto* split = splitView(); return split != nullptr && split->sidebarWidth() == 0 && split->detailWidth() >= split->frame().width - 1; },
+                 [this, done, start](bool hidden, std::string) {
+      const bool ready = start && hidden;
+      const double detailBefore = splitView() == nullptr ? 0 : splitView()->detailWidth();
+      actAndWait("splitShowInspector", {}, [] { return splitView() != nullptr && splitView()->inspectorInColumn() && probeBool("split.inspector"); },
+                 [this, done, ready, detailBefore](bool shown, std::string error) {
+                   auto* split = splitView();
+                   record("split: the inspector shows in a column at the trailing edge, narrowing the detail",
+                          ready && shown && split != nullptr && std::abs(split->inspectorWidth() - 300) <= 1 &&
+                              std::abs(split->detailWidth() - (detailBefore - 301)) <= 1 && labelSheetLayer("Inspector for item 1") == 0,
+                          format("detail %.0f -> %.0f wide; ", detailBefore, split == nullptr ? 0 : split->detailWidth()) + splitState() + error);
+                   resizeTo(440, _splitWide.height, [this, done](bool) {
+                     waitUntil([] { return splitView() != nullptr && splitView()->getIsCollapsed() && splitView()->inspectorInSheet() && SheetHost::transitionCount() == 0; },
+                               [this, done](bool met) {
+                                 dialogAction(AppHost::rootWindow()->native().hwnd, L"Item details", L"", [this, done, met](DialogResult result) {
+                                   record("split: collapsed, the inspector moves into a sheet (a dialog named after its title)",
+                                          met && result.dialog && labelSheetLayer("Inspector for item 1") > 0, splitState() + result.error + waited(met));
+                                   bringToFront();
+                                   postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_ESCAPE);
+                                   waitUntil([] { return splitView() != nullptr && !splitView()->inspectorInSheet() && !probeBool("split.inspector") &&
+                                                         SheetHost::openCount() == 0 && SheetHost::transitionCount() == 0; },
+                                             [this, done](bool met) {
+                                               record("split: Escape closes the inspector's sheet and the split's inspector-hidden listener tells JS", met,
+                                                      splitState() + waited(met));
+                                               splitStart([done](bool) { done(); });
+                                             });
+                                 });
+                               });
+                   });
+                 });
+      });
+    });
+  }
+
+  void checkSplitPreferences(Done done) {
+    splitStart([this, done](bool ready) {
+      actAndWait("splitPrefersCollapsed", {1}, [] { return splitAt("none", "Library,Item 1", true); }, [this, done, ready](bool met, std::string error) {
+        record("split: collapsed={true} collapses it at any width", ready && met, splitState() + error);
+        actAndWait("splitPrefersCollapsed", {0}, [] { return splitAt("Library", "Item 1", false); }, [this, done](bool met, std::string error) {
+          record("split: collapsed={false} expands it again", met, splitState() + error);
+          actAndWait("splitDisplayMode", {1}, [] { return splitView() != nullptr && splitView()->sidebarWidth() == 0 && probeString("split.displayMode") == "detailOnly"; },
+                     [this, done](bool met, std::string error) {
+                       record("split: displayMode=\"detailOnly\" hides the sidebar", met, splitState() + error);
+                       actAndWait("splitDisplayMode", {0}, [] { return splitView() != nullptr && splitView()->sidebarWidth() > 0; },
+                                  [this, done](bool met, std::string error) {
+                                    record("split: displayMode=\"automatic\" shows it beside the detail", met && probeString("split.displayMode") == "sidebarBesideDetail",
+                                           splitState() + error);
+                                    done();
+                                  });
+                     });
+        });
+      });
+    });
+  }
+
+  void checkSplitInspectorFits(Done done) {
+    // 760 points: the sidebar (224) and the detail (320) fit, so it does not collapse; with the inspector's column (300)
+    // too the detail would get 234. The inspector goes in a sheet; with the sidebar hidden its column fits again.
+    splitStart([this, done](bool ready) {
+      resizeTo(760, _splitWide.height, [this, done, ready](bool) {
+        actAndWait("splitShowInspector", {}, [] {
+          auto* split = splitView();
+          return split != nullptr && !split->getIsCollapsed() && split->inspectorInSheet() && !split->inspectorInColumn() && probeBool("split.inspector") &&
+                 SheetHost::transitionCount() == 0;
+        },
+                   [this, done, ready](bool met, std::string error) {
+                     auto* split = splitView();
+                     record("split: where the inspector's column would leave the detail narrower than its minimum, the inspector shows in a sheet",
+                            ready && met && split != nullptr && split->detailWidth() >= 319,
+                            format("split %.0f wide; ", split == nullptr ? 0.0 : split->frame().width) + splitState() + error + waited(met));
+                     actAndWait("splitHideSidebar", {}, [] {
+                       auto* split = splitView();
+                       return split != nullptr && split->sidebarWidth() == 0 && split->inspectorInColumn() && !split->inspectorInSheet() && SheetHost::openCount() == 0 &&
+                              SheetHost::transitionCount() == 0;
+                     },
+                                [this, done](bool met, std::string error) {
+                                  auto* split = splitView();
+                                  record("split: with the sidebar hidden the inspector's column fits, and the inspector moves back into it",
+                                         met && split != nullptr && split->detailWidth() >= 319 && std::abs(split->inspectorWidth() - 300) <= 1,
+                                         splitState() + error + waited(met));
+                                  actInJs("splitShowSidebar", {});
+                                  waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() > 0 && splitView()->inspectorInSheet() && SheetHost::transitionCount() == 0; },
+                                            [this, done](bool met) {
+                                              record("split: the sidebar shown again, the inspector goes back into a sheet", met, splitState() + waited(met));
+                                              splitStart([done](bool) { done(); });
+                                            });
+                                });
+                   });
+      });
+    });
+  }
+
+  /**
+   The split's sidebar toggle, invoked through a UI Automation reference a client took before the inspector's sheet
+   covered it: the sidebar stays.
+   */
+  void checkSplitToggleUnderSheet(Done done) {
+    splitStart([this, done](bool ready) {
+      // As checkSplitInspectorFits: at 760 points the inspector shows in a sheet, the sidebar and its toggle beside the detail.
+      resizeTo(760, _splitWide.height, [this, done, ready](bool) {
+        bringToFront();
+        runUia(
+            AppHost::rootWindow()->native().hwnd,
+            [this](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+              VARIANT name{};
+              name.vt = VT_BSTR;
+              name.bstrVal = SysAllocString(L"Hide sidebar");
+              const auto found = findAll(automation, root, UIA_NamePropertyId, name);
+              if (found.empty()) {
+                return {false, "no \"Hide sidebar\" toggle before the sheet"};
+              }
+              const auto toggle = found.front();
+              const bool covered = stepOnUIThread([this](std::function<void(bool)> then) {
+                actInJs("splitShowInspector", {});
+                waitUntil(
+                    [] {
+                      auto* split = splitView();
+                      return split != nullptr && split->inspectorInSheet() && probeBool("split.inspector") && SheetHost::openCount() == 1 && SheetHost::transitionCount() == 0;
+                    },
+                    then);
+              });
+              if (!covered) {
+                return {false, "the inspector's sheet did not open"};
+              }
+              winrt::com_ptr<IUIAutomationInvokePattern> invoke;
+              HRESULT invoked = E_NOINTERFACE;
+              if (SUCCEEDED(toggle->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
+                invoked = invoke->Invoke();
+              }
+              return {true, format("the toggle taken before the inspector's sheet opened, invoked under it: 0x%08lx", static_cast<unsigned long>(invoked))};
+            },
+            [this, done, ready](UiaOutcome outcome) {
+              // Time for a sidebar change that must not come.
+              afterMs(400, [this, done, ready, outcome] {
+                auto* split = splitView();
+                const bool kept = split != nullptr && split->sidebarWidth() > 0 && probeString("split.displayMode") == "sidebarBesideDetail";
+                record("split: the sidebar toggle invoked through a UI Automation reference taken before the inspector's sheet covered it does nothing",
+                       ready && outcome.ok && kept, outcome.detail + "; " + splitState());
+                actInJs("splitHideInspector", {});
+                waitUntil([] { return SheetHost::openCount() == 0 && SheetHost::transitionCount() == 0; }, [this, done](bool) { splitStart([done](bool) { done(); }); });
+              });
+            });
+      });
+    });
+  }
+
+  /** The detail column's top screen is placed in the window and shown (the split updates once React's commit is over). */
+  static bool splitTopPlaced() {
+    auto* split = splitView();
+    const auto details = split == nullptr ? std::vector<std::shared_ptr<margelo::nitro::navigation::HybridNavigationScreen>>{} : split->detailScreens();
+    if (details.empty()) {
+      return false;
+    }
+    const auto element = details.back()->native().element;
+    return SheetHost::inWindow(element) && element.Visibility() == winrt::Microsoft::UI::Xaml::Visibility::Visible;
+  }
+
+  void checkSplitHeaderlessBack(Done done) {
+    splitStart([this, done](bool ready) {
+      actAndWait("splitPushHeaderless", {}, [] { return splitDetails().starts_with("Item 1,Item 9") && !splitBackShown() && splitTopPlaced(); },
+                 [this, done, ready](bool pushed, std::string error) {
+                   const std::string name = "split: the mouse's back button pops a detail screen whose header is hidden (no Back button shown)";
+                   auto* split = splitView();
+                   const auto details = split == nullptr ? std::vector<std::shared_ptr<margelo::nitro::navigation::HybridNavigationScreen>>{} : split->detailScreens();
+                   if (!ready || !pushed || details.size() != 2) {
+                     record(name, false, splitState() + error);
+                     splitStart([done](bool) { done(); });
+                     return;
+                   }
+                   const POINT point = pointIn(*details.back(), 0.5, 0.6);
+                   mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}}, done, [this, name](Done next) {
+                     waitUntil([] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1"; }, [this, name, next](bool met) {
+                       record(name, met, splitState() + waited(met));
+                       next();
+                     });
+                   });
+                 });
+    });
+  }
+
+  void checkSplitKeyBack(Done done) {
+    splitStart([this, done](bool ready) {
+      press(L"Open related item", [this, done, ready](bool pressed) {
+        waitUntil([] { return splitDetails().starts_with("Item 1,Item 1") && splitDetails().size() > 7 && splitBackShown(); }, [this, done, ready, pressed](bool pushed) {
+          bringToFront();
+          const std::string unready = clearTextFocus();
+          auto root = splitRoot();
+          auto back = root == nullptr ? nullptr : root.FindName(L"Back").try_as<winrt::Microsoft::UI::Xaml::Controls::Button>();
+          const bool focused = back != nullptr && back.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard);
+          pressHolding(inputSite(AppHost::rootWindow()->native().hwnd), VK_LEFT, {VK_MENU, VK_LMENU},
+                       [] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1"; },
+                       [this, done, ready, pressed, pushed, focused, unready](bool met) {
+                         record("split: Alt+Left with focus in the detail column pops its top screen", ready && pressed && pushed && focused && met,
+                                format("focus moved in %s; ", focused ? "yes" : "no") + splitState() + failureDetail(met, unready) + waited(met));
+                         done();
+                       });
+        });
+      });
+    });
+  }
+
+  /** The scroll view in the split's sidebar screen, or null. */
+  static winrt::Microsoft::UI::Xaml::Controls::ScrollViewer sidebarScroller() {
+    auto* split = splitView();
+    auto screen = split == nullptr ? nullptr : split->sidebarScreen();
+    winrt::Microsoft::UI::Xaml::Controls::ScrollViewer found{nullptr};
+    if (screen != nullptr) {
+      visit(*screen, [&](WinView& view, double, double) {
+        if (found == nullptr && view.native().scroller != nullptr) {
+          found = view.native().scroller;
+        }
+      });
+    }
+    return found;
+  }
+
+  void checkSplitCollapseFocus(Done done) {
+    // A field being edited and a scroll offset in the sidebar, across a collapse and an expansion.
+    splitStart([this, done](bool ready) {
+      auto scroller = sidebarScroller();
+      auto filter = inputWithPlaceholder("Library filter");
+      if (scroller != nullptr) {
+        scroller.ChangeView(nullptr, winrt::Windows::Foundation::IReference<double>{120.0}, nullptr, true);
+      }
+      waitUntil([scroller] { return scroller != nullptr && std::abs(scroller.VerticalOffset() - 120) < 1; }, [this, done, ready, scroller, filter](bool scrolled) {
+        bringToFront();
+        const bool focused = filter != nullptr && filter->focus() && filter->getIsFocused();
+        resizeTo(440, _splitWide.height, [this, done, ready, scroller, filter, scrolled, focused](bool) {
+          waitUntil([] { return splitAt("none", "Library,Item 1", true); }, [this, done, ready, scroller, filter, scrolled, focused](bool collapsed) {
+            const std::string whileCollapsed = focusDescription();
+            resizeTo(_splitWide.width, _splitWide.height, [this, done, ready, scroller, filter, scrolled, focused, collapsed, whileCollapsed](bool) {
+              waitUntil([filter] { return splitAt("Library", "Item 1", false) && splitNamedShown(L"Sidebar") && filter != nullptr && filter->getIsFocused(); },
+                        [this, done, ready, scroller, filter, scrolled, focused, collapsed, whileCollapsed](bool met) {
+                          const double offset = scroller == nullptr ? -1 : scroller.VerticalOffset();
+                          record("split: a field being edited in the sidebar has focus again once the split collapsed and expanded",
+                                 ready && focused && collapsed && met,
+                                 format("focused before %s; while collapsed focus on %s; now ", focused ? "yes" : "no", whileCollapsed.c_str()) + focusDescription() +
+                                     "; " + splitState() + waited(met));
+                          record("split: the sidebar's scroll offset survives collapsing and expanding", ready && scrolled && collapsed && std::abs(offset - 120) < 1,
+                                 format("offset 120 -> %.0f (scrolled %s)", offset, scrolled ? "yes" : "no"));
+                          if (filter != nullptr) {
+                            filter->blur();
+                          }
+                          done();
+                        });
+            });
+          });
+        });
+      });
+    });
+  }
+
+  /**
+   Focus in the sidebar, the split collapsed, then the user moves focus to a field in the detail: when the split expands
+   again, focus stays in that field rather than going back to the sidebar.
+   */
+  void checkSplitFocusMovedWhileCollapsed(Done done) {
+    splitStart([this, done](bool ready) {
+      bringToFront();
+      auto filter = inputWithPlaceholder("Library filter");
+      const bool focused = filter != nullptr && filter->focus() && filter->getIsFocused();
+      resizeTo(440, _splitWide.height, [this, done, ready, filter, focused](bool) {
+        waitUntil([] { return splitAt("none", "Library,Item 1", true) && inputLoaded("Item note"); }, [this, done, ready, filter, focused](bool collapsed) {
+          auto note = inputWithPlaceholder("Item note");
+          const bool moved = note != nullptr && note->focus() && note->getIsFocused();
+          resizeTo(_splitWide.width, _splitWide.height, [this, done, ready, filter, focused, collapsed, note, moved](bool) {
+            waitUntil([] { return splitAt("Library", "Item 1", false) && splitNamedShown(L"Sidebar"); }, [this, done, ready, filter, focused, collapsed, note, moved](bool expanded) {
+              // Time for a focus move back to the sidebar that must not come.
+              afterMs(400, [this, done, ready, filter, focused, collapsed, note, moved, expanded] {
+                const bool stayed = note != nullptr && note->getIsFocused() && (filter == nullptr || !filter->getIsFocused());
+                record("split: focus the user moved to the detail while collapsed stays there when the split expands (the sidebar's field does not take it back)",
+                       ready && focused && collapsed && moved && expanded && stayed,
+                       format("sidebar field focused %s; detail field focused while collapsed %s; now ", focused ? "yes" : "no", moved ? "yes" : "no") +
+                           focusDescription() + "; " + splitState() + waited(collapsed && expanded));
+                if (note != nullptr) {
+                  note->blur();
+                }
+                done();
+              });
+            });
+          });
+        });
+      });
+    });
   }
 
   // ------------------------------------------------------------------------------------------- Images
@@ -4186,7 +6555,8 @@ private:
     auto window = AppHost::rootWindow();
     auto scroller = list->native().scroller;
     scroller.ChangeView(nullptr, 0.0, nullptr, true);
-    waitUntil([scroller] { return scroller.VerticalOffset() == 0; }, [this, done](bool) { touchScrollList(done); });
+    // In front, as pointer input goes only where nothing covers the window.
+    waitUntil([scroller] { return scroller.VerticalOffset() == 0 && bringToFront(); }, [this, done](bool) { touchScrollList(done); });
   }
 
   void touchScrollList(Done done) {
@@ -5369,6 +7739,9 @@ private:
     _finished = true;
     // A reload queued just before the window closes does not run: the host shuts down instead (checkTeardown).
     _reloadsAtExit = AppHost::reloadCount();
+    // The controller presented over the root closes as the window does: the teardown checks its dismissal completed.
+    _dismissAtExitError = actInJs("dismissOverRoot", {1});
+    _dismissAnimatingAtExit = SheetHost::animatingCount() > 0;
     _reloadAtExitError = actInJs("reload", {});
     // The teardown is checked after the runtime is gone (checkTeardown); the exit code is final there.
     AppHost::exit(failures() == 0 ? 0 : 2);
@@ -5384,6 +7757,14 @@ private:
     record("teardown: every animation run completed exactly once, the one still running at exit included",
            animations.started > 0 && animations.completed == animations.started && animations.active == 0,
            format("runs %zu, completed %zu, still held %zu", animations.started, animations.completed, animations.active));
+    const auto completions = margelo::nitro::renderer::HybridViewController::completionStats();
+    record("teardown: every present and dismiss completion ran exactly once, the dismissal animating at exit included",
+           _dismissAtExitError.empty() && _dismissAnimatingAtExit && completions.requested > 0 && completions.run == completions.requested && completions.repeated == 0 &&
+               SheetHost::transitionCount() == 0 && NavigationStack::transitionStats().running == 0,
+           format("dismissal animating at exit %s; taken %zu, run %zu, run again %zu; sheet transitions %zu, stack transitions %zu",
+                  _dismissAnimatingAtExit ? "yes" : "no", completions.requested, completions.run,
+                  completions.repeated, SheetHost::transitionCount(), NavigationStack::transitionStats().running) +
+               _dismissAtExitError);
     record("teardown: a reload queued as the window closed did not run", _reloadAtExitError.empty() && AppHost::reloadCount() == _reloadsAtExit,
            _reloadAtExitError.empty() ? format("reloads %zu -> %zu", _reloadsAtExit, AppHost::reloadCount()) : _reloadAtExitError);
     checkExitCancelledNetworking();
@@ -5505,6 +7886,8 @@ private:
   bool _finished = false;
   size_t _reloadsAtExit = 0;
   std::string _reloadAtExitError;
+  std::string _dismissAtExitError;
+  bool _dismissAnimatingAtExit = false;
   std::vector<Result> _skipped;
   /** The latest gesture or mouse step's injection. */
   Injection _injection;

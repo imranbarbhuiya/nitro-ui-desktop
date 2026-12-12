@@ -108,6 +108,33 @@ export const probeState = {
     /** `startFetchLifetimes`: `running`, then `ready` or why not. */
     lifetimes: '',
   },
+  stack: {
+    /** The routes on the Stack tab's stack, bottom first: `StackHome,Detail 1,Sheet`. */
+    routes: '',
+    /** The home screen's tap count (its state, kept while screens are pushed over it). */
+    homeTaps: 0,
+    /** ViewController.present and dismiss completions, and the error of the latest present that threw. */
+    presentCompletions: 0,
+    dismissCompletions: 0,
+    presentError: '',
+    /** Errors thrown by the presents and dismissals of `stackPresentReentrant` (its completions included), joined. */
+    reentrantErrors: '',
+    /** J presses heard by the home screen's controller and by presented controllers. */
+    screenJ: 0,
+    presentedJ: 0,
+    /** The routes on the stack inside the Nested screen, bottom first: `InnerHome,InnerDetail`. */
+    innerRoutes: '',
+  },
+  split: {
+    /** The routes on the Split tab's split navigator, the sidebar first: `Library,Item 1`. */
+    routes: '',
+    /** What `useSplitView` last told its screens. */
+    collapsed: false,
+    displayMode: '',
+    inspector: false,
+    /** Every display mode `onDisplayModeChange` reported, each followed by a comma. */
+    displayModeEvents: '',
+  },
   images: {
     /** Whether the Images screen shows the test server's images. */
     shown: false,

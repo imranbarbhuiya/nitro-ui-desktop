@@ -1,6 +1,7 @@
 import { Linking } from 'nitro-links'
 import { Platform } from 'nitro-ui-core'
-import { Appearance, Application, Keyboard, type ViewController } from 'nitro-ui-renderer'
+import { createElement } from 'react'
+import { Appearance, Application, Keyboard, renderRoot, Text, ViewController } from 'nitro-ui-renderer'
 import { runNetworkTests, startInFlightNetworking } from './networkTests'
 import { runWindowsNetworkChecks, startFetchLifetimes } from './networkTests/windowsChecks'
 import { probeActions, probeState } from './probeState'
@@ -128,6 +129,20 @@ export function installSelfTestProbe(controller: ViewController): void {
         probeState.input.dismissError = String(error)
       },
     )
+  }
+  // A view controller presented over the root one, and its dismissal, for the reload and the exit to interrupt: each
+  // completion counts in `probeState.stack` (and natively, where the self-test reads it after the runtime is gone).
+  probeActions.presentOverRoot = (animated = 1) => {
+    const other = new ViewController()
+    renderRoot(createElement(Text, { fontSize: 16 }, 'Presented over the root'), other)
+    controller.present(other, animated !== 0, () => {
+      probeState.stack.presentCompletions++
+    })
+  }
+  probeActions.dismissOverRoot = (animated = 1) => {
+    controller.dismiss(animated !== 0, () => {
+      probeState.stack.dismissCompletions++
+    })
   }
   // The networking suite against the test server's ports, and work left open for a reload or the exit to cancel.
   probeActions.networkTests = (port = 0, rawHeadersPort = 0) => {

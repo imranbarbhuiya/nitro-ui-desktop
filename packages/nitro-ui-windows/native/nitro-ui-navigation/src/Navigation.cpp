@@ -1,6 +1,9 @@
 #include "NativeElement.hpp"
+#include "SheetHost.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
+#include <NitroUINavigation/HybridNavigationSplit.hpp>
+#include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUINavigation/HybridNavigationTabs.hpp>
 #include <atomic>
 
@@ -8,12 +11,22 @@ namespace margelo::nitro::navigation {
 
 namespace mux = winrt::Microsoft::UI::Xaml;
 namespace controls = mux::Controls;
+using renderer::SheetHost;
 using renderer::WinView;
 
 // ------------------------------------------------------------------------------------------- Screen
 HybridNavigationScreen::HybridNavigationScreen() : WinView(Kind::Container), _viewController(std::make_shared<renderer::HybridViewController>()) {
   // Like a UIKit screen's systemBackground: the content behind a screen follows the light or dark theme.
   setUsesSystemBackground(true);
+}
+
+const std::shared_ptr<renderer::HybridViewController>& HybridNavigationScreen::controller() {
+  // Not in the constructor: the screen has no shared owner yet there.
+  if (!_controllerLinked) {
+    _controllerLinked = true;
+    _viewController->setShownAs(sharedView());
+  }
+  return _viewController;
 }
 
 void HybridNavigationScreen::setTitle(const std::optional<std::string>& title) {
@@ -40,9 +53,71 @@ std::string HybridNavigationScreen::tabLabel() const {
   return title.empty() ? *_tabBarBadge : title + " (" + *_tabBarBadge + ")";
 }
 
+void HybridNavigationScreen::setHeaderShown(bool headerShown) {
+  if (_headerShown != headerShown) {
+    _headerShown = headerShown;
+    metadataChanged();
+  }
+}
+
+void HybridNavigationScreen::setPresentation(ScreenPresentation presentation) {
+  if (_presentation != presentation) {
+    _presentation = presentation;
+    metadataChanged();
+  }
+}
+
+void HybridNavigationScreen::setHeaderTintColor(const std::optional<double>& color) {
+  if (_headerTintColor != color) {
+    _headerTintColor = color;
+    metadataChanged();
+  }
+}
+
+void HybridNavigationScreen::setSheetAllowedDetents(const std::optional<std::vector<double>>& detents) {
+  _sheetAllowedDetents = detents;
+  metadataChanged();
+}
+
+void HybridNavigationScreen::setSheetInitialDetentIndex(const std::optional<double>& index) {
+  _sheetInitialDetentIndex = index;
+  metadataChanged();
+}
+
+void HybridNavigationScreen::setSheetGrabberVisible(const std::optional<bool>& visible) {
+  _sheetGrabberVisible = visible;
+  metadataChanged();
+}
+
+void HybridNavigationScreen::setSheetCornerRadius(const std::optional<double>& radius) {
+  _sheetCornerRadius = radius;
+  metadataChanged();
+}
+
+std::optional<double> HybridNavigationScreen::sheetDetent() const {
+  if (!_sheetAllowedDetents.has_value() || _sheetAllowedDetents->empty()) {
+    return std::nullopt;
+  }
+  const auto& detents = *_sheetAllowedDetents;
+  // As iOS: an index into the detents, or -1 for the highest; the lowest by default and for an index out of range.
+  const double index = _sheetInitialDetentIndex.value_or(0);
+  if (index == -1) {
+    return detents.back();
+  }
+  if (!(index >= 0 && index < static_cast<double>(detents.size()))) {
+    return detents.front();
+  }
+  return detents[static_cast<size_t>(index)];
+}
+
 void HybridNavigationScreen::metadataChanged() {
-  if (auto tabs = std::dynamic_pointer_cast<HybridNavigationTabs>(parentView())) {
+  const auto parent = parentView();
+  if (auto tabs = std::dynamic_pointer_cast<HybridNavigationTabs>(parent)) {
     tabs->screenMetadataChanged();
+  } else if (auto stack = std::dynamic_pointer_cast<HybridNavigationStack>(parent)) {
+    stack->screenMetadataChanged();
+  } else if (auto split = std::dynamic_pointer_cast<HybridNavigationSplit>(parent)) {
+    split->screenMetadataChanged();
   }
 }
 
@@ -95,6 +170,12 @@ HybridNavigationTabs::HybridNavigationTabs() : WinView(Kind::Container), _listen
   state->selectionChanged = bar.SelectionChanged(winrt::auto_revoke, [raw](controls::SelectorBar const& sender, auto&&) {
     auto* self = raw->owner.load();
     if (self == nullptr || self->_programmaticUpdates > 0) {
+      return;
+    }
+    // Under a sheet the tabs are out of reach: a selection made through a UI Automation reference taken before the sheet
+    // opened is put back, and JS is not told.
+    if (SheetHost::covered(self->_native->element)) {
+      self->applySelection();
       return;
     }
     uint32_t index = 0;

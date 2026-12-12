@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 209 `works`, 17 `Windows equivalent`, 63 `missing`, 19 `partial`, 17 `no-op by design`.
+Totals: 239 `works`, 21 `Windows equivalent`, 33 `missing`, 14 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -154,49 +154,49 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
 | `NavigationScreen` | `constructor` | `works` | Owns a `HybridViewController` and paints the Windows window background for the theme |
-| `NavigationScreen` | `viewController` | `works` | Sized by the tab content area |
-| `NavigationScreen` | `headerShown` | `partial` | Stored: no stack header on Windows yet |
-| `NavigationScreen` | `presentation` | `partial` | Stored: no stack or modal presentation on Windows yet |
+| `NavigationScreen` | `viewController` | `works` | Sized by the tab or stack content area, or by the sheet of a modal screen; shown as the screen, so its key listeners hear keys while the screen shows and it can `present()` |
+| `NavigationScreen` | `headerShown` | `works` | Shows or hides the stack's navigation bar for the top screen, and a modal screen's sheet header (title and Close button) |
+| `NavigationScreen` | `presentation` | `Windows equivalent` | `card` pushes the screen on the stack; `modal` shows it in a sheet over the window (see `ViewController.present()`), each modal over the one before |
 | `NavigationScreen` | `onAndroidBackPress` | `no-op by design` | Android-only |
 | `NavigationScreen` | `androidBackTransition` | `no-op by design` | Android-only |
-| `NavigationScreen` | `title` | `works` | The tab title |
-| `NavigationScreen` | `headerTintColor` | `partial` | Stored: no stack header on Windows yet |
-| `NavigationScreen` | `sharedElementId` | `partial` | Stored: no shared element transitions on Windows yet |
+| `NavigationScreen` | `title` | `works` | The tab title, the stack's navigation bar title, and a sheet's header title and UI Automation name |
+| `NavigationScreen` | `headerTintColor` | `works` | The navigation bar's title and Back button color, and a sheet header's; unset, the theme's |
+| `NavigationScreen` | `sharedElementId` | `works` | On a stack, pushing or popping this screen moves the `SharedElement` with this ID from where it is on one screen to where it is on the other (Translation and Scale, 0.24 s), and the screens change at once as on macOS; without animation effects nothing moves |
 | `NavigationScreen` | `tabBarImage` | `partial` | Stored; the tab bar shows titles only |
 | `NavigationScreen` | `tabBarSFSymbol` | `no-op by design` | iOS-only |
 | `NavigationScreen` | `tabBarBadge` | `Windows equivalent` | Shown after the tab title, as `Title (badge)` |
-| `NavigationScreen` | `sheetAllowedDetents` | `partial` | Stored: no sheets on Windows yet |
-| `NavigationScreen` | `sheetInitialDetentIndex` | `partial` | Stored: no sheets on Windows yet |
-| `NavigationScreen` | `sheetGrabberVisible` | `partial` | Stored: no sheets on Windows yet |
-| `NavigationScreen` | `sheetCornerRadius` | `partial` | Stored: no sheets on Windows yet |
-| `NavigationSharedElement` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSharedElement` | `sharedElementId` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `attachTo()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `removeFromParent()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `isCollapsed` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `addOnCollapsedChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `addOnPopListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `restoreScreens()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `prefersCollapsed` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `preferredDisplayMode` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `displayMode` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `addOnDisplayModeChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `showSidebar()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `hideSidebar()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `preferredSplitBehavior` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `showsSidebarToggle` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `preferredSidebarWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `minimumSidebarWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `maximumSidebarWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `inspectorVisible` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `addOnInspectorHiddenListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `preferredInspectorWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `minimumDetailWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationStack` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationStack` | `attachTo()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationStack` | `removeFromParent()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationStack` | `addOnPopListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationScreen` | `sheetAllowedDetents` | `partial` | The sheet opens at the initial detent's height (a fraction of the window's, at most the window's less 24 points) and follows the window's size; it cannot be dragged to another detent |
+| `NavigationScreen` | `sheetInitialDetentIndex` | `works` | The detent the sheet opens at; `-1` (`'last'`) is the highest, and an index out of range the lowest, as macOS falls back |
+| `NavigationScreen` | `sheetGrabberVisible` | `Windows equivalent` | Shows a grabber at the sheet's top edge; it shows the sheet can be dismissed but does not drag (the sheet has no detents to drag between) |
+| `NavigationScreen` | `sheetCornerRadius` | `works` | The sheet's top corners' radius; unset, the system's overlay corner radius |
+| `NavigationSharedElement` | `constructor` | `works` | A container around the view that moves; a hidden one does not take part |
+| `NavigationSharedElement` | `sharedElementId` | `works` | Matched against the pushed or popped screen's `sharedElementId` |
+| `NavigationSplit` | `constructor` | `works` | A sidebar column, the detail (with a bar: sidebar toggle, Back and title) and an inspector column, as UI Automation landmarks named Sidebar, Detail and Inspector |
+| `NavigationSplit` | `attachTo()` | `works` | As other views |
+| `NavigationSplit` | `removeFromParent()` | `works` | As other views |
+| `NavigationSplit` | `isCollapsed` | `works` | Collapsed when `prefersCollapsed`, or when the split is narrower than the minimum sidebar and detail widths: one column with the sidebar screen at the bottom of its stack. Keyboard focus in the sidebar stays on the same element across collapsing and expanding, unless the user moved it elsewhere while the split was collapsed (then it stays where the user put it), and the sidebar keeps its scroll position |
+| `NavigationSplit` | `addOnCollapsedChangedListener()` | `works` | Called when the split collapses or expands, also on resize |
+| `NavigationSplit` | `addOnPopListener()` | `works` | Called with the count after the Back button, Alt+Left, the Back key or the mouse's back button pops the top detail screen; the keys and the mouse button also pop a screen without a header, and nothing pops while a sheet covers the split |
+| `NavigationSplit` | `restoreScreens()` | `works` | Shows the screens popped natively again when JS keeps them |
+| `NavigationSplit` | `prefersCollapsed` | `works` | One column at any width |
+| `NavigationSplit` | `preferredDisplayMode` | `partial` | `detailOnly` hides the sidebar, `sidebarBesideDetail` and `automatic` show it beside the detail; `sidebarOverDetail` shows it beside the detail too (no overlay sidebar on Windows yet) |
+| `NavigationSplit` | `displayMode` | `works` | `detailOnly` or `sidebarBesideDetail`; not changed while collapsed |
+| `NavigationSplit` | `addOnDisplayModeChangedListener()` | `works` | Called when the sidebar is shown or hidden, by the toggle or `showSidebar()`/`hideSidebar()`, and on expanding |
+| `NavigationSplit` | `showSidebar()` | `works` | No effect while collapsed |
+| `NavigationSplit` | `hideSidebar()` | `works` | No effect while collapsed |
+| `NavigationSplit` | `preferredSplitBehavior` | `partial` | Stored: the sidebar is always beside the detail, never over it |
+| `NavigationSplit` | `showsSidebarToggle` | `works` | The toggle button in the detail's bar, named Hide sidebar or Show sidebar for UI Automation |
+| `NavigationSplit` | `preferredSidebarWidth` | `works` | The sidebar column's width within the minimum and maximum; the column cannot be dragged |
+| `NavigationSplit` | `minimumSidebarWidth` | `works` | Also sets the width the split collapses below, with `minimumDetailWidth` |
+| `NavigationSplit` | `maximumSidebarWidth` | `works` | Caps the sidebar column's width |
+| `NavigationSplit` | `inspectorVisible` | `works` | An inspector column at the trailing edge when the detail keeps its minimum width beside it; otherwise (also while collapsed) a sheet over the window that light dismiss and Escape close |
+| `NavigationSplit` | `addOnInspectorHiddenListener()` | `works` | Called when the user closes the inspector's sheet |
+| `NavigationSplit` | `preferredInspectorWidth` | `works` | The inspector column's width, at least 180 |
+| `NavigationSplit` | `minimumDetailWidth` | `works` | With the minimum sidebar width, the width the split collapses below; it also decides whether the inspector is a column (the detail keeps this width beside it) or a sheet |
+| `NavigationStack` | `constructor` | `Windows equivalent` | A navigation bar (Back button and the top screen's title) above the card screens: the top one shown, the ones below kept with their state. A pushed screen slides in from the trailing edge and a popped one slides out (250 ms), at once when Windows' animation effects are off. Back: the Back button (also UI Automation's Invoke), Alt+Left or the Back key while focus is in the stack, and the mouse's back button over it; one press pops one screen, also with stacks nested in each other, and a back during a transition pops the screen arriving. Keyboard focus goes to the Back button after a push and back to where it was on a screen after the pop. Modal screens show in sheets: Escape, a click outside the sheet or its Close button dismiss them; while one is open, nothing below it pops |
+| `NavigationStack` | `attachTo()` | `no-op by design` | The stack is already in the parent controller's view tree; its modal sheets open once it is in a window |
+| `NavigationStack` | `removeFromParent()` | `works` | Closes the stack's sheets at once |
+| `NavigationStack` | `addOnPopListener()` | `works` | Emits how many screens the user took off the stack: 1 for a back action (the stack pops natively first, as iOS does), and for a dismissed sheet the modal screen and every screen above it |
 | `NavigationTabs` | `constructor` | `Windows equivalent` | A WinUI `SelectorBar` above the selected screen |
 | `NavigationTabs` | `attachTo()` | `no-op by design` | The tabs are already in the parent controller's view tree |
 | `NavigationTabs` | `removeFromParent()` | `no-op by design` | Removing the view from its parent detaches it |
@@ -375,9 +375,9 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ViewController` | `addOnKeyboardInsetChangedListener()` | `no-op by design` | Never emits |
 | `ViewController` | `addOnSafeAreaInsetsChangedListener()` | `no-op by design` | Never emits: a WinUI window has no safe area insets |
 | `ViewController` | `addOnSizeChangedListener()` | `works` | Emits the window content size in points (DIPs) on resize and display scale changes |
-| `ViewController` | `present()` | `missing` | Throws (generated stub member) |
-| `ViewController` | `dismiss()` | `missing` | Throws (generated stub member) |
-| `ViewController` | `addOnKeyPressedListener()` | `Windows equivalent` | Keys pressed while the controller is shown, deepest controller first. `command` and `control` both mean Ctrl; while a text input has focus only Ctrl and Alt shortcuts arrive. AltGr (right Alt, which Windows reports with left Ctrl) is no modifier on layouts that have it, so AltGr+K is K; on layouts without it (US English) left Ctrl with right Alt is Ctrl+Alt |
+| `ViewController` | `present()` | `Windows equivalent` | Shows the controller in a sheet over the window's content, above anything this controller presents already: an in-window overlay with a dimmed layer and a panel rising from the bottom (up to 720 points wide, the window's height less 24). UI Automation sees a dialog; keyboard focus moves into it (unless it is in the sheet already), Tab stays in it, nothing under it can take focus, a click lands on the dimmed layer, and focus goes back where it was on dismissal. Through UI Automation, hit-testing (`ElementFromPoint`) finds the sheet's elements at a point under the sheet and the window's unnamed root pane over the dimmed layer alone, never a covered element; the containers under it (views, tappable views) report not enabled and refuse Invoke; clients hear the change (IsEnabled and children-invalidated events on the root view and on each sheet whose reach changed; none on the element above them, which belongs to the XAML island); a tab or the split's sidebar toggle selected or invoked under it does nothing (the tab selection goes back), and Back reports enabled but does not go back. A text field or scroll view under it whose UI Automation element a client took before the sheet opened still takes a value (and its JS events) or scrolls through that reference: those are XAML's own controls, whose peers this port does not replace. While it is open only controllers in it hear keys (a sheet on macOS is its own key window). Escape (also while typing, as in a WinUI dialog), a click on the dimmed layer or the Close button dismiss it, as a swipe down does on iOS. The completion runs once the opening animation ends (at once with animation effects off), exactly once, also when a reload or the exit interrupts it. Throws for itself, a controller already presented or shown as a screen, or when the presenter is in no window, which includes a presenter whose own sheet is closing (that close finishes first, taking it out of the window, so no sheet is left open from a controller that has gone) |
+| `ViewController` | `dismiss()` | `works` | Closes what this controller presents and everything above it (the bottom sheet animates, the rest go at once), or, when it presents nothing, the sheet it is shown in; with nothing to close the completion runs at once. Exactly once, as for `present()` |
+| `ViewController` | `addOnKeyPressedListener()` | `Windows equivalent` | Keys pressed while the controller is shown, deepest controller first; while a sheet is open, only the controllers in the topmost sheet. `command` and `control` both mean Ctrl; while a text input has focus only Ctrl and Alt shortcuts arrive. AltGr (right Alt, which Windows reports with left Ctrl) is no modifier on layouts that have it, so AltGr+K is K; on layouts without it (US English) left Ctrl with right Alt is Ctrl+Alt |
 | `Window` | `constructor` | `works` | A WinUI 3 `Window` whose content is the controller's view; the default size is 800 × 600 points |
 | `Window` | `screen` | `works` | The window's monitor |
 | `Window` | `makeKeyAndVisible()` | `works` | Calls `Window.Activate()`; a window replacing a minimized one at a runtime reload is shown minimized instead, without activation |
