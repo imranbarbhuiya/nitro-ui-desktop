@@ -166,6 +166,24 @@ describe('cli', () => {
     expect(release.output).toContain("start doesn't take --release")
   })
 
+  test('run takes --server only for a Debug run that launches the app', async () => {
+    const server = ['--server', 'http://127.0.0.1:9000']
+    for (const [option, reason] of [
+      ['--release', 'not with --release'],
+      ['--no-dev-server', 'not with --no-dev-server'],
+      ['--build-only', 'not with --build-only'],
+    ] as const) {
+      const result = await cli('run', option, ...server)
+      expect(result.exitCode).toBe(1)
+      expect(result.output).toContain(`--server goes with a Debug run that launches the app, ${reason}`)
+    }
+  })
+
+  test('the help names NITRO_DEV_SERVER_URL for run and start', async () => {
+    const result = await cli('--help')
+    expect(result.output.match(/NITRO_DEV_SERVER_URL/g)).toHaveLength(2)
+  })
+
   test('rejects options a command does not take', async () => {
     const result = await cli('prepare', '--release')
     expect(result.exitCode).toBe(1)

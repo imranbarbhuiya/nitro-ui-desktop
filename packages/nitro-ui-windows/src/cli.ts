@@ -22,15 +22,17 @@ Commands:
       Verify NitroUI/nitro-core versions, run the Windows nitrogen pass, and stage .nitro/windows (CMake project,
       stubs, Windows App SDK, C++/WinRT projection).
   start [--port <port>]
-      Start the NitroUI dev server with the Windows platform transform, on 127.0.0.1 only. Debug apps' output prints here.
+      Start the NitroUI dev server with the Windows platform transform, on 127.0.0.1 only, on --port, else the port of
+      NITRO_DEV_SERVER_URL, else 8081. Debug apps' output prints here.
       In its terminal, d builds and launches the Windows app and shift+d launches the last build.
   build [--release [--symbols <directory>]] [--arch x64] [--jobs <n>] [--clean]
       Bundle JS and build windows/build/<Debug|Release>/<Name>.exe.
       --symbols writes a Release build's PDB (line tables, for crash dumps) to <directory>, not next to the exe.
   run [--release] [--attach] [--build-only | --skip-build] [--server <url>] [--no-dev-server] [-- <app args...>]
       Build and launch the app, replacing a running instance, and return (alias: windows).
-      A Debug app loads its JS from the dev server (--server, default http://127.0.0.1:8081); --no-dev-server runs
-      the JS bundled into the build. Release apps always run their own bundle.
+      A Debug app loads its JS from the dev server (--server, else NITRO_DEV_SERVER_URL, else http://127.0.0.1:8081),
+      which has to answer before the app launches; --no-dev-server runs the JS bundled into the build. Release apps
+      always run their own bundle, so --server goes with Debug runs that launch the app only.
       --attach stays attached, streaming .nitro/windows/logs/<config>.log, and exits with the app's exit code.
       Also takes build's --arch and --jobs.
   create
@@ -154,6 +156,10 @@ try {
       case 'run':
       case 'windows': {
         if (values['skip-build'] && values['build-only']) throw new Error('Pass either --build-only or --skip-build, not both.')
+        if (values.server !== undefined) {
+          const conflict = values.release ? '--release (Release apps run their own bundle)' : values['no-dev-server'] ? '--no-dev-server' : values['build-only'] ? '--build-only (nothing is launched)' : undefined
+          if (conflict !== undefined) throw new Error(`--server goes with a Debug run that launches the app, not with ${conflict}.`)
+        }
         const { runWindows } = await import('./runApp')
         await runWindows({
           root: root,
