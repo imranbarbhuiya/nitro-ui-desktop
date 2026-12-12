@@ -864,8 +864,15 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
   if (_anchorId.has_value()) {
     scrollToAnchorOnly();
   } else if (shift != 0) {
-    // Where the view is in the content now; the ScrollViewer still has the offset with the shift.
-    scrollProgrammatically(_offset);
+    // Where the view is in the content now; the ScrollViewer still has the offset with the shift. That scroll is a fold
+    // like foldShift's: if the user's motion drops it, resolveFold puts the shift back (with one already on its way, the
+    // two add up, from where the first started).
+    const double from = _offset + shift;
+    if (scrollProgrammatically(_offset) && _pendingOffset.has_value()) {
+      _foldInFlight = _foldInFlight.has_value() ? std::make_pair(_foldInFlight->first, _foldInFlight->second + shift) : std::make_pair(from, shift);
+    } else {
+      _foldInFlight.reset();
+    }
   } else {
     clampOffset();
   }
@@ -1308,6 +1315,41 @@ void HybridListView::userScrolled() {
   _headingToEnd = false;
   _headingToStart = false;
   _scrollBarHeld = false;
+  if (!_foldInFlight.has_value() || _foldCheckQueued) {
+    return;
+  }
+  // resolveFold runs at the next view event, but a motion that moves nothing (a wheel up at offset 0, after a fold at the
+  // wall) brings none. A moment later, with no view event since, the ScrollViewer is where the fold left it or where the
+  // dropped scroll left it: resolved from there.
+  _foldCheckQueued = true;
+  auto timer = std::make_shared<winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer>(
+      winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer());
+  timer->Interval(std::chrono::milliseconds(150));
+  timer->IsRepeating(false);
+  std::weak_ptr<WinView> weak = sharedView();
+  timer->Tick([weak, timer](auto&&, auto&&) mutable {
+    timer->Stop();
+    // The timer held itself through its handler: let go.
+    const auto keep = std::exchange(timer, nullptr);
+    auto self = listOf(weak);
+    if (self == nullptr) {
+      return;
+    }
+    try {
+      self->_foldCheckQueued = false;
+      if (!self->_foldInFlight.has_value() || self->_moving || self->_pendingOffset.has_value()) {
+        return;
+      }
+      const auto& scroller = self->_native->scroller;
+      const double main = self->_horizontal ? scroller.HorizontalOffset() : scroller.VerticalOffset();
+      self->resolveFold(main);
+      self->_offset = main;
+      self->syncVisibleCells();
+    } catch (...) {
+      reportError();
+    }
+  });
+  timer->Start();
 }
 
 void HybridListView::releaseAnchorIfMoved(double offset) {
@@ -1988,9 +2030,18 @@ void HybridListView::resolveFold(double main) {
   _foldInFlight.reset();
   // The user's motion (a wheel notch in the same turn) dropped the fold's scroll before it landed. The ScrollViewer took
   // the fold's offset, or it moves from the one before the fold: then the rows go back to where they were for it (the
-  // shift again, folded at the next rest), so nothing on screen jumps by the shift.
-  if (std::abs(main - from) < std::abs(main - (from - shift)) && _snapshot != nullptr) {
+  // shift again, folded at the next rest), so nothing on screen jumps by the shift. Where the ScrollViewer is now (its
+  // offset before this event's frame) tells the two apart; only if it is at neither does the next frame's offset decide,
+  // by the nearer of the two.
+  const auto& scroller = _native->scroller;
+  const double current = _horizontal ? scroller.HorizontalOffset() : scroller.VerticalOffset();
+  const double landed = from - shift;
+  const bool dropped = std::abs(current - from) <= 0.5               ? true
+                       : std::abs(current - landed) <= 0.5           ? false
+                                                                     : std::abs(main - from) < std::abs(main - landed);
+  if (dropped && _snapshot != nullptr) {
     // `_offset` (the caller sets it) and `_lastSyncOffset` are as before the fold.
+    ++listStats.foldsUndone;
     moveStart(shift);
   }
 }
