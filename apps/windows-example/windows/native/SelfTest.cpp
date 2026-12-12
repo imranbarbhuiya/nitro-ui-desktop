@@ -5385,7 +5385,12 @@ private:
                   metrics.items, metrics.offset, metrics.maxOffset, metrics.contentLength, metrics.viewportLength, static_cast<long long>(metrics.firstVisible),
                   static_cast<long long>(metrics.lastVisible), metrics.blank, metrics.active, metrics.pooled, metrics.outgoing, metrics.mounted, stats.cellsLive,
                   metrics.anchored ? ", anchored" : "") +
-           (metrics.shift != 0 ? format(", start moved by %.1f", metrics.shift) : "") + (metrics.pending ? ", a scroll pending" : "");
+           (metrics.shift != 0 ? format(", start moved by %.1f", metrics.shift) : "") + (metrics.pending ? ", a scroll pending" : "") +
+           (metrics.staleRows > 0 || metrics.fillScheduled
+                ? format(", %zu rows stale (%s, %d renders left this turn; %zu fills queued, %zu run, longest wait %.1f ms)", metrics.staleRows,
+                         metrics.fillScheduled ? "a fill queued" : "no fill queued", metrics.bindBudget, stats.deferredFills, stats.fillsRun,
+                         stats.longestFillWaitMicroseconds / 1000)
+                : "");
   }
 
   static std::string sceneOffsets() {
@@ -6164,33 +6169,102 @@ private:
       // A narrower list: every row binds again for the new width, also within 256 renders a turn.
       const auto narrowed = ListView::stats();
       const auto narrowError = actInJs("listSceneWidth", {240});
-      waitUntil([] { return cellsWide(listOfCount(400), 240) && listSettled(listOfCount(400)); }, [this, done, narrowed, narrowError](bool met) {
+      // Up to 20 s for a slow host; the detail says whether a fill is still queued and how many rows wait, if they never come.
+      waitUntilFor(20'000, [] { return cellsWide(listOfCount(400), 240) && listSettled(listOfCount(400)); }, [this, done, narrowed, narrowError](bool met) {
         auto* list = listOfCount(400);
         const auto after = ListView::stats();
-        record("list: the 400 thin rows bind again for a narrower list over several turns, at most 256 renders in each",
+        record("list: the 400 thin rows bind again for a narrower list over several turns, at most 256 renders in each, the rows in view not waiting at low priority",
                met && narrowError.empty() && after.mostBindsPerTurn <= 256 && after.binds - narrowed.binds >= 400 && list != nullptr &&
-                   list->metrics().active == 400,
-               format("%zu renders, at most %zu in one turn, %zu syncs left rows for the next turn; ", after.binds - narrowed.binds, after.mostBindsPerTurn,
-                      after.deferredFills - narrowed.deferredFills) +
-                   listState(list) + narrowError + waited(met));
-        actInJs("listSceneWidth", {320});
-        waitUntil([] { return cellsWide(listOfCount(400), 320) && listSettled(listOfCount(400)); }, [done](bool) { done(); });
+                   list->metrics().active == 400 && after.urgentFills > narrowed.urgentFills,
+               format("%zu renders, at most %zu in one turn, %zu syncs left rows for the next turn, %zu fills ran (%zu at normal priority), ",
+                      after.binds - narrowed.binds, after.mostBindsPerTurn, after.deferredFills - narrowed.deferredFills, after.fillsRun - narrowed.fillsRun,
+                      after.urgentFills - narrowed.urgentFills) +
+                   format("longest wait for a fill %.1f ms; ", after.longestFillWaitMicroseconds / 1000) + listState(list) + narrowError +
+                   (met ? "" : " (still not there after 20 s)"));
+        // Wider again, and from the first frame after the list left rows for a fill, the UI thread kept busy: a stream of
+        // normal-priority work (each item queues the next, as a busy app's work would come) never leaves the queue empty, so
+        // low-priority work (and the app's timers) wait until it stops. The rows in view, stale until their fill, still render
+        // again in time: that fill does not wait at low priority.
+        namespace media = winrt::Microsoft::UI::Xaml::Media;
+        const auto widened = ListView::stats();
+        const auto busy = std::make_shared<Busy>();
+        busy->goal = [binds = widened.binds] {
+          auto* list = listOfCount(400);
+          return list != nullptr && ListView::stats().binds - binds >= 400 && list->metrics().staleRows == 0 && !list->metrics().fillScheduled;
+        };
+        busy->frames = media::CompositionTarget::Rendering([busy, fills = widened.deferredFills](auto&&, auto&&) {
+          if (busy->started == 0 && !busy->stop && ListView::stats().deferredFills > fills) {
+            busy->started = GetTickCount64();
+            busy->until = busy->started + 5'000;
+            spin(busy);
+          }
+        });
+        const auto widenError = actInJs("listSceneWidth", {320});
+        // Polled from the stream itself too (a timer's tick waits behind it): met only while the stream ran.
+        waitUntilFor(15'000, [busy] { return busy->started != 0 && (busy->met || GetTickCount64() >= busy->until); }, [this, done, widened, widenError, busy](bool) {
+          busy->stop = true;
+          media::CompositionTarget::Rendering(busy->frames);
+          const bool met = busy->met;
+          auto* list = listOfCount(400);
+          const auto after = ListView::stats();
+          record("list: with the UI thread kept busy by normal-priority work once rows wait for a fill, the 400 thin rows still render again for a wider "
+                 "list within 5 s",
+                 busy->started != 0 && met && widenError.empty() && after.mostBindsPerTurn <= 256 && after.binds - widened.binds >= 400,
+                 format("%s, %zu busy items ran, %s; %zu renders, %zu fills queued, %zu ran (%zu at normal priority); ",
+                        busy->started != 0 ? "the stream started" : "no fill was queued, so the stream never started", busy->spins,
+                        met ? format("the rows rendered again after %llu ms of it", busy->metAfter).c_str() : "the rows not rendered again while it ran",
+                        after.binds - widened.binds, after.deferredFills - widened.deferredFills, after.fillsRun - widened.fillsRun,
+                        after.urgentFills - widened.urgentFills) +
+                     listState(list) + widenError);
+          // Back at rest before the next step, whatever happened.
+          waitUntil([] { return cellsWide(listOfCount(400), 320) && listSettled(listOfCount(400)); }, [done](bool) { done(); });
+        });
       });
     });
   }
 
+  struct Busy {
+    bool stop = false;
+    ULONGLONG until = 0;
+    size_t spins = 0;
+    /** Checked every 50 items; once true, the stream stops and `metAfter` says how long it took (ms). */
+    std::function<bool()> goal;
+    bool met = false;
+    ULONGLONG started = 0;
+    ULONGLONG metAfter = 0;
+    winrt::event_token frames{};
+  };
+
+  /** Keeps a normal-priority item in the UI thread's queue until `busy` stops (or its time is up). */
+  static void spin(const std::shared_ptr<Busy>& busy) {
+    if (busy->stop || GetTickCount64() >= busy->until) {
+      return;
+    }
+    if (busy->spins % 50 == 0 && busy->goal && busy->goal()) {
+      busy->met = true;
+      busy->metAfter = GetTickCount64() - busy->started;
+      return;
+    }
+    ++busy->spins;
+    winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Normal,
+                                                                                         [busy] { spin(busy); });
+  }
+
   void checkListCellCap(Done done) {
     // 2,000 rows a tenth of a point high, all in view: the list keeps at most 512 cells, for the rows nearest the start.
-    sceneKindStart(8, 2'000, 20'000, [this, done](bool shown, std::string error) {
+    const auto before = ListView::stats();
+    sceneKindStart(8, 2'000, 20'000, [this, done, before](bool shown, std::string error) {
       waitUntil(
           [] {
             auto* list = listOfCount(2'000);
             return list != nullptr && listSettled(list) && list->metrics().active == 512;
           },
-          [this, done, shown, error](bool met) {
+          [this, done, shown, error, before](bool met) {
             auto* list = listOfCount(2'000);
             const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
             const auto stats = ListView::stats();
+            // Each of the 512 rows rendered once: none of the rows over the cap rendered into a cell and gave it up again.
+            const size_t renders = stats.binds - before.binds;
             const bool nearest = list != nullptr && list->cellAt(0) != nullptr && list->cellAt(511) != nullptr && list->cellAt(512) == nullptr;
             std::string cells;
             for (const size_t index : {size_t{0}, size_t{100}, size_t{511}}) {
@@ -6202,8 +6276,11 @@ private:
               }
             }
             record("list: 2,000 rows a tenth of a point high, all in view, get at most 512 cells, the rows nearest the start, and no more renders",
-                   shown && met && metrics.active == 512 && metrics.overCap == 2'000 - 512 && metrics.blank == 0 && stats.mostActive <= 512 && nearest,
-                   format("%zu rows in view without a cell over the cap, at most %zu cells at once in any list; ", metrics.overCap, stats.mostActive) + cells +
+                   shown && met && metrics.active == 512 && metrics.overCap == 2'000 - 512 && metrics.blank == 0 && stats.mostActive <= 512 && nearest &&
+                       renders <= 512,
+                   format("%zu renders, %zu rows in view without a cell over the cap, at most %zu cells at once in any list; ", renders, metrics.overCap,
+                          stats.mostActive) +
+                       cells +
                        listState(list) + error + waited(met));
             done();
           });
@@ -9778,7 +9855,9 @@ private:
   void checkListsReleased() {
     const auto stats = margelo::nitro::renderer::HybridListView::stats();
     record("teardown: every list cell was released and no list animation is left running", stats.cellsLive == 0 && stats.animationsRunning == 0,
-           format("cells created %zu, live %zu; list animations %zu, running %zu", stats.cellsCreated, stats.cellsLive, stats.animations, stats.animationsRunning));
+           format("cells created %zu, live %zu; list animations %zu, running %zu; ", stats.cellsCreated, stats.cellsLive, stats.animations, stats.animationsRunning) +
+               format("fills queued %zu, run %zu, %zu at normal priority, longest wait %.1f ms", stats.deferredFills, stats.fillsRun, stats.urgentFills,
+                      stats.longestFillWaitMicroseconds / 1000));
   }
 
   size_t failures() const {
