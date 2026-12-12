@@ -1010,6 +1010,12 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
     std::erase_if(_measured, [&target](const auto& entry) { return !target.indexOf(entry.first).has_value(); });
   }
 
+  // Rows above the view that the new snapshot sized differently moved the content's start (compensate): with the view
+  // at the start, no gap shows above the first row, whether or not anything scrolls next.
+  if (!_anchorId.has_value()) {
+    foldAtStartNow();
+  }
+
   if (animate && (!outgoing.empty() || !inserted.empty() || !moved.empty())) {
     _outgoing = std::move(outgoing);
     const int animationGeneration = ++_animationGeneration;
@@ -1142,6 +1148,8 @@ void HybridListView::updateContentLayout(bool crossAxisChanged) {
   } else {
     clampOffset();
     syncVisibleCells();
+    // Rows bound again for the new width moved the content's start (compensate): no gap at the start.
+    foldAtStartNow();
   }
 }
 
@@ -1184,7 +1192,7 @@ void HybridListView::cellResized(ListCellView& view, double previousWidth, doubl
       self->updateContentSize();
       if (self->_anchorId.has_value()) {
         self->alignToAnchor(false);
-      } else if (!self->foldAtStart()) {
+      } else if (!self->foldAtStartNow()) {
         // (A row partly above the view that measured shorter can leave a gap above the first row: folded.)
         self->syncVisibleCells();
       }
@@ -1196,6 +1204,7 @@ void HybridListView::cellResized(ListCellView& view, double previousWidth, doubl
 
 // ------------------------------------------------------------------------------------------- Scrolling
 void HybridListView::viewChanging(double x, double y, bool towardStart, bool towardEnd) {
+  _moving = true;
   if (_pendingOffset.has_value()) {
     return;
   }
@@ -1220,6 +1229,9 @@ void HybridListView::viewChanging(double x, double y, bool towardStart, bool tow
 
 void HybridListView::viewChanged(double x, double y, bool final) {
   const double main = _horizontal ? x : y;
+  if (final) {
+    _moving = false;
+  }
   if (_pendingOffset.has_value()) {
     if (final) {
       if (std::abs(main - *_pendingOffset) <= landing(*_pendingOffset)) {
@@ -1487,6 +1499,10 @@ void HybridListView::scheduleFill() {
             self->alignToAnchor(false);
           }
           self->syncVisibleCells();
+          if (!self->_anchorId.has_value()) {
+            // The rows bound now may have moved the content's start (compensate).
+            self->foldAtStartNow();
+          }
         } catch (...) {
           reportError();
         }
@@ -1859,11 +1875,27 @@ bool HybridListView::foldAtStart(bool scroll) {
     if (!gap) {
       return false;
     }
-    // The rows go up to the content's start under the view in this frame (no gap shows); the motion, heading for the
-    // start, goes on to it, and ViewChanged takes the view to the first row if it stops short.
-    foldShift(false);
+    // In a motion: the shift shrinks to where the view is, so the first row stays at the view's top in this frame and
+    // every later one, as at a real start; the view never jumps to the rows the whole shift would bring under it. The
+    // motion ends at the content's start with the shift gone, or short of it, where the fold at rest (settleShift) takes
+    // the rest with the view, nothing moving on screen.
+    const double held = std::max(0.0, _offset - leadingPadding());
+    const double delta = held - _shift;
+    ++listStats.foldsAtStart;
+    ++listStats.startPins;
+    if (held == 0) {
+      ++listStats.shiftsFolded;
+    }
+    moveStart(delta);
+    // The view is where it was in the content; the rows moved under it.
+    _lastSyncOffset -= delta;
+    if (held == 0 && !_anchorId.has_value() && _offset <= 0.5) {
+      scrollProgrammatically(0);
+    }
+    syncVisibleCells(false);
     return true;
   }
+  ++listStats.foldsAtStart;
   if (gap || _headingToStart) {
     // At the first row, as at a real start; Home and a scroll bar taken to the start go there anyway.
     foldShift(false);
@@ -1874,6 +1906,10 @@ bool HybridListView::foldAtStart(bool scroll) {
     foldShift(true);
   }
   return true;
+}
+
+bool HybridListView::foldAtStartNow() {
+  return foldAtStart(!_moving);
 }
 
 void HybridListView::moveStart(double delta) {

@@ -2,6 +2,7 @@
 #include <NitroUIRenderer/HybridContainerView.hpp>
 #include <NitroUIRenderer/HybridListViewStub.hpp>
 #include <NitroUIRenderer/WinView.hpp>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -120,6 +121,12 @@ public:
     double shift = 0;
     /** Whether a programmatic scroll has not landed yet. */
     bool pending = false;
+    /** Whether a fill (the rows a sync left for the next turn) is queued and has not run yet. */
+    bool fillScheduled = false;
+    /** Rows with a cell that still shows the row as it was, or as bound for another width (bound again by a fill). */
+    size_t staleRows = 0;
+    /** Row renders left in this turn of the UI thread (the budget comes back on the next turn). */
+    int bindBudget = 0;
   };
   Metrics metrics() const;
   bool horizontal() const {
@@ -158,6 +165,22 @@ public:
     size_t mostActive = 0;
     /** Times the content's start went back to its place (see compensate in ListView.cpp). */
     size_t shiftsFolded = 0;
+    /**
+     Folds foldAtStart made, the view at the content's start with the start moved (a gap, or rows no scroll reaches),
+     the steps of the first row held at the view's top during a motion included. Not the fold at rest away from the start.
+     */
+    size_t foldsAtStart = 0;
+    /** Of those, the frames of a motion in which the first row was held at the view's top (the gap shrunk to the view). */
+    size_t startPins = 0;
+    /** Folds whose scroll the user's motion dropped, undone (the rows went back with the shift). */
+    size_t foldsUndone = 0;
+    /** Fills queued at normal priority (rows in view waiting), and the longest wait from queueing to running, in µs. */
+    size_t urgentFills = 0;
+    double longestFillWaitMicroseconds = 0;
+    /** Fills that ran (each queued one runs once, unless its list went away). */
+    size_t fillsRun = 0;
+    /** Snapshots applied during a motion that kept the shift (the rows down to the view unchanged): no scroll. */
+    size_t shiftsKept = 0;
   };
   static Stats stats();
   static void resetSyncTiming();
@@ -185,6 +208,12 @@ private:
   void syncVisibleCells(bool atRest = true);
   /** Another sync on the next turn: the last one spent its budget of row renders. */
   void scheduleFill();
+  /** Whether a row in view has no cell or shows a stale row. */
+  bool rowsInViewWaiting() const;
+  /** Whether `target` has the rows 0 to `last` as `previous` has them: same ids, versions, sizes and types. */
+  bool rowsKept(const list::Snapshot& previous, const list::Snapshot& target, size_t last) const;
+  /** Frees a cell kept for a row outside the viewport (the farthest), for a row in view at the cap on cells. */
+  bool freeOverscanCell();
   /** Gives the list its budget of row renders for this turn of the UI thread, once per turn. */
   void armTurn();
   void recycleOutside(const std::optional<Range>& range);
@@ -228,6 +257,8 @@ private:
    moving the rows; the rest waits for ViewChanged.
    */
   bool foldAtStart(bool scroll = true);
+  /** foldAtStart for a change made outside the view's events (a bind, a resize): without scrolling while the view moves. */
+  bool foldAtStartNow();
   /** The content's start goes back to its place; the view goes with the rows (`keepView`) or stays. */
   void foldShift(bool keepView);
   /** Moves the content's start and the rows by `delta`, not the view. */
@@ -328,6 +359,12 @@ private:
   bool _scrollBarHeld = false;
   /** A fold's scroll (foldShift keeping the view) on its way: the offset before it, and the shift folded. */
   std::optional<std::pair<double, double>> _foldInFlight;
+  /** A check of `_foldInFlight` is queued (userScrolled): the user's motion may not move the view, as at offset 0. */
+  bool _foldCheckQueued = false;
+  /** The ScrollViewer moves (ViewChanging came, ViewChanged with its final view has not). */
+  bool _moving = false;
+  /** When the fill on its way was queued, for Stats::longestFillWaitMicroseconds. */
+  std::chrono::steady_clock::time_point _fillQueuedAt{};
 };
 
 } // namespace margelo::nitro::renderer
