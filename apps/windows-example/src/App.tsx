@@ -8,6 +8,7 @@ import logo from './assets/logo.svg'
 import { GesturesScreen } from './GesturesScreen'
 import { ImagesScreen } from './ImagesScreen'
 import { InputScreen } from './InputScreen'
+import { ListExample } from './ListExample'
 import { MotionScreen } from './MotionScreen'
 import { NestingScreen } from './NestingScreen'
 import { probeActions, probeState } from './probeState'
@@ -33,6 +34,7 @@ export function App() {
         <Tab.Screen name="Images" component={ImagesScreen} />
         <Tab.Screen name="Stack" component={StackExample} />
         <Tab.Screen name="Split" component={SplitExample} />
+        <Tab.Screen name="List" component={ListExample} />
       </Tab.Navigator>
     </NavigationContainer>
   )
