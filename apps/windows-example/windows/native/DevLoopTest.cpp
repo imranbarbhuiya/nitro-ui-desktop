@@ -8,6 +8,8 @@
 //             a test run, and the dev downloads' counters at exit.
 //   launcher  Launched against a port nothing listens on: the dev server launcher shows the error, a URL typed through
 //             UI Automation connects, and the app loads.
+//   cli       Launched by `nitro-ui-windows run --attach --server <url>` rather than directly: run passes the server it
+//             was given and the app arguments after `--`, and the app loads from that server.
 //
 // What only the script can do (edit src/DevLoopProbe.tsx, stop and start the dev server) the app asks for with a
 // `NITRO_DEV_TEST_REQUEST <n> <action>` line on stdout; the script writes `ack-<n>` into NITRO_WINDOWS_DEV_TEST_DIR when it
@@ -240,18 +242,25 @@ void postKey(HWND target, UINT key) {
   PostMessageW(target, WM_KEYUP, key, keyData(key) | kWasDown | (static_cast<LPARAM>(1) << 31));
 }
 
+enum class Mode { App, Launcher, Cli };
+
 class DevLoopTest {
 public:
   using Done = std::function<void()>;
   using Step = std::function<void(Done)>;
 
-  explicit DevLoopTest(bool launcherMode) : _launcherMode(launcherMode) {}
+  explicit DevLoopTest(Mode mode) : _mode(mode) {}
 
   void start() {
     _directory = env(L"NITRO_WINDOWS_DEV_TEST_DIR");
     _serverURL = winrt::to_string(env(L"NITRO_WINDOWS_DEV_TEST_SERVER"));
     _stubURL = winrt::to_string(env(L"NITRO_WINDOWS_DEV_TEST_STUB_SERVER"));
-    if (_launcherMode) {
+    if (_mode == Mode::Cli) {
+      _steps = {
+          [this](Done done) { checkLaunchedByRun(std::move(done)); },
+          [this](Done done) { checkLoaded(std::move(done)); },
+      };
+    } else if (_mode == Mode::Launcher) {
       _steps = {
           [this](Done done) { checkServerAddresses(std::move(done)); },
           [this](Done done) { checkLauncherError(std::move(done)); },
@@ -475,6 +484,20 @@ private:
         then(met);
       });
     });
+  }
+
+  // ----------------------------------------------------------------------------------------------- cli mode
+  /** `run` launched this process with the server it was given, the app arguments after `--`, and its console. */
+  void checkLaunchedByRun(Done done) {
+    const std::wstring commandLine = GetCommandLineW();
+    const std::wstring expected = L" -NitroUIDevServerURL " + std::wstring(winrt::to_hstring(_serverURL)) + L" -NitroUITestRun YES";
+    const bool attached = env(L"NITRO_WINDOWS_ATTACH_CONSOLE") == L"1";
+    const auto tail = commandLine.find(L" -NitroUIDevServerURL ");
+    record("cli: run launches the app with the server it was given, then the arguments after --",
+           commandLine.ends_with(expected) && attached,
+           format("arguments \"%s\", attached to run's console: %s", tail == std::wstring::npos ? "(no server argument)" : winrt::to_string(commandLine.substr(tail + 1)).c_str(),
+                  attached ? "yes" : "no"));
+    done();
   }
 
   // ----------------------------------------------------------------------------------------------- app mode
@@ -1213,7 +1236,7 @@ private:
         });
   }
 
-  const bool _launcherMode;
+  const Mode _mode;
   std::wstring _directory;
   std::string _serverURL;
   /** The script's stub server: a dev client that does nothing, and app.js answering a build error with wrong field types. */
@@ -1229,11 +1252,11 @@ private:
 
 const bool registered = [] {
   const auto mode = env(L"NITRO_WINDOWS_DEV_TEST");
-  if (mode != L"app" && mode != L"launcher") {
+  if (mode != L"app" && mode != L"launcher" && mode != L"cli") {
     return false;
   }
   // Lives until the process exits: the teardown hook runs after everything else is gone.
-  static DevLoopTest test(mode == L"launcher");
+  static DevLoopTest test(mode == L"launcher" ? Mode::Launcher : mode == L"cli" ? Mode::Cli : Mode::App);
   if (mode == L"launcher") {
     AppHost::onStarted([] { test.start(); });
   } else {

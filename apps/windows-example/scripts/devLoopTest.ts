@@ -1,11 +1,12 @@
 // The dev loop test: runs `nitro-ui-windows start` on a free loopback port and the Debug build against it (see
 // windows/native/DevLoopTest.cpp for the checks the app makes).
 //
-//   bun scripts/devLoopTest.ts [--out <directory>] [--only app|launcher]
+//   bun scripts/devLoopTest.ts [--out <directory>] [--only app|cli|launcher]
 //
 // Needs a Debug build (`bun run build`). It checks that the dev server listens on 127.0.0.1 only, answers the app's
-// requests (edit src/DevLoopProbe.tsx, break and fix it, stop and restart the dev server), then launches the app
-// against a port nothing listens on to check the launcher. src/DevLoopProbe.tsx is put back and every process it
+// requests (edit src/DevLoopProbe.tsx, break and fix it, stop and restart the dev server), launches the app once more
+// through `nitro-ui-windows run --attach --server` as a developer would, then launches it against a port nothing
+// listens on to check the launcher. src/DevLoopProbe.tsx is put back and every process it
 // started is stopped on every exit path. Exits 0 when every check passed.
 import { spawn, spawnSync, type Subprocess } from 'bun'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -19,12 +20,16 @@ const probe = join(app, 'src', 'DevLoopProbe.tsx')
 /** The record `start` keeps while its dev server runs (see devServerMarker.ts in desktop-tooling). */
 const marker = join(app, '.nitro', 'windows', 'dev-server.json')
 const { values } = parseArgs({ options: { out: { type: 'string' }, only: { type: 'string' } } })
-if (values.only !== undefined && values.only !== 'app' && values.only !== 'launcher') throw new Error(`--only takes app or launcher, not ${values.only}`)
+const MODES = ['app', 'cli', 'launcher'] as const
+if (values.only !== undefined && !(MODES as readonly string[]).includes(values.only)) throw new Error(`--only takes ${MODES.join(', ')}, not ${values.only}`)
+const runs = (mode: (typeof MODES)[number]) => values.only === undefined || values.only === mode
 const out = values.out ?? join(app, '.nitro', 'windows', 'logs', 'dev-loop-test')
 const acks = join(out, 'acks')
 const summaryFile = join(out, 'summary.txt')
 /** How many in-app checks each mode makes (see DevLoopTest.cpp): fewer means some were never reached. */
-const EXPECTED_CHECKS: Record<string, number> = { app: 23, launcher: 7 }
+const EXPECTED_CHECKS: Record<string, number> = { app: 23, cli: 4, launcher: 7 }
+/** How long each mode's app may run before it is stopped (the app gives up on itself after 7 minutes). */
+const RUN_LIMIT_MINUTES: Record<string, number> = { app: 8, cli: 3, launcher: 8 }
 
 const original = readFileSync(probe, 'utf8')
 const V1 = "const PROBE_LABEL = 'Dev loop probe v1'"
@@ -162,11 +167,14 @@ interface AppRun {
   lines: string[]
 }
 
-/** Runs the Debug app with `args`, answering its requests through `onRequest`. */
-async function runApp(name: string, args: string[], mode: string, serverURL: string, onRequest: (action: string) => Promise<void>, extraEnv: Record<string, string> = {}): Promise<AppRun> {
+/** The Debug app with `args`, launched directly. */
+const direct = (...args: string[]) => [exe, ...args, '-NitroUITestRun', 'YES']
+
+/** Runs `command` (which launches the Debug app), answering the app's requests through `onRequest`. */
+async function runApp(name: string, command: string[], mode: string, serverURL: string, onRequest: (action: string) => Promise<void>, extraEnv: Record<string, string> = {}): Promise<AppRun> {
   rmSync(acks, { recursive: true, force: true })
   mkdirSync(acks, { recursive: true })
-  const child = spawn([exe, ...args, '-NitroUITestRun', 'YES'], {
+  const child = spawn(command, {
     cwd: app,
     env: { ...process.env, NITRO_WINDOWS_DEV_TEST: mode, NITRO_WINDOWS_DEV_TEST_DIR: acks, NITRO_WINDOWS_DEV_TEST_SERVER: serverURL, ...extraEnv },
     stdin: 'ignore',
@@ -175,10 +183,11 @@ async function runApp(name: string, args: string[], mode: string, serverURL: str
   })
   children.add(child)
   const lines: string[] = []
+  const limit = RUN_LIMIT_MINUTES[name]!
   const timeout = setTimeout(() => {
-    fail(`${name}: the app did not exit within 8 minutes`)
+    fail(`${name}: the app did not exit within ${limit} minutes`)
     void stop(child)
-  }, 480_000)
+  }, limit * 60_000)
   let pending = Promise.resolve()
   const decoder = new TextDecoder()
   let buffered = ''
@@ -237,13 +246,14 @@ async function main(): Promise<void> {
   let server = await startServer(port)
   await checkLoopbackOnly(port)
 
-  if (values.only !== 'launcher') await appMode(serverURL, port, () => server, (next) => (server = next))
-  if (values.only !== 'app') await launcherMode(serverURL)
+  if (runs('app')) await appMode(serverURL, port, () => server, (next) => (server = next))
+  if (runs('cli')) await cliMode(serverURL)
+  if (runs('launcher')) await launcherMode(serverURL)
   await stop(server)
 }
 
 async function appMode(serverURL: string, port: number, current: () => Subprocess, replace: (next: Subprocess) => void): Promise<void> {
-  const appRun = await runApp('app', ['-NitroUIDevServerURL', serverURL], 'app', serverURL, async (action) => {
+  const appRun = await runApp('app', direct('-NitroUIDevServerURL', serverURL), 'app', serverURL, async (action) => {
     if (action === 'edit-probe v2' || action === 'restore-probe v2') writeFileSync(probe, v2)
     else if (action === 'break-probe') writeFileSync(probe, broken)
     else if (action === 'stop-server') {
@@ -254,6 +264,23 @@ async function appMode(serverURL: string, port: number, current: () => Subproces
   })
   checkRun('app', appRun)
   writeFileSync(probe, original)
+}
+
+/**
+ * The app launched the way a developer launches it: `nitro-ui-windows run --attach --server <url>`, which streams the
+ * app's log. Covers run's server check and arguments, and that it recognises the server as this app's `start`. Not
+ * covered: the `d` key (the dev server reads keys only from a terminal), a detached run, and start printing the log.
+ */
+async function cliMode(serverURL: string): Promise<void> {
+  const command = ['bun', 'x', 'nitro-ui-windows', 'run', '--skip-build', '--attach', '--server', serverURL, '--', '-NitroUITestRun', 'YES']
+  const cliRun = await runApp('cli', command, 'cli', serverURL, async (action) => {
+    throw new Error(`unknown request "${action}"`)
+  })
+  checkRun('cli', cliRun)
+  const output = [...cliRun.lines, readFileSync(join(out, 'cli.err.log'), 'utf8')].join('\n')
+  if (/wasn't started by/.test(output)) fail("cli: run took the test's dev server for someone else's")
+  else if (!cliRun.lines.some((line) => line.startsWith('Launched ') && line.includes(', following '))) fail('cli: run did not say it launched and follows the app')
+  else pass("cli: run recognised the dev server as this app's start, launched the app and followed its log")
 }
 
 async function launcherMode(serverURL: string): Promise<void> {
@@ -273,7 +300,7 @@ async function launcherMode(serverURL: string): Promise<void> {
   })
   const launcherRun = await runApp(
     'launcher',
-    ['-NitroUIDevServerURL', `http://127.0.0.1:${closed}`],
+    direct('-NitroUIDevServerURL', `http://127.0.0.1:${closed}`),
     'launcher',
     serverURL,
     async (action) => {

@@ -354,11 +354,12 @@ jobs:
 
       - name: Run the dev loop test
         working-directory: apps/windows-example
-        # Starts the dev server on 127.0.0.1 and the Debug build against it, then the launcher against a port nothing
-        # listens on. Each app run ends itself within 8 minutes and each dev server start within 3, which with the restart
-        # adds up to about 23 minutes at worst; every process the script starts is stopped on every exit path,
-        # src/DevLoopProbe.tsx is put back, and summary.txt holds every result as it comes.
-        timeout-minutes: 25
+        # Starts the dev server on 127.0.0.1 and the Debug build against it, then through `nitro-ui-windows run`, then the
+        # launcher against a port nothing listens on. The app runs are stopped after 8, 3 and 8 minutes and each dev
+        # server start after 3, which with the restart adds up to about 26 minutes at worst; every process the script
+        # starts is stopped on every exit path, src/DevLoopProbe.tsx is put back, and summary.txt holds every result as
+        # it comes.
+        timeout-minutes: 30
         run: bun run dev-loop-test --out "$RUNNER_TEMP/windows-dev-loop"
 
       # The Release build as an app ships it, checked for development-only code. The self-test then runs a build of the
