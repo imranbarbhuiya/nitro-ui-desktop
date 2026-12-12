@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 249 `works`, 23 `Windows equivalent`, 21 `missing`, 14 `partial`, 18 `no-op by design`.
+Totals: 262 `works`, 31 `Windows equivalent`, 0 `missing`, 14 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -108,31 +108,31 @@ Totals: 249 `works`, 23 `Windows equivalent`, 21 `missing`, 14 `partial`, 18 `no
 
 ## nitro-ui-dev
 
-No dev tools on Windows yet: Debug builds load `main.js` from next to the executable and have no dev server, dev menu or error overlay.
+Debug builds load the dev client and the app from the dev server `nitro-ui-windows start` runs (on 127.0.0.1 only); Release builds have none of this (`check:release` verifies it). Ctrl+R reloads, Ctrl+D opens the dev menu and Ctrl+Shift+D changes the server, where macOS uses Cmd.
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `DevBundles` | `static getServerURL()` | `missing` | Not on Windows yet |
-| `DevBundles` | `static isSavedBundle()` | `missing` | Not on Windows yet |
-| `DevBundles` | `static hasAppBundle()` | `missing` | Not on Windows yet |
-| `DevBundles` | `static showLauncher()` | `missing` | Not on Windows yet |
-| `DevBundles` | `static openAfterRestart()` | `missing` | Not on Windows yet |
-| `DevBundles` | `static hideLauncher()` | `missing` | Not on Windows yet |
-| `DevErrors` | `static setOnReload()` | `missing` | Not on Windows yet |
-| `DevErrors` | `static configure()` | `missing` | Not on Windows yet |
-| `DevErrors` | `static show()` | `missing` | Not on Windows yet |
-| `DevErrors` | `static hide()` | `missing` | Not on Windows yet |
-| `DevErrors` | `static showBuildError()` | `missing` | Not on Windows yet |
-| `DevErrors` | `static hideBuildError()` | `missing` | Not on Windows yet |
-| `DevLoadingView` | `static showReload()` | `missing` | Not on Windows yet |
-| `DevLoadingView` | `static showRefresh()` | `missing` | Not on Windows yet |
-| `DevLoadingView` | `static hide()` | `missing` | Not on Windows yet |
-| `DevMenu` | `static setOnSwitchServer()` | `missing` | Not on Windows yet |
-| `DevMenu` | `static setConnected()` | `missing` | Not on Windows yet |
-| `DevMenu` | `static toggle()` | `missing` | Not on Windows yet |
-| `DevMenu` | `static hide()` | `missing` | Not on Windows yet |
-| `DevToast` | `static show()` | `missing` | Not on Windows yet |
-| `DevToast` | `static hide()` | `missing` | Not on Windows yet |
+| `DevBundles` | `static getServerURL()` | `Windows equivalent` | The server this launch loads from: `-NitroUIDevServerURL <url>` or `NITRO_DEV_SERVER_URL`, else the last one used, else `http://127.0.0.1:8081`, or the one picked in the launcher. No network discovery (macOS browses Bonjour): the launcher takes an address |
+| `DevBundles` | `static isSavedBundle()` | `works` | Whether the running bundle is the one saved for that server (`%LOCALAPPDATA%\NitroUI\<app>\Dev`), opened while the server could not be reached |
+| `DevBundles` | `static hasAppBundle()` | `works` | Whether `app.js` ran in this session: false while the server reports a build error |
+| `DevBundles` | `static showLauncher()` | `Windows equivalent` | A WinUI window: an address box with Connect, the saved bundles with their server, date and size, and Close; closing it while no app is loaded quits |
+| `DevBundles` | `static openAfterRestart()` | `works` | The next reload loads from that server (or its saved bundle); throws for anything but an http or https URL |
+| `DevBundles` | `static hideLauncher()` | `works` | Closes the launcher window |
+| `DevErrors` | `static setOnReload()` | `works` | Called by Ctrl+R and the error sheet's Reload |
+| `DevErrors` | `static configure()` | `works` | The server `/symbolicate` and `/open-in-editor` go to; throws for anything but an http or https URL |
+| `DevErrors` | `static show()` | `Windows equivalent` | A sheet over the window: the symbolicated message, the source excerpt highlighted as the dev server sends it, the call stack (internal frames behind a toggle), Open in editor through the server, Copy, Dismiss, and paging between errors; warnings and dismissed errors wait in a banner at the bottom. Escape dismisses it |
+| `DevErrors` | `static hide()` | `works` | Removes the sheet and the banner |
+| `DevErrors` | `static showBuildError()` | `Windows equivalent` | A blocking sheet with the compiler's message, the excerpt and Reload, until the bundler recovers |
+| `DevErrors` | `static hideBuildError()` | `works` | Removes the blocking sheet |
+| `DevLoadingView` | `static showReload()` | `Windows equivalent` | A pill at the top of the window with a progress ring, "Loading bundle…" |
+| `DevLoadingView` | `static showRefresh()` | `Windows equivalent` | The same pill, "Refreshing…", during Fast Refresh |
+| `DevLoadingView` | `static hide()` | `works` | Removes the pill |
+| `DevMenu` | `static setOnSwitchServer()` | `works` | Called by Change dev server and Ctrl+Shift+D |
+| `DevMenu` | `static setConnected()` | `works` | The menu's connection line |
+| `DevMenu` | `static toggle()` | `Windows equivalent` | A card over the window (Ctrl+D): the connection, the server, Reload, Change dev server, Copy server URL and Close; the keyboard focus goes into it, and Escape closes it |
+| `DevMenu` | `static hide()` | `works` | Closes the menu |
+| `DevToast` | `static show()` | `Windows equivalent` | A pill at the top of the window, a button when `onPress` is given; the SF Symbol names the dev client uses map to Segoe Fluent Icons, any other to a generic one |
+| `DevToast` | `static hide()` | `works` | Removes the pill |
 
 ## nitro-ui-glass
 
