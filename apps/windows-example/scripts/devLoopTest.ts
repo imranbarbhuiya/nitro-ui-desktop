@@ -16,6 +16,8 @@ import { parseArgs } from 'node:util'
 const app = join(import.meta.dir, '..')
 const exe = join(app, 'windows', 'build', 'Debug', 'NitroUIExample.exe')
 const probe = join(app, 'src', 'DevLoopProbe.tsx')
+/** The record `start` keeps while its dev server runs (see devServerMarker.ts in desktop-tooling). */
+const marker = join(app, '.nitro', 'windows', 'dev-server.json')
 const { values } = parseArgs({ options: { out: { type: 'string' }, only: { type: 'string' } } })
 if (values.only !== undefined && values.only !== 'app' && values.only !== 'launcher') throw new Error(`--only takes app or launcher, not ${values.only}`)
 const out = values.out ?? join(app, '.nitro', 'windows', 'logs', 'dev-loop-test')
@@ -63,11 +65,32 @@ async function stop(child: Subprocess): Promise<void> {
   children.delete(child)
 }
 
+/** Whether a process with this id runs. */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** `start` removes its marker when it exits, but not when it is ended with taskkill /F as here: remove ours. */
+function removeStaleMarker(): void {
+  try {
+    const { pid } = JSON.parse(readFileSync(marker, 'utf8')) as { pid?: unknown }
+    if (typeof pid === 'number' && !isRunning(pid)) rmSync(marker, { force: true })
+  } catch {
+    // No marker, or not one `start` wrote.
+  }
+}
+
 async function cleanUp(): Promise<void> {
   stub?.stop(true)
   stub = undefined
   writeFileSync(probe, original)
   await Promise.all([...children].map(stop))
+  removeStaleMarker()
   rmSync(acks, { recursive: true, force: true })
 }
 
