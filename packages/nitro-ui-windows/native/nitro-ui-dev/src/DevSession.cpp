@@ -369,6 +369,9 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
   if (loaded.fromCache || isTestRun()) {
     return;
   }
+  // A server is remembered once its app ran from it: one that never answered (picked in the launcher, or named at
+  // launch) does not become the next launch's first try.
+  rememberServerURL(url);
   try {
     saveBundle(loaded.client, loaded.app, url);
   } catch (const std::exception& error) {

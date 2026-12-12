@@ -323,9 +323,7 @@ void select(const std::string& input, bool useSavedBundle) {
     return;
   }
   s.attemptedURL = *url;
-  if (!isTestRun()) {
-    rememberServerURL(*url);
-  }
+  // Remembered once its app ran (DevSession.cpp), not when it is picked.
   if (auto onOpen = s.onOpen) {
     onOpen(*url, useSavedBundle);
   }
@@ -1015,9 +1013,6 @@ void show(OpenHandler onOpen, std::function<void()> onClose, bool fromJs) {
   if (autoConnect) {
     if (const auto launch = launchServerURL()) {
       if (const auto url = serverURL(*launch)) {
-        if (!isTestRun()) {
-          rememberServerURL(*url);
-        }
         s.attemptedURL = *url;
         onOpen(*url, false);
         return;

@@ -36,7 +36,7 @@ std::optional<ServerChoice>& pendingServer();
 std::optional<std::string> launchServerURL();
 /** `-NitroUITestRun YES`: an automated run, which neither saves bundles nor remembers its server. */
 bool isTestRun();
-/** The server the launcher shows first: the last one used, else http://127.0.0.1:8081. */
+/** The server the launcher shows first: the last one an app ran from, else http://127.0.0.1:8081. */
 std::string rememberedServerURL();
 void rememberServerURL(const std::string& url);
 /** Ctrl+R, the dev menu's and the error sheet's Reload: the JS client's reload when it set one, else a native reload. */
