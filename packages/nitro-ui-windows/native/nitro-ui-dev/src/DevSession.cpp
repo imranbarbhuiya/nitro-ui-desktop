@@ -250,6 +250,30 @@ void failLoad(const std::string& url, const std::wstring& message) {
   launcher::showWithError(message, url, [](const std::string& next, bool saved) { loadFrom(next, saved); });
 }
 
+/** What the exception being handled says. */
+std::string exceptionMessage() {
+  try {
+    throw;
+  } catch (const std::exception& error) {
+    return error.what();
+  } catch (const winrt::hresult_error& error) {
+    return winrt::to_string(error.message());
+  } catch (...) {
+    return "an unknown error";
+  }
+}
+
+/** A load threw on the UI thread (running the scripts, the host's window and launch hooks): reported, and the launcher shows it. */
+void failLoadAfterException(const std::string& url) {
+  const std::string message = exceptionMessage();
+  reportError();
+  try {
+    failLoad(url, L"Loading from " + wide(url) + L" failed: " + wide(message));
+  } catch (...) {
+    reportError();
+  }
+}
+
 void run(uint64_t generation, const std::string& url, Downloaded loaded) {
   auto& s = state();
   if (generation != s.generation || s.shutDown) {
@@ -343,61 +367,81 @@ void deliver(uint64_t generation, const std::string& url, bool useSavedBundle, D
         try {
           run(generation, url, std::move(loaded));
         } catch (...) {
-          reportError();
+          failLoadAfterException(url);
         }
       });
   (void)useSavedBundle;
   (void)queued;
 }
 
-/** Downloads on a worker; `deliver` gets the result on the UI thread. */
-void startDownload(uint64_t generation, const std::string& url, bool useSavedBundle, std::shared_ptr<Cancellation> cancellation) {
-  const bool started = runWorker([generation, url, useSavedBundle, cancellation] {
-    Downloaded loaded;
-    loaded.client = temporaryScript("client.js");
-    loaded.app = temporaryScript("app.js");
-    const auto client = download(joinURL(url, "client.js"), loaded.client, kClientTimeoutMs, kMaxScriptBytes, cancellation.get());
-    bool connected = client.status != 0;
-    if (client.status != 200) {
-      loaded.error = client.error.empty() ? "the dev client answered HTTP " + std::to_string(client.status) : client.error;
-    } else {
-      const auto app = download(joinURL(url, "app.js?platform=ios"), loaded.app, kAppTimeoutMs, kMaxScriptBytes, cancellation.get());
-      connected = app.status != 0;
-      if (app.status == 500) {
-        winrt::Windows::Data::Json::JsonObject object{nullptr};
-        if (winrt::Windows::Data::Json::JsonObject::TryParse(winrt::to_hstring(readFile(loaded.app, 8 * 1024 * 1024)), object)) {
-          loaded.buildError = std::make_pair(winrt::to_string(object.GetNamedString(L"title", L"Build Error")),
-                                             winrt::to_string(object.GetNamedString(L"message", L"")));
-        } else {
-          loaded.error = "the app bundle answered HTTP 500";
+/** A string field of the dev server's answer, or `fallback` when it is missing or of another type. */
+std::string jsonText(const winrt::Windows::Data::Json::JsonObject& object, const wchar_t* key, const std::string& fallback) {
+  if (!object.HasKey(key)) {
+    return fallback;
+  }
+  const auto value = object.Lookup(key);
+  return value.ValueType() == winrt::Windows::Data::Json::JsonValueType::String ? winrt::to_string(value.GetString()) : fallback;
+}
+
+/** Downloads the dev client and the app into `loaded` (or its saved bundle when offline). Worker; may throw. */
+void downloadScripts(Downloaded& loaded, const std::string& url, bool useSavedBundle, Cancellation* cancellation) {
+  loaded.client = temporaryScript("client.js");
+  loaded.app = temporaryScript("app.js");
+  const auto client = download(joinURL(url, "client.js"), loaded.client, kClientTimeoutMs, kMaxScriptBytes, cancellation);
+  bool connected = client.status != 0;
+  if (client.status != 200) {
+    loaded.error = client.error.empty() ? "the dev client answered HTTP " + std::to_string(client.status) : client.error;
+  } else {
+    const auto app = download(joinURL(url, "app.js?platform=ios"), loaded.app, kAppTimeoutMs, kMaxScriptBytes, cancellation);
+    connected = app.status != 0;
+    if (app.status == 500) {
+      // The dev server's build error, read leniently: a field of another type (a null message) gives the default.
+      winrt::Windows::Data::Json::JsonObject object{nullptr};
+      if (winrt::Windows::Data::Json::JsonObject::TryParse(winrt::to_hstring(readFile(loaded.app, 8 * 1024 * 1024)), object)) {
+        std::string message = jsonText(object, L"message", "");
+        if (message.empty()) {
+          message = "The dev server could not build the app (HTTP 500) and gave no message.";
         }
-        std::error_code ignored;
-        fs::remove(loaded.app, ignored);
-        loaded.app.clear();
-      } else if (app.status != 200) {
-        loaded.error = app.error.empty() ? "the app bundle answered HTTP " + std::to_string(app.status) : app.error;
+        loaded.buildError = std::make_pair(jsonText(object, L"title", "Build Error"), message);
+      } else {
+        loaded.error = "the app bundle answered HTTP 500";
       }
+      std::error_code ignored;
+      fs::remove(loaded.app, ignored);
+      loaded.app.clear();
+    } else if (app.status != 200) {
+      loaded.error = app.error.empty() ? "the app bundle answered HTTP " + std::to_string(app.status) : app.error;
     }
-    // Offline: the saved bundle, when one was asked for.
-    if (!connected && useSavedBundle) {
-      if (const auto saved = savedFiles(url)) {
-        std::error_code ignored;
-        fs::remove(loaded.client, ignored);
-        fs::remove(loaded.app, ignored);
-        loaded = Downloaded{saved->first, saved->second, true, std::nullopt, {}};
-      }
+  }
+  // Offline: the saved bundle, when one was asked for.
+  if (!connected && useSavedBundle) {
+    if (const auto saved = savedFiles(url)) {
+      std::error_code ignored;
+      fs::remove(loaded.client, ignored);
+      fs::remove(loaded.app, ignored);
+      loaded = Downloaded{saved->first, saved->second, true, std::nullopt, {}};
+    }
+  }
+}
+
+/** Downloads on a worker; `deliver` always gets the result on the UI thread, an error included. */
+void startDownload(uint64_t generation, const std::string& url, bool useSavedBundle, std::shared_ptr<Cancellation> cancellation) {
+  runWorker([generation, url, useSavedBundle, cancellation] {
+    Downloaded loaded;
+    try {
+      downloadScripts(loaded, url, useSavedBundle, cancellation.get());
+    } catch (...) {
+      loaded.buildError.reset();
+      loaded.error = "the download failed: " + exceptionMessage();
     }
     windows::enqueueOnUIThread([generation, url, useSavedBundle, loaded = std::move(loaded)]() mutable {
       try {
         deliver(generation, url, useSavedBundle, std::move(loaded));
       } catch (...) {
-        reportError();
+        failLoadAfterException(url);
       }
     });
   });
-  if (!started) {
-    return;
-  }
 }
 
 void releaseJsCallbacks() {
@@ -476,7 +520,7 @@ void loadFrom(const std::string& url, bool useSavedBundle) {
         try {
           deliver(generation, url, true, Downloaded{files.first, files.second, true, std::nullopt, {}});
         } catch (...) {
-          reportError();
+          failLoadAfterException(url);
         }
       });
       return;

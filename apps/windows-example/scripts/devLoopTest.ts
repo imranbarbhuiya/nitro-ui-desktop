@@ -29,6 +29,8 @@ const v2 = original.replace(V1, "const PROBE_LABEL = 'Dev loop probe v2'")
 const broken = `${v2}\nexport const broken = ;\n`
 
 const children = new Set<Subprocess>()
+/** A stub dev server on loopback whose app.js answers a malformed build error; stopped on every exit path. */
+let stub: ReturnType<typeof Bun.serve> | undefined
 const results: string[] = []
 let failed = false
 
@@ -53,6 +55,8 @@ async function stop(child: Subprocess): Promise<void> {
 }
 
 async function cleanUp(): Promise<void> {
+  stub?.stop(true)
+  stub = undefined
   writeFileSync(probe, original)
   await Promise.all([...children].map(stop))
   rmSync(acks, { recursive: true, force: true })
@@ -126,12 +130,12 @@ interface AppRun {
 }
 
 /** Runs the Debug app with `args`, answering its requests through `onRequest`. */
-async function runApp(name: string, args: string[], mode: string, serverURL: string, onRequest: (action: string) => Promise<void>): Promise<AppRun> {
+async function runApp(name: string, args: string[], mode: string, serverURL: string, onRequest: (action: string) => Promise<void>, extraEnv: Record<string, string> = {}): Promise<AppRun> {
   rmSync(acks, { recursive: true, force: true })
   mkdirSync(acks, { recursive: true })
   const child = spawn([exe, ...args, '-NitroUITestRun', 'YES'], {
     cwd: app,
-    env: { ...process.env, NITRO_WINDOWS_DEV_TEST: mode, NITRO_WINDOWS_DEV_TEST_DIR: acks, NITRO_WINDOWS_DEV_TEST_SERVER: serverURL },
+    env: { ...process.env, NITRO_WINDOWS_DEV_TEST: mode, NITRO_WINDOWS_DEV_TEST_DIR: acks, NITRO_WINDOWS_DEV_TEST_SERVER: serverURL, ...extraEnv },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: Bun.file(join(out, `${name}.err.log`)),
@@ -221,9 +225,29 @@ async function appMode(serverURL: string, port: number, current: () => Subproces
 async function launcherMode(serverURL: string): Promise<void> {
   // A port nothing listens on: the launcher shows, and the app connects to the real server from it.
   const closed = freePort()
-  const launcherRun = await runApp('launcher', ['-NitroUIDevServerURL', `http://127.0.0.1:${closed}`], 'launcher', serverURL, async (action) => {
-    throw new Error(`unknown request "${action}"`)
+  // A dev client that does nothing, and a build error whose fields are of the wrong types.
+  stub = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname
+      if (path === '/client.js') return new Response('// A dev client that does nothing.\n', { headers: { 'Content-Type': 'application/javascript' } })
+      if (path === '/app.js') return Response.json({ title: 42, message: null }, { status: 500 })
+      return new Response('Not found', { status: 404 })
+    },
   })
+  const launcherRun = await runApp(
+    'launcher',
+    ['-NitroUIDevServerURL', `http://127.0.0.1:${closed}`],
+    'launcher',
+    serverURL,
+    async (action) => {
+      throw new Error(`unknown request "${action}"`)
+    },
+    { NITRO_WINDOWS_DEV_TEST_STUB_SERVER: `http://127.0.0.1:${stub.port}` },
+  )
+  stub.stop(true)
+  stub = undefined
   checkRun('launcher', launcherRun)
 }
 

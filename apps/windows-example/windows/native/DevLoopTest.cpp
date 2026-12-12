@@ -250,11 +250,13 @@ public:
   void start() {
     _directory = env(L"NITRO_WINDOWS_DEV_TEST_DIR");
     _serverURL = winrt::to_string(env(L"NITRO_WINDOWS_DEV_TEST_SERVER"));
+    _stubURL = winrt::to_string(env(L"NITRO_WINDOWS_DEV_TEST_STUB_SERVER"));
     if (_launcherMode) {
       _steps = {
           [this](Done done) { checkLauncherError(std::move(done)); },
           [this](Done done) { checkLauncherKeepsTyping(std::move(done)); },
           [this](Done done) { checkLauncherConnect(std::move(done)); },
+          [this](Done done) { checkMalformedBuildError(std::move(done)); },
       };
     } else {
       _steps = {
@@ -894,6 +896,33 @@ private:
   }
 
   // ----------------------------------------------------------------------------------------------- launcher mode
+  /**
+   A server whose build error has a number for its title and null for its message: the load ends with the build error
+   (default title, a message saying there was none), not a loading indicator that stays.
+   */
+  void checkMalformedBuildError(Done done) {
+    if (_stubURL.empty()) {
+      record("launcher: a malformed build error from the server ends the load", false, "no stub server");
+      done();
+      return;
+    }
+    dev::loadFrom(_stubURL, false);
+    until(
+        [](Uia& uia) -> Seen {
+          auto sheet = uia.byId(L"DevErrorSheet");
+          auto message = uia.byId(L"DevErrorMessage");
+          const std::string title = sheet == nullptr ? std::string() : Uia::name(*sheet);
+          const std::string text = message == nullptr ? std::string() : uia.names(*message);
+          return {title == "Build Error" && text.find("gave no message") != std::string::npos, "title \"" + title + "\", message \"" + text + "\""};
+        },
+        [this, done](Seen sheet) {
+          record("launcher: a malformed build error from the server ends the load with the build error", sheet.ok && !dev::ui::isReloading(),
+                 sheet.detail + (dev::ui::isReloading() ? ", still loading" : ", not loading"));
+          done();
+        });
+  }
+
+
   void checkLauncherError(Done done) {
     until(
         [](Uia& uia) -> Seen {
@@ -1003,6 +1032,8 @@ private:
   const bool _launcherMode;
   std::wstring _directory;
   std::string _serverURL;
+  /** The script's stub server: a dev client that does nothing, and app.js answering a build error with wrong field types. */
+  std::string _stubURL;
   std::vector<Step> _steps;
   size_t _next = 0;
   int _passed = 0;
