@@ -4,7 +4,7 @@ import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serveOnHost } from '../src/loopbackServer'
-import { effectiveServerURL, launchArguments, openFreshLog, parseServerURL } from '../src/runApp'
+import { assertDevServerReachable, effectiveServerURL, launchArguments, openFreshLog, parseServerURL } from '../src/runApp'
 import { followAppLog, requestedPort } from '../src/start'
 import { devServerURL, launchCommand, launchKeys } from '../src/startKeys'
 
@@ -136,6 +136,14 @@ describe('start', () => {
 })
 
 describe('run against the dev server', () => {
+  test("says this app's start is still starting rather than not running", async () => {
+    const listener = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
+    const closed = `http://127.0.0.1:${listener.port}`
+    listener.stop(true)
+    await expect(assertDevServerReachable(closed, async () => true)).rejects.toThrow(/is still starting/)
+    await expect(assertDevServerReachable(closed, async () => false)).rejects.toThrow(/Dev server is not running at .*Start it with `nitro-ui-windows start`, /)
+  })
+
   test('uses --server, else NITRO_DEV_SERVER_URL, else the default loopback server', () => {
     expect(effectiveServerURL('http://127.0.0.1:9000', { NITRO_DEV_SERVER_URL: 'http://127.0.0.1:7000' })).toBe('http://127.0.0.1:9000')
     expect(effectiveServerURL(undefined, { NITRO_DEV_SERVER_URL: 'http://127.0.0.1:7000' })).toBe('http://127.0.0.1:7000')

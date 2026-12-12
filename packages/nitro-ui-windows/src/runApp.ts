@@ -48,8 +48,11 @@ export function parseServerURL(serverURL: string): URL {
   return url
 }
 
-/** Fails unless a dev server answers at `serverURL`. */
-export async function assertDevServerReachable(serverURL: string): Promise<void> {
+/**
+ * Fails unless a dev server answers at `serverURL`. `starting` says whether this app's own `start` is running on that
+ * port, so a server that has not begun to listen yet is told apart from one that is not there.
+ */
+export async function assertDevServerReachable(serverURL: string, starting: () => Promise<boolean | undefined> = async () => false): Promise<void> {
   const probeURL = new URL('/client.js', parseServerURL(serverURL))
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 1500)
@@ -58,8 +61,11 @@ export async function assertDevServerReachable(serverURL: string): Promise<void>
     if (response.ok || response.status === 405) return
     throw new Error(`HTTP ${response.status}`)
   } catch {
+    if ((await starting()) === true) {
+      throw new Error(`The dev server at ${serverURL} is still starting. Run this again once \`nitro-ui-windows start\` prints its address.`)
+    }
     throw new Error(
-      `Dev server is not running at ${serverURL}. Start it with \`nitro-ui-windows start\` (\`bun run windows:start\`), ` +
+      `Dev server is not running at ${serverURL}. Start it with \`nitro-ui-windows start\`, ` +
       'pass `--server <url>` if it runs elsewhere, or pass `--no-dev-server` to run the JS bundled into the build.',
     )
   } finally {
@@ -215,12 +221,12 @@ export async function runWindows(options: RunOptions): Promise<void> {
   const serverURL = effectiveServerURL(options.serverURL, process.env)
   const usesDevServer = options.release === false && options.noDevServer !== true && options.buildOnly === false
   if (usesDevServer) {
-    await assertDevServerReachable(serverURL)
+    await assertDevServerReachable(serverURL, () => isDesktopDevServer(root, 'windows', serverURL))
     if ((await isDesktopDevServer(root, 'windows', serverURL)) === false) {
       console.warn(
         `The dev server at ${serverURL} wasn't started by \`nitro-ui-windows start\` for this app. ` +
         "If it is `nitro-ui start`, it serves the iOS bundle: `Platform.OS` is 'ios' and desktop APIs throw. " +
-        'Run `bun run windows:start` on its own port instead (see --port and --server).',
+        'Run `nitro-ui-windows start` on its own port instead (see --port and --server).',
       )
     }
   }
