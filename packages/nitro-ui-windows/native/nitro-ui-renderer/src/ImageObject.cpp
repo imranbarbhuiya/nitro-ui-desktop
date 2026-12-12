@@ -77,7 +77,8 @@ double displayScale() {
 std::shared_ptr<HybridImageSpec> resourceImage(const std::string& name, double scale, uint64_t generation) {
   auto resource = HybridImageLoader::readResource(name, scale);
   // A bundled SVG renders at its own size at the display's density; a bitmap variant keeps the density of its file.
-  auto bitmap = images::decode(resource.bytes.data(), resource.bytes.size(), std::nullopt, scale, resource.vector, generation);
+  auto bitmap = images::decode(resource.bytes.data(), resource.bytes.size(), std::nullopt, scale,
+                               resource.vector ? images::Origin::BundledSvg : images::Origin::Bundled, generation);
   return made(std::move(bitmap.pixels), resource.vector ? bitmap.scale : resource.scale);
 }
 
@@ -239,7 +240,7 @@ std::vector<uint8_t> copyBytes(const ArrayBuffer& data) {
 
 /** Decodes data from JavaScript or a file: bitmaps only (SVG renders only from bundled images). */
 std::shared_ptr<HybridImageSpec> decoded(const std::vector<uint8_t>& bytes, double scale, uint64_t generation) {
-  auto bitmap = images::decode(bytes.data(), bytes.size(), std::nullopt, scale, false, generation);
+  auto bitmap = images::decode(bytes.data(), bytes.size(), std::nullopt, scale, images::Origin::Data, generation);
   return made(std::move(bitmap.pixels), bitmap.scale);
 }
 } // namespace

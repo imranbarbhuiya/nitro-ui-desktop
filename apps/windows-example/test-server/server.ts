@@ -13,7 +13,7 @@ import { type AddressInfo, createServer as createNetServer, type Socket } from '
 import { createServer as createTlsServer } from 'node:tls'
 import { deflateSync } from 'node:zlib'
 import { selfSignedCertificate } from './certificate'
-import { makeBmp, makeDeepPng, makeGif, makeIco, makeJpeg, makePng, makeTiff } from './images'
+import { type ExifForm, icoAround, makeBmp, makeDeepPng, makeGif, makeIco, makeJpeg, makePng, makeTiff } from './images'
 
 const port = Number(process.env.PORT ?? 0)
 const rawHeadersPort = Number(process.env.RAW_HEADERS_PORT ?? 0)
@@ -244,13 +244,19 @@ stallServer.listen(0, '127.0.0.1', () => {
 // - `/image/header`: a PNG whose header claims `w` by `h` but holds almost no pixel data (as a decompression bomb does);
 // - `/image/truncated`: a PNG cut in the middle of its pixels; `/image/corrupt`: pixel data that is not a zlib stream;
 //   `/image/garbage`: not an image at all;
-// - `/image/tiff`: deflate (or `raw`) RGB in one strip, with an `orientation` tag, one color or the `quadrants`;
+// - `/image/tiff`: deflate (or `raw`) RGB in one strip, with an `orientation` tag, one color or the `quadrants`,
+//   big-endian when `mm`;
 // - `/image/jpeg`: one color, baseline or `progressive`, with an EXIF `orientation`;
+//   a baseline one may have a scan per component (`separate`), and either a `stray` byte before its frame header,
+//   and its EXIF segment big-endian, after an XMP segment, or broken (`exif`: `mm`, `xmp`, `offset`, `type`, `cut`);
 // - `/image/gif`, `/image/bmp`: the quadrants; `/image/ico`: one PNG of one color;
-// - `/image/deep`: a transparent 16-bit RGBA PNG, `interlaced` or not, about a thousandth of its size in zeros.
-// Each is capped in size, so a request cannot make this loopback server allocate without bound.
+// - `/image/deep`: a transparent 16-bit RGBA PNG, `interlaced` or not, about a thousandth of its size in zeros;
+// - `/image/icodeep`: an ICO around that PNG.
+// Each is capped in size, and the cache of generated images in entries, so a request cannot make this loopback server
+// allocate without bound.
 const imageRequests = new Map<string, number>()
 const imageCache = new Map<string, Buffer>()
+const IMAGE_CACHE_ENTRIES = 32
 
 function image(url: URL, kind: string | undefined): Response {
   const id = url.searchParams.get('id') ?? ''
@@ -267,17 +273,32 @@ function image(url: URL, kind: string | undefined): Response {
     if (pixels > limit) return new Response(`At most ${limit} pixels`, { status: 400 })
     const key = `${kind}${url.search.replace(/[?&]id=[^&]*/, '')}`
     const cached = imageCache.get(key) ?? make()
+    imageCache.delete(key)
     imageCache.set(key, cached)
+    // The least recently used go first.
+    for (const old of imageCache.keys()) {
+      if (imageCache.size <= IMAGE_CACHE_ENTRIES) break
+      imageCache.delete(old)
+    }
     return new Response(cached, { headers: { 'Content-Type': type } })
   }
   const orientation = url.searchParams.has('orientation') ? Number(url.searchParams.get('orientation')) : undefined
   if (kind === 'png') return generated(100_000_000, () => makePng(width, height, gray, rgb), 'image/png')
-  if (kind === 'tiff') return generated(64 * 1024 * 1024, () => makeTiff(width, height, orientation, url.searchParams.has('quadrants'), rgb, url.searchParams.has('raw')), 'image/tiff')
-  if (kind === 'jpeg') return generated(16384 * 16384, () => makeJpeg(width, height, rgb, url.searchParams.has('progressive'), orientation), 'image/jpeg')
+  if (kind === 'tiff') {
+    return generated(64 * 1024 * 1024, () => makeTiff(width, height, orientation, url.searchParams.has('quadrants'), rgb, url.searchParams.has('raw'), url.searchParams.has('mm')), 'image/tiff')
+  }
+  if (kind === 'jpeg') {
+    // A JPEG keeps its sides in 16 bits.
+    if (width > 65535 || height > 65535) return new Response('A JPEG is at most 65535 pixels a side', { status: 400 })
+    const exif = (url.searchParams.get('exif') ?? 'ii') as ExifForm
+    const layout = { separateScans: url.searchParams.has('separate'), strayByte: url.searchParams.has('stray'), exif }
+    return generated(16384 * 16384, () => makeJpeg(width, height, rgb, url.searchParams.has('progressive'), orientation, layout), 'image/jpeg')
+  }
   if (kind === 'gif') return generated(1024 * 1024, () => makeGif(width, height), 'image/gif')
   if (kind === 'bmp') return generated(4096 * 4096, () => makeBmp(width, height), 'image/bmp')
   if (kind === 'ico') return generated(256 * 256, () => makeIco(width, height, rgb), 'image/x-icon')
   if (kind === 'deep') return generated(16384 * 16384, () => makeDeepPng(width, height, url.searchParams.has('interlaced')), 'image/png')
+  if (kind === 'icodeep') return generated(16384 * 16384, () => icoAround(makeDeepPng(width, height, true), width, height), 'image/x-icon')
   if (kind === 'header') return new Response(makePng(width, height, true, [0, 0, 0], deflateSync(Buffer.alloc(64))), { headers: headers })
   if (kind === 'truncated') {
     // Noise, so the pixel data does not compress away and the cut lands in its middle.

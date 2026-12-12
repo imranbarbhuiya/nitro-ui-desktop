@@ -115,6 +115,17 @@ export const probeState = {
     results: '',
     total: 0,
     done: false,
+    /**
+     The temporary folder link checks (`imagesLinkedPrepare`, `imagesLinkedProbe`): `ready` once the folder is known,
+     then what reading and saving through the folder gave.
+     */
+    linked: '',
+    /**
+     `imagesAheadQueue`: `ready` once large decodes are queued and the images to decode ahead are fetched; then
+     `imagesAheadDecode`: `decoding`, then how long a synchronous and a small decode took with the large ones queued,
+     or the error.
+     */
+    ahead: '',
   },
 }
 

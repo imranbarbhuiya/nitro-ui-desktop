@@ -1,5 +1,6 @@
 #include "WinUI.hpp"
 #include "ImagePixels.hpp"
+#include <NitroModules/WindowsUIThread.hpp>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -7,6 +8,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <cwctype>
+#include <deque>
 #include <d2d1_3.h>
 #include <functional>
 #include <mutex>
@@ -152,20 +154,55 @@ void endDraw(ID2D1DeviceContext5& context) {
 }
 
 // ------------------------------------------------------------------------------------------- Orientation
-/** A photo's EXIF orientation (1 to 8), or 1. */
-uint16_t orientationOf(IWICBitmapFrameDecode& frame) {
-  winrt::com_ptr<IWICMetadataQueryReader> reader;
-  if (FAILED(frame.GetMetadataQueryReader(reader.put())) || reader == nullptr) {
+uint16_t read16(const uint8_t* at, bool littleEndian) {
+  return static_cast<uint16_t>(littleEndian ? at[0] | (at[1] << 8) : (at[0] << 8) | at[1]);
+}
+
+uint32_t read32(const uint8_t* at, bool littleEndian) {
+  return littleEndian ? static_cast<uint32_t>(at[0]) | (static_cast<uint32_t>(at[1]) << 8) | (static_cast<uint32_t>(at[2]) << 16) |
+                            (static_cast<uint32_t>(at[3]) << 24)
+                      : (static_cast<uint32_t>(at[0]) << 24) | (static_cast<uint32_t>(at[1]) << 16) | (static_cast<uint32_t>(at[2]) << 8) |
+                            static_cast<uint32_t>(at[3]);
+}
+
+/**
+ The Orientation tag (274, a SHORT) of the first image file directory of the TIFF structure `tiff` (`size` bytes: a
+ TIFF file, or the body of a JPEG's Exif segment), in either byte order, or 1. Every offset is checked against `size`.
+ */
+uint16_t tiffOrientation(const uint8_t* tiff, size_t size) {
+  if (size < 8) {
     return 1;
   }
-  PROPVARIANT value;
-  PropVariantInit(&value);
-  uint16_t orientation = 1;
-  if (SUCCEEDED(reader->GetMetadataByName(L"System.Photo.Orientation", &value)) && value.vt == VT_UI2 && value.uiVal >= 1 && value.uiVal <= 8) {
-    orientation = value.uiVal;
+  bool littleEndian = false;
+  if (tiff[0] == 'I' && tiff[1] == 'I') {
+    littleEndian = true;
+  } else if (tiff[0] != 'M' || tiff[1] != 'M') {
+    return 1;
   }
-  PropVariantClear(&value);
-  return orientation;
+  if (read16(tiff + 2, littleEndian) != 42) {
+    return 1;
+  }
+  const uint64_t directory = read32(tiff + 4, littleEndian);
+  if (directory + 2 > size) {
+    return 1;
+  }
+  const uint16_t entries = read16(tiff + directory, littleEndian);
+  for (uint64_t index = 0; index < entries; index++) {
+    const uint64_t entry = directory + 2 + index * 12;
+    if (entry + 12 > size) {
+      return 1;
+    }
+    if (read16(tiff + entry, littleEndian) != 274) {
+      continue;
+    }
+    // Type SHORT (3), one value, kept in the entry itself.
+    if (read16(tiff + entry + 2, littleEndian) != 3 || read32(tiff + entry + 4, littleEndian) != 1) {
+      return 1;
+    }
+    const uint16_t value = read16(tiff + entry + 8, littleEndian);
+    return value >= 1 && value <= 8 ? value : 1;
+  }
+  return 1;
 }
 
 /**
@@ -326,41 +363,88 @@ Bitmap renderSvg(IWICImagingFactory2& factory, const uint8_t* bytes, size_t size
 // ------------------------------------------------------------------------------------------- Decoding
 namespace {
 
-/** The working memory decodes reserve while they run, and the generation that abandons them. */
+/** The working memory decodes reserve while they run, the decodes waiting for it in turn, and the generation that abandons them. */
 struct Budget {
   std::mutex mutex;
   std::condition_variable changed;
   uint64_t used = 0;
   uint64_t generation = 0;
   size_t waits = 0;
+  size_t holding = 0;
+  /** Decodes abandoned while they waited for memory. */
+  size_t abandoned = 0;
+  /** Decodes that asked for memory, whether they had to wait or not. */
+  size_t asked = 0;
+  /** The turns of the large decodes waiting, oldest first. */
+  std::deque<uint64_t> queue;
+  /** Small or UI-thread decodes waiting for room, outside the turns. */
+  size_t waitingAhead = 0;
+  uint64_t nextTurn = 0;
 };
 
+/** The budget once a decode (or a loader) made it; the self-test's reads do not make it. */
+std::atomic<Budget*> madeBudget{nullptr};
+
 Budget& budget() {
-  static Budget* const shared = new Budget();  // never destroyed: pool threads may use it while the process exits
+  static Budget* const shared = [] {
+    // Every runtime teardown abandons the decodes started for it, whichever API started them (a loader, or ImageFactory).
+    windows::addRuntimeTeardownHook([] { nextGeneration(); });
+    auto* made = new Budget();  // never destroyed: pool threads may use it while the process exits
+    madeBudget.store(made);
+    return made;
+  }();
   return *shared;
 }
 
-/** `bytes` reserved from the budget until it goes out of scope. */
+/** A decode reserving at most this goes ahead of the turns when it fits. */
+constexpr uint64_t kSmallDecodeBytes = 16ull * 1024 * 1024;
+
+/**
+ `bytes` reserved from the budget until it goes out of scope. Large decodes that must wait take turns in the order they
+ asked, so a stream of other large decodes cannot keep one waiting. A small decode, or one on the UI thread (a
+ synchronous `ImageFactory` call, which blocks the app while it waits), goes as soon as it fits instead of queueing
+ behind every large one.
+ */
 class Reservation {
 public:
   Reservation(uint64_t bytes, uint64_t generation) : _bytes(bytes) {
     auto& shared = budget();
     std::unique_lock lock(shared.mutex);
-    const auto fits = [&] { return shared.used == 0 || shared.used + bytes <= kDecodeBudgetBytes || shared.generation != generation; };
-    if (!fits()) {
+    shared.asked++;
+    const auto room = [&] { return shared.used == 0 || shared.used + bytes <= kDecodeBudgetBytes; };
+    const bool ahead = bytes <= kSmallDecodeBytes || (windows::uiThreadId() != 0 && GetCurrentThreadId() == windows::uiThreadId());
+    if (shared.generation == generation && ahead && !room()) {
+      shared.waitingAhead++;
       shared.waits++;
-      shared.changed.wait(lock, fits);
+      shared.changed.wait(lock, [&] { return shared.generation != generation || room(); });
+      shared.waitingAhead--;
+      if (shared.generation != generation) {
+        shared.abandoned++;
+      }
+    } else if (shared.generation == generation && !ahead && (!shared.queue.empty() || !room())) {
+      const uint64_t turn = shared.nextTurn++;
+      shared.queue.push_back(turn);
+      shared.waits++;
+      shared.changed.wait(lock, [&] { return shared.generation != generation || (shared.queue.front() == turn && room()); });
+      shared.queue.erase(std::find(shared.queue.begin(), shared.queue.end(), turn));
+      if (shared.generation != generation) {
+        shared.abandoned++;
+      }
+      // The next in turn may fit too.
+      shared.changed.notify_all();
     }
     if (shared.generation != generation) {
       throw Abandoned();
     }
     shared.used += bytes;
+    shared.holding++;
   }
   ~Reservation() {
     auto& shared = budget();
     {
       std::scoped_lock lock(shared.mutex);
       shared.used -= _bytes;
+      shared.holding--;
     }
     shared.changed.notify_all();
   }
@@ -394,34 +478,11 @@ std::optional<CLSID> builtInDecoder(const uint8_t* bytes, size_t size) {
   if (startsWith({0x00, 0x00, 0x01, 0x00})) {
     return CLSID_WICIcoDecoder;
   }
-  // WebP: part of Windows since 1809 (bundled images may be WebP, as upstream's Android assets are).
+  // WebP: bundled images only (see `decode`).
   if (startsWith({'R', 'I', 'F', 'F'}) && startsWith({'W', 'E', 'B', 'P'}, 8)) {
     return CLSID_WICWebpDecoder;
   }
   return std::nullopt;
-}
-
-/** Whether a JPEG is progressive (its frame header is SOF2, SOF6, SOF10 or SOF14), read from its markers. */
-bool isProgressiveJpeg(const uint8_t* bytes, size_t size) {
-  size_t at = 2;
-  while (at + 4 <= size) {
-    if (bytes[at] != 0xff) {
-      return false;
-    }
-    const uint8_t marker = bytes[at + 1];
-    if (marker == 0xff) {
-      at++;  // fill byte
-      continue;
-    }
-    if (marker == 0xc2 || marker == 0xc6 || marker == 0xca || marker == 0xce) {
-      return true;
-    }
-    if ((marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc) || marker == 0xda) {
-      return false;  // another frame header, or the first scan
-    }
-    at += 2 + ((static_cast<size_t>(bytes[at + 2]) << 8) | bytes[at + 3]);
-  }
-  return false;
 }
 
 /** The bits a pixel takes in WIC pixel format `format`, or 128 (the most any has) when Windows does not say. */
@@ -442,6 +503,51 @@ std::string mebibytes(uint64_t bytes) {
   return std::to_string((bytes + 1024 * 1024 - 1) / (1024 * 1024)) + " MiB";
 }
 
+/**
+ Refuses an ICO whose first image (the frame WIC decodes) is larger than an icon can be, 256 a side, read from that
+ image's own header: a PNG's IHDR or a BMP's BITMAPINFOHEADER. The directory keeps a side in one byte (0 for 256), so
+ it cannot say, and what WIC reports for an embedded PNG's size and pixel format is not the inner decoder's need.
+ */
+void checkIcoImage(const uint8_t* bytes, size_t size) {
+  constexpr uint32_t kMaxIconSide = 256;
+  // ICONDIR (6 bytes), then the first ICONDIRENTRY (16): its size at 8 and its offset at 12.
+  if (size < 6 + 16 || read16(bytes + 4, true) == 0) {
+    return;  // WIC refuses it
+  }
+  const uint64_t offset = read32(bytes + 6 + 12, true);
+  if (offset >= size) {
+    return;  // WIC refuses it
+  }
+  const uint8_t* image = bytes + offset;
+  const uint64_t available = size - offset;
+  const auto refuse = [&](const std::string& kind, uint64_t width, uint64_t height) {
+    throw std::invalid_argument("The icon's first image is a " + kind + " of " + std::to_string(width) + "x" + std::to_string(height) +
+                                "; an icon's images are at most " + std::to_string(kMaxIconSide) + " a side.");
+  };
+  static constexpr uint8_t kPng[8] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+  if (available >= 8 && std::equal(std::begin(kPng), std::end(kPng), image)) {
+    // The signature, then the IHDR chunk: length (13), type, width and height (big-endian).
+    if (available < 8 + 8 + 8 || std::memcmp(image + 12, "IHDR", 4) != 0) {
+      throw std::invalid_argument("The icon's first image is a PNG without a readable header.");
+    }
+    const uint32_t width = read32(image + 16, false);
+    const uint32_t height = read32(image + 20, false);
+    if (width > kMaxIconSide || height > kMaxIconSide) {
+      refuse("PNG", width, height);
+    }
+    return;
+  }
+  // A BITMAPINFOHEADER (or later) without the file header; its height counts the colour and the mask rows.
+  if (available >= 12 && read32(image, true) >= 12) {
+    const bool core = read32(image, true) == 12;
+    const uint64_t width = core ? read16(image + 4, true) : static_cast<uint64_t>(std::abs(static_cast<int64_t>(static_cast<int32_t>(read32(image + 4, true)))));
+    const uint64_t rows = core ? read16(image + 6, true) : static_cast<uint64_t>(std::abs(static_cast<int64_t>(static_cast<int32_t>(read32(image + 8, true)))));
+    if (width > kMaxIconSide || rows / 2 > kMaxIconSide) {
+      refuse("bitmap", width, rows / 2);
+    }
+  }
+}
+
 } // namespace
 
 uint64_t generation() {
@@ -460,9 +566,60 @@ void nextGeneration() {
 }
 
 size_t budgetWaits() {
-  auto& shared = budget();
-  std::scoped_lock lock(shared.mutex);
-  return shared.waits;
+  auto* shared = madeBudget.load();
+  if (shared == nullptr) {
+    return 0;
+  }
+  std::scoped_lock lock(shared->mutex);
+  return shared->waits;
+}
+
+BudgetState budgetState() {
+  auto* shared = madeBudget.load();
+  if (shared == nullptr) {
+    return {};
+  }
+  std::scoped_lock lock(shared->mutex);
+  return {shared->used, shared->holding, shared->queue.size() + shared->waitingAhead, shared->abandoned, shared->asked, true};
+}
+
+uint16_t exifOrientation(const uint8_t* bytes, size_t size) {
+  if (size >= 4 && ((bytes[0] == 'I' && bytes[1] == 'I' && bytes[2] == 0x2a && bytes[3] == 0) || (bytes[0] == 'M' && bytes[1] == 'M' && bytes[2] == 0 && bytes[3] == 0x2a))) {
+    return tiffOrientation(bytes, size);
+  }
+  if (size < 4 || bytes[0] != 0xff || bytes[1] != 0xd8) {
+    return 1;
+  }
+  // The JPEG's segments up to its first scan; the first APP1 segment that holds Exif data decides.
+  size_t at = 2;
+  while (at + 4 <= size) {
+    if (bytes[at] != 0xff) {
+      at++;  // a stray byte, which decoders skip too
+      continue;
+    }
+    const uint8_t marker = bytes[at + 1];
+    if (marker == 0xff) {
+      at++;  // fill byte
+      continue;
+    }
+    if (marker == 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+      at += 2;  // markers without a length
+      continue;
+    }
+    if (marker == 0xda || marker == 0xd9) {
+      return 1;
+    }
+    const size_t length = (static_cast<size_t>(bytes[at + 2]) << 8) | bytes[at + 3];
+    if (length < 2) {
+      return 1;
+    }
+    if (marker == 0xe1 && length >= 8 && at + 10 <= size && std::memcmp(bytes + at + 4, "Exif\0\0", 6) == 0) {
+      const size_t end = std::min(size, at + 2 + length);
+      return tiffOrientation(bytes + at + 10, end - (at + 10));
+    }
+    at += 2 + length;
+  }
+  return 1;
 }
 
 bool isSvg(const uint8_t* bytes, size_t size) {
@@ -476,7 +633,7 @@ bool isSvg(const uint8_t* bytes, size_t size) {
   return index < size && bytes[index] == '<';
 }
 
-Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarget>& target, double svgScale, bool bundledSvg, uint64_t generation) {
+Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarget>& target, double svgScale, Origin origin, uint64_t generation) {
   if (bytes == nullptr || size == 0) {
     throw std::invalid_argument("The image data is empty.");
   }
@@ -486,17 +643,27 @@ Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarge
   ComScope com;
   auto factory = wic();
   if (isSvg(bytes, size)) {
-    if (!bundledSvg) {
+    if (origin != Origin::BundledSvg) {
       throw std::invalid_argument("SVG documents render only from the app's bundled images; SVG data from a server, a file or memory is refused "
                                   "(as on iOS and Android, which decode only bitmaps from data).");
     }
     // An SVG of the app's own may claim any size: it renders within kMaxPixels, its memory reserved like a decode's.
     return renderSvg(*factory, bytes, size, target, svgScale,
-                     [generation](uint64_t bytes) -> std::shared_ptr<void> { return std::make_shared<Reservation>(bytes, generation); });
+                     [generation](uint64_t reserved) -> std::shared_ptr<void> { return std::make_shared<Reservation>(reserved, generation); });
   }
   const auto decoderClass = builtInDecoder(bytes, size);
   if (!decoderClass.has_value()) {
-    throw std::invalid_argument("The data is not an image Windows can decode: expected PNG, JPEG, GIF, BMP, TIFF, ICO or WebP.");
+    throw std::invalid_argument("The data is not an image Windows can decode: expected PNG, JPEG, GIF, BMP, TIFF or ICO.");
+  }
+  if (*decoderClass == CLSID_WICWebpDecoder && origin == Origin::Data) {
+    // WIC's WebP decoder is the Microsoft Store's WebP Image Extension (windowscodecs.dll loads it from the extension's
+    // package): not part of Windows, updated apart from it, and absent on Windows Server and LTSC. Bytes from a server, a
+    // file or memory do not reach it, as SVG data does not reach Direct2D's parser.
+    throw std::invalid_argument("WebP decodes only from the app's bundled images: Windows' WebP decoder is the WebP Image Extension from the "
+                                "Microsoft Store, which WebP data from a server, a file or memory does not reach.");
+  }
+  if (*decoderClass == CLSID_WICIcoDecoder) {
+    checkIcoImage(bytes, size);
   }
   winrt::com_ptr<IWICStream> stream;
   check(factory->CreateStream(stream.put()), "Creating a stream");
@@ -532,7 +699,7 @@ Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarge
     throw std::invalid_argument("The image is " + sizeText(width, height) + " of " + std::to_string(bitsPerPixel(*factory, sourceFormat)) +
                                 " bits each, " + mebibytes(sourceBytes) + " for the decoder; at most " + mebibytes(kMaxSourceBytes) + " are decoded.");
   }
-  const uint16_t orientation = orientationOf(*frame);
+  const uint16_t orientation = *decoderClass == CLSID_WICJpegDecoder || *decoderClass == CLSID_WICTiffDecoder ? exifOrientation(bytes, size) : 1;
   const bool swapsAxes = orientation >= 5;
   winrt::com_ptr<IWICBitmapSource> source = frame.as<IWICBitmapSource>();
   uint64_t outputPixels = pixels;
@@ -548,10 +715,11 @@ Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarge
       outputPixels = static_cast<uint64_t>(scaledWidth) * scaledHeight;
     }
   }
-  // What the decode may hold while it runs: the source pixels (a progressive JPEG keeps a 16-bit coefficient for every
-  // sample until its last scan), the BGRA output, and a turned copy of it.
-  const bool progressive = *decoderClass == CLSID_WICJpegDecoder && isProgressiveJpeg(bytes, size);
-  const uint64_t working = sourceBytes * (progressive ? 2 : 1) + outputPixels * 4 * (orientation != 1 ? 2 : 1);
+  // What the decode may hold while it runs: the source pixels (a JPEG decoder may keep a 16-bit coefficient for every
+  // sample until its last scan: a progressive one does, and so does a baseline one with a scan per component), the BGRA
+  // output, and a turned copy of it.
+  const bool jpeg = *decoderClass == CLSID_WICJpegDecoder;
+  const uint64_t working = sourceBytes * (jpeg ? 2 : 1) + outputPixels * 4 * (orientation != 1 ? 2 : 1);
   Reservation reservation(working, generation);
   SharedPixels decoded;
   try {
@@ -864,6 +1032,82 @@ std::vector<std::filesystem::path> allowedFolders() {
   return {executableDirectory(), temporaryDirectory()};
 }
 
+/** The user's temporary folder (`GetTempPath2W`) and the three folders of the app's own in it. */
+struct TemporaryLayout {
+  std::filesystem::path base;
+  std::array<std::wstring, 3> folders;
+};
+
+const TemporaryLayout& temporaryLayout() {
+  static const TemporaryLayout layout = [] {
+    wchar_t buffer[MAX_PATH + 1];
+    // GetTempPath2W (Windows 11, and Windows 10 with its 2022 updates) gives SYSTEM processes their own folder; older
+    // systems have only GetTempPathW.
+    using GetTempPath2 = DWORD(WINAPI*)(DWORD, LPWSTR);
+    static const auto getTempPath2 = reinterpret_cast<GetTempPath2>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTempPath2W"));
+    const DWORD length = getTempPath2 != nullptr ? getTempPath2(MAX_PATH + 1, buffer) : GetTempPathW(MAX_PATH + 1, buffer);
+    std::wstring executable(MAX_PATH, L'\0');
+    for (;;) {
+      const DWORD written = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+      if (written < executable.size()) {
+        executable.resize(written);
+        break;
+      }
+      executable.resize(executable.size() * 2);
+    }
+    // Two apps whose executables have the same name do not share a folder: its name has a hash of the full path.
+    uint32_t hash = 2166136261u;
+    for (const wchar_t character : executable) {
+      hash = (hash ^ static_cast<uint32_t>(std::towlower(character))) * 16777619u;
+    }
+    wchar_t suffix[16];
+    std::swprintf(suffix, std::size(suffix), L"-%08x", hash);
+    const std::filesystem::path base = length == 0 || length > MAX_PATH ? executableDirectory() : std::filesystem::path(std::wstring(buffer, length));
+    return TemporaryLayout{base, {L"NitroUI", std::filesystem::path(executable).stem().native() + suffix, L"images"}};
+  }();
+  return layout;
+}
+
+/** Whether `folder` is a folder itself, not a link or junction to one (or to anything else). */
+bool isPlainFolder(const std::filesystem::path& folder) {
+  Handle handle(CreateFileW(folder.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  BY_HANDLE_FILE_INFORMATION information{};
+  return handle.valid() && GetFileInformationByHandle(handle.value, &information) && (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+         (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+}
+
+/**
+ The final path of the app's temporary folder, when its three folders are plain folders in the user's temporary folder
+ (whose own final path is taken as it is); nothing when it does not exist or a link or junction is on the way, so that
+ one planted there cannot send the app's reads and writes elsewhere.
+ */
+std::optional<std::wstring> trustedTemporaryFinalPath() {
+  const auto& layout = temporaryLayout();
+  std::error_code error;
+  if (!std::filesystem::is_directory(layout.base, error)) {
+    return std::nullopt;
+  }
+  std::wstring expected = finalFolderPath(layout.base);
+  std::filesystem::path folder = layout.base;
+  for (const auto& name : layout.folders) {
+    folder /= name;
+    if (!isPlainFolder(folder)) {
+      return std::nullopt;
+    }
+    if (expected.empty() || expected.back() != L'\\') {
+      expected += L'\\';
+    }
+    expected += name;
+  }
+  const std::wstring actual = finalFolderPath(folder);
+  if (actual.size() != expected.size() ||
+      CompareStringOrdinal(actual.c_str(), static_cast<int>(actual.size()), expected.c_str(), static_cast<int>(expected.size()), TRUE) != CSTR_EQUAL) {
+    return std::nullopt;
+  }
+  return actual;
+}
+
 } // namespace
 
 bool isDeviceName(std::wstring component) {
@@ -940,19 +1184,39 @@ std::pair<std::filesystem::path, std::filesystem::path> lexicalPath(const std::s
   throw refused(path, "image files must be inside the app's folder or its temporary folder (" + temporaryDirectory().string() + ").");
 }
 
-/** Whether the final path of `handle` is inside one of the allowed folders, by their final paths too. */
-bool finalPathAllowed(HANDLE handle) {
+/**
+ Whether the final path of `handle` is inside one of the allowed folders: the app's folder by its final path (an app
+ may be installed behind a link), the temporary folder only while no link is on its way (`trustedTemporaryFinalPath`).
+ */
+bool finalPathAllowed(HANDLE handle, bool temporaryAllowed = true) {
   const std::wstring path = finalPath(handle);
-  for (const auto& folder : allowedFolders()) {
-    std::error_code error;
-    if (!std::filesystem::is_directory(folder, error)) {
-      continue;
+  std::error_code error;
+  if (std::filesystem::is_directory(executableDirectory(), error) && isInside(path, finalFolderPath(executableDirectory()))) {
+    return true;
+  }
+  if (!temporaryAllowed) {
+    return false;
+  }
+  const auto temporary = trustedTemporaryFinalPath();
+  return temporary.has_value() && isInside(path, *temporary);
+}
+
+/**
+ Makes the app's temporary folder, one folder at a time from the user's temporary folder, refusing to go on through a
+ link or junction (none is followed to make a folder elsewhere).
+ */
+void makeTemporaryDirectory(const std::string& path) {
+  const auto& layout = temporaryLayout();
+  std::filesystem::path folder = layout.base;
+  for (const auto& name : layout.folders) {
+    folder /= name;
+    if (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
+      throw std::runtime_error("Cannot create the folder for \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
     }
-    if (isInside(path, finalFolderPath(folder))) {
-      return true;
+    if (!isPlainFolder(folder)) {
+      throw refused(path, "the app's temporary folder leads elsewhere through a link or junction.");
     }
   }
-  return false;
 }
 
 } // namespace
@@ -963,37 +1227,22 @@ std::filesystem::path appDirectory() {
 
 std::filesystem::path temporaryDirectory() {
   static const std::filesystem::path folder = [] {
-    wchar_t buffer[MAX_PATH + 1];
-    // GetTempPath2W (Windows 11, and Windows 10 with its 2022 updates) gives SYSTEM processes their own folder; older
-    // systems have only GetTempPathW.
-    using GetTempPath2 = DWORD(WINAPI*)(DWORD, LPWSTR);
-    static const auto getTempPath2 = reinterpret_cast<GetTempPath2>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTempPath2W"));
-    const DWORD length = getTempPath2 != nullptr ? getTempPath2(MAX_PATH + 1, buffer) : GetTempPathW(MAX_PATH + 1, buffer);
-    wchar_t executable[MAX_PATH * 4];
-    const DWORD executableLength = GetModuleFileNameW(nullptr, executable, static_cast<DWORD>(std::size(executable)));
-    const std::wstring path(executable, executableLength);
-    // Two apps whose executables have the same name do not share a folder: its name has a hash of the full path.
-    uint32_t hash = 2166136261u;
-    for (const wchar_t character : path) {
-      hash = (hash ^ static_cast<uint32_t>(std::towlower(character))) * 16777619u;
-    }
-    wchar_t suffix[16];
-    std::swprintf(suffix, std::size(suffix), L"-%08x", hash);
-    const std::filesystem::path base = length == 0 || length > MAX_PATH ? executableDirectory() : std::filesystem::path(std::wstring(buffer, length));
-    return base / L"NitroUI" / (std::filesystem::path(path).stem().native() + suffix) / L"images";
+    const auto& layout = temporaryLayout();
+    return layout.base / layout.folders[0] / layout.folders[1] / layout.folders[2];
   }();
   return folder;
 }
 
-std::vector<uint8_t> readFile(const std::string& path) {
+std::vector<uint8_t> readFile(const std::string& path, Folders folders) {
   const auto [absolute, folder] = lexicalPath(path);
   Handle file(CreateFileW(absolute.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
   if (!file.valid()) {
     const DWORD error = GetLastError();
     throw std::invalid_argument("Cannot open the image file \"" + path + "\" (error " + std::to_string(error) + ").");
   }
-  if (!finalPathAllowed(file.value)) {
-    throw refused(path, "it leads outside the app's folders through a link or junction.");
+  if (!finalPathAllowed(file.value, folders == Folders::AppAndTemporary)) {
+    throw refused(path, folders == Folders::AppAndTemporary ? "it leads outside the app's folders through a link or junction."
+                                                             : "it leads outside the app's own folder through a link or junction.");
   }
   if (GetFileType(file.value) != FILE_TYPE_DISK) {
     throw refused(path, "it is not a file on a disk.");
@@ -1023,11 +1272,10 @@ void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
   if (absolute.filename().empty() || isInside(folder.lexically_normal().native(), absolute.native())) {
     throw refused(path, "it names a folder, not a file.");
   }
-  // The folders on the way, from the allowed one down, each checked before anything is made inside it: one that is a
-  // link or junction to elsewhere must not get a new folder made through it.
+  // The folders on the way, from the user's temporary folder down, each checked before anything is made inside it: one
+  // that is a link or junction to elsewhere must not get a new folder made through it.
+  makeTemporaryDirectory(path);
   std::filesystem::path folderSoFar = folder.lexically_normal();
-  std::error_code error;
-  std::filesystem::create_directories(folderSoFar, error);
   const auto relative = absolute.parent_path().lexically_relative(folderSoFar);
   auto checkFolder = [&](const std::filesystem::path& candidate) {
     Handle handle(CreateFileW(candidate.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
@@ -1047,18 +1295,46 @@ void writeFile(const std::string& path, const std::vector<uint8_t>& bytes) {
     }
     checkFolder(folderSoFar);
   }
-  const DWORD attributes = GetFileAttributesW(absolute.c_str());
-  if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0) {
-    throw refused(path, (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? "it is a folder." : "it is a link or junction.");
-  }
-  Handle file(CreateFileW(absolute.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  // Opened without truncating it (and without following a link at its name), then checked by the handle: only a file
+  // whose final path is inside the folders is emptied and written. One this call made elsewhere (a folder swapped for a
+  // junction after its check) is deleted again.
+  Handle file(CreateFileW(absolute.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
   if (!file.valid()) {
+    const DWORD code = GetLastError();
+    if (code == ERROR_ACCESS_DENIED && (GetFileAttributesW(absolute.c_str()) & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+        GetFileAttributesW(absolute.c_str()) != INVALID_FILE_ATTRIBUTES) {
+      throw refused(path, "it is a folder.");
+    }
+    throw std::runtime_error("Cannot write the image file \"" + path + "\" (error " + std::to_string(code) + ").");
+  }
+  // A file this call made is deleted again on any failure from here on (a refusal, a check that throws, a failed write),
+  // through its handle before the handle closes.
+  struct DeleteOnFailure {
+    HANDLE file;
+    bool armed;
+    ~DeleteOnFailure() {
+      if (armed) {
+        FILE_DISPOSITION_INFO disposition{TRUE};
+        SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
+      }
+    }
+  } deleteOnFailure{file.value, GetLastError() != ERROR_ALREADY_EXISTS};
+  BY_HANDLE_FILE_INFORMATION information{};
+  const bool plainFile = GetFileInformationByHandle(file.value, &information) &&
+                         (information.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) == 0;
+  const bool allowed = plainFile && finalPathAllowed(file.value);
+  if (!allowed) {
+    throw refused(path, !plainFile ? "it is a link or junction." : "it leads outside the app's folders through a link or junction.");
+  }
+  LARGE_INTEGER start{};
+  if (!SetFilePointerEx(file.value, start, nullptr, FILE_BEGIN) || !SetEndOfFile(file.value)) {
     throw std::runtime_error("Cannot write the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
   }
   DWORD written = 0;
   if (!bytes.empty() && (!WriteFile(file.value, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) || written != bytes.size())) {
     throw std::runtime_error("Cannot write the image file \"" + path + "\" (error " + std::to_string(GetLastError()) + ").");
   }
+  deleteOnFailure.armed = false;
 }
 
 } // namespace margelo::nitro::renderer::images

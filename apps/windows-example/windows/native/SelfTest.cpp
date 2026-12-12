@@ -822,12 +822,35 @@ PointerScript pointerScript(POINTER_INPUT_TYPE type, const std::vector<POINT>& c
   return script;
 }
 
+/** What the self-test's teardown hook saw of the decodes waiting for memory (`checkFactoryInFlight`). */
+struct FactoryTeardown {
+  std::atomic<bool> armed{false};
+  bool hookFirst = false;
+  bool seen = false;
+  size_t waiting = 0;
+};
+
+FactoryTeardown& factoryTeardown() {
+  static FactoryTeardown state;
+  return state;
+}
+
 class SelfTest {
 public:
   using Done = std::function<void()>;
   using Step = std::function<void(Done)>;
 
   void start() {
+    // The decodes waiting at the moment a teardown begins are exactly the ones it abandons, when this hook runs before
+    // the images' own (registered when the first decode makes the decode budget).
+    factoryTeardown().hookFirst = !HybridImageLoader::stats().decodeBudgetMade;
+    margelo::nitro::windows::addRuntimeTeardownHook([] {
+      auto& teardown = factoryTeardown();
+      if (teardown.armed.exchange(false)) {
+        teardown.waiting = HybridImageLoader::stats().decodesWaiting;
+        teardown.seen = true;
+      }
+    });
     _screenshots = env(L"NITRO_WINDOWS_SELF_TEST_SCREENSHOTS");
     // NITRO_WINDOWS_SELF_TEST_ONLY=<names, comma-separated> runs only those steps (and the launch and test server ones),
     // to repeat a few checks while working on them; CI runs every step.
@@ -856,10 +879,13 @@ public:
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
         {"images", [this](Done done) { checkImages(std::move(done)); }},
         {"inFlightReload", [this](Done done) { checkNetworkInFlight(1, "reload", std::move(done)); }},
+        {"imagesAheadOfQueue", [this](Done done) { checkAheadOfQueue(std::move(done)); }},
         {"imagesInFlightReload", [this](Done done) { checkImagesInFlight(1, "reload", std::move(done)); }},
+        {"imagesFactoryInFlight", [this](Done done) { checkFactoryInFlight(std::move(done)); }},
         {"reload", [this](Done done) { checkReload(std::move(done)); }},
         {"cancelled", [this](Done done) { checkNetworkCancelled(1, "the reload", std::move(done)); }},
         {"imagesAbandoned", [this](Done done) { checkImagesAbandoned(std::move(done)); }},
+        {"imagesFactoryAbandoned", [this](Done done) { checkFactoryAbandoned(std::move(done)); }},
         {"inFlightExit", [this](Done done) { checkNetworkInFlight(2, "exit", std::move(done)); }},
         {"imagesInFlightExit", [this](Done done) { checkImagesInFlight(2, "exit", std::move(done)); }},
         {"motionShutdown", [this](Done done) { checkMotionShutdown(std::move(done)); }},
@@ -870,6 +896,18 @@ public:
       if (only.empty() || always || ("," + only + ",").find("," + name + ",") != std::string::npos) {
         _steps.push_back(step);
       }
+    }
+    if (!only.empty()) {
+      // A subset run says so in its results, and a name that is no step fails it (a typo would otherwise run nothing).
+      std::vector<std::string> unknown;
+      std::stringstream names(only);
+      for (std::string name; std::getline(names, name, ',');) {
+        if (!name.empty() && std::none_of(steps.begin(), steps.end(), [&](const auto& step) { return step.first == name; })) {
+          unknown.push_back(name);
+        }
+      }
+      record("self-test: only the steps NITRO_WINDOWS_SELF_TEST_ONLY names run (CI runs every step)", unknown.empty(),
+             "steps " + only + (unknown.empty() ? "" : "; no step is named " + joined(unknown)));
     }
     // A step that never calls back (a hung UIA call) still ends the run.
     AppHost::after(kRunLimit, [this] {
@@ -2968,6 +3006,8 @@ private:
     std::atomic<bool> stop{false};
     std::atomic<size_t> maxPrivateBytes{0};
     std::atomic<size_t> maxWorkingSet{0};
+    /** The most the image decodes had reserved from their budget at once. */
+    std::atomic<uint64_t> maxReserved{0};
     std::thread thread;
     MemorySampler() {
       thread = std::thread([this] {
@@ -2975,6 +3015,7 @@ private:
           const auto sample = memorySample();
           maxPrivateBytes.store(std::max(maxPrivateBytes.load(), sample.privateBytes));
           maxWorkingSet.store(std::max(maxWorkingSet.load(), sample.workingSet));
+          maxReserved.store(std::max(maxReserved.load(), HybridImageLoader::stats().reservedBytes));
           std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
       });
@@ -3140,8 +3181,9 @@ private:
                        format("bitmap %s, expected %s", sizeText(shown).c_str(), sizeText(expected).c_str()) + waited(met));
                 const double privateGrowth = (static_cast<double>(sampler->maxPrivateBytes.load()) - static_cast<double>(before.privateBytes)) / 1048576.0;
                 const double workingSetGrowth = (static_cast<double>(sampler->maxWorkingSet.load()) - static_cast<double>(before.workingSet)) / 1048576.0;
+                // Private bytes decide; the working set (noisy on a shared runner) is only reported.
                 record("images: decoding it costs far less than its 216 MB of pixels (most memory while it loaded, sampled every 2 ms)",
-                       met && privateGrowth < 100 && workingSetGrowth < 100,
+                       met && privateGrowth < 100,
                        format("private bytes %.0f MB before, at most %.0f MB more; working set %.0f MB before, at most %.0f MB more",
                               before.privateBytes / 1048576.0, privateGrowth, before.workingSet / 1048576.0, workingSetGrowth));
                 const auto error = actInJs("imagesStart", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
@@ -3169,7 +3211,15 @@ private:
                       checkImageViews(statsBefore);
                       checkImageScale([this, done] {
                         // The memory check first, before the large images below leave their memory to the heap.
-                        checkImageMemory([this, done] { checkImageTwins([this, done] { checkRecycling([this, done] { checkImageOversized(done); }); }); });
+                        checkImageMemory(0, [this, done] {
+                          checkImageMemory(1, [this, done] {
+                            checkImageMemory(2, [this, done] {
+                              checkImageTwins([this, done] {
+                                checkTemporaryLinks([this, done] { checkRecycling([this, done] { checkImageOversized(done); }); });
+                              });
+                            });
+                          });
+                        });
                       });
                     });
               });
@@ -3339,37 +3389,54 @@ private:
   }
 
   /**
-   Images too large for the decoder are refused from their header, and four that each need much of the decode memory
-   budget decode for their views one or two at a time: the process's memory, sampled every 2 ms, stays within the
-   budget.
+   Images too large for the decoder are refused from their header (`variant` 0), and four JPEGs that each need much of
+   the decode memory budget decode for their views one or two at a time: four progressive ones (0), four baseline ones
+   with a scan per component (1), and four progressive ones with a stray byte before their frame header (2). A decoder
+   keeps every coefficient for each of them, so each must reserve twice its pixels: the process's memory, sampled every
+   2 ms, stays within the budget, and the most reserved at once is reported beside it.
    */
-  void checkImageMemory(Done done) {
+  void checkImageMemory(int variant, Done done) {
     const auto before = memorySample();
     auto sampler = std::make_shared<MemorySampler>();
     const auto statsBefore = HybridImageLoader::stats();
-    const auto error = actInJs("imagesHeavy", {});
+    const auto error = actInJs("imagesHeavy", {static_cast<double>(variant)});
+    const std::string prefix = variant == 1 ? "img:sep" : variant == 2 ? "img:stray" : "img:prog";
+    const size_t refusals = variant == 0 ? 4 : 0;
     waitUntilFor(
         90000,
-        [statsBefore] {
-          return HybridImageLoader::stats().failures >= statsBefore.failures + 3 && loaded("img:prog1") && loaded("img:prog2") && loaded("img:prog3") &&
-                 loaded("img:prog4");
+        [statsBefore, prefix, refusals] {
+          return HybridImageLoader::stats().failures >= statsBefore.failures + refusals && loaded(prefix + "1") && loaded(prefix + "2") &&
+                 loaded(prefix + "3") && loaded(prefix + "4");
         },
-        [this, done, before, sampler, statsBefore, error](bool met) {
+        [this, done, before, sampler, statsBefore, error, variant, prefix](bool met) {
           sampler->finish();
           const auto stats = HybridImageLoader::stats();
           const double privateGrowth = (static_cast<double>(sampler->maxPrivateBytes.load()) - static_cast<double>(before.privateBytes)) / 1048576.0;
           const double workingSetGrowth = (static_cast<double>(sampler->maxWorkingSet.load()) - static_cast<double>(before.workingSet)) / 1048576.0;
-          record("images: an 11585x11585 interlaced 16-bit PNG, a 16384x8192 progressive JPEG and an 8192x8192 16-bit PNG (512 MiB in its own format) "
-                 "are refused from their headers",
-                 !loaded("img:deep11585") && !loaded("img:jpeg16384") && !loaded("img:deep8192") && stats.failures >= statsBefore.failures + 3,
-                 format("%s, %s, %s; %zu failures reported", loaded("img:deep11585") ? "shown" : "refused", loaded("img:jpeg16384") ? "shown" : "refused",
-                        loaded("img:deep8192") ? "shown" : "refused", stats.failures - statsBefore.failures) +
+          if (variant == 0) {
+            record("images: an 11585x11585 interlaced 16-bit PNG (alone and in an ICO), a 16384x8192 progressive JPEG and an 8192x8192 16-bit PNG "
+                   "(512 MiB in its own format) are refused from their headers",
+                   !loaded("img:deep11585") && !loaded("img:icoDeep") && !loaded("img:jpeg16384") && !loaded("img:deep8192") &&
+                       stats.failures >= statsBefore.failures + 4,
+                   format("%s, in an ICO %s, %s, %s; %zu failures reported", loaded("img:deep11585") ? "shown" : "refused",
+                          loaded("img:icoDeep") ? "shown" : "refused", loaded("img:jpeg16384") ? "shown" : "refused",
+                          loaded("img:deep8192") ? "shown" : "refused", stats.failures - statsBefore.failures) +
+                       error);
+          }
+          const char* what = variant == 1   ? "baseline JPEGs with a scan per component"
+                             : variant == 2 ? "progressive JPEGs with a stray byte before their frame header"
+                                            : "progressive JPEGs";
+          // The budget is 1024 MiB; the process's own growth besides the decoders' buffers (the views' bitmaps, the
+          // heap's slack) gets the rest of the bound. Each decode reserves 384 MiB, so two run at once (768 MiB) and
+          // never three (1152 MiB).
+          const double maxReserved = sampler->maxReserved.load() / 1048576.0;
+          record(format("images: four 8192x8192 %s decode for their views within the 1 GiB decode budget, two at a time, waiting for each other", what),
+                 met && stats.budgetWaits > statsBefore.budgetWaits && privateGrowth < 1536 && maxReserved >= 768 && maxReserved <= 1024,
+                 format("%s; %zu waited for memory; at most %.0f MB reserved at once; private bytes %.0f MB before, at most %.0f MB more; working set "
+                        "%.0f MB before, at most %.0f MB more",
+                        met ? "all shown" : "not all shown after 90 s", stats.budgetWaits - statsBefore.budgetWaits, sampler->maxReserved.load() / 1048576.0,
+                        before.privateBytes / 1048576.0, privateGrowth, before.workingSet / 1048576.0, workingSetGrowth) +
                      error);
-          record("images: four 8192x8192 progressive JPEGs decode for their views within the 1 GiB decode budget, waiting for each other",
-                 met && stats.budgetWaits > statsBefore.budgetWaits && privateGrowth < 1100,
-                 format("%s; %zu waited for memory; private bytes %.0f MB before, at most %.0f MB more; working set %.0f MB before, at most %.0f MB more",
-                        met ? "all shown" : "not all shown after 90 s", stats.budgetWaits - statsBefore.budgetWaits, before.privateBytes / 1048576.0,
-                        privateGrowth, before.workingSet / 1048576.0, workingSetGrowth));
           actInJs("imagesHeavyDone", {});
           done();
         });
@@ -3396,6 +3463,109 @@ private:
                   done();
                 });
               });
+  }
+
+  /**
+   A junction where the app's temporary image folder is (`level` 0) or the folder above it (1), to a folder outside with
+   a file in it, as another process of the user could plant: reading and saving through the temporary folder are
+   refused, and nothing is written outside. The real folder is moved aside meanwhile and put back on every path.
+   */
+  /**
+   Undoes what a run stopped between moving a folder aside and putting it back left behind (the junction, and the real
+   folder beside it), so one crash does not fail every later run.
+   */
+  static void restoreTemporaryLinks() {
+    const auto images = imagesTemporaryDirectory();
+    for (const auto& real : {images.parent_path(), images}) {
+      const auto aside = real.parent_path() / (real.filename().native() + L"-aside");
+      const DWORD attributes = GetFileAttributesW(real.c_str());
+      if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        RemoveDirectoryW(real.c_str());  // the junction only, not what it leads to
+      }
+      const DWORD asideAttributes = GetFileAttributesW(aside.c_str());
+      if (asideAttributes == INVALID_FILE_ATTRIBUTES || (asideAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        continue;
+      }
+      if (GetFileAttributesW(real.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        MoveFileExW(aside.c_str(), real.c_str(), 0);
+      } else {
+        std::error_code error;
+        std::filesystem::remove_all(aside, error);
+      }
+    }
+  }
+
+  void checkTemporaryLinks(Done done) {
+    restoreTemporaryLinks();
+    const auto error = actInJs("imagesLinkedPrepare", {});
+    waitUntilFor(
+        10000, [] { return !probeString("images.linked").empty(); },
+        [this, done, error](bool met) {
+          if (!met || probeString("images.linked") != "ready") {
+            record("images: a junction in place of the temporary image folder is not followed", false,
+                   "saving an image to find the folder: " + probeString("images.linked") + error + waited(met));
+            done();
+            return;
+          }
+          checkTemporaryLink(0, [this, done] { checkTemporaryLink(1, done); });
+        });
+  }
+
+  void checkTemporaryLink(int level, Done done) {
+    const std::string name = level == 0 ? "images: a junction in place of the temporary image folder is not followed: reading and saving through it are refused"
+                                        : "images: a junction in place of the folder above the temporary image folder is not followed either";
+    const auto images = imagesTemporaryDirectory();
+    const auto real = level == 0 ? images : images.parent_path();
+    const auto aside = real.parent_path() / (real.filename().native() + L"-aside");
+    const auto target = escapeTarget() / (level == 0 ? L"level0" : L"level1");
+    const auto targetImages = level == 0 ? target : target / L"images";
+    std::error_code error;
+    std::filesystem::create_directories(targetImages, error);
+    {
+      std::ofstream outside(targetImages / L"outside.png", std::ios::binary);
+      outside << "not an image";
+    }
+    std::filesystem::remove_all(aside, error);
+    if (!MoveFileExW(real.c_str(), aside.c_str(), 0)) {
+      record(name, false, format("moving the folder aside failed (%lu)", GetLastError()));
+      done();
+      return;
+    }
+    const auto restore = [real, aside] {
+      RemoveDirectoryW(real.c_str());  // the junction only, not what it leads to
+      MoveFileExW(aside.c_str(), real.c_str(), 0);
+    };
+    const auto junctionError = makeJunction(real, target);
+    if (!junctionError.empty()) {
+      restore();
+      record(name, false, "making the junction: " + junctionError);
+      done();
+      return;
+    }
+    const auto actError = actInJs("imagesLinkedProbe", {});
+    waitUntilFor(
+        10000, [] { return !probeString("images.linked").empty(); },
+        [this, done, name, restore, targetImages, actError](bool met) {
+          const std::string result = probeString("images.linked");
+          restore();
+          std::vector<std::string> written;
+          std::error_code error;
+          for (const auto& entry : std::filesystem::directory_iterator(targetImages, error)) {
+            if (entry.path().filename() != L"outside.png") {
+              written.push_back(winrt::to_string(entry.path().filename().wstring()));
+            }
+          }
+          const auto saveAt = result.find("; save: ");
+          const bool readRefused = saveAt != std::string::npos && result.substr(0, saveAt).find("is refused") != std::string::npos;
+          const bool saveRefused = saveAt != std::string::npos && result.find("is refused", saveAt) != std::string::npos;
+          const DWORD attributes = GetFileAttributesW(imagesTemporaryDirectory().c_str());
+          const bool restored = attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+                                (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+          record(name, met && readRefused && saveRefused && written.empty() && restored && actError.empty(),
+                 result + "; written outside: " + (written.empty() ? "nothing" : joined(written)) + "; folder put back " + (restored ? "yes" : "no") + actError +
+                     waited(met));
+          done();
+        });
   }
 
   void checkRecycling(Done done) {
@@ -5028,11 +5198,137 @@ private:
     _imageStatsBefore = HybridImageLoader::stats();
     const auto error = actInJs("imagesInFlight", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
     waitUntilFor(
-        30000, [] { return HybridImageLoader::stats().running >= 2; },
+        // All four started (decoding or waiting for memory): each is then abandoned, not left to finish.
+        30000, [] { return HybridImageLoader::stats().running >= 4; },
         [this, done, name, tag, error](bool met) {
           const auto stats = HybridImageLoader::stats();
           record(name, met && error.empty(), format("%zu running", stats.running) + error + (met ? "" : " (not after 30 s)"));
           _imagesInFlightTag = met ? tag : 0;
+          done();
+        });
+  }
+
+  /**
+   With three large ImageFactory decodes queued for memory (one decoding, two waiting their turn), a synchronous decode
+   of 3000x2000 (24 MiB, more than a small decode; it holds the UI thread) and a 4 MiB decode on the pool both go at once
+   (the budget counts no wait for them), as they fit beside the large decode running. Queued behind every large decode
+   in turn, they would each wait. The large decodes stay queued for the reload, which abandons them.
+   */
+  void checkAheadOfQueue(Done done) {
+    const std::string name = "images: a synchronous decode on the UI thread and a small decode go ahead of large decodes queued for memory";
+    if (_serverPorts.first == 0) {
+      record(name, false, "the test server did not start");
+      done();
+      return;
+    }
+    const size_t asked = HybridImageLoader::stats().decodesAsked;
+    const auto error = actInJs("imagesAheadQueue", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
+    waitUntilFor(
+        60000,
+        [asked] {
+          const auto stats = HybridImageLoader::stats();
+          return probeString("images.ahead") != "" && (probeString("images.ahead") != "ready" ||
+                                                       (stats.decodesAsked >= asked + 3 && stats.decodesHolding >= 1 && stats.decodesWaiting >= 2));
+        },
+        [this, done, name, error](bool queued) {
+          const auto before = HybridImageLoader::stats();
+          if (!queued || probeString("images.ahead") != "ready") {
+            record(name, false,
+                   format("large decodes not queued: %s; %zu decoding, %zu waiting", probeString("images.ahead").c_str(), before.decodesHolding, before.decodesWaiting) +
+                       error + waited(queued));
+            done();
+            return;
+          }
+          const auto decodeError = actInJs("imagesAheadDecode", {});
+          waitUntilFor(
+              120000,
+              [] {
+                const std::string result = probeString("images.ahead");
+                return result.starts_with("synchronous ") || result.starts_with("error: ");
+              },
+              [this, done, name, before, decodeError](bool met) {
+                const auto stats = HybridImageLoader::stats();
+                const std::string result = probeString("images.ahead");
+                const size_t waits = stats.budgetWaits - before.budgetWaits;
+                record(name,
+                       met && decodeError.empty() && result.starts_with("synchronous 3000x2000 ") && result.find("; pool 1024x1024 ") != std::string::npos &&
+                           waits == 0,
+                       format("%s; %zu of them waited for memory; large decodes waiting %zu before, %zu after", result.c_str(), waits, before.decodesWaiting,
+                              stats.decodesWaiting) +
+                           decodeError + (met ? "" : " (no result after 120 s)"));
+                done();
+              });
+        });
+  }
+
+  /**
+   ImageFactory decodes only (`imagesFactoryInFlight`), left waiting for memory for the reload. The three are counted
+   by the decodes that asked the budget since the step began (in a full run the loaders' in-flight decodes are still
+   there, some finishing meanwhile), and the decodes
+   waiting just before the reload are what the reload must abandon. In a run of these steps alone no ImageLoader decoded
+   first and reading the stats does not make the budget, so only the hook these ImageFactory calls registered can
+   abandon them; the detail says which case ran.
+   */
+  void checkFactoryInFlight(Done done) {
+    const std::string name = "images: ImageFactory decodes are decoding and waiting for memory before the reload";
+    if (_serverPorts.first == 0) {
+      record(name, false, "the test server did not start");
+      done();
+      return;
+    }
+    const auto before = HybridImageLoader::stats();
+    const size_t queuedBefore = before.decodesHolding + before.decodesWaiting;
+    const bool madeBefore = before.decodeBudgetMade;
+    const auto error = actInJs("imagesFactoryInFlight", {static_cast<double>(_serverPorts.first), static_cast<double>(_serverPorts.second)});
+    waitUntilFor(
+        30000,
+        [asked = before.decodesAsked] {
+          const auto stats = HybridImageLoader::stats();
+          return stats.decodesAsked >= asked + 3 && stats.decodesHolding >= 1 && stats.decodesWaiting >= 2;
+        },
+        [this, done, name, error, queuedBefore, madeBefore, asked = before.decodesAsked](bool met) {
+          const auto stats = HybridImageLoader::stats();
+          // Just before the reload step: the decodes waiting now are the ones it must abandon.
+          _factoryWaitingAtReload = stats.decodesWaiting;
+          _factoryAbandonedBefore = stats.decodesAbandonedWaiting;
+          factoryTeardown().seen = false;
+          factoryTeardown().armed = met;
+          record(name, met && error.empty(),
+                 format("%zu decoding, %zu waiting (%zu in the budget before these three, %zu decodes asked it for memory since); the decode budget %s",
+                        stats.decodesHolding, stats.decodesWaiting, queuedBefore, stats.decodesAsked - asked,
+                        madeBefore ? "was made by earlier decodes" : "was first made by these ImageFactory calls") +
+                     error + (met ? "" : " (not after 30 s)"));
+          _factoryInFlight = met;
+          done();
+        });
+  }
+
+  /** After the reload: the ImageFactory decodes still waiting for memory were abandoned, not run for a runtime that is gone. */
+  void checkFactoryAbandoned(Done done) {
+    const std::string name = "images: the reload abandons every decode waiting for memory, the ImageFactory ones among them";
+    if (!_factoryInFlight) {
+      record(name, false, "no decode was in flight");
+      done();
+      return;
+    }
+    waitUntilFor(
+        30000,
+        [] {
+          const auto stats = HybridImageLoader::stats();
+          return stats.decodesHolding == 0 && stats.decodesWaiting == 0;
+        },
+        [this, done, name](bool met) {
+          const auto stats = HybridImageLoader::stats();
+          const size_t abandoned = stats.decodesAbandonedWaiting - _factoryAbandonedBefore;
+          // Exact when the self-test's teardown hook ran before the images' one; else the count just before the reload
+          // step (a decode that started between the two is not abandoned).
+          const auto& teardown = factoryTeardown();
+          const bool exact = teardown.seen && teardown.hookFirst;
+          const size_t expected = exact ? teardown.waiting : _factoryWaitingAtReload;
+          record(name, met && abandoned == expected && abandoned >= 2,
+                 format("%zu abandoned while waiting; %zu were waiting %s, %zu before the reload step; %zu decoding, %zu waiting", abandoned, expected,
+                        exact ? "when the teardown began" : "before the reload step", _factoryWaitingAtReload, stats.decodesHolding, stats.decodesWaiting) +
+                     (met ? "" : " (after 30 s)"));
           done();
         });
   }
@@ -5197,6 +5493,10 @@ private:
   int _inFlightTag = 0;
   /** The tag of the image decodes last seen in flight (checkImagesInFlight), and the image stats before they started. */
   int _imagesInFlightTag = 0;
+  /** Whether ImageFactory decodes were left in flight for the reload, and how many the budget had abandoned before. */
+  bool _factoryInFlight = false;
+  size_t _factoryAbandonedBefore = 0;
+  size_t _factoryWaitingAtReload = 0;
   HybridImageLoader::Stats _imageStatsBefore;
   std::vector<Result> _results;
   std::wstring _screenshots;

@@ -85,10 +85,11 @@ SharedBitmap decodeSource(const std::shared_ptr<const std::vector<uint8_t>>& byt
     decodeOnUIThreadCount++;
   }
   if (bytes != nullptr) {
-    return std::make_shared<const images::Bitmap>(images::decode(bytes->data(), bytes->size(), target, scale, false, generation));
+    return std::make_shared<const images::Bitmap>(images::decode(bytes->data(), bytes->size(), target, scale, images::Origin::Data, generation));
   }
   auto resource = HybridImageLoader::readResource(resourceName, scale);
-  auto bitmap = images::decode(resource.bytes.data(), resource.bytes.size(), target, scale, resource.vector, generation);
+  auto bitmap = images::decode(resource.bytes.data(), resource.bytes.size(), target, scale,
+                               resource.vector ? images::Origin::BundledSvg : images::Origin::Bundled, generation);
   if (!resource.vector && !target.has_value()) {
     // A bitmap variant has the density of its file (`@2x`).
     bitmap.scale = resource.scale;
@@ -210,15 +211,15 @@ std::unordered_map<uint64_t, Job>& jobs() {
 uint64_t nextJobId = 0;
 
 /**
- On each runtime teardown (a reload or the exit), on the UI thread while the runtime still exists: decodes started for
- it are abandoned (one waiting for memory stops waiting, one running drops its result), and what they would have
- settled is released here.
+ On each runtime teardown (a reload or the exit), on the UI thread while the runtime still exists: what the loaders'
+ decodes would have settled is released here. The decodes themselves are abandoned by the images' own hook (one
+ waiting for memory stops waiting, one running drops its result), which reading the generation registers first.
  */
 void installTeardownHook() {
   static std::once_flag once;
   std::call_once(once, [] {
+    images::generation();
     windows::addRuntimeTeardownHook([] {
-      images::nextGeneration();
       auto pending = std::move(jobs());
       jobs().clear();
       pending.clear();
@@ -397,8 +398,10 @@ void HybridImageLoader::dispose() {
 }
 
 HybridImageLoader::Stats HybridImageLoader::stats() {
-  return {loadCount.load(),    decodeCount.load(),     decodeOnUIThreadCount.load(), failureCount.load(),
-          runningCount.load(), abandonedCount.load(), images::budgetWaits()};
+  const auto budget = images::budgetState();
+  return {loadCount.load(),    decodeCount.load(),   decodeOnUIThreadCount.load(), failureCount.load(), runningCount.load(),
+          abandonedCount.load(), images::budgetWaits(), budget.reservedBytes,        budget.holding,       budget.waiting,
+          budget.abandoned,    budget.asked,         budget.made};
 }
 
 std::wstring HybridImageLoader::temporaryFolder() {
@@ -411,8 +414,9 @@ HybridImageLoader::Resource HybridImageLoader::readResource(const std::string& n
     throw std::invalid_argument("No bundled image named \"" + name + "\" in the app's assets folder.");
   }
   const auto& [path, density, vector] = *file;
-  // Through the file rules: the final path (after links and junctions) must stay inside the app's folder.
-  return {images::readFile(winrt::to_string(path.native())), density, vector};
+  // Through the file rules: the final path (after links and junctions) must stay inside the app's own folder (not the
+  // temporary one, where JavaScript writes).
+  return {images::readFile(winrt::to_string(path.native()), images::Folders::AppOnly), density, vector};
 }
 
 bool HybridImageLoader::hasResource(const std::string& name) {
