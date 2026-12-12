@@ -233,6 +233,10 @@ void tearDownRuntime() {
   auto& s = state();
   if (s.runtimeRunning) {
     s.runtimeRunning = false;
+    // What the old runtime reported goes with it, before the new one runs: the dev client clears it on its own reloads,
+    // but not on the app's (`Application.reloadRuntime`), and a build error's sheet would block the new app.
+    errors::hide();
+    ui::hideToast();
     ui::detachAppWindow();
     s.delegate.tearDown();
   }

@@ -267,6 +267,7 @@ public:
           [this](Done done) { checkReloadKeepsChosenServer(std::move(done)); },
           [this](Done done) { checkSwitchServerDuringReload(std::move(done)); },
           [this](Done done) { checkRuntimeLauncherEndsWithIt(std::move(done)); },
+          [this](Done done) { checkAppReloadClearsErrors(std::move(done)); },
           [this](Done done) { checkDisconnect(std::move(done)); },
           [this](Done done) { checkNothingSaved(std::move(done)); },
       };
@@ -770,6 +771,51 @@ private:
               5'000);
         },
         60'000);
+  }
+
+  /**
+   The app's own reload (`Application.reloadRuntime`, not the dev client's): the old runtime's errors, its build error
+   and its toast go with it.
+   */
+  void checkAppReloadClearsErrors(Done done) {
+    dev::errors::show("Dev loop probe error before the app's reload", "Console Error");
+    dev::errors::showBuildError("Dev loop probe build error before the app's reload", "Syntax Error");
+    dev::ui::showToast(L"Dev loop probe toast", "wifi.slash", nullptr);
+    until(
+        [](Uia& uia) -> Seen {
+          auto sheet = uia.byId(L"DevErrorSheet");
+          const bool toast = uia.byId(L"DevToast") != nullptr;
+          return {sheet != nullptr && toast, std::string(sheet != nullptr ? "sheet \"" + Uia::name(*sheet) + "\"" : "no sheet") + (toast ? ", toast" : ", no toast")};
+        },
+        [this, done](Seen shown) {
+          const size_t reloads = AppHost::reloadCount();
+          dev::DevSession::reload();
+          waitFor(
+              [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr && !dev::ui::isReloading(); },
+              [this, done, shown](bool reloaded) {
+                openDevTab([this, done, shown, reloaded](Seen tab) {
+                  runUia(
+                      [](Uia& uia) -> Seen {
+                        if (uia.roots.empty()) {
+                          return {false, "no windows to look in"};
+                        }
+                        const bool sheet = uia.byId(L"DevErrorSheet") != nullptr;
+                        const bool banner = uia.byId(L"DevErrorBanner") != nullptr;
+                        const bool toast = uia.byId(L"DevToast") != nullptr;
+                        return {!sheet && !banner && !toast, std::string(sheet ? "sheet shown" : "no sheet") + (banner ? ", banner shown" : ", no banner") +
+                                                                 (toast ? ", toast shown" : ", no toast")};
+                      },
+                      [this, done, shown, reloaded, tab](Seen after) {
+                        record("dev loop: the app's own reload clears the old runtime's errors, build error and toast",
+                               shown.ok && reloaded && tab.ok && after.ok && !dev::errors::sheetVisible(),
+                               "before: " + shown.detail + "; after: " + after.detail);
+                        dev::errors::hide();
+                        done();
+                      });
+                });
+              },
+              60'000);
+        });
   }
 
   void checkReloadKeepsChosenServer(Done done) {
