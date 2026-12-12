@@ -4,6 +4,7 @@ internal import NitroLayout
 final class NativeListCellView: FlippedView {
   /// The bound row's index in the data source.
   var rowIndex = 0
+  weak var listScrollView: NativeListScrollView?
   override func isAccessibilityElement() -> Bool {
     return !isHidden
   }
@@ -16,8 +17,9 @@ final class NativeListCellView: FlippedView {
     return NSAccessibility.unignoredChildren(from: subviews)
   }
 
+  /// The row's position among the rows that show: collapsed rows before it don't count.
   override func accessibilityIndex() -> Int {
-    return rowIndex
+    return listScrollView?.accessibilityRowIndex(ofRow: rowIndex) ?? rowIndex
   }
 }
 

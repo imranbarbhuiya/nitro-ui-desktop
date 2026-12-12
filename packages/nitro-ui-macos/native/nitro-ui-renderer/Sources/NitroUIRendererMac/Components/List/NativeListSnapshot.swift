@@ -20,6 +20,8 @@ final class NativeListSnapshot {
   private let hasZeroWidth: Bool
   private let hasZeroHeight: Bool
   private var cachedIndices: [String: Int]?
+  /// For each index, how many rows before it are not collapsed along `isHorizontal`'s axis.
+  private var cachedShownRowCounts: (isHorizontal: Bool, counts: [Int32])?
 
   init(items: [ListItemDescriptor]) {
     let n = items.count
@@ -202,6 +204,27 @@ final class NativeListSnapshot {
   /// Whether any row is collapsed along the scroll axis.
   func hasCollapsedRows(isHorizontal: Bool) -> Bool {
     isHorizontal ? hasZeroWidth : hasZeroHeight
+  }
+
+  /// How many of the rows before `index` are not collapsed. Built on first use, which only
+  /// accessibility has.
+  func shownRowCount(before index: Int, isHorizontal: Bool) -> Int {
+    let clamped = min(max(0, index), count)
+    guard hasCollapsedRows(isHorizontal: isHorizontal) else { return clamped }
+    if let cached = cachedShownRowCounts, cached.isHorizontal == isHorizontal {
+      return Int(cached.counts[clamped])
+    }
+    var counts = [Int32](repeating: 0, count: count + 1)
+    var shown: Int32 = 0
+    for row in 0 ..< count {
+      counts[row] = shown
+      if !collapsed(at: row, isHorizontal: isHorizontal) {
+        shown += 1
+      }
+    }
+    counts[count] = shown
+    cachedShownRowCounts = (isHorizontal, counts)
+    return Int(counts[clamped])
   }
 
   func uniformMainExtent(isHorizontal: Bool) -> (isUniform: Bool, value: Double?) {

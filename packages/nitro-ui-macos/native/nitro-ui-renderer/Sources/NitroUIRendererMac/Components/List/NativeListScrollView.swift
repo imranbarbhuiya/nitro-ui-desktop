@@ -82,9 +82,10 @@ final class NativeListScrollView: NitroScrollViewBase {
   /// into the viewport, and stops once none are missing. After a jump, rows at the top of the
   /// viewport that measure shorter pull later rows up, so a pass can add as little as one row.
   private static let maxBindPasses = 48
-  /// Most rows one sync renders. Each render is a synchronous React render on the main thread, so a
-  /// sync that needs more (thousands of rows thinner than a point in view) leaves the rest to the
-  /// next turn of the main run loop.
+  /// Most rows one sync renders: one snapshot apply, or one pass after a scroll or a layout change.
+  /// Each render is a synchronous React render on the main thread, so a sync that needs more
+  /// (thousands of rows thinner than a point in view) leaves the rest to the next turn of the
+  /// main run loop.
   private static let maxRowBindsPerSync = 256
 
   override init(frame frameRect: NSRect) {
@@ -375,53 +376,51 @@ final class NativeListScrollView: NitroScrollViewBase {
 
       var didChangeAnyExtent = false
       if let range {
-        for part in bindOrder(for: range, snapshot: target, countingRowsWithCells: true) {
-          for index in part {
-            if target.collapsed(at: index, isHorizontal: isHorizontal) {
+        for index in bindOrder(for: range, snapshot: target, countingRowsWithCells: true) {
+          if target.collapsed(at: index, isHorizontal: isHorizontal) {
+            continue
+          }
+          let itemId = target.id(at: index)
+          let itemType = target.type(at: index)
+          let itemVersion = target.version(at: index)
+          let itemWidth = target.width(at: index)
+          let itemHeight = target.height(at: index)
+          let isNewInSnapshot = animate && appearsWithSnapshot(itemId, at: index)
+          if let kept = keptCellByNewIndex[index] {
+            let needsRebind =
+              crossAxisChanged
+              || kept.boundVersion != itemVersion
+              || kept.boundIndex != index
+              || kept.boundCrossAxisSize != crossAxisSize
+              || kept.boundExplicitWidth != itemWidth
+              || kept.boundExplicitHeight != itemHeight
+            guard needsRebind else {
+              activeCells[index] = kept
               continue
             }
-            let itemId = target.id(at: index)
-            let itemType = target.type(at: index)
-            let itemVersion = target.version(at: index)
-            let itemWidth = target.width(at: index)
-            let itemHeight = target.height(at: index)
-            let isNewInSnapshot = animate && appearsWithSnapshot(itemId, at: index)
-            if let kept = keptCellByNewIndex[index] {
-              let needsRebind =
-                crossAxisChanged
-                || kept.boundVersion != itemVersion
-                || kept.boundIndex != index
-                || kept.boundCrossAxisSize != crossAxisSize
-                || kept.boundExplicitWidth != itemWidth
-                || kept.boundExplicitHeight != itemHeight
-              guard needsRebind else {
-                activeCells[index] = kept
-                continue
-              }
-              guard reserveRowBind() else {
-                // Bound on the next turn, into a cell from the pool.
-                recycleCell(kept)
-                continue
-              }
-              activeCells[index] = kept
-              let delta = bind(kept, snapshot: target, index: index)
-              if abs(delta) > 0.25 {
-                didChangeAnyExtent = true
-              }
-            } else {
-              guard reserveRowBind() else { continue }
-              let cell = dequeueCell(for: itemType)
-              if cell.cellView.superview !== docView {
-                docView.addSubview(cell.cellView)
-              }
-              activeCells[index] = cell
-              let delta = bind(cell, snapshot: target, index: index)
-              if abs(delta) > 0.25 {
-                didChangeAnyExtent = true
-              }
-              if isNewInSnapshot {
-                insertedCells.append(cell)
-              }
+            guard reserveRowBind() else {
+              // Bound on the next turn, into a cell from the pool.
+              recycleCell(kept)
+              continue
+            }
+            activeCells[index] = kept
+            let delta = bind(kept, snapshot: target, index: index)
+            if abs(delta) > 0.25 {
+              didChangeAnyExtent = true
+            }
+          } else {
+            guard reserveRowBind() else { continue }
+            let cell = dequeueCell(for: itemType)
+            if cell.cellView.superview !== docView {
+              docView.addSubview(cell.cellView)
+            }
+            activeCells[index] = cell
+            let delta = bind(cell, snapshot: target, index: index)
+            if abs(delta) > 0.25 {
+              didChangeAnyExtent = true
+            }
+            if isNewInSnapshot {
+              insertedCells.append(cell)
             }
           }
         }
@@ -739,25 +738,23 @@ final class NativeListScrollView: NitroScrollViewBase {
     let visibleStart = mainAxisOffset(of: contentView.bounds.origin)
     var extentChanged = false
     var aboveViewportDelta: Double = 0
-    binding: for part in bindOrder(for: range, snapshot: snapshot, countingRowsWithCells: false) {
-      for index in part {
-        if snapshot.collapsed(at: index, isHorizontal: isHorizontal) || activeCells[index] != nil {
-          continue
-        }
-        // The rest bind on the next turn.
-        guard reserveRowBind() else { break binding }
-        let itemEndBefore = leadingPadding + fenwick.prefixSum(before: index) + fenwick.extent(at: index)
-        let cell = dequeueCell(for: snapshot.type(at: index))
-        if cell.cellView.superview !== docView {
-          docView.addSubview(cell.cellView)
-        }
-        activeCells[index] = cell
-        let delta = bind(cell, snapshot: snapshot, index: index)
-        guard abs(delta) > 0.25 else { continue }
-        extentChanged = true
-        if keepingVisibleRowsInPlace && visibleStart > 1.0 && itemEndBefore <= visibleStart {
-          aboveViewportDelta += delta
-        }
+    for index in bindOrder(for: range, snapshot: snapshot, countingRowsWithCells: false) {
+      if snapshot.collapsed(at: index, isHorizontal: isHorizontal) || activeCells[index] != nil {
+        continue
+      }
+      // The rest bind on the next turn.
+      guard reserveRowBind() else { break }
+      let itemEndBefore = leadingPadding + fenwick.prefixSum(before: index) + fenwick.extent(at: index)
+      let cell = dequeueCell(for: snapshot.type(at: index))
+      if cell.cellView.superview !== docView {
+        docView.addSubview(cell.cellView)
+      }
+      activeCells[index] = cell
+      let delta = bind(cell, snapshot: snapshot, index: index)
+      guard abs(delta) > 0.25 else { continue }
+      extentChanged = true
+      if keepingVisibleRowsInPlace && visibleStart > 1.0 && itemEndBefore <= visibleStart {
+        aboveViewportDelta += delta
       }
     }
     guard extentChanged else { return false }
@@ -905,16 +902,19 @@ final class NativeListScrollView: NitroScrollViewBase {
   }
 
   private func cancelDeferredSync() {
-    deferredSyncTimer?.invalidate()
+    guard let timer = deferredSyncTimer else { return }
+    timer.invalidate()
     deferredSyncTimer = nil
+    Self.cancelledDeferredSyncCount += 1
   }
+
+  /// Deferred syncs cancelled before they ran, across every list, for diagnostics.
+  static var cancelledDeferredSyncCount = 0
 
   private func runDeferredSync() {
     guard snapshot != nil, cellRenderer != nil else { return }
-    guard !isSyncingVisibleCells && !isBindingRow else {
-      scheduleDeferredSync()
-      return
-    }
+    // A sync that is running schedules another one itself if it leaves rows out.
+    guard !isSyncingVisibleCells && !isBindingRow else { return }
     let isOutermostSync = beginBindBudget()
     defer { endBindBudget(isOutermostSync) }
     if anchorId != nil {
@@ -924,17 +924,18 @@ final class NativeListScrollView: NitroScrollViewBase {
     alignToAnchorIfNeeded(allowFollowUp: false)
   }
 
-  /// The parts of `range` in the order a sync binds them: all of it in index order while the
-  /// budget covers every row to bind, and otherwise the rows in view first, so the budget goes to
-  /// them before the overscan rows. `countingRowsWithCells` counts every row that is not
-  /// collapsed as one to bind, for a snapshot whose rows may all need a new render.
+  /// The rows of `range` in the order a sync binds them. All of it in index order while the budget
+  /// covers every row to bind. Otherwise the rows the budget should go to come first: the rows
+  /// around the anchored row when there is one, and the rows in view when there is none.
+  /// `countingRowsWithCells` counts every row that is not collapsed as one to bind, for a snapshot
+  /// whose rows may all need a new render.
   private func bindOrder(
     for range: ClosedRange<Int>,
     snapshot: NativeListSnapshot,
     countingRowsWithCells: Bool
-  ) -> [ClosedRange<Int>] {
+  ) -> NativeListBindOrder {
     if range.count <= remainingRowBinds {
-      return [range]
+      return NativeListBindOrder(parts: [range])
     }
     var rowsToBind = 0
     for index in range where !snapshot.collapsed(at: index, isHorizontal: isHorizontal) {
@@ -945,12 +946,21 @@ final class NativeListScrollView: NitroScrollViewBase {
         }
       }
     }
-    guard rowsToBind > remainingRowBinds, let visible = visibleViewportRange() else {
-      return [range]
+    guard rowsToBind > remainingRowBinds else {
+      return NativeListBindOrder(parts: [range])
+    }
+    // The range comes from estimates until the rows are measured, and rows that measure taller
+    // push the far end of it out of view. The anchored row stays where it is, so its neighbours
+    // are the ones in view afterwards.
+    if let anchorId, let anchorIndex = snapshot.index(of: anchorId) {
+      return NativeListBindOrder(range: range, around: anchorIndex, shareBefore: Double(anchorAlignment))
+    }
+    guard let visible = visibleViewportRange() else {
+      return NativeListBindOrder(parts: [range])
     }
     let lower = max(range.lowerBound, visible.lowerBound)
     let upper = min(range.upperBound, visible.upperBound)
-    guard lower <= upper else { return [range] }
+    guard lower <= upper else { return NativeListBindOrder(parts: [range]) }
     var parts = [lower ... upper]
     if range.lowerBound < lower {
       parts.append(range.lowerBound ... lower - 1)
@@ -958,7 +968,7 @@ final class NativeListScrollView: NitroScrollViewBase {
     if upper < range.upperBound {
       parts.append(upper + 1 ... range.upperBound)
     }
-    return parts
+    return NativeListBindOrder(parts: parts)
   }
 
   /// How many rows of `range` get a cell.
@@ -999,6 +1009,7 @@ final class NativeListScrollView: NitroScrollViewBase {
     cell.boundExplicitWidth = explicitWidth
     cell.boundExplicitHeight = explicitHeight
     cell.scrollView = self
+    cell.cellView.listScrollView = self
     cell.setLayoutConstraints(width: width, height: height)
 
     if let cellRenderer {
@@ -1216,6 +1227,17 @@ final class NativeListScrollView: NitroScrollViewBase {
 
   var itemCount: Int { snapshot?.count ?? 0 }
 
+  /// The rows accessibility counts: every row of the data source that is not collapsed.
+  var accessibilityRowCount: Int {
+    guard let snapshot else { return 0 }
+    return snapshot.shownRowCount(before: snapshot.count, isHorizontal: isHorizontal)
+  }
+
+  /// The row's position among the rows that are not collapsed.
+  func accessibilityRowIndex(ofRow index: Int) -> Int {
+    snapshot?.shownRowCount(before: index, isHorizontal: isHorizontal) ?? index
+  }
+
   func visibleAccessibilityRowViews() -> [NSView] {
     activeCells
       .sorted { $0.key < $1.key }
@@ -1263,5 +1285,66 @@ final class NativeListScrollView: NitroScrollViewBase {
       deferredSyncCount: deferredSyncCount,
       fullSyncCount: fullSyncCount
     )
+  }
+}
+
+/// Row indices in the order a sync binds them: ranges one after the other, or the rows of one
+/// range by how close they are to an anchored row.
+struct NativeListBindOrder: Sequence, IteratorProtocol {
+  private var parts: ArraySlice<ClosedRange<Int>>
+  private var nextInPart = 0
+  private var lastInPart = -1
+
+  /// Around an anchored row: the next row at or after it, and the next row before it.
+  private var isAroundAnchor = false
+  private var nextAfter = 0
+  private var lastAfter = -1
+  private var nextBefore = -1
+  private var firstBefore = 0
+  private var takenAfter = 0
+  private var takenBefore = 0
+  private var shareBefore = 0.0
+
+  init(parts: [ClosedRange<Int>]) {
+    self.parts = parts[...]
+  }
+
+  /// The rows of `range` outwards from `anchor`. `shareBefore` is the part of the viewport before
+  /// the anchored row, its alignment: 1 takes every row before it first, 0 every row after it,
+  /// and 0.5 takes them in turns.
+  init(range: ClosedRange<Int>, around anchor: Int, shareBefore: Double) {
+    parts = []
+    isAroundAnchor = true
+    let pivot = Swift.min(Swift.max(anchor, range.lowerBound), range.upperBound + 1)
+    nextAfter = pivot
+    lastAfter = range.upperBound
+    nextBefore = pivot - 1
+    firstBefore = range.lowerBound
+    self.shareBefore = Swift.min(1, Swift.max(0, shareBefore))
+  }
+
+  mutating func next() -> Int? {
+    guard isAroundAnchor else {
+      while nextInPart > lastInPart {
+        guard let part = parts.popFirst() else { return nil }
+        nextInPart = part.lowerBound
+        lastInPart = part.upperBound
+      }
+      defer { nextInPart += 1 }
+      return nextInPart
+    }
+    let hasAfter = nextAfter <= lastAfter
+    let hasBefore = nextBefore >= firstBefore
+    guard hasAfter || hasBefore else { return nil }
+    let takesBefore = hasBefore
+      && (!hasAfter || Double(takenBefore) * (1 - shareBefore) < Double(takenAfter) * shareBefore)
+    if takesBefore {
+      takenBefore += 1
+      defer { nextBefore -= 1 }
+      return nextBefore
+    }
+    takenAfter += 1
+    defer { nextAfter += 1 }
+    return nextAfter
   }
 }
