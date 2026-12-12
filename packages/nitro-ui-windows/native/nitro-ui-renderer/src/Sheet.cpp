@@ -542,7 +542,16 @@ void SheetHost::announceCoverage(const controls::Grid& host) {
   namespace peers = winrt::Microsoft::UI::Xaml::Automation::Peers;
   using winrt::Microsoft::UI::Xaml::Automation::AutomationElementIdentifiers;
   // Runs inside removeOverlay, before a transition's completion is taken: nothing here may lose it.
+  // Every sheet held until this returns: a lock below that made the UI thread a sheet's last owner would destroy it
+  // mid-loop, and its removeOverlay would come back here, change the list `entry` points into and take a child of
+  // `host` away. Declared outside the try, so a last release runs once everything here is done.
+  std::vector<std::shared_ptr<SheetHost>> held;
   try {
+    for (const auto& weak : sheets()) {
+      if (auto sheet = weak.lock()) {
+        held.push_back(std::move(sheet));
+      }
+    }
     // For each window's content grid, whether each of its layers (the root view, each sheet's overlay) was in reach
     // when it was last announced. By element, not by position in the sheet list: that list holds every window's
     // sheets, and a sheet closing in another window moves the positions.
@@ -560,7 +569,11 @@ void SheetHost::announceCoverage(const controls::Grid& host) {
     const int top = topLayer(host);
     const auto list = sheets();
     std::vector<std::pair<winrt::weak_ref<mux::UIElement>, bool>> now;
+    std::vector<mux::UIElement> children;
     for (const auto& child : host.Children()) {
+      children.push_back(child);
+    }
+    for (const auto& child : children) {
       const bool reachable = sheetLayer(child) >= top;
       now.emplace_back(winrt::make_weak(child), reachable);
       // A layer not announced yet was in reach: the root view before the window's first sheet, a sheet that just opened
