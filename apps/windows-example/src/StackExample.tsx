@@ -195,6 +195,56 @@ function StackHome() {
         probeState.stack.presentError = error instanceof Error ? error.message : String(error)
       }
     }
+    // Controllers presented by stackPresentReentrant, all dismissed by stackDismissReentrant whatever state they ended in.
+    let reentrant: ViewController[] = []
+    probeActions.stackPresentReentrant = (sequence = 0) => {
+      probeState.stack.reentrantErrors = ''
+      const attempt = (action: () => void) => {
+        try {
+          action()
+        } catch (error) {
+          probeState.stack.reentrantErrors += `${probeState.stack.reentrantErrors === '' ? '' : '; '}${error instanceof Error ? error.message : String(error)}`
+        }
+      }
+      const count = () => {
+        probeState.stack.presentCompletions++
+      }
+      const content = (depth: number) => {
+        const other = new ViewController()
+        renderRoot(<PresentedContent controller={other} depth={depth} />, other)
+        reentrant.push(other)
+        return other
+      }
+      if (sequence === 0) {
+        // b presented; b dismissed with its animation, its completion presenting c; b presented again at once. The close
+        // finishes first (its completion presents c), then b goes over c.
+        const b = content(1)
+        const c = content(5)
+        attempt(() => controller.present(b, false, count))
+        attempt(() => b.dismiss(true, () => attempt(() => controller.present(c, false, count))))
+        attempt(() => controller.present(b, false, count))
+      } else {
+        // p2 presented and b over it; b dismissed with its animation, its completion dismissing p2 at once; b presented
+        // again from this controller at once. The close finishes first (p2 goes), then b is presented from here.
+        const p2 = content(2)
+        const b = content(3)
+        attempt(() => controller.present(p2, false, count))
+        attempt(() => p2.present(b, false, count))
+        attempt(() => b.dismiss(true, () => attempt(() => controller.dismiss(false, () => {}))))
+        attempt(() => controller.present(b, false, count))
+      }
+    }
+    probeActions.stackDismissReentrant = () => {
+      for (const other of reentrant.reverse()) {
+        try {
+          other.dismiss(false, () => {})
+        } catch {
+          // Nothing presented.
+        }
+      }
+      reentrant = []
+      controller.dismiss(false, () => {})
+    }
     probeActions.stackPresentTwice = () => {
       // The same controller twice: the second present must throw, and complete nothing.
       const other = present(controller, false)
@@ -211,7 +261,7 @@ function StackHome() {
     }
     return () => {
       subscription.remove()
-      for (const name of ['stackPush', 'stackReplace', 'stackPop', 'stackPopToTop', 'stackSheet', 'stackSmallSheet', 'stackHero', 'stackNested', 'stackPresent', 'stackDismissFromPresenter', 'stackDismissFromPresented', 'stackPresentShown', 'stackPresentTwice', 'stackPresentAgain']) {
+      for (const name of ['stackPush', 'stackReplace', 'stackPop', 'stackPopToTop', 'stackSheet', 'stackSmallSheet', 'stackHero', 'stackNested', 'stackPresent', 'stackDismissFromPresenter', 'stackDismissFromPresented', 'stackPresentShown', 'stackPresentTwice', 'stackPresentAgain', 'stackPresentReentrant', 'stackDismissReentrant']) {
         delete probeActions[name]
       }
     }

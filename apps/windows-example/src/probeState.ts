@@ -117,6 +117,8 @@ export const probeState = {
     presentCompletions: 0,
     dismissCompletions: 0,
     presentError: '',
+    /** Errors thrown by the presents and dismissals of `stackPresentReentrant` (its completions included), joined. */
+    reentrantErrors: '',
     /** J presses heard by the home screen's controller and by presented controllers. */
     screenJ: 0,
     presentedJ: 0,
