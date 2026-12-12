@@ -223,7 +223,7 @@ function StackHome() {
         attempt(() => controller.present(b, false, count))
         attempt(() => b.dismiss(true, () => attempt(() => controller.present(c, false, count))))
         attempt(() => controller.present(b, false, count))
-      } else {
+      } else if (sequence === 1) {
         // p2 presented and b over it; b dismissed with its animation, its completion dismissing p2 at once; b presented
         // again from this controller at once. The close finishes first (p2 goes), then b is presented from here.
         const p2 = content(2)
@@ -232,6 +232,15 @@ function StackHome() {
         attempt(() => p2.present(b, false, count))
         attempt(() => b.dismiss(true, () => attempt(() => controller.dismiss(false, () => {}))))
         attempt(() => controller.present(b, false, count))
+      } else {
+        // p2 presented, then dismissed with its animation; x presented from p2 while p2's sheet closes, which must throw
+        // (p2 is on its way out of the window); x presented from this controller then, as nothing links it to p2.
+        const p2 = content(6)
+        const x = content(7)
+        attempt(() => controller.present(p2, false, count))
+        attempt(() => p2.dismiss(true, count))
+        attempt(() => p2.present(x, false, count))
+        attempt(() => controller.present(x, false, count))
       }
     }
     probeActions.stackDismissReentrant = () => {

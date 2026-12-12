@@ -4120,7 +4120,9 @@ private:
    A present that has to finish a closing sheet first, whose close completion (JS) presents or dismisses: what is checked
    and which controller presents come after it. Sequence 0: b's close completion presents c, so b goes over c, and the
    presenter's dismiss closes both. Sequence 1: b presented over p2, b's close completion dismisses p2 at once, so b is
-   presented from the controller itself, and the controller's dismiss closes it.
+   presented from the controller itself, and the controller's dismiss closes it. Sequence 2: x presented from p2 while
+   p2's own sheet closes throws (p2's view is leaving the window, and a sheet from it would outlive it out of reach), and
+   x is then presented from the controller, which closes it with its dismiss.
    */
   void checkPresentReentrant(Done done, int sequence = 0) {
     stackHome([this, done, sequence](bool home) {
@@ -4129,28 +4131,41 @@ private:
         if (SheetHost::transitionCount() != 0 || !stackSettled()) {
           return false;
         }
-        return sequence == 0 ? SheetHost::openCount() == 2 && labelSheetLayer("Presented 1") > labelSheetLayer("Presented 5") && labelSheetLayer("Presented 5") > 0
-                             : SheetHost::openCount() == 1 && labelSheetLayer("Presented 3") > 0 && labelSheetLayer("Presented 2") == 0;
+        if (sequence == 0) {
+          return SheetHost::openCount() == 2 && labelSheetLayer("Presented 1") > labelSheetLayer("Presented 5") && labelSheetLayer("Presented 5") > 0;
+        }
+        if (sequence == 1) {
+          return SheetHost::openCount() == 1 && labelSheetLayer("Presented 3") > 0 && labelSheetLayer("Presented 2") == 0;
+        }
+        return SheetHost::openCount() == 1 && labelSheetLayer("Presented 7") > 0 && labelSheetLayer("Presented 6") == 0;
       };
       waitUntil(shown, [this, done, sequence, home, error](bool met) {
-        const std::string layers = sequence == 0 ? format("c (Presented 5) in sheet layer %d, b (Presented 1) in layer %d", labelSheetLayer("Presented 5"), labelSheetLayer("Presented 1"))
-                                                 : format("p2 (Presented 2) in sheet layer %d, b (Presented 3) in layer %d", labelSheetLayer("Presented 2"), labelSheetLayer("Presented 3"));
+        const std::string layers =
+            sequence == 0   ? format("c (Presented 5) in sheet layer %d, b (Presented 1) in layer %d", labelSheetLayer("Presented 5"), labelSheetLayer("Presented 1"))
+            : sequence == 1 ? format("p2 (Presented 2) in sheet layer %d, b (Presented 3) in layer %d", labelSheetLayer("Presented 2"), labelSheetLayer("Presented 3"))
+                            : format("p2 (Presented 6) in sheet layer %d, x (Presented 7) in layer %d", labelSheetLayer("Presented 6"), labelSheetLayer("Presented 7"));
         const size_t open = SheetHost::openCount();
         const std::string errors = probeString("stack.reentrantErrors");
         actInJs("stackDismissFromPresenter", {0});
         waitUntil([] { return SheetHost::openCount() == 0 && SheetHost::transitionCount() == 0; }, [this, done, sequence, home, error, met, layers, open, errors](bool closed) {
-          record(sequence == 0 ? "present: presenting a controller whose sheet closes, while that close's completion presents another, puts it over that one; the "
-                                 "presenter's dismiss closes both"
-                               : "present: presenting a controller whose sheet closes, while that close's completion dismisses its presenter, presents it from the "
-                                 "controller asked; its dismiss closes it",
-                 home && met && errors.empty() && closed,
-                 format("%zu sheets; ", open) + layers + format("; errors \"%s\"; after the presenter's dismiss %zu sheets", errors.c_str(), SheetHost::openCount()) + error +
-                     waited(met && closed));
+          // Sequence 2 expects one error: x from p2, refused as p2 is no longer shown in a window.
+          const bool errorsAsExpected = sequence == 2 ? errors.find("needs the presenting view controller to be shown in a window") != std::string::npos &&
+                                                            errors.find("; ") == std::string::npos
+                                                      : errors.empty();
+          record(sequence == 0   ? "present: presenting a controller whose sheet closes, while that close's completion presents another, puts it over that one; the "
+                                   "presenter's dismiss closes both"
+                 : sequence == 1 ? "present: presenting a controller whose sheet closes, while that close's completion dismisses its presenter, presents it from the "
+                                   "controller asked; its dismiss closes it"
+                                 : "present: presenting from a controller whose own sheet is closing throws, and leaves the other controller free to be presented "
+                                   "from one that is shown",
+                 home && met && errorsAsExpected && closed,
+                 format("%zu sheets; ", open) + layers + "; errors \"" + errors + "\"" + format("; after the presenter's dismiss %zu sheets", SheetHost::openCount()) +
+                     error + waited(met && closed));
           // Whatever the run left open goes.
           actInJs("stackDismissReentrant", {});
           waitUntil([] { return SheetHost::openCount() == 0 && SheetHost::transitionCount() == 0; }, [this, done, sequence](bool) {
-            if (sequence == 0) {
-              checkPresentReentrant(done, 1);
+            if (sequence < 2) {
+              checkPresentReentrant(done, sequence + 1);
             } else {
               stackHome([done](bool) { done(); });
             }
