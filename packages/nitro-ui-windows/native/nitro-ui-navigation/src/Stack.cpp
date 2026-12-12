@@ -300,7 +300,8 @@ HybridNavigationStack::HybridNavigationStack() : WinView(Kind::Container), _list
     if (self == nullptr || args.Handled()) {
       return;
     }
-    const bool back = args.Key() == VirtualKey::GoBack || (args.Key() == VirtualKey::Left && altDown());
+    // Once per press: a held key's repeats do not pop again.
+    const bool back = !args.KeyStatus().WasKeyDown && (args.Key() == VirtualKey::GoBack || (args.Key() == VirtualKey::Left && altDown()));
     try {
       if (back && self->goBack()) {
         args.Handled(true);
