@@ -20,7 +20,17 @@ internal import QuartzCore
   public let visibleRange: ClosedRange<Int>?
   public let isRefreshing: Bool
   public let hasRefreshControl: Bool
+  /// Rows in view that should show a cell and have none. Collapsed rows don't count.
   public let blankVisibleRowCount: Int
+  /// Row renders since the list was created.
+  public let rowsBoundCount: Int
+  /// Most rows one sync rendered.
+  public let mostRowsBoundInOneSync: Int
+  /// Syncs that left rows to the next turn of the main run loop because their budget ran out.
+  public let deferredSyncCount: Int
+  /// Syncs after a scroll or layout that walked the rows in range, instead of finding the range
+  /// and its cells unchanged.
+  public let fullSyncCount: Int
 }
 
 /// Inspects mounted `ListView` instances inside an AppKit view hierarchy.
@@ -30,6 +40,15 @@ public enum NitroListDiagnostics {
     var result: [NitroListMetrics] = []
     collect(in: rootView, into: &result)
     return result
+  }
+
+  /// Deferred syncs cancelled before they ran, because a data source was cleared or a list
+  /// removed, across every list since launch.
+  public static var cancelledDeferredSyncCount: Int { NativeListScrollView.cancelledDeferredSyncCount }
+
+  /// The data-source index of the row a list row view shows, or nil for any other view.
+  public static func rowIndex(of rowView: NSView) -> Int? {
+    (rowView as? NativeListCellView)?.rowIndex
   }
 
   public static func scrollList(at index: Int, in rootView: NSView, to offset: CGPoint) {
@@ -155,9 +174,10 @@ final class NativeListView: FlippedView {
     return scrollView.visibleAccessibilityRowViews()
   }
 
-  /// Every row in the data source, not only the bound ones, so VoiceOver reads "row 12 of 60".
+  /// Every row in the data source that is not collapsed, not only the bound ones, so VoiceOver
+  /// reads "row 12 of 60".
   override func accessibilityRowCount() -> Int {
-    return scrollView.itemCount
+    return scrollView.accessibilityRowCount
   }
 
   override var isUserInteractionEnabled: Bool {

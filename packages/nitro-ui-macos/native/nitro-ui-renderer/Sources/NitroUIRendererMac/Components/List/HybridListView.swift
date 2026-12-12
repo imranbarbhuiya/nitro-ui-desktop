@@ -108,6 +108,10 @@ final class HybridListView: HybridListViewSpec {
 
   func setEstimatedItemSize(size: Double?) throws {
     let estimate = size ?? Self.defaultEstimatedItemSize
+    // An estimate of 0 would put every unmeasured row in view at once.
+    guard estimate.isFinite, estimate > 0 else {
+      throw RuntimeError("List estimatedItemSize must be a positive, finite number.")
+    }
     guard estimatedItemSize != estimate else { return }
     estimatedItemSize = estimate
     try scheduleApply()
