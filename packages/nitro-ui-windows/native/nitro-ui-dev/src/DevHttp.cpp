@@ -18,6 +18,7 @@ namespace {
 
 std::atomic<uint64_t> requestsOpened{0};
 std::atomic<uint64_t> requestsRestricted{0};
+std::atomic<uint64_t> downloadsSuperseded{0};
 
 /** The workers and the requests they have open, which `stopWorkers` aborts. */
 struct Workers {
@@ -94,7 +95,7 @@ std::optional<ParsedURL> parse(const std::string& url) {
  request are closed here, or by `stopWorkers` while a call blocks.
  */
 HttpResult send(const std::string& url, const wchar_t* verb, const std::string* body, const std::wstring& headers, uint32_t timeoutMs,
-                uint64_t maxBytes, const std::function<bool(const char*, size_t)>& sink) {
+                uint64_t maxBytes, const std::function<bool(const char*, size_t)>& sink, Cancellation* cancellation = nullptr) {
   HttpResult result;
   const auto parsed = parse(url);
   if (!parsed.has_value()) {
@@ -112,9 +113,25 @@ HttpResult send(const std::string& url, const wchar_t* verb, const std::string* 
     result.error = "The app is exiting.";
     return result;
   }
+  const auto abortedMessage = [cancellation] {
+    return cancellation != nullptr && cancellation->cancelled() ? std::string("Superseded by a newer load.") : std::string("The app is exiting.");
+  };
+  if (cancellation != nullptr) {
+    const bool open = cancellation->onCancel([weakConnect = std::weak_ptr(connect), weakRequest = std::weak_ptr(request)] {
+      for (const auto& weak : {weakConnect, weakRequest}) {
+        if (const auto handle = weak.lock()) {
+          handle->abort();
+        }
+      }
+    });
+    if (!open) {
+      result.error = abortedMessage();
+      return result;
+    }
+  }
   connect->reset(WinHttpConnect(session, parsed->host.c_str(), parsed->port, 0));
   if (connect->get() == nullptr) {
-    result.error = connect->aborted() ? "The app is exiting." : net::errorMessage(GetLastError());
+    result.error = connect->aborted() ? abortedMessage() : net::errorMessage(GetLastError());
     return result;
   }
   HINTERNET handle = net::openRequest(connect->get(), verb, parsed->pathAndQuery.c_str(), WINHTTP_FLAG_REFRESH | (parsed->secure ? WINHTTP_FLAG_SECURE : 0));
@@ -123,7 +140,7 @@ HttpResult send(const std::string& url, const wchar_t* verb, const std::string* 
   }
   request->reset(handle);
   if (request->get() == nullptr) {
-    result.error = request->aborted() ? "The app is exiting." : net::errorMessage(GetLastError());
+    result.error = request->aborted() ? abortedMessage() : net::errorMessage(GetLastError());
     return result;
   }
   // Never the user's Windows credentials, and no redirects: a dev server answers where it was asked.
@@ -140,7 +157,7 @@ HttpResult send(const std::string& url, const wchar_t* verb, const std::string* 
                               body == nullptr ? 0 : static_cast<DWORD>(body->size()), body == nullptr ? 0 : static_cast<DWORD>(body->size()), 0);
   }) && request->run([](HINTERNET handle) { return WinHttpReceiveResponse(handle, nullptr); });
   if (!sent) {
-    result.error = request->aborted() ? "The app is exiting." : net::errorMessage(GetLastError());
+    result.error = request->aborted() ? abortedMessage() : net::errorMessage(GetLastError());
     return result;
   }
   DWORD status = 0;
@@ -152,7 +169,7 @@ HttpResult send(const std::string& url, const wchar_t* verb, const std::string* 
   for (;;) {
     DWORD read = 0;
     if (!request->run([&](HINTERNET handle) { return WinHttpReadData(handle, buffer.data(), static_cast<DWORD>(buffer.size()), &read); })) {
-      result.error = request->aborted() ? "The app is exiting." : net::errorMessage(GetLastError());
+      result.error = request->aborted() ? abortedMessage() : net::errorMessage(GetLastError());
       return result;
     }
     if (read == 0) {
@@ -210,7 +227,7 @@ std::string joinURL(const std::string& serverURL, const std::string& path) {
   return base + (path.starts_with('/') ? path : "/" + path);
 }
 
-HttpResult download(const std::string& url, const std::filesystem::path& file, uint32_t timeoutMs, uint64_t maxBytes) {
+HttpResult download(const std::string& url, const std::filesystem::path& file, uint32_t timeoutMs, uint64_t maxBytes, Cancellation* cancellation) {
   std::error_code ignored;
   std::filesystem::create_directories(file.parent_path(), ignored);
   std::ofstream out(file, std::ios::binary | std::ios::trunc);
@@ -222,8 +239,11 @@ HttpResult download(const std::string& url, const std::filesystem::path& file, u
   auto result = send(url, L"GET", nullptr, L"Cache-Control: no-cache\r\n", timeoutMs, maxBytes, [&](const char* data, size_t size) {
     out.write(data, static_cast<std::streamsize>(size));
     return static_cast<bool>(out);
-  });
+  }, cancellation);
   out.close();
+  if (cancellation != nullptr && cancellation->cancelled() && result.status == 0) {
+    ++downloadsSuperseded;
+  }
   if (!out && result.error.empty()) {
     result.status = 0;
     result.error = "Could not write " + file.filename().string() + ".";
@@ -239,6 +259,35 @@ HttpResult post(const std::string& url, const std::string& contentType, const st
     response.append(data, size);
     return true;
   });
+}
+
+void Cancellation::cancel() {
+  std::vector<std::function<void()>> aborts;
+  {
+    std::scoped_lock lock(_mutex);
+    if (_cancelled) {
+      return;
+    }
+    _cancelled = true;
+    aborts.swap(_aborts);
+  }
+  for (const auto& abort : aborts) {
+    abort();
+  }
+}
+
+bool Cancellation::cancelled() const {
+  std::scoped_lock lock(_mutex);
+  return _cancelled;
+}
+
+bool Cancellation::onCancel(std::function<void()> abort) {
+  std::scoped_lock lock(_mutex);
+  if (_cancelled) {
+    return false;
+  }
+  _aborts.push_back(std::move(abort));
+  return true;
 }
 
 bool runWorker(std::function<void()> work) {
@@ -288,7 +337,7 @@ void stopWorkers() {
 HttpStats httpStats() {
   auto& state = workers();
   std::scoped_lock lock(state.mutex);
-  return {requestsOpened.load(), requestsRestricted.load(), state.running};
+  return {requestsOpened.load(), requestsRestricted.load(), state.running, downloadsSuperseded.load()};
 }
 
 } // namespace margelo::nitro::dev

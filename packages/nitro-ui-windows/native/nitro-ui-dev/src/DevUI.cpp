@@ -138,6 +138,12 @@ void onShortcut(const mux::Input::KeyRoutedEventArgs& args) {
     }
     return;
   }
+  // A held key repeats: one reload, one menu toggle, one Escape per press (as Window.cpp's Escape).
+  const bool shortcut = control && !alt && (key == VirtualKey::R || key == VirtualKey::D);
+  if (args.KeyStatus().WasKeyDown && (shortcut || key == VirtualKey::Escape)) {
+    args.Handled(shortcut);
+    return;
+  }
   if (control && !alt && !shift && key == VirtualKey::R) {
     args.Handled(true);
     ui::hideMenu();
@@ -642,7 +648,7 @@ void drawMenu() {
   menu.Child(stack);
   // Escape from inside the menu, before the app around it sees the key.
   menu.KeyDown([](auto&&, const mux::Input::KeyRoutedEventArgs& args) {
-    if (args.Key() == VirtualKey::Escape && !keyDown(VK_CONTROL) && !keyDown(VK_MENU) && !keyDown(VK_SHIFT)) {
+    if (args.Key() == VirtualKey::Escape && !args.KeyStatus().WasKeyDown && !keyDown(VK_CONTROL) && !keyDown(VK_MENU) && !keyDown(VK_SHIFT)) {
       args.Handled(true);
       guarded([] { ui::hideMenu(); });
     }

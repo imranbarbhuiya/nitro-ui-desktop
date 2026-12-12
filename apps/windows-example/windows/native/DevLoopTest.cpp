@@ -229,11 +229,15 @@ HWND inputSite(HWND window) {
   return found;
 }
 
+LPARAM keyData(UINT key) {
+  return 1 | (static_cast<LPARAM>(MapVirtualKeyW(key, MAPVK_VK_TO_VSC)) << 16);
+}
+
+constexpr LPARAM kWasDown = static_cast<LPARAM>(1) << 30;
+
 void postKey(HWND target, UINT key) {
-  const UINT scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
-  const LPARAM down = 1 | (static_cast<LPARAM>(scan) << 16);
-  PostMessageW(target, WM_KEYDOWN, key, down);
-  PostMessageW(target, WM_KEYUP, key, down | (static_cast<LPARAM>(1) << 30) | (static_cast<LPARAM>(1) << 31));
+  PostMessageW(target, WM_KEYDOWN, key, keyData(key));
+  PostMessageW(target, WM_KEYUP, key, keyData(key) | kWasDown | (static_cast<LPARAM>(1) << 31));
 }
 
 class DevLoopTest {
@@ -260,6 +264,7 @@ public:
           [this](Done done) { checkBuildError(std::move(done)); },
           [this](Done done) { checkMenu(std::move(done)); },
           [this](Done done) { checkControlR(std::move(done)); },
+          [this](Done done) { checkReloadKeepsChosenServer(std::move(done)); },
           [this](Done done) { checkDisconnect(std::move(done)); },
           [this](Done done) { checkNothingSaved(std::move(done)); },
       };
@@ -414,7 +419,7 @@ private:
   }
 
   /** Presses `key` with Ctrl (and Shift when `shift`) held for this thread, as the shortcut handlers read them. */
-  void pressShortcut(UINT key, bool shift, std::function<bool()> handled, std::function<void(bool)> then) {
+  void pressShortcut(UINT key, bool shift, std::function<bool()> handled, std::function<void(bool)> then, int repeats = 0) {
     const HWND target = site();
     BYTE state[256];
     GetKeyboardState(state);
@@ -425,17 +430,32 @@ private:
       state[VK_LSHIFT] |= 0x80;
     }
     SetKeyboardState(state);
-    if (target != nullptr) {
+    if (target != nullptr && repeats == 0) {
       postKey(target, key);
-    }
-    waitFor(std::move(handled), [then = std::move(then)](bool met) {
-      BYTE state[256];
-      GetKeyboardState(state);
-      for (const UINT vk : {VK_CONTROL, VK_LCONTROL, VK_SHIFT, VK_LSHIFT}) {
-        state[vk] &= 0x7f;
+    } else if (target != nullptr) {
+      // Held down: the key downs that follow have the "was down" bit, about as far apart as the keyboard repeats them.
+      PostMessageW(target, WM_KEYDOWN, key, keyData(key));
+      for (int repeat = 1; repeat <= repeats; ++repeat) {
+        AppHost::after(120.0 * repeat, [target, key, last = repeat == repeats] {
+          PostMessageW(target, WM_KEYDOWN, key, keyData(key) | kWasDown);
+          if (last) {
+            PostMessageW(target, WM_KEYUP, key, keyData(key) | kWasDown | (static_cast<LPARAM>(1) << 31));
+          }
+        });
       }
-      SetKeyboardState(state);
-      then(met);
+    }
+    const double held = 120.0 * repeats + 50;
+    waitFor(std::move(handled), [then = std::move(then), held](bool met) {
+      // The modifiers stay down until the last repeat went.
+      AppHost::after(held, [then, met] {
+        BYTE state[256];
+        GetKeyboardState(state);
+        for (const UINT vk : {VK_CONTROL, VK_LCONTROL, VK_SHIFT, VK_LSHIFT}) {
+          state[vk] &= 0x7f;
+        }
+        SetKeyboardState(state);
+        then(met);
+      });
     });
   }
 
@@ -606,25 +626,80 @@ private:
         });
   }
 
+  /** Ctrl+R held down (a press and 4 repeats): one reload, one load, one download of each script. */
   void checkControlR(Done done) {
     const size_t reloads = AppHost::reloadCount();
+    const uint64_t loads = dev::loadsStarted();
+    const uint64_t opened = dev::httpStats().opened;
     pressShortcut(
         'R', false, [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr; },
-        [this, done, reloads](bool reloaded) {
-          openDevTab([this, done, reloads, reloaded](Seen) {
+        [this, done, reloads, loads, opened](bool reloaded) {
+          openDevTab([this, done, reloads, loads, opened, reloaded](Seen) {
             until(
                 [](Uia& uia) -> Seen {
                   auto fresh = nameShown(uia, L"Probe taps: 0");
                   auto loading = loadingHidden(uia);
                   return {fresh.ok && loading.ok, fresh.detail + ", " + loading.detail};
                 },
-                [this, done, reloads, reloaded](Seen fresh) {
-                  record("dev loop: Ctrl+R reloads the app from the dev server", reloaded && AppHost::reloadCount() == reloads + 1 && fresh.ok,
-                         format("reloads %zu -> %zu, ", reloads, AppHost::reloadCount()) + fresh.detail);
+                [this, done, reloads, loads, opened, reloaded](Seen fresh) {
+                  const uint64_t loadsNow = dev::loadsStarted();
+                  const uint64_t openedNow = dev::httpStats().opened;
+                  record("dev loop: Ctrl+R held down reloads the app from the dev server once",
+                         reloaded && AppHost::reloadCount() == reloads + 1 && loadsNow == loads + 1 && openedNow == opened + 2 && fresh.ok,
+                         format("reloads %zu -> %zu, loads %llu -> %llu, requests %llu -> %llu, ", reloads, AppHost::reloadCount(),
+                                static_cast<unsigned long long>(loads), static_cast<unsigned long long>(loadsNow), static_cast<unsigned long long>(opened),
+                                static_cast<unsigned long long>(openedNow)) +
+                             fresh.detail);
                   done();
                 });
           });
-        });
+        },
+        4);
+  }
+
+  /**
+   A reload while the server chosen last is still downloading (Ctrl+R right after picking another server) loads that
+   server, not the one the app ran from. The other server is this one as `localhost`.
+   */
+  void checkReloadKeepsChosenServer(Done done) {
+    const std::string port = _serverURL.substr(_serverURL.rfind(':'));
+    const std::string other = "http://localhost" + port;
+    const size_t reloads = AppHost::reloadCount();
+    const uint64_t superseded = dev::httpStats().superseded;
+    dev::pendingServer() = dev::ServerChoice{other, false};
+    // The chosen server's load starts, then a reload comes before its scripts are here.
+    dev::DevSession::reload();
+    dev::DevSession::reload();
+    waitFor(
+        [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr && dev::currentSession().has_value(); },
+        [this, done, other, reloads, superseded](bool reloaded) {
+          const auto& session = dev::currentSession();
+          const std::string loadedFrom = session.has_value() ? session->serverURL : std::string("no session");
+          const uint64_t ended = dev::httpStats().superseded - superseded;
+          record("dev loop: a reload while a chosen server downloads loads that server, and ends the superseded download",
+                 reloaded && loadedFrom == other && ended == 1,
+                 format("reloads %zu -> %zu, superseded downloads ended %llu, ", reloads, AppHost::reloadCount(), static_cast<unsigned long long>(ended)) +
+                     "loaded from " + loadedFrom + ", chosen " + other);
+          // Back to the test's server for the checks after this one.
+          const size_t back = AppHost::reloadCount();
+          dev::pendingServer() = dev::ServerChoice{_serverURL, false};
+          dev::DevSession::reload();
+          waitFor(
+              [this, back] {
+                return AppHost::reloadCount() > back && AppHost::rootWindow() != nullptr && dev::currentSession().has_value() &&
+                       dev::currentSession()->serverURL == _serverURL && dev::currentSession()->appLoaded;
+              },
+              [this, done](bool returned) {
+                until(loadingHidden, [this, done, returned](Seen loading) {
+                  if (!returned || !loading.ok) {
+                    record("dev loop: the app loads from the test's server again", false, loading.detail);
+                  }
+                  done();
+                });
+              },
+              60'000);
+        },
+        60'000);
   }
 
   void checkDisconnect(Done done) {

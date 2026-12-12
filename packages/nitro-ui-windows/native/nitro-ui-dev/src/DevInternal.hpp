@@ -41,8 +41,10 @@ std::string rememberedServerURL();
 void rememberServerURL(const std::string& url);
 /** Ctrl+R, the dev menu's and the error sheet's Reload: the JS client's reload when it set one, else a native reload. */
 void triggerReload();
-/** Loads from `url`, as the launcher's Connect does. */
+/** Loads from `url`, as the launcher's Connect does. A load still in flight is superseded. */
 void loadFrom(const std::string& url, bool useSavedBundle);
+/** How many loads started (the dev loop test). */
+uint64_t loadsStarted();
 /** The app's name for dev window titles. */
 std::wstring appName();
 /** Whether a runtime currently runs. */

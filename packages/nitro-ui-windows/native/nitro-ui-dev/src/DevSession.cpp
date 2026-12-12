@@ -41,7 +41,13 @@ struct SessionState {
   bool shutDown = false;
   std::optional<Session> session;
   std::optional<ServerChoice> pending;
+  /** The server the load in flight is for: a reload meanwhile loads it again, not the session it replaces. */
+  std::optional<ServerChoice> loading;
+  /** Ends the load in flight's requests when a newer load supersedes it. */
+  std::shared_ptr<Cancellation> download;
   uint64_t generation = 0;
+  /** Loads started; the dev loop test checks a held Ctrl+R starts one. */
+  uint64_t loads = 0;
   /** The host has a runtime (the dev client ran in it). */
   bool runtimeRunning = false;
   /** Downloaded scripts the current runtime maps; deleted once it is gone. */
@@ -314,6 +320,8 @@ void deliver(uint64_t generation, const std::string& url, bool useSavedBundle, D
     }
     return;
   }
+  s.loading.reset();
+  s.download.reset();
   if (!loaded.error.empty()) {
     if (!loaded.fromCache) {
       removeScripts({loaded.client, loaded.app});
@@ -339,17 +347,17 @@ void deliver(uint64_t generation, const std::string& url, bool useSavedBundle, D
 }
 
 /** Downloads on a worker; `deliver` gets the result on the UI thread. */
-void startDownload(uint64_t generation, const std::string& url, bool useSavedBundle) {
-  const bool started = runWorker([generation, url, useSavedBundle] {
+void startDownload(uint64_t generation, const std::string& url, bool useSavedBundle, std::shared_ptr<Cancellation> cancellation) {
+  const bool started = runWorker([generation, url, useSavedBundle, cancellation] {
     Downloaded loaded;
     loaded.client = temporaryScript("client.js");
     loaded.app = temporaryScript("app.js");
-    const auto client = download(joinURL(url, "client.js"), loaded.client, kClientTimeoutMs, kMaxScriptBytes);
+    const auto client = download(joinURL(url, "client.js"), loaded.client, kClientTimeoutMs, kMaxScriptBytes, cancellation.get());
     bool connected = client.status != 0;
     if (client.status != 200) {
       loaded.error = client.error.empty() ? "the dev client answered HTTP " + std::to_string(client.status) : client.error;
     } else {
-      const auto app = download(joinURL(url, "app.js?platform=ios"), loaded.app, kAppTimeoutMs, kMaxScriptBytes);
+      const auto app = download(joinURL(url, "app.js?platform=ios"), loaded.app, kAppTimeoutMs, kMaxScriptBytes, cancellation.get());
       connected = app.status != 0;
       if (app.status == 500) {
         winrt::Windows::Data::Json::JsonObject object{nullptr};
@@ -447,6 +455,13 @@ void loadFrom(const std::string& url, bool useSavedBundle) {
     return;
   }
   const uint64_t generation = ++s.generation;
+  ++s.loads;
+  // The load in flight is superseded: its requests end now, and its result is dropped (`deliver`).
+  if (s.download != nullptr) {
+    s.download->cancel();
+  }
+  s.download = std::make_shared<Cancellation>();
+  s.loading = ServerChoice{url, useSavedBundle};
   launcher::hide();
   launcher::setStatus(L"Loading the app from " + wide(url) + L"…");
   ui::showLoading(true);
@@ -463,7 +478,11 @@ void loadFrom(const std::string& url, bool useSavedBundle) {
       return;
     }
   }
-  startDownload(generation, url, useSavedBundle);
+  startDownload(generation, url, useSavedBundle, s.download);
+}
+
+uint64_t loadsStarted() {
+  return state().loads;
 }
 
 std::wstring appName() {
@@ -538,7 +557,11 @@ void DevSession::reload() {
   if (s.shutDown) {
     return;
   }
+  // The server chosen for the next load, else the one a load in flight is for, else the current one.
   std::optional<ServerChoice> choice = std::exchange(s.pending, std::nullopt);
+  if (!choice.has_value()) {
+    choice = s.loading;
+  }
   if (!choice.has_value() && s.session.has_value()) {
     choice = ServerChoice{s.session->serverURL, false};
   }
@@ -560,6 +583,9 @@ void DevSession::shutdown() {
   }
   s.shutDown = true;
   ++s.generation;
+  if (s.download != nullptr) {
+    s.download->cancel();
+  }
   stopWorkers();
   ui::shutdown();
   s.runtimeRunning = false;

@@ -7,8 +7,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace margelo::nitro::dev {
 
@@ -23,8 +25,23 @@ std::optional<std::string> serverURL(const std::string& input);
 /** `serverURL` + `/` + `path`, without doubling the slash. */
 std::string joinURL(const std::string& serverURL, const std::string& path);
 
-/** GETs `url` into `file` (at most `maxBytes`). Blocks: call on a worker (`runWorker`). */
-HttpResult download(const std::string& url, const std::filesystem::path& file, uint32_t timeoutMs, uint64_t maxBytes);
+/** Ends the requests made with it: a newer load superseded the one they were for. Any thread. */
+class Cancellation {
+public:
+  void cancel();
+  bool cancelled() const;
+  /** Runs `abort` when cancelled (at once if it already is). False then: the request must not start. */
+  bool onCancel(std::function<void()> abort);
+
+private:
+  mutable std::mutex _mutex;
+  bool _cancelled = false;
+  std::vector<std::function<void()>> _aborts;
+};
+
+/** GETs `url` into `file` (at most `maxBytes`), until `cancellation` (if any) ends it. Blocks: call on a worker (`runWorker`). */
+HttpResult download(const std::string& url, const std::filesystem::path& file, uint32_t timeoutMs, uint64_t maxBytes,
+                    Cancellation* cancellation = nullptr);
 /** POSTs `body` and reads the response into `response` (at most `maxBytes`). Blocks: call on a worker. */
 HttpResult post(const std::string& url, const std::string& contentType, const std::string& body, std::string& response, uint32_t timeoutMs,
                 uint64_t maxBytes);
@@ -38,6 +55,8 @@ struct HttpStats {
   uint64_t opened = 0;
   uint64_t restricted = 0;
   uint64_t workersRunning = 0;
+  /** Downloads a newer load ended (or kept from starting). */
+  uint64_t superseded = 0;
 };
 HttpStats httpStats();
 
