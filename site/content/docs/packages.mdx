@@ -3,9 +3,9 @@ title: Compatible packages
 description: Which NitroUI packages from the NitroUI Directory work in a macOS app built with nitro-ui-macos, and how each was checked.
 ---
 
-These packages from the [NitroUI Directory](https://nitro.directory) were checked in a macOS app built with nitro-ui-macos. The directory marks them with the macOS flag.
+These packages from the [NitroUI Directory](https://nitro.directory) were checked in a macOS app built with nitro-ui-macos. The directory marks most of them with the macOS flag.
 
-Checked on 2026-12-10 with nitro-ui-macos 0.0.6 (NitroUI 0.4.0) on macOS 27.2.1, Xcode 27.2, Apple Silicon.
+Checked on 2026-12-10 (nitro-ui-pdf-editor on 2026-12-12) with nitro-ui-macos 0.0.6 (NitroUI 0.4.0) on macOS 27.2.1, Xcode 27.2, Apple Silicon.
 
 These packages are made and maintained by their own authors, not by NitroUI Desktop. The results apply to the versions listed below; a newer version may behave differently. Report a package's bugs to its own repository.
 
@@ -15,16 +15,17 @@ Each package was installed into a new app made with `bunx nitro-ui-macos create`
 
 ## Works on macOS
 
-| Package                                                                                        | Version       | What was checked                                                                                                                                                                    |
-| ---------------------------------------------------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [nitro-mmkv](https://www.npmjs.com/package/nitro-mmkv)                                         | 0.4.0         | Strings, numbers and booleans written, read back from a second instance with the same id, and cleared. Data is stored under `~/Library/Application Support/<bundle id>/mmkv`.       |
-| [nitro-networking](https://www.npmjs.com/package/nitro-networking)                             | 0.4.0         | `fetch` GET and POST with a JSON body, and a WebSocket echo. `globalThis.fetch` is available.                                                                                       |
-| [nitro-ui-glass](https://www.npmjs.com/package/nitro-ui-glass)                                 | 0.4.0         | `LiquidGlassContainerView` and `LiquidGlassView` render as `NSGlassEffectContainerView` and `NSGlassEffectView`. Glass needs macOS 26 or later; `isLiquidGlassSupported` tells you. |
-| [nitro-ui-file-system](https://www.npmjs.com/package/nitro-ui-file-system)                     | 0.1.0         | Make a directory, write, append, read, list, get info, download a file and delete.                                                                                                  |
-| [nitro-ui-background-downloader](https://www.npmjs.com/package/nitro-ui-background-downloader) | 0.1.1         | A download with begin, progress and done events, and the file on disk at the expected size.                                                                                         |
-| [nitro-motion](https://www.npmjs.com/package/nitro-motion)                                     | 0.1.0         | `motionValue`, `animate` driven by animation frames, and `interpolate`.                                                                                                             |
-| [nitro-screen-choreography](https://www.npmjs.com/package/nitro-screen-choreography)           | 0.0.1-alpha.0 | `measureNitroView` returns the view's frame in the window, and the frame helpers.                                                                                                   |
-| [nitrowind](https://www.npmjs.com/package/nitrowind)                                           | 0.1.1         | `className` through `@jsxImportSource nitrowind`, `tw`, `cn` and `setTheme`. `ios:` and `android:` classes don't apply on macOS.                                                    |
+| Package                                                                                        | Version       | What was checked                                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [nitro-mmkv](https://www.npmjs.com/package/nitro-mmkv)                                         | 0.4.0         | Strings, numbers and booleans written, read back from a second instance with the same id, and cleared. Data is stored under `~/Library/Application Support/<bundle id>/mmkv`.               |
+| [nitro-networking](https://www.npmjs.com/package/nitro-networking)                             | 0.4.0         | `fetch` GET and POST with a JSON body, and a WebSocket echo. `globalThis.fetch` is available.                                                                                               |
+| [nitro-ui-glass](https://www.npmjs.com/package/nitro-ui-glass)                                 | 0.4.0         | `LiquidGlassContainerView` and `LiquidGlassView` render as `NSGlassEffectContainerView` and `NSGlassEffectView`. Glass needs macOS 26 or later; `isLiquidGlassSupported` tells you.         |
+| [nitro-ui-file-system](https://www.npmjs.com/package/nitro-ui-file-system)                     | 0.1.0         | Make a directory, write, append, read, list, get info, download a file and delete.                                                                                                          |
+| [nitro-ui-background-downloader](https://www.npmjs.com/package/nitro-ui-background-downloader) | 0.1.1         | A download with begin, progress and done events, and the file on disk at the expected size.                                                                                                 |
+| [nitro-ui-pdf-editor](https://www.npmjs.com/package/nitro-ui-pdf-editor)                       | 0.9.1         | Create, save, open, merge and rotate pages, draw and extract text, render a page to PNG, and AES encryption with a password. Signing wasn't checked. Version 0.8.0 doesn't build for macOS. |
+| [nitro-motion](https://www.npmjs.com/package/nitro-motion)                                     | 0.1.0         | `motionValue`, `animate` driven by animation frames, and `interpolate`.                                                                                                                     |
+| [nitro-screen-choreography](https://www.npmjs.com/package/nitro-screen-choreography)           | 0.0.1-alpha.0 | `measureNitroView` returns the view's frame in the window, and the frame helpers.                                                                                                           |
+| [nitrowind](https://www.npmjs.com/package/nitrowind)                                           | 0.1.1         | `className` through `@jsxImportSource nitrowind`, `tw`, `cn` and `setTheme`. `ios:` and `android:` classes don't apply on macOS.                                                            |
 
 nitro-ui-desktop and nitro-ui-macos are macOS packages themselves.
 
@@ -57,7 +58,6 @@ These declare macOS but don't build for it:
 | nitro-ui-biometrics                 | 0.1.0               | Uses `opticID`, which needs macOS 14, while its `Package.swift` declares macOS 13. |
 | nitro-ui-location                   | 0.1.0               | Uses `authorizedWhenInUse` and `stopUpdatingHeading()`, which macOS doesn't have.  |
 | nitro-ui-sensors                    | 0.1.0               | Uses Core Motion APIs that macOS doesn't have.                                     |
-| nitro-ui-pdf-editor                 | 0.8.0               | Its PoDoFo framework has no macOS slice.                                           |
 | nitro-ui-webrtc, -e2ee, -processors | 0.2.0, 0.1.1, 0.2.0 | Its WebRTC framework has no macOS slice.                                           |
 
 nitro-ui-bluetooth 0.1.0 builds and reports the adapter state, but scanning and connecting weren't checked.
