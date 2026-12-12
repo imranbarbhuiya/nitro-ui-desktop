@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serveOnHost } from '../src/loopbackServer'
 import { assertDevServerReachable, effectiveServerURL, launchArguments, openFreshLog, parseServerURL } from '../src/runApp'
-import { followAppLog, requestedPort } from '../src/start'
+import { assertPortAvailable, followAppLog, requestedPort } from '../src/start'
 import { devServerURL, launchCommand, launchKeys } from '../src/startKeys'
 
 async function until(check: () => boolean, timeoutMs = 10_000): Promise<void> {
@@ -23,6 +23,21 @@ describe('start', () => {
     expect(requestedPort(undefined, 'http://127.0.0.1')).toBe(8081)
     expect(requestedPort(undefined, 'not a url')).toBe(8081)
     expect(requestedPort(undefined, undefined)).toBe(8081)
+  })
+
+  test('refuses a port another server holds on 127.0.0.1 or on ::1, where localhost goes first', async () => {
+    for (const hostname of ['127.0.0.1', '::1']) {
+      const other = Bun.listen({ hostname: hostname, port: 0, socket: { data() {} } })
+      try {
+        await expect(assertPortAvailable(other.port)).rejects.toThrow(`Port ${other.port} is already in use`)
+      } finally {
+        other.stop(true)
+      }
+    }
+    const free = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
+    const port = free.port
+    free.stop(true)
+    await expect(assertPortAvailable(port)).resolves.toBeUndefined()
   })
 
   test('d builds and opens the app against its own loopback server, shift+d only opens it', () => {

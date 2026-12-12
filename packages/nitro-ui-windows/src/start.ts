@@ -32,20 +32,28 @@ export function requestedPort(explicitPort: number | undefined, envURL: string |
   return DEFAULT_DEV_SERVER_PORT
 }
 
-/** Fails when something on this PC already listens on `port` (on the loopback address `start` uses). */
+/**
+ * Fails when something on this PC already listens on `port` on a loopback address: 127.0.0.1, which `start` uses, or
+ * ::1, where `localhost` goes first, so `--server http://localhost:<port>` would reach the other server.
+ */
 export async function assertPortAvailable(port: number): Promise<void> {
-  let listener: { stop(closeActiveConnections?: boolean): void } | undefined
-  try {
-    listener = Bun.listen({ hostname: DEV_SERVER_HOST, port: port, socket: { data() {} } })
-  } catch (error) {
-    const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : ''
-    const message = error instanceof Error ? error.message : String(error)
-    if (code === 'EADDRINUSE' || message.includes('EADDRINUSE') || message.toLowerCase().includes('in use') || message.includes('Failed to listen')) {
-      throw new Error(`Port ${port} is already in use. Stop the process using it or pass \`--port <port>\`.`)
+  for (const hostname of [DEV_SERVER_HOST, '::1']) {
+    let listener: { stop(closeActiveConnections?: boolean): void } | undefined
+    try {
+      listener = Bun.listen({ hostname: hostname, port: port, socket: { data() {} } })
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : ''
+      const message = error instanceof Error ? error.message : String(error)
+      if (code === 'EADDRINUSE' || message.includes('EADDRINUSE') || message.toLowerCase().includes('in use')) {
+        throw new Error(`Port ${port} is already in use. Stop the process using it or pass \`--port <port>\`.`)
+      }
+      // Without IPv6 there is no ::1 to take the port.
+      if (hostname === '::1') continue
+      if (message.includes('Failed to listen')) throw new Error(`Port ${port} is already in use. Stop the process using it or pass \`--port <port>\`.`)
+      throw error
+    } finally {
+      listener?.stop(true)
     }
-    throw error
-  } finally {
-    listener?.stop(true)
   }
 }
 
