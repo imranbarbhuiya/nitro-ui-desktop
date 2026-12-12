@@ -1,6 +1,7 @@
 #include "Gestures.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
+#include "OverlayLayers.hpp"
 #include "SheetHost.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
@@ -179,6 +180,39 @@ std::optional<bool> HybridWindow::themeOverride() {
   return currentThemeOverride;
 }
 
+namespace {
+std::vector<winrt::weak_ref<mux::UIElement>>& overlayLayers() {
+  static std::vector<winrt::weak_ref<mux::UIElement>> layers;
+  return layers;
+}
+} // namespace
+
+void setOverlayLayer(const mux::UIElement& layer, bool overlay) {
+  auto& layers = overlayLayers();
+  std::erase_if(layers, [&](const auto& weak) {
+    const auto element = weak.get();
+    return element == nullptr || element == layer;
+  });
+  if (overlay && layer != nullptr) {
+    layers.push_back(winrt::make_weak(layer));
+  }
+}
+
+bool inOverlayLayer(const mux::DependencyObject& element) {
+  const auto& layers = overlayLayers();
+  if (layers.empty()) {
+    return false;
+  }
+  for (mux::DependencyObject node = element; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    for (const auto& weak : layers) {
+      if (const auto layer = weak.get(); layer != nullptr && layer == node) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 void HybridWindow::setThemeOverride(std::optional<bool> dark) {
   currentThemeOverride = dark;
   if (openWindows().empty()) {
@@ -247,6 +281,10 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
       return;
     }
     try {
+      // The focus is in a layer over the app (the dev tools): its keys are not the app's.
+      if (const auto source = args.OriginalSource().try_as<mux::DependencyObject>(); source != nullptr && inOverlayLayer(source)) {
+        return;
+      }
       const auto name = keyName(args.Key());
       const uint8_t modifiers = keyModifiers();
       if (name.empty()) {

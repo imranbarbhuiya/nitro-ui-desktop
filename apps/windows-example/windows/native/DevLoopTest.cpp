@@ -270,6 +270,7 @@ public:
           [this](Done done) { checkSwitchServerDuringReload(std::move(done)); },
           [this](Done done) { checkRuntimeLauncherEndsWithIt(std::move(done)); },
           [this](Done done) { checkAppReloadClearsErrors(std::move(done)); },
+          [this](Done done) { checkDevToolsOverAppSheet(std::move(done)); },
           [this](Done done) { checkDisconnect(std::move(done)); },
           [this](Done done) { checkNothingSaved(std::move(done)); },
       };
@@ -623,8 +624,8 @@ private:
                 if (target != nullptr) {
                   postKey(target, VK_ESCAPE);
                 }
-                until([](Uia& uia) { return Seen{uia.byId(L"DevMenu") == nullptr, "menu closed"}; }, [this, done](Seen closed) {
-                  record("dev menu: Escape closes it", closed.ok, closed.detail);
+                until([](Uia& uia) { return Seen{!uia.roots.empty() && uia.byId(L"DevMenu") == nullptr, "menu closed"}; }, [this, done](Seen closed) {
+                  record("dev menu: Escape closes it", closed.ok, closed.detail + ", focus then \"" + focusSeen() + "\"");
                   done();
                 });
               });
@@ -818,6 +819,119 @@ private:
               },
               60'000);
         });
+  }
+
+  /** What has the keyboard focus in the app's window: "dev tools: <name>", "field: <placeholder>", a type, or "nothing". */
+  static std::string focusSeen() {
+    auto window = AppHost::rootWindow();
+    const auto root = window == nullptr ? nullptr : window->native().host.XamlRoot();
+    const auto focused = root == nullptr ? nullptr : winrt::Microsoft::UI::Xaml::Input::FocusManager::GetFocusedElement(root).try_as<winrt::Microsoft::UI::Xaml::DependencyObject>();
+    if (focused == nullptr) {
+      return "nothing";
+    }
+    namespace mux = winrt::Microsoft::UI::Xaml;
+    for (mux::DependencyObject node = focused; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+      if (auto element = node.try_as<mux::UIElement>(); element != nullptr && mux::Automation::AutomationProperties::GetName(element) == L"Dev tools") {
+        auto name = mux::Automation::AutomationProperties::GetName(focused.as<mux::UIElement>());
+        if (name.empty()) {
+          if (auto button = focused.try_as<mux::Controls::ContentControl>()) {
+            name = winrt::unbox_value_or<winrt::hstring>(button.Content(), L"");
+          }
+        }
+        return "dev tools: " + winrt::to_string(name);
+      }
+    }
+    if (auto box = focused.try_as<mux::Controls::TextBox>()) {
+      return "field: " + winrt::to_string(box.PlaceholderText());
+    }
+    return winrt::to_string(winrt::get_class_name(focused));
+  }
+
+  /** Whether the probe sheet (the app's own sheet) shows. */
+  static Seen probeSheetShown(Uia& uia) {
+    if (uia.roots.empty()) {
+      return {false, "no windows to look in"};
+    }
+    return uia.byName(L"Close probe sheet") != nullptr ? Seen{true, "app sheet shown"} : Seen{false, "app sheet not shown"};
+  }
+
+  /**
+   The dev menu and the error sheet over a sheet of the app's: each takes the focus and keeps it (the app's sheet doesn't
+   pull it back), Escape closes it and not the app's sheet, and the focus goes back to the app's field.
+   */
+  void checkDevToolsOverAppSheet(Done done) {
+    openDevTab([this, done](Seen) {
+      invoke(L"Open probe sheet", [this, done](Seen) {
+        until(
+            [](Uia& uia) -> Seen {
+              auto shown = probeSheetShown(uia);
+              auto field = uia.byName(L"Probe sheet field");
+              if (!shown.ok || field == nullptr) {
+                return {false, shown.detail + (field == nullptr ? ", no field" : "")};
+              }
+              return {Uia::focus(*field), "app sheet shown, field focused"};
+            },
+            [this, done](Seen opened) {
+              waitFor([] { return focusSeen() == "field: Probe sheet field"; }, [this, done, opened](bool fieldFocused) {
+                pressShortcut('D', false, [] { return dev::ui::menuVisible(); }, [this, done, opened, fieldFocused](bool menuShown) {
+                  waitFor([] { return focusSeen().starts_with("dev tools: "); }, [this, done, opened, fieldFocused, menuShown](bool menuFocused) {
+                    const std::string inMenu = focusSeen();
+                    // Stays there: the app's sheet does not pull it back.
+                    AppHost::after(500, [this, done, opened, fieldFocused, menuShown, menuFocused, inMenu] {
+                      const std::string kept = focusSeen();
+                      const HWND target = site();
+                      if (target != nullptr) {
+                        postKey(target, VK_ESCAPE);
+                      }
+                      waitFor([] { return !dev::ui::menuVisible(); }, [this, done, opened, fieldFocused, menuShown, menuFocused, inMenu, kept](bool closed) {
+                        waitFor([] { return focusSeen() == "field: Probe sheet field"; }, [this, done, opened, fieldFocused, menuShown, menuFocused, inMenu, kept, closed](bool back) {
+                          runUia(probeSheetShown, [this, done, opened, fieldFocused, menuShown, menuFocused, inMenu, kept, closed, back](Seen sheet) {
+                            record("dev menu: over an app sheet it takes and keeps the focus, Escape closes it only, and the focus goes back",
+                                   opened.ok && fieldFocused && menuShown && menuFocused && kept.starts_with("dev tools: ") && closed && sheet.ok && back,
+                                   opened.detail + ", menu focus \"" + inMenu + "\", after 500 ms \"" + kept + "\", " +
+                                       (closed ? "menu closed by Escape" : "menu still open") + ", " + sheet.detail + ", focus then \"" + focusSeen() + "\"");
+                            checkErrorSheetOverAppSheet(done);
+                          });
+                        });
+                      });
+                    });
+                  });
+                });
+              });
+            });
+      });
+    });
+  }
+
+  void checkErrorSheetOverAppSheet(Done done) {
+    dev::errors::show("Dev loop probe error over an app sheet", "Console Error");
+    waitFor([] { return focusSeen().starts_with("dev tools: "); }, [this, done](bool sheetFocused) {
+      const std::string inSheet = focusSeen();
+      AppHost::after(500, [this, done, sheetFocused, inSheet] {
+        const std::string kept = focusSeen();
+        const HWND target = site();
+        if (target != nullptr) {
+          postKey(target, VK_ESCAPE);
+        }
+        waitFor([] { return !dev::errors::sheetVisible(); }, [this, done, sheetFocused, inSheet, kept](bool closed) {
+          waitFor([] { return focusSeen() == "field: Probe sheet field"; }, [this, done, sheetFocused, inSheet, kept, closed](bool back) {
+            runUia(probeSheetShown, [this, done, sheetFocused, inSheet, kept, closed, back](Seen sheet) {
+              record("errors: over an app sheet the error sheet takes and keeps the focus, Escape dismisses it only, and the focus goes back",
+                     sheetFocused && kept.starts_with("dev tools: ") && closed && sheet.ok && back,
+                     "sheet focus \"" + inSheet + "\", after 500 ms \"" + kept + "\", " + (closed ? "dismissed by Escape" : "still shown") + ", " + sheet.detail +
+                         ", focus then \"" + focusSeen() + "\"");
+              dev::errors::hide();
+              invoke(L"Close probe sheet", [this, done](Seen) {
+                until([](Uia& uia) -> Seen {
+                  auto shown = probeSheetShown(uia);
+                  return {!shown.ok && !uia.roots.empty(), shown.detail};
+                }, [done](Seen) { done(); });
+              });
+            });
+          });
+        });
+      });
+    });
   }
 
   void checkReloadKeepsChosenServer(Done done) {

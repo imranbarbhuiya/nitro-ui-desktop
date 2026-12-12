@@ -3,6 +3,7 @@
 #include "DevHttp.hpp"
 #include "DevInternal.hpp"
 
+#include "OverlayLayers.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
@@ -87,6 +88,8 @@ struct UIState {
 
   controls::Border menu{nullptr};
   bool menuShown = false;
+  /** What had the focus before the menu took it, to give it back when the menu goes. */
+  winrt::weak_ref<mux::DependencyObject> menuReturnFocus;
   bool connected = false;
   std::optional<Callback<void()>> onSwitchServer;
 };
@@ -174,6 +177,8 @@ void attachSurface(Surface& surface, controls::Grid host) {
   controls::Canvas::SetZIndex(surface.layer, 100000);
   mux::Automation::AutomationProperties::SetName(surface.layer, L"Dev tools");
   host.Children().Append(surface.layer);
+  // Over the app's sheets: they don't take the focus back from it, and its keys are not the app's.
+  renderer::setOverlayLayer(surface.layer, true);
   // Bubbling, so the app's own key listeners (and a focused control) get a key first; for handled keys too, for Escape
   // in the dev menu (onShortcut).
   surface.keys = winrt::box_value(mux::Input::KeyEventHandler(
@@ -186,6 +191,9 @@ void detachSurface(Surface& surface) {
     surface.host.RemoveHandler(mux::UIElement::KeyDownEvent(), surface.keys);
   }
   surface.keys = nullptr;
+  if (surface.layer != nullptr) {
+    renderer::setOverlayLayer(surface.layer, false);
+  }
   if (surface.host != nullptr && surface.layer != nullptr) {
     uint32_t index = 0;
     if (surface.host.Children().IndexOf(surface.layer, index)) {
@@ -323,19 +331,6 @@ void select(const std::string& input, bool useSavedBundle) {
   }
 }
 
-/** Focuses `control` now, or once it is in the tree (before its first layout, Focus does nothing). */
-void focusWhenLoaded(const controls::Control& control) {
-  if (control.Focus(mux::FocusState::Programmatic)) {
-    return;
-  }
-  auto loaded = std::make_shared<winrt::event_token>();
-  *loaded = control.Loaded([loaded](winrt::Windows::Foundation::IInspectable const& sender, mux::RoutedEventArgs const&) {
-    const auto element = sender.as<controls::Control>();
-    element.Loaded(*loaded);
-    guarded([&] { element.Focus(mux::FocusState::Programmatic); });
-  });
-}
-
 /** The server list, built when it opens. */
 void buildPicker(LauncherWindow& window) {
   auto& s = state();
@@ -402,7 +397,7 @@ void buildPicker(LauncherWindow& window) {
   scroller.Content(stack);
   panel.Children().Append(scroller);
   window.picker = std::move(picker);
-  focusWhenLoaded(box);
+  ui::focusWhenLoaded(box);
 }
 
 /** What changes while the list shows: the error, the saved bundles and whether it can be closed. Not the text box. */
@@ -656,13 +651,61 @@ void drawMenu() {
   layer.Children().Append(menu);
   s.menu = menu;
   // Focus goes in once the button is in the tree, or the key focus would stay in the app under the menu.
-  focusWhenLoaded(reload);
+  ui::focusWhenLoaded(reload);
 }
 
 } // namespace
 
 // ------------------------------------------------------------------------------------------------ ui
 namespace ui {
+void focusWhenLoaded(const mux::Controls::Control& control) {
+  if (control.Focus(mux::FocusState::Programmatic)) {
+    return;
+  }
+  auto loaded = std::make_shared<winrt::event_token>();
+  *loaded = control.Loaded([loaded](winrt::Windows::Foundation::IInspectable const& sender, mux::RoutedEventArgs const&) {
+    const auto element = sender.as<controls::Control>();
+    element.Loaded(*loaded);
+    guarded([&] { element.Focus(mux::FocusState::Programmatic); });
+  });
+}
+
+namespace {
+mux::DependencyObject focusedElement() {
+  const auto current = layer(false);
+  const auto root = current == nullptr ? nullptr : current.XamlRoot();
+  return root == nullptr ? nullptr : mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::DependencyObject>();
+}
+} // namespace
+
+winrt::weak_ref<mux::DependencyObject> appFocus() {
+  const auto focused = focusedElement();
+  if (focused == nullptr || renderer::inOverlayLayer(focused)) {
+    return {};
+  }
+  return winrt::make_weak(focused);
+}
+
+bool hasFocusWithin(const mux::UIElement& element) {
+  if (element == nullptr) {
+    return false;
+  }
+  for (auto node = focusedElement(); node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (node == element) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void restoreFocus(const winrt::weak_ref<mux::DependencyObject>& element) {
+  const auto target = element.get().try_as<mux::UIElement>();
+  // Not when it left the window meanwhile. Under an app sheet still open, the sheet takes it.
+  if (target != nullptr && target.XamlRoot() != nullptr) {
+    target.Focus(mux::FocusState::Programmatic);
+  }
+}
+
 void removeElement(const mux::UIElement& element) {
   if (element == nullptr) {
     return;
@@ -899,6 +942,7 @@ void toggleMenu() {
     return;
   }
   auto& s = state();
+  s.menuReturnFocus = appFocus();
   s.menuShown = true;
   drawMenu();
   errors::updateBanner();
@@ -906,9 +950,14 @@ void toggleMenu() {
 
 void hideMenu() {
   auto& s = state();
+  const bool hadFocus = hasFocusWithin(s.menu);
   removeElement(s.menu);
   s.menu = nullptr;
   s.menuShown = false;
+  if (hadFocus) {
+    restoreFocus(s.menuReturnFocus);
+  }
+  s.menuReturnFocus = nullptr;
   errors::updateBanner();
 }
 

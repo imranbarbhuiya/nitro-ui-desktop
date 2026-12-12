@@ -97,6 +97,8 @@ struct ErrorState {
   uint64_t nextId = 1;
   controls::Grid sheet{nullptr};
   controls::Button banner{nullptr};
+  /** What had the focus before the sheet took it, to give it back when the sheet goes. */
+  winrt::weak_ref<mux::DependencyObject> returnFocus;
 };
 
 ErrorState& state() {
@@ -437,18 +439,41 @@ mux::UIElement frameRow(const Frame& frame) {
 void dismiss();
 void navigate(int delta);
 
-void drawSheet() {
+/** Takes the sheet away, giving the focus back to what had it before if the sheet had it. */
+void removeSheet() {
   auto& s = state();
+  if (s.sheet == nullptr) {
+    return;
+  }
+  const bool hadFocus = ui::hasFocusWithin(s.sheet);
   removeElement(s.sheet);
   s.sheet = nullptr;
+  if (hadFocus) {
+    ui::restoreFocus(s.returnFocus);
+  }
+  s.returnFocus = nullptr;
+}
+
+void drawSheet() {
+  auto& s = state();
   const Report* report = shownReport();
   if (report == nullptr || !(s.sheetRequested || s.buildError.has_value()) || ui::isReloading()) {
+    removeSheet();
     return;
   }
   auto layer = ui::layer(true);
   if (layer == nullptr) {
+    removeSheet();
     return;
   }
+  // Drawn again (an answer from the dev server, another error): the focus stays where it is in the sheet's place.
+  const bool redraw = s.sheet != nullptr;
+  const bool hadFocus = redraw && ui::hasFocusWithin(s.sheet);
+  if (!redraw) {
+    s.returnFocus = ui::appFocus();
+  }
+  removeElement(s.sheet);
+  s.sheet = nullptr;
   const bool blocking = s.buildError.has_value();
   // Dims the app behind the sheet and takes its clicks.
   controls::Grid scrim;
@@ -587,7 +612,10 @@ void drawSheet() {
   scrim.Children().Append(card);
   layer.Children().Append(scrim);
   s.sheet = scrim;
-  (dismissButton != nullptr ? dismissButton : reload).Focus(mux::FocusState::Programmatic);
+  // The sheet is modal: the focus goes in (once it is in the tree), so Enter and Space don't act on the app under it.
+  if (!redraw || hadFocus) {
+    ui::focusWhenLoaded(dismissButton != nullptr ? dismissButton : reload);
+  }
 }
 
 void drawBanner() {
@@ -642,8 +670,7 @@ void render() {
 void dismiss() {
   auto& s = state();
   s.sheetRequested = false;
-  removeElement(s.sheet);
-  s.sheet = nullptr;
+  removeSheet();
   drawBanner();
 }
 
@@ -751,8 +778,7 @@ void hide() {
   s.buildError.reset();
   s.selected = 0;
   s.sheetRequested = false;
-  removeElement(s.sheet);
-  s.sheet = nullptr;
+  removeSheet();
   removeElement(s.banner);
   s.banner = nullptr;
 }

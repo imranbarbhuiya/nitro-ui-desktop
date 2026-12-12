@@ -94,6 +94,14 @@ mux::Controls::TextBlock text(const std::wstring& value, double size = 13, bool 
 void removeElement(const mux::UIElement& element);
 /** Runs `task` once after `milliseconds`. */
 void after(int milliseconds, std::function<void()> task);
+/** Focuses `control` now, or once it is in the tree (before its first layout, Focus does nothing). */
+void focusWhenLoaded(const mux::Controls::Control& control);
+/** What has the focus in the window the dev UI draws in, unless it is the dev UI: to give back when the dev UI goes. */
+winrt::weak_ref<mux::DependencyObject> appFocus();
+/** Whether the focus is in `element`. */
+bool hasFocusWithin(const mux::UIElement& element);
+/** Focuses `element` again, if it is still in a window. */
+void restoreFocus(const winrt::weak_ref<mux::DependencyObject>& element);
 
 // Loading indicator
 void showLoading(bool reload);
