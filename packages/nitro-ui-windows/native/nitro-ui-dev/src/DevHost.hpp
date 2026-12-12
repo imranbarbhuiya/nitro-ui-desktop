@@ -61,6 +61,15 @@ public:
   static void windowShown(mux::Controls::Grid host);
   /** The host is exiting: closes the launcher, stops downloads and waits for them. */
   static void shutdown();
+  /** At exit, after the host destroyed the runtime: deletes the downloaded scripts it ran. */
+  static void deleteScripts();
 };
+
+/** The scripts this process downloaded, and how many of them are still on disk (the dev loop test checks 0 at exit). */
+struct ScriptStats {
+  uint64_t created = 0;
+  uint64_t left = 0;
+};
+ScriptStats scriptStats();
 
 } // namespace margelo::nitro::dev

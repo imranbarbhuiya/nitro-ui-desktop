@@ -9,6 +9,7 @@
 #include <winrt/Windows.Data.Json.h>
 
 #include <fstream>
+#include <mutex>
 #include <random>
 #include <sstream>
 
@@ -108,8 +109,39 @@ std::string randomHex() {
   return out.str();
 }
 
+/** The scripts this process downloaded, for the count of those left at exit. Workers add to it. */
+struct CreatedScripts {
+  std::mutex mutex;
+  std::vector<fs::path> paths;
+};
+
+CreatedScripts& createdScripts() {
+  static auto* shared = new CreatedScripts();
+  return *shared;
+}
+
 fs::path temporaryScript(const char* name) {
-  return temporaryDirectory() / (randomHex() + "-" + name);
+  auto path = temporaryDirectory() / (randomHex() + "-" + name);
+  auto& created = createdScripts();
+  std::scoped_lock lock(created.mutex);
+  created.paths.push_back(path);
+  return path;
+}
+
+/**
+ Deletes the scripts an earlier run left (one that crashed, or a script still mapped when it exited). Only those not
+ written in the last hour: another instance of the app may be running from newer ones.
+ */
+void sweepTemporaryScripts() {
+  std::error_code error;
+  const auto now = fs::file_time_type::clock::now();
+  for (const auto& entry : fs::directory_iterator(temporaryDirectory(), error)) {
+    std::error_code ignored;
+    const auto written = entry.last_write_time(ignored);
+    if (!ignored && entry.is_regular_file(ignored) && now - written > std::chrono::hours(1)) {
+      fs::remove(entry.path(), ignored);
+    }
+  }
 }
 
 /** A file name for a server: FNV-1a of its URL. */
@@ -141,9 +173,13 @@ void writeFile(const fs::path& path, const std::string& contents) {
 void removeScripts(std::vector<fs::path> paths) {
   auto& s = state();
   for (auto& path : paths) {
+    if (path.empty()) {
+      continue;
+    }
     std::error_code error;
     fs::remove(path, error);
-    if (error && fs::exists(path)) {
+    std::error_code ignored;
+    if (error && fs::exists(path, ignored)) {
       s.leftovers.push_back(std::move(path));
     }
   }
@@ -593,6 +629,7 @@ void DevSession::start(DevHostDelegate delegate) {
   }
   s.started = true;
   s.delegate = std::move(delegate);
+  sweepTemporaryScripts();
   registerUIRedraws();
   registerErrorRedraws();
   // JS callbacks the dev UI holds go before the runtime that owns them (a reload, the exit).
@@ -636,9 +673,26 @@ void DevSession::shutdown() {
   }
   stopWorkers();
   ui::shutdown();
+  // The scripts go once the host destroyed the runtime that ran them (`deleteScripts`).
+}
+
+void DevSession::deleteScripts() {
+  auto& s = state();
   s.runtimeRunning = false;
   removeScripts(std::exchange(s.scriptsInUse, {}));
   removeScripts(std::exchange(s.leftovers, {}));
+}
+
+ScriptStats scriptStats() {
+  auto& created = createdScripts();
+  std::scoped_lock lock(created.mutex);
+  ScriptStats stats;
+  stats.created = created.paths.size();
+  for (const auto& path : created.paths) {
+    std::error_code ignored;
+    stats.left += fs::exists(path, ignored) ? 1 : 0;
+  }
+  return stats;
 }
 
 } // namespace margelo::nitro::dev

@@ -327,15 +327,22 @@ private:
     AppHost::exit(_failed == 0 ? 0 : 2);
   }
 
-  /** At exit, after the runtime is gone: the dev downloads were all restricted and no worker is left. */
+  /**
+   At exit, after the runtime is gone: the dev downloads were all restricted, no worker is left, and the scripts this run
+   downloaded are deleted.
+   */
   void checkTeardown() {
     const auto stats = dev::httpStats();
-    const bool passed = stats.opened > 0 && stats.opened == stats.restricted && stats.workersRunning == 0;
-    std::printf("DEV_TEST %s dev requests go through fetch's policy and stop at exit: %s\n", passed ? "PASS" : "FAIL",
+    const bool requests = stats.opened > 0 && stats.opened == stats.restricted && stats.workersRunning == 0;
+    std::printf("DEV_TEST %s dev requests go through fetch's policy and stop at exit: %s\n", requests ? "PASS" : "FAIL",
                 format("%llu opened, %llu restricted, %llu workers running", static_cast<unsigned long long>(stats.opened), static_cast<unsigned long long>(stats.restricted), static_cast<unsigned long long>(stats.workersRunning)).c_str());
-    std::printf("DEV_TEST_TEARDOWN failed=%d\n", passed ? 0 : 1);
+    const auto scripts = dev::scriptStats();
+    const bool deleted = scripts.created > 0 && scripts.left == 0;
+    std::printf("DEV_TEST %s the downloaded scripts are deleted by the exit: %s\n", deleted ? "PASS" : "FAIL",
+                format("%llu downloaded, %llu left", static_cast<unsigned long long>(scripts.created), static_cast<unsigned long long>(scripts.left)).c_str());
+    std::printf("DEV_TEST_TEARDOWN failed=%d\n", (requests ? 0 : 1) + (deleted ? 0 : 1));
     std::fflush(stdout);
-    if (!passed) {
+    if (!requests || !deleted) {
       AppHost::setExitCode(2);
     }
   }

@@ -696,6 +696,12 @@ struct Host {
     window.reset();
     renderer::HybridApplication::reset();
     runtime.reset();
+#if defined(DEBUG)
+    if (dev) {
+      // The scripts the runtime ran, now that it is gone.
+      margelo::nitro::dev::DevSession::deleteScripts();
+    }
+#endif
   }
 
   void report() {
