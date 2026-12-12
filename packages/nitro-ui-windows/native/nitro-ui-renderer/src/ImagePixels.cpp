@@ -476,6 +476,51 @@ std::string mebibytes(uint64_t bytes) {
   return std::to_string((bytes + 1024 * 1024 - 1) / (1024 * 1024)) + " MiB";
 }
 
+/**
+ Refuses an ICO whose first image (the frame WIC decodes) is larger than an icon can be, 256 a side, read from that
+ image's own header: a PNG's IHDR or a BMP's BITMAPINFOHEADER. The directory keeps a side in one byte (0 for 256), so
+ it cannot say, and what WIC reports for an embedded PNG's size and pixel format is not the inner decoder's need.
+ */
+void checkIcoImage(const uint8_t* bytes, size_t size) {
+  constexpr uint32_t kMaxIconSide = 256;
+  // ICONDIR (6 bytes), then the first ICONDIRENTRY (16): its size at 8 and its offset at 12.
+  if (size < 6 + 16 || read16(bytes + 4, true) == 0) {
+    return;  // WIC refuses it
+  }
+  const uint64_t offset = read32(bytes + 6 + 12, true);
+  if (offset >= size) {
+    return;  // WIC refuses it
+  }
+  const uint8_t* image = bytes + offset;
+  const uint64_t available = size - offset;
+  const auto refuse = [&](const std::string& kind, uint64_t width, uint64_t height) {
+    throw std::invalid_argument("The icon's first image is a " + kind + " of " + std::to_string(width) + "x" + std::to_string(height) +
+                                "; an icon's images are at most " + std::to_string(kMaxIconSide) + " a side.");
+  };
+  static constexpr uint8_t kPng[8] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+  if (available >= 8 && std::equal(std::begin(kPng), std::end(kPng), image)) {
+    // The signature, then the IHDR chunk: length (13), type, width and height (big-endian).
+    if (available < 8 + 8 + 8 || std::memcmp(image + 12, "IHDR", 4) != 0) {
+      throw std::invalid_argument("The icon's first image is a PNG without a readable header.");
+    }
+    const uint32_t width = read32(image + 16, false);
+    const uint32_t height = read32(image + 20, false);
+    if (width > kMaxIconSide || height > kMaxIconSide) {
+      refuse("PNG", width, height);
+    }
+    return;
+  }
+  // A BITMAPINFOHEADER (or later) without the file header; its height counts the colour and the mask rows.
+  if (available >= 12 && read32(image, true) >= 12) {
+    const bool core = read32(image, true) == 12;
+    const uint64_t width = core ? read16(image + 4, true) : static_cast<uint64_t>(std::abs(static_cast<int64_t>(static_cast<int32_t>(read32(image + 4, true)))));
+    const uint64_t rows = core ? read16(image + 6, true) : static_cast<uint64_t>(std::abs(static_cast<int64_t>(static_cast<int32_t>(read32(image + 8, true)))));
+    if (width > kMaxIconSide || rows / 2 > kMaxIconSide) {
+      refuse("bitmap", width, rows / 2);
+    }
+  }
+}
+
 } // namespace
 
 uint64_t generation() {
@@ -583,6 +628,9 @@ Bitmap decode(const uint8_t* bytes, size_t size, const std::optional<DecodeTarge
     // file or memory do not reach it, as SVG data does not reach Direct2D's parser.
     throw std::invalid_argument("WebP decodes only from the app's bundled images: Windows' WebP decoder is the WebP Image Extension from the "
                                 "Microsoft Store, which WebP data from a server, a file or memory does not reach.");
+  }
+  if (*decoderClass == CLSID_WICIcoDecoder) {
+    checkIcoImage(bytes, size);
   }
   winrt::com_ptr<IWICStream> stream;
   check(factory->CreateStream(stream.put()), "Creating a stream");
