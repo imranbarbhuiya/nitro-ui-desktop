@@ -541,36 +541,51 @@ void SheetHost::updateCoverage(const controls::Grid& host) {
 void SheetHost::announceCoverage(const controls::Grid& host) {
   namespace peers = winrt::Microsoft::UI::Xaml::Automation::Peers;
   using winrt::Microsoft::UI::Xaml::Automation::AutomationElementIdentifiers;
-  // The top layer each window's content grid had when it was last announced.
-  static std::vector<std::pair<winrt::weak_ref<controls::Grid>, int>> announced;
-  std::erase_if(announced, [](const auto& entry) { return entry.first.get() == nullptr; });
-  auto entry = std::find_if(announced.begin(), announced.end(), [&](const auto& candidate) { return candidate.first.get() == host; });
-  if (entry == announced.end()) {
-    announced.emplace_back(winrt::make_weak(host), 0);
-    entry = std::prev(announced.end());
-  }
-  const int before = entry->second;
-  const int now = topLayer(host);
-  if (before == now) {
-    return;
-  }
-  entry->second = now;
-  // UI Automation clients that rebuild on events learn which of the window's layers the new top sheet put out of reach
-  // (or gave back). Peers are only looked up: an element no client asked for has nothing cached to update.
-  for (const auto& child : host.Children()) {
-    const int layer = sheetLayer(child);
-    const bool enabledBefore = layer >= before;
-    const bool enabledNow = layer >= now;
-    if (enabledBefore == enabledNow) {
-      continue;
+  // Runs inside removeOverlay, before a transition's completion is taken: nothing here may lose it.
+  try {
+    // For each window's content grid, whether each of its layers (the root view, each sheet's overlay) was in reach
+    // when it was last announced. By element, not by position in the sheet list: that list holds every window's
+    // sheets, and a sheet closing in another window moves the positions.
+    struct Announced {
+      winrt::weak_ref<controls::Grid> host;
+      std::vector<std::pair<winrt::weak_ref<mux::UIElement>, bool>> reach;
+    };
+    static std::vector<Announced> announced;
+    std::erase_if(announced, [](const Announced& entry) { return entry.host.get() == nullptr; });
+    auto entry = std::find_if(announced.begin(), announced.end(), [&](const Announced& candidate) { return candidate.host.get() == host; });
+    if (entry == announced.end()) {
+      announced.push_back({winrt::make_weak(host), {}});
+      entry = std::prev(announced.end());
     }
-    if (auto peer = peers::FrameworkElementAutomationPeer::FromElement(child)) {
-      peer.RaisePropertyChangedEvent(AutomationElementIdentifiers::IsEnabledProperty(), winrt::box_value(enabledBefore), winrt::box_value(enabledNow));
-      peer.RaiseStructureChangedEvent(peers::AutomationStructureChangeType::ChildrenInvalidated, nullptr);
+    const int top = topLayer(host);
+    const auto list = sheets();
+    std::vector<std::pair<winrt::weak_ref<mux::UIElement>, bool>> now;
+    for (const auto& child : host.Children()) {
+      const bool reachable = sheetLayer(child) >= top;
+      now.emplace_back(winrt::make_weak(child), reachable);
+      // A layer not announced yet was in reach: the root view before the window's first sheet, a sheet that just opened
+      // on top.
+      const auto found = std::find_if(entry->reach.begin(), entry->reach.end(), [&](const auto& candidate) { return candidate.first.get() == child; });
+      const bool wasReachable = found == entry->reach.end() || found->second;
+      if (wasReachable == reachable) {
+        continue;
+      }
+      // What a client can hold of the layer: a sheet's dialog (its overlay grid has no automation peer), else the layer
+      // itself (the root view). Peers are only looked up: an element no client asked for has nothing cached to update.
+      mux::UIElement target = child;
+      for (const auto& weak : list) {
+        if (auto sheet = weak.lock(); sheet != nullptr && sheet->_overlay == child && sheet->_sheet != nullptr) {
+          target = sheet->_sheet;
+        }
+      }
+      if (auto peer = peers::FrameworkElementAutomationPeer::FromElement(target)) {
+        peer.RaisePropertyChangedEvent(AutomationElementIdentifiers::IsEnabledProperty(), winrt::box_value(wasReachable), winrt::box_value(reachable));
+        peer.RaiseStructureChangedEvent(peers::AutomationStructureChangeType::ChildrenInvalidated, nullptr);
+      }
     }
-  }
-  if (auto peer = peers::FrameworkElementAutomationPeer::FromElement(host)) {
-    peer.RaiseStructureChangedEvent(peers::AutomationStructureChangeType::ChildrenInvalidated, nullptr);
+    entry->reach = std::move(now);
+  } catch (...) {
+    report();
   }
 }
 
