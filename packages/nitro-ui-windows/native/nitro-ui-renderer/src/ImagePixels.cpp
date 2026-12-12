@@ -196,7 +196,7 @@ uint16_t tiffOrientation(const uint8_t* tiff, size_t size) {
       continue;
     }
     // Type SHORT (3), one value, kept in the entry itself.
-    if (read16(tiff + entry + 2, littleEndian) != 3 || read32(tiff + entry + 4, littleEndian) < 1) {
+    if (read16(tiff + entry + 2, littleEndian) != 3 || read32(tiff + entry + 4, littleEndian) != 1) {
       return 1;
     }
     const uint16_t value = read16(tiff + entry + 8, littleEndian);
