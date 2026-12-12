@@ -1485,15 +1485,23 @@ void HybridListView::scheduleFill() {
   }
   ++listStats.deferredFills;
   std::weak_ptr<WinView> weak = sharedView();
-  // At low priority: input and rendering go between the turns that bind the rest.
+  // At low priority while only rows around the view wait: input and rendering go between the turns that bind them. At
+  // normal priority while a row in view has no cell or shows a stale row: low-priority work waits for as long as other
+  // work keeps coming, and those rows must not. Each fill binds at most a turn's budget, so input still goes between.
+  const bool urgent = rowsInViewWaiting();
+  listStats.urgentFills += urgent ? 1 : 0;
+  _fillQueuedAt = std::chrono::steady_clock::now();
   _fillScheduled = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(
-      winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak] {
+      urgent ? winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Normal : winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
+      [weak] {
         auto self = listOf(weak);
         if (self == nullptr) {
           return;
         }
         try {
           self->_fillScheduled = false;
+          ++listStats.fillsRun;
+          listStats.longestFillWaitMicroseconds = std::max(listStats.longestFillWaitMicroseconds, microsecondsSince(self->_fillQueuedAt));
           self->_lastRange.reset();
           if (self->_anchorId.has_value()) {
             self->alignToAnchor(false);
@@ -1507,6 +1515,49 @@ void HybridListView::scheduleFill() {
           reportError();
         }
       });
+}
+
+bool HybridListView::rowsInViewWaiting() const {
+  if (_snapshot == nullptr) {
+    return false;
+  }
+  const auto visible = visibleRange(_offset);
+  if (!visible.has_value()) {
+    return false;
+  }
+  for (size_t index = visible->first; index <= visible->second && index < _snapshot->count(); ++index) {
+    if (_snapshot->collapsed(index, _horizontal)) {
+      continue;
+    }
+    const auto found = _active.find(index);
+    if (found == _active.end() || found->second->stale || found->second->cross != _crossAxis) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool HybridListView::freeOverscanCell() {
+  const auto visible = visibleRange(_offset);
+  if (!visible.has_value()) {
+    return false;
+  }
+  auto farthest = _active.end();
+  size_t distance = 0;
+  for (auto it = _active.begin(); it != _active.end(); ++it) {
+    const size_t away = it->first < visible->first ? visible->first - it->first : it->first > visible->second ? it->first - visible->second : 0;
+    if (away > distance) {
+      distance = away;
+      farthest = it;
+    }
+  }
+  if (farthest == _active.end()) {
+    return false;
+  }
+  recycle(farthest->second);
+  _active.erase(farthest);
+  _lastRange.reset();
+  return true;
 }
 
 void HybridListView::armTurn() {
@@ -1538,6 +1589,7 @@ void HybridListView::recycleOutside(const std::optional<Range>& range) {
 }
 
 bool HybridListView::bindMissing(const Range& range, const std::shared_ptr<list::Snapshot>& snapshot) {
+  const auto inView = visibleRange(_offset);
   bool extentChanged = false;
   bool stop = false;
   // Whether to go on.
@@ -1559,7 +1611,8 @@ bool HybridListView::bindMissing(const Range& range, const std::shared_ptr<list:
       return false;
     }
     if (cell == nullptr) {
-      if (_active.size() >= kMaxActiveCells) {
+      // At the cap, a row in view takes the cell of a row around the view (the farthest); one around it waits.
+      if (_active.size() >= kMaxActiveCells && !(inView.has_value() && index >= inView->first && index <= inView->second && freeOverscanCell())) {
         return false;
       }
       cell = dequeue(snapshot->type(index));
@@ -2105,6 +2158,11 @@ HybridListView::Metrics HybridListView::metrics() const {
   metrics.anchored = _anchorId.has_value();
   metrics.shift = _shift;
   metrics.pending = _pendingOffset.has_value();
+  metrics.fillScheduled = _fillScheduled;
+  metrics.bindBudget = _bindBudget;
+  for (const auto& [index, cell] : _active) {
+    metrics.staleRows += cell->stale || cell->cross != _crossAxis ? 1 : 0;
+  }
   metrics.refreshing = _refreshing;
   const auto& state = listNative(*_native);
   metrics.refreshShown = state.ring != nullptr && state.ring.Visibility() == mux::Visibility::Visible && state.ring.IsActive();
