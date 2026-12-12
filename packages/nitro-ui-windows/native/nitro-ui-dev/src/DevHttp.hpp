@@ -20,7 +20,10 @@ struct HttpResult {
   std::string error;
 };
 
-/** An http or https URL with a host, lowercase scheme, as the launcher stores it; nullopt otherwise. */
+/**
+ An http or https URL with a host, lowercase scheme, without a trailing slash, as the launcher stores it; nullopt
+ otherwise, and for one with a user name or password, a query or a fragment.
+ */
 std::optional<std::string> serverURL(const std::string& input);
 /** `serverURL` + `/` + `path`, without doubling the slash. */
 std::string joinURL(const std::string& serverURL, const std::string& path);

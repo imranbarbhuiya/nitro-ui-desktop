@@ -253,6 +253,7 @@ public:
     _stubURL = winrt::to_string(env(L"NITRO_WINDOWS_DEV_TEST_STUB_SERVER"));
     if (_launcherMode) {
       _steps = {
+          [this](Done done) { checkServerAddresses(std::move(done)); },
           [this](Done done) { checkLauncherError(std::move(done)); },
           [this](Done done) { checkLauncherKeepsTyping(std::move(done)); },
           [this](Done done) { checkLauncherConnect(std::move(done)); },
@@ -1017,6 +1018,30 @@ private:
   }
 
   // ----------------------------------------------------------------------------------------------- launcher mode
+  /** What the launcher takes as a server address: a server, not a page or another host behind a user name. */
+  void checkServerAddresses(Done done) {
+    const std::vector<std::pair<std::string, std::optional<std::string>>> cases = {
+        {"127.0.0.1:8081/", "http://127.0.0.1:8081"},
+        {"HTTP://localhost:8081", "http://localhost:8081"},
+        {"https://dev.example:8443/app/", "https://dev.example:8443/app"},
+        {"http://127.0.0.1:8081@other.example", std::nullopt},
+        {"http://user:secret@127.0.0.1:8081", std::nullopt},
+        {"http://127.0.0.1:8081/?platform=ios", std::nullopt},
+        {"http://127.0.0.1:8081#top", std::nullopt},
+        {"ftp://127.0.0.1:8081", std::nullopt},
+    };
+    std::string wrong;
+    for (const auto& [input, expected] : cases) {
+      const auto got = dev::serverURL(input);
+      if (got != expected) {
+        wrong += (wrong.empty() ? "" : "; ") + input + " -> " + got.value_or("refused") + " (expected " + expected.value_or("refused") + ")";
+      }
+    }
+    record("launcher: server addresses with a user name, a query or a fragment are refused", wrong.empty(),
+           wrong.empty() ? format("%zu addresses as expected", cases.size()) : wrong);
+    done();
+  }
+
   /**
    A server whose build error has a number for its title and null for its message: the load ends with the build error
    (default title, a message saying there was none), not a loading indicator that stays.

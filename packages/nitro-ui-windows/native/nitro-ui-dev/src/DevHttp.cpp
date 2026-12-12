@@ -208,6 +208,16 @@ std::optional<std::string> serverURL(const std::string& input) {
   }
   // The bundle cache and the dev server compare the scheme as written, so it is stored in lower case.
   trimmed = scheme + trimmed.substr(schemeEnd);
+  // A server address, not a page: no query or fragment (the scripts' paths are joined to it), and no user name or
+  // password (`http://127.0.0.1:8081@other.host` is other.host).
+  if (trimmed.find_first_of("?#") != std::string::npos) {
+    return std::nullopt;
+  }
+  const size_t authority = schemeEnd + 3;
+  const size_t authorityEnd = trimmed.find('/', authority);
+  if (trimmed.substr(authority, authorityEnd == std::string::npos ? std::string::npos : authorityEnd - authority).find('@') != std::string::npos) {
+    return std::nullopt;
+  }
   const auto parsed = parse(trimmed);
   if (!parsed.has_value()) {
     return std::nullopt;
