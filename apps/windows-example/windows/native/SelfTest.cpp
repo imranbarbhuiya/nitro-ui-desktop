@@ -6447,9 +6447,11 @@ private:
                   return;
                 }
                 if (snapshots) {
-                  // A new snapshot while the notch moves the view (and the fold at its rest may be under way): the last row,
-                  // far below, takes a new version of another height.
-                  actInJs("listSceneRowSize", {static_cast<double>(count - 1), left % 2 == 0 ? 40.0 : 64.0});
+                  // A new snapshot while the notch moves the view (and the fold at its rest may be under way): the last row, far
+                  // below, takes a new version of the same height. Not another height: the content's length would change during
+                  // the wheel's motion, and the ScrollViewer may end that motion a few points short of its own (seen once, 77.7
+                  // of 80 points), whatever the list does.
+                  actInJs("listSceneRowSize", {static_cast<double>(count - 1), 64.0});
                 }
                 waitUntil([count, start] { return listOfCount(count) != nullptr && std::abs(listOfCount(count)->metrics().offset - start) > 0.5; },
                           [this, name, count, stopAt, left, snapshots, moves, then, row, before](bool moved) {
