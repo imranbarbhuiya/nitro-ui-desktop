@@ -396,6 +396,10 @@ void HybridListView::attachHandlers() {
       }
       if (auto self = listOf(weak)) {
         self->reapplyPending();
+        // A fold the ScrollViewer refused (its extent not there yet) was undone: asked again now that it has one.
+        if (!self->_pendingOffset.has_value() && !self->_moving && self->_shift != 0) {
+          self->settleShift();
+        }
       }
     } catch (...) {
       reportError();
@@ -558,6 +562,14 @@ void HybridListView::setContentPadding(const EdgeInsets& padding) {
 
 void HybridListView::applySnapshot(const std::vector<ListItemDescriptor>& items, bool animated, const Renderer& renderer,
                                    const Callback<void()>& onApplied) {
+  // Before anything changes: an infinite row size would throw inside apply, with the snapshot half taken.
+  for (const auto& item : items) {
+    for (const auto& size : {item.width, item.height}) {
+      if (size.has_value() && (!std::isfinite(*size) || *size < 0)) {
+        throw std::invalid_argument("List item width and height must be finite and non-negative.");
+      }
+    }
+  }
   auto update = std::make_unique<Update>();
   update->snapshot = std::make_shared<list::Snapshot>(items);
   update->animated = animated;
@@ -570,6 +582,8 @@ void HybridListView::applySnapshot(const std::vector<ListItemDescriptor>& items,
 void HybridListView::clearDataSource() {
   // Disconnects the renderer at once: no row binds again.
   _anchorId.reset();
+  // A new data source (even one applied in the same tick) reports its length again.
+  _lengthReported = false;
   ++_applyGeneration;
   ++_animationGeneration;
   _renderer.reset();
@@ -939,7 +953,28 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
   std::vector<std::shared_ptr<Cell>> inserted;
   bool extentChanged = false;
   if (range.has_value()) {
-    for (size_t index = range->first; index <= range->second; ++index) {
+    // The rows in view first, then the ones around them nearest first, as bindMissing: with the budget or the cells short,
+    // the rows on screen have theirs.
+    std::vector<size_t> order;
+    order.reserve(range->second - range->first + 1);
+    auto visible = visibleRange(_offset);
+    if (!visible.has_value() || visible->second < range->first || visible->first > range->second) {
+      visible = Range{range->first, range->first};
+    }
+    const size_t first = std::max(range->first, visible->first);
+    const size_t last = std::min(range->second, visible->second);
+    for (size_t index = first; index <= last; ++index) {
+      order.push_back(index);
+    }
+    for (size_t below = last + 1, above = first; below <= range->second || above > range->first;) {
+      if (above > range->first) {
+        order.push_back(--above);
+      }
+      if (below <= range->second) {
+        order.push_back(below++);
+      }
+    }
+    for (const size_t index : order) {
       if (target.collapsed(index, _horizontal)) {
         continue;
       }
@@ -1425,8 +1460,8 @@ void HybridListView::scrollTo(double offset, bool animated) {
   if (!animated) {
     scrollProgrammatically(offset);
     // To the start, as Home: rows above the first measured on the way (a shift at rest there) fold to the first row,
-    // not to rows above it.
-    _headingToStart = offset <= 0.5;
+    // not to rows above it. Only with a scroll on its way: already there, no motion would end it.
+    _headingToStart = offset <= 0.5 && _pendingOffset.has_value();
     syncVisibleCells();
     return;
   }
