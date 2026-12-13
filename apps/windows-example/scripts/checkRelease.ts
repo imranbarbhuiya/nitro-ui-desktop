@@ -1,6 +1,8 @@
 // Checks that windows/build/Release holds a release build: Hermes bytecode instead of the JS source, no debug database,
 // and none of the strings only development builds carry (nitro-core's NITRO_DEBUG checks, React's development warnings).
 // When windows/build/Debug exists, it must contain those strings, so the markers are known to still mean something.
+// The Release exe also loads no DLL at start-up that only development or crash reporting needs (DbgHelp): it is not
+// in its imports, nor its delay-loaded imports.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -35,6 +37,58 @@ for (const marker of DEV_MARKERS) {
   }
 }
 
+/** DLLs the exe must not import: its loader would map them and run their DllMain in every app. */
+const NOT_IMPORTED = ['dbghelp.dll']
+/** A DLL the host always imports: if it is not found, the import table was not read right. */
+const ALWAYS_IMPORTED = 'microsoft.windowsappruntime.bootstrap.dll'
+
+/** The names of the DLLs a PE32+ image imports, delay-loaded ones included, lowercase. */
+function importedDlls(image: Buffer): string[] {
+  const pe = image.readUInt32LE(0x3c)
+  if (image.toString('latin1', pe, pe + 4) !== 'PE\0\0') throw new Error('not a PE image')
+  const sectionCount = image.readUInt16LE(pe + 6)
+  const optional = pe + 24
+  if (image.readUInt16LE(optional) !== 0x20b) throw new Error('not a PE32+ image')
+  const sections = optional + image.readUInt16LE(pe + 20)
+  const offsetOf = (rva: number) => {
+    for (let index = 0; index < sectionCount; index++) {
+      const section = sections + index * 40
+      const address = image.readUInt32LE(section + 12)
+      const size = Math.max(image.readUInt32LE(section + 8), image.readUInt32LE(section + 16))
+      if (rva >= address && rva < address + size) return rva - address + image.readUInt32LE(section + 20)
+    }
+    throw new Error(`RVA 0x${rva.toString(16)} is in no section`)
+  }
+  const name = (rva: number) => {
+    const start = offsetOf(rva)
+    return image.toString('latin1', start, image.indexOf(0, start)).toLowerCase()
+  }
+  const directory = (index: number) => image.readUInt32LE(optional + 112 + index * 8)
+  const names: string[] = []
+  // The import descriptors (20 bytes, the name's RVA at 12), then the delay-load ones (32 bytes, at 4), each list
+  // ending in an empty one.
+  for (const [index, size, at] of [
+    [1, 20, 12],
+    [13, 32, 4],
+  ] as const) {
+    const rva = directory(index)
+    if (rva === 0) continue
+    for (let descriptor = offsetOf(rva); image.readUInt32LE(descriptor + at) !== 0; descriptor += size) names.push(name(image.readUInt32LE(descriptor + at)))
+  }
+  return names
+}
+
+const releaseExe = join(release, `${NAME}.exe`)
+let importCount = 0
+if (existsSync(releaseExe)) {
+  const imports = importedDlls(readFileSync(releaseExe))
+  importCount = imports.length
+  if (!imports.includes(ALWAYS_IMPORTED)) errors.push(`${releaseExe}'s imports (${imports.join(', ')}) do not include ${ALWAYS_IMPORTED}: is the import table read right?`)
+  for (const dll of NOT_IMPORTED) {
+    if (imports.includes(dll)) errors.push(`${releaseExe} imports ${dll}, which every app would then load at start-up`)
+  }
+}
+
 if (existsSync(debug)) {
   const debugBinaries = [`${NAME}.exe`, 'main.js'].map((file) => join(debug, file)).filter((file) => existsSync(file))
   for (const marker of DEV_MARKERS) {
@@ -46,4 +100,6 @@ if (errors.length > 0) {
   console.error(errors.join('\n'))
   process.exit(1)
 }
-console.log(`Release build has no development-only strings (${DEV_MARKERS.length} markers checked${existsSync(debug) ? ', all present in Debug' : ''}).`)
+console.log(
+  `Release build has no development-only strings (${DEV_MARKERS.length} markers checked${existsSync(debug) ? ', all present in Debug' : ''}), and of its ${importCount} imported DLLs none is ${NOT_IMPORTED.join(' or ')}.`,
+)
