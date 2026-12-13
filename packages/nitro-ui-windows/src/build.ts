@@ -155,7 +155,9 @@ export function symbolsProblem(symbols: string, release: boolean | undefined, ou
   if (release !== true) return '--symbols is for --release builds: a Debug build has its PDB next to the exe.'
   // Windows paths, compared without case as the file system does.
   const fromOutput = win32.relative(win32.resolve(outputDirectory).toLowerCase(), win32.resolve(symbols).toLowerCase())
-  if (fromOutput === '' || (!fromOutput.startsWith('..') && !win32.isAbsolute(fromOutput))) {
+  // Outside only through `..` as a whole segment: `..pdb` is a directory inside it.
+  const outside = fromOutput === '..' || fromOutput.startsWith('..\\') || win32.isAbsolute(fromOutput)
+  if (!outside) {
     return `--symbols ${symbols} is in the build's output directory ${outputDirectory}, whose files ship with the app: name a directory outside it.`
   }
   return undefined

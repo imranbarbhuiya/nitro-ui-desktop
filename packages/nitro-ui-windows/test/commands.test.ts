@@ -53,7 +53,17 @@ describe('build options', () => {
     expect(symbolsProblem('C:\\symbols', false, output)).toContain('for --release builds')
     expect(symbolsProblem('C:\\symbols', undefined, output)).toContain('for --release builds')
     // The output directory itself, a directory in it, and either in another case: its files ship with the app.
-    for (const inside of [output, `${output}\\pdb`, 'c:\\my app\\WINDOWS\\build\\release\\symbols', `${output}\\pdb\\..`]) {
+    // `..` only as a whole segment leaves it: `..pdb` is a directory inside it, `..\Release\x` comes back into it.
+    expect(symbolsProblem(`${output}\\..\\Release-symbols`, true, output)).toBeUndefined()
+    for (const inside of [
+      output,
+      `${output}\\pdb`,
+      'c:\\my app\\WINDOWS\\build\\release\\symbols',
+      `${output}\\pdb\\..`,
+      `${output}\\..pdb`,
+      `${output}\\...`,
+      `${output}\\..\\Release\\pdb`,
+    ]) {
       expect(symbolsProblem(inside, true, output)).toContain('ship with the app')
     }
   })
