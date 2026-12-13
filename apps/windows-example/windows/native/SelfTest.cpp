@@ -943,6 +943,9 @@ public:
   using Step = std::function<void(Done)>;
 
   void start() {
+    // Unbuffered from here: whatever ends the process (a crash, a fail-fast that runs no handler), the log's last line
+    // is the last one printed.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     // The decodes waiting at the moment a teardown begins are exactly the ones it abandons, when this hook runs before
     // the images' own (registered when the first decode makes the decode budget).
     factoryTeardown().hookFirst = !HybridImageLoader::stats().decodeBudgetMade;
@@ -1215,6 +1218,9 @@ private:
     }
     const size_t index = _next;
     auto step = _steps[_next++];
+    // Which step runs, before it does: a run that dies in it names it.
+    std::printf("SELF_TEST STEP %zu %s\n", index + 1, _stepNames[index].c_str());
+    std::fflush(stdout);
     const auto started = std::chrono::steady_clock::now();
     _stepMs.resize(_steps.size(), -1);
     try {
