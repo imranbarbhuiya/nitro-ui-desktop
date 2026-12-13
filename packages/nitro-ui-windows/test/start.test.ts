@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { closeSync, writeSync } from 'node:fs'
 import { appendFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serveOnHost } from '../src/loopbackServer'
-import { assertDevServerReachable, effectiveServerURL, launchArguments, openFreshLog, parseServerURL, serverFileURL } from '../src/runApp'
+import { assertDevServerReachable, checkDevServer, effectiveServerURL, launchArguments, openFreshLog, parseServerURL, serverFileURL } from '../src/runApp'
 import { assertPortAvailable, followAppLog, requestedPort } from '../src/start'
 import { devServerURL, launchCommand, launchKeys } from '../src/startKeys'
 
@@ -289,6 +289,44 @@ describe('run against the dev server', () => {
     expect(serverFileURL('https://dev.example:8443/app/', 'client.js').href).toBe('https://dev.example:8443/app/client.js')
     expect(serverFileURL('https://dev.example:8443/app', '/client.js').href).toBe('https://dev.example:8443/app/client.js')
     expect(serverFileURL('http://[::1]:8081', 'client.js').href).toBe('http://[::1]:8081/client.js')
+  })
+
+  test('normalises an address without a scheme once: the probe, the start check and the app get http://host:port', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nitro-run-'))
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      for (const host of ['127.0.0.1', 'localhost']) {
+        const server = Bun.serve({ hostname: host, port: 0, fetch: () => new Response('') })
+        const written = `${host}:${server.port}`
+        const url = `http://${host}:${server.port}`
+        const seen: string[] = []
+        const starting = (answer: boolean) => async (_root: string, _platform: string, checked: string) => {
+          seen.push(checked)
+          return answer
+        }
+        try {
+          // Up: the marker check (this app's start or not) with the normalised address, and that address for the app.
+          await expect(checkDevServer(root, written, starting(true))).resolves.toBe(url)
+          expect(seen).toEqual([url])
+          // The real marker check: no marker in this root, so not this app's start, which warns with the address.
+          warn.mockClear()
+          await expect(checkDevServer(root, written)).resolves.toBe(url)
+          expect(warn).toHaveBeenCalledTimes(1)
+          expect(String(warn.mock.calls[0]?.[0])).toContain(`The dev server at ${url} wasn't started by`)
+        } finally {
+          server.stop(true)
+        }
+        // Down: the start check gets the same address, and the message is run's own, not a TypeError from `new URL`.
+        seen.length = 0
+        await expect(checkDevServer(root, written, starting(true))).rejects.toThrow(`The dev server at ${url} is still starting.`)
+        await expect(checkDevServer(root, written, starting(false))).rejects.toThrow(/^Dev server is not running at /)
+        await expect(checkDevServer(root, written)).rejects.toThrow(/^Dev server is not running at /)
+        expect(seen).toEqual([url, url])
+      }
+    } finally {
+      warn.mockRestore()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   test('probes a server with a path prefix under that prefix', async () => {

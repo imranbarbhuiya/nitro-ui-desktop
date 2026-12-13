@@ -277,12 +277,14 @@ async function appMode(serverURL: string, port: number, current: () => Subproces
 }
 
 /**
- * The app launched the way a developer launches it: `nitro-ui-windows run --attach --server <url>`, which streams the
+ * The app launched the way a developer launches it: `nitro-ui-windows run --attach --server <host:port>`, which streams the
  * app's log. Covers run's server check and arguments, and that it recognises the server as this app's `start`. Not
  * covered: the `d` key (the dev server reads keys only from a terminal), a detached run, and start printing the log.
  */
 async function cliMode(serverURL: string): Promise<void> {
-  const command = ['bun', 'x', 'nitro-ui-windows', 'run', '--skip-build', '--attach', '--server', serverURL, '--', '-NitroUITestRun', 'YES']
+  // Without its scheme, as a developer may type it: run reads it as http, as the app does, and passes it on whole.
+  const written = serverURL.replace(/^http:\/\//, '')
+  const command = ['bun', 'x', 'nitro-ui-windows', 'run', '--skip-build', '--attach', '--server', written, '--', '-NitroUITestRun', 'YES']
   const cliRun = await runApp('cli', command, 'cli', serverURL, async (action) => {
     throw new Error(`unknown request "${action}"`)
   })
@@ -290,7 +292,7 @@ async function cliMode(serverURL: string): Promise<void> {
   const output = [...cliRun.lines, readFileSync(join(out, 'cli.err.log'), 'utf8')].join('\n')
   if (/wasn't started by/.test(output)) fail("cli: run took the test's dev server for someone else's")
   else if (!cliRun.lines.some((line) => line.startsWith('Launched ') && line.includes(', following '))) fail('cli: run did not say it launched and follows the app')
-  else pass("cli: run recognised the dev server as this app's start, launched the app and followed its log")
+  else pass(`cli: run took ${written} as ${serverURL}, recognised the dev server as this app's start, launched the app and followed its log`)
 }
 
 async function launcherMode(serverURL: string): Promise<void> {

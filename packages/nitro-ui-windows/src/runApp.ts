@@ -74,6 +74,32 @@ export function serverFileURL(serverURL: string, path: string): URL {
 }
 
 /**
+ * `serverURL` as `run` probes it and gives it to the app: parsed as the app parses it (parseServerURL), without a
+ * trailing slash. `new URL` alone reads `127.0.0.1:8081` as nothing and `localhost:8081` as a scheme with no host.
+ */
+export function normalizedServerURL(serverURL: string): string {
+  return parseServerURL(serverURL).href.replace(/\/+$/, '')
+}
+
+/**
+ * Before a Debug launch: fails unless a dev server answers at `serverURL`, and warns when it is not this app's `start`.
+ * Returns the address normalised (normalizedServerURL), which the probe, the check and the app all use. `isDesktop` is
+ * for the tests.
+ */
+export async function checkDevServer(root: string, serverURL: string, isDesktop: typeof isDesktopDevServer = isDesktopDevServer): Promise<string> {
+  const url = normalizedServerURL(serverURL)
+  await assertDevServerReachable(url, () => isDesktop(root, 'windows', url))
+  if ((await isDesktop(root, 'windows', url)) === false) {
+    console.warn(
+      `The dev server at ${url} wasn't started by \`nitro-ui-windows start\` for this app. ` +
+      "If it is `nitro-ui start`, it serves the iOS bundle: `Platform.OS` is 'ios' and desktop APIs throw. " +
+      'Run `nitro-ui-windows start` on its own port instead (see --port and --server).',
+    )
+  }
+  return url
+}
+
+/**
  * Fails unless a dev server answers at `serverURL`. `starting` says whether this app's own `start` is running on that
  * port, so a server that has not begun to listen yet is told apart from one that is not there.
  */
@@ -243,18 +269,9 @@ async function stopInstances(executable: string): Promise<void> {
 export async function runWindows(options: RunOptions): Promise<void> {
   const { root } = options
   const configuration = configurationName(options.release)
-  const serverURL = effectiveServerURL(options.serverURL, process.env)
   const usesDevServer = options.release === false && options.noDevServer !== true && options.buildOnly === false
-  if (usesDevServer) {
-    await assertDevServerReachable(serverURL, () => isDesktopDevServer(root, 'windows', serverURL))
-    if ((await isDesktopDevServer(root, 'windows', serverURL)) === false) {
-      console.warn(
-        `The dev server at ${serverURL} wasn't started by \`nitro-ui-windows start\` for this app. ` +
-        "If it is `nitro-ui start`, it serves the iOS bundle: `Platform.OS` is 'ios' and desktop APIs throw. " +
-        'Run `nitro-ui-windows start` on its own port instead (see --port and --server).',
-      )
-    }
-  }
+  const writtenURL = effectiveServerURL(options.serverURL, process.env)
+  const serverURL = usesDevServer ? await checkDevServer(root, writtenURL) : writtenURL
   const appArgs = launchArguments({ release: options.release, noDevServer: options.noDevServer, serverURL: serverURL, appArgs: options.appArgs })
   let executable: string
   if (options.skipBuild) {
