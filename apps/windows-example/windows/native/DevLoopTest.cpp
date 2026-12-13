@@ -287,6 +287,58 @@ public:
           [this](Done done) { checkNothingSaved(std::move(done)); },
       };
     }
+    // The checks this mode makes, by name: scripts/devLoopTest.ts says which never reported (and the app, a check it
+    // reports that is not here).
+    if (_mode == Mode::Cli) {
+      _plan = {
+          "cli: run launches the app with the server it was given, then the arguments after --",
+          "dev loop: the app loads its bundle from the dev server",
+          "dev loop: the loading indicator goes once the app rendered",
+          "dev loop: the Dev tab shows the probe",
+      };
+    } else if (_mode == Mode::Launcher) {
+      _plan = {
+          "launcher: server addresses with a user name, a query or a fragment are refused, and [::1], a path and a trailing slash are taken",
+          "launcher: an unreachable dev server shows the launcher with the error",
+          "launcher: an error or a warning while the list shows keeps the typed text and the focus, and does not activate it again",
+          "launcher: a download whose thread cannot start ends the load with the error, and no loading indicator stays",
+          "launcher: a URL typed through UI Automation connects and the app loads",
+          "dev loop: the loading indicator shows while a bundle downloads",
+          "launcher: a malformed build error from the server ends the load with the build error",
+          "errors: a stack the dev server cannot symbolicate says so",
+      };
+    } else {
+      _plan = {
+          "dev loop: the app loads its bundle from the dev server",
+          "dev loop: the loading indicator goes once the app rendered",
+          "dev loop: the Dev tab shows the probe",
+          "fast refresh: an edit to a component shows without a reload",
+          "fast refresh: the edited component keeps its state, and the indicator goes",
+          "errors: console.error shows the error sheet with frames symbolicated to the source file",
+          "errors: Dismiss closes the sheet and the banner counts the error",
+          "errors: the banner opens the sheet again",
+          "errors: Dismiss closes the reopened sheet",
+          "errors: a syntax error shows the dev server's build error, which cannot be dismissed",
+          "errors: fixing the syntax error hides the build error and the app shows the fixed code",
+          "dev menu: Ctrl+D opens it, connected to the dev server",
+          "dev menu: Escape closes it",
+          "dev loop: Ctrl+R held down reloads the app from the dev server once",
+          "dev loop: a reload while a chosen server downloads loads that server, and ends the superseded download",
+          "dev loop: a server picked from the list opened during a reload loads, after the new runtime started",
+          "dev loop: a list the old runtime opened closes with it",
+          "dev loop: the app's own reload clears the old runtime's errors, build error and toast, and what it reports while it is torn down",
+          "dev menu: over an app sheet it takes and keeps the focus, Escape closes it only, and the focus goes back",
+          "errors: over an app sheet the error sheet takes and keeps the focus, Escape dismisses it only, and the focus goes back",
+          "errors: two console errors in one turn over an app sheet: the error sheet takes the focus, and Escape dismisses it only",
+          "dev loop: a toast says when the dev server stops",
+          "dev loop: the app reconnects to the restarted dev server and reloads from it",
+          "dev loop: a test run saves no bundle and does not remember its server",
+      };
+    }
+    for (const auto& name : _plan) {
+      std::printf("DEV_TEST_PLAN %s\n", name.c_str());
+    }
+    std::fflush(stdout);
     AppHost::after(kRunLimit, [this] {
       if (!_finished) {
         record("the dev loop test finishes in time", false, "timed out in step " + std::to_string(_next));
@@ -304,8 +356,11 @@ private:
   static constexpr double kPoll = 100;
 
   void record(const std::string& name, bool passed, const std::string& detail) {
+    // A pass the plan does not list is a check the plan has fallen behind: it fails, so the plan is kept up to date.
+    const bool planned = std::find(_plan.begin(), _plan.end(), name) != _plan.end();
+    passed = passed && planned;
     (passed ? _passed : _failed)++;
-    std::printf("DEV_TEST %s %s: %s\n", passed ? "PASS" : "FAIL", name.c_str(), detail.c_str());
+    std::printf("DEV_TEST %s %s: %s%s\n", passed ? "PASS" : "FAIL", name.c_str(), detail.c_str(), planned ? "" : " (not in this mode's DEV_TEST_PLAN)");
     std::fflush(stdout);
   }
 
@@ -1322,6 +1377,8 @@ private:
   /** The script's stub server: a dev client that does nothing, and app.js answering a build error with wrong field types. */
   std::string _stubURL;
   std::vector<Step> _steps;
+  /** The names of the checks this mode records (DEV_TEST_PLAN). */
+  std::vector<std::string> _plan;
   size_t _next = 0;
   int _passed = 0;
   int _failed = 0;

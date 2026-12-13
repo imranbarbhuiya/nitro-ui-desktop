@@ -230,8 +230,14 @@ function checkRun(name: string, run: AppRun): void {
   const destroyed = run.lines.find((line) => line.startsWith('NITRO_RUNTIME_DESTROYED'))
   const expected = EXPECTED_CHECKS[name]
   const passed = /^DEV_TEST_SUMMARY passed=(\d+) failed=0 skipped=0$/.exec(summary ?? '')
-  if (passed === null) fail(`${name}: ${summary ?? 'no DEV_TEST_SUMMARY'}`)
-  else if (Number(passed[1]) !== expected) fail(`${name}: ${passed[1]} in-app checks passed where ${expected} were expected`)
+  // The checks the app planned (DEV_TEST_PLAN) that reported nothing: where a run that stopped short got to.
+  const plan = run.lines.filter((line) => line.startsWith('DEV_TEST_PLAN ')).map((line) => line.slice('DEV_TEST_PLAN '.length))
+  // A check's name has colons of its own: matched as a whole, with the ": " before its detail.
+  const missing = plan.filter((check) => !run.lines.some((line) => line.startsWith(`DEV_TEST PASS ${check}: `) || line.startsWith(`DEV_TEST FAIL ${check}: `)))
+  const missingText = missing.length === 0 ? '' : `; never reported: ${missing.join(' | ')}`
+  if (plan.length !== expected) fail(`${name}: the app planned ${plan.length} in-app checks where ${expected} were expected${missingText}`)
+  if (passed === null) fail(`${name}: ${summary ?? 'no DEV_TEST_SUMMARY'}${missingText}`)
+  else if (Number(passed[1]) !== expected) fail(`${name}: ${passed[1]} in-app checks passed where ${expected} were expected${missingText}`)
   else pass(`${name}: ${passed[1]} in-app checks passed, 0 failed, 0 skipped`)
   if (teardown !== 'DEV_TEST_TEARDOWN failed=0') fail(`${name}: ${teardown ?? 'no DEV_TEST_TEARDOWN'}`)
   if (destroyed === undefined || !/released_off_ui_thread=0 leaked=0 live_views=0/.test(destroyed)) fail(`${name}: ${destroyed ?? 'no NITRO_RUNTIME_DESTROYED'}`)
