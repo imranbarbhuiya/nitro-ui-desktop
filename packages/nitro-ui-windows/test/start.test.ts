@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { closeSync, writeSync } from 'node:fs'
-import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serveOnHost } from '../src/loopbackServer'
@@ -131,6 +131,31 @@ describe('start', () => {
         expect(output).toContain(fresh)
       } finally {
         stop()
+      }
+    })
+
+    test('prints each line once where the file ID changes at every look, and where it is 0', async () => {
+      for (const ids of ['changing', 'zero'] as const) {
+        const log = join(directory, `${ids}.log`)
+        await writeFile(log, '')
+        let next = 1n
+        const statFile = async (file: string) => {
+          const info = await stat(file, { bigint: true })
+          return { size: info.size, ino: ids === 'zero' ? 0n : next++ }
+        }
+        let output = ''
+        const stop = followAppLog(log, (text) => (output += text), statFile)
+        try {
+          for (let line = 1; line <= 5; line += 1) {
+            await appendFile(log, `line ${line}\n`)
+            await until(() => output.includes(`line ${line}\n`))
+          }
+          // Several polls more with nothing new: nothing is printed again.
+          await Bun.sleep(800)
+          expect(output).toBe('line 1\nline 2\nline 3\nline 4\nline 5\n')
+        } finally {
+          stop()
+        }
       }
     })
 

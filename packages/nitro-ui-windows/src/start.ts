@@ -57,25 +57,40 @@ export async function assertPortAvailable(port: number): Promise<void> {
   }
 }
 
+type StatFile = (path: string) => Promise<{ size: bigint; ino: bigint }>
+
 /**
  * Prints what the Debug app writes to its log (`run` sends its stdout and stderr there, JS `console` output included)
  * until the returned function is called. `run` starts a new log file at each launch, so a file with another ID, or one
- * that got shorter, is read again from the start.
+ * that got shorter, is read again from the start. A file ID counts only where the filesystem has stable ones: not 0,
+ * and the same at a second look (else every poll would see a new file); there, only a shorter file starts over.
+ * `statFile` is for the tests.
  */
-export function followAppLog(path: string, write: (text: string) => void = (text) => process.stdout.write(text)): () => void {
+export function followAppLog(
+  path: string,
+  write: (text: string) => void = (text) => process.stdout.write(text),
+  statFile: StatFile = (file) => stat(file, { bigint: true }),
+): () => void {
   let position: number | undefined
   let fileID: bigint | undefined
+  let stableIDs = true
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const decoder = new TextDecoder()
   const buffer = Buffer.alloc(64 * 1024)
   const poll = async (): Promise<void> => {
     try {
-      const info = await stat(path, { bigint: true })
+      const info = await statFile(path)
       const size = Number(info.size)
+      let newID = stableIDs && fileID !== undefined && fileID !== 0n && info.ino !== 0n && info.ino !== fileID
+      if (newID && (await statFile(path)).ino !== info.ino) {
+        // IDs that change between two looks at one file say nothing: from now on only a shorter file starts over.
+        stableIDs = false
+        newID = false
+      }
       // What the log held before `start` ran is an earlier session's output.
       if (position === undefined) position = size
-      else if (info.ino !== fileID || size < position) position = 0
+      else if (newID || size < position) position = 0
       fileID = info.ino
       if (size > position) {
         const file = await open(path, 'r')
