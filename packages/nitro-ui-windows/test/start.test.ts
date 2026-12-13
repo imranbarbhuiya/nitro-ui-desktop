@@ -319,14 +319,33 @@ describe('run against the dev server', () => {
     expect(redactServerURL('https://a@b@127.0.0.1')).toBe('https://***@127.0.0.1')
     // A password with a slash in it: everything up to the last @ goes.
     expect(redactServerURL('http://user:se/cret@127.0.0.1')).toBe('http://***@127.0.0.1')
+    // A scheme is one at the start only: a password with :// in it is not taken for one.
+    expect(redactServerURL('user:pass://word@127.0.0.1:8081')).toBe('***@127.0.0.1:8081')
+    // An @ in the password, a leading // and no scheme at all.
+    expect(redactServerURL('user:p@ss@host:1')).toBe('***@host:1')
+    expect(redactServerURL('//user:pw@host')).toBe('//***@host')
+    expect(redactServerURL('user:pw@host:8081')).toBe('***@host:8081')
+    // No user info: as it is, the host and port that need fixing included, also with an @ in the path.
     expect(redactServerURL('http://127.0.0.1:7000/')).toBe('http://127.0.0.1:7000/')
+    expect(redactServerURL('http://127.0.0.1:99999/@x')).toBe('http://127.0.0.1:99999/@x')
+    expect(redactServerURL('http://[::1]:8081/a@b')).toBe('http://[::1]:8081/a@b')
+    expect(redactServerURL('127.0.0.1:8081')).toBe('127.0.0.1:8081')
     expect(() => parseServerURL('http://user:secret@127.0.0.1:8081')).toThrow('"http://***@127.0.0.1:8081"')
     expect(() => parseServerURL('user:secret@127.0.0.1:8081')).toThrow('"***@127.0.0.1:8081"')
+    expect(() => parseServerURL('http://127.0.0.1:99999/@x')).toThrow('"http://127.0.0.1:99999/@x"')
   })
 
   test('start and run print no part of a password in NITRO_DEV_SERVER_URL or --server', async () => {
-    const password = 'Kq7zXv9wQm3t'
-    const address = `http://someone:${password}@127.0.0.1:7000`
+    // Each address run refuses, with the user info it may hold and the address it must print instead. Passwords are
+    // made of characters the CLI's own messages do not have in a row, so that a piece of one in the output is a leak.
+    const addresses: { address: string; shown: string; password?: string }[] = [
+      { address: 'http://someone:Kq7zXv9wQm3t@127.0.0.1:7000', shown: 'http://***@127.0.0.1:7000', password: 'Kq7zXv9wQm3t' },
+      { address: 'someone:Kq7://Zx9w@127.0.0.1:8081', shown: '"***@127.0.0.1:8081"', password: 'Kq7://Zx9w' },
+      { address: 'someone:Kq7@Zx9w@127.0.0.1:1', shown: '"***@127.0.0.1:1"', password: 'Kq7@Zx9w' },
+      { address: '//someone:Wv4mPz8q@127.0.0.1:7000', shown: '"//***@127.0.0.1:7000"', password: 'Wv4mPz8q' },
+      { address: 'someone:Jt5rXn2k@127.0.0.1:8081', shown: '"***@127.0.0.1:8081"', password: 'Jt5rXn2k' },
+      { address: 'http://127.0.0.1:99999/@x', shown: '"http://127.0.0.1:99999/@x"' },
+    ]
     // A folder with no app: both commands end on their own early, start after its warning (it finds no NitroUI
     // packages to serve), run on the address before it looks for a build. No server or app is started.
     const root = await mkdtemp(join(tmpdir(), 'nitro-ui-windows-redact-'))
@@ -334,7 +353,7 @@ describe('run against the dev server', () => {
     const runCli = async (args: string[], envURL: string | undefined) => {
       const env: Record<string, string | undefined> = { ...process.env, NITRO_DEV_SERVER_URL: envURL }
       const child = Bun.spawn([process.execPath, cli, ...args, '--root', root], { env: env, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' })
-      const timer = setTimeout(() => child.kill(), 30_000)
+      const timer = setTimeout(() => child.kill(), 60_000)
       try {
         const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
         await child.exited
@@ -345,23 +364,34 @@ describe('run against the dev server', () => {
       }
     }
     try {
-      const outputs = {
-        start: await runCli(['start'], address),
-        run: await runCli(['run', '--skip-build'], address),
-        'run --server': await runCli(['run', '--skip-build', '--server', address], undefined),
-      }
-      for (const [command, output] of Object.entries(outputs)) {
+      const runs = await Promise.all(
+        addresses.flatMap(({ address, shown, password }) =>
+          (
+            [
+              ['start', ['start'], address],
+              ['run', ['run', '--skip-build'], address],
+              ['run --server', ['run', '--skip-build', '--server', address], undefined],
+            ] as const
+          ).map(async ([command, args, envURL]) => ({ command: `${command} ${address}`, output: await runCli([...args], envURL), shown, password })),
+        ),
+      )
+      for (const { command, output, shown, password } of runs) {
         // Each one did name the address, without its user info.
-        expect({ command, named: output.includes('***@127.0.0.1:7000') }).toEqual({ command, named: true })
-        for (let start = 0; start + 4 <= password.length; start++) {
-          expect({ command, leaked: output.includes(password.slice(start, start + 4)) }).toEqual({ command, leaked: false })
+        expect({ command, named: output.includes(shown) }).toEqual({ command, named: true })
+        if (password === undefined) continue
+        // No piece of the password longer than two characters (one with a letter or digit in it: "://" is in every
+        // address the CLI prints).
+        for (let start = 0; start + 3 <= password.length; start++) {
+          const piece = password.slice(start, start + 3)
+          if (!/[A-Za-z0-9]/.test(piece)) continue
+          expect({ command, piece, leaked: output.includes(piece) }).toEqual({ command, piece, leaked: false })
         }
         expect({ command, user: output.includes('someone') }).toEqual({ command, user: false })
       }
     } finally {
       await rm(root, { recursive: true, force: true })
     }
-  }, 120_000)
+  }, 180_000)
 
   test("joins a script's path under the server's own path, as the app does", () => {
     expect(serverFileURL('http://127.0.0.1:8081', 'client.js').href).toBe('http://127.0.0.1:8081/client.js')

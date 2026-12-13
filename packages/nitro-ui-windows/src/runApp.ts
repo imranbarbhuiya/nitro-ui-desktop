@@ -69,16 +69,31 @@ export function parseServerURL(serverURL: string): URL {
   return url
 }
 
+/** A scheme at the very start of an address, with its `//`. */
+const SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//
+/** A host the way an address names one (a name, an IPv4 address or an IPv6 address in brackets), maybe with a port. */
+const PLAIN_AUTHORITY = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?$/
+
 /**
- * `serverURL` to print: what may be a user name and password (everything from the scheme, or the start, to the last
- * `@`) as `***`, so that `http://user:secret@host:7000` shows as `http://***@host:7000`. More than the user info goes
- * when an `@` comes later (in a path), which is no address a server takes anyway.
+ * `serverURL` to print, with whatever may be a user name and password as `***`: `http://user:secret@host:7000` shows
+ * as `http://***@host:7000`. What may hold them is the text after a scheme at the start (or a leading `//`, or from the
+ * start when there is neither) up to the last `@`.
+ * - An `@` before the first `/`, `?` or `#` is in the authority: everything before it goes.
+ * - An `@` after one is in a path, query or fragment when the text before that delimiter is a host and port, as in
+ *   `http://127.0.0.1:99999/@x`: the address is printed as it is, so its host and port can be fixed.
+ * - Otherwise the delimiter is in the password (`user:pa/ss@host`, `user:pass://word@host`), and everything up to the
+ *   last `@` goes.
+ * A password made of digits that ends at a `/` (`http://admin:1234/x@host`) reads as a port then, as it does to
+ * `new URL`, and is printed.
  */
 export function redactServerURL(serverURL: string): string {
-  const scheme = serverURL.indexOf('://')
-  const start = scheme === -1 ? 0 : scheme + 3
-  const at = serverURL.lastIndexOf('@')
-  return at < start ? serverURL : `${serverURL.slice(0, start)}***${serverURL.slice(at)}`
+  const prefix = SCHEME_PREFIX.exec(serverURL)?.[0] ?? (serverURL.startsWith('//') ? '//' : '')
+  const rest = serverURL.slice(prefix.length)
+  const at = rest.lastIndexOf('@')
+  if (at === -1) return serverURL
+  const delimiter = rest.search(/[/?#]/)
+  if (delimiter !== -1 && delimiter < at && PLAIN_AUTHORITY.test(rest.slice(0, delimiter))) return serverURL
+  return `${prefix}***${rest.slice(at)}`
 }
 
 /**
