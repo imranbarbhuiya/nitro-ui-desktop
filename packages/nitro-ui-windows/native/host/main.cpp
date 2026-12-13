@@ -32,7 +32,10 @@
 #include <winrt/Windows.System.h>
 
 #include <dbghelp.h>
+#include <oleauto.h>
+#include <restrictederrorinfo.h>
 #pragma comment(lib, "dbghelp.lib")
+#pragma comment(lib, "oleaut32.lib")
 
 #include <algorithm>
 #include <atomic>
@@ -600,34 +603,27 @@ void requestHostClose() {
 }
 
 /**
- What a crash prints before the process goes, so that a log ending mid-run says why. Without it, a crash leaves only
- Windows' exit code, of which `run` (Bun) keeps the low byte: 123 is 0xC000027B, a stowed exception (WinUI ends the
- process when an exception escapes a XAML callback), 5 an access violation (0xC0000005), 9 a fail-fast (0xC0000409).
- Each path prints one NITRO_CRASH line (the kind, the code, the message if there is one, the module and offset), then a
- NITRO_CRASH_FRAME line per frame (symbolized when the PDB is there; module and offset otherwise), writes a minidump if
- NITRO_WINDOWS_CRASH_DUMPS names a directory, and exits with the kind's code (90 to 98, below). The paths: WinUI's
- Application.UnhandledException; WinRT's unhandled error (CoreApplication.UnhandledErrorDetected, which comes first for
- an exception a XAML event handler let out); an exception out of a DispatcherQueue task or timer handler (which ends the
- process with no event); the unhandled-exception filter; std::terminate, abort, a pure virtual call and an invalid
- parameter to the C runtime. Every C++ throw records its stack on its thread, and a fault (an access violation and the
- like) prints a NITRO_FAULT line where it happens, both from a vectored handler that handles nothing: a dispatcher's own
- filter can end the process on a fault before the unhandled-exception filter runs. An exception that reaches a WinRT
- caller another way (C++/WinRT's to_hresult) prints a NITRO_ESCAPED line with where it was thrown, and the caller gets
- the error as without this. A fail-fast that bypasses every handler (a stack cookie, __fastfail) prints nothing:
- Windows Error Reporting's local dumps are for those (the CI sets them up).
+ What a crash prints before the process goes, so that a log ending mid-run says why. Opt-in: installed only when
+ NITRO_WINDOWS_SELF_TEST or NITRO_WINDOWS_CRASH_REPORT (not "0") is set; otherwise nothing here runs, and a crash takes
+ the system's path (Windows Error Reporting, a crash SDK's handlers) untouched. When on, it reports and lets the process
+ go on as it would without it, calling the handlers that were there before its own: the exit code is Windows' (of which
+ `run`, through Bun, keeps the low byte: 123 is 0xC000027B, a stowed exception, which WinUI and the DispatcherQueue end
+ the process with when an error escapes a callback; 5 an access violation; 3 abort; 9 a fail-fast), and an error an app
+ handler catches or marks handled stays handled. It is a development aid: a report allocates and prints from the
+ failing thread.
+ The lines: NITRO_CRASH for what ends the process (the unhandled-exception filter, std::terminate, abort, a pure
+ virtual call, an invalid parameter to the C runtime, WinRT's unhandled error, which comes first for an exception a XAML
+ event handler let out), and for WinUI's Application.UnhandledException, which ends it unless a handler marks it
+ handled; NITRO_FAULT where a fault (an access violation and the like) happens, at first chance (a dispatcher's own
+ filter can end the process on it before the unhandled-exception filter runs); NITRO_ESCAPED where an exception reaches a
+ WinRT caller (C++/WinRT's to_hresult), such as a DispatcherQueue handler's, which ends the process with no event, or an
+ app's own caller, which may catch it. Each is followed by NITRO_CRASH_FRAME lines (symbolized when the PDB is next to
+ the exe; module and offset otherwise), and a crash writes a minidump if NITRO_WINDOWS_CRASH_DUMPS names a directory.
+ Exception messages are printed as they are. A fail-fast that bypasses every handler (a stack cookie, __fastfail), a
+ stack overflow and a corrupt heap (no room to report safely) print nothing: Windows Error Reporting's local dumps are
+ for those (the CI sets them up).
  */
 namespace crashReport {
-
-/** The exit codes, distinct from the app's own (0, 1, an AppHost::exit code) and from Bun's view of a crash code. */
-constexpr int kXamlUnhandled = 90;
-constexpr int kUnhandledException = 91;
-constexpr int kTerminate = 92;
-constexpr int kPureCall = 93;
-constexpr int kInvalidParameter = 94;
-constexpr int kAbort = 95;
-constexpr int kUnhandledError = 96;
-constexpr int kDispatcherQueueHandler = 97;
-constexpr int kFaultInApp = 98;
 
 constexpr DWORD kCppException = 0xE06D7363;
 constexpr USHORT kMostFrames = 48;
@@ -638,10 +634,54 @@ struct Thrown {
   USHORT count = 0;
 };
 thread_local Thrown lastThrow;
+/** Set while this thread prints a report: a crash in the report itself goes on unreported. */
+thread_local bool reportingHere = false;
 
-std::atomic<bool> reporting{false};
+bool on = false;
 std::atomic<int> escapesPrinted{0};
 std::atomic<int> faultsPrinted{0};
+std::atomic<bool> faultDumped{false};
+
+/** DbgHelp is single-threaded: every call into it (symbols and minidumps) holds this. */
+CRITICAL_SECTION dbgHelp;
+/** Set while this thread is in DbgHelp: a fault in there reports no symbols (and takes no lock it holds). */
+thread_local bool inDbgHelp = false;
+
+struct DbgHelpUse {
+  bool entered = false;
+  DbgHelpUse() {
+    if (!inDbgHelp) {
+      EnterCriticalSection(&dbgHelp);
+      inDbgHelp = true;
+      entered = true;
+    }
+  }
+  ~DbgHelpUse() {
+    if (entered) {
+      inDbgHelp = false;
+      LeaveCriticalSection(&dbgHelp);
+    }
+  }
+};
+
+/** The handlers that were there before this one's, called after its report. */
+LPTOP_LEVEL_EXCEPTION_FILTER previousFilter = nullptr;
+int32_t(__stdcall* previousToHresult)(void*) noexcept = nullptr;
+std::terminate_handler previousTerminate = nullptr;
+_purecall_handler previousPureCall = nullptr;
+_invalid_parameter_handler previousInvalidParameter = nullptr;
+void (*previousAbort)(int) = SIG_DFL;
+
+/** A report on this thread for its whole run: false if one is going on already (a crash while reporting). */
+struct Report {
+  bool first;
+  Report() : first(!reportingHere) { reportingHere = true; }
+  ~Report() {
+    if (first) {
+      reportingHere = false;
+    }
+  }
+};
 
 std::string text(const char* format, ...) {
   char buffer[1024];
@@ -690,18 +730,25 @@ std::string moduleAndOffset(const void* address) {
               static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(address) - reinterpret_cast<uintptr_t>(module)));
 }
 
-/** DbgHelp, for the frames' function names and lines, looking for PDBs next to the exe only (no symbol server). */
+/**
+ DbgHelp, for the frames' function names and lines, looking for PDBs next to the exe only (no symbol server). Under
+ `dbgHelp`; tried once (a fault inside SymInitialize does not come back here: `inDbgHelp`).
+ */
 bool symbolsReady() {
-  static const bool ready = [] {
+  static bool tried = false;
+  static bool ready = false;
+  if (!tried) {
+    tried = true;
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_NO_PROMPTS);
-    return SymInitializeW(GetCurrentProcess(), exeDirectory().c_str(), TRUE) != FALSE;
-  }();
+    ready = SymInitializeW(GetCurrentProcess(), exeDirectory().c_str(), TRUE) != FALSE;
+  }
   return ready;
 }
 
 std::string frameText(const void* address) {
   std::string result = moduleAndOffset(address);
-  if (!symbolsReady()) {
+  const DbgHelpUse use;
+  if (!use.entered || !symbolsReady()) {
     return result;
   }
   alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 512]{};
@@ -746,6 +793,10 @@ void writeDump(const char* kind, EXCEPTION_POINTERS* exception) {
   if (directory.empty()) {
     return;
   }
+  const DbgHelpUse use;
+  if (!use.entered) {
+    return;
+  }
   CreateDirectoryW(directory.c_str(), nullptr);
   wchar_t exe[MAX_PATH]{};
   GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -765,30 +816,11 @@ void writeDump(const char* kind, EXCEPTION_POINTERS* exception) {
   std::fflush(stdout);
 }
 
-/** After the report: no teardown (the state is not to be trusted), only the exit with the kind's code. */
-[[noreturn]] void end(int code) {
-  std::fflush(nullptr);
-  TerminateProcess(GetCurrentProcess(), static_cast<UINT>(code));
-  std::_Exit(code);
-}
-
-/** Only the first crash reports: a second one while reporting (a crash in the report itself) ends the process at once. */
-bool firstReport() {
-  if (reporting.exchange(true)) {
-    std::fflush(nullptr);
-    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(kUnhandledException));
-  }
-  return true;
-}
-
-/** What the exception being handled says, and the HRESULT C++/WinRT gives it (0 when it is of a type it would not take). */
-std::string describeCurrent(int32_t* code = nullptr) {
+/** What the exception being handled says (inside a catch). */
+std::string describeCurrent() {
   try {
     throw;
   } catch (const winrt::hresult_error& error) {
-    if (code != nullptr) {
-      *code = error.code();
-    }
     return text("winrt::hresult_error 0x%08lX: ", static_cast<unsigned long>(static_cast<uint32_t>(error.code()))) + utf8(std::wstring(error.message()));
   } catch (const std::exception& error) {
     return text("%s: %s", typeid(error).name(), error.what());
@@ -820,153 +852,169 @@ std::string callerOfAppFrames(const Thrown& thrown) {
   return "";
 }
 
+/** The HRESULT C++/WinRT's own to_hresult gives the exception being handled (inside a catch). */
+int32_t defaultHresult() {
+  try {
+    throw;
+  } catch (const winrt::hresult_error& error) {
+    return error.to_abi();
+  } catch (const std::bad_alloc&) {
+    return static_cast<int32_t>(0x8007000E);
+  } catch (const std::out_of_range& error) {
+    return winrt::hresult_out_of_bounds(winrt::to_hstring(error.what())).to_abi();
+  } catch (const std::invalid_argument& error) {
+    return winrt::hresult_invalid_argument(winrt::to_hstring(error.what())).to_abi();
+  } catch (const std::exception& error) {
+    return winrt::hresult_error(static_cast<int32_t>(0x80004005), winrt::to_hstring(error.what())).to_abi();
+  }
+}
+
 /**
  C++/WinRT's to_hresult, from inside the catch that keeps an exception from leaving a WinRT method or delegate: says
- where it was thrown, and gives the caller the HRESULT C++/WinRT gives it by default.
+ where it was thrown, and gives the caller the HRESULT the handler that was there before (C++/WinRT's own, or a
+ library's) gives it. Nothing is decided here: the caller may catch it (an app's own call into its own WinRT object, in
+ a DispatcherQueue task too), or let it end the process (a DispatcherQueue handler's caller, CoreMessagingXP, which
+ then fails fast with a stowed exception).
  */
 int32_t __stdcall exceptionEscaping(void* returnAddress) noexcept {
   // Copied before anything here throws again (the rethrows below record their own stack).
   const Thrown thrown = lastThrow;
-  int32_t result = 0;
-  std::string what;
+  const Report report;
+  if (report.first && escapesPrinted.fetch_add(1) < 20) {
+    std::string what;
+    try {
+      throw;
+    } catch (...) {
+      what = describeCurrent();
+    }
+    const std::string caller = callerOfAppFrames(thrown);
+    std::printf("NITRO_ESCAPED %s, reaching a WinRT caller at %s%s (thread %lu)\n", what.c_str(), moduleAndOffset(returnAddress).c_str(),
+                caller.starts_with("CoreMessagingXP.dll") ? ", from a DispatcherQueue handler (unless a frame in between catches it, the queue ends the process)" : "",
+                GetCurrentThreadId());
+    printFrames("thrown", thrown.frames, thrown.count);
+  }
+  if (previousToHresult != nullptr) {
+    return previousToHresult(returnAddress);
+  }
   try {
     throw;
-  } catch (const winrt::hresult_error& error) {
-    what = text("winrt::hresult_error 0x%08lX: ", static_cast<unsigned long>(static_cast<uint32_t>(error.code()))) + utf8(std::wstring(error.message()));
-    result = error.to_abi();
-  } catch (const std::bad_alloc&) {
-    what = "std::bad_alloc";
-    result = static_cast<int32_t>(0x8007000E);
-  } catch (const std::out_of_range& error) {
-    what = text("std::out_of_range: %s", error.what());
-    result = winrt::hresult_out_of_bounds(winrt::to_hstring(error.what())).to_abi();
-  } catch (const std::invalid_argument& error) {
-    what = text("std::invalid_argument: %s", error.what());
-    result = winrt::hresult_invalid_argument(winrt::to_hstring(error.what())).to_abi();
-  } catch (const std::exception& error) {
-    what = text("%s: %s", typeid(error).name(), error.what());
-    result = winrt::hresult_error(static_cast<int32_t>(0x80004005), winrt::to_hstring(error.what())).to_abi();
+  } catch (const winrt::hresult_error&) {
+    return defaultHresult();
+  } catch (const std::exception&) {
+    return defaultHresult();
   } catch (...) {
-    // As C++/WinRT does without this handler (the exception leaves a noexcept function): std::terminate, reported there.
-    std::printf("NITRO_ESCAPED an exception of an unknown type reached a WinRT caller at %s\n", moduleAndOffset(returnAddress).c_str());
-    printFrames("thrown", thrown.frames, thrown.count);
+    // As C++/WinRT does without a handler: the exception leaves a noexcept function.
     std::terminate();
   }
-  // The DispatcherQueue (CoreMessagingXP) ends the process when a task's or a timer's handler fails, with a stowed
-  // exception and no event of WinRT's or XAML's on the way: reported as the crash it is. Told by the throw's stack:
-  // below the app's own frames (the handler and its delegate), the first module is the DispatcherQueue's.
-  if (callerOfAppFrames(thrown).starts_with("CoreMessagingXP.dll")) {
-    firstReport();
-    std::printf("NITRO_CRASH an exception escaped a DispatcherQueue handler, which ends the process (thread %lu): %s\n", GetCurrentThreadId(), what.c_str());
-    std::fflush(stdout);
-    printFrames("thrown", thrown.frames, thrown.count);
-    writeDump("dispatcherqueue", nullptr);
-    end(kDispatcherQueueHandler);
-  }
-  // Reported, not stopped: other callers may take an error. At most 20 times, in case one comes over and over.
-  if (escapesPrinted.fetch_add(1) < 20) {
-    std::printf("NITRO_ESCAPED %s, reaching a WinRT caller at %s (thread %lu)\n", what.c_str(), moduleAndOffset(returnAddress).c_str(), GetCurrentThreadId());
-    printFrames("thrown", thrown.frames, thrown.count);
-  }
-  return result;
 }
 
-/** Exception codes that are a crash wherever they come from: a frame that handles one (a dispatcher's own filter) ends the process on it. */
+/**
+ Exception codes that are a crash wherever they come from: a frame that handles one (a dispatcher's own filter) ends the
+ process on it. Not a stack overflow or a corrupt heap: a report needs stack and heap.
+ */
 bool isFault(DWORD code) {
   switch (code) {
     case EXCEPTION_ACCESS_VIOLATION:
     case EXCEPTION_ILLEGAL_INSTRUCTION:
     case EXCEPTION_PRIV_INSTRUCTION:
     case EXCEPTION_INT_DIVIDE_BY_ZERO:
-    case EXCEPTION_STACK_OVERFLOW:
     case EXCEPTION_IN_PAGE_ERROR:
     case EXCEPTION_DATATYPE_MISALIGNMENT:
-    case STATUS_HEAP_CORRUPTION:
       return true;
     default:
       return false;
   }
 }
 
+std::string accessDetail(const EXCEPTION_RECORD* record) {
+  if (record->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || record->NumberParameters < 2) {
+    return "";
+  }
+  const ULONG_PTR operation = record->ExceptionInformation[0];
+  return text(", %s 0x%llx", operation == 0 ? "reading" : operation == 1 ? "writing" : "executing", static_cast<unsigned long long>(record->ExceptionInformation[1]));
+}
+
 /**
- First chance, before any frame's handler: a C++ throw records its stack; a fault prints where it happened at once (the
- frames that see it next, such as the DispatcherQueue's, may end the process without the unhandled-exception filter).
- Handles nothing.
+ First chance, after the vectored handlers that were there: a C++ throw records its stack; a fault prints where it
+ happened (the frames that see it next, such as the DispatcherQueue's, may end the process without the
+ unhandled-exception filter), with a minidump of the faulting context for the first one in the app's own code. Handles
+ nothing: a frame's __except, a crash SDK and Windows Error Reporting see it as without this.
  */
 LONG CALLBACK firstChance(EXCEPTION_POINTERS* exception) {
   const auto* record = exception->ExceptionRecord;
   if (record->ExceptionCode == kCppException) {
     lastThrow.count = RtlCaptureStackBackTrace(0, kMostFrames, lastThrow.frames, nullptr);
-  } else if (isFault(record->ExceptionCode) && faultsPrinted.fetch_add(1) < 5) {
-    std::string detail;
-    if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2) {
-      const ULONG_PTR operation = record->ExceptionInformation[0];
-      detail = text(", %s 0x%llx", operation == 0 ? "reading" : operation == 1 ? "writing" : "executing",
-                    static_cast<unsigned long long>(record->ExceptionInformation[1]));
-    }
-    std::printf("NITRO_FAULT 0x%08lX%s at %s (thread %lu)\n", static_cast<unsigned long>(record->ExceptionCode), detail.c_str(),
-                moduleAndOffset(record->ExceptionAddress).c_str(), GetCurrentThreadId());
-    std::fflush(stdout);
-    if (record->ExceptionCode != EXCEPTION_STACK_OVERFLOW) {
-      printStackHere("at");
-    }
-    // In the app's own code, which handles no fault: the crash it is, with the faulting context in the dump. Elsewhere
-    // a module may handle its own (the line stays, in case it does not).
-    HMODULE module = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(record->ExceptionAddress),
-                       &module);
-    if (module == GetModuleHandleW(nullptr) && record->ExceptionCode != EXCEPTION_STACK_OVERFLOW) {
-      firstReport();
-      std::printf("NITRO_CRASH fault 0x%08lX in the app's code (thread %lu)\n", static_cast<unsigned long>(record->ExceptionCode), GetCurrentThreadId());
-      writeDump("fault", exception);
-      end(kFaultInApp);
-    }
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  if (!isFault(record->ExceptionCode)) {
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  const Report report;
+  if (!report.first || faultsPrinted.fetch_add(1) >= 5) {
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  std::printf("NITRO_FAULT 0x%08lX%s at %s (thread %lu)\n", static_cast<unsigned long>(record->ExceptionCode), accessDetail(record).c_str(),
+              moduleAndOffset(record->ExceptionAddress).c_str(), GetCurrentThreadId());
+  std::fflush(stdout);
+  printStackHere("at");
+  HMODULE module = nullptr;
+  GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(record->ExceptionAddress), &module);
+  if (module == GetModuleHandleW(nullptr) && !faultDumped.exchange(true)) {
+    writeDump("fault", exception);
   }
   return EXCEPTION_CONTINUE_SEARCH;
 }
 
 LONG WINAPI unhandledException(EXCEPTION_POINTERS* exception) {
-  firstReport();
-  const auto* record = exception->ExceptionRecord;
-  std::string detail;
-  if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2) {
-    const ULONG_PTR operation = record->ExceptionInformation[0];
-    detail = text(", %s 0x%llx", operation == 0 ? "reading" : operation == 1 ? "writing" : "executing",
-                  static_cast<unsigned long long>(record->ExceptionInformation[1]));
+  const Report report;
+  const DWORD code = exception->ExceptionRecord->ExceptionCode;
+  if (report.first && code != EXCEPTION_STACK_OVERFLOW && code != STATUS_HEAP_CORRUPTION) {
+    const auto* record = exception->ExceptionRecord;
+    std::printf("NITRO_CRASH unhandled exception 0x%08lX%s at %s (thread %lu)\n", static_cast<unsigned long>(record->ExceptionCode), accessDetail(record).c_str(),
+                moduleAndOffset(record->ExceptionAddress).c_str(), GetCurrentThreadId());
+    std::fflush(stdout);
+    printStackHere("at");
+    if (record->ExceptionCode == kCppException) {
+      printFrames("thrown", lastThrow.frames, lastThrow.count);
+    }
+    writeDump("exception", exception);
   }
-  std::printf("NITRO_CRASH unhandled exception 0x%08lX%s at %s (thread %lu)\n", static_cast<unsigned long>(record->ExceptionCode), detail.c_str(),
-              moduleAndOffset(record->ExceptionAddress).c_str(), GetCurrentThreadId());
-  std::fflush(stdout);
-  printStackHere("at");
-  if (record->ExceptionCode == kCppException) {
-    printFrames("thrown", lastThrow.frames, lastThrow.count);
-  }
-  writeDump("exception", exception);
-  end(kUnhandledException);
+  return previousFilter != nullptr ? previousFilter(exception) : EXCEPTION_CONTINUE_SEARCH;
 }
 
-[[noreturn]] void terminated() {
-  firstReport();
-  const Thrown thrown = lastThrow;
-  std::string what = "no exception";
-  if (std::current_exception() != nullptr) {
-    try {
-      std::rethrow_exception(std::current_exception());
-    } catch (...) {
-      what = describeCurrent();
+void terminated() {
+  {
+    const Report report;
+    if (report.first) {
+      const Thrown thrown = lastThrow;
+      std::string what = "no exception";
+      if (std::current_exception() != nullptr) {
+        try {
+          std::rethrow_exception(std::current_exception());
+        } catch (...) {
+          what = describeCurrent();
+        }
+      }
+      std::printf("NITRO_CRASH std::terminate (thread %lu): %s\n", GetCurrentThreadId(), what.c_str());
+      std::fflush(stdout);
+      printStackHere("at");
+      printFrames("thrown", thrown.frames, thrown.count);
+      writeDump("terminate", nullptr);
     }
   }
-  std::printf("NITRO_CRASH std::terminate (thread %lu): %s\n", GetCurrentThreadId(), what.c_str());
-  std::fflush(stdout);
-  printStackHere("at");
-  printFrames("thrown", thrown.frames, thrown.count);
-  writeDump("terminate", nullptr);
-  end(kTerminate);
+  // The abort that follows is this report's: not reported again.
+  reportingHere = true;
+  if (previousTerminate != nullptr) {
+    previousTerminate();
+  }
+  std::abort();
 }
 
-void aborted(int) {
-  firstReport();
-  // std::terminate on a thread other than the UI thread comes here (a terminate handler is the UI thread's only).
+void reportAbort() {
+  const Report report;
+  if (!report.first) {
+    return;
+  }
   const Thrown thrown = lastThrow;
   std::string what;
   if (std::current_exception() != nullptr) {
@@ -981,60 +1029,132 @@ void aborted(int) {
   printStackHere("at");
   printFrames("last thrown on this thread", thrown.frames, thrown.count);
   writeDump("abort", nullptr);
-  end(kAbort);
+}
+
+void aborted(int signal) {
+  // std::terminate on a thread other than the UI thread comes here (a terminate handler is per thread). Afterwards, the
+  // handler that was there runs, and then the C runtime's abort goes on (exit code 3).
+  reportAbort();
+  if (previousAbort != SIG_DFL && previousAbort != SIG_IGN && previousAbort != SIG_ERR) {
+    previousAbort(signal);
+  }
 }
 
 void pureCall() {
-  firstReport();
-  std::printf("NITRO_CRASH pure virtual call (thread %lu)\n", GetCurrentThreadId());
-  std::fflush(stdout);
-  printStackHere("at");
-  writeDump("purecall", nullptr);
-  end(kPureCall);
+  {
+    const Report report;
+    if (report.first) {
+      std::printf("NITRO_CRASH pure virtual call (thread %lu)\n", GetCurrentThreadId());
+      std::fflush(stdout);
+      printStackHere("at");
+      writeDump("purecall", nullptr);
+    }
+  }
+  reportingHere = true;
+  if (previousPureCall != nullptr) {
+    previousPureCall();
+  }
+  std::abort();
 }
 
-void invalidParameter(const wchar_t* expression, const wchar_t* function, const wchar_t*, unsigned int, uintptr_t) {
-  firstReport();
-  std::printf("NITRO_CRASH invalid parameter to a C runtime function (thread %lu)%s%s\n", GetCurrentThreadId(),
-              function != nullptr ? (": " + utf8(std::wstring(function))).c_str() : "", expression != nullptr ? (", " + utf8(std::wstring(expression))).c_str() : "");
-  std::fflush(stdout);
-  printStackHere("at");
-  writeDump("invalidparameter", nullptr);
-  end(kInvalidParameter);
-}
-
-/** WinUI's Application.UnhandledException: an exception a XAML callback let out (reported by NITRO_ESCAPED before this, if it was ours). */
-void xamlUnhandled(winrt::hresult code, const std::wstring& message) {
-  firstReport();
-  std::printf("NITRO_CRASH unhandled exception in a XAML callback 0x%08lX (thread %lu): %s\n", static_cast<unsigned long>(static_cast<uint32_t>(code)),
-              GetCurrentThreadId(), utf8(message).c_str());
-  std::fflush(stdout);
-  printStackHere("at");
-  writeDump("xaml", nullptr);
-  end(kXamlUnhandled);
+void invalidParameter(const wchar_t* expression, const wchar_t* function, const wchar_t* file, unsigned int line, uintptr_t reserved) {
+  {
+    const Report report;
+    if (report.first) {
+      std::printf("NITRO_CRASH invalid parameter to a C runtime function (thread %lu)%s%s\n", GetCurrentThreadId(),
+                  function != nullptr ? (": " + utf8(std::wstring(function))).c_str() : "", expression != nullptr ? (", " + utf8(std::wstring(expression))).c_str() : "");
+      std::fflush(stdout);
+      printStackHere("at");
+      writeDump("invalidparameter", nullptr);
+    }
+  }
+  if (previousInvalidParameter != nullptr) {
+    previousInvalidParameter(expression, function, file, line, reserved);
+    return;
+  }
+  // As the C runtime does with no handler: a fail-fast.
+  _invoke_watson(expression, function, file, line, reserved);
 }
 
 /**
- An error reported to WinRT as unhandled (RoReportUnhandledError: a DispatcherQueue task or timer whose handler let an
- exception out), which ends the process with a stowed exception (0xC000027B) after this event.
+ WinUI's Application.UnhandledException: an exception a XAML callback let out (reported by NITRO_ESCAPED before this, if
+ it was the app's). WinUI ends the process after the handlers unless one marks it handled: this one does not.
+ */
+void xamlUnhandled(winrt::hresult code, const std::wstring& message) {
+  const Report report;
+  if (!report.first) {
+    return;
+  }
+  std::printf("NITRO_CRASH unhandled exception in a XAML callback 0x%08lX (thread %lu), which ends the app unless a handler marks it handled: %s\n",
+              static_cast<unsigned long>(static_cast<uint32_t>(code)), GetCurrentThreadId(), utf8(message).c_str());
+  std::fflush(stdout);
+  printStackHere("at");
+  writeDump("xaml", nullptr);
+}
+
+/**
+ An error reported to WinRT as unhandled (RoReportUnhandledError; for an exception a XAML event handler let out, and
+ for WinUI's own errors raised in its callbacks). For a XAML handler's exception, WinUI's UnhandledException comes next,
+ and unless a handler marks it handled the process ends with a stowed exception (0xC000027B). Nothing is propagated or
+ marked handled here: WinRT goes on with the error as without this handler.
  */
 void unhandledError(winrt::Windows::ApplicationModel::Core::UnhandledErrorDetectedEventArgs const& args) {
-  firstReport();
-  std::string what = "no detail";
-  try {
-    args.UnhandledError().Propagate();
-  } catch (...) {
-    what = describeCurrent();
+  const Report report;
+  if (!report.first) {
+    return;
   }
-  std::printf("NITRO_CRASH unhandled error reported to WinRT (thread %lu): %s\n", GetCurrentThreadId(), what.c_str());
+  const auto error = args.UnhandledError();
+  std::string what;
+  if (auto info = error.try_as<IRestrictedErrorInfo>()) {
+    BSTR description = nullptr;
+    BSTR restricted = nullptr;
+    BSTR capability = nullptr;
+    HRESULT code = S_OK;
+    if (SUCCEEDED(info->GetErrorDetails(&description, &code, &restricted, &capability))) {
+      const BSTR message = restricted != nullptr && SysStringLen(restricted) > 0 ? restricted : description;
+      what = text(" 0x%08lX: ", static_cast<unsigned long>(code)) + (message != nullptr ? utf8(std::wstring(message, SysStringLen(message))) : std::string());
+    }
+    SysFreeString(description);
+    SysFreeString(restricted);
+    SysFreeString(capability);
+  }
+  std::printf("NITRO_CRASH unhandled error reported to WinRT%s (thread %lu), which ends the app unless a handler marks it handled\n", what.c_str(), GetCurrentThreadId());
   std::fflush(stdout);
   printStackHere("at");
   writeDump("unhandlederror", nullptr);
-  end(kUnhandledError);
 }
 
-/** The WinRT reports, once the thread's apartment is there (the Application's constructor). */
-void installWinRT() {
+/** Whether the report is on, read once at start-up (the only thing a run without it does here). */
+bool wanted() {
+  const std::wstring report = env(L"NITRO_WINDOWS_CRASH_REPORT");
+  return (!report.empty() && report != L"0") || !env(L"NITRO_WINDOWS_SELF_TEST").empty();
+}
+
+void install() {
+  on = wanted();
+  if (!on) {
+    return;
+  }
+  InitializeCriticalSection(&dbgHelp);
+  // Last in line: the vectored handlers that were there (a crash SDK's) see an exception first.
+  AddVectoredExceptionHandler(0, firstChance);
+  previousFilter = SetUnhandledExceptionFilter(unhandledException);
+  previousToHresult = winrt_to_hresult_handler;
+  winrt_to_hresult_handler = exceptionEscaping;
+  previousTerminate = std::set_terminate(terminated);
+  previousAbort = std::signal(SIGABRT, aborted);
+  previousPureCall = _set_purecall_handler(pureCall);
+  previousInvalidParameter = _set_invalid_parameter_handler(invalidParameter);
+  std::printf("NITRO_HOST crash report on\n");
+  std::fflush(stdout);
+}
+
+/** The WinRT and XAML reports, once the thread's apartment and the Application are there (its constructor). */
+void installWinRT(mux::Application const& application) {
+  if (!on) {
+    return;
+  }
+  application.UnhandledException([](auto&&, mux::UnhandledExceptionEventArgs const& args) { xamlUnhandled(args.Exception(), std::wstring(args.Message())); });
   try {
     winrt::Windows::ApplicationModel::Core::CoreApplication::UnhandledErrorDetected(
         [](auto&&, winrt::Windows::ApplicationModel::Core::UnhandledErrorDetectedEventArgs const& args) { unhandledError(args); });
@@ -1044,22 +1164,11 @@ void installWinRT() {
   }
 }
 
-void install() {
-  AddVectoredExceptionHandler(1, firstChance);
-  SetUnhandledExceptionFilter(unhandledException);
-  winrt_to_hresult_handler = exceptionEscaping;
-  std::set_terminate(terminated);
-  std::signal(SIGABRT, aborted);
-  _set_purecall_handler(pureCall);
-  _set_invalid_parameter_handler(invalidParameter);
-}
-
 } // namespace crashReport
 
 struct App : mux::ApplicationT<App, mux::Markup::IXamlMetadataProvider> {
   App() {
-    crashReport::installWinRT();
-    UnhandledException([](auto&&, mux::UnhandledExceptionEventArgs const& args) { crashReport::xamlUnhandled(args.Exception(), std::wstring(args.Message())); });
+    crashReport::installWinRT(*this);
   }
   void OnLaunched(mux::LaunchActivatedEventArgs const&) {
     // WinUI's control styles (the tab bar). No resources.pri is needed for them.
@@ -1087,7 +1196,6 @@ private:
 void quietCrashes() {
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
   _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
-  crashReport::install();
 #ifdef _DEBUG
   for (int type : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
     _CrtSetReportMode(type, _CRTDBG_MODE_FILE);
@@ -1257,6 +1365,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   quietCrashes();
   consoleAttached = attachParentConsole();
   SetConsoleOutputCP(CP_UTF8);
+  // Opt-in (NITRO_WINDOWS_SELF_TEST, NITRO_WINDOWS_CRASH_REPORT); without it, two environment reads and nothing else.
+  crashReport::install();
   SetThreadDescription(GetCurrentThread(), L"Main Thread");
 
   bool probe = false;
