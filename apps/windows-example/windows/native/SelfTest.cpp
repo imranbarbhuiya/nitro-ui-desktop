@@ -1091,6 +1091,7 @@ public:
       const bool always = name == "waitForLaunch" || name == "launch" || name == "startTestServer";
       if (only.empty() || always || ("," + only + ",").find("," + name + ",") != std::string::npos) {
         _steps.push_back(step);
+        _stepNames.push_back(name);
       }
     }
     if (!only.empty()) {
@@ -1108,7 +1109,8 @@ public:
     // A step that never calls back (a hung UIA call) still ends the run.
     AppHost::after(kRunLimit, [this] {
       if (!_finished) {
-        record(format("self-test finishes within %.0f s", kRunLimit / 1000), false, "timed out in step " + std::to_string(_next));
+        record(format("self-test finishes within %.0f s", kRunLimit / 1000), false,
+               "timed out in step " + std::to_string(_next) + (_next > 0 && _next <= _stepNames.size() ? " (" + _stepNames[_next - 1] + ")" : ""));
         finish();
       }
     });
@@ -1124,8 +1126,11 @@ private:
   };
 
   static constexpr double kWaitTimeout = 5000;
-  /** The whole run's limit: the networking suite takes about a minute of it. */
-  static constexpr double kRunLimit = 480'000;
+  /**
+   The whole run's limit: the networking suite takes about a minute of it, and the hosted runner's Debug run about 475 s
+   (SELF_TEST_TIMING prints each run's time). At least half again over that.
+   */
+  static constexpr double kRunLimit = 720'000;
   static constexpr double kWaitPoll = 50;
 
   /**
@@ -1204,9 +1209,17 @@ private:
       finish();
       return;
     }
+    const size_t index = _next;
     auto step = _steps[_next++];
+    const auto started = std::chrono::steady_clock::now();
+    _stepMs.resize(_steps.size(), -1);
     try {
-      step([this] { AppHost::after(0, [this] { runNext(); }); });
+      step([this, index, started] {
+        if (_stepMs[index] < 0) {
+          _stepMs[index] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        }
+        AppHost::after(0, [this] { runNext(); });
+      });
     } catch (...) {
       // std::exception, winrt::hresult_error (a XAML call) or anything else: the step fails, the run goes on.
       record("step " + std::to_string(_next) + " runs", false, describe(std::current_exception()));
@@ -11836,6 +11849,7 @@ private:
       return;
     }
     _finished = true;
+    printTiming();
     // A reload queued just before the window closes does not run: the host shuts down instead (checkTeardown).
     _reloadsAtExit = AppHost::reloadCount();
     // The controller presented over the root closes as the window does: the teardown checks its dismissal completed.
@@ -11974,7 +11988,35 @@ private:
     }
   }
 
+  /**
+   The run's time since the self-test started, and its ten slowest steps: an overrun of kRunLimit shows in the runs before it
+   happens. A step still running (the run timed out in it) shows as not finished.
+   */
+  void printTiming() const {
+    const double total = std::chrono::duration<double>(std::chrono::steady_clock::now() - _runStarted).count();
+    std::printf("SELF_TEST_TIMING total %.1f s of the %.0f s limit, %zu of %zu steps finished\n", total, kRunLimit / 1000,
+                static_cast<size_t>(std::count_if(_stepMs.begin(), _stepMs.end(), [](double ms) { return ms >= 0; })), _steps.size());
+    std::vector<size_t> order;
+    for (size_t index = 0; index < _stepMs.size(); ++index) {
+      if (_stepMs[index] >= 0) {
+        order.push_back(index);
+      }
+    }
+    std::sort(order.begin(), order.end(), [this](size_t a, size_t b) { return _stepMs[a] > _stepMs[b]; });
+    for (size_t rank = 0; rank < std::min<size_t>(order.size(), 10); ++rank) {
+      std::printf("SELF_TEST_SLOW_STEP %2zu. %7.1f s  %s\n", rank + 1, _stepMs[order[rank]] / 1000, _stepNames[order[rank]].c_str());
+    }
+    if (_next > 0 && _next <= _stepMs.size() && _stepMs[_next - 1] < 0) {
+      std::printf("SELF_TEST_SLOW_STEP not finished: %s\n", _stepNames[_next - 1].c_str());
+    }
+    std::fflush(stdout);
+  }
+
   std::vector<Step> _steps;
+  /** Each step's name, and how long it took (ms; -1 until it called back). */
+  std::vector<std::string> _stepNames;
+  std::vector<double> _stepMs;
+  std::chrono::steady_clock::time_point _runStarted = std::chrono::steady_clock::now();
   size_t _next = 0;
   selftest::TestServer _server;
   /** The test server's HTTP and raw-headers ports; 0 until it started. */
