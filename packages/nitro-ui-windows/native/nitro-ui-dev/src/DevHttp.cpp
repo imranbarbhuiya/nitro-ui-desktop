@@ -260,8 +260,17 @@ bool plainAuthority(std::string_view text) {
   return text[end] == ':' && !port.empty() && port.size() <= 5 && std::all_of(port.begin(), port.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
 
-/** Where what may be `input`'s user info starts and where its last `@` is; nullopt when it has none (redactedServerURL). */
-std::optional<std::pair<size_t, size_t>> userInfo(const std::string& input) {
+/**
+ What redactedServerURL hides of `input`: [from, to) becomes `***`. `afterHost` when the last `@` follows a plain host and
+ port and a `/`, `?` or `#`: then everything after that delimiter goes. nullopt when there is no `@` to hide around.
+ */
+struct Hidden {
+  size_t from = 0;
+  size_t to = 0;
+  bool afterHost = false;
+};
+
+std::optional<Hidden> hiddenPart(const std::string& input) {
   size_t start = 0;
   const auto letter = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
   if (!input.empty() && letter(input[0])) {
@@ -282,21 +291,25 @@ std::optional<std::pair<size_t, size_t>> userInfo(const std::string& input) {
   }
   const size_t delimiter = input.find_first_of("/?#", start);
   if (delimiter != std::string::npos && delimiter < at && plainAuthority(std::string_view(input).substr(start, delimiter - start))) {
-    return std::nullopt;
+    return Hidden{delimiter + 1, input.size(), true};
   }
-  return std::pair{start, at};
+  return Hidden{start, at, false};
 }
 
 } // namespace
 
 std::string redactedServerURL(const std::string& input) {
-  const auto info = userInfo(input);
-  return info.has_value() ? input.substr(0, info->first) + "***" + input.substr(info->second) : input;
+  const auto hidden = hiddenPart(input);
+  return hidden.has_value() ? input.substr(0, hidden->from) + "***" + input.substr(hidden->to) : input;
 }
 
 std::string serverURLWithoutUserInfo(const std::string& input) {
-  const auto info = userInfo(input);
-  return info.has_value() ? input.substr(0, info->first) + input.substr(info->second + 1) : input;
+  const auto hidden = hiddenPart(input);
+  if (!hidden.has_value()) {
+    return input;
+  }
+  // After a host: up to it, without the delimiter. Otherwise without the user info and its `@`.
+  return hidden->afterHost ? input.substr(0, hidden->from - 1) : input.substr(0, hidden->from) + input.substr(hidden->to + 1);
 }
 
 std::optional<std::string> serverURL(const std::string& input) {

@@ -1402,8 +1402,10 @@ private:
         {"//user:pw@host", "//***@host", "//host"},
         {"user:pw@host:8081", "***@host:8081", "host:8081"},
         {"http://127.0.0.1:7000/", "http://127.0.0.1:7000/", "http://127.0.0.1:7000/"},
-        {"http://127.0.0.1:99999/@x", "http://127.0.0.1:99999/@x", "http://127.0.0.1:99999/@x"},
-        {"http://[::1]:8081/a@b", "http://[::1]:8081/a@b", "http://[::1]:8081/a@b"},
+        {"http://127.0.0.1:99999/@x", "http://127.0.0.1:99999/***", "http://127.0.0.1:99999"},
+        {"http://[::1]:8081/a@b", "http://[::1]:8081/***", "http://[::1]:8081"},
+        {"http://admin:1234#Kq7zXv9w@127.0.0.1:7000", "http://admin:1234#***", "http://admin:1234"},
+        {"http://admin:12?Kq7zXv9w@127.0.0.1:7000", "http://admin:12?***", "http://admin:12"},
     };
     std::string wrong;
     for (const auto& [input, redacted, bare] : cases) {

@@ -27,12 +27,13 @@ struct HttpResult {
  */
 std::optional<std::string> serverURL(const std::string& input);
 /**
- `input` to show where it is refused, with what may be its user name and password as `***`, by the rule `run` follows
- (redactServerURL in runApp.ts): the text after a scheme at the start (or a leading `//`, or from the start) up to the
- last `@`, unless that `@` comes after a `/`, `?` or `#` that ends a plain host and port (`http://127.0.0.1:1/@x`).
+ `input` to show, with what may be its user name and password as `***`, by the rule `run` follows (redactServerURL in
+ runApp.ts): the text after a scheme at the start (or a leading `//`, or from the start) up to the last `@`; or, when
+ that `@` comes after a `/`, `?` or `#` that ends a plain host and port, everything after that delimiter
+ (`http://127.0.0.1:1/***`). Every message that names a server address prints it through this.
  */
 std::string redactedServerURL(const std::string& input);
-/** `input` without what `redactedServerURL` hides and the `@` after it: for the launcher's address box. */
+/** `input` without what `redactedServerURL` hides: for the launcher's address box (its host and port, after a host). */
 std::string serverURLWithoutUserInfo(const std::string& input);
 /** `serverURL` + `/` + `path`, without doubling the slash. */
 std::string joinURL(const std::string& serverURL, const std::string& path);

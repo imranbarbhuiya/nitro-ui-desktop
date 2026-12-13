@@ -78,13 +78,15 @@ const PLAIN_AUTHORITY = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?$/
  * `serverURL` to print, with whatever may be a user name and password as `***`: `http://user:secret@host:7000` shows
  * as `http://***@host:7000`. What may hold them is the text after a scheme at the start (or a leading `//`, or from the
  * start when there is neither) up to the last `@`.
+ * - With no `@` there, the address is printed as it is.
  * - An `@` before the first `/`, `?` or `#` is in the authority: everything before it goes.
- * - An `@` after one is in a path, query or fragment when the text before that delimiter is a host and port, as in
- *   `http://127.0.0.1:99999/@x`: the address is printed as it is, so its host and port can be fixed.
+ * - An `@` after one, when the text before that delimiter is a plain host and port: the host, the port and the
+ *   delimiter are printed and the rest goes, as in `http://127.0.0.1:99999/***`, so the port can still be fixed. That
+ *   text may also be a user name and a password of 1 to 5 digits ending at the delimiter (`http://admin:1234#…`):
+ *   then those digits are all of a password that shows.
  * - Otherwise the delimiter is in the password (`user:pa/ss@host`, `user:pass://word@host`), and everything up to the
  *   last `@` goes.
- * A password made of digits that ends at a `/` (`http://admin:1234/x@host`) reads as a port then, as it does to
- * `new URL`, and is printed.
+ * Every message that names a dev server address prints it through this, accepted addresses included.
  */
 export function redactServerURL(serverURL: string): string {
   const prefix = SCHEME_PREFIX.exec(serverURL)?.[0] ?? (serverURL.startsWith('//') ? '//' : '')
@@ -92,7 +94,7 @@ export function redactServerURL(serverURL: string): string {
   const at = rest.lastIndexOf('@')
   if (at === -1) return serverURL
   const delimiter = rest.search(/[/?#]/)
-  if (delimiter !== -1 && delimiter < at && PLAIN_AUTHORITY.test(rest.slice(0, delimiter))) return serverURL
+  if (delimiter !== -1 && delimiter < at && PLAIN_AUTHORITY.test(rest.slice(0, delimiter))) return `${prefix}${rest.slice(0, delimiter + 1)}***`
   return `${prefix}***${rest.slice(at)}`
 }
 

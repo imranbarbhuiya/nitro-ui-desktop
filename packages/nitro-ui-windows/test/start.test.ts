@@ -325,14 +325,53 @@ describe('run against the dev server', () => {
     expect(redactServerURL('user:p@ss@host:1')).toBe('***@host:1')
     expect(redactServerURL('//user:pw@host')).toBe('//***@host')
     expect(redactServerURL('user:pw@host:8081')).toBe('***@host:8081')
-    // No user info: as it is, the host and port that need fixing included, also with an @ in the path.
+    // No @: as it is, the host and port that need fixing included.
     expect(redactServerURL('http://127.0.0.1:7000/')).toBe('http://127.0.0.1:7000/')
-    expect(redactServerURL('http://127.0.0.1:99999/@x')).toBe('http://127.0.0.1:99999/@x')
-    expect(redactServerURL('http://[::1]:8081/a@b')).toBe('http://[::1]:8081/a@b')
     expect(redactServerURL('127.0.0.1:8081')).toBe('127.0.0.1:8081')
+    // An @ after a plain host and port and a delimiter: those are printed, the rest goes. The "host and port" may be a
+    // user name and a password of digits: at most those digits show.
+    expect(redactServerURL('http://127.0.0.1:99999/@x')).toBe('http://127.0.0.1:99999/***')
+    expect(redactServerURL('http://[::1]:8081/a@b')).toBe('http://[::1]:8081/***')
+    expect(redactServerURL('http://admin:1234#Kq7zXv9w@127.0.0.1:7000')).toBe('http://admin:1234#***')
+    expect(redactServerURL('http://admin:12?Kq7zXv9w@127.0.0.1:7000')).toBe('http://admin:12?***')
     expect(() => parseServerURL('http://user:secret@127.0.0.1:8081')).toThrow('"http://***@127.0.0.1:8081"')
     expect(() => parseServerURL('user:secret@127.0.0.1:8081')).toThrow('"***@127.0.0.1:8081"')
-    expect(() => parseServerURL('http://127.0.0.1:99999/@x')).toThrow('"http://127.0.0.1:99999/@x"')
+    expect(() => parseServerURL('http://127.0.0.1:99999/@x')).toThrow('"http://127.0.0.1:99999/***"')
+    expect(() => parseServerURL('http://admin:1234#Kq7zXv9w@127.0.0.1:7000')).toThrow('"http://admin:1234#***"')
+  })
+
+  test('prints no more than five characters in a row of a password, in thousands of addresses', () => {
+    // A fixed seed: the same addresses each run. Passwords of letters, digits and the characters that end or split an
+    // authority; each address is redacted, and parsed (every one is refused, for its user info).
+    let seed = 0x5eed1234
+    const next = (below: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0
+      return (seed >>> 8) % below
+    }
+    const pick = (from: string, length: number) => Array.from({ length }, () => from[next(from.length)]).join('')
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+    const passwordCharacters = `${letters}0123456789/?#@:`
+    const schemes = ['http://', 'https://', '//', '']
+    const hosts = ['127.0.0.1', 'localhost', 'dev.example', '[::1]']
+    let checked = 0
+    for (let index = 0; index < 4000; index++) {
+      const password = pick(passwordCharacters, 1 + next(16))
+      const address = `${schemes[next(schemes.length)]}${pick(letters, 1 + next(8))}:${password}@${hosts[next(hosts.length)]}:${1 + next(65535)}`
+      const messages = [redactServerURL(address)]
+      try {
+        parseServerURL(address)
+      } catch (error) {
+        messages.push(error instanceof Error ? error.message : String(error))
+      }
+      for (let start = 0; start + 6 <= password.length; start++) {
+        const run = password.slice(start, start + 6)
+        for (const message of messages) {
+          if (message.includes(run)) throw new Error(`${JSON.stringify(address)} printed ${JSON.stringify(run)} of its password: ${message}`)
+        }
+      }
+      checked++
+    }
+    expect(checked).toBe(4000)
   })
 
   test('start and run print no part of a password in NITRO_DEV_SERVER_URL or --server', async () => {
@@ -344,7 +383,10 @@ describe('run against the dev server', () => {
       { address: 'someone:Kq7@Zx9w@127.0.0.1:1', shown: '"***@127.0.0.1:1"', password: 'Kq7@Zx9w' },
       { address: '//someone:Wv4mPz8q@127.0.0.1:7000', shown: '"//***@127.0.0.1:7000"', password: 'Wv4mPz8q' },
       { address: 'someone:Jt5rXn2k@127.0.0.1:8081', shown: '"***@127.0.0.1:8081"', password: 'Jt5rXn2k' },
-      { address: 'http://127.0.0.1:99999/@x', shown: '"http://127.0.0.1:99999/@x"' },
+      { address: 'http://127.0.0.1:99999/@x', shown: '"http://127.0.0.1:99999/***"' },
+      // A password of digits that ends at # or ?: its digits are all that may show.
+      { address: 'http://admin:1234#Hv6qTz3m@127.0.0.1:7000', shown: '"http://admin:1234#***"', password: 'Hv6qTz3m' },
+      { address: 'http://admin:12?Rc8wLy5p@127.0.0.1:7000', shown: '"http://admin:12?***"', password: 'Rc8wLy5p' },
     ]
     // A folder with no app: both commands end on their own early, start after its warning (it finds no NitroUI
     // packages to serve), run on the address before it looks for a build. No server or app is started.
