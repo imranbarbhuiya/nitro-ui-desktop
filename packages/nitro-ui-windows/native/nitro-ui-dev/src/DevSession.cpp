@@ -311,9 +311,40 @@ void tearDownRuntime() {
   removeScripts(std::exchange(s.leftovers, {}));
 }
 
+/**
+ After AppHost::exit (before or during a run, or from a teardown hook of the runtime the load just tore down): the app
+ is on its way out, and the load ends with nothing shown. Not a load either: no build error sheet, and the server is
+ not remembered nor its bundle saved. The loading indicator goes too, or it would open the launcher window while the
+ queued teardown waits.
+ */
+void endLoadAfterExit() {
+  auto& s = state();
+  if (s.session.has_value()) {
+    s.session->appLoaded = false;
+  }
+  ui::dropLoading();
+  if (!s.activationsAtExit.has_value()) {
+    s.activationsAtExit = ui::launcherProbe().activations;
+  }
+}
+
+/** `endLoadAfterExit` if the app is exiting, and true; false, and nothing done, otherwise. */
+bool endLoadForExit() {
+  auto& s = state();
+  if (!s.delegate.exiting || !s.delegate.exiting()) {
+    return false;
+  }
+  endLoadAfterExit();
+  return true;
+}
+
 void failLoad(const std::string& url, const std::wstring& message) {
   ui::hideLoading();
   tearDownRuntime();
+  // A teardown hook of the runtime that went may have asked the app to exit: no launcher for the error then.
+  if (endLoadForExit()) {
+    return;
+  }
   launcher::showWithError(message, url, [](const std::string& next, bool saved) { loadFrom(next, saved); });
 }
 
@@ -380,6 +411,10 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
       s.runtimeRunning = false;
       removeScripts(std::exchange(s.scriptsInUse, {}));
       ui::hideLoading();
+      // That teardown's hooks may have asked the app to exit.
+      if (endLoadForExit()) {
+        return;
+      }
       launcher::showWithError(L"The dev client failed to start: " + wide(error.what()), url,
                               [](const std::string& next, bool saved) { loadFrom(next, saved); });
       return;
@@ -391,16 +426,8 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
     return;
   }
   if (!ran) {
-    // AppHost::exit before or while the scripts ran: the app is on its way out. Not a load: no build error sheet, and
-    // the server is not remembered nor its bundle saved (an exit during the download ran nothing at all).
-    if (s.session.has_value()) {
-      s.session->appLoaded = false;
-    }
-    // Nor does the loading indicator open the launcher window while the teardown is on its way.
-    ui::dropLoading();
-    if (!s.activationsAtExit.has_value()) {
-      s.activationsAtExit = ui::launcherProbe().activations;
-    }
+    // AppHost::exit before or while the scripts ran (an exit during the download ran nothing at all).
+    endLoadAfterExit();
     return;
   }
   if (loaded.buildError.has_value()) {
@@ -449,6 +476,14 @@ void deliver(uint64_t generation, const std::string& url, Downloaded loaded) {
   // The runtime that was running keeps running until the new scripts are here.
   tearDownRuntime();
   s.session = Session{url, loaded.fromCache, false};
+  // AppHost::exit from a teardown hook of the runtime that went (or before): no new runtime, and nothing shown while
+  // the exit's teardown, queued ahead of the run, waits.
+  if (endLoadForExit()) {
+    if (!loaded.fromCache) {
+      removeScripts({loaded.client, loaded.app});
+    }
+    return;
+  }
   errors::configure(url);
   // The old runtime's views queued their XAML releases while it was destroyed: the new one runs after them.
   const bool queued = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(

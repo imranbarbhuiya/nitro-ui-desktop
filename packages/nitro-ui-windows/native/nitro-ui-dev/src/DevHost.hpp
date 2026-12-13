@@ -34,6 +34,11 @@ struct DevHostDelegate {
   std::function<void()> tearDown;
   /** Quits the app: the dev server launcher was closed while no app was loaded. */
   std::function<void()> quit;
+  /**
+   True once the app is exiting (AppHost::exit, also from a runtime teardown hook the dev loader's teardown ran, or the
+   root window closed): a load that ends now shows nothing, the launcher included.
+   */
+  std::function<bool()> exiting;
 };
 
 /** A script failed to run: `app` false for the dev client, true for the app bundle. */

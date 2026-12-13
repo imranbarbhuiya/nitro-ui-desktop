@@ -384,6 +384,7 @@ struct Host {
     margelo::nitro::dev::DevHostDelegate delegate;
     delegate.run = [this](const margelo::nitro::dev::DevScripts& scripts) { return runDevScripts(scripts); };
     delegate.tearDown = [this] { tearDownDevRuntime(); };
+    delegate.exiting = [this] { return shutDown || closing; };
     delegate.quit = [this] {
       if (shutDown || closing) {
         return;
