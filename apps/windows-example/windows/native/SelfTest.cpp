@@ -8036,7 +8036,9 @@ private:
     // The list's view taken out and put back in one turn of the UI thread: in which order XAML raises the ScrollViewer's
     // Unloaded and Loaded is in the detail. The user's input starts a motion in the Loaded handler (one added after the
     // list's): if Unloaded comes after it, the ScrollViewer is in the tree then, and the motion keeps its rest check and
-    // ends at rest (a stopped rest check would leave the list moving for good).
+    // ends at rest (a stopped rest check would leave the list moving for good). Where XAML raises Unloaded first (as on
+    // the PCs seen so far), the list's Unloaded handler is then called once more from the Loaded handler, as XAML's late
+    // Unloaded would call it: the path is covered whatever order this PC raises them in.
     const std::string name = "list: taken out and put back in one turn, the list keeps the rest check of a motion started at its Loaded, and the motion ends "
                              "at rest (the order of Unloaded and Loaded is in the detail)";
     sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
@@ -8050,6 +8052,9 @@ private:
       struct Seen {
         std::string order;
         bool inputSent = false;
+        /** The list's Unloaded handler called from the Loaded handler (XAML raised Unloaded first), and IsLoaded then. */
+        bool lateUnloadedDelivered = false;
+        bool loadedThen = false;
         mux::FrameworkElement::Unloaded_revoker unload;
         mux::FrameworkElement::Loaded_revoker load;
       };
@@ -8063,16 +8068,23 @@ private:
           seen->order += std::string(seen->order.empty() ? "" : ", ") + "Unloaded (IsLoaded " + (loaded ? "true" : "false") + ")";
         }
       });
-      seen->load = scroller.Loaded(winrt::auto_revoke, [weak](auto&&, auto&&) {
+      seen->load = scroller.Loaded(winrt::auto_revoke, [weak](winrt::Windows::Foundation::IInspectable const& sender, auto&&) {
         auto seen = weak.lock();
         auto* list = listOfCount(302);
         if (seen == nullptr) {
           return;
         }
+        const bool unloadedFirst = !seen->order.empty();
         seen->order += seen->order.empty() ? "Loaded" : ", Loaded";
         if (list != nullptr && !seen->inputSent) {
           seen->inputSent = true;
           list->userScrolled();
+          if (unloadedFirst) {
+            // No late Unloaded comes on this PC: the list gets the one XAML can raise after the new Loaded.
+            seen->lateUnloadedDelivered = true;
+            seen->loadedThen = sender.as<mux::FrameworkElement>().IsLoaded();
+            list->scrollerUnloaded();
+          }
         }
       });
       const auto before = ListView::stats();
@@ -8090,9 +8102,15 @@ private:
             seen->load.revoke();
             auto* list = listOfCount(302);
             const auto after = ListView::stats();
-            record(name, shown && out && seen->inputSent && ended && list != nullptr && after.motionsEndedAtRest > before.motionsEndedAtRest,
-                   format("events: %s; input at Loaded %s; the motion %s (%zu ended at rest); ", seen->order.empty() ? "none" : seen->order.c_str(),
-                          seen->inputSent ? "sent" : "not sent", ended ? "ended" : "still on", after.motionsEndedAtRest - before.motionsEndedAtRest) +
+            record(name,
+                   shown && out && seen->inputSent && ended && list != nullptr && after.motionsEndedAtRest > before.motionsEndedAtRest &&
+                       (!seen->lateUnloadedDelivered || seen->loadedThen),
+                   format("events: %s; input at Loaded %s; %s; the motion %s (%zu ended at rest); ", seen->order.empty() ? "none" : seen->order.c_str(),
+                          seen->inputSent ? "sent" : "not sent",
+                          seen->lateUnloadedDelivered ? (seen->loadedThen ? "a late Unloaded delivered after the input, IsLoaded true"
+                                                                          : "a late Unloaded delivered after the input, IsLoaded false")
+                                                      : "XAML's own Unloaded came after Loaded",
+                          ended ? "ended" : "still on", after.motionsEndedAtRest - before.motionsEndedAtRest) +
                        listState(list) + error + waited(ended));
             done();
           });
