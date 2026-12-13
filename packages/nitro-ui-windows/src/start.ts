@@ -8,7 +8,7 @@ import { forwardSignals, runCapture } from '#tooling/run'
 import { readOptionalAppConfig, readWindowsConfig, WINDOWS_CONFIG_PATH } from './config'
 import { SERVE_HOST_VARIABLE } from './loopbackServer'
 import { resolutionRoots } from './packageDirectory'
-import { appLogPath, awaitConsoleStop, parseServerURL } from './runApp'
+import { appLogPath, awaitConsoleStop, parseServerURL, redactServerURL } from './runApp'
 import { DEFAULT_DEV_SERVER_PORT, DEV_SERVER_HOST, devServerURL, START_PORT_VARIABLE, START_ROOT_VARIABLE } from './startKeys'
 import { verifyInstalledVersions } from './versions'
 
@@ -29,10 +29,11 @@ export function requestedPort(explicitPort: number | undefined, envURL: string |
     try {
       parsed = parseServerURL(envURL)
     } catch (error) {
-      // An address run refuses too: start's own default, said out loud.
+      // An address run refuses too: start's own default, said out loud (without a password the value may hold: the
+      // reason, parseServerURL's message, leaves it out too).
       const reason = error instanceof Error ? error.message : String(error)
       warn(
-        `NITRO_DEV_SERVER_URL is "${envURL}", which \`run\` refuses (${reason}). ` +
+        `NITRO_DEV_SERVER_URL is "${redactServerURL(envURL)}", which \`run\` refuses (${reason}). ` +
           `\`start\` serves on port ${DEFAULT_DEV_SERVER_PORT}; fix or unset the variable, or pass --port and --server.`,
       )
       return DEFAULT_DEV_SERVER_PORT

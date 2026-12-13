@@ -43,7 +43,8 @@ export function effectiveServerURL(serverURL: string | undefined, env: Record<st
  * `new URL` would read as something else (`http:\\127.0.0.1` as `http://127.0.0.1`), nor a host validHost refuses.
  */
 export function parseServerURL(serverURL: string): URL {
-  const invalid = () => new Error(`Invalid dev server URL "${serverURL}". Pass an http URL such as --server ${devServerURL(DEFAULT_DEV_SERVER_PORT)}.`)
+  const shown = redactServerURL(serverURL)
+  const invalid = () => new Error(`Invalid dev server URL "${shown}". Pass an http URL such as --server ${devServerURL(DEFAULT_DEV_SERVER_PORT)}.`)
   // Trimmed of what the app trims, and http when it names no scheme.
   const trimmed = serverURL.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '')
   const written = trimmed.includes('://') ? trimmed : `http://${trimmed}`
@@ -52,7 +53,7 @@ export function parseServerURL(serverURL: string): URL {
   if (authority === undefined) throw invalid()
   if (authority.includes('@') || /[?#]/.test(written)) {
     throw new Error(
-      `Invalid dev server URL "${serverURL}": a server address has no user name, password, query or fragment. ` +
+      `Invalid dev server URL "${shown}": a server address has no user name, password, query or fragment. ` +
         `Pass one such as --server ${devServerURL(DEFAULT_DEV_SERVER_PORT)}.`,
     )
   }
@@ -66,6 +67,18 @@ export function parseServerURL(serverURL: string): URL {
   }
   if (url.hostname === '' || url.username !== '' || url.password !== '') throw invalid()
   return url
+}
+
+/**
+ * `serverURL` to print: what may be a user name and password (everything from the scheme, or the start, to the last
+ * `@`) as `***`, so that `http://user:secret@host:7000` shows as `http://***@host:7000`. More than the user info goes
+ * when an `@` comes later (in a path), which is no address a server takes anyway.
+ */
+export function redactServerURL(serverURL: string): string {
+  const scheme = serverURL.indexOf('://')
+  const start = scheme === -1 ? 0 : scheme + 3
+  const at = serverURL.lastIndexOf('@')
+  return at < start ? serverURL : `${serverURL.slice(0, start)}***${serverURL.slice(at)}`
 }
 
 /**

@@ -4,7 +4,7 @@ import { appendFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serveOnHost } from '../src/loopbackServer'
-import { assertDevServerReachable, checkDevServer, effectiveServerURL, launchArguments, openFreshLog, parseServerURL, serverFileURL } from '../src/runApp'
+import { assertDevServerReachable, checkDevServer, effectiveServerURL, launchArguments, openFreshLog, parseServerURL, redactServerURL, serverFileURL } from '../src/runApp'
 import { assertPortAvailable, followAppLog, requestedPort } from '../src/start'
 import { devServerURL, launchCommand, launchKeys } from '../src/startKeys'
 
@@ -39,7 +39,9 @@ describe('start', () => {
     expect(warnings).toHaveLength(2)
     expect(warnings[0]).toContain('NITRO_DEV_SERVER_URL is "not a url"')
     expect(warnings[0]).toContain('port 8081')
-    expect(warnings[1]).toContain('"http://user@127.0.0.1:7000"')
+    // The value without its user info, which may hold a password.
+    expect(warnings[1]).toContain('"http://***@127.0.0.1:7000"')
+    expect(warnings[1]).not.toContain('user@')
     // Nothing to say for an address run takes, for none, or with --port.
     expect(requestedPort(undefined, '127.0.0.1:7000', warn)).toBe(7000)
     expect(requestedPort(undefined, undefined, warn)).toBe(8081)
@@ -310,6 +312,56 @@ describe('run against the dev server', () => {
       expect(() => parseServerURL(refused)).toThrow(/Invalid dev server URL .*no user name, password, query or fragment/)
     }
   })
+
+  test('names a refused address without its user name or password', () => {
+    expect(redactServerURL('http://user:secret@127.0.0.1:7000')).toBe('http://***@127.0.0.1:7000')
+    expect(redactServerURL('user:secret@127.0.0.1:7000/app')).toBe('***@127.0.0.1:7000/app')
+    expect(redactServerURL('https://a@b@127.0.0.1')).toBe('https://***@127.0.0.1')
+    // A password with a slash in it: everything up to the last @ goes.
+    expect(redactServerURL('http://user:se/cret@127.0.0.1')).toBe('http://***@127.0.0.1')
+    expect(redactServerURL('http://127.0.0.1:7000/')).toBe('http://127.0.0.1:7000/')
+    expect(() => parseServerURL('http://user:secret@127.0.0.1:8081')).toThrow('"http://***@127.0.0.1:8081"')
+    expect(() => parseServerURL('user:secret@127.0.0.1:8081')).toThrow('"***@127.0.0.1:8081"')
+  })
+
+  test('start and run print no part of a password in NITRO_DEV_SERVER_URL or --server', async () => {
+    const password = 'Kq7zXv9wQm3t'
+    const address = `http://someone:${password}@127.0.0.1:7000`
+    // A folder with no app: both commands end on their own early, start after its warning (it finds no NitroUI
+    // packages to serve), run on the address before it looks for a build. No server or app is started.
+    const root = await mkdtemp(join(tmpdir(), 'nitro-ui-windows-redact-'))
+    const cli = join(import.meta.dir, '..', 'src', 'cli.ts')
+    const runCli = async (args: string[], envURL: string | undefined) => {
+      const env: Record<string, string | undefined> = { ...process.env, NITRO_DEV_SERVER_URL: envURL }
+      const child = Bun.spawn([process.execPath, cli, ...args, '--root', root], { env: env, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' })
+      const timer = setTimeout(() => child.kill(), 30_000)
+      try {
+        const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
+        await child.exited
+        return `${stdout}\n${stderr}`
+      } finally {
+        clearTimeout(timer)
+        child.kill()
+      }
+    }
+    try {
+      const outputs = {
+        start: await runCli(['start'], address),
+        run: await runCli(['run', '--skip-build'], address),
+        'run --server': await runCli(['run', '--skip-build', '--server', address], undefined),
+      }
+      for (const [command, output] of Object.entries(outputs)) {
+        // Each one did name the address, without its user info.
+        expect({ command, named: output.includes('***@127.0.0.1:7000') }).toEqual({ command, named: true })
+        for (let start = 0; start + 4 <= password.length; start++) {
+          expect({ command, leaked: output.includes(password.slice(start, start + 4)) }).toEqual({ command, leaked: false })
+        }
+        expect({ command, user: output.includes('someone') }).toEqual({ command, user: false })
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 120_000)
 
   test("joins a script's path under the server's own path, as the app does", () => {
     expect(serverFileURL('http://127.0.0.1:8081', 'client.js').href).toBe('http://127.0.0.1:8081/client.js')
