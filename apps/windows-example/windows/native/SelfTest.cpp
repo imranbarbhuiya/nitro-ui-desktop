@@ -10200,8 +10200,9 @@ private:
         };
         auto seen = std::make_shared<Seen>();
         seen->started = clockMs();
-        // The script presses, moves for 40 frames 16 ms apart, holds still for 30 and lifts: given back while it holds
-        // still (where it happened is checked against the times the frames went out).
+        // The script presses, moves for 40 frames, holds still for 30 and lifts, a frame every 16 ms or more (33 ms seen):
+        // given back 55 frames' time at 16 ms after the start, during the move or the hold. That it came after the first
+        // move and before the lift is checked against the times the frames went out.
         constexpr double giveBackAfter = (40 + 15) * 16.0;
         auto sample = std::make_shared<std::function<void()>>();
         std::weak_ptr<std::function<void()>> weakSample = sample;
