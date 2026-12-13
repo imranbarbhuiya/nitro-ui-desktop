@@ -5,6 +5,7 @@
 // or a XAML exception the app's own handler marks handled, lets the app go on.
 //
 // Usage: bun scripts/crashReportTest.ts [--debug|--release]
+import { spawnSync } from 'bun'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -75,15 +76,26 @@ async function runProbe(config: string, probe: Case) {
   if (probe.report) env.NITRO_WINDOWS_CRASH_REPORT = '1'
   const args = ['x', 'nitro-ui-windows', 'run', '--attach', '--skip-build', ...(config === 'Release' ? ['--release'] : [])]
   const child = Bun.spawn(['bun', ...args], { cwd: app, env, stdout: 'pipe', stderr: 'pipe' })
-  const timer = setTimeout(() => child.kill(), RUN_LIMIT_MS)
+  // `bun x` starts the CLI, which starts the app: a run that hangs is ended with all of them.
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    endTree(child.pid)
+  }, RUN_LIMIT_MS)
   try {
     const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
     const exit = await child.exited
-    return { exit, output: `${stdout}\n${stderr}`.replace(/\r\n/g, '\n') }
+    const output = `${stdout}\n${stderr}`.replace(/\r\n/g, '\n')
+    return { exit, output: timedOut ? `${output}\nnot ended within ${RUN_LIMIT_MS / 1000} s: ended with its processes` : output }
   } finally {
     clearTimeout(timer)
-    child.kill()
+    if (child.exitCode === null && child.signalCode === null) endTree(child.pid)
   }
+}
+
+/** Ends the process `pid` and everything it started. */
+function endTree(pid: number) {
+  spawnSync(['taskkill', '/PID', String(pid), '/T', '/F'], { stdout: 'ignore', stderr: 'ignore', windowsHide: true })
 }
 
 let failures = 0
@@ -100,7 +112,7 @@ for (const config of configs) {
     } else {
       failures++
       console.log(`FAIL ${name}: ${problems.join('; ')}`)
-      console.log(output.split('\n').filter((line) => line.startsWith('NITRO_') || line.includes('exited with')).join('\n'))
+      console.log(output.split('\n').filter((line) => line.startsWith('NITRO_') || line.includes('exited with') || line.startsWith('not ended')).join('\n'))
     }
   }
 }
