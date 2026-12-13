@@ -7634,11 +7634,13 @@ private:
     actInJs("listBigAnchor", {0});
     waitUntil([] { return !probeBool("list.bigAnchored"); }, [this, then = std::move(then)](bool) {
       actInJs("listBigAnchor", {1});
+      // At the end with its scroll there landed and no motion left from a step before: a scroll still pending would take
+      // the view back to the end after the check's own input.
       waitUntil(
           [] {
             auto* list = bigList();
             return list != nullptr && list->metrics().anchored && listSettled(list) && list->metrics().lastVisible == static_cast<int64_t>(list->metrics().items - 1) &&
-                   list->metrics().offset >= list->metrics().maxOffset - 1;
+                   list->metrics().offset >= list->metrics().maxOffset - 1 && !list->metrics().pending && !list->metrics().moving;
           },
           then);
     });
@@ -7686,8 +7688,9 @@ private:
       auto moved = std::make_shared<int>(0);
       waitUntil(
           [start, moved] {
+            // Away from the end, with the Page Up's motion over (it runs longer on a slow host): where it stays.
             auto* list = bigList();
-            const bool away = list != nullptr && list->metrics().offset < start - 50 && listSettled(list);
+            const bool away = list != nullptr && list->metrics().offset < start - 50 && listSettled(list) && !list->metrics().moving;
             *moved = away ? *moved + 1 : 0;
             return *moved >= 5;
           },
