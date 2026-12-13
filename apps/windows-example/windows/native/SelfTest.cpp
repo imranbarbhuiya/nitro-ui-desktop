@@ -9606,7 +9606,8 @@ private:
     Done restore = [this, done] {
       checkListPullWithoutRefresh([this, done] {
         actInJs("listBigRefresh", {1});
-        waitUntil([] { return bigList() != nullptr && inRefreshContainer(*bigList()) && listSettled(bigList()); }, [done](bool) { done(); });
+        waitUntil([] { return bigList() != nullptr && inRefreshContainer(*bigList()) && listSettled(bigList()); },
+                  [this, done](bool) { checkListPullGivenBack(done); });
       });
     };
     auto* list = bigList();
@@ -9778,6 +9779,106 @@ private:
                            }
                          });
           });
+    });
+  }
+
+  void checkListPullGivenBack(Done done) {
+    // refreshControl given back after the drags without it (the rows were held against the kept RefreshContainer's
+    // pull): a touch pull down at the top past the threshold, as checkListPullWithoutRefresh drags, refreshes again. The
+    // rows follow the pull, onRefresh is called once (natively and in JS) and the indicator shows; the refresh ended from
+    // JS, the indicator goes and the rows are back in place.
+    const std::string name =
+        "list: with refreshControl given back, a touch pull down at the top moves the rows with it, calls onRefresh once and shows the indicator until the refresh ends";
+    auto* list = bigList();
+    if (list == nullptr) {
+      record(name, false, "no list");
+      done();
+      return;
+    }
+    list->scrollTo(0, false);
+    waitUntil(listStill(), [this, done, name](bool top) {
+      auto* list = bigList();
+      if (list == nullptr) {
+        record(name, false, "no list");
+        done();
+        return;
+      }
+      const auto metrics = list->metrics();
+      const HWND window = AppHost::rootWindow()->native().hwnd;
+      POINT upper = pointIn(*list, 0.12, 0.05);
+      POINT lower = pointIn(*list, 0.12, 0.95);
+      ScreenToClient(window, &upper);
+      ScreenToClient(window, &lower);
+      const int most = static_cast<int>(pixels(std::max(120.0, metrics.pullSize + 20)));
+      const POINT from = plainRowPoint(*list, 0.5, 0.06, 0.2);
+      const LONG length = pointIn(*list, 0.5, 0.95).y - from.y;
+      const auto before = composedColumn(upper.x, upper.y, lower.y);
+      const auto stats = ListView::stats();
+      const double refreshes = probeNumber("list.refreshes");
+      struct Seen {
+        int shift = 0;
+        int samples = 0;
+        bool indicator = false;
+        bool sampling = true;
+      };
+      auto seen = std::make_shared<Seen>();
+      auto sample = std::make_shared<std::function<void()>>();
+      std::weak_ptr<std::function<void()>> weakSample = sample;
+      *sample = [weakSample, seen, before, upper, lower, most] {
+        if (!seen->sampling) {
+          return;
+        }
+        seen->shift = std::max(seen->shift, columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
+        ++seen->samples;
+        if (auto* list = bigList()) {
+          seen->indicator = seen->indicator || list->metrics().refreshShown;
+        }
+        AppHost::after(16, [weakSample] {
+          if (auto next = weakSample.lock()) {
+            (*next)();
+          }
+        });
+      };
+      (*sample)();
+      gestureStep(name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), done,
+                  [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length](Done next) {
+                    // The refresh JS was asked for, running and shown.
+                    waitUntil(
+                        [stats, refreshes] {
+                          auto* list = bigList();
+                          return ListView::stats().refreshCalls > stats.refreshCalls && probeNumber("list.refreshes") > refreshes && probeBool("list.refreshing") &&
+                                 list != nullptr && list->metrics().refreshShown;
+                        },
+                        [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, next](bool started) {
+                          const auto calls = ListView::stats().refreshCalls - stats.refreshCalls;
+                          const double jsCalls = probeNumber("list.refreshes") - refreshes;
+                          actInJs("listRefreshDone", {});
+                          auto back = std::make_shared<int>(-1);
+                          waitUntil(
+                              [back, before, upper, lower, most] {
+                                *back = columnShift(before, composedColumn(upper.x, upper.y, lower.y), most);
+                                auto* list = bigList();
+                                return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving && !list->metrics().refreshShown &&
+                                       !probeBool("list.refreshing");
+                              },
+                              [this, name, top, metrics, seen, sample, back, calls, jsCalls, length, started, next](bool ended) {
+                                seen->sampling = false;
+                                auto* list = bigList();
+                                const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
+                                // The pull moves the content by up to the visualizer's height: at least 0.4 of it.
+                                const int followed = static_cast<int>(pixels(metrics.pullSize * 0.4));
+                                record(name,
+                                       top && started && ended && list != nullptr && !metrics.rowsHeldAgainstPull && metrics.pullSize > 0 && calls == 1 &&
+                                           jsCalls == 1 && seen->indicator && seen->shift >= followed && *back == 0 && now.offset <= 0.5,
+                                       format("a %ld px drag: the rows moved with it by up to %d px (%d samples; at least %d expected), and are %d px from their "
+                                              "place after the refresh; onRefresh called %llu times natively and %.0f in JS; indicator %s; rows %s; ",
+                                              static_cast<long>(length), seen->shift, seen->samples, followed, *back, static_cast<unsigned long long>(calls),
+                                              jsCalls, seen->indicator ? "shown" : "NOT shown", metrics.rowsHeldAgainstPull ? "still held" : "not held") +
+                                           listState(list) + waited(started && ended));
+                                next();
+                              });
+                        });
+                  });
     });
   }
 
