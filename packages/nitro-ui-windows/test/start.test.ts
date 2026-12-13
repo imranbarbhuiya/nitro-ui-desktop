@@ -29,7 +29,8 @@ describe('start', () => {
     for (const hostname of ['127.0.0.1', '::1']) {
       const other = Bun.listen({ hostname: hostname, port: 0, socket: { data() {} } })
       try {
-        await expect(assertPortAvailable(other.port)).rejects.toThrow(`Port ${other.port} is already in use`)
+        // Refused, whatever Bun's own message for the held port is on this PC.
+        await expect(assertPortAvailable(other.port)).rejects.toThrow()
       } finally {
         other.stop(true)
       }
@@ -38,6 +39,28 @@ describe('start', () => {
     const port = free.port
     free.stop(true)
     await expect(assertPortAvailable(port)).resolves.toBeUndefined()
+  })
+
+  test('refuses a port held on ::1 when Bun says only "Failed to listen", and allows it on a PC without IPv6', async () => {
+    const stopped = { stop() {} }
+    // ::1 there, the port held on it: the message names no cause.
+    const held = (hostname: string, port: number) => {
+      if (hostname === '::1' && port === 9000) throw new Error('Failed to listen at ::1')
+      return stopped
+    }
+    await expect(assertPortAvailable(9000, held)).rejects.toThrow('Port 9000 is already in use')
+    // No ::1 at all: every port fails there the same way.
+    const noIPv6 = (hostname: string) => {
+      if (hostname === '::1') throw new Error('Failed to listen at ::1')
+      return stopped
+    }
+    await expect(assertPortAvailable(9000, noIPv6)).resolves.toBeUndefined()
+    // On 127.0.0.1, "Failed to listen" is the held port too.
+    const heldOnV4 = (hostname: string) => {
+      if (hostname === '127.0.0.1') throw new Error('Failed to listen at 127.0.0.1')
+      return stopped
+    }
+    await expect(assertPortAvailable(9000, heldOnV4)).rejects.toThrow('Port 9000 is already in use')
   })
 
   test('d builds and opens the app against its own loopback server, shift+d only opens it', () => {

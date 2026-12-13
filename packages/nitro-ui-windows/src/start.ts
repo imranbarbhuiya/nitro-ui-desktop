@@ -32,24 +32,39 @@ export function requestedPort(explicitPort: number | undefined, envURL: string |
   return DEFAULT_DEV_SERVER_PORT
 }
 
+type Listen = (hostname: string, port: number) => { stop(closeActiveConnections?: boolean): void }
+
+const listenOn: Listen = (hostname, port) => Bun.listen({ hostname: hostname, port: port, socket: { data() {} } })
+
 /**
  * Fails when something on this PC already listens on `port` on a loopback address: 127.0.0.1, which `start` uses, or
- * ::1, where `localhost` goes first, so `--server http://localhost:<port>` would reach the other server.
+ * ::1, where `localhost` goes first, so `--server http://localhost:<port>` would reach the other server. `listen` is
+ * for the tests.
  */
-export async function assertPortAvailable(port: number): Promise<void> {
+export async function assertPortAvailable(port: number, listen: Listen = listenOn): Promise<void> {
+  const inUse = () => new Error(`Port ${port} is already in use. Stop the process using it or pass \`--port <port>\`.`)
   for (const hostname of [DEV_SERVER_HOST, '::1']) {
-    let listener: { stop(closeActiveConnections?: boolean): void } | undefined
+    let listener: ReturnType<Listen> | undefined
     try {
-      listener = Bun.listen({ hostname: hostname, port: port, socket: { data() {} } })
+      listener = listen(hostname, port)
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : ''
       const message = error instanceof Error ? error.message : String(error)
-      if (code === 'EADDRINUSE' || message.includes('EADDRINUSE') || message.toLowerCase().includes('in use')) {
-        throw new Error(`Port ${port} is already in use. Stop the process using it or pass \`--port <port>\`.`)
+      if (code === 'EADDRINUSE' || message.includes('EADDRINUSE') || message.toLowerCase().includes('in use')) throw inUse()
+      // Bun may say no more than "Failed to listen", whatever the cause. On ::1 the other cause is a PC without IPv6:
+      // told apart by whether ::1 takes any port at all.
+      if (hostname === '::1') {
+        let any: ReturnType<Listen> | undefined
+        try {
+          any = listen(hostname, 0)
+        } catch {
+          continue
+        } finally {
+          any?.stop(true)
+        }
+        throw inUse()
       }
-      // Without IPv6 there is no ::1 to take the port.
-      if (hostname === '::1') continue
-      if (message.includes('Failed to listen')) throw new Error(`Port ${port} is already in use. Stop the process using it or pass \`--port <port>\`.`)
+      if (message.includes('Failed to listen')) throw inUse()
       throw error
     } finally {
       listener?.stop(true)
