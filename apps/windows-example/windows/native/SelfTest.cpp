@@ -9662,11 +9662,16 @@ private:
   }
 
   void checkListPullWithoutRefresh(Done done) {
-    // At the top without refreshControl, a touch drag down: no refresh, and the rows in place once the finger is up. The
-    // RefreshContainer kept for a refresh control given back still pulls the ScrollViewer's content while the finger is
-    // down (PARITY.md, clearRefreshControl): how far is read back from the composed window during the drag (the pull
-    // moves the rows on the compositor only) and reported.
-    const std::string name = "list: without refreshControl, a touch drag down at the top asks for no refresh, and the rows are back in place after it";
+    // At the top without refreshControl, a touch drag down well past WinUI's pull threshold. The RefreshContainer kept for
+    // a refresh control given back still pulls the ScrollViewer's content and asks for a refresh past 0.8 of its
+    // visualizer's height (WinUI; ListView.cpp, holdRowsAgainstPull). The list holds the rows against that pull: they do
+    // not move during the drag or WinUI's refresh animations after it (read back from the composed window each frame, as
+    // the pull moves the content on the compositor only), no indicator shows, and onRefresh is not called, natively or in
+    // JS. That WinUI did ask (a request the list ignored) shows the drag went past the threshold, so the check cannot pass
+    // on a drag too short to get there. NITRO_WINDOWS_SELF_TEST_PULL=<points> sets the drag's length, to compare lengths:
+    // the threshold is then reported, not required.
+    const std::string name =
+        "list: without refreshControl, a touch drag down at the top past WinUI's pull threshold calls no onRefresh, shows no indicator and does not move the rows";
     auto* list = bigList();
     if (list == nullptr) {
       record(name, false, "no list");
@@ -9681,25 +9686,46 @@ private:
         done();
         return;
       }
+      const auto metrics = list->metrics();
       const HWND window = AppHost::rootWindow()->native().hwnd;
       POINT upper = pointIn(*list, 0.12, 0.05);
       POINT lower = pointIn(*list, 0.12, 0.95);
       ScreenToClient(window, &upper);
       ScreenToClient(window, &lower);
-      const int most = static_cast<int>(pixels(120));
+      // The pull moves the content by at most the visualizer's height.
+      const int most = static_cast<int>(pixels(std::max(120.0, metrics.pullSize + 20)));
+      // From a row near the top to near the list's bottom (several times the threshold through the tracker's resistance
+      // past its bounds), slowly, then still before the lift: no fling.
+      const POINT from = plainRowPoint(*list, 0.5, 0.06, 0.2);
+      const LONG room = pointIn(*list, 0.5, 0.95).y - from.y;
+      const std::wstring given = env(L"NITRO_WINDOWS_SELF_TEST_PULL");
+      const bool lengthGiven = !given.empty();
+      const LONG length = lengthGiven ? std::min(room, pixels(std::wcstod(given.c_str(), nullptr))) : room;
       const auto before = composedColumn(upper.x, upper.y, lower.y);
-      const auto requests = ListView::stats().refreshRequests;
-      // The largest shift seen while the drag runs, sampled each frame until the injection is over.
-      auto sampled = std::make_shared<std::pair<int, int>>(0, 0);
-      auto sampling = std::make_shared<bool>(true);
-      std::shared_ptr<std::function<void()>> sample = std::make_shared<std::function<void()>>();
+      const auto stats = ListView::stats();
+      const double refreshes = probeNumber("list.refreshes");
+      // Sampled each frame from before the press until the record: the most the rows moved, and whether an indicator
+      // or the RefreshContainer around the list showed.
+      struct Seen {
+        int shift = 0;
+        int samples = 0;
+        bool indicator = false;
+        bool wrapped = false;
+        bool sampling = true;
+      };
+      auto seen = std::make_shared<Seen>();
+      auto sample = std::make_shared<std::function<void()>>();
       std::weak_ptr<std::function<void()>> weakSample = sample;
-      *sample = [weakSample, sampled, sampling, before, upper, lower, most] {
-        if (!*sampling) {
+      *sample = [weakSample, seen, before, upper, lower, most] {
+        if (!seen->sampling) {
           return;
         }
-        sampled->first = std::max(sampled->first, columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
-        ++sampled->second;
+        seen->shift = std::max(seen->shift, columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
+        ++seen->samples;
+        if (auto* list = bigList()) {
+          seen->indicator = seen->indicator || list->metrics().refreshShown;
+          seen->wrapped = seen->wrapped || inRefreshContainer(*list);
+        }
         AppHost::after(16, [weakSample] {
           if (auto next = weakSample.lock()) {
             (*next)();
@@ -9707,30 +9733,51 @@ private:
         });
       };
       (*sample)();
-      const POINT from = plainRowPoint(*list, 0.5, 0.15, 0.4);
-      gestureStep(name, pointerScript(PT_TOUCH, {from}, {0, pixels(200)}, 0, 12, false, 30), done,
-                  [this, name, top, requests, sampled, sampling, sample, before, upper, lower, most](Done next) {
-                    *sampling = false;
-                    // Back in place: the composed rows where they were before the drag.
-                    auto back = std::make_shared<int>(-1);
-                    waitUntil(
-                        [back, before, upper, lower, most] {
-                          *back = columnShift(before, composedColumn(upper.x, upper.y, lower.y), most);
-                          auto* list = bigList();
-                          return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving;
-                        },
-                        [this, name, top, requests, sampled, next, back](bool still) {
-                          auto* list = bigList();
-                          const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
-                          const auto asked = ListView::stats().refreshRequests - requests;
-                          record(name, top && still && list != nullptr && metrics.offset <= 0.5 && asked == 0 && !metrics.refreshShown,
-                                 format("the rows moved down by up to %d px during the drag (%d samples, WinUI's pull: PARITY.md), %d px from their place after it; "
-                                        "%llu refreshes asked; ",
-                                        sampled->first, sampled->second, *back, static_cast<unsigned long long>(asked)) +
-                                     listState(list) + waited(top && still));
-                          next();
-                        });
-                  });
+      gestureStep(
+          name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), done,
+          [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, lengthGiven](Done next) {
+            // The rows where they were before the drag, the list still, and WinUI's request in (it comes as the
+            // tracker leaves the interaction, after the lift).
+            auto back = std::make_shared<int>(-1);
+            auto inPlace = [back, before, upper, lower, most] {
+              *back = columnShift(before, composedColumn(upper.x, upper.y, lower.y), most);
+              auto* list = bigList();
+              return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving;
+            };
+            auto finish = [this, name, top, metrics, stats, refreshes, seen, sample, back, next, length, lengthGiven](bool still) {
+              seen->sampling = false;
+              auto* list = bigList();
+              const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
+              const auto after = ListView::stats();
+              const auto requests = after.refreshRequests - stats.refreshRequests;
+              const auto calls = after.refreshCalls - stats.refreshCalls;
+              const double jsCalls = probeNumber("list.refreshes") - refreshes;
+              const bool crossed = requests > 0;
+              const bool shown = seen->indicator || now.refreshShown;
+              record(name,
+                     top && still && list != nullptr && metrics.rowsHeldAgainstPull && (crossed || lengthGiven) && calls == 0 && jsCalls == 0 && !shown &&
+                         !seen->wrapped && seen->shift <= 1 && *back == 0 && now.offset <= 0.5,
+                     format("a %ld px drag (%s; WinUI's threshold is %ld px, 0.8 of its visualizer's %.0f points): WinUI asked for %llu refreshes, "
+                            "onRefresh called %llu times natively and %.0f in JS; the rows moved by up to %d px (%d samples) and are %d px from their "
+                            "place after it; rows %s against the pull; indicator %s; ",
+                            static_cast<long>(length), lengthGiven ? "NITRO_WINDOWS_SELF_TEST_PULL" : "down the list", static_cast<long>(pixels(metrics.pullSize * 0.8)),
+                            metrics.pullSize, static_cast<unsigned long long>(requests), static_cast<unsigned long long>(calls), jsCalls, seen->shift,
+                            seen->samples, *back, metrics.rowsHeldAgainstPull ? "held" : "NOT held", shown ? "shown" : "not shown") +
+                         (crossed || lengthGiven ? std::string() : std::string("the drag never got past WinUI's threshold; ")) + listState(list) +
+                         waited(top && still));
+              next();
+            };
+            const auto asked = [stats] { return ListView::stats().refreshRequests > stats.refreshRequests; };
+            // A drag of a given length may stop short of the threshold, and then nothing asks: the rows alone after 2 s.
+            waitUntilFor(lengthGiven ? 2000 : kWaitTimeout, [inPlace, asked] { return inPlace() && asked(); },
+                         [this, inPlace, finish, lengthGiven](bool met) {
+                           if (met || !lengthGiven) {
+                             finish(met);
+                           } else {
+                             waitUntil(inPlace, finish);
+                           }
+                         });
+          });
     });
   }
 

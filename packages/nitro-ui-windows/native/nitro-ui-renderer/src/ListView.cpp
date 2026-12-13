@@ -13,6 +13,8 @@
 #include <cstdio>
 #include <stdexcept>
 #include <utility>
+#include <winrt/Microsoft.UI.Composition.h>
+#include <winrt/Microsoft.UI.Xaml.Hosting.h>
 
 namespace margelo::nitro::renderer {
 
@@ -717,8 +719,10 @@ void HybridListView::setRefreshControl(const Callback<void()>& onRefresh, bool r
         controls::RefreshContainer container;
         std::weak_ptr<WinView> weak = sharedView();
         state.refreshRequested = container.RefreshRequested(winrt::auto_revoke, [weak](auto&&, controls::RefreshRequestedEventArgs const& args) {
-          // The list's own indicator shows the refresh from here on, while JS says it runs (refreshRequested does
-          // nothing while the list has no refresh control).
+          // The list's own indicator shows the refresh from here on, while JS says it runs. With the refresh control
+          // taken away, the container still asks after a pull past its threshold (holdRowsAgainstPull): refreshRequested
+          // then calls nothing, and the deferral completes here at once, so WinUI's own visualizer (out of the tree with
+          // the container) goes back to idle.
           auto deferral = args.GetDeferral();
           if (auto self = listOf(weak)) {
             try {
@@ -736,6 +740,7 @@ void HybridListView::setRefreshControl(const Callback<void()>& onRefresh, bool r
       state.refresh.Content(state.scroller);
       surface.Children().InsertAt(at, state.refresh);
       restoreAfterReparent(keep);
+      holdRowsAgainstPull(false);
     }
   }
   updateRefreshIndicator();
@@ -758,10 +763,52 @@ void HybridListView::clearRefreshControl() {
         state.refresh.Content(nullptr);
         surface.Children().InsertAt(at, state.scroller);
         restoreAfterReparent(keep);
+        holdRowsAgainstPull(true);
       }
     }
   }
   updateRefreshIndicator();
+}
+
+void HybridListView::holdRowsAgainstPull(bool hold) {
+  // The RefreshContainer adapted the ScrollViewer once, and nothing in WinUI undoes that while the container lives: its
+  // adapter keeps a PointerPressed handler on the ScrollViewer (handled events too) that redirects every touch to an
+  // InteractionTracker on the ScrollViewer's content presenter, and an expression on the composition Translation of the
+  // ScrollViewer's content (this list's `content` Canvas) that follows the tracker past the top, up to the height of
+  // the RefreshVisualizer. Setting the container's Content to null leaves both, and a new adapter (WinUI makes one
+  // when the visualizer's size changes, or the pull direction) would make a second interaction source on the same
+  // presenter: the "already has an owner" failure that ends the app (setRefreshControl). So while the refresh control
+  // is away, the cells' `window` Canvas, inside `content`, takes the opposite of that Translation on the compositor:
+  // the rows stay where they are through a pull, and through the refresh animations WinUI runs if the pull goes past
+  // its threshold (that request calls nothing: refreshRequested). The tracker itself still runs, unseen.
+  auto& state = listNative(*_native);
+  if (state.window == nullptr || state.content == nullptr) {
+    return;
+  }
+  auto window = mux::Hosting::ElementCompositionPreview::GetElementVisual(state.window);
+  if (!hold) {
+    if (_rowsHeld) {
+      _rowsHeld = false;
+      window.StopAnimation(L"Translation");
+      window.Properties().InsertVector3(L"Translation", {0, 0, 0});
+    }
+    return;
+  }
+  if (_rowsHeld) {
+    return;
+  }
+  // The adapter enabled the content's Translation when it adapted the ScrollViewer (laid out in the container). Without
+  // it, nothing pulls the content, and an expression on a property that does not exist would not run.
+  const auto pull = mux::Hosting::ElementCompositionPreview::GetElementVisual(state.content).Properties();
+  winrt::Windows::Foundation::Numerics::float3 translation{};
+  if (pull.TryGetVector3(L"Translation", translation) != winrt::Microsoft::UI::Composition::CompositionGetValueStatus::Succeeded) {
+    return;
+  }
+  mux::Hosting::ElementCompositionPreview::SetIsTranslationEnabled(state.window, true);
+  auto opposite = window.Compositor().CreateExpressionAnimation(L"-pull.Translation");
+  opposite.SetReferenceParameter(L"pull", pull);
+  window.StartAnimation(L"Translation", opposite);
+  _rowsHeld = true;
 }
 
 HybridListView::Reparent HybridListView::keepThroughReparent() const {
@@ -852,6 +899,7 @@ void HybridListView::refreshRequested() {
   }
   // Copied: the callback may replace or clear the refresh control.
   auto callback = *_onRefresh;
+  ++listStats.refreshCalls;
   callback.callSync();
 }
 
@@ -2634,6 +2682,12 @@ HybridListView::Metrics HybridListView::metrics() const {
   metrics.refreshing = _refreshing;
   const auto& state = listNative(*_native);
   metrics.refreshShown = state.ring != nullptr && state.ring.Visibility() == mux::Visibility::Visible && state.ring.IsActive();
+  metrics.rowsHeldAgainstPull = _rowsHeld;
+  if (state.refresh != nullptr) {
+    if (const auto visualizer = state.refresh.Visualizer()) {
+      metrics.pullSize = visualizer.ActualHeight();
+    }
+  }
   // The rows the ScrollViewer shows (its offset), not the ones the list synced for.
   if (const auto visible = visibleRange(metrics.offset)) {
     metrics.firstVisible = static_cast<int64_t>(visible->first);

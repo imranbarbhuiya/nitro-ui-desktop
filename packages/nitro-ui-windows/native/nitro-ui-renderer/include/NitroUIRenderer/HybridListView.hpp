@@ -130,6 +130,13 @@ public:
     bool anchored = false;
     bool refreshing = false;
     bool refreshShown = false;
+    /**
+     Whether the rows are held against the pull of the RefreshContainer kept for a refresh control given back (see
+     ListView.cpp, holdRowsAgainstPull), and the height of its RefreshVisualizer (0 without one): a pull past 0.8 of it
+     makes WinUI ask for a refresh.
+     */
+    bool rowsHeldAgainstPull = false;
+    double pullSize = 0;
     /** Snapshot animations still running on cells that went back to their pool (none should). */
     size_t pooledAnimating = 0;
     /** How far the rows' start is moved from the content's (rows above the view that measured themselves). */
@@ -193,8 +200,13 @@ public:
     size_t appliedCalls = 0;
     /** Syncs that left rows for the next turn, their budget of row renders spent. */
     size_t deferredFills = 0;
-    /** Times F5 or a pull asked to refresh, whether or not one started. */
+    /**
+     Times F5 or a pull asked to refresh, whether or not one started: with refreshControl taken away, a pull through the
+     RefreshContainer kept for it still asks (WinUI), and nothing comes of it.
+     */
     size_t refreshRequests = 0;
+    /** Times the list called onRefresh. */
+    size_t refreshCalls = 0;
     /** Times the ScrollViewer moved into or out of the RefreshContainer. */
     size_t reparents = 0;
     /** Times the cells' window moved, and lists reported as too long to place precisely (see ListView.cpp). */
@@ -355,6 +367,8 @@ private:
   void restoreAfterReparent(const Reparent& kept);
   void updateScrollBars();
   void updateRefreshIndicator();
+  /** Starts or stops holding the rows in place against the kept RefreshContainer's pull (see ListView.cpp). */
+  void holdRowsAgainstPull(bool hold);
   void attachHandlers();
   /** A line for the test's trace (setTrace), if one is set. */
   void trace(const char* pattern, ...) const;
@@ -373,6 +387,7 @@ private:
   std::optional<OnScroll> _onScroll;
   std::optional<Callback<void()>> _onRefresh;
   bool _refreshConfigured = false;
+  bool _rowsHeld = false;
   bool _refreshing = false;
   double _refreshOffset = 0;
   std::optional<double> _refreshTint;
