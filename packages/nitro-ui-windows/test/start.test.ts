@@ -334,15 +334,21 @@ describe('run against the dev server', () => {
     expect(redactServerURL('http://[::1]:8081/a@b')).toBe('http://[::1]:8081/***')
     expect(redactServerURL('http://admin:1234#Kq7zXv9w@127.0.0.1:7000')).toBe('http://admin:1234#***')
     expect(redactServerURL('http://admin:12?Kq7zXv9w@127.0.0.1:7000')).toBe('http://admin:12?***')
+    // The most of a password that shows: five digits and the delimiter, which read as a port and the end of the authority.
+    expect(redactServerURL('http://admin:12345#Kq7zXv9w@127.0.0.1:7000')).toBe('http://admin:12345#***')
+    // Six digits are no port: the authority holds user info, and all of it goes.
+    expect(redactServerURL('http://admin:123456#Kq7zXv9w@127.0.0.1:7000')).toBe('http://***@127.0.0.1:7000')
     expect(() => parseServerURL('http://user:secret@127.0.0.1:8081')).toThrow('"http://***@127.0.0.1:8081"')
     expect(() => parseServerURL('user:secret@127.0.0.1:8081')).toThrow('"***@127.0.0.1:8081"')
     expect(() => parseServerURL('http://127.0.0.1:99999/@x')).toThrow('"http://127.0.0.1:99999/***"')
     expect(() => parseServerURL('http://admin:1234#Kq7zXv9w@127.0.0.1:7000')).toThrow('"http://admin:1234#***"')
   })
 
-  test('prints no more than five characters in a row of a password, in thousands of addresses', () => {
+  test('prints no more than six characters in a row of a password, in thousands of addresses', () => {
     // A fixed seed: the same addresses each run. Passwords of letters, digits and the characters that end or split an
-    // authority; each address is redacted, and parsed (every one is refused, for its user info).
+    // authority; each address is redacted, and parsed (every one is refused, for its user info). Six is the most that
+    // may show: a password of five digits and a / ? or # after them reads as a port and the end of the authority
+    // (`http://admin:12345#***`). The first addresses are that case and its neighbours; a draw seldom makes them.
     let seed = 0x5eed1234
     const next = (below: number) => {
       seed = (Math.imul(seed, 1103515245) + 12345) >>> 0
@@ -354,8 +360,9 @@ describe('run against the dev server', () => {
     const schemes = ['http://', 'https://', '//', '']
     const hosts = ['127.0.0.1', 'localhost', 'dev.example', '[::1]']
     let checked = 0
+    const edges = ['12345#Kq7zXv9w', '12345?Kq7z', '12345/Kq7z', '123456#Kq7z', '1#', '99999#a@b#c?d/e']
     for (let index = 0; index < 4000; index++) {
-      const password = pick(passwordCharacters, 1 + next(16))
+      const password = edges[index] ?? pick(passwordCharacters, 1 + next(16))
       const address = `${schemes[next(schemes.length)]}${pick(letters, 1 + next(8))}:${password}@${hosts[next(hosts.length)]}:${1 + next(65535)}`
       const messages = [redactServerURL(address)]
       try {
@@ -363,8 +370,8 @@ describe('run against the dev server', () => {
       } catch (error) {
         messages.push(error instanceof Error ? error.message : String(error))
       }
-      for (let start = 0; start + 6 <= password.length; start++) {
-        const run = password.slice(start, start + 6)
+      for (let start = 0; start + 7 <= password.length; start++) {
+        const run = password.slice(start, start + 7)
         for (const message of messages) {
           if (message.includes(run)) throw new Error(`${JSON.stringify(address)} printed ${JSON.stringify(run)} of its password: ${message}`)
         }

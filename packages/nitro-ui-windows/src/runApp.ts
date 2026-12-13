@@ -83,7 +83,7 @@ const PLAIN_AUTHORITY = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?$/
  * - An `@` after one, when the text before that delimiter is a plain host and port: the host, the port and the
  *   delimiter are printed and the rest goes, as in `http://127.0.0.1:99999/***`, so the port can still be fixed. That
  *   text may also be a user name and a password of 1 to 5 digits ending at the delimiter (`http://admin:1234#…`):
- *   then those digits are all of a password that shows.
+ *   then the user name shows, and of the password those digits and the delimiter after them, six characters at most.
  * - Otherwise the delimiter is in the password (`user:pa/ss@host`, `user:pass://word@host`), and everything up to the
  *   last `@` goes.
  * Every message that names a dev server address prints it through this, accepted addresses included.
