@@ -297,7 +297,22 @@ jobs:
         working-directory: apps/windows-example
         run: bun run nitro-ui-windows build
 
+      # A crash that runs none of the app's handlers (a fail-fast) still leaves a minidump: Windows Error Reporting's
+      # local dumps, for the example's exe only, on this throwaway runner. The app writes its own dump on the crashes it
+      # reports (NITRO_WINDOWS_CRASH_DUMPS).
+      - name: Keep crash dumps of the example
+        shell: pwsh
+        run: |
+          $dumps = Join-Path $env:RUNNER_TEMP 'windows-crash-dumps'
+          New-Item -ItemType Directory -Force -Path $dumps | Out-Null
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\NitroUIExample.exe'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpFolder -Value $dumps -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -Value 1 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpCount -Value 4 -PropertyType DWord -Force | Out-Null
+
       - name: Run Debug self-test
+        id: windows-debug-self-test
         working-directory: apps/windows-example
         # The self-test ends itself within 720 s (12 minutes); this bounds a hang before it starts (a launch that never shows
         # a window).
@@ -306,7 +321,19 @@ jobs:
           NITRO_WINDOWS_SELF_TEST=1 \
             NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-debug-selftest.json" \
             NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-debug-screenshots" \
+            NITRO_WINDOWS_CRASH_DUMPS="$RUNNER_TEMP/windows-crash-dumps" \
             bun run nitro-ui-windows run --attach --skip-build
+
+      - name: Show how the Debug self-test ended
+        if: failure() && steps.windows-debug-self-test.outcome == 'failure'
+        shell: pwsh
+        run: |
+          # The app's own report (NITRO_CRASH, NITRO_ESCAPED) is in the log; Windows' record of the crash, if any, is here.
+          $since = (Get-Date).AddMinutes(-30)
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', 'Windows Error Reporting'; StartTime = $since } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'NitroUIExample' } |
+            ForEach-Object { "---- $($_.TimeCreated) $($_.ProviderName) $($_.Id)"; $_.Message }
+          Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'windows-crash-dumps') -ErrorAction SilentlyContinue | Format-Table Name, Length
 
       - name: Fail on skipped Debug self-test checks
         # A skip means injected input could not reach the window (another window covered it, or it was not in front).
@@ -325,6 +352,7 @@ jobs:
         run: bun run nitro-ui-windows build --release
 
       - name: Run Release self-test
+        id: windows-release-self-test
         working-directory: apps/windows-example
         # The self-test ends itself within 720 s (12 minutes); this bounds a hang before it starts (a launch that never shows
         # a window).
@@ -333,7 +361,19 @@ jobs:
           NITRO_WINDOWS_SELF_TEST=1 \
             NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-release-selftest.json" \
             NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-release-screenshots" \
+            NITRO_WINDOWS_CRASH_DUMPS="$RUNNER_TEMP/windows-crash-dumps" \
             bun run nitro-ui-windows run --attach --skip-build --release
+
+      - name: Show how the Release self-test ended
+        if: failure() && steps.windows-release-self-test.outcome == 'failure'
+        shell: pwsh
+        run: |
+          # The app's own report (NITRO_CRASH, NITRO_ESCAPED) is in the log; Windows' record of the crash, if any, is here.
+          $since = (Get-Date).AddMinutes(-30)
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', 'Windows Error Reporting'; StartTime = $since } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'NitroUIExample' } |
+            ForEach-Object { "---- $($_.TimeCreated) $($_.ProviderName) $($_.Id)"; $_.Message }
+          Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'windows-crash-dumps') -ErrorAction SilentlyContinue | Format-Table Name, Length
 
       - name: Fail on skipped Release self-test checks
         # A skip means injected input could not reach the window (another window covered it, or it was not in front).
@@ -360,6 +400,19 @@ jobs:
             ${{ runner.temp }}/windows-*-selftest.json
             ${{ runner.temp }}/windows-*-screenshots
             apps/windows-example/.nitro/windows/logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # Only after a failure: a dump needs the exe and its PDB of the same build to be read.
+      - name: Upload crash dumps with the exe and its symbols
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-example-crash-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/windows-crash-dumps
+            apps/windows-example/windows/build/*/NitroUIExample.exe
+            apps/windows-example/windows/build/*/NitroUIExample.pdb
           if-no-files-found: ignore
           retention-days: 7
 
