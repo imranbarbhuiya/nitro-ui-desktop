@@ -9603,7 +9603,8 @@ private:
   void checkListSidewaysTouch(Done done) {
     const std::string name = "list: without refreshControl, a sideways touch drag on a row of the vertical list goes to the pan around the list, which begins and ends";
     // Then a drag down at the top without refreshControl; the window narrower while it is away, refreshControl back
-    // (checkListTouch) and a pull, the window wide again and a second pull.
+    // (checkListTouch) and a pull, the window wide again and a second pull; then refreshControl given back in the middle
+    // of a pull.
     Done restore = [this, done] {
       checkListPullWithoutRefresh([this, done] {
         auto* list = bigList();
@@ -9615,7 +9616,7 @@ private:
             checkListPullGivenBack(1, narrow, [this, done, wide] {
               AppHost::rootWindow()->resizeClient(_listWide.width, _listWide.height);
               waitUntil([wide] { return bigList() != nullptr && std::abs(bigList()->frame().width - wide) < 0.5 && cellsFitWidth(); },
-                        [this, done](bool wideAgain) { checkListPullGivenBack(2, wideAgain, done); });
+                        [this, done](bool wideAgain) { checkListPullGivenBack(2, wideAgain, [this, done] { checkListGiveBackMidPull(done); }); });
             });
           });
         });
@@ -10140,6 +10141,126 @@ private:
     });
   }
 
+  void checkListGiveBackMidPull(Done done) {
+    // refreshControl taken away again, and given back while a touch pull holds the list at the top: the ScrollViewer
+    // goes back into the RefreshContainer in the middle of the pull. Nothing fails (the container keeps the adapter it
+    // has: no second interaction source on the presenter), the list stops holding the rows, and once the touch lifts and
+    // what WinUI does with the pull ends (a refresh it asks for now calls onRefresh, refreshControl being back: ended
+    // from JS here), the rows are back in place. Given back, as the checks after this one expect.
+    const std::string name = "list: refreshControl given back in the middle of a touch pull: nothing fails, the rows end in place, and the list is wrapped again";
+    actInJs("listBigRefresh", {0});
+    waitUntil([] { return bigList() != nullptr && !inRefreshContainer(*bigList()) && listSettled(bigList()); }, [this, done, name](bool away) {
+      auto* list = bigList();
+      if (list != nullptr) {
+        list->scrollTo(0, false);
+      }
+      waitUntil(listStill(), [this, done, name, away](bool top) {
+        auto* list = bigList();
+        if (list == nullptr) {
+          record(name, false, "no list");
+          actInJs("listBigRefresh", {1});
+          done();
+          return;
+        }
+        const auto metrics = list->metrics();
+        const HWND window = AppHost::rootWindow()->native().hwnd;
+        POINT upper = pointIn(*list, 0.12, 0.05);
+        POINT lower = pointIn(*list, 0.12, 0.95);
+        ScreenToClient(window, &upper);
+        ScreenToClient(window, &lower);
+        const int most = static_cast<int>(pixels(std::max(120.0, metrics.pullSize + 20)));
+        const POINT from = plainRowPoint(*list, 0.5, 0.06, 0.2);
+        const LONG length = pointIn(*list, 0.5, 0.95).y - from.y;
+        const auto before = composedColumn(upper.x, upper.y, lower.y);
+        const auto stats = ListView::stats();
+        const double refreshes = probeNumber("list.refreshes");
+        struct Seen {
+          ColumnMotion motion;
+          int samples = 0;
+          bool sampling = true;
+          double started = 0;
+          double givenAt = -1;
+          bool heldThen = false;
+        };
+        auto seen = std::make_shared<Seen>();
+        seen->started = clockMs();
+        // The script presses, moves for 40 frames 16 ms apart, holds still for 30 and lifts: given back while it holds
+        // still (where it happened is checked against the times the frames went out).
+        constexpr double giveBackAfter = (40 + 15) * 16.0;
+        auto sample = std::make_shared<std::function<void()>>();
+        std::weak_ptr<std::function<void()>> weakSample = sample;
+        *sample = [weakSample, seen, before, upper, lower, most] {
+          if (!seen->sampling) {
+            return;
+          }
+          seen->motion.add(columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
+          ++seen->samples;
+          if (seen->givenAt < 0 && clockMs() - seen->started >= giveBackAfter) {
+            seen->heldThen = bigList() != nullptr && bigList()->metrics().rowsHeldAgainstPull;
+            seen->givenAt = clockMs();
+            actInJs("listBigRefresh", {1});
+          }
+          AppHost::after(16, [weakSample] {
+            if (auto next = weakSample.lock()) {
+              (*next)();
+            }
+          });
+        };
+        (*sample)();
+        // Given back in any case before going on (also when the input could not be sent).
+        Done next = [done, seen] {
+          seen->sampling = false;
+          if (seen->givenAt < 0) {
+            actInJs("listBigRefresh", {1});
+          }
+          done();
+        };
+        gestureStep(name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), next,
+                    [this, name, away, top, stats, refreshes, seen, sample, before, upper, lower, most, length](Done next) {
+                      const auto& sent = _injection.sent;
+                      const double pressed = sent.empty() ? 0 : sent.front();
+                      const double lifted = sent.size() >= 72 ? sent[71] : 0;
+                      const bool during = seen->givenAt > 0 && sent.size() >= 72 && seen->givenAt > sent[1] && seen->givenAt < sent[71];
+                      // A refresh WinUI asks for as the touch lifts, refreshControl back: once it runs, ended from JS.
+                      waitUntilFor(
+                          2000, [stats] { return ListView::stats().refreshCalls > stats.refreshCalls && probeBool("list.refreshing"); },
+                          [this, name, away, top, stats, refreshes, seen, sample, before, upper, lower, most, length, pressed, lifted, during,
+                           next](bool refreshed) {
+                            if (refreshed) {
+                              actInJs("listRefreshDone", {});
+                            }
+                            auto back = std::make_shared<int>(-1);
+                            waitUntil(
+                                [back, before, upper, lower, most] {
+                                  *back = placeOf(columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
+                                  auto* list = bigList();
+                                  return *back == 0 && list != nullptr && inRefreshContainer(*list) && listSettled(list) && !list->metrics().moving &&
+                                         !list->metrics().refreshShown && !probeBool("list.refreshing");
+                                },
+                                [this, name, away, top, stats, refreshes, seen, sample, back, length, pressed, lifted, during, refreshed, next](bool ended) {
+                                  seen->sampling = false;
+                                  auto* list = bigList();
+                                  const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
+                                  const auto calls = ListView::stats().refreshCalls - stats.refreshCalls;
+                                  const double jsCalls = probeNumber("list.refreshes") - refreshes;
+                                  record(name,
+                                         away && top && during && seen->heldThen && ended && list != nullptr && inRefreshContainer(*list) && !now.rowsHeldAgainstPull &&
+                                             *back == 0 && calls <= 1 && jsCalls == static_cast<double>(calls) && now.offset <= 0.5,
+                                         format("a %ld px drag; given back %.0f ms after the press (%s; the touch lifted at %.0f ms), the rows %s then; they moved by "
+                                                "up to %d px over the pull (%d samples, %d matching no shift) and are %d px from their place after it (-1: no match); "
+                                                "onRefresh called %llu times natively and %.0f in JS (%s); rows %s; ",
+                                                static_cast<long>(length), seen->givenAt - pressed, during ? "the touch down" : "NOT while the touch was down",
+                                                lifted - pressed, seen->heldThen ? "held" : "NOT held", seen->motion.most, seen->samples, seen->motion.unmatched,
+                                                *back, static_cast<unsigned long long>(calls), jsCalls, refreshed ? "a refresh ran and was ended" : "no refresh",
+                                                now.rowsHeldAgainstPull ? "still held" : "not held") +
+                                             listState(list) + waited(ended));
+                                  next();
+                                });
+                          });
+                    });
+      });
+    });
+  }
 
   void checkListPooledAnimations(Done done) {
     // An animated insert at the top, and a jump away while its fades and slides run: the cells that go back to their
