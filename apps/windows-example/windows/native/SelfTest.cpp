@@ -7662,27 +7662,37 @@ private:
                 };
                 waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, atRest](bool settled) {
                   seen->afterDown = rowOnScreen(302, seen->row);
-                  // The same notch at rest, with nothing to fold: how far a notch takes the rows here.
-                  wheelNotches(302, 1, -WHEEL_DELTA, [this, done, name, shown, error, placed, seen, slowdown, atRest, settled](Injection injection) {
+                  // The same notch at rest, with nothing to fold: how far a notch takes the rows here. At rest already
+                  // before the notch's wheel event comes: the view moving first, then at rest again.
+                  auto* list = listOfCount(302);
+                  const double from = list == nullptr ? NAN : list->metrics().offset;
+                  wheelNotches(302, 1, -WHEEL_DELTA, [this, done, name, shown, error, placed, seen, slowdown, atRest, settled, from](Injection injection) {
                     if (!injected(name, injection)) {
                       slowdown->stop();
                       done();
                       return;
                     }
-                    waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, settled](bool settledAgain) {
+                    const auto moved = [from] {
+                      auto* list = listOfCount(302);
+                      return list == nullptr || std::abs(list->metrics().offset - from) > 0.5;
+                    };
+                    waitUntil(moved, [this, done, name, shown, error, placed, seen, slowdown, settled, atRest](bool referenceMoved) {
+                    waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, settled, referenceMoved](bool settledAgain) {
                       slowdown->stop();
                       seen->afterReference = rowOnScreen(302, seen->row);
                       const double moved = seen->before - seen->afterDown;
                       const double notch = seen->afterDown - seen->afterReference;
                       record(name,
-                             shown && placed && settled && settledAgain && notch > 8 && std::abs(moved - notch) <= 1.0,
+                             shown && placed && settled && referenceMoved && settledAgain && notch > 8 && std::abs(moved - notch) <= 1.0,
                              format("at the wall after %d rounds of notches up: shift %.1f, %s%s; row %lld at %.1f; after the notch down %.1f (moved "
                                     "%.1f); after a notch down at rest %.1f (a notch is %.1f); ",
                                     seen->rounds, seen->atReversal.shift, seen->atReversal.moving ? "moving" : "at rest",
                                     seen->atReversal.inputAhead ? ", an input ahead" : "", static_cast<long long>(seen->row), seen->before,
                                     seen->afterDown, moved, seen->afterReference, notch) +
-                                 slowdown->text() + listState(listOfCount(302)) + error + waited(placed && settled && settledAgain));
+                                 slowdown->text() + listState(listOfCount(302)) + error +
+                                 (referenceMoved ? "" : " (the notch at rest did not move the view)") + waited(placed && settled && settledAgain));
                       done();
+                    });
                     });
                   });
                 });
@@ -7694,7 +7704,7 @@ private:
 
   /** Rounds of 6 notches up until the scene list is at its wall (offset 0), and `then(true)` as soon as it is; false if not sent. */
   void wheelUpToWall(const std::string& name, std::shared_ptr<WallReversal> seen, std::function<void(bool)> then) {
-    if (seen->rounds >= 60) {
+    if (seen->rounds >= 20) {
       record(name, false, format("not at the start after %d rounds of 6 notches up; ", seen->rounds) + listState(listOfCount(302)));
       then(false);
       return;
@@ -7705,16 +7715,28 @@ private:
         then(false);
         return;
       }
-      // The last notch's motion goes on: at the wall once it shows offset 0, or another round while it moves.
+      // The last notch's motion goes on: at the wall once it shows offset 0, or another round while it moves. Not while a
+      // scroll of the list's own is on its way (a fold at the wall: the rows moved at once, the offset not yet), where
+      // the rows' place would be read off by the shift.
+      const auto atWall = [] {
+        auto* list = listOfCount(302);
+        if (list == nullptr) {
+          return true;
+        }
+        const auto metrics = list->metrics();
+        return metrics.offset <= 0.5 && !metrics.pending && std::isnan(metrics.foldTarget);
+      };
       waitUntilFor(
           1000,
-          [] {
-            auto* list = listOfCount(302);
-            return list == nullptr || list->metrics().offset <= 0.5 || !list->metrics().moving;
+          [atWall] {
+            if (atWall()) {
+              return true;
+            }
+            const auto metrics = listOfCount(302)->metrics();
+            return !metrics.moving && !metrics.pending && std::isnan(metrics.foldTarget);
           },
-          [this, name, seen, then](bool) {
-            auto* list = listOfCount(302);
-            if (list != nullptr && list->metrics().offset <= 0.5) {
+          [this, name, seen, then, atWall](bool) {
+            if (listOfCount(302) != nullptr && atWall()) {
               then(true);
               return;
             }
