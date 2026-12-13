@@ -1,11 +1,16 @@
+import { Application } from 'nitro-ui-renderer'
+
 /**
- * The dev loop test's exit mode (scripts/devLoopTest.ts): with NITRO_WINDOWS_EXIT_PROBE=<code> set, the app's native
- * probe (windows/native/ExitProbe.cpp) exits from inside this call, while the bundle's top level runs and before the
- * root window exists. Without it, nothing happens.
+ * The dev loop test's exit mode (scripts/devLoopTest.ts): NITRO_WINDOWS_EXIT_PROBE is "<code> [where]", and the app's
+ * native probe (windows/native/ExitProbe.cpp) exits there. At "top" (the default) it exits from inside this call, while
+ * the bundle's top level runs and before the root window exists. At "reload" this call asks for a reload, and the old
+ * runtime's teardown queues the exit. Without the variable, nothing happens.
  */
 interface ExitProbeClass {
   requestedCode(): number
+  requestedWhere(): string
   exit(code: number): void
+  exitAtReloadTeardown(code: number): boolean
 }
 
 /** The host's proxy, through a view of only what is used here: the app does not depend on nitro-core's types. */
@@ -13,13 +18,27 @@ interface HybridClassProxy {
   getHybridClass(name: string): unknown
 }
 
-export function exitIfAsked(): void {
+function exitProbe(): ExitProbeClass {
   const proxy = (globalThis as unknown as { NitroModulesProxy?: HybridClassProxy }).NitroModulesProxy
   if (proxy === undefined) throw new Error('[exitProbe] the host installed no NitroModulesProxy')
-  const probe = proxy.getHybridClass('example.ExitProbe') as ExitProbeClass
+  return proxy.getHybridClass('example.ExitProbe') as ExitProbeClass
+}
+
+export function exitIfAsked(): void {
+  const probe = exitProbe()
   const code = probe.requestedCode()
   if (code === 0) return
-  probe.exit(code)
-  // The exit is queued after this call: the bundle goes on to its end, and the host shows no window.
-  console.info('[exitProbe] the bundle runs on after AppHost::exit')
+  switch (probe.requestedWhere()) {
+    case 'top':
+      probe.exit(code)
+      // The exit is queued after this call: the bundle goes on to its end, and the host shows no window.
+      console.info('[exitProbe] the bundle runs on after AppHost::exit')
+      return
+    case 'reload':
+      // The reload runs after this bundle launched; a second run of the bundle only prints that it ran.
+      if (probe.exitAtReloadTeardown(code)) Application.reloadRuntime()
+      return
+    default:
+      throw new Error(`[exitProbe] NITRO_WINDOWS_EXIT_PROBE names no place the probe knows: ${probe.requestedWhere()}`)
+  }
 }

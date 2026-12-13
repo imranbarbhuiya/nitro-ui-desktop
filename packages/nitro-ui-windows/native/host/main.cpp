@@ -393,7 +393,8 @@ struct Host {
 
   void runDevScripts(const margelo::nitro::dev::DevScripts& scripts) {
     using margelo::nitro::dev::DevScriptError;
-    if (shutDown) {
+    // Not after AppHost::exit either: its teardown is queued behind this download's end, and a new runtime would run first.
+    if (shutDown || closing) {
       return;
     }
     if (runtime != nullptr) {
@@ -413,7 +414,8 @@ struct Host {
       tearDownDevRuntime();
       throw DevScriptError(false, message);
     }
-    if (scripts.app.empty()) {
+    if (scripts.app.empty() || closing) {
+      // A build error, or AppHost::exit from the dev client's script: the app's script does not run.
       return;
     }
     try {
@@ -563,7 +565,8 @@ struct Host {
     renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
     // The old runtime's views queued their XAML releases while it was destroyed: launch after they ran.
     const bool queued = queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this, placement] {
-      if (shutDown) {
+      // AppHost::exit since the reload (a timer, a native callback) queued its teardown behind this launch.
+      if (shutDown || closing) {
         return;
       }
       renderer::HybridWindow::setNextPlacement(placement);
