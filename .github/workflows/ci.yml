@@ -392,6 +392,23 @@ jobs:
         working-directory: apps/windows-example
         run: bun run check:release
 
+      # The host's crash report is opt-in: without NITRO_WINDOWS_CRASH_REPORT none of it is installed and a crash takes
+      # Windows' own path, exit code included; with it, the same crash ends the same way after the report's lines, and
+      # an exception the app catches or marks handled leaves it running. In both builds, after the self-tests (the probes
+      # crash on purpose: their Windows Error Reporting dumps go to a folder of their own, as minidumps).
+      - name: Check the crash report
+        working-directory: apps/windows-example
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $dumps = Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/probes'
+          New-Item -ItemType Directory -Force -Path $dumps | Out-Null
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\NitroUIExample.exe'
+          New-ItemProperty -Path $key -Name DumpFolder -Value $dumps -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -Value 1 -PropertyType DWord -Force | Out-Null
+          bun run check:crash-report
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Upload self-test results, screenshots and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
