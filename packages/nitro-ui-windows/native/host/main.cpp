@@ -406,6 +406,8 @@ struct Host {
     if (shutDown || closing) {
       return false;
     }
+    // The dev loader tears the old runtime down itself before it asks for a run (and stops there if a teardown hook
+    // asked the app to exit), so none is left here today: kept for a loader that would not.
     if (runtime != nullptr) {
       tearDownDevRuntime();
       if (closing) {
