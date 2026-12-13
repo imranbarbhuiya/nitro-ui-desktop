@@ -1509,7 +1509,7 @@ void HybridListView::viewChanged(double x, double y, bool final) {
     if (final && _headingToStart) {
       _headingToStart = false;
       if (!_anchorId.has_value() && _offset > 0.5) {
-        foldShift(false);
+        foldShift(false, "Home or a scroll bar reached the start");
         scrollProgrammatically(0);
         syncVisibleCells();
       }
@@ -1691,7 +1691,7 @@ bool HybridListView::scrollProgrammatically(double offset) {
 void HybridListView::scrollTo(double offset, bool animated) {
   _anchorId.reset();
   // An offset from code is one in the content without the shift.
-  foldShift(false);
+  foldShift(false, "a scroll from code");
   if (!animated) {
     scrollProgrammatically(offset);
     // To the start, as Home: rows above the first measured on the way (a shift at rest there) fold to the first row,
@@ -1736,7 +1736,7 @@ bool HybridListView::scrollToAnchorOnly() {
     return false;
   }
   // The anchor moves the view anyway: the content's start goes back to its place first.
-  foldShift(false);
+  foldShift(false, "the anchor");
   const double origin = rowStart(*index);
   const double extent = _extents->extent(*index);
   const double viewport = viewportLength() - leadingPadding() - trailingPadding();
@@ -2265,7 +2265,7 @@ void HybridListView::settleShift() {
   if (_offset > std::abs(_shift) + 2 * viewportLength()) {
     return;
   }
-  foldShift(true);
+  foldShift(true, "at rest near the start");
 }
 
 bool HybridListView::foldAtStart(bool scroll) {
@@ -2295,6 +2295,7 @@ bool HybridListView::foldAtStart(bool scroll) {
     ++listStats.startPins;
     if (held == 0) {
       ++listStats.shiftsFolded;
+      trace("fold of %.1f (the first row held at the top, the whole shift)", _shift);
     }
     moveStart(delta);
     // The view is where it was in the content; the rows moved under it.
@@ -2309,12 +2310,12 @@ bool HybridListView::foldAtStart(bool scroll) {
   trace("fold at the start: %s", gap ? "gap" : _headingToStart ? "heading to the start" : "wall");
   if (gap || _headingToStart) {
     // At the first row, as at a real start; Home and a scroll bar taken to the start go there anyway.
-    foldShift(false);
+    foldShift(false, gap ? "at the start, a gap" : "at the start, heading there");
     scrollProgrammatically(0);
     syncVisibleCells();
   } else {
     // The rows shown stay where they are; the content grows above them, and the user scrolls on into it.
-    foldShift(true);
+    foldShift(true, "at the wall");
   }
   return true;
 }
@@ -2389,7 +2390,7 @@ void HybridListView::foldOnItsWay(const std::optional<FoldInFlight>& before, dou
   _foldInFlight = std::move(fold);
 }
 
-void HybridListView::foldShift(bool keepView) {
+void HybridListView::foldShift(bool keepView, const char* why) {
   if (_shift == 0 || _snapshot == nullptr) {
     return;
   }
@@ -2398,7 +2399,7 @@ void HybridListView::foldShift(bool keepView) {
   // The rows go to their places without the shift; the view goes with them (nothing moves on screen), or, at the start of
   // the content, to the first row.
   moveStart(-shift);
-  trace("fold of %.1f, %s", shift, keepView ? "the view with the rows" : "the view stays");
+  trace("fold of %.1f (%s), %s", shift, why, keepView ? "the view with the rows" : "the view stays");
   if (keepView) {
     // The rows in view are where they were in the content without the shift (`_lastSyncOffset` is in it).
     const double from = _offset;

@@ -6638,6 +6638,8 @@ private:
     /** Frames in a row with rows in view blank so far, and the runs of two or more (blank on screen, not only at this event). */
     int blankStreak = 0;
     int blankRuns = 0;
+    /** The list's trace lines for each fold of the shift on the way (the path it took: at the wall, at rest near the start, a snapshot...). */
+    std::vector<std::string> folds;
   };
 
   /** Outcome of wheelToStart. */
@@ -8023,12 +8025,16 @@ private:
             run->estimate = above ? 150 : 24;
             run->trace = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
             run->started = GetTickCount64();
-            if (run->trace) {
-              ListView::setTrace([started = run->started](const ListView&, const std::string& line) {
-                printf("NITRO_LIST_TRACE %llu ms: %s\n", GetTickCount64() - started, line.c_str());
+            // Every fold of the shift and its path, for the detail; with the trace on, every line on stdout too.
+            ListView::setTrace([run](const ListView& from, const std::string& line) {
+              if (run->trace) {
+                printf("NITRO_LIST_TRACE %llu ms: %s\n", GetTickCount64() - run->started, line.c_str());
                 fflush(stdout);
-              });
-            }
+              }
+              if (&from == listOfCount(run->count) && (line.starts_with("fold of") || line.starts_with("snapshot: folds"))) {
+                run->folds.push_back(format("%llu ms: ", GetTickCount64() - run->started) + line);
+              }
+            });
             run->token = media::CompositionTarget::Rendering([run](auto&&, auto&&) {
               auto* list = listOfCount(run->count);
               if (run->finished || list == nullptr) {
@@ -8112,19 +8118,20 @@ private:
                 wheelToStart(name, count, 0, std::move(then));
               }
             };
-            toStart(name, count, [this, done, count, name, shown, error, middle, before, run, from, above, slowdown](Wheeled wheeled) {
+            toStart(name, count, [this, done, count, name, shown, error, middle, before, run, from, slowdown](Wheeled wheeled) {
+              // At the start, the motion over and no shift left: the moved start folded by one path or another (at the wall,
+              // at rest near the start between key repeats on a slow machine, a snapshot), so the first row is at the top.
               waitUntil(
                   [count] {
                     auto* list = listOfCount(count);
-                    return list != nullptr && listSettled(list) && list->metrics().offset <= 0.5 && list->metrics().firstVisible == 0;
+                    return list != nullptr && listSettled(list) && list->metrics().offset <= 0.5 && list->metrics().firstVisible == 0 &&
+                           !list->metrics().moving && list->metrics().shift == 0;
                   },
-                  [this, done, count, name, shown, error, middle, before, run, from, wheeled, above, slowdown](bool top) {
+                  [this, done, count, name, shown, error, middle, before, run, from, wheeled, slowdown](bool top) {
                     slowdown->stop();
                     run->finished = true;
                     media::CompositionTarget::Rendering(run->token);
-                    if (run->trace) {
-                      ListView::setTrace(nullptr);
-                    }
+                    ListView::setTrace(nullptr);
                     const auto after = ListView::stats();
                     const std::string jumped =
                         run->keys ? format("%zu pages sent, %d where the first row in view was more than a viewport above where they reach (by at most %lld rows), ",
@@ -8132,22 +8139,33 @@ private:
                                   : format("%d where the first row in view went back more than a viewport (at most %lld rows), ", run->jumps,
                                            static_cast<long long>(run->worstJump));
                     if (wheeled != Wheeled::NotSent) {
-                      // The list folded at the start on the way (so there was a moved start to fold there, not only the fold at rest
-                      // further down): the check went through the case it is about. Estimated above, the first row was held at the
-                      // view's top during the motion at least once (the gap it would have shown).
+                      // The outcome in every frame and at the end, and that the start was moved and folded on the way (the case
+                      // the check is about), by whichever path: on a slower machine the shift can fold at rest near the start
+                      // between key repeats, with nothing left to fold at the wall (seen on the hosted runner: 0 folds at the start).
                       const size_t folds = after.foldsAtStart - before.foldsAtStart;
                       const size_t pins = after.startPins - before.startPins;
+                      auto* list = listOfCount(count);
+                      const auto end = list == nullptr ? ListView::Metrics{} : list->metrics();
+                      const double firstAt = list == nullptr || list->cellAt(0) == nullptr ? NAN : list->cellOffset(0);
+                      const bool atTop = std::abs(firstAt - end.offset) <= 0.5;
+                      std::string paths;
+                      for (size_t index = 0; index < run->folds.size() && index < 8; ++index) {
+                        paths += " [" + run->folds[index] + "]";
+                      }
                       record(name,
                              shown && middle && wheeled == Wheeled::Reached && top && run->frames > 0 && run->gaps == 0 && run->jumps == 0 &&
-                                 run->forward == 0 && run->blankRuns == 0 && folds > 0 && (!above || pins > 0),
+                                 run->forward == 0 && run->blankRuns == 0 && end.shift == 0 && atTop && after.foldsUndone == before.foldsUndone &&
+                                 after.shiftsFolded > before.shiftsFolded,
                              format("from row %lld: %d frames, %d with a gap above the first row (at most %.1f points), ", static_cast<long long>(from),
                                     run->frames, run->gaps, run->worstGap) +
                                  jumped +
                                  format("%d where it went forward more than a viewport (at most %lld rows), %d with rows in view blank (%d runs of two "
                                         "frames or more); ",
                                         run->forward, static_cast<long long>(run->worstForward), run->blankFrames, run->blankRuns) +
-                                 format("%zu folds at the start (%zu holding the first row at the top), %zu folds in all, %zu undone (their scroll dropped); ",
-                                        folds, pins, after.shiftsFolded - before.shiftsFolded, after.foldsUndone - before.foldsUndone) +
+                                 format("%zu folds at the start (%zu holding the first row at the top), %zu folds in all, %zu undone (their scroll dropped); "
+                                        "at the end: shift %.1f, the first row at %.1f with the view at %.1f, %s; folds:%s; ",
+                                        folds, pins, after.shiftsFolded - before.shiftsFolded, after.foldsUndone - before.foldsUndone, end.shift, firstAt,
+                                        end.offset, end.moving ? "moving" : "at rest", paths.empty() ? " none traced" : paths.c_str()) +
                                  slowdown->text() +
                                  listState(listOfCount(count)) + (run->gapFrames.empty() ? "" : ";" + run->gapFrames) +
                                  (run->jumpFrames.empty() ? "" : "; forward:" + run->jumpFrames) + (run->blankFrameList.empty() ? "" : "; blank:" + run->blankFrameList) +

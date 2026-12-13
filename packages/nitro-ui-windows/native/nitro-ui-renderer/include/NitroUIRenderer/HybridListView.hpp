@@ -311,8 +311,8 @@ private:
   bool foldAtStart(bool scroll = true);
   /** foldAtStart for a change made outside the view's events (a bind, a resize): without scrolling while the view moves. */
   bool foldAtStartNow();
-  /** The content's start goes back to its place; the view goes with the rows (`keepView`) or stays. */
-  void foldShift(bool keepView);
+  /** The content's start goes back to its place; the view goes with the rows (`keepView`) or stays. `why` is for the trace. */
+  void foldShift(bool keepView, const char* why);
   /** Moves the content's start and the rows by `delta`, not the view. */
   void moveStart(double delta);
   /** The first offset after the user moved the view while a fold's scroll was on its way: undoes it if it did not land. */
