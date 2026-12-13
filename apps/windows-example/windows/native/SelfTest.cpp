@@ -8108,9 +8108,11 @@ private:
           waitUntil(
               [seen] { return seen->scroller.IsLoaded() && listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
               [this, done, name, shown, error, seen](bool loaded) {
-              // Loaded and laid out: at rest, nothing held, once its handlers and a layout's ViewChanged ran.
+              // Loaded and laid out: at rest, nothing held, once its handlers and a layout's ViewChanged ran. A motion that
+              // starts once it is back (a layout's ViewChanged, a late tick) ends at rest after its quiet rest checks: the
+              // wait is sized from them, as the other rest checks' waits are.
               waitUntilFor(
-                  1000,
+                  restChecksWithin(ListView::kQuietChecks + 2),
                   [] {
                     auto* list = listOfCount(302);
                     return list == nullptr || (!list->metrics().moving && !list->metrics().inputAhead);
