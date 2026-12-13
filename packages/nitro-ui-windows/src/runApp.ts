@@ -34,7 +34,12 @@ export function effectiveServerURL(serverURL: string | undefined, env: Record<st
   return url === undefined || url === '' ? devServerURL(DEFAULT_DEV_SERVER_PORT) : url
 }
 
-/** An http or https URL with a host, as the app's dev loader accepts. */
+/**
+ * A dev server address the app's dev loader accepts (`serverURL` in nitro-ui-dev's DevHttp.cpp): an http or https URL
+ * with a host, and optionally a path the server's files are under, with or without a trailing slash. Not one with a
+ * user name or password (`http://127.0.0.1:8081@other.example` is other.example), a query or a fragment, even an empty
+ * one: the app joins its scripts' paths to the address.
+ */
 export function parseServerURL(serverURL: string): URL {
   let url: URL | undefined
   try {
@@ -45,7 +50,20 @@ export function parseServerURL(serverURL: string): URL {
   if (url === undefined || (url.protocol !== 'http:' && url.protocol !== 'https:') || url.hostname === '') {
     throw new Error(`Invalid dev server URL "${serverURL}". Pass an http URL such as --server ${devServerURL(DEFAULT_DEV_SERVER_PORT)}.`)
   }
+  // As written, not as parsed: `new URL` drops an empty query or fragment and an empty user name.
+  const authority = /^\s*[a-z][a-z0-9+.-]*:\/\/([^/]*)/i.exec(serverURL)?.[1] ?? ''
+  if (url.username !== '' || url.password !== '' || authority.includes('@') || /[?#]/.test(serverURL)) {
+    throw new Error(
+      `Invalid dev server URL "${serverURL}": a server address has no user name, password, query or fragment. ` +
+        `Pass one such as --server ${devServerURL(DEFAULT_DEV_SERVER_PORT)}.`,
+    )
+  }
   return url
+}
+
+/** The URL of the dev server's `path`, joined as the app joins it: under the address's own path, if it has one. */
+export function serverFileURL(serverURL: string, path: string): URL {
+  return new URL(`${parseServerURL(serverURL).href.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`)
 }
 
 /**
@@ -53,7 +71,7 @@ export function parseServerURL(serverURL: string): URL {
  * port, so a server that has not begun to listen yet is told apart from one that is not there.
  */
 export async function assertDevServerReachable(serverURL: string, starting: () => Promise<boolean | undefined> = async () => false): Promise<void> {
-  const probeURL = new URL('/client.js', parseServerURL(serverURL))
+  const probeURL = serverFileURL(serverURL, 'client.js')
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 1500)
   try {

@@ -4,7 +4,7 @@ import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serveOnHost } from '../src/loopbackServer'
-import { assertDevServerReachable, effectiveServerURL, launchArguments, openFreshLog, parseServerURL } from '../src/runApp'
+import { assertDevServerReachable, effectiveServerURL, launchArguments, openFreshLog, parseServerURL, serverFileURL } from '../src/runApp'
 import { assertPortAvailable, followAppLog, requestedPort } from '../src/start'
 import { devServerURL, launchCommand, launchKeys } from '../src/startKeys'
 
@@ -170,6 +170,48 @@ describe('run against the dev server', () => {
     expect(() => parseServerURL('ftp://127.0.0.1')).toThrow(/Invalid dev server URL/)
     expect(() => parseServerURL('127.0.0.1:8081')).toThrow(/Invalid dev server URL/)
     expect(() => parseServerURL('file:///C:/app.js')).toThrow(/Invalid dev server URL/)
+  })
+
+  test('takes the server addresses the app takes, and refuses those it refuses', () => {
+    // As DevLoopTest.cpp's launcher check of the app's own parser.
+    for (const accepted of ['http://127.0.0.1:8081', 'http://127.0.0.1:8081/', 'HTTP://localhost:8081', 'https://dev.example:8443/app/', 'http://[::1]:8081']) {
+      expect(() => parseServerURL(accepted)).not.toThrow()
+    }
+    for (const refused of [
+      'http://127.0.0.1:8081@other.example',
+      'http://user@127.0.0.1:8081',
+      'http://user:secret@127.0.0.1:8081',
+      'http://@127.0.0.1:8081',
+      'http://127.0.0.1:8081/?platform=ios',
+      'http://127.0.0.1:8081/?x',
+      'http://127.0.0.1:8081?',
+      'http://127.0.0.1:8081#top',
+      'http://127.0.0.1:8081/#',
+    ]) {
+      expect(() => parseServerURL(refused)).toThrow(/Invalid dev server URL .*no user name, password, query or fragment/)
+    }
+  })
+
+  test("joins a script's path under the server's own path, as the app does", () => {
+    expect(serverFileURL('http://127.0.0.1:8081', 'client.js').href).toBe('http://127.0.0.1:8081/client.js')
+    expect(serverFileURL('http://127.0.0.1:8081/', 'client.js').href).toBe('http://127.0.0.1:8081/client.js')
+    expect(serverFileURL('https://dev.example:8443/app/', 'client.js').href).toBe('https://dev.example:8443/app/client.js')
+    expect(serverFileURL('https://dev.example:8443/app', '/client.js').href).toBe('https://dev.example:8443/app/client.js')
+    expect(serverFileURL('http://[::1]:8081', 'client.js').href).toBe('http://[::1]:8081/client.js')
+  })
+
+  test('probes a server with a path prefix under that prefix', async () => {
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: (request) => new Response('', { status: new URL(request.url).pathname === '/app/client.js' ? 200 : 404 }),
+    })
+    try {
+      await expect(assertDevServerReachable(`http://127.0.0.1:${server.port}/app/`)).resolves.toBeUndefined()
+      await expect(assertDevServerReachable(`http://127.0.0.1:${server.port}`)).rejects.toThrow(/Dev server is not running/)
+    } finally {
+      server.stop(true)
+    }
   })
 
   test('passes the server to a Debug app, nothing to a Release one', () => {

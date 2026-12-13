@@ -1094,9 +1094,13 @@ private:
         {"127.0.0.1:8081/", "http://127.0.0.1:8081"},
         {"HTTP://localhost:8081", "http://localhost:8081"},
         {"https://dev.example:8443/app/", "https://dev.example:8443/app"},
+        {"http://127.0.0.1:8081", "http://127.0.0.1:8081"},
+        {"http://[::1]:8081", "http://[::1]:8081"},
         {"http://127.0.0.1:8081@other.example", std::nullopt},
+        {"http://user@127.0.0.1:8081", std::nullopt},
         {"http://user:secret@127.0.0.1:8081", std::nullopt},
         {"http://127.0.0.1:8081/?platform=ios", std::nullopt},
+        {"http://127.0.0.1:8081/?x", std::nullopt},
         {"http://127.0.0.1:8081#top", std::nullopt},
         {"ftp://127.0.0.1:8081", std::nullopt},
     };
@@ -1107,7 +1111,7 @@ private:
         wrong += (wrong.empty() ? "" : "; ") + input + " -> " + got.value_or("refused") + " (expected " + expected.value_or("refused") + ")";
       }
     }
-    record("launcher: server addresses with a user name, a query or a fragment are refused", wrong.empty(),
+    record("launcher: server addresses with a user name, a query or a fragment are refused, and [::1], a path and a trailing slash are taken", wrong.empty(),
            wrong.empty() ? format("%zu addresses as expected", cases.size()) : wrong);
     done();
   }
