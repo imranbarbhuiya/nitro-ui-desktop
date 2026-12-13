@@ -6879,7 +6879,13 @@ private:
       ListView::setTrace(nullptr);
       if (frames.value != 0) {
         winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(frames);
+        frames = {};
       }
+    }
+
+    // The trace sink and the frame handler hold this log's address: neither outlives it.
+    ~FoldLog() {
+      stop();
     }
 
     /** The notches that moved the rows by other than most did: each with what the list decided during it. */
@@ -7039,6 +7045,8 @@ private:
     // screen. No row may slide (a slide from its old place in the content would throw it by the shift and back).
     const std::string name = "list: an animated snapshot at rest folds the list's shift with the view and slides no row: the rows in view stay where they "
                              "are on screen";
+    // Animated whatever the system setting (the slide it checks for exists only then), and whatever a step before set.
+    HybridAnimator::overrideAnimationsEnabled(true);
     sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
       if (auto* list = listOfCount(302)) {
         list->scrollTo(0.5 * list->metrics().maxOffset, false);
@@ -7589,7 +7597,11 @@ private:
     // Rows of 64 points estimated at 150, from row 6: the rows above measure shorter as Page Up (the ScrollViewer's own
     // motion) brings them in, which moves the content's start below the view's top. No frame of the pages up to the start
     // shows a gap above the first row (the list holds it at the top in the frame that bound it), and the list ends at the
-    // start, the first row at its top and no shift left.
+    // start, the first row at its top and no shift left. Each frame is looked at twice: as XAML renders it, and right
+    // after the list handled its ViewChanging (a handler added after the list's runs after it), in the list's own
+    // coordinates: where the list leaves a gap it would fix only later in the frame, the first look would not see it.
+    // It checks what shows, not which of the list's holds made it so: with the hold in the same ViewChanging taken out
+    // (the second foldAtStart there), no look saw a gap either (the view's next event held the first row first).
     const std::string name = "list: Page Up to the start over rows that measure shorter than estimated shows no gap above the first row in any frame, "
                              "and ends with the first row at the top";
     sceneKindStart(6, 300, 20'000, [this, done, name](bool shown, std::string error) {
@@ -7614,6 +7626,12 @@ private:
               double worst = 0;
               std::string worstAt;
               winrt::event_token token{};
+              /** Right after the list's ViewChanging handler: the events seen, those with the first row in view, the worst gap. */
+              int changing = 0;
+              int changingAtStart = 0;
+              double worstChanging = 0;
+              std::string worstChangingAt;
+              winrt::Microsoft::UI::Xaml::Controls::ScrollViewer::ViewChanging_revoker viewChanging;
             };
             auto frames = std::make_shared<Frames>();
             frames->token = winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering([frames](auto&&, auto&&) {
@@ -7634,6 +7652,25 @@ private:
                 frames->worstAt = format("%.1f points at offset %.1f, shift %.1f%s", gap, metrics.offset, metrics.shift, metrics.moving ? ", moving" : "");
               }
             });
+            if (list != nullptr) {
+              frames->viewChanging = list->native().scroller.ViewChanging(winrt::auto_revoke, [frames](auto&&, auto&&) {
+                auto* list = listOfCount(300);
+                if (list == nullptr) {
+                  return;
+                }
+                ++frames->changing;
+                const auto metrics = list->metrics();
+                if (metrics.firstVisible != 0 || list->cellAt(0) == nullptr) {
+                  return;
+                }
+                ++frames->changingAtStart;
+                const double gap = list->cellOffset(0) - metrics.offset;
+                if (gap > frames->worstChanging) {
+                  frames->worstChanging = gap;
+                  frames->worstChangingAt = format("%.1f points at offset %.1f, shift %.1f", gap, metrics.offset, metrics.shift);
+                }
+              });
+            }
             const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
             auto presses = std::make_shared<int>(0);
             auto press = std::make_shared<std::function<void()>>();
@@ -7660,14 +7697,16 @@ private:
                       return;
                     }
                     winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(frames->token);
+                    frames->viewChanging.revoke();
                     const double top = list == nullptr ? NAN : list->native().scroller.TransformToVisual(AppHost::rootView()->native().element).TransformPoint({0, 0}).Y;
                     const double first = list == nullptr ? NAN : shownAt(*list, 0) - top;
                     record(name,
-                           shown && placed && focused && stopped && startShift != 0 && frames->atStart > 0 && frames->worst < 0.5 && metrics.offset < 0.5 &&
-                               std::abs(first) < 0.5 && metrics.shift == 0,
-                           format("from %.1f (shift %.1f), %d presses; %d frames, %d with the first row in view; worst gap above it %s; at the end the first row "
-                                  "%.1f points below the top; ",
-                                  start, startShift, *presses, frames->seen, frames->atStart, frames->worstAt.empty() ? "none" : frames->worstAt.c_str(), first) +
+                           shown && placed && focused && stopped && startShift != 0 && frames->atStart > 0 && frames->worst < 0.5 && frames->changingAtStart > 0 &&
+                               frames->worstChanging < 0.5 && metrics.offset < 0.5 && std::abs(first) < 0.5 && metrics.shift == 0,
+                           format("from %.1f (shift %.1f), %d presses; %d frames, %d with the first row in view; worst gap above it %s; right after the list's "
+                                  "ViewChanging: %d events, %d with the first row in view, worst gap %s; at the end the first row %.1f points below the top; ",
+                                  start, startShift, *presses, frames->seen, frames->atStart, frames->worstAt.empty() ? "none" : frames->worstAt.c_str(),
+                                  frames->changing, frames->changingAtStart, frames->worstChangingAt.empty() ? "none" : frames->worstChangingAt.c_str(), first) +
                                listState(list) + error + waited(placed && stopped) + failureDetail(focused, unready));
                     *press = nullptr;
                     done();
@@ -7773,7 +7812,9 @@ private:
     // kept through the motion, and the notches with one move the rows in view by the same distance. A row inserted above
     // the view, one above it of another type, and one above it of another size do not: the list folds the shift with the
     // view, a scroll of its own during the motion (how far those notches moved the rows is in the detail: the scroll cuts
-    // the wheel's motion short).
+    // the wheel's motion short). Each of those changes comes with a new version as well: the data source gives a row of
+    // another type another id (its type is part of it) and a row of another size a new version (changed dimensions
+    // always update a row), so a change of type or size alone, with the version kept, cannot come from the app.
     const std::string name = "list: snapshots during a wheel notch keep the shift only while the rows down to the view are kept (not with a row inserted, "
                              "retyped or resized above it), and the notches that keep it move the rows in view by the same distance";
     sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
