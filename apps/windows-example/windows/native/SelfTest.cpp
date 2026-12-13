@@ -1019,6 +1019,7 @@ public:
         {"listFoldNotch", [this](Done done) { checkListFoldNotch(false, std::move(done)); }},
         {"listFoldNotchSnapshots", [this](Done done) { checkListFoldNotch(true, std::move(done)); }},
         {"listSnapshotAtRest", [this](Done done) { checkListSnapshotAtRest(std::move(done)); }},
+        {"listQuietChecksInARow", [this](Done done) { checkListQuietChecksInARow(std::move(done)); }},
         {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
         {"listNotchChanges", [this](Done done) { checkListNotchChanges(std::move(done)); }},
         {"listSnapshotShift", [this](Done done) { checkListSnapshotShift(std::move(done)); }},
@@ -6953,6 +6954,90 @@ private:
                     done();
                   });
             });
+          });
+    });
+  }
+
+  /** The scene list of rows 64 points tall estimated at 24, at rest in its middle with a shift (rows above measured taller). */
+  void middleWithShift(std::function<void(bool, std::string, bool)> then) {
+    sceneKindStart(7, 302, 20'000, [this, then](bool shown, std::string error) {
+      if (auto* list = listOfCount(302)) {
+        list->scrollTo(0.5 * list->metrics().maxOffset, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(302);
+            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20 && !list->metrics().fillScheduled;
+          },
+          [this, then, shown, error](bool middle) {
+            scrollUpToShift(302, 150, 6, [then, shown, error, middle](bool shifted) { then(shown, error, middle && shifted); });
+          });
+    });
+  }
+
+  void checkListQuietChecksInARow(Done done) {
+    // The list's handlers driven in the order a slow machine delivers them: the wheel's input, then no frame for three rest
+    // checks (450 ms), then the motion's first frame, then a stall of one rest check in the middle of the motion. Only rest
+    // checks in a row with no view event between them end a motion: the stall is the first of a new count, and the
+    // motion goes on to its final ViewChanged. (Ended there, a fold at rest could scroll inside the motion, or the next
+    // snapshot fold instead of keeping the shift.)
+    const std::string name = "list: a motion ends at rest only after rest checks in a row with no view event between them: three quiet checks before its "
+                             "first frame and a stall after it do not end it";
+    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
+      auto* list = listOfCount(302);
+      if (list == nullptr) {
+        record(name, false, "no list; " + error);
+        done();
+        return;
+      }
+      const auto before = ListView::stats();
+      list->userScrolled();
+      waitUntilFor(
+          2000,
+          [] {
+            auto* list = listOfCount(302);
+            return list == nullptr || list->metrics().quietChecks >= 3 || !list->metrics().moving;
+          },
+          [this, done, name, shown, error, ready, before](bool quiet) {
+            auto* list = listOfCount(302);
+            if (list == nullptr) {
+              record(name, false, "no list; " + error);
+              done();
+              return;
+            }
+            const auto waiting = list->metrics();
+            // The motion's first frame, at the offset the view has.
+            list->viewChanging(0, waiting.offset, false, false);
+            const int afterFrame = list->metrics().quietChecks;
+            // A stall: one rest check with no view event.
+            waitUntilFor(
+                1000,
+                [checks = afterFrame] {
+                  auto* list = listOfCount(302);
+                  return list == nullptr || list->metrics().quietChecks > checks || !list->metrics().moving;
+                },
+                [this, done, name, shown, error, ready, before, quiet, waiting, afterFrame](bool stalled) {
+                  auto* list = listOfCount(302);
+                  if (list == nullptr) {
+                    record(name, false, "no list; " + error);
+                    done();
+                    return;
+                  }
+                  const auto mid = list->metrics();
+                  const auto during = ListView::stats();
+                  // The motion's end, as the ScrollViewer reports it.
+                  list->viewChanged(0, mid.offset, true);
+                  const auto ended = list->metrics();
+                  record(name,
+                         shown && ready && quiet && stalled && waiting.moving && waiting.quietChecks == 3 && afterFrame == 0 && mid.moving &&
+                             during.motionsEndedAtRest == before.motionsEndedAtRest && !ended.moving,
+                         format("before the first frame: %s, %d quiet checks; after it: %d; after the stall: %s, %d quiet checks, %zu motions ended at rest; "
+                                "after the final ViewChanged: %s; ",
+                                waiting.moving ? "moving" : "not moving", waiting.quietChecks, afterFrame, mid.moving ? "moving" : "not moving", mid.quietChecks,
+                                during.motionsEndedAtRest - before.motionsEndedAtRest, ended.moving ? "moving" : "not moving") +
+                             listState(list) + error + waited(ready && quiet && stalled));
+                  done();
+                });
           });
     });
   }

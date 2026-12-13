@@ -132,8 +132,13 @@ public:
     size_t staleRows = 0;
     /** Row renders a sync may still do in this turn of the UI thread (a full budget once the turn is over). */
     int bindBudget = 0;
-    /** The ScrollViewer moves (a ViewChanging came, and no final ViewChanged since). */
+    /**
+     The view moves, or the user's input is about to move it: from the input or a ViewChanging to the final ViewChanged,
+     or to the rest check that found the view still long enough.
+     */
     bool moving = false;
+    /** Rest checks in a row that found the view still. */
+    int quietChecks = 0;
     /** The offset a programmatic scroll asked for that has not landed, or NaN. */
     double pendingOffset = NAN;
     /** A fold's scroll on its way: where it goes, and the shift it folded (NaN and 0 when none). */
@@ -206,6 +211,8 @@ public:
     size_t fillsUpgraded = 0;
     /** Snapshots applied during a motion that kept the shift (the rows down to the view unchanged): no scroll. */
     size_t shiftsKept = 0;
+    /** Motions the rest check ended (no final ViewChanged came: a wheel at the wall, a ScrollViewer gone mid-motion). */
+    size_t motionsEndedAtRest = 0;
   };
   static Stats stats();
   static void resetSyncTiming();

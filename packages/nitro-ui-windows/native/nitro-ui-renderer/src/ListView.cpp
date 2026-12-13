@@ -1380,6 +1380,8 @@ void HybridListView::viewChanging(double x, double y, bool towardStart, bool tow
   trace("changing to %.1f%s", _horizontal ? x : y, _pendingOffset.has_value() ? " (a scroll pending)" : "");
   _moving = true;
   ++_viewEvents;
+  // The view moves: the rest checks start counting again (restCheck counts them in a row).
+  _quietChecks = 0;
   armRestCheck();
   if (_pendingOffset.has_value()) {
     return;
@@ -1414,6 +1416,7 @@ void HybridListView::viewChanged(double x, double y, bool final) {
     _moving = false;
     _quietChecks = 0;
   } else {
+    _quietChecks = 0;
     armRestCheck();
   }
   if (_pendingOffset.has_value()) {
@@ -1561,6 +1564,7 @@ void HybridListView::restCheck() {
 
 void HybridListView::endMotion() {
   trace("motion over without a final view event");
+  ++listStats.motionsEndedAtRest;
   _moving = false;
   _quietChecks = 0;
   // As at a final ViewChanged.
@@ -2483,6 +2487,7 @@ HybridListView::Metrics HybridListView::metrics() const {
   metrics.fillUrgent = _fillScheduled && _fillUrgent;
   metrics.bindBudget = _turnArmed ? _bindBudget : kMaxBindsPerTurn;
   metrics.moving = _moving;
+  metrics.quietChecks = _quietChecks;
   metrics.pendingOffset = _pendingOffset.value_or(NAN);
   if (_foldInFlight.has_value() && !_foldInFlight->dropped.empty()) {
     metrics.foldTarget = _foldInFlight->target;
