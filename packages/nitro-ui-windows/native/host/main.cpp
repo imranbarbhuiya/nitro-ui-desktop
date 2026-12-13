@@ -4,8 +4,8 @@
 // and its Window in code (no .xaml, no resources.pri), and runs the app's JS bundle on the UI thread.
 //
 //   <App>.exe            runs main.hbc + the compiled-in framework (Release), or in Debug loads the app from a dev server
-//                        (`-NitroUIDevServerURL <url>`, else the last one used, else http://127.0.0.1:8081; see
-//                        nitro-ui-dev). `-NitroUITestRun YES` neither saves the bundle nor remembers the server.
+//                        (`-NitroUIDevServerURL <url>`, else the last one the app ran from, else
+//                        http://127.0.0.1:8081; see nitro-ui-dev). `-NitroUITestRun YES` neither saves the bundle nor remembers the server.
 //   <App>.exe -NitroUINoDevServer YES   (Debug) runs main.js next to the exe instead.
 //   <App>.exe --probe    runs a built-in script that checks the runtime without a window, prints NITRO_PROBE_RESULT and exits.
 //

@@ -1023,6 +1023,9 @@ private:
   /**
    Two console errors in one turn, logged from the app's sheet with its field focused: the second draws the error sheet
    again before the first one's first layout, and the sheet still takes the focus (Escape dismisses it, not the app's).
+   A regression check: over the app's window the sheet takes the focus at once, before its first layout, so this passes
+   without the focus the sheet asks for again at a redraw. That is for a sheet drawn into a launcher window made in the
+   same call, which happened only while a runtime was torn down, where errors are now dropped.
    */
   void checkTwoErrorsOverAppSheet(Done done) {
     until(
@@ -1047,7 +1050,8 @@ private:
                       record("errors: two console errors in one turn over an app sheet: the error sheet takes the focus, and Escape dismisses it only",
                              fieldFocused.ok && inField && shown && logged == 2 && sheetFocused && closed && sheet.ok,
                              fieldFocused.detail + ", " + std::to_string(logged) + " errors logged, " + (shown ? "sheet shown" : "no sheet") + ", focus \"" + inSheet +
-                                 "\", " + (closed ? "dismissed by Escape" : "still shown") + ", " + sheet.detail);
+                                 "\", " + (closed ? "dismissed by Escape" : "still shown") + ", " + sheet.detail +
+                                 " (a regression check: over the app's window the sheet takes the focus at once)");
                       dev::errors::hide();
                       invoke(L"Close probe sheet", [this, done](Seen) {
                         until([](Uia& uia) -> Seen {
@@ -1287,13 +1291,17 @@ private:
           auto error = uia.byId(L"DevLauncherError");
           const bool loading = uia.byId(L"DevLoading") != nullptr;
           const std::string text = error == nullptr ? std::string() : Uia::name(*error);
-          return {text.find("the download could not start") != std::string::npos && !loading && !dev::loadInFlight(),
-                  "error \"" + text + "\"" + (loading ? ", loading indicator shown" : "") + (dev::loadInFlight() ? ", a load in flight" : "")};
+          return {text.find("the download could not start") != std::string::npos && !loading,
+                  "error \"" + text + "\"" + (loading ? ", loading indicator shown" : "")};
         },
         [this, done, loads](Seen seen) {
-          record("launcher: a download whose thread cannot start ends the load with the error, and no loading indicator stays",
-                 seen.ok && dev::loadsStarted() == loads + 1, seen.detail + ", " + std::to_string(dev::loadsStarted() - loads) + " load started");
-          done();
+          // The dev loader's state is the UI thread's: read here, not on the UI Automation thread.
+          waitFor([] { return !dev::loadInFlight(); }, [this, done, loads, seen](bool settled) {
+            record("launcher: a download whose thread cannot start ends the load with the error, and no loading indicator stays",
+                   seen.ok && settled && dev::loadsStarted() == loads + 1,
+                   seen.detail + (settled ? "" : ", a load in flight") + ", " + std::to_string(dev::loadsStarted() - loads) + " load started");
+            done();
+          });
         });
   }
 

@@ -55,7 +55,13 @@ public:
   /** The view tree with native frames, window frames and Starlight's frames, as JSON (the `dump` test step). */
   static std::string dumpViews();
 
-  /** Closes the window; the process exits with `code` after the runtime was torn down. */
+  /**
+   The process exits with `code` after the runtime was torn down. With a root window, the call closes it. Without one
+   (from the bundle's top level, the root callback or an onStarted hook, or in a Debug app that shows the dev server
+   launcher or a build error), the call returns and the code that called it goes on, JS included, until the current
+   task returns; the teardown runs after it, and no window shows meanwhile. An error the bundle throws after the call is
+   noted, not reported as a failed launch.
+   */
   static void exit(int code);
   /**
    Runs `hook` on the UI thread after the runtime was destroyed and every view released its XAML, just before the

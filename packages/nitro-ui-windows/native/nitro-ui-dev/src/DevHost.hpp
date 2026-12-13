@@ -49,8 +49,9 @@ public:
   /** Whether this launch loads its JS from a dev server: Debug builds do, unless launched with `-NitroUINoDevServer YES`. */
   static bool enabled();
   /**
-   Loads from the server `-NitroUIDevServerURL <url>` (or `NITRO_DEV_SERVER_URL`) names, else the last one used, else
-   http://127.0.0.1:8081, showing the dev server launcher when that fails.
+   Loads from the server `-NitroUIDevServerURL <url>` (or `NITRO_DEV_SERVER_URL`) names, else the last one the app ran
+   from (one that never answered is not remembered), else http://127.0.0.1:8081, showing the dev server launcher when
+   that fails.
    */
   static void start(DevHostDelegate delegate);
   /**
