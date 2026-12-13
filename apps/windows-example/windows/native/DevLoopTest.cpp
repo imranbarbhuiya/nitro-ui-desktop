@@ -34,6 +34,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -821,6 +822,14 @@ private:
    and its toast go with it.
    */
   void checkAppReloadClearsErrors(Done done) {
+    // An error the old runtime reports while it is torn down (from a runtime teardown hook, which runs then) goes too.
+    // The hook stays registered (they all do): it reports only when the flag asks it to.
+    auto reportAtTeardown = std::make_shared<bool>(false);
+    margelo::nitro::windows::addRuntimeTeardownHook([reportAtTeardown] {
+      if (std::exchange(*reportAtTeardown, false)) {
+        dev::errors::show("Dev loop probe error while the old runtime is torn down", "Console Error");
+      }
+    });
     dev::errors::show("Dev loop probe error before the app's reload", "Console Error");
     dev::errors::showBuildError("Dev loop probe build error before the app's reload", "Syntax Error");
     dev::ui::showToast(L"Dev loop probe toast", "wifi.slash", nullptr);
@@ -830,13 +839,15 @@ private:
           const bool toast = uia.byId(L"DevToast") != nullptr;
           return {sheet != nullptr && toast, std::string(sheet != nullptr ? "sheet \"" + Uia::name(*sheet) + "\"" : "no sheet") + (toast ? ", toast" : ", no toast")};
         },
-        [this, done](Seen shown) {
+        [this, done, reportAtTeardown](Seen shown) {
           const size_t reloads = AppHost::reloadCount();
+          *reportAtTeardown = true;
           dev::DevSession::reload();
           waitFor(
               [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr && !dev::ui::isReloading(); },
-              [this, done, shown](bool reloaded) {
-                openDevTab([this, done, shown, reloaded](Seen tab) {
+              [this, done, shown, reportAtTeardown](bool reloaded) {
+                const bool reported = !*reportAtTeardown;
+                openDevTab([this, done, shown, reloaded, reported](Seen tab) {
                   runUia(
                       [](Uia& uia) -> Seen {
                         if (uia.roots.empty()) {
@@ -848,10 +859,11 @@ private:
                         return {!sheet && !banner && !toast, std::string(sheet ? "sheet shown" : "no sheet") + (banner ? ", banner shown" : ", no banner") +
                                                                  (toast ? ", toast shown" : ", no toast")};
                       },
-                      [this, done, shown, reloaded, tab](Seen after) {
-                        record("dev loop: the app's own reload clears the old runtime's errors, build error and toast",
-                               shown.ok && reloaded && tab.ok && after.ok && !dev::errors::sheetVisible(),
-                               "before: " + shown.detail + "; after: " + after.detail);
+                      [this, done, shown, reloaded, tab, reported](Seen after) {
+                        record("dev loop: the app's own reload clears the old runtime's errors, build error and toast, and what it reports while it is torn down",
+                               shown.ok && reloaded && reported && tab.ok && after.ok && !dev::errors::sheetVisible(),
+                               "before: " + shown.detail + "; " + (reported ? "an error reported during the teardown" : "the teardown hook did not run") +
+                                   "; after: " + after.detail);
                         dev::errors::hide();
                         done();
                       });

@@ -295,6 +295,8 @@ void tearDownRuntime() {
     ui::hideToast();
     ui::detachAppWindow();
     s.delegate.tearDown();
+    // And what it reported while it was torn down (its teardown hooks, its views going), which would show over the new app.
+    errors::hide();
   }
   removeScripts(std::exchange(s.scriptsInUse, {}));
   removeScripts(std::exchange(s.leftovers, {}));
