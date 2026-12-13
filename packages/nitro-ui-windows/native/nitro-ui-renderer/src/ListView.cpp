@@ -779,10 +779,21 @@ void HybridListView::restoreAfterReparent(const Reparent& kept) {
 }
 
 void HybridListView::scrollerUnloaded() {
-  // Out of the tree: no rest check runs for a view no one sees (scrollerLoaded starts over).
+  // Moved within one turn (a reparent), XAML can raise Unloaded after the new Loaded: the ScrollViewer is in the tree
+  // then, and a motion started since keeps its rest check.
+  if (_native->scroller.IsLoaded()) {
+    trace("unloaded after it was loaded again: nothing stops");
+    return;
+  }
+  // Out of the tree: no rest check runs for a view no one sees, and its motion is over (scrollerLoaded starts over).
   if (const auto& rest = listNative(*_native).rest) {
     rest.Stop();
   }
+  _moving = false;
+  _inputAhead = false;
+  _manipulating = false;
+  _scrollBarHeld = false;
+  _endHeld = false;
 }
 
 void HybridListView::scrollerLoaded() {

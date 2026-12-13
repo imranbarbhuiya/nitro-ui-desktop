@@ -1048,6 +1048,7 @@ public:
         {"listStaleFinalBeforeKey", [this](Done done) { checkListStaleFinalBeforeKey(std::move(done)); }},
         {"listEndGrowsInMotion", [this](Done done) { checkListEndGrowsInMotion(std::move(done)); }},
         {"listUnmountMidGesture", [this](Done done) { checkListUnmountMidGesture(std::move(done)); }},
+        {"listReparentSameTurn", [this](Done done) { checkListReparentSameTurn(std::move(done)); }},
         {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
         {"listNotchChanges", [this](Done done) { checkListNotchChanges(std::move(done)); }},
         {"listSnapshotShift", [this](Done done) { checkListSnapshotShift(std::move(done)); }},
@@ -7731,6 +7732,31 @@ private:
     AppHost::after(interval, [this, count, left, interval, then, moving] { inputStream(count, left - 1, interval, then, false, moving); });
   }
 
+  /** The scene list's view taken out of its parent panel (its ScrollViewer leaves the tree; the list stays), and put back. */
+  struct ListTakenOut {
+    winrt::Microsoft::UI::Xaml::Controls::Panel parent{nullptr};
+    winrt::Microsoft::UI::Xaml::UIElement element{nullptr};
+    uint32_t index = 0;
+
+    bool takeOut(ListView& list) {
+      namespace mux = winrt::Microsoft::UI::Xaml;
+      element = list.native().element;
+      parent = mux::Media::VisualTreeHelper::GetParent(element).try_as<mux::Controls::Panel>();
+      if (parent == nullptr || !parent.Children().IndexOf(element, index)) {
+        return false;
+      }
+      parent.Children().RemoveAt(index);
+      return true;
+    }
+
+    void putBack() {
+      if (parent != nullptr) {
+        parent.Children().InsertAt(index, element);
+        parent = nullptr;
+      }
+    }
+  };
+
   void checkListUnmountMidGesture(Done done) {
     // A touch drag on the scene list, held after it moved, and the list unmounted (its scene hidden) while the finger is
     // still down; then the finger lifts. Which of the ScrollViewer's events come, before the unmount and after it, is in
@@ -7816,6 +7842,71 @@ private:
           });
         });
       });
+    });
+  }
+
+  void checkListReparentSameTurn(Done done) {
+    // The list's view taken out and put back in one turn of the UI thread: in which order XAML raises the ScrollViewer's
+    // Unloaded and Loaded is in the detail. The user's input starts a motion in the Loaded handler (one added after the
+    // list's): if Unloaded comes after it, the ScrollViewer is in the tree then, and the motion keeps its rest check and
+    // ends at rest (a stopped rest check would leave the list moving for good).
+    const std::string name = "list: taken out and put back in one turn, the list keeps the rest check of a motion started at its Loaded, and the motion ends "
+                             "at rest (the order of Unloaded and Loaded is in the detail)";
+    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+      auto* list = listOfCount(302);
+      if (list == nullptr) {
+        record(name, false, "no list; " + error);
+        done();
+        return;
+      }
+      namespace mux = winrt::Microsoft::UI::Xaml;
+      struct Seen {
+        std::string order;
+        bool inputSent = false;
+        mux::FrameworkElement::Unloaded_revoker unload;
+        mux::FrameworkElement::Loaded_revoker load;
+      };
+      auto seen = std::make_shared<Seen>();
+      std::weak_ptr<Seen> weak = seen;
+      auto scroller = list->native().scroller;
+      seen->unload = scroller.Unloaded(winrt::auto_revoke, [weak](auto&&, auto&&) {
+        if (auto seen = weak.lock()) {
+          seen->order += seen->order.empty() ? "Unloaded" : ", Unloaded";
+        }
+      });
+      seen->load = scroller.Loaded(winrt::auto_revoke, [weak](auto&&, auto&&) {
+        auto seen = weak.lock();
+        auto* list = listOfCount(302);
+        if (seen == nullptr) {
+          return;
+        }
+        seen->order += seen->order.empty() ? "Loaded" : ", Loaded";
+        if (list != nullptr && !seen->inputSent) {
+          seen->inputSent = true;
+          list->userScrolled();
+        }
+      });
+      const auto before = ListView::stats();
+      ListTakenOut taken;
+      const bool out = taken.takeOut(*list);
+      taken.putBack();
+      waitUntilFor(
+          restChecksWithin(ListView::kQuietChecks + 2),
+          [seen, before] {
+            auto* list = listOfCount(302);
+            return list == nullptr || (seen->inputSent && !list->metrics().moving);
+          },
+          [this, done, name, shown, error, seen, before, out](bool ended) {
+            seen->unload.revoke();
+            seen->load.revoke();
+            auto* list = listOfCount(302);
+            const auto after = ListView::stats();
+            record(name, shown && out && seen->inputSent && ended && list != nullptr && after.motionsEndedAtRest > before.motionsEndedAtRest,
+                   format("events: %s; input at Loaded %s; the motion %s (%zu ended at rest); ", seen->order.empty() ? "none" : seen->order.c_str(),
+                          seen->inputSent ? "sent" : "not sent", ended ? "ended" : "still on", after.motionsEndedAtRest - before.motionsEndedAtRest) +
+                       listState(list) + error + waited(ended));
+            done();
+          });
     });
   }
 

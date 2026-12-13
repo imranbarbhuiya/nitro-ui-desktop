@@ -97,7 +97,7 @@ public:
   void userScrolled(ScrollInput input = ScrollInput::Unknown);
   /** The ScrollViewer is in the tree (again). */
   void scrollerLoaded();
-  /** The ScrollViewer left the tree: the rest check stops (scrollerLoaded starts over). */
+  /** The ScrollViewer left the tree: the rest check stops and the motion is over (scrollerLoaded starts over); not if it is back already. */
   void scrollerUnloaded();
   /** Asks the ScrollViewer again for a programmatic scroll that has not landed, once it can. */
   void reapplyPending();
