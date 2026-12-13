@@ -767,6 +767,7 @@ void HybridListView::restoreAfterReparent(const Reparent& kept) {
     _offset = kept.offset;
     _pendingOffset = kept.offset;
     _pendingRetries = 0;
+    _pendingToEnd = false;
   }
   _refocus = kept.focused;
   // Out of the tree, the ScrollViewer ends a motion without a final ViewChanged, and a finger or a thumb holding it
@@ -1467,7 +1468,19 @@ void HybridListView::viewChanged(double x, double y, bool final) {
   }
   if (_pendingOffset.has_value()) {
     if (final) {
-      if (std::abs(main - *_pendingOffset) <= landing(*_pendingOffset)) {
+      const bool landed = std::abs(main - *_pendingOffset) <= landing(*_pendingOffset);
+      if (landed && _pendingToEnd && !_anchorId.has_value() && maxOffset() - main > 0.5 && _pendingRetries < kPendingRetries) {
+        // Landed at the end it was asked for, and rows bound on the way (the last ones, measured for the first time)
+        // moved the end since: on to the end the content has now.
+        ++_pendingRetries;
+        const double target = maxOffset();
+        trace("landed at %.1f, the end moved on to %.1f: on there", main, target);
+        _pendingOffset = target;
+        _offset = target;
+        auto scroller = _native->scroller;
+        _horizontal ? scroller.ChangeView(target, nullptr, nullptr, true) : scroller.ChangeView(nullptr, target, nullptr, true);
+        syncVisibleCells();
+      } else if (landed) {
         _pendingOffset.reset();
         _foldInFlight.reset();
         // Where the ScrollViewer is: past 2^24 points the landing tolerance is more than a point.
@@ -1708,6 +1721,7 @@ bool HybridListView::scrollProgrammatically(double offset) {
   _offset = clamped;
   _pendingOffset = clamped;
   _pendingRetries = 0;
+  _pendingToEnd = clamped >= maxOffset() - 0.5;
   // Where the view goes now: a motion toward the end or the start that was under way is over.
   _headingToEnd = false;
   _headingToStart = false;
@@ -2436,10 +2450,12 @@ void HybridListView::foldShift(bool keepView, const char* why) {
     // Copied: scrollProgrammatically forgets a fold on its way, which this one adds onto (or which stays, if refused).
     const auto before = _foldInFlight;
     const auto pendingBefore = _pendingOffset;
+    const bool toEndBefore = _pendingToEnd;
     if (!scrollProgrammatically(_offset - shift)) {
       // The ScrollViewer refused the change: the view stays, and the rows go back with the shift, folded at the next
       // rest.
       _pendingOffset = pendingBefore;
+      _pendingToEnd = toEndBefore;
       _foldInFlight = before;
       _offset = from;
       moveStart(shift);

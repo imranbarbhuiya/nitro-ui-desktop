@@ -419,6 +419,11 @@ private:
   double _offset = 0;
   std::optional<double> _pendingOffset;
   int _pendingRetries = 0;
+  /**
+   The pending offset was the content's end when it was asked (End's or a scroll bar's follow-up, a scroll to the end
+   from code): rows that measure themselves while it is on its way move the end, and it goes on there once it lands.
+   */
+  bool _pendingToEnd = false;
   double _reportedX = 0;
   double _reportedY = 0;
   double _viewportWidth = 0;
