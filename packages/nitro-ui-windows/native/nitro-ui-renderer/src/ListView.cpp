@@ -708,26 +708,34 @@ void HybridListView::setRefreshControl(const Callback<void()>& onRefresh, bool r
     auto surface = _native->surface;
     uint32_t at = 0;
     if (surface.Children().IndexOf(state.scroller, at)) {
+      // One RefreshContainer for the list's life, made the first time and put back around the ScrollViewer after that.
+      // Each container claims the ScrollViewer's content for its pull (an interaction source on its visual, which one
+      // owner holds at a time) and gives it up only when XAML and Composition let it go: a second container around the
+      // same ScrollViewer can find it still held and fail with E_INVALIDARG ("PointerEventRouter (Interaction) object
+      // already has an owner") from a XAML callback, which ends the app.
+      if (state.refresh == nullptr) {
+        controls::RefreshContainer container;
+        std::weak_ptr<WinView> weak = sharedView();
+        state.refreshRequested = container.RefreshRequested(winrt::auto_revoke, [weak](auto&&, controls::RefreshRequestedEventArgs const& args) {
+          // The list's own indicator shows the refresh from here on, while JS says it runs (refreshRequested does
+          // nothing while the list has no refresh control).
+          auto deferral = args.GetDeferral();
+          if (auto self = listOf(weak)) {
+            try {
+              self->refreshRequested();
+            } catch (...) {
+              reportError();
+            }
+          }
+          deferral.Complete();
+        });
+        state.refresh = container;
+      }
       const auto keep = keepThroughReparent();
       surface.Children().RemoveAt(at);
-      controls::RefreshContainer container;
-      container.Content(state.scroller);
-      surface.Children().InsertAt(at, container);
+      state.refresh.Content(state.scroller);
+      surface.Children().InsertAt(at, state.refresh);
       restoreAfterReparent(keep);
-      std::weak_ptr<WinView> weak = sharedView();
-      state.refreshRequested = container.RefreshRequested(winrt::auto_revoke, [weak](auto&&, controls::RefreshRequestedEventArgs const& args) {
-        // The list's own indicator shows the refresh from here on, while JS says it runs.
-        auto deferral = args.GetDeferral();
-        if (auto self = listOf(weak)) {
-          try {
-            self->refreshRequested();
-          } catch (...) {
-            reportError();
-          }
-        }
-        deferral.Complete();
-      });
-      state.refresh = container;
     }
   }
   updateRefreshIndicator();
@@ -740,7 +748,8 @@ void HybridListView::clearRefreshControl() {
     _refreshConfigured = false;
     auto& state = listNative(*_native);
     if (state.refresh != nullptr) {
-      state.refreshRequested.revoke();
+      // The ScrollViewer leaves the container (kept for a refresh control given back, see setRefreshControl): a
+      // RefreshContainer around it keeps touch drags from panning it once the wheel was used.
       auto surface = _native->surface;
       uint32_t at = 0;
       if (surface.Children().IndexOf(state.refresh, at)) {
@@ -750,7 +759,6 @@ void HybridListView::clearRefreshControl() {
         surface.Children().InsertAt(at, state.scroller);
         restoreAfterReparent(keep);
       }
-      state.refresh = nullptr;
     }
   }
   updateRefreshIndicator();
