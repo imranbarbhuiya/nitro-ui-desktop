@@ -1,16 +1,16 @@
-// `NITRO_WINDOWS_CRASH_PROBE=<kind>`, for scripts/crashReportTest.ts: once the app launched, it does one thing the host's
-// crash report (opt-in: NITRO_WINDOWS_CRASH_REPORT, or a self-test) reports when it is on, and leaves alone when it is
-// off. Without the variable, nothing here runs.
+// `NITRO_WINDOWS_CRASH_PROBE=<kind>`, for scripts/crashReportTest.ts: once the app launched, it does one thing the
+// example's crash report (CrashReport.cpp; opt-in: NITRO_WINDOWS_CRASH_REPORT, or a self-test) reports when it is on,
+// and leaves alone when it is off. Without the variable, nothing here runs.
 //   state    prints whether a C++/WinRT to_hresult handler is installed, and exits with 0;
 //   fault    writes through a null pointer in a DispatcherQueue task;
 //   escape   throws out of a DispatcherQueue task (the queue ends the process with a stowed exception);
 //   caught   calls the app's own WinRT object from a DispatcherQueue task, which throws, and catches the error: the app
 //            goes on, prints what it caught and exits with 0;
-//   xaml     throws out of a XAML Rendering handler (WinRT's unhandled error, then the stowed exception);
+//   xaml     throws out of a XAML Rendering handler (Application.UnhandledException, then the stowed exception);
 //   handled  the same, with an Application.UnhandledException handler of the app's that marks it handled: the app goes
 //            on, prints that it handled it and exits with 0.
 //   chain    as caught, with a C++/WinRT to_hresult handler the app installs from a static initializer (as WIL does),
-//            before the host's: the host must call it, and the app prints how many times it ran.
+//            before the report's: the report must call it, and the app prints how many times it ran.
 
 #include <NitroWindows/AppHost.hpp>
 #include <winrt/Microsoft.UI.Dispatching.h>

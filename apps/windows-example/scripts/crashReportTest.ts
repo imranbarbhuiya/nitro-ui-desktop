@@ -1,7 +1,7 @@
-// Checks the host's crash report against windows/native/CrashProbe.cpp, in each built configuration (Debug and
-// Release under windows/build; pass --debug or --release for one). The report is opt-in: without
-// NITRO_WINDOWS_CRASH_REPORT (or a self-test) nothing of it is installed, and a crash takes Windows' own path, exit
-// code included. With it, the same crashes end the same way, after the report's lines; an exception the app catches,
+// Checks the example's crash report (windows/native/CrashReport.cpp) against windows/native/CrashProbe.cpp, in each
+// built configuration (Debug and Release under windows/build; pass --debug or --release for one). The report is
+// opt-in: without NITRO_WINDOWS_CRASH_REPORT (or a self-test) nothing of it is installed, and a crash ends the app as
+// it would without the report, exit code included. With it, the same crashes end the same way, after the report's lines; an exception the app catches,
 // or a XAML exception the app's own handler marks handled, lets the app go on.
 //
 // Usage: bun scripts/crashReportTest.ts [--debug|--release]
@@ -22,7 +22,7 @@ const ACCESS_VIOLATION = 0xc0000005 & 0xff // 5
 const STOWED_EXCEPTION = 0xc000027b & 0xff // 123
 
 /** The report's own lines (the probe prints NITRO_CRASH_PROBE lines, which are not among them). */
-const REPORT_LINE = /^NITRO_(CRASH|CRASH_FRAME|FAULT|ESCAPED|HOST crash report)\b/m
+const REPORT_LINE = /^NITRO_(CRASH|CRASH_FRAME|CRASH_DUMP|CRASH_REPORT|FAULT|ESCAPED)\b/m
 
 type Case = {
   probe: string
@@ -34,7 +34,7 @@ type Case = {
 
 const cases: Case[] = [
   { probe: 'state', report: false, exit: 0, has: [/^NITRO_CRASH_PROBE to_hresult handler none$/m] },
-  { probe: 'state', report: true, exit: 0, has: [/^NITRO_HOST crash report on$/m, /^NITRO_CRASH_PROBE to_hresult handler set$/m] },
+  { probe: 'state', report: true, exit: 0, has: [/^NITRO_CRASH_REPORT on$/m, /^NITRO_CRASH_PROBE to_hresult handler set$/m] },
   { probe: 'fault', report: false, exit: ACCESS_VIOLATION, has: [/^NITRO_CRASH_PROBE fault next$/m] },
   { probe: 'fault', report: true, exit: ACCESS_VIOLATION, has: [/^NITRO_FAULT 0xC0000005, writing 0x0 at NitroUIExample\.exe\+0x[0-9a-f]+/m] },
   { probe: 'escape', report: false, exit: STOWED_EXCEPTION, has: [/^NITRO_CRASH_PROBE escape next$/m] },
@@ -53,7 +53,7 @@ const cases: Case[] = [
     probe: 'xaml',
     report: true,
     exit: STOWED_EXCEPTION,
-    has: [/^NITRO_CRASH unhandled exception in a XAML callback 0x80004005 .*: thrown out of a XAML Rendering handler$/m, /^NITRO_CRASH unhandled error reported to WinRT/m],
+    has: [/^NITRO_CRASH unhandled exception in a XAML callback 0x80004005 .*: thrown out of a XAML Rendering handler$/m],
   },
   { probe: 'handled', report: false, exit: 0, has: [/^NITRO_CRASH_PROBE handled: thrown out of a XAML Rendering handler$/m] },
   {
