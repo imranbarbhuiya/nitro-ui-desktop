@@ -1516,6 +1516,16 @@ void HybridListView::userScrolled() {
   // view stays still (restCheck): a wheel at the wall moves nothing.
   _moving = true;
   _inputAhead = true;
+  // The rest check times how long the view has been still, and input is no view event: input coming faster than its
+  // interval (a wheel held at the wall, where it moves nothing) does not put it off, so a fold's scroll the input
+  // dropped is resolved, and the wall folds (restCheck), while the input goes on. The count starts over from this
+  // input all the same, and the check already on its way (due before a whole interval has passed) does not count: a
+  // motion is over kQuietChecks whole intervals after its last input at the earliest.
+  const auto& rest = listNative(*_native).rest;
+  if (rest != nullptr && rest.IsRunning()) {
+    _quietChecks = -1;
+    return;
+  }
   _quietChecks = 0;
   armRestCheck();
 }
@@ -1555,6 +1565,11 @@ void HybridListView::armRestCheck() {
 void HybridListView::restCheck() {
   if (_viewEvents != _restEvents) {
     // A view event since (a final ViewChanged, which did not arm it again): it resolved the fold and ended the motion.
+    // An input since then (which found this check on its way and left it) started another, timed from here.
+    if (_moving) {
+      _quietChecks = std::max(_quietChecks, 0);
+      armRestCheck();
+    }
     return;
   }
   const auto& scroller = _native->scroller;
@@ -1568,6 +1583,13 @@ void HybridListView::restCheck() {
   }
   if (!_moving) {
     return;
+  }
+  ++listStats.restChecksInMotion;
+  if (!_manipulating && !_scrollBarHeld && !_pendingOffset.has_value() && _shift < 0 && _offset <= 0.5 && main <= 0.5) {
+    // At the wall with rows above it, still for a whole interval: the input (a wheel up, Page Up) moves nothing there,
+    // and more of it would keep the motion on. The fold that brings those rows in runs now, not once the input stops.
+    trace("still at the wall");
+    foldAtStart(true);
   }
   if (_manipulating || _scrollBarHeld || ++_quietChecks < kQuietChecks) {
     // A finger or a thumb holding the view still, or not still for long enough yet.

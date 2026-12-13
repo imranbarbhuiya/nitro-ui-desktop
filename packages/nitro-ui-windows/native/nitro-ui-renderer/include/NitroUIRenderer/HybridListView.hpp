@@ -137,7 +137,7 @@ public:
      or to the rest check that found the view still long enough.
      */
     bool moving = false;
-    /** Rest checks in a row that found the view still. */
+    /** Rest checks in a row that found the view still (-1: an input came after the one on its way was set, which does not count). */
     int quietChecks = 0;
     /** An input whose motion has shown no frame yet (no ViewChanging since it). */
     bool inputAhead = false;
@@ -215,6 +215,8 @@ public:
     size_t shiftsKept = 0;
     /** Motions the rest check ended (no final ViewChanged came: a wheel at the wall, a ScrollViewer gone mid-motion). */
     size_t motionsEndedAtRest = 0;
+    /** Rest checks that ran in a motion with the view still for a whole interval (restCheck). */
+    size_t restChecksInMotion = 0;
   };
   static Stats stats();
   static void resetSyncTiming();

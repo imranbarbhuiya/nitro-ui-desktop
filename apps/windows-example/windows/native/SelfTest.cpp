@@ -624,6 +624,24 @@ HWND inputSite(HWND window) {
   return found;
 }
 
+/** A key held down: its first press (`repeat` false), or one of the repeats the keyboard sends while it is held (`repeat` true). */
+void postKeyDown(HWND target, UINT key, bool repeat) {
+  const UINT scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
+  const bool extended = key == VK_NEXT || key == VK_PRIOR || key == VK_END || key == VK_HOME || key == VK_LEFT || key == VK_RIGHT || key == VK_UP ||
+                        key == VK_DOWN || key == VK_DELETE || key == VK_INSERT;
+  const LPARAM down = 1 | (static_cast<LPARAM>(scan) << 16) | (extended ? (1 << 24) : 0) | (repeat ? (static_cast<LPARAM>(1) << 30) : 0);
+  PostMessageW(target, WM_KEYDOWN, key, down);
+}
+
+/** The key let go. */
+void postKeyUp(HWND target, UINT key) {
+  const UINT scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
+  const bool extended = key == VK_NEXT || key == VK_PRIOR || key == VK_END || key == VK_HOME || key == VK_LEFT || key == VK_RIGHT || key == VK_UP ||
+                        key == VK_DOWN || key == VK_DELETE || key == VK_INSERT;
+  const LPARAM up = 1 | (static_cast<LPARAM>(scan) << 16) | (extended ? (1 << 24) : 0) | (static_cast<LPARAM>(1) << 30) | (static_cast<LPARAM>(1) << 31);
+  PostMessageW(target, WM_KEYUP, key, up);
+}
+
 /** Posts a key press (down and up) to `target`. Navigation keys are extended keys, as on a full keyboard. */
 void postKey(HWND target, UINT key) {
   const UINT scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC);
@@ -1014,8 +1032,9 @@ public:
         {"listCellCap", [this](Done done) { checkListCellCap(std::move(done)); }},
         {"listCellCapScroll", [this](Done done) { checkListCellCapScroll(std::move(done)); }},
         {"listFillUpgrade", [this](Done done) { checkListFillUpgrade(std::move(done)); }},
-        {"listStartShiftHigh", [this](Done done) { checkListStartShift(6, 300, "above", std::move(done)); }},
-        {"listStartShiftLow", [this](Done done) { checkListStartShift(7, 302, "below", std::move(done)); }},
+        {"listStartShiftHigh", [this](Done done) { checkListStartShift(6, 300, "above", false, std::move(done)); }},
+        {"listStartShiftLow", [this](Done done) { checkListStartShift(7, 302, "below", false, std::move(done)); }},
+        {"listStartShiftLowKeys", [this](Done done) { checkListStartShift(7, 302, "below", true, std::move(done)); }},
         {"listFoldNotch", [this](Done done) { checkListFoldNotch(false, std::move(done)); }},
         {"listFoldNotchSnapshots", [this](Done done) { checkListFoldNotch(true, std::move(done)); }},
         {"listSnapshotAtRest", [this](Done done) { checkListSnapshotAtRest(std::move(done)); }},
@@ -1023,6 +1042,7 @@ public:
         {"listRestCheckEndsMotion", [this](Done done) { checkListRestCheckEndsMotion(std::move(done)); }},
         {"listNotchBeforeFinal", [this](Done done) { checkListNotchBeforeFinal(std::move(done)); }},
         {"listFinalBeforeInputFrame", [this](Done done) { checkListFinalBeforeInputFrame(std::move(done)); }},
+        {"listRestCheckDuringInput", [this](Done done) { checkListRestCheckDuringInput(std::move(done)); }},
         {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
         {"listNotchChanges", [this](Done done) { checkListNotchChanges(std::move(done)); }},
         {"listSnapshotShift", [this](Done done) { checkListSnapshotShift(std::move(done)); }},
@@ -6594,6 +6614,15 @@ private:
     int64_t worstForward = 0;
     /** Frames where the viewport had rows without a cell in their place (or none at all). */
     int blankFrames = 0;
+    /** Page Up held instead of the wheel: several pages can land in one frame, and a page is a viewport's length of
+        estimate for the rows not measured yet (rows of 24 points estimated pass 13 to a 320-point page), so a frame is
+        checked against how far the pages sent so far reach at `estimate` points a row instead: the view is never more
+        than a viewport ahead of them, from row `from` and `pagesBefore`. */
+    bool keys = false;
+    double estimate = 64;
+    int64_t from = -1;
+    const size_t* pagesSent = nullptr;
+    size_t pagesBefore = 0;
     int64_t previous = -1;
     double previousOffset = 0;
     double previousShift = 0;
@@ -6643,6 +6672,48 @@ private:
       }
       wheelToStart(name, count, rounds + 1, then);
     });
+  }
+
+  /** Page Up held over the scene list of `count` rows (its ScrollViewer focused), 40 repeats 30 ms apart at a time, until it shows its first row at its start. */
+  void keysToStart(const std::string& name, size_t count, int rounds, std::function<void(Wheeled)> then) {
+    auto* list = listOfCount(count);
+    if (list == nullptr) {
+      then(Wheeled::NotReached);
+      return;
+    }
+    const auto metrics = list->metrics();
+    if (metrics.offset <= 0.5 && metrics.firstVisible == 0) {
+      then(Wheeled::Reached);
+      return;
+    }
+    if (rounds >= 25) {
+      then(Wheeled::NotReached);
+      return;
+    }
+    if (rounds == 0) {
+      bringToFront();
+      clearTextFocus();
+      if (!list->native().scroller.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard)) {
+        then(Wheeled::NotSent);
+        return;
+      }
+    }
+    pageUpHeld(name, count, rounds, inputSite(AppHost::rootWindow()->native().hwnd), 40, std::move(then));
+  }
+
+  /** Page Up key downs `pageUpHeld` has posted, for the checks that bound how far they can take a list. */
+  size_t _pagesSent = 0;
+
+  /** One round of `keysToStart`: Page Up down `left` more times 30 ms apart (repeats after the first), then up. */
+  void pageUpHeld(const std::string& name, size_t count, int rounds, HWND site, int left, std::function<void(Wheeled)> then) {
+    if (left == 0) {
+      postKeyUp(site, VK_PRIOR);
+      keysToStart(name, count, rounds + 1, std::move(then));
+      return;
+    }
+    postKeyDown(site, VK_PRIOR, left < 40);
+    ++_pagesSent;
+    AppHost::after(30, [this, name, count, rounds, site, left, then] { pageUpHeld(name, count, rounds, site, left - 1, then); });
   }
 
   /** Where row `index`'s cell is on screen along the list's axis (as XAML renders it), or NaN without a cell. */
@@ -7186,6 +7257,65 @@ private:
                  listState(list) + error + snapshotError + waited(ready));
       done();
     });
+  }
+
+  void checkListRestCheckDuringInput(Done done) {
+    // The user's input every 40 ms for 1.5 s and no view event (a wheel held where it moves nothing, as at the wall): the
+    // rest check still runs during it (a fold's scroll the input dropped is resolved then, and the wall folds), and the
+    // motion goes on while the input does. It ends at rest once the input stops, not before a whole 600 ms after it.
+    const std::string name = "list: input that moves nothing, every 40 ms, does not put the rest check off, and the motion ends only once the input has "
+                             "stopped for 600 ms";
+    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
+      auto* list = listOfCount(302);
+      if (list == nullptr) {
+        record(name, false, "no list; " + error);
+        done();
+        return;
+      }
+      const auto before = ListView::stats();
+      const double rest = list->metrics().offset;
+      inputStream(302, 38, 40, [this, done, name, shown, error, ready, before, rest](bool movingThroughout, ListView::Stats during) {
+        const auto last = GetTickCount64();
+        waitUntilFor(
+            3000, [] { return listOfCount(302) == nullptr || !listOfCount(302)->metrics().moving; },
+            [this, done, name, shown, error, ready, before, rest, movingThroughout, during, last](bool ended) {
+              const auto elapsed = GetTickCount64() - last;
+              auto* list = listOfCount(302);
+              const auto after = ListView::stats();
+              const size_t checks = during.restChecksInMotion - before.restChecksInMotion;
+              record(name,
+                     shown && ready && ended && list != nullptr && movingThroughout && checks >= 5 && during.motionsEndedAtRest == before.motionsEndedAtRest &&
+                         after.motionsEndedAtRest == before.motionsEndedAtRest + 1 && elapsed >= 580 && elapsed < 2000 &&
+                         std::abs(list->metrics().offset - rest) < 0.5,
+                     format("38 inputs over 1.5 s: %zu rest checks ran during them, the motion %s throughout, %zu ended; it ended %llu ms after the last "
+                            "input (%zu at rest); ",
+                            checks, movingThroughout ? "on" : "not on", during.motionsEndedAtRest - before.motionsEndedAtRest, elapsed,
+                            after.motionsEndedAtRest - before.motionsEndedAtRest) +
+                         listState(list) + error + waited(ready && ended));
+              done();
+            });
+      });
+    });
+  }
+
+  /**
+   `left` more of the user's inputs (userScrolled, as the wheel's handler calls it) on the scene list of `count` rows,
+   `interval` ms apart, then `then` with whether it was moving before each one after the first, and the stats right after
+   the last.
+   */
+  void inputStream(size_t count, int left, int interval, std::function<void(bool, ListView::Stats)> then, bool first = true, bool moving = true) {
+    auto* list = listOfCount(count);
+    if (list == nullptr || left == 0) {
+      then(moving && list != nullptr, ListView::stats());
+      return;
+    }
+    moving = moving && (first || list->metrics().moving);
+    list->userScrolled();
+    if (left == 1) {
+      then(moving, ListView::stats());
+      return;
+    }
+    AppHost::after(interval, [this, count, left, interval, then, moving] { inputStream(count, left - 1, interval, then, false, moving); });
   }
 
   /** What one pair of wheel notches did (checkListNotchBeforeFinal). */
@@ -7734,15 +7864,16 @@ private:
     });
   }
 
-  void checkListStartShift(int kind, size_t count, const std::string& estimate, Done done) {
+  void checkListStartShift(int kind, size_t count, const std::string& estimate, bool keys, Done done) {
     // Rows of 64 points, estimated at 150 (the rows above the view measure shorter as they come in: the content's start
     // moves toward the end, and would show a gap above the first row) or at 24 (taller: the start moves above the
-    // content, and the ScrollViewer would stop at offset 0 with rows still above, then jump to the first row).
-    const std::string name = format("list: rows of 64 points estimated %s, wheeled up from the middle without pause, reach the first row with no gap above "
+    // content, and the ScrollViewer would stop at offset 0 with rows still above, then jump to the first row). With
+    // `keys`, Page Up held instead of the wheel: at the wall the list folds with a scroll while the repeats go on.
+    const std::string name = format("list: rows of 64 points estimated %s, %s from the middle without pause, reach the first row with no gap above "
                                     "it and no rows skipped in any frame",
-                                    estimate == "above" ? "at 150 points" : "at 24 points");
+                                    estimate == "above" ? "at 150 points" : "at 24 points", keys ? "Page Up held" : "wheeled up");
     const bool above = estimate == "above";
-    sceneKindStart(kind, count, 20'000, [this, done, count, name, above](bool shown, std::string error) {
+    sceneKindStart(kind, count, 20'000, [this, done, count, name, above, keys](bool shown, std::string error) {
       if (auto* list = listOfCount(count)) {
         list->scrollTo(0.5 * list->metrics().maxOffset, false);
       }
@@ -7751,13 +7882,15 @@ private:
             auto* list = listOfCount(count);
             return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20;
           },
-          [this, done, count, name, shown, error, above](bool middle) {
+          [this, done, count, name, shown, error, above, keys](bool middle) {
             namespace media = winrt::Microsoft::UI::Xaml::Media;
             const auto before = ListView::stats();
             const auto run = std::make_shared<StartRun>();
             const auto slowdown = Slowdown::fromEnv();
             slowdown->start();
             run->count = count;
+            run->keys = keys;
+            run->estimate = above ? 150 : 24;
             run->trace = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
             run->started = GetTickCount64();
             if (run->trace) {
@@ -7811,7 +7944,15 @@ private:
                 }
               }
               const auto rows = static_cast<int64_t>(std::ceil(metrics.viewportLength / 64)) + 1;
-              if (run->previous >= 0 && run->previous - metrics.firstVisible > rows) {
+              if (run->keys) {
+                const auto pages = run->pagesSent == nullptr ? 0 : static_cast<int64_t>(*run->pagesSent - run->pagesBefore);
+                const auto perPage = static_cast<int64_t>(std::ceil(metrics.viewportLength / std::min(64.0, run->estimate)));
+                const int64_t reach = run->from - pages * perPage - rows;
+                if (run->pagesSent != nullptr && run->from >= 0 && metrics.firstVisible < reach) {
+                  ++run->jumps;
+                  run->worstJump = std::max(run->worstJump, reach - metrics.firstVisible);
+                }
+              } else if (run->previous >= 0 && run->previous - metrics.firstVisible > rows) {
                 ++run->jumps;
                 run->worstJump = std::max(run->worstJump, run->previous - metrics.firstVisible);
               }
@@ -7831,7 +7972,17 @@ private:
               run->previousShift = metrics.shift;
             });
             const auto from = listOfCount(count) == nullptr ? -1 : listOfCount(count)->metrics().firstVisible;
-            wheelToStart(name, count, 0, [this, done, count, name, shown, error, middle, before, run, from, above, slowdown](Wheeled wheeled) {
+            run->pagesSent = &_pagesSent;
+            run->pagesBefore = _pagesSent;
+            run->from = from;
+            auto toStart = [this, keys](const std::string& name, size_t count, std::function<void(Wheeled)> then) {
+              if (keys) {
+                keysToStart(name, count, 0, std::move(then));
+              } else {
+                wheelToStart(name, count, 0, std::move(then));
+              }
+            };
+            toStart(name, count, [this, done, count, name, shown, error, middle, before, run, from, above, slowdown](Wheeled wheeled) {
               waitUntil(
                   [count] {
                     auto* list = listOfCount(count);
@@ -7845,6 +7996,11 @@ private:
                       ListView::setTrace(nullptr);
                     }
                     const auto after = ListView::stats();
+                    const std::string jumped =
+                        run->keys ? format("%zu pages sent, %d where the first row in view was more than a viewport above where they reach (by at most %lld rows), ",
+                                           _pagesSent - run->pagesBefore, run->jumps, static_cast<long long>(run->worstJump))
+                                  : format("%d where the first row in view went back more than a viewport (at most %lld rows), ", run->jumps,
+                                           static_cast<long long>(run->worstJump));
                     if (wheeled != Wheeled::NotSent) {
                       // The list folded at the start on the way (so there was a moved start to fold there, not only the fold at rest
                       // further down): the check went through the case it is about. Estimated above, the first row was held at the
@@ -7854,9 +8010,9 @@ private:
                       record(name,
                              shown && middle && wheeled == Wheeled::Reached && top && run->frames > 0 && run->gaps == 0 && run->jumps == 0 &&
                                  run->forward == 0 && run->blankRuns == 0 && folds > 0 && (!above || pins > 0),
-                             format("from row %lld: %d frames, %d with a gap above the first row (at most %.1f points), %d where the first row in view "
-                                    "went back more than a viewport (at most %lld rows), ",
-                                    static_cast<long long>(from), run->frames, run->gaps, run->worstGap, run->jumps, static_cast<long long>(run->worstJump)) +
+                             format("from row %lld: %d frames, %d with a gap above the first row (at most %.1f points), ", static_cast<long long>(from),
+                                    run->frames, run->gaps, run->worstGap) +
+                                 jumped +
                                  format("%d where it went forward more than a viewport (at most %lld rows), %d with rows in view blank (%d runs of two "
                                         "frames or more); ",
                                         run->forward, static_cast<long long>(run->worstForward), run->blankFrames, run->blankRuns) +
