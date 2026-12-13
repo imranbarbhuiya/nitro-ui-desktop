@@ -9,7 +9,9 @@
 //            next runtime's launch waits in the queue;
 //   hook     the same reload, and a runtime teardown hook exits from inside the reload's teardown, with the root
 //            window still there.
-// Without the variable it does nothing.
+// Without the variable it does nothing. Debug builds only (NITRO_WINDOWS_DEV_TOOLS): a Release build has no probe, and
+// src/exitProbe.ts does nothing there.
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
 #include <NitroModules/HybridClass.hpp>
 #include <NitroModules/HybridClassRegistry.hpp>
 #include <NitroModules/HybridObject.hpp>
@@ -150,3 +152,4 @@ const bool registered = [] {
 }();
 
 } // namespace
+#endif
