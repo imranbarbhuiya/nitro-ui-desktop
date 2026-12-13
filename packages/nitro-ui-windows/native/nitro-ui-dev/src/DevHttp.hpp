@@ -22,7 +22,8 @@ struct HttpResult {
 
 /**
  An http or https URL with a host, lowercase scheme, without a trailing slash, as the launcher stores it; nullopt
- otherwise, and for one with a user name or password, a query or a fragment.
+ otherwise, and for one with a user name or password, a query or a fragment, a backslash, a space or a control
+ character, or a port that is not 1 to 5 digits up to 65535. An address without a scheme is http.
  */
 std::optional<std::string> serverURL(const std::string& input);
 /** `serverURL` + `/` + `path`, without doubling the slash. */

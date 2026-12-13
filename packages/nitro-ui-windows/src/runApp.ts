@@ -36,28 +36,35 @@ export function effectiveServerURL(serverURL: string | undefined, env: Record<st
 
 /**
  * A dev server address the app's dev loader accepts (`serverURL` in nitro-ui-dev's DevHttp.cpp): an http or https URL
- * with a host, and optionally a path the server's files are under, with or without a trailing slash. Not one with a
- * user name or password (`http://127.0.0.1:8081@other.example` is other.example), a query or a fragment, even an empty
- * one: the app joins its scripts' paths to the address.
+ * with a host and at most a port of 1 to 5 digits, and optionally a path the server's files are under, with or without
+ * a trailing slash. Without a scheme it is http, as the app reads it (`127.0.0.1:8081`). Not one with a user name or
+ * password (`http://127.0.0.1:8081@other.example` is other.example), a query or a fragment, even an empty one: the app
+ * joins its scripts' paths to the address. Nor one with a backslash, a space or a control character anywhere, which
+ * `new URL` would read as something else (`http:\\127.0.0.1` as `http://127.0.0.1`).
  */
 export function parseServerURL(serverURL: string): URL {
-  let url: URL | undefined
-  try {
-    url = new URL(serverURL)
-  } catch {
-    url = undefined
-  }
-  if (url === undefined || (url.protocol !== 'http:' && url.protocol !== 'https:') || url.hostname === '') {
-    throw new Error(`Invalid dev server URL "${serverURL}". Pass an http URL such as --server ${devServerURL(DEFAULT_DEV_SERVER_PORT)}.`)
-  }
+  const invalid = () => new Error(`Invalid dev server URL "${serverURL}". Pass an http URL such as --server ${devServerURL(DEFAULT_DEV_SERVER_PORT)}.`)
+  // Trimmed of what the app trims, and http when it names no scheme.
+  const trimmed = serverURL.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '')
+  const written = trimmed.includes('://') ? trimmed : `http://${trimmed}`
   // As written, not as parsed: `new URL` drops an empty query or fragment and an empty user name.
-  const authority = /^\s*[a-z][a-z0-9+.-]*:\/\/([^/]*)/i.exec(serverURL)?.[1] ?? ''
-  if (url.username !== '' || url.password !== '' || authority.includes('@') || /[?#]/.test(serverURL)) {
+  const authority = /^https?:\/\/([^/]*)/i.exec(written)?.[1]
+  if (authority === undefined) throw invalid()
+  if (authority.includes('@') || /[?#]/.test(written)) {
     throw new Error(
       `Invalid dev server URL "${serverURL}": a server address has no user name, password, query or fragment. ` +
         `Pass one such as --server ${devServerURL(DEFAULT_DEV_SERVER_PORT)}.`,
     )
   }
+  const hostAndPort = /^(\[[^[\]]+\]|[^:[\]]+)(?::(\d{1,5}))?$/.exec(authority)
+  if (hostAndPort === null || /[\\\x00-\x20\x7f]/.test(written) || Number(hostAndPort[2] ?? 0) > 65535) throw invalid()
+  let url: URL
+  try {
+    url = new URL(written)
+  } catch {
+    throw invalid()
+  }
+  if (url.hostname === '' || url.username !== '' || url.password !== '') throw invalid()
   return url
 }
 

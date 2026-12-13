@@ -213,29 +213,57 @@ describe('run against the dev server', () => {
     expect(effectiveServerURL(undefined, {})).toBe('http://127.0.0.1:8081')
   })
 
-  test('takes http and https server URLs only', () => {
+  test('takes http and https server URLs only, and an address without a scheme as http', () => {
     expect(parseServerURL('http://127.0.0.1:8081').port).toBe('8081')
+    expect(parseServerURL('127.0.0.1:8081').href).toBe('http://127.0.0.1:8081/')
     expect(() => parseServerURL('ftp://127.0.0.1')).toThrow(/Invalid dev server URL/)
-    expect(() => parseServerURL('127.0.0.1:8081')).toThrow(/Invalid dev server URL/)
     expect(() => parseServerURL('file:///C:/app.js')).toThrow(/Invalid dev server URL/)
   })
 
+  // The same table as DevLoopTest.cpp's launcher check of the app's own parser (nitro-ui-dev's serverURL): each address,
+  // and what the app makes of it, or null where it refuses it.
+  const ADDRESSES: [string, string | null][] = [
+    ['127.0.0.1:8081/', 'http://127.0.0.1:8081'],
+    ['localhost:8081', 'http://localhost:8081'],
+    ['HTTP://localhost:8081', 'http://localhost:8081'],
+    ['https://dev.example:8443/app/', 'https://dev.example:8443/app'],
+    ['http://127.0.0.1:8081', 'http://127.0.0.1:8081'],
+    [' http://127.0.0.1:8081\t', 'http://127.0.0.1:8081'],
+    ['http://[::1]:8081', 'http://[::1]:8081'],
+    ['http://127.0.0.1:8081@other.example', null],
+    ['http://user@127.0.0.1:8081', null],
+    ['http://user:secret@127.0.0.1:8081', null],
+    ['http://@127.0.0.1:8081', null],
+    ['http://127.0.0.1:8081/?platform=ios', null],
+    ['http://127.0.0.1:8081/?x', null],
+    ['http://127.0.0.1:8081?', null],
+    ['http://127.0.0.1:8081#top', null],
+    ['http://127.0.0.1:8081/#', null],
+    ['ftp://127.0.0.1:8081', null],
+    ['http:///app', null],
+    ['http:////127.0.0.1:8081', null],
+    ['http:\\\\127.0.0.1:8081', null],
+    ['http://127.0.0.1\\app', null],
+    ['http:/127.0.0.1:8081', null],
+    ['http:127.0.0.1:8081', null],
+    ['http://h:008081', null],
+    ['http://127.0.0.1:99999', null],
+    ['http://127.0.0.1:', null],
+    ['http://127.0.\t0.1:8081', null],
+    ['http://127.0.0.1:80\t81', null],
+    ['http://127.0.0.1:8081/a b', null],
+  ]
+
   test('takes the server addresses the app takes, and refuses those it refuses', () => {
-    // As DevLoopTest.cpp's launcher check of the app's own parser.
-    for (const accepted of ['http://127.0.0.1:8081', 'http://127.0.0.1:8081/', 'HTTP://localhost:8081', 'https://dev.example:8443/app/', 'http://[::1]:8081']) {
-      expect(() => parseServerURL(accepted)).not.toThrow()
+    const read = (address: string) => {
+      try {
+        return parseServerURL(address).href.replace(/\/$/, '')
+      } catch (error) {
+        return /^Invalid dev server URL /.test(error instanceof Error ? error.message : '') ? null : String(error)
+      }
     }
-    for (const refused of [
-      'http://127.0.0.1:8081@other.example',
-      'http://user@127.0.0.1:8081',
-      'http://user:secret@127.0.0.1:8081',
-      'http://@127.0.0.1:8081',
-      'http://127.0.0.1:8081/?platform=ios',
-      'http://127.0.0.1:8081/?x',
-      'http://127.0.0.1:8081?',
-      'http://127.0.0.1:8081#top',
-      'http://127.0.0.1:8081/#',
-    ]) {
+    expect(ADDRESSES.map(([address]) => [address, read(address)])).toEqual(ADDRESSES)
+    for (const refused of ['http://127.0.0.1:8081@other.example', 'http://user:secret@127.0.0.1:8081', 'http://127.0.0.1:8081?', 'http://127.0.0.1:8081/#']) {
       expect(() => parseServerURL(refused)).toThrow(/Invalid dev server URL .*no user name, password, query or fragment/)
     }
   })

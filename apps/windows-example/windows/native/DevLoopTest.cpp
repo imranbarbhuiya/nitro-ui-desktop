@@ -298,7 +298,7 @@ public:
       };
     } else if (_mode == Mode::Launcher) {
       _plan = {
-          "launcher: server addresses with a user name, a query or a fragment are refused, and [::1], a path and a trailing slash are taken",
+          "launcher: server addresses with a user name, a query, a fragment, a backslash, a space or a bad port are refused, and [::1], a path, a trailing slash and no scheme are taken",
           "launcher: an unreachable dev server shows the launcher with the error",
           "launcher: an error or a warning while the list shows keeps the typed text and the focus, and does not activate it again",
           "launcher: a download whose thread cannot start ends the load with the error, and no loading indicator stays",
@@ -1156,21 +1156,42 @@ private:
   }
 
   // ----------------------------------------------------------------------------------------------- launcher mode
-  /** What the launcher takes as a server address: a server, not a page or another host behind a user name. */
+  /**
+   What the launcher takes as a server address: a server, not a page or another host behind a user name, and nothing a
+   URL parser would read as another address. The same table as `run`'s (parseServerURL in nitro-ui-windows'
+   test/start.test.ts): an address without a scheme is http in both.
+   */
   void checkServerAddresses(Done done) {
     const std::vector<std::pair<std::string, std::optional<std::string>>> cases = {
         {"127.0.0.1:8081/", "http://127.0.0.1:8081"},
+        {"localhost:8081", "http://localhost:8081"},
         {"HTTP://localhost:8081", "http://localhost:8081"},
         {"https://dev.example:8443/app/", "https://dev.example:8443/app"},
         {"http://127.0.0.1:8081", "http://127.0.0.1:8081"},
+        {" http://127.0.0.1:8081\t", "http://127.0.0.1:8081"},
         {"http://[::1]:8081", "http://[::1]:8081"},
         {"http://127.0.0.1:8081@other.example", std::nullopt},
         {"http://user@127.0.0.1:8081", std::nullopt},
         {"http://user:secret@127.0.0.1:8081", std::nullopt},
+        {"http://@127.0.0.1:8081", std::nullopt},
         {"http://127.0.0.1:8081/?platform=ios", std::nullopt},
         {"http://127.0.0.1:8081/?x", std::nullopt},
+        {"http://127.0.0.1:8081?", std::nullopt},
         {"http://127.0.0.1:8081#top", std::nullopt},
+        {"http://127.0.0.1:8081/#", std::nullopt},
         {"ftp://127.0.0.1:8081", std::nullopt},
+        {"http:///app", std::nullopt},
+        {"http:////127.0.0.1:8081", std::nullopt},
+        {"http:\\\\127.0.0.1:8081", std::nullopt},
+        {"http://127.0.0.1\\app", std::nullopt},
+        {"http:/127.0.0.1:8081", std::nullopt},
+        {"http:127.0.0.1:8081", std::nullopt},
+        {"http://h:008081", std::nullopt},
+        {"http://127.0.0.1:99999", std::nullopt},
+        {"http://127.0.0.1:", std::nullopt},
+        {"http://127.0.\t0.1:8081", std::nullopt},
+        {"http://127.0.0.1:80\t81", std::nullopt},
+        {"http://127.0.0.1:8081/a b", std::nullopt},
     };
     std::string wrong;
     for (const auto& [input, expected] : cases) {
@@ -1179,7 +1200,8 @@ private:
         wrong += (wrong.empty() ? "" : "; ") + input + " -> " + got.value_or("refused") + " (expected " + expected.value_or("refused") + ")";
       }
     }
-    record("launcher: server addresses with a user name, a query or a fragment are refused, and [::1], a path and a trailing slash are taken", wrong.empty(),
+    record("launcher: server addresses with a user name, a query, a fragment, a backslash, a space or a bad port are refused, and [::1], a path, a trailing slash and no scheme are taken",
+           wrong.empty(),
            wrong.empty() ? format("%zu addresses as expected", cases.size()) : wrong);
     done();
   }

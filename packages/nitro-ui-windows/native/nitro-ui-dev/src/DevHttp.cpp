@@ -2,6 +2,7 @@
 #include "WinHttp.hpp"
 
 #include <NitroWindows/Prelude.h>
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <fstream>
@@ -218,8 +219,28 @@ std::optional<std::string> serverURL(const std::string& input) {
   }
   const size_t authority = schemeEnd + 3;
   const size_t authorityEnd = trimmed.find('/', authority);
-  if (trimmed.substr(authority, authorityEnd == std::string::npos ? std::string::npos : authorityEnd - authority).find('@') != std::string::npos) {
+  const std::string hostAndPort = trimmed.substr(authority, authorityEnd == std::string::npos ? std::string::npos : authorityEnd - authority);
+  if (hostAndPort.find('@') != std::string::npos) {
     return std::nullopt;
+  }
+  // As `run` reads it (parseServerURL in runApp.ts): no backslash, space or control character anywhere, and a host with
+  // at most a port of 1 to 5 digits, not more than 65535. WinHttpCrackUrl alone takes `http:///app` or `http:\\host`.
+  if (std::any_of(trimmed.begin(), trimmed.end(), [](char c) { return c == '\\' || static_cast<unsigned char>(c) <= ' ' || c == 0x7f; })) {
+    return std::nullopt;
+  }
+  const size_t portColon = hostAndPort.starts_with('[') ? hostAndPort.find(']') + 1 : hostAndPort.find(':');
+  const std::string host = hostAndPort.substr(0, portColon);
+  const std::string port = portColon == std::string::npos || portColon > hostAndPort.size() ? std::string() : hostAndPort.substr(portColon);
+  const bool bracketed = host.size() > 2 && host.front() == '[' && host.back() == ']';
+  if (host.empty() || (!bracketed && host.find_first_of(":[]") != std::string::npos) || (bracketed && host.find_first_of("[]", 1) != host.size() - 1)) {
+    return std::nullopt;
+  }
+  if (!port.empty()) {
+    const std::string digits = port.substr(1);
+    if (port.front() != ':' || digits.empty() || digits.size() > 5 || !std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }) ||
+        std::stoul(digits) > 65535) {
+      return std::nullopt;
+    }
   }
   const auto parsed = parse(trimmed);
   if (!parsed.has_value()) {
