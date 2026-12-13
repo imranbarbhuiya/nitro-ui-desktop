@@ -1020,6 +1020,7 @@ public:
         {"listFoldNotchSnapshots", [this](Done done) { checkListFoldNotch(true, std::move(done)); }},
         {"listSnapshotAtRest", [this](Done done) { checkListSnapshotAtRest(std::move(done)); }},
         {"listQuietChecksInARow", [this](Done done) { checkListQuietChecksInARow(std::move(done)); }},
+        {"listRestCheckEndsMotion", [this](Done done) { checkListRestCheckEndsMotion(std::move(done)); }},
         {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
         {"listNotchChanges", [this](Done done) { checkListNotchChanges(std::move(done)); }},
         {"listSnapshotShift", [this](Done done) { checkListSnapshotShift(std::move(done)); }},
@@ -7038,6 +7039,52 @@ private:
                              listState(list) + error + waited(ready && quiet && stalled));
                   done();
                 });
+          });
+    });
+  }
+
+  void checkListRestCheckEndsMotion(Done done) {
+    // At rest with a shift, the user's input (userScrolled, as PointerWheelChanged calls it) and a snapshot in the same turn:
+    // the input started a motion, so the snapshot keeps the shift (no scroll between the input and its first frame). No
+    // view event follows (a wheel at the wall moves nothing): the rest check ends the motion after four quiet checks, about
+    // 600 ms, and nothing else.
+    const std::string name = "list: the user's input starts a motion at once (a snapshot in the same turn keeps the shift), and with no view event the rest "
+                             "check ends it after about 600 ms";
+    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
+      auto* list = listOfCount(302);
+      if (list == nullptr) {
+        record(name, false, "no list; " + error);
+        done();
+        return;
+      }
+      const auto rest = list->metrics();
+      const auto before = ListView::stats();
+      list->userScrolled();
+      const auto snapshotError = actInJs("listSceneRowSize", {301.0, 64.0});
+      const auto applied = list->metrics();
+      const auto statsApplied = ListView::stats();
+      const auto started = GetTickCount64();
+      waitUntilFor(
+          3000,
+          [] {
+            auto* list = listOfCount(302);
+            return list == nullptr || !list->metrics().moving;
+          },
+          [this, done, name, shown, error, ready, rest, before, snapshotError, applied, statsApplied, started](bool ended) {
+            const auto elapsed = GetTickCount64() - started;
+            auto* list = listOfCount(302);
+            const auto after = ListView::stats();
+            const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
+            record(name,
+                   shown && ready && ended && snapshotError.empty() && !rest.moving && applied.moving && statsApplied.shiftsKept == before.shiftsKept + 1 &&
+                       statsApplied.shiftsFolded == before.shiftsFolded && after.motionsEndedAtRest == before.motionsEndedAtRest + 1 && elapsed >= 550 &&
+                       elapsed < 2000 && std::abs(now.offset - rest.offset) < 0.5,
+                   format("at rest at %.1f with a shift of %.1f; after the input and the snapshot: %s, shift %.1f, %zu kept, %zu folded; the motion ended "
+                          "after %llu ms (%zu at rest), the view at %.1f; ",
+                          rest.offset, rest.shift, applied.moving ? "moving" : "not moving", applied.shift, statsApplied.shiftsKept - before.shiftsKept,
+                          statsApplied.shiftsFolded - before.shiftsFolded, elapsed, after.motionsEndedAtRest - before.motionsEndedAtRest, now.offset) +
+                       listState(list) + error + snapshotError + waited(ready && ended));
+            done();
           });
     });
   }
