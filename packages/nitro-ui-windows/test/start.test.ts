@@ -18,15 +18,17 @@ async function until(check: () => boolean, timeoutMs = 10_000): Promise<void> {
 
 describe('start', () => {
   test('uses --port, else the port of NITRO_DEV_SERVER_URL, else 8081', () => {
-    expect(requestedPort(9000, 'http://127.0.0.1:7000')).toBe(9000)
-    expect(requestedPort(undefined, 'http://127.0.0.1:7000')).toBe(7000)
-    expect(requestedPort(undefined, 'http://127.0.0.1')).toBe(8081)
+    // The warnings for the refused values are the next test's.
+    const quiet = () => {}
+    expect(requestedPort(9000, 'http://127.0.0.1:7000', quiet)).toBe(9000)
+    expect(requestedPort(undefined, 'http://127.0.0.1:7000', quiet)).toBe(7000)
+    expect(requestedPort(undefined, 'http://127.0.0.1', quiet)).toBe(8081)
     // Without a scheme, as run and the app read it.
-    expect(requestedPort(undefined, '127.0.0.1:7000')).toBe(7000)
-    expect(requestedPort(undefined, 'localhost:7000/')).toBe(7000)
-    expect(requestedPort(undefined, 'http://user@127.0.0.1:7000')).toBe(8081)
-    expect(requestedPort(undefined, 'not a url')).toBe(8081)
-    expect(requestedPort(undefined, undefined)).toBe(8081)
+    expect(requestedPort(undefined, '127.0.0.1:7000', quiet)).toBe(7000)
+    expect(requestedPort(undefined, 'localhost:7000/', quiet)).toBe(7000)
+    expect(requestedPort(undefined, 'http://user@127.0.0.1:7000', quiet)).toBe(8081)
+    expect(requestedPort(undefined, 'not a url', quiet)).toBe(8081)
+    expect(requestedPort(undefined, undefined, quiet)).toBe(8081)
   })
 
   test('warns, naming the value, when NITRO_DEV_SERVER_URL is one run refuses', () => {
