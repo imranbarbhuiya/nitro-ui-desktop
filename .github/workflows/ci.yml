@@ -353,7 +353,7 @@ jobs:
           ' "$RUNNER_TEMP/windows-debug-selftest.json"
 
       # The Release build as an app ships it, checked for development-only code. The self-test then runs a build of the
-      # same sources with symbols (below), whose exe differs in more than its debug directory.
+      # same sources with symbols (below), whose exe differs in more than its debug directory: that exe is checked too.
       - name: Build Release windows-example
         working-directory: apps/windows-example
         run: bun run nitro-ui-windows build --release
@@ -366,6 +366,10 @@ jobs:
         working-directory: apps/windows-example
         # Its PDB (line tables) outside the output folder, for reading crash dumps of the Release self-test and probes.
         run: bun run nitro-ui-windows build --release --symbols "$RUNNER_TEMP/windows-release-symbols"
+
+      - name: Verify the Release build with symbols, which the self-test runs, has no development-only code
+        working-directory: apps/windows-example
+        run: bun run check:release
 
       - name: Keep crash dumps of the Release example
         shell: pwsh
