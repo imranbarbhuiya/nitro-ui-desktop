@@ -1834,7 +1834,8 @@ void HybridListView::scheduleFill() {
   }
   listStats.urgentFills += urgent ? 1 : 0;
   std::weak_ptr<WinView> weak = sharedView();
-  const uint64_t generation = ++_fillGeneration;
+  // Taken only once queued: a fill that could not be queued leaves the one queued before (if any) to run.
+  const uint64_t generation = _fillGeneration + 1;
   const bool queued = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(
       urgent ? winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Normal : winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
       [weak, generation] {
@@ -1859,6 +1860,7 @@ void HybridListView::scheduleFill() {
         }
       });
   if (queued) {
+    _fillGeneration = generation;
     _fillScheduled = true;
     _fillUrgent = urgent;
   }
