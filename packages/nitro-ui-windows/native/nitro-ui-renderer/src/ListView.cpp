@@ -781,20 +781,19 @@ void HybridListView::holdRowsAgainstPull(bool hold) {
   // is away, the cells' `window` Canvas, inside `content`, takes the opposite of that Translation on the compositor:
   // the rows stay where they are through a pull, and through the refresh animations WinUI runs if the pull goes past
   // its threshold (that request calls nothing: refreshRequested). The tracker itself still runs, unseen.
+  // Nothing to start or stop: no composition visual is made for the window (GetElementVisual makes one).
+  if (hold == _rowsHeld) {
+    return;
+  }
   auto& state = listNative(*_native);
   if (state.window == nullptr || state.content == nullptr) {
     return;
   }
   auto window = mux::Hosting::ElementCompositionPreview::GetElementVisual(state.window);
   if (!hold) {
-    if (_rowsHeld) {
-      _rowsHeld = false;
-      window.StopAnimation(L"Translation");
-      window.Properties().InsertVector3(L"Translation", {0, 0, 0});
-    }
-    return;
-  }
-  if (_rowsHeld) {
+    _rowsHeld = false;
+    window.StopAnimation(L"Translation");
+    window.Properties().InsertVector3(L"Translation", {0, 0, 0});
     return;
   }
   // The adapter enabled the content's Translation when it adapted the ScrollViewer (laid out in the container). Without
