@@ -1039,6 +1039,7 @@ public:
         {"listFoldNotch", [this](Done done) { checkListFoldNotch(false, std::move(done)); }},
         {"listFoldNotchSnapshots", [this](Done done) { checkListFoldNotch(true, std::move(done)); }},
         {"listSnapshotAtRest", [this](Done done) { checkListSnapshotAtRest(std::move(done)); }},
+        {"listShorterSnapshot", [this](Done done) { checkListShorterSnapshot(std::move(done)); }},
         {"listQuietChecksInARow", [this](Done done) { checkListQuietChecksInARow(std::move(done)); }},
         {"listRestCheckEndsMotion", [this](Done done) { checkListRestCheckEndsMotion(std::move(done)); }},
         {"listNotchBeforeFinal", [this](Done done) { checkListNotchBeforeFinal(std::move(done)); }},
@@ -7142,6 +7143,86 @@ private:
                     done();
                   });
             });
+          });
+    });
+  }
+
+  void checkListShorterSnapshot(Done done) {
+    // The unanchored scene list (rows of 64 points estimated at 24) scrolled down, then given ten new rows in one snapshot,
+    // as search results replacing a long list. By the estimate the ten fit the viewport, so the view is clamped to the
+    // start; binding them measures them taller, which gives the content an end below the view. The view stays at the
+    // start with the first row at the top: the clamp is no scroll to the end, and nothing takes the view on to the end
+    // once it lands. (A new data source on the same list, which clears the old one first, is not checked: there the
+    // ScrollViewer refuses the scroll to the start and goes there itself before the rows measure (as measured), with or
+    // without the fix, so the check could not tell them apart.)
+    const std::string name = "list: a snapshot of fewer rows that fit by their estimate and measure taller leaves the view at the first row, not at the end they "
+                             "move";
+    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+      if (auto* list = listOfCount(302)) {
+        list->scrollTo(0.5 * list->metrics().maxOffset, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(302);
+            if (list == nullptr) {
+              return false;
+            }
+            const auto metrics = list->metrics();
+            return listSettled(list) && metrics.firstVisible > 20 && !metrics.fillScheduled && !metrics.pending && !metrics.moving;
+          },
+          [this, done, name, shown, error](bool down) {
+            auto* list = listOfCount(302);
+            if (list == nullptr) {
+              record(name, false, "no list; " + error);
+              done();
+              return;
+            }
+            const auto before = list->metrics();
+            // The list's own scrolls from here on (the list only compared, never used): none may go on to the end.
+            auto scrolls = std::make_shared<std::string>();
+            std::weak_ptr<std::string> weak = scrolls;
+            const ListView* scene = list;
+            ListView::setTrace([weak, scene](const ListView& from, const std::string& line) {
+              auto scrolls = weak.lock();
+              if (scrolls != nullptr && &from == scene && (line.starts_with("scroll ") || line.starts_with("landed at"))) {
+                *scrolls += " [" + line + "]";
+              }
+            });
+            const auto actError = actInJs("listSceneReplace", {10});
+            waitUntilFor(
+                renderWait(10),
+                [] {
+                  auto* list = listOfCount(10);
+                  if (list == nullptr) {
+                    return false;
+                  }
+                  const auto metrics = list->metrics();
+                  return listSettled(list) && !metrics.pending && !metrics.moving && !metrics.fillScheduled && metrics.maxOffset > 0.5;
+                },
+                [this, done, name, shown, error, down, before, scrolls, actError](bool settled) {
+                  ListView::setTrace(nullptr);
+                  auto* list = listOfCount(10);
+                  const auto after = list == nullptr ? ListView::Metrics{} : list->metrics();
+                  double rowTop = NAN;
+                  double viewTop = NAN;
+                  double scrollerAt = NAN;
+                  if (list != nullptr) {
+                    rowTop = shownAt(*list, 0);
+                    const auto scroller = list->native().scroller;
+                    viewTop = scroller.TransformToVisual(AppHost::rootView()->native().element).TransformPoint({0, 0}).Y;
+                    scrollerAt = scroller.VerticalOffset();
+                  }
+                  const bool movedOn = scrolls->find("landed at") != std::string::npos;
+                  record(name,
+                         shown && down && settled && actError.empty() && list != nullptr && after.offset <= 0.5 && scrollerAt <= 0.5 && after.firstVisible == 0 &&
+                             std::abs(rowTop - viewTop) < 0.5 && !movedOn,
+                         format("down at %.1f of %.1f; after the ten rows: the view at %.1f (the ScrollViewer at %.1f) of %.1f, row 0 on screen %.1f below the "
+                                "view's top; the list's scrolls:%s; ",
+                                before.offset, before.maxOffset, after.offset, scrollerAt, after.maxOffset, rowTop - viewTop,
+                                scrolls->empty() ? " none" : scrolls->c_str()) +
+                             listState(list) + error + actError + waited(down && settled));
+                  done();
+                });
           });
     });
   }
