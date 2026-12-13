@@ -157,8 +157,9 @@ describe('start', () => {
       }
     })
 
-    test('prints each line once where the file ID changes at every look, and where it is 0', async () => {
-      for (const ids of ['changing', 'zero'] as const) {
+    // One test for each: each polls for about 2 s, near Bun's 5 s limit together on a slow runner.
+    for (const ids of ['changing', 'zero'] as const) {
+      test(`prints each line once where the file ID ${ids === 'zero' ? 'is 0' : 'changes at every look'}`, async () => {
         const log = join(directory, `${ids}.log`)
         await writeFile(log, '')
         let next = 1n
@@ -179,8 +180,8 @@ describe('start', () => {
         } finally {
           stop()
         }
-      }
-    })
+      }, 20_000)
+    }
 
     test('waits for a log that is not there yet', async () => {
       const log = join(directory, 'later.log')
