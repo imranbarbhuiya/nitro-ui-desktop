@@ -418,6 +418,10 @@ struct Host {
     }
     try {
       runtime->runFile(utf8(scripts.app), scripts.appURL);
+      if (closing) {
+        // AppHost::exit from the bundle's top level: no window, and the teardown it queued runs next.
+        return;
+      }
       renderer::HybridWindow::setNextPlacement(std::exchange(devPlacement, std::nullopt));
       window = std::dynamic_pointer_cast<renderer::HybridWindow>(renderer::HybridApplication::launchRootScene());
     } catch (const std::exception& error) {
@@ -458,7 +462,10 @@ struct Host {
   }
 #endif
 
-  /** Runs the bundle in a new runtime and shows the root window it creates. False if that failed: the host exits. */
+  /**
+   Runs the bundle in a new runtime and shows the root window it creates. False if that failed, or if the bundle asked
+   to exit (AppHost::exit) while it ran: the host exits.
+   */
   bool launch() {
     const bool release = margelo::nitro::runtime::JSRuntime::hasStaticFramework();
     std::filesystem::path bundle = env(L"NITRO_BUNDLE");
@@ -471,6 +478,10 @@ struct Host {
       launchStarted = millisecondsSinceProcessStart();
       runtime = std::make_unique<margelo::nitro::runtime::JSRuntime>([] { nitroWindowsRegisterModules(); });
       runtime->runFile(utf8(bundle), utf8(bundle.filename()));
+      if (closing) {
+        // AppHost::exit from the bundle's top level: no window, and the teardown it queued runs next.
+        return false;
+      }
       window = std::dynamic_pointer_cast<renderer::HybridWindow>(renderer::HybridApplication::launchRootScene());
       std::printf("NITRO_LAUNCHED js_ms=%.1f since_process_start_ms=%.1f\n", millisecondsSinceProcessStart() - launchStarted,
                   millisecondsSinceProcessStart());
@@ -926,11 +937,14 @@ void AppHost::exit(int code) {
   if (host->window != nullptr) {
     host->window->close();
   } else if (!host->shutDown && !host->closing) {
-    // No root window (a Debug app showing the dev server launcher or a build error): torn down while XAML still runs, as
-    // the window's close does, then the exit.
+    // No root window: the bundle's top level runs (native code it calls, such as a single-instance check), or a Debug
+    // app shows the dev server launcher or a build error. Torn down after the current task returned, as the window's
+    // close does: the caller may be a JS call into the runtime the teardown destroys. No window shows meanwhile (launch).
     host->closing = true;
-    host->shutdown();
-    host->exitAfterReleases();
+    host->queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [] {
+      host->shutdown();
+      host->exitAfterReleases();
+    });
   }
 }
 

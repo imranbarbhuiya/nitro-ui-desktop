@@ -1,13 +1,14 @@
 // The dev loop test: runs `nitro-ui-windows start` on a free loopback port and the Debug build against it (see
 // windows/native/DevLoopTest.cpp for the checks the app makes).
 //
-//   bun scripts/devLoopTest.ts [--out <directory>] [--only app|cli|launcher]
+//   bun scripts/devLoopTest.ts [--out <directory>] [--only app|cli|launcher|exit]
 //
 // Needs a Debug build (`bun run build`). It checks that the dev server listens on 127.0.0.1 only, answers the app's
 // requests (edit src/DevLoopProbe.tsx, break and fix it, stop and restart the dev server), launches the app once more
 // through `nitro-ui-windows run --attach --server` as a developer would, then launches it against a port nothing
-// listens on to check the launcher. src/DevLoopProbe.tsx is put back and every process it
-// started is stopped on every exit path. Exits 0 when every check passed.
+// listens on to check the launcher. Last, it has the app exit from its bundle's top level, before the root window exists
+// (src/exitProbe.ts), once with the bundled JS and once from the dev server. src/DevLoopProbe.tsx is put back and every
+// process it started is stopped on every exit path. Exits 0 when every check passed.
 import { spawn, spawnSync, type Subprocess } from 'bun'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
@@ -20,7 +21,7 @@ const probe = join(app, 'src', 'DevLoopProbe.tsx')
 /** The record `start` keeps while its dev server runs (see devServerMarker.ts in desktop-tooling). */
 const marker = join(app, '.nitro', 'windows', 'dev-server.json')
 const { values } = parseArgs({ options: { out: { type: 'string' }, only: { type: 'string' } } })
-const MODES = ['app', 'cli', 'launcher'] as const
+const MODES = ['app', 'cli', 'launcher', 'exit'] as const
 if (values.only !== undefined && !(MODES as readonly string[]).includes(values.only)) throw new Error(`--only takes ${MODES.join(', ')}, not ${values.only}`)
 const runs = (mode: (typeof MODES)[number]) => values.only === undefined || values.only === mode
 const out = values.out ?? join(app, '.nitro', 'windows', 'logs', 'dev-loop-test')
@@ -249,6 +250,7 @@ async function main(): Promise<void> {
   if (runs('app')) await appMode(serverURL, port, () => server, (next) => (server = next))
   if (runs('cli')) await cliMode(serverURL)
   if (runs('launcher')) await launcherMode(serverURL)
+  if (runs('exit')) await exitMode(serverURL)
   await stop(server)
 }
 
@@ -311,6 +313,53 @@ async function launcherMode(serverURL: string): Promise<void> {
   stub.stop(true)
   stub = undefined
   checkRun('launcher', launcherRun)
+}
+
+/** The exit code the exit mode asks the app for: neither a pass (0) nor a failed check (2) nor a crash. */
+const PROBE_EXIT_CODE = 7
+
+/**
+ * The app calls `AppHost::exit` from inside a JS call while its bundle's top level runs, before the root window exists,
+ * as a single-instance check would (NITRO_WINDOWS_EXIT_PROBE, see windows/native/ExitProbe.cpp). The call returns to JS,
+ * no window shows, and the app exits with the code asked for after a whole teardown: with the bundled JS (the host's
+ * launch) and from the dev server (the dev loader's run).
+ */
+async function exitMode(serverURL: string): Promise<void> {
+  const cases: [string, string[]][] = [
+    ['exit (bundled JS)', [exe, '-NitroUINoDevServer', 'YES', '-NitroUITestRun', 'YES']],
+    ['exit (dev server)', [exe, '-NitroUIDevServerURL', serverURL, '-NitroUITestRun', 'YES']],
+  ]
+  for (const [name, command] of cases) {
+    const child = spawn(command, {
+      cwd: app,
+      env: { ...process.env, NITRO_WINDOWS_EXIT_PROBE: String(PROBE_EXIT_CODE) },
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: Bun.file(join(out, `${name.replace(/[^a-z]+/g, '-')}.err.log`)),
+    })
+    children.add(child)
+    const timeout = setTimeout(() => {
+      fail(`${name}: the app did not exit within 2 minutes`)
+      void stop(child)
+    }, 120_000)
+    const text = await new Response(child.stdout as ReadableStream<Uint8Array>).text()
+    const exitCode = await child.exited
+    clearTimeout(timeout)
+    children.delete(child)
+    writeFileSync(join(out, `${name.replace(/[^a-z]+/g, '-')}.log`), text)
+    const lines = text.split(/\r?\n/)
+    const destroyed = lines.find((line) => line.startsWith('NITRO_RUNTIME_DESTROYED'))
+    const problems = [
+      exitCode === PROBE_EXIT_CODE ? '' : `exited with ${exitCode}`,
+      lines.includes(`NITRO_EXIT code=${PROBE_EXIT_CODE} undelivered_ui_tasks=0`) ? '' : 'no NITRO_EXIT line with its code',
+      lines.some((line) => line.startsWith('NITRO_EXIT_PROBE exit(')) ? '' : 'the bundle never called the probe',
+      lines.includes('NITRO_EXIT_PROBE AppHost::exit returned') ? '' : 'AppHost::exit did not return to JS',
+      lines.some((line) => line.startsWith('NITRO_LAUNCHED')) ? 'the root window was launched' : '',
+      destroyed !== undefined && /released_off_ui_thread=0 leaked=0 live_views=0/.test(destroyed) ? '' : (destroyed ?? 'no NITRO_RUNTIME_DESTROYED'),
+    ].filter(Boolean)
+    if (problems.length === 0) pass(`${name}: AppHost::exit from the bundle's top level returned, showed no window and exited with ${PROBE_EXIT_CODE}; ${destroyed!.replace('NITRO_RUNTIME_DESTROYED ', 'teardown ')}`)
+    else fail(`${name}: ${problems.join('; ')}`)
+  }
 }
 
 const interrupted = () => {
