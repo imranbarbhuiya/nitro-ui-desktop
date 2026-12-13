@@ -1043,7 +1043,8 @@ public:
         {"listFoldNotch", [this](Done done) { checkListFoldNotch(false, std::move(done)); }},
         {"listFoldNotchSnapshots", [this](Done done) { checkListFoldNotch(true, std::move(done)); }},
         {"listSnapshotAtRest", [this](Done done) { checkListSnapshotAtRest(std::move(done)); }},
-        {"listShorterSnapshot", [this](Done done) { checkListShorterSnapshot(std::move(done)); }},
+        {"listShorterSnapshot", [this](Done done) { checkListShorterSnapshot(false, std::move(done)); }},
+        {"listClearedScrollToStart", [this](Done done) { checkListShorterSnapshot(true, std::move(done)); }},
         {"listQuietChecksInARow", [this](Done done) { checkListQuietChecksInARow(std::move(done)); }},
         {"listRestCheckEndsMotion", [this](Done done) { checkListRestCheckEndsMotion(std::move(done)); }},
         {"listNotchBeforeFinal", [this](Done done) { checkListNotchBeforeFinal(std::move(done)); }},
@@ -7154,7 +7155,7 @@ private:
     });
   }
 
-  void checkListShorterSnapshot(Done done) {
+  void checkListShorterSnapshot(bool cleared, Done done) {
     // The unanchored scene list (rows of 64 points estimated at 24) scrolled down, then given ten new rows in one snapshot,
     // as search results replacing a long list. By the estimate the ten fit the viewport, so the view is clamped to the
     // start; binding them measures them taller, which gives the content an end below the view. The view stays at the
@@ -7162,9 +7163,12 @@ private:
     // once it lands. (A new data source on the same list, which clears the old one first, is not checked: there the
     // ScrollViewer refuses the scroll to the start and goes there itself before the rows measure (as measured), with or
     // without the fix, so the check could not tell them apart.)
-    const std::string name = "list: a snapshot of fewer rows that fit by their estimate and measure taller leaves the view at the first row, not at the end they "
-                             "move";
-    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+    // `cleared`: in one go, the rows cleared, a scroll to 0 from code (the content fits, so 0 is also its end, and the
+    // ScrollViewer is still down there), then the ten rows: the scroll is to the start, not to the end.
+    const std::string name = cleared ? "list: rows cleared, a scroll to 0 from code and fewer rows that measure taller leave the view at the first row, not at the end"
+                                     : "list: a snapshot of fewer rows that fit by their estimate and measure taller leaves the view at the first row, not at the end "
+                                       "they move";
+    sceneKindStart(7, 302, 20'000, [this, done, name, cleared](bool shown, std::string error) {
       if (auto* list = listOfCount(302)) {
         list->scrollTo(0.5 * list->metrics().maxOffset, false);
       }
@@ -7177,7 +7181,7 @@ private:
             const auto metrics = list->metrics();
             return listSettled(list) && metrics.firstVisible > 20 && !metrics.fillScheduled && !metrics.pending && !metrics.moving;
           },
-          [this, done, name, shown, error](bool down) {
+          [this, done, name, shown, error, cleared](bool down) {
             auto* list = listOfCount(302);
             if (list == nullptr) {
               record(name, false, "no list; " + error);
@@ -7195,7 +7199,21 @@ private:
                 *scrolls += " [" + line + "]";
               }
             });
-            const auto actError = actInJs("listSceneReplace", {10});
+            std::string actError;
+            std::string clearedState;
+            if (cleared) {
+              actError += actInJs("listSceneReplace", {0});
+              list->scrollTo(0, false);
+              const auto metrics = list->metrics();
+              const double scrollerAt = list->native().scroller.VerticalOffset();
+              // Pending: the scroll waits for the ScrollViewer, which is still down; otherwise nothing is checked here.
+              clearedState = format("cleared: %zu rows, the view at %.1f of %.1f, the ScrollViewer at %.1f, %s; ", metrics.items, metrics.offset,
+                                    metrics.maxOffset, scrollerAt, metrics.pending ? "the scroll pending" : "no scroll pending");
+              if (!metrics.pending) {
+                actError += "the scroll to 0 was not pending (the ScrollViewer was at the start already); ";
+              }
+            }
+            actError += actInJs("listSceneReplace", {10});
             waitUntilFor(
                 renderWait(10),
                 [] {
@@ -7206,7 +7224,7 @@ private:
                   const auto metrics = list->metrics();
                   return listSettled(list) && !metrics.pending && !metrics.moving && !metrics.fillScheduled && metrics.maxOffset > 0.5;
                 },
-                [this, done, name, shown, error, down, before, scrolls, actError](bool settled) {
+                [this, done, name, shown, error, down, before, scrolls, actError, clearedState](bool settled) {
                   ListView::setTrace(nullptr);
                   auto* list = listOfCount(10);
                   const auto after = list == nullptr ? ListView::Metrics{} : list->metrics();
@@ -7227,7 +7245,7 @@ private:
                                 "view's top; the list's scrolls:%s; ",
                                 before.offset, before.maxOffset, after.offset, scrollerAt, after.maxOffset, rowTop - viewTop,
                                 scrolls->empty() ? " none" : scrolls->c_str()) +
-                             listState(list) + error + actError + waited(down && settled));
+                             clearedState + listState(list) + error + actError + waited(down && settled));
                   done();
                 });
           });
