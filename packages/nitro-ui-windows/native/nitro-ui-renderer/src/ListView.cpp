@@ -1211,12 +1211,13 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
   }
   if (animate && (!outgoing.empty() || !inserted.empty() || !moved.empty())) {
     _outgoing = std::move(outgoing);
-    if (viewMoved != 0) {
-      for (const auto& cell : _outgoing) {
-        auto& main = _horizontal ? cell->x : cell->y;
-        main += viewMoved;
-        _horizontal ? controls::Canvas::SetLeft(cell->element(), main - cell->windowBase) : controls::Canvas::SetTop(cell->element(), main - cell->windowBase);
-      }
+    // Where they were on screen, in the window Canvas as it is now: moveWindow above may have moved it, and it places
+    // only the rows fading already.
+    for (const auto& cell : _outgoing) {
+      auto& main = _horizontal ? cell->x : cell->y;
+      main += viewMoved;
+      _horizontal ? controls::Canvas::SetLeft(cell->element(), main - _windowBase) : controls::Canvas::SetTop(cell->element(), main - _windowBase);
+      cell->windowBase = _windowBase;
     }
     const int animationGeneration = ++_animationGeneration;
     const auto compositor = mux::Media::CompositionTarget::GetCompositorForCurrentThread();
