@@ -26,6 +26,14 @@ struct HttpResult {
  character, or a port that is not 1 to 5 digits up to 65535. An address without a scheme is http.
  */
 std::optional<std::string> serverURL(const std::string& input);
+/**
+ `input` to show where it is refused, with what may be its user name and password as `***`, by the rule `run` follows
+ (redactServerURL in runApp.ts): the text after a scheme at the start (or a leading `//`, or from the start) up to the
+ last `@`, unless that `@` comes after a `/`, `?` or `#` that ends a plain host and port (`http://127.0.0.1:1/@x`).
+ */
+std::string redactedServerURL(const std::string& input);
+/** `input` without what `redactedServerURL` hides and the `@` after it: for the launcher's address box. */
+std::string serverURLWithoutUserInfo(const std::string& input);
 /** `serverURL` + `/` + `path`, without doubling the slash. */
 std::string joinURL(const std::string& serverURL, const std::string& path);
 

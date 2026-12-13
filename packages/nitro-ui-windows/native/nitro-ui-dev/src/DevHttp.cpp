@@ -234,7 +234,70 @@ bool validHost(const std::string& host) {
   return true;
 }
 
+/** A host the way an address names one (a name, an IPv4 address or an IPv6 address in brackets), maybe with a port. */
+bool plainAuthority(std::string_view text) {
+  const auto ascii = [](char c, auto test) { return static_cast<unsigned char>(c) < 0x80 && test(static_cast<unsigned char>(c)) != 0; };
+  size_t end = 0;
+  if (text.starts_with('[')) {
+    end = text.find(']');
+    if (end == std::string_view::npos || end == 1 ||
+        !std::all_of(text.begin() + 1, text.begin() + static_cast<std::ptrdiff_t>(end), [&](char c) { return ascii(c, ::isxdigit) || c == ':' || c == '.'; })) {
+      return false;
+    }
+    ++end;
+  } else {
+    while (end < text.size() && (ascii(text[end], ::isalnum) || text[end] == '.' || text[end] == '_' || text[end] == '-')) {
+      ++end;
+    }
+    if (end == 0) {
+      return false;
+    }
+  }
+  if (end == text.size()) {
+    return true;
+  }
+  const std::string_view port = text.substr(end + 1);
+  return text[end] == ':' && !port.empty() && port.size() <= 5 && std::all_of(port.begin(), port.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+/** Where what may be `input`'s user info starts and where its last `@` is; nullopt when it has none (redactedServerURL). */
+std::optional<std::pair<size_t, size_t>> userInfo(const std::string& input) {
+  size_t start = 0;
+  const auto letter = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+  if (!input.empty() && letter(input[0])) {
+    size_t end = 1;
+    while (end < input.size() && (letter(input[end]) || (input[end] >= '0' && input[end] <= '9') || input[end] == '+' || input[end] == '-' || input[end] == '.')) {
+      ++end;
+    }
+    if (input.compare(end, 3, "://") == 0) {
+      start = end + 3;
+    }
+  }
+  if (start == 0 && input.starts_with("//")) {
+    start = 2;
+  }
+  const size_t at = input.rfind('@');
+  if (at == std::string::npos || at < start) {
+    return std::nullopt;
+  }
+  const size_t delimiter = input.find_first_of("/?#", start);
+  if (delimiter != std::string::npos && delimiter < at && plainAuthority(std::string_view(input).substr(start, delimiter - start))) {
+    return std::nullopt;
+  }
+  return std::pair{start, at};
+}
+
 } // namespace
+
+std::string redactedServerURL(const std::string& input) {
+  const auto info = userInfo(input);
+  return info.has_value() ? input.substr(0, info->first) + "***" + input.substr(info->second) : input;
+}
+
+std::string serverURLWithoutUserInfo(const std::string& input) {
+  const auto info = userInfo(input);
+  return info.has_value() ? input.substr(0, info->first) + input.substr(info->second + 1) : input;
+}
 
 std::optional<std::string> serverURL(const std::string& input) {
   std::string trimmed = input;

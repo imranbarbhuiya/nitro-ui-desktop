@@ -30,7 +30,7 @@ const out = values.out ?? join(app, '.nitro', 'windows', 'logs', 'dev-loop-test'
 const acks = join(out, 'acks')
 const summaryFile = join(out, 'summary.txt')
 /** How many in-app checks each mode makes (see DevLoopTest.cpp): fewer means some were never reached. */
-const EXPECTED_CHECKS: Record<string, number> = { app: 24, cli: 4, launcher: 8 }
+const EXPECTED_CHECKS: Record<string, number> = { app: 24, cli: 4, launcher: 9 }
 /** How long each mode's app may run before it is stopped (the app gives up on itself after 7 minutes). */
 const RUN_LIMIT_MINUTES: Record<string, number> = { app: 8, cli: 3, launcher: 8 }
 

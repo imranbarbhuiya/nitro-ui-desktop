@@ -313,12 +313,21 @@ std::wstring wide(const std::string& text) {
   return std::wstring(winrt::to_hstring(text));
 }
 
+/**
+ An address the launcher refuses, in its error and in its address box (when the list is built next): neither shows
+ what may be a user name and password in it.
+ */
+void refuse(const std::string& input) {
+  auto& s = state().launcher;
+  s.attemptedURL = serverURLWithoutUserInfo(input);
+  s.errorMessage = wide(redactedServerURL(input)) + L" is not a server address. Enter one like http://127.0.0.1:8081.";
+}
+
 void select(const std::string& input, bool useSavedBundle) {
   auto& s = state().launcher;
   const auto url = serverURL(input);
   if (!url.has_value()) {
-    s.attemptedURL = input;
-    s.errorMessage = wide(input) + L" is not a server address. Enter one like http://127.0.0.1:8081.";
+    refuse(input);
     renderLauncherPanel();
     return;
   }
@@ -1012,6 +1021,7 @@ LauncherProbe launcherProbe() {
   if (picker.has_value()) {
     probe.fieldShown = true;
     probe.fieldText = std::wstring(picker->box.Text());
+    probe.errorText = std::wstring(picker->error.Text());
     const auto root = picker->box.XamlRoot();
     probe.fieldFocused = root != nullptr && mux::Input::FocusManager::GetFocusedElement(root) == picker->box;
   }
@@ -1041,8 +1051,7 @@ void show(OpenHandler onOpen, std::function<void()> onClose, bool fromJs) {
         onOpen(*url, false);
         return;
       }
-      s.attemptedURL = *launch;
-      s.errorMessage = wide(*launch) + L" is not a server address. Enter one like http://127.0.0.1:8081.";
+      refuse(*launch);
     } else {
       const std::string url = rememberedServerURL();
       s.attemptedURL = url;

@@ -35,6 +35,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -266,6 +267,7 @@ public:
           [this](Done done) { checkServerAddresses(std::move(done)); },
           [this](Done done) { checkLauncherError(std::move(done)); },
           [this](Done done) { checkLauncherKeepsTyping(std::move(done)); },
+          [this](Done done) { checkLauncherHidesUserInfo(std::move(done)); },
           [this](Done done) { checkDownloadWithoutWorker(std::move(done)); },
           [this](Done done) { checkLauncherConnect(std::move(done)); },
           [this](Done done) { checkMalformedBuildError(std::move(done)); },
@@ -301,6 +303,7 @@ public:
           "launcher: server addresses with a user name, a query, a fragment, a backslash, a space or a bad port are refused, and [::1], a path, a trailing slash and no scheme are taken",
           "launcher: an unreachable dev server shows the launcher with the error",
           "launcher: an error or a warning while the list shows keeps the typed text and the focus, and does not activate it again",
+          "launcher: an address refused for its user name and password shows neither, in its error or its address box",
           "launcher: a download whose thread cannot start ends the load with the error, and no loading indicator stays",
           "launcher: a URL typed through UI Automation connects and the app loads",
           "dev loop: the loading indicator shows while a bundle downloads",
@@ -1380,6 +1383,72 @@ private:
                     });
               },
               5'000);
+        });
+  }
+
+  /**
+   An address with a user name and password, typed and connected to: the launcher refuses it and its error names it
+   without them, as `run` does (the same table as redactServerURL's in nitro-ui-windows' test/start.test.ts). What the
+   address box gets for an address refused at launch is checked through the same function.
+   */
+  void checkLauncherHidesUserInfo(Done done) {
+    const std::vector<std::tuple<std::string, std::string, std::string>> cases = {
+        {"http://user:secret@127.0.0.1:7000", "http://***@127.0.0.1:7000", "http://127.0.0.1:7000"},
+        {"user:secret@127.0.0.1:7000/app", "***@127.0.0.1:7000/app", "127.0.0.1:7000/app"},
+        {"https://a@b@127.0.0.1", "https://***@127.0.0.1", "https://127.0.0.1"},
+        {"http://user:se/cret@127.0.0.1", "http://***@127.0.0.1", "http://127.0.0.1"},
+        {"user:pass://word@127.0.0.1:8081", "***@127.0.0.1:8081", "127.0.0.1:8081"},
+        {"user:p@ss@host:1", "***@host:1", "host:1"},
+        {"//user:pw@host", "//***@host", "//host"},
+        {"user:pw@host:8081", "***@host:8081", "host:8081"},
+        {"http://127.0.0.1:7000/", "http://127.0.0.1:7000/", "http://127.0.0.1:7000/"},
+        {"http://127.0.0.1:99999/@x", "http://127.0.0.1:99999/@x", "http://127.0.0.1:99999/@x"},
+        {"http://[::1]:8081/a@b", "http://[::1]:8081/a@b", "http://[::1]:8081/a@b"},
+    };
+    std::string wrong;
+    for (const auto& [input, redacted, bare] : cases) {
+      const std::string gotRedacted = dev::redactedServerURL(input);
+      const std::string gotBare = dev::serverURLWithoutUserInfo(input);
+      if (gotRedacted != redacted || gotBare != bare) {
+        wrong += (wrong.empty() ? "" : "; ") + input + " -> " + gotRedacted + " / " + gotBare;
+      }
+    }
+    static const std::wstring typed = L"http://someone:Kq7zXv9w@127.0.0.1:1";
+    until(
+        [](Uia& uia) -> Seen {
+          auto field = uia.byId(L"DevServerURL");
+          auto connect = uia.byName(L"Connect");
+          if (field == nullptr || connect == nullptr) {
+            return {false, "no URL field or Connect button"};
+          }
+          const bool set = Uia::setValue(*field, typed);
+          return {set && Uia::invoke(*connect), set ? "typed and Connect invoked" : "the URL field takes no value"};
+        },
+        [this, done, wrong, count = cases.size()](Seen typedSeen) {
+          until(
+              [](Uia& uia) -> Seen {
+                auto error = uia.byId(L"DevLauncherError");
+                const std::string text = error == nullptr ? std::string() : Uia::name(*error);
+                return {text.find("is not a server address") != std::string::npos, text};
+              },
+              [this, done, wrong, count, typedSeen](Seen error) {
+                const std::string password = "Kq7zXv9w";
+                std::string leaked;
+                for (size_t start = 0; start + 3 <= password.size(); ++start) {
+                  if (error.detail.find(password.substr(start, 3)) != std::string::npos) {
+                    leaked += " " + password.substr(start, 3);
+                  }
+                }
+                const bool user = error.detail.find("someone") != std::string::npos;
+                const bool named = error.detail.find("http://***@127.0.0.1:1 ") != std::string::npos;
+                record("launcher: an address refused for its user name and password shows neither, in its error or its address box",
+                       wrong.empty() && typedSeen.ok && error.ok && leaked.empty() && !user && named,
+                       (wrong.empty() ? format("%zu addresses as expected", count) : wrong) + "; " + typedSeen.detail + "; error \"" +
+                           (leaked.empty() && !user ? error.detail : std::string("(not shown: it holds the user info)")) + "\"" +
+                           (leaked.empty() ? "" : ", pieces of the password:" + leaked) + (user ? ", the user name" : ""));
+                done();
+              },
+              15'000);
         });
   }
 

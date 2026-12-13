@@ -141,6 +141,7 @@ struct LauncherProbe {
   bool fieldShown = false;
   bool fieldFocused = false;
   std::wstring fieldText;
+  std::wstring errorText;
 };
 LauncherProbe launcherProbe();
 } // namespace ui
