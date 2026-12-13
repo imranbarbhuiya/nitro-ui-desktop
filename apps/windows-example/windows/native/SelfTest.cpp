@@ -1046,6 +1046,7 @@ public:
         {"listWallFoldAfterReversal", [this](Done done) { checkListWallFoldAfterReversal(std::move(done)); }},
         {"listWheelDownAtWall", [this](Done done) { checkListWheelDownAtWall(std::move(done)); }},
         {"listStaleFinalBeforeKey", [this](Done done) { checkListStaleFinalBeforeKey(std::move(done)); }},
+        {"listEndGrowsInMotion", [this](Done done) { checkListEndGrowsInMotion(std::move(done)); }},
         {"listUnmountMidGesture", [this](Done done) { checkListUnmountMidGesture(std::move(done)); }},
         {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
         {"listNotchChanges", [this](Done done) { checkListNotchChanges(std::move(done)); }},
@@ -7515,6 +7516,55 @@ private:
           done();
         });
       });
+    });
+  }
+
+  void checkListEndGrowsInMotion(Done done) {
+    // The scene list at its end (unanchored), a wheel down there that moves nothing (a motion with no view event, over at
+    // rest), and in it the last row measures taller (a snapshot): the end moves away from the view. A scroll in the motion
+    // would cut it short; once it is over the view goes to the end the content has now, as it does at rest.
+    const std::string name = "list: at the end in a motion, rows at the end that grow move the view to the new end once the motion is over";
+    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+      if (auto* list = listOfCount(302)) {
+        list->scrollTo(list->metrics().maxOffset, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(302);
+            return list != nullptr && listSettled(list) && !list->metrics().moving && !list->metrics().pending && !list->metrics().fillScheduled &&
+                   list->metrics().maxOffset > 0 && list->metrics().offset >= list->metrics().maxOffset - 0.5;
+          },
+          [this, done, name, shown, error](bool atEnd) {
+            auto* list = listOfCount(302);
+            if (list == nullptr) {
+              record(name, false, "no list; " + error);
+              done();
+              return;
+            }
+            const auto before = list->metrics();
+            list->userScrolled(ListView::ScrollInput::TowardEnd);
+            const auto actError = actInJs("listSceneRowSize", {301.0, 200.0});
+            const auto grown = list->metrics();
+            waitUntilFor(
+                restChecksWithin(ListView::kQuietChecks + 2),
+                [] {
+                  auto* list = listOfCount(302);
+                  return list == nullptr || (!list->metrics().moving && !list->metrics().pending && listSettled(list));
+                },
+                [this, done, name, shown, error, atEnd, before, actError, grown](bool over) {
+                  auto* list = listOfCount(302);
+                  const auto after = list == nullptr ? ListView::Metrics{} : list->metrics();
+                  record(name,
+                         shown && atEnd && actError.empty() && grown.moving && grown.maxOffset > before.maxOffset + 100 && grown.offset < grown.maxOffset - 1 &&
+                             grown.endHeld && over && std::abs(after.offset - after.maxOffset) <= 0.5 && !after.endHeld,
+                         format("at the end: %.1f of %.1f; after the wheel down and the row grown: %s, %.1f of %.1f%s; once the motion was over: %.1f of "
+                                "%.1f; ",
+                                before.offset, before.maxOffset, grown.moving ? "moving" : "at rest", grown.offset, grown.maxOffset,
+                                grown.endHeld ? ", to the end once over" : "", after.offset, after.maxOffset) +
+                             listState(list) + error + actError + waited(atEnd && over));
+                  done();
+                });
+          });
     });
   }
 

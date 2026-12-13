@@ -788,6 +788,7 @@ void HybridListView::scrollerUnloaded() {
 void HybridListView::scrollerLoaded() {
   // In the tree (again): a motion it had when it left (unmounted, hidden, moved) ended without a final ViewChanged, and
   // what held it then holds nothing now.
+  _endHeld = false;
   _moving = false;
   _inputAhead = false;
   _manipulating = false;
@@ -943,6 +944,7 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
     _shift = 0;
     _foldInFlight.reset();
     _moving = false;
+    _endHeld = false;
     // Once per data source: self-sizing rows around the limit would report it again at every crossing.
     _lengthReported = false;
     disposeCells();
@@ -1424,6 +1426,7 @@ void HybridListView::viewChanging(double x, double y, bool towardStart, bool tow
   // for Home (the key handler) and a scroll bar taken to the start: a wheel or a pan that reaches the start stays on
   // the rows it shows (foldAtStart).
   _headingToStart = (_headingToStart || (towardStart && _scrollBarHeld)) && !towardEnd;
+  _endHeld = _endHeld && !towardStart;
   // The offset of the coming frame: the rows are there when it renders. The ScrollViewer moves the view: no
   // programmatic scroll may cut that short (none lands from here while it animates anyway); at the content's start with
   // a shift the rows move instead (foldAtStart).
@@ -1517,6 +1520,7 @@ void HybridListView::viewChanged(double x, double y, bool final) {
       }
     }
     if (final && !inputAhead) {
+      followEndAfterMotion();
       settleShift();
     }
   }
@@ -1541,6 +1545,9 @@ void HybridListView::userScrolled(ScrollInput input) {
   // For the rest check's fold at the wall, which goes with input toward the start only (restCheck).
   _lastInput = input;
   _inputSinceRestCheck = true;
+  if (input == ScrollInput::TowardStart) {
+    _endHeld = false;
+  }
   // The motion this input starts: its first frame may come several frames later on a slow machine, and a programmatic
   // scroll asked before it (a snapshot's fold) leaves the ScrollViewer's offset and what it shows apart, by up to a
   // third of a wheel notch. Over at its final ViewChanged (not one from a motion before it: _inputAhead), or once the
@@ -1648,7 +1655,19 @@ void HybridListView::endMotion() {
   _inputAhead = false;
   _quietChecks = 0;
   // As at a final ViewChanged.
+  followEndAfterMotion();
   settleShift();
+}
+
+void HybridListView::followEndAfterMotion() {
+  if (!std::exchange(_endHeld, false) || _anchorId.has_value() || _snapshot == nullptr) {
+    return;
+  }
+  if (std::abs(_offset - maxOffset()) > 0.5) {
+    trace("the motion is over: to the end the content has now, %.1f -> %.1f", _offset, maxOffset());
+    scrollProgrammatically(maxOffset());
+    syncVisibleCells();
+  }
 }
 
 void HybridListView::releaseAnchorIfMoved(double offset, bool final) {
@@ -1704,6 +1723,7 @@ bool HybridListView::scrollProgrammatically(double offset) {
 
 void HybridListView::scrollTo(double offset, bool animated) {
   _anchorId.reset();
+  _endHeld = false;
   // An offset from code is one in the content without the shift.
   foldShift(false, "a scroll from code");
   if (!animated) {
@@ -1769,8 +1789,10 @@ void HybridListView::syncVisibleCells(bool atRest) {
   }
   const auto snapshot = _snapshot;
   // At the end (End, a fling to the bottom): rows measured there move the end, and the view stays at it.
-  // Not in a motion: a scroll of its own would cut the motion short (the final ViewChanged syncs again, at rest).
-  const bool atEnd = atRest && !_moving && !_anchorId.has_value() && maxOffset() > 0 && _offset >= maxOffset() - 1;
+  // Not in a motion: a scroll of its own would cut the motion short. The view goes there once the motion is over
+  // (_endHeld; a wheel down at the end moves nothing, and may end with no final ViewChanged).
+  const bool atEndNow = atRest && !_anchorId.has_value() && maxOffset() > 0 && _offset >= maxOffset() - 1;
+  const bool atEnd = atEndNow && !_moving;
   const auto initial = desiredRange();
   if (initial == _lastRange && _active.size() == _lastRangeActive) {
     _lastSyncOffset = _offset - leadingPadding() - _shift;
@@ -1818,9 +1840,14 @@ void HybridListView::syncVisibleCells(bool atRest) {
   _lastRangeActive = _active.size();
   _lastSyncOffset = _offset - leadingPadding() - _shift;
   syncing.release();
-  if (atEnd && extentChanged && std::abs(_offset - maxOffset()) > 0.5) {
-    scrollProgrammatically(maxOffset());
-    syncVisibleCells();
+  if (atEndNow && extentChanged && std::abs(_offset - maxOffset()) > 0.5) {
+    if (atEnd) {
+      scrollProgrammatically(maxOffset());
+      syncVisibleCells();
+    } else if (!_endHeld) {
+      trace("at the end in a motion, the end moved to %.1f: the view goes there once the motion is over", maxOffset());
+      _endHeld = true;
+    }
   }
   const double elapsed = microsecondsSince(start);
   ++listStats.syncs;
@@ -2578,6 +2605,7 @@ HybridListView::Metrics HybridListView::metrics() const {
   metrics.moving = _moving;
   metrics.quietChecks = _quietChecks;
   metrics.inputAhead = _inputAhead;
+  metrics.endHeld = _endHeld;
   metrics.pendingOffset = _pendingOffset.value_or(NAN);
   if (_foldInFlight.has_value() && !_foldInFlight->dropped.empty()) {
     metrics.foldTarget = _foldInFlight->target;
