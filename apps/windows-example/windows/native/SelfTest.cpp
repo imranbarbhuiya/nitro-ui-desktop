@@ -6374,28 +6374,44 @@ private:
     // the start into the view's first 512: at the cap, those take the cells of the rows around the view (the farthest
     // first), so the 512 rows nearest the view's start still have cells. Back up by 10 points, the 20 rows coming in at
     // the view's start find every cell on a row in view: they take those of the rows farthest from the view's start.
-    sceneKindStart(10, 4'000, 20'000, [this, done](bool shown, std::string error) {
+    // Each wait has 30 s: up to 512 rows render in each (renderWait), about 10 ms apiece in Debug on a hosted runner.
+    const std::string name = "list: at the cap of 512 cells, rows coming into the view's first 512 take the cells of rows around the view, or of the rows in "
+                             "view farthest from its start, so the rows nearest the view's start keep cells";
+    constexpr double limit = 30'000;
+    static_assert(limit >= 5'000 + 3 * 15.0 * 512, "renderWait(512)");
+    sceneKindStart(10, 4'000, limit, [this, done, name, limit](bool shown, std::string error) {
+      const std::string scene = _sceneTook;
       if (auto* list = listOfCount(4'000)) {
         list->scrollTo(500, false);
       }
-      waitUntil(
+      waitTimed(
+          limit,
           [] {
             auto* list = listOfCount(4'000);
             return list != nullptr && listSettled(list) && std::abs(list->metrics().offset - 500) < 0.5 && list->metrics().active == 512 &&
                    !list->metrics().fillScheduled;
           },
-          [this, done, shown, error](bool atMiddle) {
+          [this, done, shown, error, name, limit, scene](bool atMiddle, double middleMs) {
             auto* list = listOfCount(4'000);
+            const std::string middleTook = scene + ", " + took("at 500 with 512 cells", atMiddle, middleMs, limit);
+            if (!atMiddle) {
+              // The steps measure from the first row in view at 500: not there, they would measure from wherever it is.
+              record(name, false, "not at 500 with 512 cells and no fill queued, so the steps did not run; " + listState(list) + error + "; " + middleTook +
+                                      renderCostText());
+              done();
+              return;
+            }
             const int64_t first = list == nullptr ? -1 : list->metrics().firstVisible;
             if (list != nullptr) {
               list->scrollTo(510, false);
             }
-            waitUntil(
+            waitTimed(
+                limit,
                 [] {
                   auto* list = listOfCount(4'000);
                   return list != nullptr && listSettled(list) && std::abs(list->metrics().offset - 510) < 0.5 && !list->metrics().fillScheduled;
                 },
-                [this, done, shown, error, atMiddle, first](bool stepped) {
+                [this, done, shown, error, name, limit, first, middleTook](bool stepped, double downMs) {
                   // The 512 rows nearest the view's start without a cell.
                   const auto missingNearStart = [](ListView* list) {
                     const auto metrics = list->metrics();
@@ -6409,27 +6425,28 @@ private:
                   const auto down = list == nullptr ? ListView::Metrics{} : list->metrics();
                   const size_t missingDown = list == nullptr ? 512 : missingNearStart(list);
                   const bool gone = list != nullptr && first >= 0 && list->cellAt(static_cast<size_t>(first)) == nullptr;
+                  const std::string downTook = middleTook + ", " + took("10 points down", stepped, downMs, limit);
                   if (list != nullptr) {
                     list->scrollTo(500, false);
                   }
-                  waitUntil(
+                  waitTimed(
+                      limit,
                       [] {
                         auto* list = listOfCount(4'000);
                         return list != nullptr && listSettled(list) && std::abs(list->metrics().offset - 500) < 0.5 && !list->metrics().fillScheduled;
                       },
-                      [this, done, shown, error, atMiddle, first, stepped, down, missingDown, gone, missingNearStart](bool back) {
+                      [this, done, shown, error, name, limit, first, stepped, down, missingDown, gone, missingNearStart, downTook](bool back, double upMs) {
                         auto* list = listOfCount(4'000);
                         const auto up = list == nullptr ? ListView::Metrics{} : list->metrics();
                         const size_t missingUp = list == nullptr ? 512 : missingNearStart(list);
-                        record("list: at the cap of 512 cells, rows coming into the view's first 512 take the cells of rows around the view, or of the rows in "
-                               "view farthest from its start, so the rows nearest the view's start keep cells",
-                               shown && atMiddle && stepped && back && down.firstVisible == first + 20 && down.active == 512 && missingDown == 0 && gone &&
+                        record(name,
+                               shown && stepped && back && down.firstVisible == first + 20 && down.active == 512 && missingDown == 0 && gone &&
                                    up.firstVisible == first && up.active == 512 && missingUp == 0,
                                format("first row in view %lld; 10 points down %lld, %zu of the 512 rows nearest the view's start without a cell, the row that "
                                       "left the view %s; back up %lld, %zu without a cell; ",
                                       static_cast<long long>(first), static_cast<long long>(down.firstVisible), missingDown,
                                       gone ? "gave its cell up" : "kept its cell", static_cast<long long>(up.firstVisible), missingUp) +
-                                   listState(list) + error + waited(atMiddle && stepped && back));
+                                   listState(list) + error + "; " + downTook + ", " + took("back up", back, upMs, limit) + renderCostText());
                         done();
                       });
                 });
