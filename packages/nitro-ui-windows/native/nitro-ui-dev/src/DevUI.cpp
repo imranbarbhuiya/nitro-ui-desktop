@@ -887,6 +887,16 @@ void showLoading(bool reload) {
   });
 }
 
+void dropLoading() {
+  auto& s = state();
+  removeElement(s.loading);
+  s.loading = nullptr;
+  s.loadingShown = false;
+  s.reloadMode = false;
+  // The launcher window showLoading may still open (after 400 ms) does not.
+  ++s.loadingGeneration;
+}
+
 void hideLoading() {
   auto& s = state();
   removeElement(s.loading);

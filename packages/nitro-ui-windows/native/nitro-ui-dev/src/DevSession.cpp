@@ -54,6 +54,8 @@ struct SessionState {
   uint64_t loads = 0;
   /** The host has a runtime (the dev client ran in it). */
   bool runtimeRunning = false;
+  /** The launcher's activations when a run found the app exiting: test runs print how many came after (shutdown). */
+  std::optional<uint64_t> activationsAtExit;
   /** Downloaded scripts the current runtime maps; deleted once it is gone. */
   std::vector<fs::path> scriptsInUse;
   /** Scripts that could not be deleted yet (still mapped); tried again later. */
@@ -394,6 +396,11 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
     if (s.session.has_value()) {
       s.session->appLoaded = false;
     }
+    // Nor does the loading indicator open the launcher window while the teardown is on its way.
+    ui::dropLoading();
+    if (!s.activationsAtExit.has_value()) {
+      s.activationsAtExit = ui::launcherProbe().activations;
+    }
     return;
   }
   if (loaded.buildError.has_value()) {
@@ -723,6 +730,11 @@ void DevSession::shutdown() {
     s.download->cancel();
   }
   stopWorkers();
+  if (isTestRun() && s.activationsAtExit.has_value()) {
+    // For the dev loop test's exit cases: no launcher window opened between the exit and its teardown.
+    std::printf("NITRO_DEV_LAUNCHER_AFTER_EXIT %llu\n", static_cast<unsigned long long>(ui::launcherProbe().activations - *s.activationsAtExit));
+    std::fflush(stdout);
+  }
   ui::shutdown();
   // The scripts go once the host destroyed the runtime that ran them (`deleteScripts`).
 }

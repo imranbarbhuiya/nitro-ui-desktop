@@ -111,6 +111,11 @@ void restoreFocus(const winrt::weak_ref<mux::DependencyObject>& element);
 // Loading indicator
 void showLoading(bool reload);
 void hideLoading();
+/**
+ The app is exiting: the loading indicator goes, its launcher window does not open later, and nothing shows in its
+ place (hideLoading would present the error sheet, which opens the launcher window when the app has none).
+ */
+void dropLoading();
 /** A reload's indicator is showing: the error sheet waits for the new runtime. */
 bool isReloading();
 

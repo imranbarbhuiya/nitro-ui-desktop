@@ -446,6 +446,10 @@ async function exitMode(serverURL: string): Promise<void> {
       ...exitCase.problems(lines, errors),
       // The dev loader takes no load as done once the app exits (no build error sheet, nothing remembered or saved).
       lines.some((line) => line.startsWith('NITRO_DEV_LOADED')) ? 'the dev loader took the load as done after the exit' : '',
+      // Nor does a launcher window open between the exit and its teardown (the loading indicator's, after 400 ms).
+      !exitCase.devServer || lines.includes('NITRO_DEV_LAUNCHER_AFTER_EXIT 0')
+        ? ''
+        : (lines.find((line) => line.startsWith('NITRO_DEV_LAUNCHER_AFTER_EXIT')) ?? 'no NITRO_DEV_LAUNCHER_AFTER_EXIT line'),
       destroyed !== undefined && /released_off_ui_thread=0 leaked=0 live_views=0/.test(destroyed) ? '' : (destroyed ?? 'no NITRO_RUNTIME_DESTROYED'),
     ].filter(Boolean)
     if (problems.length === 0) pass(`${name}: ${exitCase.passed}, and exited with ${PROBE_EXIT_CODE}; ${destroyed!.replace('NITRO_RUNTIME_DESTROYED ', 'teardown ')}`)
