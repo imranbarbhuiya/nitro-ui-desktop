@@ -8,7 +8,7 @@ import { forwardSignals, runCapture } from '#tooling/run'
 import { readOptionalAppConfig, readWindowsConfig, WINDOWS_CONFIG_PATH } from './config'
 import { SERVE_HOST_VARIABLE } from './loopbackServer'
 import { resolutionRoots } from './packageDirectory'
-import { appLogPath, awaitConsoleStop } from './runApp'
+import { appLogPath, awaitConsoleStop, parseServerURL } from './runApp'
 import { DEFAULT_DEV_SERVER_PORT, DEV_SERVER_HOST, devServerURL, START_PORT_VARIABLE, START_ROOT_VARIABLE } from './startKeys'
 import { verifyInstalledVersions } from './versions'
 
@@ -17,17 +17,22 @@ interface StartOptions {
   port?: number
 }
 
-/** `--port`, else the port of `NITRO_DEV_SERVER_URL`, else 8081. */
+/**
+ * `--port`, else the port of `NITRO_DEV_SERVER_URL` as `run` and the app read it (parseServerURL: `127.0.0.1:7000`
+ * is port 7000), else 8081.
+ */
 export function requestedPort(explicitPort: number | undefined, envURL: string | undefined): number {
   if (explicitPort !== undefined) return explicitPort
   if (envURL !== undefined && envURL !== '') {
+    let parsed: URL
     try {
-      const parsed = new URL(envURL)
-      const numeric = Number(parsed.port)
-      if (parsed.port !== '' && Number.isInteger(numeric) && numeric >= 1 && numeric <= 65535) return numeric
+      parsed = parseServerURL(envURL)
     } catch {
-      // A malformed URL falls back to the default port.
+      // An address run refuses too: start's own default.
+      return DEFAULT_DEV_SERVER_PORT
     }
+    const numeric = Number(parsed.port)
+    if (parsed.port !== '' && Number.isInteger(numeric) && numeric >= 1 && numeric <= 65535) return numeric
   }
   return DEFAULT_DEV_SERVER_PORT
 }
