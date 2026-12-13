@@ -630,8 +630,16 @@ struct Host {
     line("NITRO_HOST %s\n", "an error after AppHost::exit, which goes on: " + error);
   }
 
-  /** The old runtime could not be torn down: the host exits as after a failed launch. */
+  /**
+   The old runtime could not be torn down: the host exits as after a failed launch. After AppHost::exit from the
+   teardown (a teardown hook asked for its own code, and the teardown then threw), as failLaunch: the exit's code stands
+   and its teardown is queued already, so the error is noted.
+   */
   void failReload(const std::string& error) {
+    if (closing) {
+      noteErrorAfterExit(error);
+      return;
+    }
     std::fprintf(stderr, "NITRO_RELOAD_ERROR: %s\n", error.c_str());
     std::fflush(stderr);
     exitCode = 1;
