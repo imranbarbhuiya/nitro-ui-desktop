@@ -1044,7 +1044,8 @@ public:
         {"listNotchBeforeFinal", [this](Done done) { checkListNotchBeforeFinal(std::move(done)); }},
         {"listFinalBeforeInputFrame", [this](Done done) { checkListFinalBeforeInputFrame(std::move(done)); }},
         {"listRestCheckDuringInput", [this](Done done) { checkListRestCheckDuringInput(std::move(done)); }},
-        {"listWallFoldAfterReversal", [this](Done done) { checkListWallFoldAfterReversal(std::move(done)); }},
+        {"listWallFoldAfterReversal", [this](Done done) { checkListWallFoldAtRestCheck(false, std::move(done)); }},
+        {"listWallFoldHeldTowardStart", [this](Done done) { checkListWallFoldAtRestCheck(true, std::move(done)); }},
         {"listWheelDownAtWall", [this](Done done) { checkListWheelDownAtWall(std::move(done)); }},
         {"listStaleFinalBeforeKey", [this](Done done) { checkListStaleFinalBeforeKey(std::move(done)); }},
         {"listKeyWithoutMotion", [this](Done done) { checkListKeyWithoutMotion(std::move(done)); }},
@@ -7392,15 +7393,20 @@ private:
     });
   }
 
-  void checkListWallFoldAfterReversal(Done done) {
+  void checkListWallFoldAtRestCheck(bool towardStart, Done done) {
     // The handlers in the order a fast wheel up and then a wheel down deliver them: the view goes to the wall (offset 0)
     // with rows above it (a shift toward the start), the next notch up comes before that motion's final event (the input
     // ahead keeps the motion on), then a notch down before the next rest check. That check must not fold at the wall: the
     // fold's scroll would land on the wheel down's motion (the notch lost, the view sent back). The fold comes once the
     // input is over.
-    const std::string name = "list: at the wall with rows above it, a wheel down before the rest check: the check does not fold or scroll, and the fold "
-                             "comes once the motion is over";
-    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
+    // Its twin (towardStart): the wheel still spinning up at the final event, one more notch up there. The rest check then
+    // folds at the wall, while the input goes on toward the start.
+    // How many ViewChanging events ChangeView with no animation raised before its final event is in the detail.
+    const std::string name = towardStart
+                                 ? "list: at the wall with rows above it, a wheel still going up at the rest check: the check folds at the wall"
+                                 : "list: at the wall with rows above it, a wheel down before the rest check: the check does not fold or scroll, and the fold "
+                                   "comes once the motion is over";
+    middleWithShift([this, done, name, towardStart](bool shown, std::string error, bool ready) {
       auto* list = listOfCount(302);
       if (list == nullptr) {
         record(name, false, "no list; " + error);
@@ -7411,6 +7417,8 @@ private:
       struct Seen {
         bool nextUpSent = false;
         bool reversed = false;
+        /** ViewChanging events before the final ViewChanged of the scroll to the wall. */
+        int changingBeforeFinal = 0;
         ListView::Metrics atWall;
         size_t checksBefore = 0;
         size_t foldsBefore = 0;
@@ -7431,13 +7439,16 @@ private:
       seen->changing = scroller.ViewChanging(winrt::auto_revoke, [weak](auto&&, auto&&) {
         auto seen = weak.lock();
         auto* list = listOfCount(302);
+        if (seen != nullptr && !seen->reversed) {
+          ++seen->changingBeforeFinal;
+        }
         if (seen != nullptr && list != nullptr && !seen->nextUpSent) {
           seen->nextUpSent = true;
           list->userScrolled(ListView::ScrollInput::TowardStart);
         }
       });
-      // At the final event: the wheel down, before any rest check can run.
-      seen->changed = scroller.ViewChanged(winrt::auto_revoke, [weak](auto&&, mux::Controls::ScrollViewerViewChangedEventArgs const& args) {
+      // At the final event: the wheel down (or one more notch up), before any rest check can run.
+      seen->changed = scroller.ViewChanged(winrt::auto_revoke, [weak, towardStart](auto&&, mux::Controls::ScrollViewerViewChangedEventArgs const& args) {
         auto seen = weak.lock();
         auto* list = listOfCount(302);
         if (seen == nullptr || list == nullptr || args.IsIntermediate() || seen->reversed) {
@@ -7447,14 +7458,14 @@ private:
         seen->checksBefore = ListView::stats().restChecksInMotion;
         seen->foldsBefore = ListView::stats().shiftsFolded;
         seen->reversed = true;
-        list->userScrolled(ListView::ScrollInput::TowardEnd);
+        list->userScrolled(towardStart ? ListView::ScrollInput::TowardStart : ListView::ScrollInput::TowardEnd);
       });
       // A wheel up that takes the view to the wall.
       list->userScrolled(ListView::ScrollInput::TowardStart);
       scroller.ChangeView(nullptr, winrt::Windows::Foundation::IReference<double>{0.0}, nullptr, true);
       waitUntil(
           [seen] { return seen->reversed && ListView::stats().restChecksInMotion > seen->checksBefore; },
-          [this, done, name, shown, error, ready, seen](bool checked) {
+          [this, done, name, shown, error, ready, seen, towardStart](bool checked) {
             auto* list = listOfCount(302);
             const auto after = list == nullptr ? ListView::Metrics{} : list->metrics();
             const auto stats = ListView::stats();
@@ -7467,23 +7478,28 @@ private:
               }
             }
             const bool noFold = folded.empty() && !after.pending && after.shift == seen->atWall.shift && stats.shiftsFolded == seen->foldsBefore;
+            // The twin: the rest check (the motion still on) folded at the wall.
+            const bool wallFold = std::any_of(seen->lines.begin(), seen->lines.end(), [](const std::string& line) { return line == "still at the wall"; }) &&
+                                  stats.shiftsFolded > seen->foldsBefore;
             // Then nothing more: the motion ends at rest, and the fold at the wall runs.
             waitUntil(
                 [] {
                   auto* list = listOfCount(302);
                   return list == nullptr || (!list->metrics().moving && !list->metrics().pending && list->metrics().shift == 0);
                 },
-                [this, done, name, shown, error, ready, seen, checked, after, folded, noFold](bool foldedAfter) {
+                [this, done, name, shown, error, ready, seen, checked, after, folded, noFold, wallFold, towardStart](bool foldedAfter) {
                   ListView::setTrace(nullptr);
                   auto* list = listOfCount(302);
                   const auto end = list == nullptr ? ListView::Metrics{} : list->metrics();
                   record(name,
                          shown && ready && seen->reversed && checked && seen->atWall.offset <= 0.5 && seen->atWall.shift < 0 && seen->atWall.moving &&
-                             seen->atWall.inputAhead && noFold && after.moving && foldedAfter && end.shift == 0,
-                         format("at the wall: offset %.1f, shift %.1f, %s%s; at the rest check after the wheel down: %s, shift %.1f%s, %s%s; once the "
+                             seen->atWall.inputAhead && (towardStart ? wallFold : noFold && after.moving) && foldedAfter && end.shift == 0,
+                         format("%d ViewChanging before the scroll's final event; ", seen->changingBeforeFinal) +
+                         format("at the wall: offset %.1f, shift %.1f, %s%s; at the rest check after the %s: %s, shift %.1f%s, %s%s; once the "
                                 "motion was over: shift %.1f; ",
                                 seen->atWall.offset, seen->atWall.shift, seen->atWall.moving ? "moving" : "not moving",
-                                seen->atWall.inputAhead ? ", an input ahead" : "", after.moving ? "moving" : "not moving", after.shift,
+                                seen->atWall.inputAhead ? ", an input ahead" : "", towardStart ? "notch up" : "wheel down", after.moving ? "moving" : "not moving",
+                                after.shift,
                                 after.pending ? ", a scroll pending" : "", folded.empty() ? "no fold or scroll" : "folded or scrolled:",
                                 folded.c_str(), end.shift) +
                              listState(list) + error + waited(ready && checked && foldedAfter));
