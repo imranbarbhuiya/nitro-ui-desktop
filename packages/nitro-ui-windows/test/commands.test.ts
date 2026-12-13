@@ -22,7 +22,7 @@ describe('build options', () => {
 
   test('configure Ninja with the generated toolchain, paths with spaces as single arguments', () => {
     const stageRoot = join('C:', 'My App', '.nitro', 'windows')
-    const command = configureCommand({
+    const options = {
       cmake: 'cmake.exe',
       stageRoot: stageRoot,
       buildDirectory: join(stageRoot, 'build', 'debug'),
@@ -31,11 +31,16 @@ describe('build options', () => {
       python: 'C:\\Program Files\\Python314\\python.exe',
       outputDirectory: join('C:', 'My App', 'windows', 'build', 'Debug'),
       bundleFile: join(stageRoot, 'bundle', 'main.js'),
-    })
+    } as const
+    const command = configureCommand(options)
     expect(command.slice(0, 7)).toEqual(['cmake.exe', '-S', stageRoot, '-B', join(stageRoot, 'build', 'debug'), '-G', 'Ninja'])
     expect(command).toContain(`-DCMAKE_TOOLCHAIN_FILE=${join(stageRoot, 'toolchain-clang.cmake')}`)
     expect(command).toContain('-DPython_EXECUTABLE=C:\\Program Files\\Python314\\python.exe')
     expect(command).toContain('-DNITRO_FRAMEWORK_SOURCE=')
+    expect(command).toContain('-DNITRO_SYMBOLS_DIRECTORY=')
+    // A Release build's PDB elsewhere (build --symbols), passed as one argument.
+    const symbols = join('C:', 'My Symbols')
+    expect(configureCommand({ ...options, symbolsDirectory: symbols })).toContain(`-DNITRO_SYMBOLS_DIRECTORY=${symbols}`)
     expect(executablePath(join('C:', 'My App'), { name: 'My App' }, 'Release')).toBe(join('C:', 'My App', 'windows', 'build', 'Release', 'My App.exe'))
   })
 

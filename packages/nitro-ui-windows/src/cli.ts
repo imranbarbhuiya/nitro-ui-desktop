@@ -21,8 +21,9 @@ Commands:
   prepare [--clean]
       Verify NitroUI/nitro-core versions, run the Windows nitrogen pass, and stage .nitro/windows (CMake project,
       stubs, Windows App SDK, C++/WinRT projection).
-  build [--release] [--arch x64] [--jobs <n>] [--clean]
+  build [--release [--symbols <directory>]] [--arch x64] [--jobs <n>] [--clean]
       Bundle JS and build windows/build/<Debug|Release>/<Name>.exe.
+      --symbols writes a Release build's PDB (line tables, for crash dumps) to <directory>, not next to the exe.
   run [--release] [--attach] [--build-only | --skip-build] [-- <app args...>]
       Build and launch the app, replacing a running instance, and return (alias: windows).
       --attach stays attached, streaming .nitro/windows/logs/<config>.log, and exits with the app's exit code.
@@ -46,7 +47,7 @@ export const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   doctor: ['root'],
   init: ['root', 'name', 'app-id', 'publisher'],
   prepare: ['root', 'clean'],
-  build: ['release', 'clean', ...BUILD_OPTIONS],
+  build: ['release', 'clean', 'symbols', ...BUILD_OPTIONS],
   run: RUN_OPTIONS,
   windows: RUN_OPTIONS,
   create: [],
@@ -81,6 +82,7 @@ try {
       release: { type: 'boolean', default: false },
       arch: { type: 'string' },
       jobs: { type: 'string', short: 'j' },
+      symbols: { type: 'string' },
       'skip-build': { type: 'boolean', default: false },
       'build-only': { type: 'boolean', default: false },
       attach: { type: 'boolean', default: false },
@@ -136,6 +138,7 @@ try {
           arch: parseArch(values.arch),
           jobs: parseJobs(values.jobs),
           clean: values.clean,
+          symbols: values.symbols === undefined ? undefined : resolve(values.symbols),
           verbose: verbose,
         })
         break

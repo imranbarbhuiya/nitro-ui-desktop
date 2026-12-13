@@ -20,6 +20,8 @@ export interface BuildOptions {
   arch?: BuildArch
   jobs?: number
   clean?: boolean
+  /** Release only: where the linker writes the executable's PDB (line tables), kept out of the output directory. */
+  symbols?: string
   verbose?: boolean
   /** Runs once the JS bundle is built and before the native build, which overwrites the exe and the bundle next to it. */
   beforeNativeBuild?: (executablePath: string) => Promise<void>
@@ -65,6 +67,7 @@ export function configureCommand(options: {
   outputDirectory: string
   bundleFile: string
   frameworkSource?: string
+  symbolsDirectory?: string
 }): string[] {
   return [
     options.cmake,
@@ -81,6 +84,7 @@ export function configureCommand(options: {
     `-DNITRO_APP_OUTPUT_DIRECTORY=${options.outputDirectory}`,
     `-DNITRO_BUNDLE_FILE=${options.bundleFile}`,
     `-DNITRO_FRAMEWORK_SOURCE=${options.frameworkSource ?? ''}`,
+    `-DNITRO_SYMBOLS_DIRECTORY=${options.symbolsDirectory ?? ''}`,
   ]
 }
 
@@ -148,6 +152,9 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   const configuration = configurationName(options.release)
   const lower = configuration.toLowerCase()
   const started = performance.now()
+  if (options.symbols !== undefined && options.release === false) {
+    throw new Error('--symbols is for --release builds: a Debug build has its PDB next to the exe.')
+  }
 
   const prepared = await prepareWindows(root, { clean: options.clean, verbose: verbose })
   if (prepared.toolchain === undefined) {
@@ -220,7 +227,9 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     outputDirectory: outputDirectory,
     bundleFile: bundleFile,
     frameworkSource: frameworkSource,
+    symbolsDirectory: options.symbols,
   })
+  if (options.symbols !== undefined) await mkdir(options.symbols, { recursive: true })
   const stampPath = join(buildDirectory, 'nitro-configure.json')
   const stamp = JSON.stringify(configure)
   const previous = await readFile(stampPath, 'utf8').catch((error: unknown) => {

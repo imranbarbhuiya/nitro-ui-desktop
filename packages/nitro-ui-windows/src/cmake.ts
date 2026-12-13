@@ -130,6 +130,13 @@ set(HERMES_SLOW_DEBUG OFF CACHE BOOL "" FORCE)
 set(NITRO_HERMESC "\${NITRO_HERMES_COMPILERS}/hermesc.exe")
 set(NITRO_SHERMES "\${NITRO_HERMES_COMPILERS}/shermes.exe")
 set(IMPORT_HOST_COMPILERS "\${NITRO_WINDOWS}/cmake/ImportHostCompilers.cmake" CACHE FILEPATH "" FORCE)
+# Release with build --symbols <directory>: line tables for everything (no change to the code generated), for the
+# PDB the executable's link writes there.
+set(NITRO_SYMBOLS_DIRECTORY "" CACHE PATH "Release: where the executable's PDB goes, outside the output directory")
+if(NITRO_SYMBOLS_DIRECTORY AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+  string(APPEND CMAKE_C_FLAGS_RELEASE " -gline-tables-only -gcodeview")
+  string(APPEND CMAKE_CXX_FLAGS_RELEASE " -gline-tables-only -gcodeview")
+endif()
 # Hermes is compiled -O3 -DNDEBUG even in Debug builds, as on Android: a -O0 VM is too slow to develop with.
 set(NITRO_C_FLAGS_DEBUG "\${CMAKE_C_FLAGS_DEBUG}")
 set(NITRO_CXX_FLAGS_DEBUG "\${CMAKE_CXX_FLAGS_DEBUG}")
@@ -328,6 +335,13 @@ set_target_properties(${APP_TARGET} PROPERTIES
   OUTPUT_NAME ${cmakeQuote(options.executableName)}
   RUNTIME_OUTPUT_DIRECTORY "\${NITRO_APP_OUTPUT_DIRECTORY}")
 target_include_directories(${APP_TARGET} PRIVATE "\${NITRO_WINDOWS}/host/include")
+if(NITRO_SYMBOLS_DIRECTORY AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+  # The PDB in the symbols directory, named in the executable by its file name only (no path of this machine). /DEBUG
+  # alone would also keep unreferenced code and identical functions apart: the same /OPT as without it.
+  file(TO_CMAKE_PATH "\${NITRO_SYMBOLS_DIRECTORY}" NITRO_SYMBOLS_PATH)
+  set_target_properties(${APP_TARGET} PROPERTIES PDB_OUTPUT_DIRECTORY "\${NITRO_SYMBOLS_PATH}")
+  target_link_options(${APP_TARGET} PRIVATE "LINKER:-debug" "LINKER:-pdbaltpath:%_PDB%" "LINKER:-opt:ref" "LINKER:-opt:icf")
+endif()
 target_link_libraries(${APP_TARGET} PRIVATE NitroUIRuntimeWindows ${moduleTargets.join(' ')} NitroWindowsUI NitroWindowsAppRuntimeBootstrap CoreMessaging WindowsApp)
 # The bootstrapper DLL goes next to the executable, by its own rule like the bundle below.
 set(NITRO_BOOTSTRAP_DLL "\${NITRO_BOOTSTRAP}/runtimes/win-x64/native/Microsoft.WindowsAppRuntime.Bootstrap.dll")
