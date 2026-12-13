@@ -84,6 +84,13 @@ public:
   /** The ScrollViewer moved (`final`: it came to rest, or a programmatic change landed), or is about to (`final` false). */
   void viewChanging(double x, double y, bool towardStart, bool towardEnd);
   void viewChanged(double x, double y, bool final);
+  /**
+   The rest check runs this long after the user's input or the view's last event (restCheck): a fold's scroll the input
+   may have dropped is resolved then. A motion with no final ViewChanged is over after kQuietChecks of them in a row
+   without a view event (600 ms: on a slow machine the first frame of a wheel's motion can come well after its input).
+   */
+  static constexpr int kRestCheckMs = 150;
+  static constexpr int kQuietChecks = 4;
   /** The user scrolled (wheel, touch, keys, a scroll bar, UI Automation): an anchor no longer holds. */
   void userScrolled();
   /** The ScrollViewer is in the tree (again). */

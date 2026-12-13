@@ -1164,6 +1164,15 @@ private:
     return 5'000 + 3 * 15.0 * static_cast<double>(renders);
   }
 
+  /**
+   How long `ticks` of a list's rest checks can take: their interval, a frame and a turn of the UI thread each, what the
+   slowdown knobs add to them (NITRO_WINDOWS_SELF_TEST_SLOW_FRAMES, _BUSY_MS), and 1.5 s for the rest.
+   */
+  static double restChecksWithin(int ticks) {
+    const auto slowdown = Slowdown::fromEnv();
+    return ticks * (ListView::kRestCheckMs + 32.0 + slowdown->slowFrames + slowdown->busyMs) + 1'500;
+  }
+
   /** `waitUntilFor`, then `then` with whether it was met and how long it took (ms). */
   void waitTimed(double timeout, std::function<bool()> predicate, std::function<void(bool, double)> then) {
     const double started = clockMs();
@@ -7200,30 +7209,36 @@ private:
       }
       const auto rest = list->metrics();
       const auto before = ListView::stats();
+      // From the input, which arms the rest check (the JS call and the snapshot after it can take a while in Debug).
+      const auto started = GetTickCount64();
       list->userScrolled();
       const auto snapshotError = actInJs("listSceneRowSize", {301.0, 64.0});
       const auto applied = list->metrics();
       const auto statsApplied = ListView::stats();
-      const auto started = GetTickCount64();
+      const double limit = restChecksWithin(ListView::kQuietChecks + 1);
       waitUntilFor(
-          3000,
+          limit + 1000,
           [] {
             auto* list = listOfCount(302);
             return list == nullptr || !list->metrics().moving;
           },
-          [this, done, name, shown, error, ready, rest, before, snapshotError, applied, statsApplied, started](bool ended) {
+          [this, done, name, shown, error, ready, rest, before, snapshotError, applied, statsApplied, started, limit](bool ended) {
             const auto elapsed = GetTickCount64() - started;
             auto* list = listOfCount(302);
             const auto after = ListView::stats();
             const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
+            // Ended by the rest checks: kQuietChecks of them in a row with no view event (one more if one was already on its way).
+            const size_t checks = after.restChecksInMotion - before.restChecksInMotion;
+            const bool counted = checks == ListView::kQuietChecks || checks == ListView::kQuietChecks + 1;
             record(name,
                    shown && ready && ended && snapshotError.empty() && !rest.moving && applied.moving && statsApplied.shiftsKept == before.shiftsKept + 1 &&
-                       statsApplied.shiftsFolded == before.shiftsFolded && after.motionsEndedAtRest == before.motionsEndedAtRest + 1 && elapsed >= 550 &&
-                       elapsed < 2000 && std::abs(now.offset - rest.offset) < 0.5,
+                       statsApplied.shiftsFolded == before.shiftsFolded && after.motionsEndedAtRest == before.motionsEndedAtRest + 1 && counted &&
+                       elapsed >= ListView::kQuietChecks * ListView::kRestCheckMs - 50 && elapsed < limit && std::abs(now.offset - rest.offset) < 0.5,
                    format("at rest at %.1f with a shift of %.1f; after the input and the snapshot: %s, shift %.1f, %zu kept, %zu folded; the motion ended "
-                          "after %llu ms (%zu at rest), the view at %.1f; ",
+                          "after %zu rest checks, %llu ms from the input (at most %.0f), %zu at rest, the view at %.1f; ",
                           rest.offset, rest.shift, applied.moving ? "moving" : "not moving", applied.shift, statsApplied.shiftsKept - before.shiftsKept,
-                          statsApplied.shiftsFolded - before.shiftsFolded, elapsed, after.motionsEndedAtRest - before.motionsEndedAtRest, now.offset) +
+                          statsApplied.shiftsFolded - before.shiftsFolded, checks, elapsed, limit, after.motionsEndedAtRest - before.motionsEndedAtRest,
+                          now.offset) +
                        listState(list) + error + snapshotError + waited(ready && ended));
             done();
           });
@@ -7287,20 +7302,22 @@ private:
       const double rest = list->metrics().offset;
       inputStream(302, 38, 40, [this, done, name, shown, error, ready, before, rest](bool movingThroughout, ListView::Stats during) {
         const auto last = GetTickCount64();
+        const double limit = restChecksWithin(ListView::kQuietChecks + 1);
         waitUntilFor(
-            3000, [] { return listOfCount(302) == nullptr || !listOfCount(302)->metrics().moving; },
-            [this, done, name, shown, error, ready, before, rest, movingThroughout, during, last](bool ended) {
+            limit + 1000, [] { return listOfCount(302) == nullptr || !listOfCount(302)->metrics().moving; },
+            [this, done, name, shown, error, ready, before, rest, movingThroughout, during, last, limit](bool ended) {
               const auto elapsed = GetTickCount64() - last;
               auto* list = listOfCount(302);
               const auto after = ListView::stats();
               const size_t checks = during.restChecksInMotion - before.restChecksInMotion;
               record(name,
                      shown && ready && ended && list != nullptr && movingThroughout && checks >= 5 && during.motionsEndedAtRest == before.motionsEndedAtRest &&
-                         after.motionsEndedAtRest == before.motionsEndedAtRest + 1 && elapsed >= 580 && elapsed < 2000 &&
+                         after.motionsEndedAtRest == before.motionsEndedAtRest + 1 && elapsed >= ListView::kQuietChecks * ListView::kRestCheckMs - 40 &&
+                         elapsed < limit &&
                          std::abs(list->metrics().offset - rest) < 0.5,
                      format("38 inputs over 1.5 s: %zu rest checks ran during them, the motion %s throughout, %zu ended; it ended %llu ms after the last "
-                            "input (%zu at rest); ",
-                            checks, movingThroughout ? "on" : "not on", during.motionsEndedAtRest - before.motionsEndedAtRest, elapsed,
+                            "input (at most %.0f; %zu at rest); ",
+                            checks, movingThroughout ? "on" : "not on", during.motionsEndedAtRest - before.motionsEndedAtRest, elapsed, limit,
                             after.motionsEndedAtRest - before.motionsEndedAtRest) +
                          listState(list) + error + waited(ready && ended));
               done();

@@ -42,13 +42,6 @@ constexpr int kMaxBindPasses = 48;
 /** How many times a programmatic scroll the ScrollViewer clamped (its extent was not updated yet) is asked again. */
 constexpr int kPendingRetries = 3;
 /**
- The rest check runs this long after the user's input or the view's last event (restCheck): a fold's scroll the input
- may have dropped is resolved then. A motion with no final ViewChanged is over after kQuietChecks of them in a row
- without a view event (600 ms: on a slow machine the first frame of a wheel's motion can come well after its input).
- */
-constexpr int kRestCheckMs = 150;
-constexpr int kQuietChecks = 4;
-/**
  Most rows one list renders in one turn of the UI thread, whatever syncs the turn runs. Rows that need more (thousands of
  rows thinner than a point in view, every row again after the list's width changed) bind over the next turns, so no turn
  blocks the UI thread. Rows with an explicit extent of 0 get no cell at all.
