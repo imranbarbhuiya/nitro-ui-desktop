@@ -101,7 +101,6 @@ export function launchArguments(options: { release: boolean; noDevServer?: boole
   return [...args, ...options.appArgs]
 }
 
-/** `.nitro/windows/logs/<debug|release>.log`: the app's stdout and stderr from the last `run`. */
 /**
  * Opens a new, empty app log at `path` for writing. The old one is deleted first rather than truncated, so a new file
  * (a new file ID) tells `start`'s follower to read from the beginning even when the new log has already outgrown the
@@ -116,6 +115,7 @@ export function openFreshLog(path: string): number {
   return openSync(path, 'w')
 }
 
+/** `.nitro/windows/logs/<debug|release>.log`: the app's stdout and stderr from the last `run`. */
 export function appLogPath(root: string, configuration: BuildConfiguration): string {
   return join(root, STAGE_DIRECTORY, 'logs', `${configuration.toLowerCase()}.log`)
 }

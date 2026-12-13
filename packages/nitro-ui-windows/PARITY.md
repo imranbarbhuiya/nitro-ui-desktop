@@ -112,7 +112,7 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `DevBundles` | `static getServerURL()` | `Windows equivalent` | The server this launch loads from: `-NitroUIDevServerURL <url>` or `NITRO_DEV_SERVER_URL`, else the last one used, else `http://127.0.0.1:8081`, or the one picked in the launcher. No network discovery (macOS browses Bonjour): the launcher takes an address |
+| `DevBundles` | `static getServerURL()` | `Windows equivalent` | The server this launch loads from: `-NitroUIDevServerURL <url>` or `NITRO_DEV_SERVER_URL`, else the last server an app ran from, else `http://127.0.0.1:8081`, or the one picked in the launcher. A server is remembered once the app it served ran: not one that answered with a build error or whose bundle failed to run, not when a saved bundle was picked (that leaves the remembered server as it was), and not in a test run (`-NitroUITestRun YES`). No network discovery (macOS browses Bonjour): the launcher takes an address |
 | `DevBundles` | `static isSavedBundle()` | `works` | Whether the running bundle is the one saved for that server (`%LOCALAPPDATA%\NitroUI\<app>\Dev`), opened while the server could not be reached |
 | `DevBundles` | `static hasAppBundle()` | `works` | Whether `app.js` ran in this session: false while the server reports a build error |
 | `DevBundles` | `static showLauncher()` | `Windows equivalent` | A WinUI window: an address box with Connect, the saved bundles with their server, date and size, and Close; closing it while no app is loaded quits |
