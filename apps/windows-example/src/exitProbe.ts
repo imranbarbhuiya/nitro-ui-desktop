@@ -13,6 +13,7 @@ interface ExitProbeClass {
   requestedWhere(): string
   exit(code: number): void
   exitAtReloadTeardown(code: number): boolean
+  exitInReloadTeardown(code: number): boolean
 }
 
 /** The host's proxy, through a view of only what is used here: the app does not depend on nitro-core's types. */
@@ -43,6 +44,10 @@ export function exitIfAsked(): void {
     case 'reload':
       // The reload runs after this bundle launched; a second run of the bundle only prints that it ran.
       if (probe.exitAtReloadTeardown(code)) Application.reloadRuntime()
+      return
+    case 'hook':
+      // The same reload, and the exit comes from inside its teardown.
+      if (probe.exitInReloadTeardown(code)) Application.reloadRuntime()
       return
     case 'started':
     case 'root':

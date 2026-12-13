@@ -6,7 +6,9 @@
 //   root     inside the root callback (`Application.registerRoot`), which goes on to make its window;
 //   started  an onStarted hook, before the bundle runs;
 //   reload   the bundle's top level asks for a reload, and a task the old runtime's teardown queued exits while the
-//            next runtime's launch waits in the queue.
+//            next runtime's launch waits in the queue;
+//   hook     the same reload, and a runtime teardown hook exits from inside the reload's teardown, with the root
+//            window still there.
 // Without the variable it does nothing.
 #include <NitroModules/HybridClass.hpp>
 #include <NitroModules/HybridClassRegistry.hpp>
@@ -94,6 +96,28 @@ public:
     return true;
   }
 
+  /**
+   The next runtime teardown (the reload the bundle asks for next) exits from inside its teardown hook, while the root
+   window is still there. False, and a line saying so, in a bundle that runs again after that.
+   */
+  static bool exitInReloadTeardown(double code) {
+    if (armed()) {
+      std::printf("NITRO_EXIT_PROBE the bundle ran again after the exit\n");
+      std::fflush(stdout);
+      return false;
+    }
+    armed() = true;
+    margelo::nitro::windows::addRuntimeTeardownHook([code = static_cast<int>(code), called = false]() mutable {
+      if (std::exchange(called, true)) {
+        return;
+      }
+      std::printf("NITRO_EXIT_PROBE exit(%d) from the reload's teardown hook\n", code);
+      std::fflush(stdout);
+      margelo::nitro::windows::AppHost::exit(code);
+    });
+    return true;
+  }
+
 private:
   static bool& armed() {
     static bool value = false;
@@ -107,6 +131,7 @@ const std::shared_ptr<const margelo::nitro::HybridClass>& ExitProbe::Class::get(
     clazz.registerStaticHybridMethod("requestedWhere", &ExitProbe::requestedWhere);
     clazz.registerStaticHybridMethod("exit", &ExitProbe::exit);
     clazz.registerStaticHybridMethod("exitAtReloadTeardown", &ExitProbe::exitAtReloadTeardown);
+    clazz.registerStaticHybridMethod("exitInReloadTeardown", &ExitProbe::exitInReloadTeardown);
   });
   return hybridClass;
 }

@@ -358,6 +358,14 @@ const throwsAfter = (lines: string[], errors: string) => [
   lines.some((line) => line.startsWith('NITRO_LAUNCHED')) ? 'the root window was launched' : '',
 ]
 
+/** The app exits during the reload its bundle asked for: the probe's line says where, and no second runtime runs. */
+const afterReload = (where: string, missing: string) => (lines: string[]) => [
+  lines.some((line) => line.startsWith('NITRO_EXIT_PROBE exit(') && line.includes(where)) ? '' : missing,
+  counted(lines, 'NITRO_LAUNCHED') === 1 ? '' : `${counted(lines, 'NITRO_LAUNCHED')} launches where only the first was expected`,
+  counted(lines, 'NITRO_HOST bundle=') === 1 ? '' : `the bundle was loaded ${counted(lines, 'NITRO_HOST bundle=')} times`,
+  lines.includes('NITRO_EXIT_PROBE the bundle ran again after the exit') ? 'the bundle ran again after the exit' : '',
+]
+
 const EXIT_CASES: ExitCase[] = [
   { name: 'exit (bundled JS)', where: 'top', devServer: false, problems: fromTopLevel, passed: "AppHost::exit from the bundle's top level returned and showed no window" },
   { name: 'exit (dev server)', where: 'top', devServer: true, problems: fromTopLevel, passed: "AppHost::exit from the bundle's top level returned and showed no window" },
@@ -380,13 +388,15 @@ const EXIT_CASES: ExitCase[] = [
     name: 'exit during a reload (bundled JS)',
     where: 'reload',
     devServer: false,
-    problems: (lines) => [
-      lines.some((line) => line.startsWith('NITRO_EXIT_PROBE exit(') && line.includes("the reload's teardown")) ? '' : 'the reload never queued the exit',
-      counted(lines, 'NITRO_LAUNCHED') === 1 ? '' : `${counted(lines, 'NITRO_LAUNCHED')} launches where only the first was expected`,
-      counted(lines, 'NITRO_HOST bundle=') === 1 ? '' : `the bundle was loaded ${counted(lines, 'NITRO_HOST bundle=')} times`,
-      lines.includes('NITRO_EXIT_PROBE the bundle ran again after the exit') ? 'the bundle ran again after the exit' : '',
-    ],
+    problems: afterReload("from a task the reload's teardown queued", 'the reload never queued the exit'),
     passed: 'AppHost::exit between a reload and its queued launch ran no new runtime',
+  },
+  {
+    name: "exit from a reload's teardown hook (bundled JS)",
+    where: 'hook',
+    devServer: false,
+    problems: afterReload("from the reload's teardown hook", 'the teardown hook never called AppHost::exit'),
+    passed: "AppHost::exit from inside a reload's teardown, the root window still there, ran no new runtime",
   },
 ]
 
@@ -394,8 +404,8 @@ const EXIT_CASES: ExitCase[] = [
  * The app calls `AppHost::exit` where NITRO_WINDOWS_EXIT_PROBE says (see windows/native/ExitProbe.cpp): from its
  * bundle's top level, before the root window exists, as a single-instance check would, and again with code after the
  * call that throws; from the root callback; with the bundled JS (the host's launch) and from the dev server (the dev
- * loader's run); from an onStarted hook; and while a reload's launch waits in the queue. Each run exits with the code
- * asked for after a whole teardown.
+ * loader's run); from an onStarted hook; while a reload's launch waits in the queue; and from inside a reload's
+ * teardown. Each run exits with the code asked for after a whole teardown.
  */
 async function exitMode(serverURL: string): Promise<void> {
   const deadline = Date.now() + EXIT_MODE_MINUTES * 60_000

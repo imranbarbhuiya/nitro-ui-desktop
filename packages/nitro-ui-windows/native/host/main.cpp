@@ -406,6 +406,10 @@ struct Host {
     }
     if (runtime != nullptr) {
       tearDownDevRuntime();
+      if (closing) {
+        // AppHost::exit from the old runtime's teardown: no new runtime.
+        return false;
+      }
     }
     renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
     if (devRuns++ > 0) {
@@ -987,9 +991,11 @@ void AppHost::exit(int code) {
     return;
   }
   host->exitCode = code;
-  if (host->window != nullptr) {
+  if (host->window != nullptr && !host->reloading) {
     host->window->close();
   } else if (!host->shutDown && !host->closing) {
+    // During a reload's teardown (a runtime teardown hook, the old runtime's finalizers) the window's close is the
+    // reload's own, which onWindowClosed ignores: the exit is queued here, and the reload's launch does not run.
     // No root window: the bundle's top level runs (native code it calls, such as a single-instance check), or a Debug
     // app shows the dev server launcher or a build error. Torn down after the current task returned, as the window's
     // close does: the caller may be a JS call into the runtime the teardown destroys. No window shows meanwhile (launch).
