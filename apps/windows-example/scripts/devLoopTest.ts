@@ -409,9 +409,14 @@ const EXIT_CASES: ExitCase[] = [
     name: "exit from a reload's teardown hook, and a later teardown hook throws (bundled JS)",
     where: 'hookthrow',
     devServer: false,
-    problems: (lines) => [
+    problems: (lines, errors) => [
       lines.includes('NITRO_EXIT_PROBE a later teardown hook throws') ? '' : 'the later teardown hook never threw',
       ...afterReload("from the reload's teardown hook", 'the teardown hook never called AppHost::exit')(lines),
+      // The teardown runs each hook in its own try and reports what one throws (GlobalErrorHandler, on stderr in Debug):
+      // noted, and neither a failed launch nor a failed reload.
+      errors.includes('A native callback threw an error: [exitProbe] a teardown hook after the exit throws') ? '' : 'no note of the error the hook threw',
+      errors.includes('NITRO_LAUNCH_ERROR') ? 'a launch error was reported' : '',
+      errors.includes('NITRO_RELOAD_ERROR') ? 'a reload error was reported' : '',
     ],
     passed: 'the exit asked for in a teardown hook stood when a later teardown hook threw',
   },
