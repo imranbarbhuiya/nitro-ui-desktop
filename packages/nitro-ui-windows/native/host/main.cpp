@@ -472,7 +472,8 @@ struct Host {
       margelo::nitro::dev::DevSession::windowShown(window->native().host);
       launched();
     }
-    return true;
+    // AppHost::exit from an onLaunched hook closed the window: not a load either.
+    return !closing;
   }
 
   /** As a reload tears down: the window closes (its placement kept for the next one) and the runtime goes. */
