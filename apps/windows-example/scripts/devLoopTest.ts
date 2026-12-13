@@ -434,6 +434,8 @@ async function exitMode(serverURL: string): Promise<void> {
       exitCode === PROBE_EXIT_CODE ? '' : `exited with ${exitCode}`,
       lines.includes(`NITRO_EXIT code=${PROBE_EXIT_CODE} undelivered_ui_tasks=0`) ? '' : 'no NITRO_EXIT line with its code',
       ...exitCase.problems(lines, errors),
+      // The dev loader takes no load as done once the app exits (no build error sheet, nothing remembered or saved).
+      lines.some((line) => line.startsWith('NITRO_DEV_LOADED')) ? 'the dev loader took the load as done after the exit' : '',
       destroyed !== undefined && /released_off_ui_thread=0 leaked=0 live_views=0/.test(destroyed) ? '' : (destroyed ?? 'no NITRO_RUNTIME_DESTROYED'),
     ].filter(Boolean)
     if (problems.length === 0) pass(`${name}: ${exitCase.passed}, and exited with ${PROBE_EXIT_CODE}; ${destroyed!.replace('NITRO_RUNTIME_DESTROYED ', 'teardown ')}`)

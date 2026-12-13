@@ -381,7 +381,7 @@ struct Host {
   void startDevSession() {
     line("NITRO_HOST mode=%s\n", "debug (dev server)");
     margelo::nitro::dev::DevHostDelegate delegate;
-    delegate.run = [this](const margelo::nitro::dev::DevScripts& scripts) { runDevScripts(scripts); };
+    delegate.run = [this](const margelo::nitro::dev::DevScripts& scripts) { return runDevScripts(scripts); };
     delegate.tearDown = [this] { tearDownDevRuntime(); };
     delegate.quit = [this] {
       if (shutDown || closing) {
@@ -397,11 +397,12 @@ struct Host {
     margelo::nitro::dev::DevSession::start(std::move(delegate));
   }
 
-  void runDevScripts(const margelo::nitro::dev::DevScripts& scripts) {
+  /** False when the app is exiting (AppHost::exit before or during the run): the dev loader takes nothing as loaded. */
+  bool runDevScripts(const margelo::nitro::dev::DevScripts& scripts) {
     using margelo::nitro::dev::DevScriptError;
     // Not after AppHost::exit either: its teardown is queued behind this download's end, and a new runtime would run first.
     if (shutDown || closing) {
-      return;
+      return false;
     }
     if (runtime != nullptr) {
       tearDownDevRuntime();
@@ -418,39 +419,43 @@ struct Host {
     } catch (const std::exception& error) {
       if (closing) {
         noteErrorAfterExit(error.what());
-        return;
+        return false;
       }
       const std::string message = error.what();
       tearDownDevRuntime();
       throw DevScriptError(false, message);
     }
-    if (scripts.app.empty() || closing) {
-      // A build error, or AppHost::exit from the dev client's script: the app's script does not run.
-      return;
+    if (closing) {
+      // AppHost::exit from the dev client's script: the app's script does not run.
+      return false;
+    }
+    if (scripts.app.empty()) {
+      // A build error: the client shows it.
+      return true;
     }
     try {
       runtime->runFile(utf8(scripts.app), scripts.appURL);
       if (closing) {
         // AppHost::exit from the bundle's top level: no window, and the teardown it queued runs next.
-        return;
+        return false;
       }
       renderer::HybridWindow::setNextPlacement(std::exchange(devPlacement, std::nullopt));
       const auto root = renderer::HybridApplication::launchRootScene([this] { return !closing; });
       if (closing) {
         // AppHost::exit from the root callback: the window it made is not shown, and goes with the runtime.
-        return;
+        return false;
       }
       window = std::dynamic_pointer_cast<renderer::HybridWindow>(root);
     } catch (const std::exception& error) {
       if (closing) {
         noteErrorAfterExit(error.what());
-        return;
+        return false;
       }
       throw DevScriptError(true, error.what());
     } catch (const winrt::hresult_error& error) {
       if (closing) {
         noteErrorAfterExit(utf8(std::wstring(error.message())));
-        return;
+        return false;
       }
       throw DevScriptError(true, utf8(std::wstring(error.message())));
     }
@@ -461,6 +466,7 @@ struct Host {
       margelo::nitro::dev::DevSession::windowShown(window->native().host);
       launched();
     }
+    return true;
   }
 
   /** As a reload tears down: the window closes (its placement kept for the next one) and the runtime goes. */

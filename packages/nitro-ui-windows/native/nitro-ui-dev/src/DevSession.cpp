@@ -9,6 +9,7 @@
 #include <winrt/Windows.Data.Json.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cwctype>
 #include <fstream>
 #include <mutex>
@@ -364,9 +365,10 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
   if (s.session.has_value()) {
     s.session->appLoaded = !scripts.app.empty();
   }
+  bool ran = false;
   try {
     s.runtimeRunning = true;
-    s.delegate.run(scripts);
+    ran = s.delegate.run(scripts);
   } catch (const DevScriptError& error) {
     if (s.session.has_value()) {
       s.session->appLoaded = false;
@@ -386,6 +388,14 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
     errors::showLoadError(error.what(), "Bundle Error");
     return;
   }
+  if (!ran) {
+    // AppHost::exit before or while the scripts ran: the app is on its way out. Not a load: no build error sheet, and
+    // the server is not remembered nor its bundle saved (an exit during the download ran nothing at all).
+    if (s.session.has_value()) {
+      s.session->appLoaded = false;
+    }
+    return;
+  }
   if (loaded.buildError.has_value()) {
     ui::hideLoading();
     launcher::setStatus(L"Waiting for " + wide(url) + L" to build the app.");
@@ -394,6 +404,11 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
   }
   launcher::markAppLoaded();
   ui::hideLoading();
+  if (isTestRun()) {
+    // For the dev loop test's exit cases: no load is taken as done after AppHost::exit.
+    std::printf("NITRO_DEV_LOADED %s\n", url.c_str());
+    std::fflush(stdout);
+  }
   if (loaded.fromCache || isTestRun()) {
     return;
   }

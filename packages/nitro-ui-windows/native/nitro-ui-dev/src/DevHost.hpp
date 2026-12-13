@@ -26,9 +26,10 @@ struct DevScripts {
 struct DevHostDelegate {
   /**
    Creates a runtime and runs `client`, then `app` when there is one, and shows the root window the app registered.
-   Throws a `DevScriptError` naming the script that failed.
+   Throws a `DevScriptError` naming the script that failed. False when the app is exiting (AppHost::exit before or
+   during the run): what ran is not a load, and nothing more is shown.
    */
-  std::function<void(const DevScripts&)> run;
+  std::function<bool(const DevScripts&)> run;
   /** Destroys the runtime and its root window, if any, keeping the window's placement for the next one. */
   std::function<void()> tearDown;
   /** Quits the app: the dev server launcher was closed while no app was loaded. */
