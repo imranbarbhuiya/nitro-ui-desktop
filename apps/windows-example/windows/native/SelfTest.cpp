@@ -9602,12 +9602,23 @@ private:
 
   void checkListSidewaysTouch(Done done) {
     const std::string name = "list: without refreshControl, a sideways touch drag on a row of the vertical list goes to the pan around the list, which begins and ends";
-    // Then a drag down at the top, and refreshControl back once the drags are over (checkListTouch).
+    // Then a drag down at the top without refreshControl; the window narrower while it is away, refreshControl back
+    // (checkListTouch) and a pull, the window wide again and a second pull.
     Done restore = [this, done] {
       checkListPullWithoutRefresh([this, done] {
-        actInJs("listBigRefresh", {1});
-        waitUntil([] { return bigList() != nullptr && inRefreshContainer(*bigList()) && listSettled(bigList()); },
-                  [this, done](bool) { checkListPullGivenBack(done); });
+        auto* list = bigList();
+        const double wide = list == nullptr ? 0 : list->frame().width;
+        AppHost::rootWindow()->resizeClient(_listWide.width - 240, _listWide.height);
+        waitUntil([wide] { return bigList() != nullptr && bigList()->frame().width < wide - 100 && cellsFitWidth(); }, [this, done, wide](bool narrow) {
+          actInJs("listBigRefresh", {1});
+          waitUntil([] { return bigList() != nullptr && inRefreshContainer(*bigList()) && listSettled(bigList()); }, [this, done, wide, narrow](bool) {
+            checkListPullGivenBack(1, narrow, [this, done, wide] {
+              AppHost::rootWindow()->resizeClient(_listWide.width, _listWide.height);
+              waitUntil([wide] { return bigList() != nullptr && std::abs(bigList()->frame().width - wide) < 0.5 && cellsFitWidth(); },
+                        [this, done](bool wideAgain) { checkListPullGivenBack(2, wideAgain, done); });
+            });
+          });
+        });
       });
     };
     auto* list = bigList();
@@ -10016,13 +10027,18 @@ private:
     });
   }
 
-  void checkListPullGivenBack(Done done) {
+  void checkListPullGivenBack(int pull, bool resized, Done done) {
     // refreshControl given back after the drags without it (the rows were held against the kept RefreshContainer's
-    // pull): a touch pull down at the top past the threshold, as checkListPullWithoutRefresh drags, refreshes again. The
-    // rows follow the pull, onRefresh is called once (natively and in JS) and the indicator shows; the refresh ended from
-    // JS, the indicator goes and the rows are back in place.
+    // pull), the window narrowed while it was away: a touch pull down at the top past the threshold, as
+    // checkListPullWithoutRefresh drags, refreshes again. The rows follow the pull, onRefresh is called once (natively
+    // and in JS) and the indicator shows; the refresh ended from JS, the indicator goes and the rows are back in place.
+    // Then the window wide again (`resized`: it got there), and a second pull does the same. A second interaction
+    // source on the ScrollViewer's presenter (WinUI adapting it again for a new size) would end the app instead.
     const std::string name =
-        "list: with refreshControl given back, a touch pull down at the top moves the rows with it, calls onRefresh once and shows the indicator until the refresh ends";
+        pull == 1 ? "list: with refreshControl given back after the window narrowed while it was away, a touch pull down at the top moves the rows with it, calls "
+                    "onRefresh once and shows the indicator until the refresh ends"
+                  : "list: with refreshControl given back, a second touch pull, the window wide again, moves the rows with it, calls onRefresh once and shows the "
+                    "indicator until the refresh ends";
     auto* list = bigList();
     if (list == nullptr) {
       record(name, false, "no list");
@@ -10031,7 +10047,7 @@ private:
     }
     list->scrollTo(0, false);
     auto markers = pullMarkers(*list, static_cast<int>(pixels(std::max(120.0, list->metrics().pullSize + 20))));
-    waitUntil([still = listStill(), markers] { return still() && pullMarkersShown(markers); }, [this, done, name, markers](bool top) {
+    waitUntil([still = listStill(), markers] { return still() && pullMarkersShown(markers); }, [this, done, name, markers, pull, resized](bool top) {
       auto* list = bigList();
       if (list == nullptr) {
         record(name, false, "no list");
@@ -10081,7 +10097,7 @@ private:
                     printPullFrames(markers, "", {}, 0, 0);
                     done();
                   },
-                  [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, markers](Done next) {
+                  [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, markers, pull, resized](Done next) {
                     // The refresh JS was asked for, running and shown.
                     waitUntil(
                         [stats, refreshes] {
@@ -10089,7 +10105,7 @@ private:
                           return ListView::stats().refreshCalls > stats.refreshCalls && probeNumber("list.refreshes") > refreshes && probeBool("list.refreshing") &&
                                  list != nullptr && list->metrics().refreshShown;
                         },
-                        [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, next, markers](bool started) {
+                        [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, next, markers, pull, resized](bool started) {
                           const auto calls = ListView::stats().refreshCalls - stats.refreshCalls;
                           const double jsCalls = probeNumber("list.refreshes") - refreshes;
                           actInJs("listRefreshDone", {});
@@ -10101,16 +10117,17 @@ private:
                                 return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving && !list->metrics().refreshShown &&
                                        !probeBool("list.refreshing");
                               },
-                              [this, name, top, metrics, seen, sample, back, calls, jsCalls, length, started, next, markers](bool ended) {
+                              [this, name, top, metrics, seen, sample, back, calls, jsCalls, length, started, next, markers, pull, resized](bool ended) {
                                 seen->sampling = false;
-                                printPullFrames(markers, "givenBack", _injection, 40, 30);
+                                printPullFrames(markers, pull == 1 ? "givenBack" : "givenBackAgain", _injection, 40, 30);
                                 auto* list = bigList();
                                 const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
                                 // The pull moves the content by up to the visualizer's height: at least 0.4 of it.
                                 const int followed = static_cast<int>(pixels(metrics.pullSize * 0.4));
                                 record(name,
-                                       top && started && ended && list != nullptr && !metrics.rowsHeldAgainstPull && metrics.pullSize > 0 && calls == 1 &&
+                                       top && resized && started && ended && list != nullptr && !metrics.rowsHeldAgainstPull && metrics.pullSize > 0 && calls == 1 &&
                                            jsCalls == 1 && seen->indicator && seen->motion.most >= followed && *back == 0 && now.offset <= 0.5,
+                                       std::string(resized ? "" : pull == 1 ? "the window did not narrow; " : "the window did not widen again; ") +
                                        format("a %ld px drag: the rows moved with it by up to %d px (%d samples, %d matching no shift; at least %d expected), and are "
                                               "%d px from their place after the refresh (-1: no match); onRefresh called %llu times natively and %.0f in JS; indicator %s; rows %s; ",
                                               static_cast<long>(length), seen->motion.most, seen->samples, seen->motion.unmatched, followed, *back, static_cast<unsigned long long>(calls),
@@ -10122,6 +10139,7 @@ private:
                   });
     });
   }
+
 
   void checkListPooledAnimations(Done done) {
     // An animated insert at the top, and a jump away while its fades and slides run: the cells that go back to their
