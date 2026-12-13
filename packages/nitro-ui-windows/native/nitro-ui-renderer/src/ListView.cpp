@@ -1730,7 +1730,8 @@ void HybridListView::syncVisibleCells(bool atRest) {
   }
   const auto snapshot = _snapshot;
   // At the end (End, a fling to the bottom): rows measured there move the end, and the view stays at it.
-  const bool atEnd = atRest && !_anchorId.has_value() && maxOffset() > 0 && _offset >= maxOffset() - 1;
+  // Not in a motion: a scroll of its own would cut the motion short (the final ViewChanged syncs again, at rest).
+  const bool atEnd = atRest && !_moving && !_anchorId.has_value() && maxOffset() > 0 && _offset >= maxOffset() - 1;
   const auto initial = desiredRange();
   if (initial == _lastRange && _active.size() == _lastRangeActive) {
     _lastSyncOffset = _offset - leadingPadding() - _shift;
