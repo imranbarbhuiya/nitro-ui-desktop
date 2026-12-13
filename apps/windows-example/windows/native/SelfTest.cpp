@@ -6596,8 +6596,9 @@ private:
     double previousOffset = 0;
     double previousShift = 0;
     bool finished = false;
-    /** NITRO_WINDOWS_SELF_TEST_LIST_TRACE=1: every frame's first row in view, offset and shift on stdout. */
+    /** NITRO_WINDOWS_SELF_TEST_LIST_TRACE=1: every frame's first row in view, offset and shift, and the list's decisions, on stdout. */
     bool trace = false;
+    ULONGLONG started = 0;
     /** The first few gap, jump and blank frames: the row, where it is, the view's offset, the list's shift and whether a scroll was pending. */
     std::string gapFrames;
     std::string jumpFrames;
@@ -6690,6 +6691,62 @@ private:
    NITRO_WINDOWS_SELF_TEST_BUSY_MS=<ms> keeps it busy that long every 16 ms (a slower machine, as the hosted runner), and
    NITRO_WINDOWS_SELF_TEST_LIST_TRACE=1 prints every line, with the list's state at each frame.
    */
+  /**
+   NITRO_WINDOWS_SELF_TEST_SLOW_FRAMES=<ms> holds the UI thread that long in each frame, and NITRO_WINDOWS_SELF_TEST_BUSY_MS=<ms>
+   keeps it busy that long every 16 ms (a slower machine, as the hosted runner), from start() to stop() or its end.
+   */
+  struct Slowdown {
+    int slowFrames = 0;
+    int busyMs = 0;
+    winrt::event_token frames{};
+    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer busy{nullptr};
+
+    static std::shared_ptr<Slowdown> fromEnv() {
+      auto slowdown = std::make_shared<Slowdown>();
+      slowdown->slowFrames = _wtoi(env(L"NITRO_WINDOWS_SELF_TEST_SLOW_FRAMES").c_str());
+      slowdown->busyMs = _wtoi(env(L"NITRO_WINDOWS_SELF_TEST_BUSY_MS").c_str());
+      return slowdown;
+    }
+
+    void start() {
+      if (busyMs > 0 && busy == nullptr) {
+        busy = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
+        busy.Interval(std::chrono::milliseconds(16));
+        busy.IsRepeating(true);
+        busy.Tick([ms = busyMs](auto&&, auto&&) {
+          const auto until = GetTickCount64() + static_cast<ULONGLONG>(ms);
+          while (GetTickCount64() < until) {
+          }
+        });
+        busy.Start();
+      }
+      if (slowFrames > 0 && frames.value == 0) {
+        frames = winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering([ms = slowFrames](auto&&, auto&&) { Sleep(static_cast<DWORD>(ms)); });
+      }
+    }
+
+    void stop() {
+      if (busy != nullptr) {
+        busy.Stop();
+        busy = nullptr;
+      }
+      if (frames.value != 0) {
+        winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(frames);
+        frames = {};
+      }
+    }
+
+    /** What the failure text says about the slowdown, if one is on. */
+    std::string text() const {
+      return (slowFrames > 0 ? format("each frame slowed by %d ms; ", slowFrames) : std::string()) +
+             (busyMs > 0 ? format("the UI thread busy %d ms of every 16; ", busyMs) : std::string());
+    }
+
+    ~Slowdown() {
+      stop();
+    }
+  };
+
   struct FoldLog {
     ListView* list = nullptr;
     bool print = false;
@@ -7478,8 +7535,17 @@ private:
             namespace media = winrt::Microsoft::UI::Xaml::Media;
             const auto before = ListView::stats();
             const auto run = std::make_shared<StartRun>();
+            const auto slowdown = Slowdown::fromEnv();
+            slowdown->start();
             run->count = count;
             run->trace = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
+            run->started = GetTickCount64();
+            if (run->trace) {
+              ListView::setTrace([started = run->started](const ListView&, const std::string& line) {
+                printf("NITRO_LIST_TRACE %llu ms: %s\n", GetTickCount64() - started, line.c_str());
+                fflush(stdout);
+              });
+            }
             run->token = media::CompositionTarget::Rendering([run](auto&&, auto&&) {
               auto* list = listOfCount(run->count);
               if (run->finished || list == nullptr) {
@@ -7488,8 +7554,10 @@ private:
               const auto metrics = list->metrics();
               ++run->frames;
               if (run->trace) {
-                printf("NITRO_LIST_FRAME %d: row %lld, offset %.1f, shift %.1f%s%s\n", run->frames, static_cast<long long>(metrics.firstVisible), metrics.offset,
-                       metrics.shift, metrics.pending ? ", pending" : "", metrics.blank > 0 ? format(", %zu blank", metrics.blank).c_str() : "");
+                printf("NITRO_LIST_FRAME %d (%llu ms): row %lld, offset %.1f, shift %.1f%s%s%s\n", run->frames, GetTickCount64() - run->started,
+                       static_cast<long long>(metrics.firstVisible), metrics.offset, metrics.shift, metrics.pending ? ", pending" : "",
+                       std::isnan(metrics.foldTarget) ? "" : format(", fold to %.1f on its way", metrics.foldTarget).c_str(),
+                       metrics.blank > 0 ? format(", %zu blank", metrics.blank).c_str() : "");
                 fflush(stdout);
               }
               // Rows in the viewport without a cell in their place (cellOffset's -1 is no test: with the start moved above the
@@ -7543,15 +7611,19 @@ private:
               run->previousShift = metrics.shift;
             });
             const auto from = listOfCount(count) == nullptr ? -1 : listOfCount(count)->metrics().firstVisible;
-            wheelToStart(name, count, 0, [this, done, count, name, shown, error, middle, before, run, from, above](Wheeled wheeled) {
+            wheelToStart(name, count, 0, [this, done, count, name, shown, error, middle, before, run, from, above, slowdown](Wheeled wheeled) {
               waitUntil(
                   [count] {
                     auto* list = listOfCount(count);
                     return list != nullptr && listSettled(list) && list->metrics().offset <= 0.5 && list->metrics().firstVisible == 0;
                   },
-                  [this, done, count, name, shown, error, middle, before, run, from, wheeled, above](bool top) {
+                  [this, done, count, name, shown, error, middle, before, run, from, wheeled, above, slowdown](bool top) {
+                    slowdown->stop();
                     run->finished = true;
                     media::CompositionTarget::Rendering(run->token);
+                    if (run->trace) {
+                      ListView::setTrace(nullptr);
+                    }
                     const auto after = ListView::stats();
                     if (wheeled != Wheeled::NotSent) {
                       // The list folded at the start on the way (so there was a moved start to fold there, not only the fold at rest
@@ -7568,8 +7640,9 @@ private:
                                  format("%d where it went forward more than a viewport (at most %lld rows), %d with rows in view blank (%d runs of two "
                                         "frames or more); ",
                                         run->forward, static_cast<long long>(run->worstForward), run->blankFrames, run->blankRuns) +
-                                 format("%zu folds at the start (%zu holding the first row at the top), %zu folds in all; ", folds, pins,
-                                        after.shiftsFolded - before.shiftsFolded) +
+                                 format("%zu folds at the start (%zu holding the first row at the top), %zu folds in all, %zu undone (their scroll dropped); ",
+                                        folds, pins, after.shiftsFolded - before.shiftsFolded, after.foldsUndone - before.foldsUndone) +
+                                 slowdown->text() +
                                  listState(listOfCount(count)) + (run->gapFrames.empty() ? "" : ";" + run->gapFrames) +
                                  (run->jumpFrames.empty() ? "" : "; forward:" + run->jumpFrames) + (run->blankFrameList.empty() ? "" : "; blank:" + run->blankFrameList) +
                                  error + waited(top));
