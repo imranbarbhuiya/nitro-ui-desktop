@@ -384,10 +384,14 @@ void HybridListView::attachHandlers() {
       }
     }
   });
-  state.wheel = winrt::box_value(mux::Input::PointerEventHandler([weak](IInspectable const&, mux::Input::PointerRoutedEventArgs const&) {
+  state.wheel = winrt::box_value(mux::Input::PointerEventHandler([weak](IInspectable const& sender, mux::Input::PointerRoutedEventArgs const& args) {
     if (auto self = listOf(weak)) {
       try {
-        self->userScrolled();
+        // A notch up (a positive delta) goes toward the start; a horizontal wheel's positive delta goes right, toward the end.
+        const auto properties = args.GetCurrentPoint(sender.as<mux::UIElement>()).Properties();
+        const int delta = properties.MouseWheelDelta();
+        const bool towardStart = properties.IsHorizontalMouseWheel() ? delta < 0 : delta > 0;
+        self->userScrolled(delta == 0 ? ScrollInput::Unknown : towardStart ? ScrollInput::TowardStart : ScrollInput::TowardEnd);
       } catch (...) {
         reportError();
       }
@@ -518,21 +522,23 @@ void HybridListView::attachHandlers() {
         // The ScrollViewer can come to rest short of the start when rows on the way measure themselves: the list
         // goes the rest of the way (viewChanged). Only if the view moves: a flag no motion ends would send a later
         // one (a row brought into view, UI Automation) to the start.
-        self->userScrolled();
+        self->userScrolled(ScrollInput::TowardStart);
         self->_headingToStart = self->_offset > 0.5;
         break;
       case VirtualKey::End:
-        self->userScrolled();
+        self->userScrolled(ScrollInput::TowardEnd);
         self->_headingToEnd = self->_offset < self->maxOffset() - 0.5;
         break;
       case VirtualKey::Up:
-      case VirtualKey::Down:
       case VirtualKey::Left:
-      case VirtualKey::Right:
       case VirtualKey::PageUp:
+        self->userScrolled(ScrollInput::TowardStart);
+        break;
+      case VirtualKey::Down:
+      case VirtualKey::Right:
       case VirtualKey::PageDown:
         // Not Space: the ScrollViewer does not scroll on it.
-        self->userScrolled();
+        self->userScrolled(ScrollInput::TowardEnd);
         break;
       default:
         break;
@@ -1524,10 +1530,14 @@ void HybridListView::viewChanged(double x, double y, bool final) {
   callback.callSync(ScrollEvent(Point(x, y)));
 }
 
-void HybridListView::userScrolled() {
-  trace("user scrolled%s%s", _pendingOffset.has_value() ? ", a scroll pending" : "", _foldInFlight.has_value() ? ", a fold on its way" : "");
+void HybridListView::userScrolled(ScrollInput input) {
+  trace("user scrolled%s%s%s", input == ScrollInput::TowardStart ? " toward the start" : input == ScrollInput::TowardEnd ? " toward the end" : "",
+        _pendingOffset.has_value() ? ", a scroll pending" : "", _foldInFlight.has_value() ? ", a fold on its way" : "");
   giveWayToUser();
   _scrollBarHeld = false;
+  // For the rest check's fold at the wall, which goes with input toward the start only (restCheck).
+  _lastInput = input;
+  _inputSinceRestCheck = true;
   // The motion this input starts: its first frame may come several frames later on a slow machine, and a programmatic
   // scroll asked before it (a snapshot's fold) leaves the ScrollViewer's offset and what it shows apart, by up to a
   // third of a wheel notch. Over at its final ViewChanged (not one from a motion before it: _inputAhead), or once the
@@ -1581,6 +1591,7 @@ void HybridListView::armRestCheck() {
 }
 
 void HybridListView::restCheck() {
+  const bool inputSince = std::exchange(_inputSinceRestCheck, false);
   if (_viewEvents != _restEvents) {
     // A view event since (a final ViewChanged, which did not arm it again): it resolved the fold and ended the motion.
     // An input since then (which found this check on its way and left it) started another, timed from here.
@@ -1606,8 +1617,15 @@ void HybridListView::restCheck() {
   if (!_manipulating && !_scrollBarHeld && !_pendingOffset.has_value() && _shift < 0 && _offset <= 0.5 && main <= 0.5) {
     // At the wall with rows above it, still for a whole interval: the input (a wheel up, Page Up) moves nothing there,
     // and more of it would keep the motion on. The fold that brings those rows in runs now, not once the input stops.
-    trace("still at the wall");
-    foldAtStart(true);
+    // Not when the last input goes elsewhere (a wheel down) and came since the last check or has shown no frame yet: its
+    // motion is about to start from the wall, and the fold's scroll would land on it (the notch lost, the view sent back).
+    const bool elsewhere = (inputSince && _lastInput != ScrollInput::TowardStart) || (_inputAhead && _lastInput == ScrollInput::TowardEnd);
+    if (elsewhere) {
+      trace("still at the wall, the last input not toward the start: no fold");
+    } else {
+      trace("still at the wall");
+      foldAtStart(true);
+    }
   }
   if (_manipulating || _scrollBarHeld || ++_quietChecks < kQuietChecks) {
     // A finger or a thumb holding the view still, or not still for long enough yet.

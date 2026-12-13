@@ -91,8 +91,10 @@ public:
    */
   static constexpr int kRestCheckMs = 150;
   static constexpr int kQuietChecks = 4;
+  /** Which way the user's input goes along the scroll axis, where its handler can tell (the wheel's delta, the key). */
+  enum class ScrollInput { Unknown, TowardStart, TowardEnd };
   /** The user scrolled (wheel, touch, keys, a scroll bar, UI Automation): an anchor no longer holds. */
-  void userScrolled();
+  void userScrolled(ScrollInput input = ScrollInput::Unknown);
   /** The ScrollViewer is in the tree (again). */
   void scrollerLoaded();
   /** The ScrollViewer left the tree: the rest check stops (scrollerLoaded starts over). */
@@ -448,6 +450,9 @@ private:
   int _quietChecks = 0;
   /** The user's input came and its motion has shown no frame yet (userScrolled, until a ViewChanging). */
   bool _inputAhead = false;
+  /** Which way the user's last input went, and whether one came since the last rest check ran. */
+  ScrollInput _lastInput = ScrollInput::Unknown;
+  bool _inputSinceRestCheck = false;
   /** When the fill on its way was queued, for Stats::longestFillWaitMicroseconds. */
   std::chrono::steady_clock::time_point _fillQueuedAt{};
 };

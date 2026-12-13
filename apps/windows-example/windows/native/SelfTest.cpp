@@ -1043,6 +1043,8 @@ public:
         {"listNotchBeforeFinal", [this](Done done) { checkListNotchBeforeFinal(std::move(done)); }},
         {"listFinalBeforeInputFrame", [this](Done done) { checkListFinalBeforeInputFrame(std::move(done)); }},
         {"listRestCheckDuringInput", [this](Done done) { checkListRestCheckDuringInput(std::move(done)); }},
+        {"listWallFoldAfterReversal", [this](Done done) { checkListWallFoldAfterReversal(std::move(done)); }},
+        {"listWheelDownAtWall", [this](Done done) { checkListWheelDownAtWall(std::move(done)); }},
         {"listUnmountMidGesture", [this](Done done) { checkListUnmountMidGesture(std::move(done)); }},
         {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
         {"listNotchChanges", [this](Done done) { checkListNotchChanges(std::move(done)); }},
@@ -7323,6 +7325,250 @@ private:
               done();
             });
       });
+    });
+  }
+
+  void checkListWallFoldAfterReversal(Done done) {
+    // The handlers in the order a fast wheel up and then a wheel down deliver them: the view goes to the wall (offset 0)
+    // with rows above it (a shift toward the start), the next notch up comes before that motion's final event (the input
+    // ahead keeps the motion on), then a notch down before the next rest check. That check must not fold at the wall: the
+    // fold's scroll would land on the wheel down's motion (the notch lost, the view sent back). The fold comes once the
+    // input is over.
+    const std::string name = "list: at the wall with rows above it, a wheel down before the rest check: the check does not fold or scroll, and the fold "
+                             "comes once the motion is over";
+    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
+      auto* list = listOfCount(302);
+      if (list == nullptr) {
+        record(name, false, "no list; " + error);
+        done();
+        return;
+      }
+      namespace mux = winrt::Microsoft::UI::Xaml;
+      struct Seen {
+        bool nextUpSent = false;
+        bool reversed = false;
+        ListView::Metrics atWall;
+        size_t checksBefore = 0;
+        size_t foldsBefore = 0;
+        /** The list's trace from the wheel down on: a fold or a scroll there is the bug. */
+        std::vector<std::string> lines;
+        mux::Controls::ScrollViewer::ViewChanging_revoker changing;
+        mux::Controls::ScrollViewer::ViewChanged_revoker changed;
+      };
+      auto seen = std::make_shared<Seen>();
+      ListView::setTrace([seen](const ListView& from, const std::string& line) {
+        if (seen->reversed && &from == listOfCount(302)) {
+          seen->lines.push_back(line);
+        }
+      });
+      std::weak_ptr<Seen> weak = seen;
+      auto scroller = list->native().scroller;
+      // After the list's own handlers (added when it was made): the next notch up, before this motion's final event.
+      seen->changing = scroller.ViewChanging(winrt::auto_revoke, [weak](auto&&, auto&&) {
+        auto seen = weak.lock();
+        auto* list = listOfCount(302);
+        if (seen != nullptr && list != nullptr && !seen->nextUpSent) {
+          seen->nextUpSent = true;
+          list->userScrolled(ListView::ScrollInput::TowardStart);
+        }
+      });
+      // At the final event: the wheel down, before any rest check can run.
+      seen->changed = scroller.ViewChanged(winrt::auto_revoke, [weak](auto&&, mux::Controls::ScrollViewerViewChangedEventArgs const& args) {
+        auto seen = weak.lock();
+        auto* list = listOfCount(302);
+        if (seen == nullptr || list == nullptr || args.IsIntermediate() || seen->reversed) {
+          return;
+        }
+        seen->atWall = list->metrics();
+        seen->checksBefore = ListView::stats().restChecksInMotion;
+        seen->foldsBefore = ListView::stats().shiftsFolded;
+        seen->reversed = true;
+        list->userScrolled(ListView::ScrollInput::TowardEnd);
+      });
+      // A wheel up that takes the view to the wall.
+      list->userScrolled(ListView::ScrollInput::TowardStart);
+      scroller.ChangeView(nullptr, winrt::Windows::Foundation::IReference<double>{0.0}, nullptr, true);
+      waitUntil(
+          [seen] { return seen->reversed && ListView::stats().restChecksInMotion > seen->checksBefore; },
+          [this, done, name, shown, error, ready, seen](bool checked) {
+            auto* list = listOfCount(302);
+            const auto after = list == nullptr ? ListView::Metrics{} : list->metrics();
+            const auto stats = ListView::stats();
+            seen->changing.revoke();
+            seen->changed.revoke();
+            std::string folded;
+            for (const auto& line : seen->lines) {
+              if (line.starts_with("fold") || line.starts_with("scroll ")) {
+                folded += " [" + line + "]";
+              }
+            }
+            const bool noFold = folded.empty() && !after.pending && after.shift == seen->atWall.shift && stats.shiftsFolded == seen->foldsBefore;
+            // Then nothing more: the motion ends at rest, and the fold at the wall runs.
+            waitUntil(
+                [] {
+                  auto* list = listOfCount(302);
+                  return list == nullptr || (!list->metrics().moving && !list->metrics().pending && list->metrics().shift == 0);
+                },
+                [this, done, name, shown, error, ready, seen, checked, after, folded, noFold](bool foldedAfter) {
+                  ListView::setTrace(nullptr);
+                  auto* list = listOfCount(302);
+                  const auto end = list == nullptr ? ListView::Metrics{} : list->metrics();
+                  record(name,
+                         shown && ready && seen->reversed && checked && seen->atWall.offset <= 0.5 && seen->atWall.shift < 0 && seen->atWall.moving &&
+                             seen->atWall.inputAhead && noFold && after.moving && foldedAfter && end.shift == 0,
+                         format("at the wall: offset %.1f, shift %.1f, %s%s; at the rest check after the wheel down: %s, shift %.1f%s, %s%s; once the "
+                                "motion was over: shift %.1f; ",
+                                seen->atWall.offset, seen->atWall.shift, seen->atWall.moving ? "moving" : "not moving",
+                                seen->atWall.inputAhead ? ", an input ahead" : "", after.moving ? "moving" : "not moving", after.shift,
+                                after.pending ? ", a scroll pending" : "", folded.empty() ? "no fold or scroll" : "folded or scrolled:",
+                                folded.c_str(), end.shift) +
+                             listState(list) + error + waited(ready && checked && foldedAfter));
+                  done();
+                });
+          });
+    });
+  }
+
+  /** `notches` wheel notches (up for a positive `delta`) over the scene list of `count` rows, about 32 ms apart. */
+  void wheelNotches(size_t count, int notches, int delta, std::function<void(Injection)> then) {
+    auto* list = listOfCount(count);
+    if (list == nullptr) {
+      then(Injection{Injection::Outcome::Failed, "no list"});
+      return;
+    }
+    const POINT point = pointIn(*list, 0.5, 0.5);
+    std::vector<MouseFrame> frames{{point, 0, {}}};
+    for (int notch = 0; notch < notches; ++notch) {
+      frames.push_back({point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, delta});
+      frames.push_back({point, 0, {}});
+    }
+    sendMouse(std::move(frames), std::move(then));
+  }
+
+  /** Where row `row` of the scene list of `count` rows is against the view's top edge, or NaN without a cell. */
+  static double rowOnScreen(size_t count, int64_t row) {
+    auto* list = listOfCount(count);
+    if (list == nullptr || row < 0 || list->cellAt(static_cast<size_t>(row)) == nullptr) {
+      return NAN;
+    }
+    return list->cellOffset(static_cast<size_t>(row)) - list->metrics().offset;
+  }
+
+  /** What checkListWheelDownAtWall saw. */
+  struct WallReversal {
+    int rounds = 0;
+    ListView::Metrics atReversal;
+    int64_t row = -1;
+    double before = NAN;
+    double afterDown = NAN;
+    double afterReference = NAN;
+  };
+
+  void checkListWheelDownAtWall(Done done) {
+    // The wheel spun up to the wall with rows above it (rows of 64 points estimated at 24), then a notch down as soon as the
+    // view is there: that notch moves the rows on screen by a whole notch, as one more notch down at rest does. A fold at
+    // the wall run between the notch's input and its first frame would land on its motion (the notch lost, the view sent
+    // back). Real input cannot pick that moment: the deterministic check (listWallFoldAfterReversal) covers it, and this
+    // one checks the outcome, slowed with the slowdown knobs.
+    const std::string name = "list: a wheel down as the wheel up reaches the wall with rows above it moves the rows by a whole notch (the deterministic check "
+                             "covers the moment between its input and first frame)";
+    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+      if (auto* list = listOfCount(302)) {
+        list->scrollTo(0.25 * list->metrics().maxOffset, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(302);
+            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20 && !list->metrics().fillScheduled;
+          },
+          [this, done, name, shown, error](bool placed) {
+            auto seen = std::make_shared<WallReversal>();
+            auto slowdown = Slowdown::fromEnv();
+            slowdown->start();
+            wheelUpToWall(name, seen, [this, done, name, shown, error, placed, seen, slowdown](bool reached) {
+              auto* list = listOfCount(302);
+              if (!reached || list == nullptr) {
+                slowdown->stop();
+                if (reached) {
+                  record(name, false, "no list; " + error);
+                }
+                done();
+                return;
+              }
+              seen->atReversal = list->metrics();
+              // A row in the middle of the view, which a notch does not take out of it.
+              seen->row = (seen->atReversal.firstVisible + seen->atReversal.lastVisible) / 2;
+              seen->before = rowOnScreen(302, seen->row);
+              wheelNotches(302, 1, -WHEEL_DELTA, [this, done, name, shown, error, placed, seen, slowdown](Injection injection) {
+                if (!injected(name, injection)) {
+                  slowdown->stop();
+                  done();
+                  return;
+                }
+                const auto atRest = [] {
+                  auto* list = listOfCount(302);
+                  return list == nullptr || (listSettled(list) && !list->metrics().moving && !list->metrics().pending && list->metrics().shift == 0);
+                };
+                waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, atRest](bool settled) {
+                  seen->afterDown = rowOnScreen(302, seen->row);
+                  // The same notch at rest, with nothing to fold: how far a notch takes the rows here.
+                  wheelNotches(302, 1, -WHEEL_DELTA, [this, done, name, shown, error, placed, seen, slowdown, atRest, settled](Injection injection) {
+                    if (!injected(name, injection)) {
+                      slowdown->stop();
+                      done();
+                      return;
+                    }
+                    waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, settled](bool settledAgain) {
+                      slowdown->stop();
+                      seen->afterReference = rowOnScreen(302, seen->row);
+                      const double moved = seen->before - seen->afterDown;
+                      const double notch = seen->afterDown - seen->afterReference;
+                      record(name,
+                             shown && placed && settled && settledAgain && notch > 8 && std::abs(moved - notch) <= 1.0,
+                             format("at the wall after %d rounds of notches up: shift %.1f, %s%s; row %lld at %.1f; after the notch down %.1f (moved "
+                                    "%.1f); after a notch down at rest %.1f (a notch is %.1f); ",
+                                    seen->rounds, seen->atReversal.shift, seen->atReversal.moving ? "moving" : "at rest",
+                                    seen->atReversal.inputAhead ? ", an input ahead" : "", static_cast<long long>(seen->row), seen->before,
+                                    seen->afterDown, moved, seen->afterReference, notch) +
+                                 slowdown->text() + listState(listOfCount(302)) + error + waited(placed && settled && settledAgain));
+                      done();
+                    });
+                  });
+                });
+              });
+            });
+          });
+    });
+  }
+
+  /** Rounds of 6 notches up until the scene list is at its wall (offset 0), and `then(true)` as soon as it is; false if not sent. */
+  void wheelUpToWall(const std::string& name, std::shared_ptr<WallReversal> seen, std::function<void(bool)> then) {
+    if (seen->rounds >= 60) {
+      record(name, false, format("not at the start after %d rounds of 6 notches up; ", seen->rounds) + listState(listOfCount(302)));
+      then(false);
+      return;
+    }
+    ++seen->rounds;
+    wheelNotches(302, 6, WHEEL_DELTA, [this, name, seen, then](Injection injection) {
+      if (!injected(name, injection)) {
+        then(false);
+        return;
+      }
+      // The last notch's motion goes on: at the wall once it shows offset 0, or another round while it moves.
+      waitUntilFor(
+          1000,
+          [] {
+            auto* list = listOfCount(302);
+            return list == nullptr || list->metrics().offset <= 0.5 || !list->metrics().moving;
+          },
+          [this, name, seen, then](bool) {
+            auto* list = listOfCount(302);
+            if (list != nullptr && list->metrics().offset <= 0.5) {
+              then(true);
+              return;
+            }
+            wheelUpToWall(name, seen, then);
+          });
     });
   }
 
