@@ -7622,13 +7622,15 @@ private:
     const std::string name = "list: a wheel down as the wheel up reaches the wall with rows above it moves the rows by a whole notch (the deterministic check "
                              "covers the moment between its input and first frame)";
     sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+      // Close to the wall: about 14 rows above the view not measured yet (24 points estimated, 64 measured), a few
+      // notches up.
       if (auto* list = listOfCount(302)) {
-        list->scrollTo(0.25 * list->metrics().maxOffset, false);
+        list->scrollTo(800, false);
       }
       waitUntil(
           [] {
             auto* list = listOfCount(302);
-            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20 && !list->metrics().fillScheduled;
+            return list != nullptr && listSettled(list) && list->metrics().firstVisible >= 12 && !list->metrics().fillScheduled;
           },
           [this, done, name, shown, error](bool placed) {
             auto seen = std::make_shared<WallReversal>();
@@ -8479,8 +8481,10 @@ private:
                                          "rows measured above into the content") +
                              (snapshots ? ", with a new snapshot from the app at each notch" : "");
     sceneKindStart(7, 302, 20'000, [this, done, name, snapshots](bool shown, std::string error) {
+      // About 40 rows down (not the middle): the rows above them still fold several times on the way up, in a third of
+      // the notches.
       if (auto* list = listOfCount(302)) {
-        list->scrollTo(0.5 * list->metrics().maxOffset, false);
+        list->scrollTo(0.15 * list->metrics().maxOffset, false);
       }
       waitUntil(
           [] {
