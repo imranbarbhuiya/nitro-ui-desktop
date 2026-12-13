@@ -104,6 +104,8 @@ struct ErrorState {
    asks again, for its own sheet.
    */
   bool focusPending = false;
+  /** errors::setDropping: a runtime is torn down. */
+  bool dropping = false;
 };
 
 ErrorState& state() {
@@ -729,8 +731,21 @@ void configure(const std::string& url) {
   state().serverURL = *valid;
 }
 
+/** While a runtime is torn down: printed, not shown. */
+static bool dropped(const std::string& message, const std::string& title) {
+  if (!state().dropping) {
+    return false;
+  }
+  std::printf("NITRO_DEV dropped while the old runtime was torn down: %s: %s\n", title.c_str(), message.c_str());
+  std::fflush(stdout);
+  return true;
+}
+
 void show(const std::string& message, const std::string& title) {
   auto& s = state();
+  if (dropped(message, title)) {
+    return;
+  }
   ui::hideLoading();
   uint64_t id = 0;
   bool needsSymbolication = true;
@@ -759,6 +774,9 @@ void show(const std::string& message, const std::string& title) {
 }
 
 void showLoadError(const std::string& message, const std::string& title) {
+  if (dropped(message, title)) {
+    return;
+  }
   show(message, title);
   state().sheetRequested = true;
   present();
@@ -766,6 +784,9 @@ void showLoadError(const std::string& message, const std::string& title) {
 
 void showBuildError(const std::string& message, const std::string& title) {
   auto& s = state();
+  if (dropped(message, title)) {
+    return;
+  }
   ui::hideLoading();
   Report report;
   report.id = s.nextId++;
@@ -784,6 +805,10 @@ void hideBuildError() {
   }
   s.buildError.reset();
   render();
+}
+
+void setDropping(bool dropping) {
+  state().dropping = dropping;
 }
 
 void hide() {

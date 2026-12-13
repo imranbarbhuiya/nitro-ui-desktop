@@ -293,10 +293,16 @@ void tearDownRuntime() {
     // but not on the app's (`Application.reloadRuntime`), and a build error's sheet would block the new app.
     errors::hide();
     ui::hideToast();
+    // And what it reports while it is torn down (its teardown hooks, its views going) is dropped: the app's window is
+    // detached by then, so showing it would make a launcher window for the sheet, and hide the loading indicator.
+    errors::setDropping(true);
+    struct DroppingUntilReturn {
+      ~DroppingUntilReturn() {
+        errors::setDropping(false);
+      }
+    } droppingUntilReturn;
     ui::detachAppWindow();
     s.delegate.tearDown();
-    // And what it reported while it was torn down (its teardown hooks, its views going), which would show over the new app.
-    errors::hide();
   }
   removeScripts(std::exchange(s.scriptsInUse, {}));
   removeScripts(std::exchange(s.leftovers, {}));

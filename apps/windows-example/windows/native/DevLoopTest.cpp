@@ -877,12 +877,18 @@ private:
    and its toast go with it.
    */
   void checkAppReloadClearsErrors(Done done) {
-    // An error the old runtime reports while it is torn down (from a runtime teardown hook, which runs then) goes too.
+    // An error the old runtime reports while it is torn down (from a runtime teardown hook, which runs then) is dropped
+    // there: not held, and no sheet drawn (into a launcher window made for it, as the app's window is detached then).
     // The hook stays registered (they all do): it reports only when the flag asks it to.
     auto reportAtTeardown = std::make_shared<bool>(false);
-    margelo::nitro::windows::addRuntimeTeardownHook([reportAtTeardown] {
+    auto shownAtTeardown = std::make_shared<std::string>();
+    margelo::nitro::windows::addRuntimeTeardownHook([reportAtTeardown, shownAtTeardown] {
       if (std::exchange(*reportAtTeardown, false)) {
         dev::errors::show("Dev loop probe error while the old runtime is torn down", "Console Error");
+        dev::errors::showBuildError("Dev loop probe build error while the old runtime is torn down", "Syntax Error");
+        if (dev::errors::reportCount() > 0 || dev::errors::sheetVisible()) {
+          *shownAtTeardown = format("%zu held, sheet %s", dev::errors::reportCount(), dev::errors::sheetVisible() ? "drawn" : "not drawn");
+        }
       }
     });
     dev::errors::show("Dev loop probe error before the app's reload", "Console Error");
@@ -894,15 +900,16 @@ private:
           const bool toast = uia.byId(L"DevToast") != nullptr;
           return {sheet != nullptr && toast, std::string(sheet != nullptr ? "sheet \"" + Uia::name(*sheet) + "\"" : "no sheet") + (toast ? ", toast" : ", no toast")};
         },
-        [this, done, reportAtTeardown](Seen shown) {
+        [this, done, reportAtTeardown, shownAtTeardown](Seen shown) {
           const size_t reloads = AppHost::reloadCount();
           *reportAtTeardown = true;
           dev::DevSession::reload();
           waitFor(
               [reloads] { return AppHost::reloadCount() > reloads && AppHost::rootWindow() != nullptr && !dev::ui::isReloading(); },
-              [this, done, shown, reportAtTeardown](bool reloaded) {
+              [this, done, shown, reportAtTeardown, shownAtTeardown](bool reloaded) {
                 const bool reported = !*reportAtTeardown;
-                openDevTab([this, done, shown, reloaded, reported](Seen tab) {
+                const std::string atTeardown = *shownAtTeardown;
+                openDevTab([this, done, shown, reloaded, reported, atTeardown](Seen tab) {
                   runUia(
                       [](Uia& uia) -> Seen {
                         if (uia.roots.empty()) {
@@ -914,10 +921,13 @@ private:
                         return {!sheet && !banner && !toast, std::string(sheet ? "sheet shown" : "no sheet") + (banner ? ", banner shown" : ", no banner") +
                                                                  (toast ? ", toast shown" : ", no toast")};
                       },
-                      [this, done, shown, reloaded, tab, reported](Seen after) {
+                      [this, done, shown, reloaded, tab, reported, atTeardown](Seen after) {
                         record("dev loop: the app's own reload clears the old runtime's errors, build error and toast, and what it reports while it is torn down",
-                               shown.ok && reloaded && reported && tab.ok && after.ok && !dev::errors::sheetVisible(),
-                               "before: " + shown.detail + "; " + (reported ? "an error reported during the teardown" : "the teardown hook did not run") +
+                               shown.ok && reloaded && reported && atTeardown.empty() && tab.ok && after.ok && !dev::errors::sheetVisible(),
+                               "before: " + shown.detail + "; " +
+                                   (!reported             ? std::string("the teardown hook did not run")
+                                    : atTeardown.empty() ? std::string("an error and a build error reported during the teardown were dropped")
+                                                         : "an error and a build error reported during the teardown were shown: " + atTeardown) +
                                    "; after: " + after.detail);
                         dev::errors::hide();
                         done();

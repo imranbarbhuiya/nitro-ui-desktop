@@ -182,6 +182,11 @@ size_t reportCount();
 bool dismissSheet();
 /** Drops the sheet, the banner and the reports, and their XAML. At exit. */
 void shutdown();
+/**
+ While set, errors and build errors are dropped (and printed) rather than shown: the old runtime's, as it is torn down
+ for the next one, with the app's window detached. Shown, they would draw the sheet into a launcher window made for it.
+ */
+void setDropping(bool dropping);
 } // namespace errors
 
 /** Drops the error sheet's JS reload callback before the runtime goes away. */
