@@ -9531,14 +9531,18 @@ private:
     // (the list's content leaves that axis to the app), and the list does not move.
     // Without refreshControl: once the wheel was used, a RefreshContainer around the ScrollViewer keeps touch drags from
     // panning it (WinUI; the same before the list's touch changes). Given back after the sideways drag.
-    const std::string name = "list: without refreshControl, a vertical touch drag scrolls the list";
-    actInJs("listBigRefresh", {0});
-    waitUntil([] { return bigList() != nullptr && !inRefreshContainer(*bigList()); }, [this, done, name](bool unwrapped) {
-      auto* list = bigList();
-      if (list != nullptr) {
-        list->scrollTo(0, false);
-      }
-      waitUntil(listStill(), [this, done, name, unwrapped](bool still) { listVerticalTouch(name, unwrapped && still, done); });
+    // First the wheel, Page Down, the scroll bar and the focus rectangle with refreshControl, to compare with the same
+    // once it is away (checkListInput).
+    checkListInput(false, [this, done] {
+      const std::string name = "list: without refreshControl, a vertical touch drag scrolls the list";
+      actInJs("listBigRefresh", {0});
+      waitUntil([] { return bigList() != nullptr && !inRefreshContainer(*bigList()); }, [this, done, name](bool unwrapped) {
+        auto* list = bigList();
+        if (list != nullptr) {
+          list->scrollTo(0, false);
+        }
+        waitUntil(listStill(), [this, done, name, unwrapped](bool still) { listVerticalTouch(name, unwrapped && still, done); });
+      });
     });
   }
 
@@ -9602,21 +9606,23 @@ private:
 
   void checkListSidewaysTouch(Done done) {
     const std::string name = "list: without refreshControl, a sideways touch drag on a row of the vertical list goes to the pan around the list, which begins and ends";
-    // Then a drag down at the top without refreshControl; the window narrower while it is away, refreshControl back
-    // (checkListTouch) and a pull, the window wide again and a second pull; then refreshControl given back in the middle
-    // of a pull.
+    // Then a drag down at the top and the input checks without refreshControl; the window narrower while it is away,
+    // refreshControl back (checkListTouch) and a pull, the window wide again and a second pull; then refreshControl
+    // given back in the middle of a pull.
     Done restore = [this, done] {
       checkListPullWithoutRefresh([this, done] {
-        auto* list = bigList();
-        const double wide = list == nullptr ? 0 : list->frame().width;
-        AppHost::rootWindow()->resizeClient(_listWide.width - 240, _listWide.height);
-        waitUntil([wide] { return bigList() != nullptr && bigList()->frame().width < wide - 100 && cellsFitWidth(); }, [this, done, wide](bool narrow) {
-          actInJs("listBigRefresh", {1});
-          waitUntil([] { return bigList() != nullptr && inRefreshContainer(*bigList()) && listSettled(bigList()); }, [this, done, wide, narrow](bool) {
-            checkListPullGivenBack(1, narrow, [this, done, wide] {
-              AppHost::rootWindow()->resizeClient(_listWide.width, _listWide.height);
-              waitUntil([wide] { return bigList() != nullptr && std::abs(bigList()->frame().width - wide) < 0.5 && cellsFitWidth(); },
-                        [this, done](bool wideAgain) { checkListPullGivenBack(2, wideAgain, [this, done] { checkListGiveBackMidPull(done); }); });
+        checkListInput(true, [this, done] {
+          auto* list = bigList();
+          const double wide = list == nullptr ? 0 : list->frame().width;
+          AppHost::rootWindow()->resizeClient(_listWide.width - 240, _listWide.height);
+          waitUntil([wide] { return bigList() != nullptr && bigList()->frame().width < wide - 100 && cellsFitWidth(); }, [this, done, wide](bool narrow) {
+            actInJs("listBigRefresh", {1});
+            waitUntil([] { return bigList() != nullptr && inRefreshContainer(*bigList()) && listSettled(bigList()); }, [this, done, wide, narrow](bool) {
+              checkListPullGivenBack(1, narrow, [this, done, wide] {
+                AppHost::rootWindow()->resizeClient(_listWide.width, _listWide.height);
+                waitUntil([wide] { return bigList() != nullptr && std::abs(bigList()->frame().width - wide) < 0.5 && cellsFitWidth(); },
+                          [this, done](bool wideAgain) { checkListPullGivenBack(2, wideAgain, [this, done] { checkListGiveBackMidPull(done); }); });
+              });
             });
           });
         });
@@ -10258,6 +10264,223 @@ private:
                                 });
                           });
                     });
+      });
+    });
+  }
+
+  /** The long list's vertical ScrollBar, from its ScrollViewer's template (not the rows'), null if none is laid out. */
+  static winrt::Microsoft::UI::Xaml::Controls::Primitives::ScrollBar verticalScrollBar(ListView& list) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    std::function<xaml::Controls::Primitives::ScrollBar(const xaml::DependencyObject&)> find = [&find](const xaml::DependencyObject& node) {
+      const int32_t count = xaml::Media::VisualTreeHelper::GetChildrenCount(node);
+      for (int32_t index = 0; index < count; ++index) {
+        const auto child = xaml::Media::VisualTreeHelper::GetChild(node, index);
+        if (auto bar = child.try_as<xaml::Controls::Primitives::ScrollBar>(); bar != nullptr && bar.Orientation() == xaml::Controls::Orientation::Vertical) {
+          return bar;
+        }
+        // The list's content is a Canvas, with the rows (and their own scroll views) in it.
+        if (child.try_as<xaml::Controls::Canvas>() != nullptr) {
+          continue;
+        }
+        if (auto found = find(child); found != nullptr) {
+          return found;
+        }
+      }
+      return xaml::Controls::Primitives::ScrollBar{nullptr};
+    };
+    return find(list.native().scroller);
+  }
+
+  /** The element named `name` under `root`, and how opaque it shows (its opacity times its parents' up to `root`). */
+  static std::pair<winrt::Microsoft::UI::Xaml::FrameworkElement, double> namedPart(const winrt::Microsoft::UI::Xaml::DependencyObject& root,
+                                                                                  const std::wstring& name, double opacity = 1) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    const int32_t count = xaml::Media::VisualTreeHelper::GetChildrenCount(root);
+    for (int32_t index = 0; index < count; ++index) {
+      const auto child = xaml::Media::VisualTreeHelper::GetChild(root, index);
+      auto element = child.try_as<xaml::FrameworkElement>();
+      const double shown = opacity * (element == nullptr ? 1 : element.Opacity());
+      if (element != nullptr && element.Name() == name) {
+        return {element, shown};
+      }
+      if (auto found = namedPart(child, name, shown); found.first != nullptr) {
+        return found;
+      }
+    }
+    return {nullptr, 0};
+  }
+
+  /**
+   How many pixels of the bands along the long list's left and top edges (4 px either side of each) differ between two
+   shots, and over how many lines: a focus rectangle around the list changes at least one in each.
+   */
+  static std::pair<int, int> edgeChange(ListView& list, const ClientPixels& was, const ClientPixels& now) {
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    POINT corner = pointIn(list, 0, 0);
+    POINT bottomRight = pointIn(list, 1, 1);
+    ScreenToClient(window, &corner);
+    ScreenToClient(window, &bottomRight);
+    const int height = bottomRight.y - corner.y;
+    const int width = bottomRight.x - corner.x;
+    int changed = 0;
+    int lines = 0;
+    const auto differs = [&](int x, int y) { return !similarColor(was.at(x, y), now.at(x, y), 24); };
+    for (int y = corner.y + height / 4; y < corner.y + height * 3 / 4; ++y, ++lines) {
+      for (int x = corner.x - 4; x <= corner.x + 4; ++x) {
+        changed += differs(x, y) ? 1 : 0;
+      }
+    }
+    for (int x = corner.x + width / 4; x < corner.x + width * 3 / 4; ++x, ++lines) {
+      for (int y = corner.y - 4; y <= corner.y + 4; ++y) {
+        changed += differs(x, y) ? 1 : 0;
+      }
+    }
+    return {changed, lines};
+  }
+
+  /** What checkListInput measured with refreshControl, to show next to the same without it. */
+  std::string _inputWithRefresh;
+
+  /** What checkListInput saw, in points: how far each input scrolled from the top. */
+  struct ListInput {
+    int changed = 0;
+    int lines = 0;
+    double page = 0;
+    double viewport = 0;
+    double wheel = 0;
+    double track = 0;
+    bool bar = false;
+    bool expanded = false;
+    bool focused = false;
+  };
+
+  /** The long list at the top and still, then `then`. */
+  void listToTop(std::function<void(bool)> then) {
+    if (auto* list = bigList()) {
+      list->scrollTo(0, false);
+    }
+    waitUntil([still = listStill()] { return still() && bigList()->metrics().offset <= 0.5; }, std::move(then));
+  }
+
+  void checkListInput(bool away, Done done) {
+    // With refreshControl (`away` false) and taken away (true), from the top each time: keyboard focus on the list shows
+    // the focus rectangle (the list's edges change from pointer focus to keyboard focus), Page Down goes a viewport
+    // down, three wheel notches scroll it, and a click on the scroll bar's track below the thumb (once the pointer over
+    // it expanded the bar) pages it down. The ScrollViewer is the RefreshContainer's content with it, the list's own
+    // child without: all of it the same either way.
+    const std::string name = away ? "list: without refreshControl, keyboard focus shows the focus rectangle, and Page Down, the wheel and the scroll bar's track scroll the list, as with it"
+                                  : "list: with refreshControl, keyboard focus shows the focus rectangle, and Page Down, the wheel and the scroll bar's track scroll the list";
+    auto seen = std::make_shared<ListInput>();
+    auto finish = [this, name, away, seen, done](bool ready) {
+      auto* list = bigList();
+      const bool wrapped = list != nullptr && inRefreshContainer(*list);
+      const std::string measured =
+          format("focus rectangle %s (%d pixels of the edges changed over %d lines); Page Down %.1f (viewport %.1f); three wheel notches %.1f; the "
+                 "track %.1f (bar %s, %s)",
+                 seen->focused && seen->changed >= seen->lines ? "shown" : "NOT shown", seen->changed, seen->lines, seen->page, seen->viewport, seen->wheel,
+                 seen->track, seen->bar ? "found" : "NOT found", seen->expanded ? "expanded" : "not expanded");
+      record(name,
+             ready && seen->focused && seen->lines > 0 && seen->changed >= seen->lines && std::abs(seen->page - seen->viewport) <= 1 && seen->wheel > 50 &&
+                 seen->bar && seen->track > 50 && wrapped != away,
+             measured + (away ? "; with refreshControl: " + _inputWithRefresh : std::string()) + format("; %s; ", wrapped ? "in the RefreshContainer" : "not wrapped") +
+                 listState(list));
+      if (!away) {
+        _inputWithRefresh = measured;
+      }
+      // At the top again, as the checks after this one expect.
+      listToTop([done](bool) { done(); });
+    };
+    listToTop([this, seen, finish](bool top) {
+      namespace xaml = winrt::Microsoft::UI::Xaml;
+      auto* list = bigList();
+      if (list == nullptr) {
+        finish(false);
+        return;
+      }
+      bringToFront();
+      clearTextFocus();
+      auto scroller = list->native().scroller;
+      // Pointer focus first (no rectangle), then keyboard focus: what changes along the edges is the rectangle.
+      scroller.Focus(xaml::FocusState::Pointer);
+      auto was = std::make_shared<ClientPixels>();
+      waitUntil(
+          [scroller, was] {
+            auto shot = printClient(AppHost::rootWindow()->native().hwnd);
+            const bool same = !shot.pixels.empty() && was->pixels == shot.pixels;
+            *was = std::move(shot);
+            return scroller.FocusState() == xaml::FocusState::Pointer && same;
+          },
+          [this, seen, finish, top, scroller, was](bool pointer) {
+            scroller.Focus(xaml::FocusState::Keyboard);
+            waitUntil(
+                [scroller, was, seen] {
+                  auto* list = bigList();
+                  if (list == nullptr) {
+                    return false;
+                  }
+                  const auto change = edgeChange(*list, *was, printClient(AppHost::rootWindow()->native().hwnd));
+                  seen->changed = change.first;
+                  seen->lines = change.second;
+                  seen->focused = scroller.FocusState() == xaml::FocusState::Keyboard;
+                  return seen->focused && seen->lines > 0 && seen->changed >= seen->lines;
+                },
+                [this, seen, finish, top, pointer](bool) {
+                  seen->viewport = bigList() == nullptr ? 0 : bigList()->native().scroller.ViewportHeight();
+                  postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_NEXT);
+                  waitUntil([still = listStill()] { return still() && bigList()->metrics().offset > 50; }, [this, seen, finish, top, pointer](bool paged) {
+                    seen->page = bigList() == nullptr ? 0 : bigList()->metrics().offset;
+                    listToTop([this, seen, finish, top, pointer, paged](bool) { listInputWheel(seen, top && pointer && paged, finish); });
+                  });
+                });
+          });
+    });
+  }
+
+  /** checkListInput's wheel notches, then its click on the scroll bar's track. */
+  void listInputWheel(std::shared_ptr<ListInput> seen, bool ready, std::function<void(bool)> finish) {
+    auto* list = bigList();
+    if (list == nullptr) {
+      finish(false);
+      return;
+    }
+    const POINT point = pointIn(*list, 0.5, 0.5);
+    std::vector<MouseFrame> frames{{point, 0, {}}};
+    for (int notch = 0; notch < 3; ++notch) {
+      frames.push_back({point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, -WHEEL_DELTA});
+    }
+    sendMouse(std::move(frames), [this, seen, ready, finish](Injection wheel) {
+      waitUntil([still = listStill()] { return still() && bigList()->metrics().offset > 50; }, [this, seen, ready, finish, wheel](bool wheeled) {
+        seen->wheel = bigList() == nullptr ? 0 : bigList()->metrics().offset;
+        const bool sent = wheel.outcome == Injection::Outcome::Injected;
+        listToTop([this, seen, finish, ready = ready && wheeled && sent](bool) {
+          auto* list = bigList();
+          auto bar = list == nullptr ? nullptr : verticalScrollBar(*list);
+          seen->bar = bar != nullptr && bar.ActualHeight() > 0;
+          if (!seen->bar) {
+            finish(false);
+            return;
+          }
+          const HWND hwnd = AppHost::rootWindow()->native().hwnd;
+          const auto width = static_cast<float>(bar.ActualWidth());
+          const auto height = static_cast<float>(bar.ActualHeight());
+          // Over the bar's track near its bottom (the thumb is at the top): the pointer over the list first, then over the
+          // bar until it expands, then the click.
+          const POINT over = screenPoint(bar, hwnd, {width / 2, height * 0.85f});
+          const POINT inList = pointIn(*list, 0.5, 0.85);
+          MouseFrame hover{over, 0, {}};
+          hover.until = [bar, seen] {
+            const auto part = namedPart(bar, L"VerticalLargeIncrease");
+            seen->expanded = part.first != nullptr && part.first.ActualHeight() > 0 && part.second > 0.99;
+            return seen->expanded;
+          };
+          sendMouse({{inList, 0, {}}, {over, 0, {}}, hover, {over, MOUSEEVENTF_LEFTDOWN, {}}, {over, MOUSEEVENTF_LEFTUP, {}}},
+                    [this, seen, finish, ready](Injection click) {
+                      waitUntil([still = listStill()] { return still() && bigList()->metrics().offset > 50; }, [seen, finish, ready, click](bool tracked) {
+                        seen->track = bigList() == nullptr ? 0 : bigList()->metrics().offset;
+                        finish(ready && tracked && click.outcome == Injection::Outcome::Injected);
+                      });
+                    });
+        });
       });
     });
   }
