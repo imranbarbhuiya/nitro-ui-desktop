@@ -1131,6 +1131,31 @@ private:
     return met ? "" : " (still not there after 5 s)";
   }
 
+  /**
+   How long a check waits for `renders` row renders: 15 ms each (a hosted runner's Debug build takes about 10), three
+   times over, and 5 s for the rest. Sized from the render count, not from this PC's timings.
+   */
+  static double renderWait(size_t renders) {
+    return 5'000 + 3 * 15.0 * static_cast<double>(renders);
+  }
+
+  /** `waitUntilFor`, then `then` with whether it was met and how long it took (ms). */
+  void waitTimed(double timeout, std::function<bool()> predicate, std::function<void(bool, double)> then) {
+    const double started = clockMs();
+    waitUntilFor(timeout, std::move(predicate), [then = std::move(then), started](bool met) { then(met, clockMs() - started); });
+  }
+
+  /** What a wait took, for a check's detail: "<what> 1234 ms of 20400", "not met" after the limit. */
+  static std::string took(const char* what, bool met, double ms, double limit) {
+    return format("%s %.0f ms of %.0f%s", what, ms, limit, met ? "" : " (not met)");
+  }
+
+  /** NITRO_WINDOWS_SELF_TEST_RENDER_MS: every row render takes this much longer (ListView::setRenderCost), from listShown on. */
+  double _renderCostMs = 0;
+  std::string renderCostText() const {
+    return _renderCostMs > 0 ? format("; each row render made %.0f ms slower", _renderCostMs) : "";
+  }
+
   void runNext() {
     if (_finished) {
       return;
@@ -5463,6 +5488,10 @@ private:
     selectTab(
         L"List", [] { return listSettled(sceneList()) && listSettled(bigList()); },
         [this, done](bool met) {
+          if (const auto cost = env(L"NITRO_WINDOWS_SELF_TEST_RENDER_MS"); !cost.empty()) {
+            _renderCostMs = std::wcstod(cost.c_str(), nullptr);
+            ListView::setRenderCost(_renderCostMs);
+          }
           auto* big = bigList();
           const auto metrics = big == nullptr ? ListView::Metrics{} : big->metrics();
           record("list: the List tab shows a list of 100,000 rows with cells only for the rows in and near view",
@@ -6109,6 +6138,9 @@ private:
     return listWith([count](const ListView::Metrics& metrics) { return metrics.items == count; });
   }
 
+  /** How long the last `sceneKindStart` waited, as `took` gives it. */
+  std::string _sceneTook;
+
   /** A new scene list of `kind` (ListExample.tsx's sceneKinds), then `then` once it shows its `count` rows in view. */
   void sceneKindStart(int kind, size_t count, double timeout, std::function<void(bool, std::string)> then) {
     // Kept alive while waiting, so the new list cannot take the old one's address.
@@ -6117,13 +6149,16 @@ private:
       old = list->sharedView();
     }
     const auto error = actInJs("listSceneKind", {static_cast<double>(kind)});
-    waitUntilFor(
+    waitTimed(
         timeout,
         [old, count] {
           auto* list = listOfCount(count);
           return list != nullptr && list != old.get() && listSettled(list);
         },
-        [then = std::move(then), error](bool met) { then(met && error.empty(), error); });
+        [this, then = std::move(then), error, timeout](bool met, double ms) {
+          _sceneTook = took("scene shown", met, ms, timeout);
+          then(met && error.empty(), error);
+        });
   }
 
   void checkListHidesInBind(Done done) {
@@ -6184,7 +6219,8 @@ private:
   void checkListThinRows(Done done) {
     // 400 rows half a point high: all of them in the 320-point viewport.
     const auto before = ListView::stats();
-    sceneKindStart(3, 400, 20'000, [this, done, before](bool shown, std::string error) {
+    // 400 rows render at each step: each wait sized for them (renderWait).
+    sceneKindStart(3, 400, renderWait(400), [this, done, before](bool shown, std::string error) {
       auto* list = listOfCount(400);
       const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
       const auto after = ListView::stats();
@@ -6194,12 +6230,12 @@ private:
                  after.deferredFills >= before.deferredFills + 1 && after.mostBindsPerTurn <= 256,
              format("%zu syncs left rows for the next turn, at most %zu renders in one turn; ", after.deferredFills - before.deferredFills,
                     after.mostBindsPerTurn) +
-                 listState(list) + error);
+                 listState(list) + error + "; " + _sceneTook + renderCostText());
       // A narrower list: every row binds again for the new width, also within 256 renders a turn.
       const auto narrowed = ListView::stats();
       const auto narrowError = actInJs("listSceneWidth", {240});
-      // Up to 20 s for a slow host; the detail says whether a fill is still queued and how many rows wait, if they never come.
-      waitUntilFor(20'000, [] { return cellsWide(listOfCount(400), 240) && listSettled(listOfCount(400)); }, [this, done, narrowed, narrowError](bool met) {
+      // The detail says whether a fill is still queued and how many rows wait, if they never come.
+      waitTimed(renderWait(400), [] { return cellsWide(listOfCount(400), 240) && listSettled(listOfCount(400)); }, [this, done, narrowed, narrowError](bool met, double ms) {
         auto* list = listOfCount(400);
         const auto after = ListView::stats();
         record("list: the 400 thin rows bind again for a narrower list over several turns, at most 256 renders in each, the rows in view not waiting at low priority",
@@ -6208,8 +6244,8 @@ private:
                format("%zu renders, at most %zu in one turn, %zu syncs left rows for the next turn, %zu fills ran (%zu at normal priority), ",
                       after.binds - narrowed.binds, after.mostBindsPerTurn, after.deferredFills - narrowed.deferredFills, after.fillsRun - narrowed.fillsRun,
                       after.urgentFills - narrowed.urgentFills) +
-                   format("longest wait for a fill %.1f ms; ", after.longestFillWaitMicroseconds / 1000) + listState(list) + narrowError +
-                   (met ? "" : " (still not there after 20 s)"));
+                   format("longest wait for a fill %.1f ms; ", after.longestFillWaitMicroseconds / 1000) + listState(list) + narrowError + "; " +
+                   took("narrower", met, ms, renderWait(400)) + renderCostText());
         // Wider again, with the UI thread kept busy from the turn the rows go stale: a stream of normal-priority work (each
         // item queues the next, as a busy app's work would come) never leaves the queue empty, so low-priority work (and the
         // app's timers) wait until it stops. The rows in view, stale until their fill, still render again in time: that fill
@@ -6226,26 +6262,30 @@ private:
         auto* narrow = listOfCount(400);
         const std::string widenError = narrow == nullptr ? std::string("no list") : setFrameWidth(*narrow, 320);
         const auto widening = narrow == nullptr ? ListView::Metrics{} : narrow->metrics();
-        // The 5 s from the end of this turn (its renders take a while on a slow host); the stream's first item is queued.
+        // The stream runs for as long as the 400 renders may take (renderWait) from the end of this turn; its first item is
+        // queued. The claim is that the fill runs while the stream runs, not how fast.
+        const double window = renderWait(400);
         busy->started = GetTickCount64();
-        busy->until = busy->started + 5'000;
+        busy->until = busy->started + static_cast<ULONGLONG>(window);
         // Polled from the stream itself too (a timer's tick waits behind it): met only while the stream ran.
-        waitUntilFor(15'000, [busy] { return busy->met || GetTickCount64() >= busy->until; }, [this, done, widened, widenError, widening, busy](bool) {
+        waitUntilFor(window + 10'000, [busy] { return busy->met || GetTickCount64() >= busy->until; }, [this, done, widened, widenError, widening, busy, window](bool) {
           busy->stop = true;
           const bool met = busy->met;
           auto* list = listOfCount(400);
           const auto after = ListView::stats();
           record("list: with the UI thread kept busy by normal-priority work from the turn the rows go stale, the 400 thin rows still render again "
-                 "for a wider list within 5 s",
+                 "for a wider list while that work runs",
                  widening.fillScheduled && widening.fillUrgent && busy->spins > 0 && met && widenError.empty() && after.mostBindsPerTurn <= 256 &&
                      after.binds - widened.binds >= 400 && after.fillsRun > widened.fillsRun,
                  format("once wider: %zu rows stale, %s; %zu busy items ran, %s; %zu renders, %zu fills queued, %zu ran (%zu at normal priority); ",
                         widening.staleRows,
                         widening.fillScheduled ? (widening.fillUrgent ? "a fill queued at normal priority" : "a fill queued at low priority") : "no fill queued",
-                        busy->spins, met ? format("the rows rendered again after %llu ms of it", busy->metAfter).c_str() : "the rows not rendered again while it ran",
+                        busy->spins,
+                        met ? format("the rows rendered again after %llu ms of its %.0f", busy->metAfter, window).c_str()
+                            : format("the rows not rendered again in its %.0f ms", window).c_str(),
                         after.binds - widened.binds, after.deferredFills - widened.deferredFills, after.fillsRun - widened.fillsRun,
                         after.urgentFills - widened.urgentFills) +
-                     listState(list) + widenError);
+                     listState(list) + widenError + renderCostText());
           // Back to the layout's width (240), then wider through the app, as the steps after this one expect: at rest
           // before the next step, whatever happened.
           if (list != nullptr) {
@@ -6291,13 +6331,16 @@ private:
   void checkListCellCap(Done done) {
     // 2,000 rows a tenth of a point high, all in view: the list keeps at most 512 cells, for the rows nearest the start.
     const auto before = ListView::stats();
-    sceneKindStart(8, 2'000, 20'000, [this, done, before](bool shown, std::string error) {
-      waitUntil(
+    // 512 rows render: each wait sized for them (renderWait).
+    sceneKindStart(8, 2'000, renderWait(512), [this, done, before](bool shown, std::string error) {
+      const std::string scene = _sceneTook;
+      waitTimed(
+          renderWait(512),
           [] {
             auto* list = listOfCount(2'000);
             return list != nullptr && listSettled(list) && list->metrics().active == 512;
           },
-          [this, done, shown, error, before](bool met) {
+          [this, done, shown, error, before, scene](bool met, double ms) {
             auto* list = listOfCount(2'000);
             const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
             const auto stats = ListView::stats();
@@ -6319,7 +6362,7 @@ private:
                    format("%zu renders, %zu rows in view without a cell over the cap, at most %zu cells at once in any list; ", renders, metrics.overCap,
                           stats.mostActive) +
                        cells +
-                       listState(list) + error + waited(met));
+                       listState(list) + error + "; " + scene + ", " + took("512 cells", met, ms, renderWait(512)) + renderCostText());
             done();
           });
     });
@@ -6427,11 +6470,13 @@ private:
             spin(busy);
             const std::string narrowError = list == nullptr ? std::string("no list") : setFrameWidth(*list, width - 24);
             const auto narrowed = list == nullptr ? ListView::Metrics{} : list->metrics();
-            // The 5 s from the end of this turn; the stream's first item is queued.
+            // As long as every cell's row may take to render again (renderWait) from the end of this turn; the stream's
+            // first item is queued.
+            const double window = renderWait(narrowed.active);
             busy->started = GetTickCount64();
-            busy->until = busy->started + 5'000;
-            waitUntilFor(15'000, [busy] { return busy->met || GetTickCount64() >= busy->until; },
-                         [this, done, shown, error, settled, before, steps, queued, narrowed, narrowError, busy, width](bool) {
+            busy->until = busy->started + static_cast<ULONGLONG>(window);
+            waitUntilFor(window + 10'000, [busy] { return busy->met || GetTickCount64() >= busy->until; },
+                         [this, done, shown, error, settled, before, steps, queued, narrowed, narrowError, busy, width, window](bool) {
                            busy->stop = true;
                            auto* list = listOfCount(1'000);
                            const auto after = ListView::stats();
@@ -6446,10 +6491,10 @@ private:
                                   format("%d steps of 60 points, then %s with %zu rows in view blank; narrower: %zu rows stale, %s; %zu busy items ran, %s; "
                                          "%zu fills upgraded, %zu run; ",
                                          steps, state(queued), queued.blank, narrowed.staleRows, state(narrowed), busy->spins,
-                                         busy->met ? format("the rows in view rendered again after %llu ms of it", busy->metAfter).c_str()
-                                                   : "the rows in view not rendered again while it ran",
+                                         busy->met ? format("the rows in view rendered again after %llu ms of its %.0f", busy->metAfter, window).c_str()
+                                                   : format("the rows in view not rendered again in its %.0f ms", window).c_str(),
                                          after.fillsUpgraded - before.fillsUpgraded, after.fillsRun - before.fillsRun) +
-                                      listState(list) + error + narrowError + waited(settled));
+                                      listState(list) + error + narrowError + waited(settled) + "; " + _sceneTook + renderCostText());
                            // The layout's width again.
                            if (list != nullptr) {
                              setFrameWidth(*list, width);
