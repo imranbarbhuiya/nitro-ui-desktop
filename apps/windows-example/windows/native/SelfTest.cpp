@@ -7529,6 +7529,8 @@ private:
         int stale = 0;
         /** The list's scrolls and folds from the stale final event to the key's first frame, for Home then End. */
         std::string between[2];
+        /** The list's trace for each key (the first 60 lines), printed when the check fails. */
+        std::vector<std::string> trace[2];
         int key = 0;
         winrt::Windows::Foundation::IInspectable handler{nullptr};
       };
@@ -7536,6 +7538,9 @@ private:
       std::weak_ptr<Seen> weak = seen;
       ListView::setTrace([weak](const ListView& from, const std::string& line) {
         auto seen = weak.lock();
+        if (seen != nullptr && &from == listOfCount(302) && seen->trace[seen->key].size() < 60) {
+          seen->trace[seen->key].push_back(line);
+        }
         if (seen == nullptr || !seen->watching || &from != listOfCount(302)) {
           return;
         }
@@ -7584,8 +7589,17 @@ private:
           scroller.RemoveHandler(winrt::Microsoft::UI::Xaml::UIElement::KeyDownEvent(), seen->handler);
           auto* list = listOfCount(302);
           const auto end = list == nullptr ? ListView::Metrics{} : list->metrics();
-          record(name,
-                 shown && ready && focused && seen->stale == 2 && seen->between[0].empty() && seen->between[1].empty() && atStart && atEnd,
+          const bool passed = shown && ready && focused && seen->stale == 2 && seen->between[0].empty() && seen->between[1].empty() && atStart && atEnd;
+          if (!passed) {
+            // What the list did for each key, for a failure that comes only now and then (once at 30 ms frames, busy 8 ms).
+            for (int key = 0; key < 2; ++key) {
+              for (const auto& line : seen->trace[key]) {
+                std::printf("NITRO_STALE_FINAL_TRACE %s: %s\n", key == 0 ? "Home" : "End", line.c_str());
+              }
+            }
+            std::fflush(stdout);
+          }
+          record(name, passed,
                  format("%d stale final events; Home: %s, then at %.1f with a shift of %.1f; End: %s, then at %.1f of %.1f; ", seen->stale,
                         seen->between[0].empty() ? "no scroll before its first frame" : ("before its first frame:" + seen->between[0]).c_str(), home.offset,
                         home.shift, seen->between[1].empty() ? "no scroll before its first frame" : ("before its first frame:" + seen->between[1]).c_str(),
