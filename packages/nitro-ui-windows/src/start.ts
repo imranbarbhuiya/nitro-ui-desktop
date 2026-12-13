@@ -19,16 +19,22 @@ interface StartOptions {
 
 /**
  * `--port`, else the port of `NITRO_DEV_SERVER_URL` as `run` and the app read it (parseServerURL: `127.0.0.1:7000`
- * is port 7000), else 8081.
+ * is port 7000), else 8081. A variable `run` refuses is named in a warning (`warn`, for the tests): start serves on
+ * 8081 anyway, and `run` fails on it until it is fixed or unset.
  */
-export function requestedPort(explicitPort: number | undefined, envURL: string | undefined): number {
+export function requestedPort(explicitPort: number | undefined, envURL: string | undefined, warn: (message: string) => void = (message) => console.warn(message)): number {
   if (explicitPort !== undefined) return explicitPort
   if (envURL !== undefined && envURL !== '') {
     let parsed: URL
     try {
       parsed = parseServerURL(envURL)
-    } catch {
-      // An address run refuses too: start's own default.
+    } catch (error) {
+      // An address run refuses too: start's own default, said out loud.
+      const reason = error instanceof Error ? error.message : String(error)
+      warn(
+        `NITRO_DEV_SERVER_URL is "${envURL}", which \`run\` refuses (${reason}). ` +
+          `\`start\` serves on port ${DEFAULT_DEV_SERVER_PORT}; fix or unset the variable, or pass --port and --server.`,
+      )
       return DEFAULT_DEV_SERVER_PORT
     }
     const numeric = Number(parsed.port)

@@ -29,6 +29,22 @@ describe('start', () => {
     expect(requestedPort(undefined, undefined)).toBe(8081)
   })
 
+  test('warns, naming the value, when NITRO_DEV_SERVER_URL is one run refuses', () => {
+    const warnings: string[] = []
+    const warn = (message: string) => warnings.push(message)
+    expect(requestedPort(undefined, 'not a url', warn)).toBe(8081)
+    expect(requestedPort(undefined, 'http://user@127.0.0.1:7000', warn)).toBe(8081)
+    expect(warnings).toHaveLength(2)
+    expect(warnings[0]).toContain('NITRO_DEV_SERVER_URL is "not a url"')
+    expect(warnings[0]).toContain('port 8081')
+    expect(warnings[1]).toContain('"http://user@127.0.0.1:7000"')
+    // Nothing to say for an address run takes, for none, or with --port.
+    expect(requestedPort(undefined, '127.0.0.1:7000', warn)).toBe(7000)
+    expect(requestedPort(undefined, undefined, warn)).toBe(8081)
+    expect(requestedPort(9000, 'not a url', warn)).toBe(9000)
+    expect(warnings).toHaveLength(2)
+  })
+
   test('refuses a port another server holds on 127.0.0.1 or on ::1, where localhost goes first', async () => {
     for (const hostname of ['127.0.0.1', '::1']) {
       const other = Bun.listen({ hostname: hostname, port: 0, socket: { data() {} } })
