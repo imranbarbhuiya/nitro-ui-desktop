@@ -4,13 +4,15 @@ import 'nitro-ui-runtime'
 import { createElement } from 'react'
 import { Application, renderRoot, ViewController, Window } from 'nitro-ui-renderer'
 import { App } from './App'
-import { exitIfAsked } from './exitProbe'
+import { exitIfAsked, exitInRootCallbackIfAsked } from './exitProbe'
 import { installSelfTestProbe } from './selfTestProbe'
 
-// The dev loop test's exit mode: exits from here, before the root window exists (a no-op otherwise).
+// The dev loop test's exit mode: exits from here, before the root window exists, or from the root callback (a no-op
+// otherwise).
 exitIfAsked()
 
 Application.registerRoot((scene) => {
+  exitInRootCallbackIfAsked()
   const controller = new ViewController()
   const window = new Window(scene, controller)
   renderRoot(createElement(App), controller)

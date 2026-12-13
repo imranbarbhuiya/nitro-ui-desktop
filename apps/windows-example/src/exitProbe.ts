@@ -4,7 +4,9 @@ import { Application } from 'nitro-ui-renderer'
  * The dev loop test's exit mode (scripts/devLoopTest.ts): NITRO_WINDOWS_EXIT_PROBE is "<code> [where]", and the app's
  * native probe (windows/native/ExitProbe.cpp) exits there. At "top" (the default) it exits from inside this call, while
  * the bundle's top level runs and before the root window exists; at "throw" it does so and then throws. At "reload" this call asks for a reload, and the old
- * runtime's teardown queues the exit. Without the variable, nothing happens.
+ * runtime's teardown queues the exit. At "root", exitInRootCallbackIfAsked exits from inside the root callback, before
+ * the window it makes is shown; at "started" the probe exits from an onStarted hook, before the bundle runs. Without the
+ * variable, nothing happens.
  */
 interface ExitProbeClass {
   requestedCode(): number
@@ -42,7 +44,18 @@ export function exitIfAsked(): void {
       // The reload runs after this bundle launched; a second run of the bundle only prints that it ran.
       if (probe.exitAtReloadTeardown(code)) Application.reloadRuntime()
       return
+    case 'started':
+    case 'root':
+      // The native probe exits from an onStarted hook (and no bundle runs), or exitInRootCallbackIfAsked does.
+      return
     default:
       throw new Error(`[exitProbe] NITRO_WINDOWS_EXIT_PROBE names no place the probe knows: ${probe.requestedWhere()}`)
   }
+}
+
+/** At "root": exits from inside `Application.registerRoot`'s callback, which goes on to make its window. */
+export function exitInRootCallbackIfAsked(): void {
+  const probe = exitProbe()
+  const code = probe.requestedCode()
+  if (code !== 0 && probe.requestedWhere() === 'root') probe.exit(code)
 }

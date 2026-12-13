@@ -58,7 +58,7 @@ void HybridApplication::setReloadHandler(std::function<void()> handler) {
   reloadHandler() = std::move(handler);
 }
 
-std::shared_ptr<HybridWindowSpec> HybridApplication::launchRootScene() {
+std::shared_ptr<HybridWindowSpec> HybridApplication::launchRootScene(const std::function<bool()>& show) {
   if (!rootCallback().has_value()) {
     throw std::runtime_error("The bundle did not call registerApp() (Application.registerRoot).");
   }
@@ -67,6 +67,10 @@ std::shared_ptr<HybridWindowSpec> HybridApplication::launchRootScene() {
   auto scene = std::make_shared<HybridWindowScene>();
   auto window = rootCallback()->callSync(scene);
   scene->addWindow(window);
+  if (show && !show()) {
+    // Not shown: it closes when the runtime that owns it is torn down.
+    return window;
+  }
   window->makeKeyAndVisible();
   return window;
 }

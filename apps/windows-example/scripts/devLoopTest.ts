@@ -7,8 +7,8 @@
 // requests (edit src/DevLoopProbe.tsx, break and fix it, stop and restart the dev server), launches the app once more
 // through `nitro-ui-windows run --attach --server` as a developer would, then launches it against a port nothing
 // listens on to check the launcher. Last, it has the app call AppHost::exit (src/exitProbe.ts): from its bundle's top
-// level before the root window exists, and again with code after the call that throws, once with the bundled JS and once
-// from the dev server; and between a reload and the launch it queued.
+// level before the root window exists, again with code after the call that throws, and from the root callback, once with
+// the bundled JS and once from the dev server; from an onStarted hook; and between a reload and the launch it queued.
 // src/DevLoopProbe.tsx is put back and every process it started is stopped on every exit path. Exits 0 when every check
 // passed.
 import { spawn, spawnSync, type Subprocess } from 'bun'
@@ -341,7 +341,7 @@ interface ExitCase {
   passed: string
 }
 
-/** The app exits from its bundle's top level: the call returns to JS, and no window shows. */
+/** The app exits from its bundle's top level or its root callback: the call returns to JS, and no window shows. */
 const fromTopLevel = (lines: string[]) => [
   lines.some((line) => line.startsWith('NITRO_EXIT_PROBE exit(')) ? '' : 'the bundle never called the probe',
   lines.includes('NITRO_EXIT_PROBE AppHost::exit returned') ? '' : 'AppHost::exit did not return to JS',
@@ -362,6 +362,19 @@ const EXIT_CASES: ExitCase[] = [
   { name: 'exit, then a throw (bundled JS)', where: 'throw', devServer: false, problems: throwsAfter, passed: 'an error after AppHost::exit was noted, not reported' },
   { name: 'exit, then a throw (dev server)', where: 'throw', devServer: true, problems: throwsAfter, passed: 'an error after AppHost::exit was noted, not reported' },
   {
+    name: 'exit from an onStarted hook (bundled JS)',
+    where: 'started',
+    devServer: false,
+    problems: (lines) => [
+      lines.includes(`NITRO_EXIT_PROBE exit(${PROBE_EXIT_CODE}) from an onStarted hook`) ? '' : 'the hook never called AppHost::exit',
+      lines.some((line) => line.startsWith('NITRO_HOST bundle=')) ? 'the bundle was loaded' : '',
+      lines.some((line) => line.startsWith('NITRO_LAUNCHED')) ? 'the root window was launched' : '',
+    ],
+    passed: 'AppHost::exit from an onStarted hook ran no bundle',
+  },
+  { name: 'exit from the root callback (bundled JS)', where: 'root', devServer: false, problems: fromTopLevel, passed: 'AppHost::exit from the root callback returned and showed no window' },
+  { name: 'exit from the root callback (dev server)', where: 'root', devServer: true, problems: fromTopLevel, passed: 'AppHost::exit from the root callback returned and showed no window' },
+  {
     name: 'exit during a reload (bundled JS)',
     where: 'reload',
     devServer: false,
@@ -377,9 +390,10 @@ const EXIT_CASES: ExitCase[] = [
 
 /**
  * The app calls `AppHost::exit` where NITRO_WINDOWS_EXIT_PROBE says (see windows/native/ExitProbe.cpp): from its
- * bundle's top level, before the root window exists, as a single-instance check would, with the bundled JS (the host's
- * launch) and from the dev server (the dev loader's run); and while a reload's launch waits in the queue. Each run
- * exits with the code asked for after a whole teardown.
+ * bundle's top level, before the root window exists, as a single-instance check would, and again with code after the
+ * call that throws; from the root callback; with the bundled JS (the host's launch) and from the dev server (the dev
+ * loader's run); from an onStarted hook; and while a reload's launch waits in the queue. Each run exits with the code
+ * asked for after a whole teardown.
  */
 async function exitMode(serverURL: string): Promise<void> {
   const deadline = Date.now() + EXIT_MODE_MINUTES * 60_000

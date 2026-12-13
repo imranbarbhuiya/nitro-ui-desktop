@@ -337,6 +337,10 @@ struct Host {
     for (auto& hook : startedHooks()) {
       hook();
     }
+    if (closing) {
+      // AppHost::exit from a started hook: no bundle runs, and the teardown it queued runs next.
+      return;
+    }
 #if defined(NITRO_WINDOWS_DEV_TOOLS)
     dev = margelo::nitro::dev::DevSession::enabled();
     if (dev) {
@@ -431,7 +435,12 @@ struct Host {
         return;
       }
       renderer::HybridWindow::setNextPlacement(std::exchange(devPlacement, std::nullopt));
-      window = std::dynamic_pointer_cast<renderer::HybridWindow>(renderer::HybridApplication::launchRootScene());
+      const auto root = renderer::HybridApplication::launchRootScene([this] { return !closing; });
+      if (closing) {
+        // AppHost::exit from the root callback: the window it made is not shown, and goes with the runtime.
+        return;
+      }
+      window = std::dynamic_pointer_cast<renderer::HybridWindow>(root);
     } catch (const std::exception& error) {
       if (closing) {
         noteErrorAfterExit(error.what());
@@ -498,7 +507,12 @@ struct Host {
         // AppHost::exit from the bundle's top level: no window, and the teardown it queued runs next.
         return false;
       }
-      window = std::dynamic_pointer_cast<renderer::HybridWindow>(renderer::HybridApplication::launchRootScene());
+      const auto root = renderer::HybridApplication::launchRootScene([this] { return !closing; });
+      if (closing) {
+        // AppHost::exit from the root callback: the window it made is not shown, and goes with the runtime.
+        return false;
+      }
+      window = std::dynamic_pointer_cast<renderer::HybridWindow>(root);
       std::printf("NITRO_LAUNCHED js_ms=%.1f since_process_start_ms=%.1f\n", millisecondsSinceProcessStart() - launchStarted,
                   millisecondsSinceProcessStart());
       std::fflush(stdout);

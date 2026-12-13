@@ -3,6 +3,8 @@
 //   top      (the default) the bundle's top level (src/exitProbe.ts), from inside a JS call, before the root window
 //            exists, as an app's single-instance check would;
 //   throw    the same, and the bundle then throws;
+//   root     inside the root callback (`Application.registerRoot`), which goes on to make its window;
+//   started  an onStarted hook, before the bundle runs;
 //   reload   the bundle's top level asks for a reload, and a task the old runtime's teardown queued exits while the
 //            next runtime's launch waits in the queue.
 // Without the variable it does nothing.
@@ -110,8 +112,15 @@ const std::shared_ptr<const margelo::nitro::HybridClass>& ExitProbe::Class::get(
 }
 
 const bool registered = [] {
-  margelo::nitro::windows::AppHost::onStarted(
-      [] { margelo::nitro::HybridClassRegistry::registerHybridClass("example.ExitProbe", ExitProbe::Class::get()); });
+  margelo::nitro::windows::AppHost::onStarted([] {
+    margelo::nitro::HybridClassRegistry::registerHybridClass("example.ExitProbe", ExitProbe::Class::get());
+    const int code = static_cast<int>(ExitProbe::requestedCode());
+    if (code != 0 && ExitProbe::requestedWhere() == "started") {
+      std::printf("NITRO_EXIT_PROBE exit(%d) from an onStarted hook\n", code);
+      std::fflush(stdout);
+      margelo::nitro::windows::AppHost::exit(code);
+    }
+  });
   return true;
 }();
 
