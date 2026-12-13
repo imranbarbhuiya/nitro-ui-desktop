@@ -341,8 +341,11 @@ private:
   /**
    Scrolls the ScrollViewer to `offset` along the scroll axis, clamped; the cells follow at once. False if the
    ScrollViewer refused the change for now: the offset stays pending and is asked for again (`reapplyPending`).
+   `toEnd`: the scroll is meant to reach the content's end (End's or a scroll bar's follow-up, the list following its
+   end, a scroll from code to the end or past it), and goes on to the end if rows bound on its way move it. A clamp, a
+   fold or a scroll to the start that happens to land at the end is not.
    */
-  bool scrollProgrammatically(double offset);
+  bool scrollProgrammatically(double offset, bool toEnd = false);
   bool clampOffset();
   /** Releases the anchor if the ScrollViewer moved to `offset` on its own (see ListView.cpp), at a `final` event or not. */
   void releaseAnchorIfMoved(double offset, bool final);
@@ -420,8 +423,10 @@ private:
   std::optional<double> _pendingOffset;
   int _pendingRetries = 0;
   /**
-   The pending offset was the content's end when it was asked (End's or a scroll bar's follow-up, a scroll to the end
-   from code): rows that measure themselves while it is on its way move the end, and it goes on there once it lands.
+   The pending offset was asked for as the content's end (`scrollProgrammatically`'s `toEnd`: End's or a scroll bar's
+   follow-up, the list following its end, a scroll from code to the end or past it), not merely clamped there: rows that
+   measure themselves while it is on its way move the end, and it goes on there once it lands, unless the user's input
+   is ahead of it.
    */
   bool _pendingToEnd = false;
   double _reportedX = 0;

@@ -1469,10 +1469,13 @@ void HybridListView::viewChanged(double x, double y, bool final) {
   if (_pendingOffset.has_value()) {
     if (final) {
       const bool landed = std::abs(main - *_pendingOffset) <= landing(*_pendingOffset);
-      if (landed && _pendingToEnd && !_anchorId.has_value() && maxOffset() - main > 0.5 && _pendingRetries < kPendingRetries) {
+      if (landed && _pendingToEnd && !inputAhead && !_anchorId.has_value() && maxOffset() - main > 0.5 && _pendingRetries < kPendingRetries) {
         // Landed at the end it was asked for, and rows bound on the way (the last ones, measured for the first time)
-        // moved the end since: on to the end the content has now.
+        // moved the end since: on to the end the content has now. Not with the user's input ahead (its motion is about
+        // to start; a scroll now would cut it short). A fold's scroll that was on its way landed with it: there is none
+        // to undo now.
         ++_pendingRetries;
+        _foldInFlight.reset();
         const double target = maxOffset();
         trace("landed at %.1f, the end moved on to %.1f: on there", main, target);
         _pendingOffset = target;
@@ -1528,7 +1531,7 @@ void HybridListView::viewChanged(double x, double y, bool final) {
     if (final && _headingToEnd && !inputAhead) {
       _headingToEnd = false;
       if (!_anchorId.has_value() && std::abs(_offset - maxOffset()) > 0.5) {
-        scrollProgrammatically(maxOffset());
+        scrollProgrammatically(maxOffset(), true);
         syncVisibleCells();
       }
     }
@@ -1708,7 +1711,7 @@ void HybridListView::reapplyPending() {
   _horizontal ? scroller.ChangeView(target, nullptr, nullptr, true) : scroller.ChangeView(nullptr, target, nullptr, true);
 }
 
-bool HybridListView::scrollProgrammatically(double offset) {
+bool HybridListView::scrollProgrammatically(double offset, bool toEnd) {
   const double clamped = std::clamp(offset, 0.0, maxOffset());
   auto scroller = _native->scroller;
   const double current = _horizontal ? scroller.HorizontalOffset() : scroller.VerticalOffset();
@@ -1721,7 +1724,7 @@ bool HybridListView::scrollProgrammatically(double offset) {
   _offset = clamped;
   _pendingOffset = clamped;
   _pendingRetries = 0;
-  _pendingToEnd = clamped >= maxOffset() - 0.5;
+  _pendingToEnd = toEnd;
   // Where the view goes now: a motion toward the end or the start that was under way is over.
   _headingToEnd = false;
   _headingToStart = false;
@@ -1737,7 +1740,8 @@ void HybridListView::scrollTo(double offset, bool animated) {
   // An offset from code is one in the content without the shift.
   foldShift(false, "a scroll from code");
   if (!animated) {
-    scrollProgrammatically(offset);
+    // To the end or past it: on to the end if the rows bound on the way move it.
+    scrollProgrammatically(offset, offset >= maxOffset() - 0.5);
     // To the start, as Home: rows above the first measured on the way (a shift at rest there) fold to the first row,
     // not to rows above it. Only with a scroll on its way: already there, no motion would end it.
     _headingToStart = offset <= 0.5 && _pendingOffset.has_value();
@@ -1849,7 +1853,7 @@ void HybridListView::syncVisibleCells(bool atRest) {
   _lastSyncOffset = _offset - leadingPadding() - _shift;
   syncing.release();
   if (atEnd && extentChanged && std::abs(_offset - maxOffset()) > 0.5) {
-    scrollProgrammatically(maxOffset());
+    scrollProgrammatically(maxOffset(), true);
     syncVisibleCells();
   }
   const double elapsed = microsecondsSince(start);
