@@ -1748,8 +1748,9 @@ void HybridListView::scrollTo(double offset, bool animated) {
   // An offset from code is one in the content without the shift.
   foldShift(false, "a scroll from code");
   if (!animated) {
-    // To the end or past it: on to the end if the rows bound on the way move it.
-    scrollProgrammatically(offset, offset >= maxOffset() - 0.5);
+    // To the end or past it: on to the end if the rows bound on the way move it. Not 0, also the end of content that
+    // fits (as when rows were cleared): that is the start, which the rows that come do not move.
+    scrollProgrammatically(offset, offset > 0.5 && offset >= maxOffset() - 0.5);
     // To the start, as Home: rows above the first measured on the way (a shift at rest there) fold to the first row,
     // not to rows above it. Only with a scroll on its way: already there, no motion would end it.
     _headingToStart = offset <= 0.5 && _pendingOffset.has_value();
