@@ -4,10 +4,11 @@ import { Application } from 'nitro-ui-renderer'
  * The dev loop test's exit mode (scripts/devLoopTest.ts): NITRO_WINDOWS_EXIT_PROBE is "<code> [where]", and the app's
  * native probe (windows/native/ExitProbe.cpp) exits there. At "top" (the default) it exits from inside this call, while
  * the bundle's top level runs and before the root window exists; at "throw" it does so and then throws. At "reload"
- * this call asks for a reload, and the old runtime's teardown queues the exit; at "hook" the teardown exits itself. At
- * "root", exitInRootCallbackIfAsked exits from inside the root callback, before the window it makes is shown; at
- * "started" the probe exits from an onStarted hook, before the bundle runs. Without the variable, and in a Release
- * build (which has no probe), nothing happens.
+ * this call asks for a reload, and the old runtime's teardown queues the exit; at "hook" the teardown exits itself, and
+ * at "hookfail" it does so in a reload whose download fails. At "root", exitInRootCallbackIfAsked exits from inside the
+ * root callback, before the window it makes is shown; at "started" the probe exits from an onStarted hook, before the
+ * bundle runs, and at "launched" from an onLaunched hook. Without the variable, and in a Release build (which has no
+ * probe), nothing happens.
  */
 interface ExitProbeClass {
   requestedCode(): number
@@ -15,6 +16,7 @@ interface ExitProbeClass {
   exit(code: number): void
   exitAtReloadTeardown(code: number): boolean
   exitInReloadTeardown(code: number): boolean
+  exitInFailedReloadTeardown(code: number): boolean
 }
 
 /** The host's proxy, through a view of only what is used here: the app does not depend on nitro-core's types. */
@@ -56,9 +58,15 @@ export function exitIfAsked(): void {
       // The same reload, and the exit comes from inside its teardown.
       if (probe.exitInReloadTeardown(code)) Application.reloadRuntime()
       return
+    case 'hookfail':
+      // The same, in a reload to a server that is not there: the dev loader's teardown for the failed load exits.
+      if (probe.exitInFailedReloadTeardown(code)) Application.reloadRuntime()
+      return
     case 'started':
     case 'root':
-      // The native probe exits from an onStarted hook (and no bundle runs), or exitInRootCallbackIfAsked does.
+    case 'launched':
+      // The native probe exits from an onStarted hook (and no bundle runs) or an onLaunched hook, or
+      // exitInRootCallbackIfAsked does.
       return
     default:
       throw new Error(`[exitProbe] NITRO_WINDOWS_EXIT_PROBE names no place the probe knows: ${probe.requestedWhere()}`)

@@ -398,14 +398,42 @@ const EXIT_CASES: ExitCase[] = [
     problems: afterReload("from the reload's teardown hook", 'the teardown hook never called AppHost::exit'),
     passed: "AppHost::exit from inside a reload's teardown, the root window still there, ran no new runtime",
   },
+  {
+    name: "exit from a reload's teardown hook (dev server)",
+    where: 'hook',
+    devServer: true,
+    problems: afterReload("from the reload's teardown hook", 'the teardown hook never called AppHost::exit'),
+    passed: "AppHost::exit from inside the dev loader's teardown for a reload ran no new runtime",
+  },
+  {
+    name: 'exit from the teardown hook of a reload that fails to download (dev server)',
+    where: 'hookfail',
+    devServer: true,
+    problems: (lines) => [
+      lines.includes('NITRO_EXIT_PROBE the reload goes to a server that is not there') ? '' : 'the reload was not sent to the closed port',
+      ...afterReload("from the reload's teardown hook", 'the teardown hook never called AppHost::exit')(lines),
+    ],
+    passed: 'AppHost::exit from the teardown of a failed load showed no launcher and ran no new runtime',
+  },
+  {
+    name: 'exit from an onLaunched hook (dev server)',
+    where: 'launched',
+    devServer: true,
+    problems: (lines) => [
+      lines.includes(`NITRO_EXIT_PROBE exit(${PROBE_EXIT_CODE}) from an onLaunched hook`) ? '' : 'the hook never called AppHost::exit',
+      counted(lines, 'NITRO_LAUNCHED') === 1 ? '' : `${counted(lines, 'NITRO_LAUNCHED')} launches where one was expected`,
+    ],
+    passed: 'AppHost::exit from an onLaunched hook was not taken as a load',
+  },
 ]
 
 /**
  * The app calls `AppHost::exit` where NITRO_WINDOWS_EXIT_PROBE says (see windows/native/ExitProbe.cpp): from its
  * bundle's top level, before the root window exists, as a single-instance check would, and again with code after the
  * call that throws; from the root callback; with the bundled JS (the host's launch) and from the dev server (the dev
- * loader's run); from an onStarted hook; while a reload's launch waits in the queue; and from inside a reload's
- * teardown. Each run exits with the code asked for after a whole teardown.
+ * loader's run); from an onStarted hook and an onLaunched hook; while a reload's launch waits in the queue; and from
+ * inside a reload's teardown, with the bundled JS and from the dev server, there also in a reload whose download fails.
+ * Each run exits with the code asked for after a whole teardown.
  */
 async function exitMode(serverURL: string): Promise<void> {
   const deadline = Date.now() + EXIT_MODE_MINUTES * 60_000
@@ -444,8 +472,11 @@ async function exitMode(serverURL: string): Promise<void> {
       exitCode === PROBE_EXIT_CODE ? '' : `exited with ${exitCode}`,
       lines.includes(`NITRO_EXIT code=${PROBE_EXIT_CODE} undelivered_ui_tasks=0`) ? '' : 'no NITRO_EXIT line with its code',
       ...exitCase.problems(lines, errors),
-      // The dev loader takes no load as done once the app exits (no build error sheet, nothing remembered or saved).
-      lines.some((line) => line.startsWith('NITRO_DEV_LOADED')) ? 'the dev loader took the load as done after the exit' : '',
+      // The dev loader takes no load as done once the app exits (no build error sheet, nothing remembered or saved). A
+      // load before the exit (the first one, in the reload cases) is one.
+      lines.slice(Math.max(0, lines.findIndex((line) => line.startsWith('NITRO_EXIT_PROBE exit(')))).some((line) => line.startsWith('NITRO_DEV_LOADED'))
+        ? 'the dev loader took the load as done after the exit'
+        : '',
       // Nor does a launcher window open between the exit and its teardown (the loading indicator's, after 400 ms).
       !exitCase.devServer || lines.includes('NITRO_DEV_LAUNCHER_AFTER_EXIT 0')
         ? ''

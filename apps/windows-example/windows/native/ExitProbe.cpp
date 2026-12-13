@@ -8,7 +8,10 @@
 //   reload   the bundle's top level asks for a reload, and a task the old runtime's teardown queued exits while the
 //            next runtime's launch waits in the queue;
 //   hook     the same reload, and a runtime teardown hook exits from inside the reload's teardown, with the root
-//            window still there.
+//            window still there;
+//   hookfail the same, with the reload sent to a loopback port nothing listens on (DevBundles.openAfterRestart):
+//            the download fails, and the dev loader's teardown of the running app runs the hook (dev server only);
+//   launched an onLaunched hook, once the root window shows.
 // Without the variable it does nothing. Debug builds only (NITRO_WINDOWS_DEV_TOOLS): a Release build has no probe, and
 // src/exitProbe.ts does nothing there.
 #if defined(NITRO_WINDOWS_DEV_TOOLS)
@@ -16,6 +19,7 @@
 #include <NitroModules/HybridClassRegistry.hpp>
 #include <NitroModules/HybridObject.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
+#include <NitroUIDev/HybridDevBundles.hpp>
 #include <NitroWindows/AppHost.hpp>
 
 #include <cstdio>
@@ -120,6 +124,21 @@ public:
     return true;
   }
 
+  /**
+   As exitInReloadTeardown, and the reload goes to a loopback port nothing listens on: its download fails, and the dev
+   loader tears the running app down to show the error, which runs the hook. Port 1 on 127.0.0.1: a refused connection,
+   nothing leaves the PC.
+   */
+  static bool exitInFailedReloadTeardown(double code) {
+    if (!exitInReloadTeardown(code)) {
+      return false;
+    }
+    margelo::nitro::dev::HybridDevBundles::openAfterRestart("http://127.0.0.1:1", false);
+    std::printf("NITRO_EXIT_PROBE the reload goes to a server that is not there\n");
+    std::fflush(stdout);
+    return true;
+  }
+
 private:
   static bool& armed() {
     static bool value = false;
@@ -134,6 +153,7 @@ const std::shared_ptr<const margelo::nitro::HybridClass>& ExitProbe::Class::get(
     clazz.registerStaticHybridMethod("exit", &ExitProbe::exit);
     clazz.registerStaticHybridMethod("exitAtReloadTeardown", &ExitProbe::exitAtReloadTeardown);
     clazz.registerStaticHybridMethod("exitInReloadTeardown", &ExitProbe::exitInReloadTeardown);
+    clazz.registerStaticHybridMethod("exitInFailedReloadTeardown", &ExitProbe::exitInFailedReloadTeardown);
   });
   return hybridClass;
 }
@@ -144,6 +164,14 @@ const bool registered = [] {
     const int code = static_cast<int>(ExitProbe::requestedCode());
     if (code != 0 && ExitProbe::requestedWhere() == "started") {
       std::printf("NITRO_EXIT_PROBE exit(%d) from an onStarted hook\n", code);
+      std::fflush(stdout);
+      margelo::nitro::windows::AppHost::exit(code);
+    }
+  });
+  margelo::nitro::windows::AppHost::onLaunched([] {
+    const int code = static_cast<int>(ExitProbe::requestedCode());
+    if (code != 0 && ExitProbe::requestedWhere() == "launched") {
+      std::printf("NITRO_EXIT_PROBE exit(%d) from an onLaunched hook\n", code);
       std::fflush(stdout);
       margelo::nitro::windows::AppHost::exit(code);
     }
