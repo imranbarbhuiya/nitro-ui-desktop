@@ -93,6 +93,7 @@ struct ListNative {
   controls::ScrollViewer::DirectManipulationCompleted_revoker manipulationCompleted;
   mux::UIElement::KeyDown_revoker keyDown;
   mux::FrameworkElement::Loaded_revoker loaded;
+  mux::FrameworkElement::Unloaded_revoker unloaded;
   controls::RefreshContainer::RefreshRequested_revoker refreshRequested;
   /** Added for handled events too: the ScrollViewer handles the wheel and the scroll keys, the scroll bars presses. */
   IInspectable wheel{nullptr};
@@ -482,6 +483,15 @@ void HybridListView::attachHandlers() {
       reportError();
     }
   });
+  state.unloaded = state.scroller.Unloaded(winrt::auto_revoke, [weak](auto&&, auto&&) {
+    if (auto self = listOf(weak)) {
+      try {
+        self->scrollerUnloaded();
+      } catch (...) {
+        reportError();
+      }
+    }
+  });
   state.keyDown = state.scroller.KeyDown(winrt::auto_revoke, [weak](auto&&, mux::Input::KeyRoutedEventArgs const& args) {
     auto self = listOf(weak);
     if (self == nullptr) {
@@ -581,10 +591,11 @@ void HybridListView::setHorizontal(bool horizontal) {
     _shift = 0;
     _foldInFlight.reset();
     _pendingOffset.reset();
-    // A motion along the old axis is over.
+    // A motion along the old axis is over, with whatever held it.
     _moving = false;
     _inputAhead = false;
     _manipulating = false;
+    _scrollBarHeld = false;
     auto scroller = listNative(*_native).scroller;
     _offset = horizontal ? scroller.HorizontalOffset() : scroller.VerticalOffset();
     _lastSyncOffset = _offset - (horizontal ? _padding.left : _padding.top);
@@ -759,18 +770,29 @@ void HybridListView::restoreAfterReparent(const Reparent& kept) {
     _pendingRetries = 0;
   }
   _refocus = kept.focused;
-  // Out of the tree, the ScrollViewer ends a motion without a final ViewChanged.
+  // Out of the tree, the ScrollViewer ends a motion without a final ViewChanged, and a finger or a thumb holding it
+  // lets go with no completion or release on the way.
   _moving = false;
   _inputAhead = false;
   _manipulating = false;
+  _scrollBarHeld = false;
   ++listStats.reparents;
 }
 
+void HybridListView::scrollerUnloaded() {
+  // Out of the tree: no rest check runs for a view no one sees (scrollerLoaded starts over).
+  if (const auto& rest = listNative(*_native).rest) {
+    rest.Stop();
+  }
+}
+
 void HybridListView::scrollerLoaded() {
-  // In the tree (again): a motion it had when it left (unmounted, hidden, moved) ended without a final ViewChanged.
+  // In the tree (again): a motion it had when it left (unmounted, hidden, moved) ended without a final ViewChanged, and
+  // what held it then holds nothing now.
   _moving = false;
   _inputAhead = false;
   _manipulating = false;
+  _scrollBarHeld = false;
   if (_refocus) {
     _refocus = false;
     _native->scroller.Focus(mux::FocusState::Programmatic);

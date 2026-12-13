@@ -88,6 +88,8 @@ public:
   void userScrolled();
   /** The ScrollViewer is in the tree (again). */
   void scrollerLoaded();
+  /** The ScrollViewer left the tree: the rest check stops (scrollerLoaded starts over). */
+  void scrollerUnloaded();
   /** Asks the ScrollViewer again for a programmatic scroll that has not landed, once it can. */
   void reapplyPending();
   /** The user asked to refresh (F5, or a pull on touch). */

@@ -1043,6 +1043,7 @@ public:
         {"listNotchBeforeFinal", [this](Done done) { checkListNotchBeforeFinal(std::move(done)); }},
         {"listFinalBeforeInputFrame", [this](Done done) { checkListFinalBeforeInputFrame(std::move(done)); }},
         {"listRestCheckDuringInput", [this](Done done) { checkListRestCheckDuringInput(std::move(done)); }},
+        {"listUnmountMidGesture", [this](Done done) { checkListUnmountMidGesture(std::move(done)); }},
         {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
         {"listNotchChanges", [this](Done done) { checkListNotchChanges(std::move(done)); }},
         {"listSnapshotShift", [this](Done done) { checkListSnapshotShift(std::move(done)); }},
@@ -7316,6 +7317,94 @@ private:
       return;
     }
     AppHost::after(interval, [this, count, left, interval, then, moving] { inputStream(count, left - 1, interval, then, false, moving); });
+  }
+
+  void checkListUnmountMidGesture(Done done) {
+    // A touch drag on the scene list, held after it moved, and the list unmounted (its scene hidden) while the finger is
+    // still down; then the finger lifts. Which of the ScrollViewer's events come, before the unmount and after it, is in
+    // the detail (the list counts on DirectManipulationCompleted and on a release or a lost capture to let go of a held
+    // view). The check: no crash, and the next list starts at rest.
+    const std::string name = "list: a list unmounted during a touch drag that holds it goes without a crash, and the next list starts at rest (which of "
+                             "the ScrollViewer's events came is in the detail)";
+    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+      auto* list = listOfCount(302);
+      if (list == nullptr) {
+        record(name, false, "no list; " + error);
+        done();
+        return;
+      }
+      namespace mux = winrt::Microsoft::UI::Xaml;
+      struct Seen {
+        bool unmounted = false;
+        int started[2]{};
+        int completed[2]{};
+        int released[2]{};
+        int captureLost[2]{};
+        int unloaded = 0;
+        mux::Controls::ScrollViewer scroller{nullptr};
+        mux::Controls::ScrollViewer::DirectManipulationStarted_revoker start;
+        mux::Controls::ScrollViewer::DirectManipulationCompleted_revoker complete;
+        mux::FrameworkElement::Unloaded_revoker unload;
+        winrt::Windows::Foundation::IInspectable release{nullptr};
+      };
+      auto seen = std::make_shared<Seen>();
+      seen->scroller = list->native().scroller;
+      std::weak_ptr<Seen> weak = seen;
+      seen->start = seen->scroller.DirectManipulationStarted(winrt::auto_revoke, [weak](auto&&, auto&&) {
+        if (auto seen = weak.lock()) {
+          ++seen->started[seen->unmounted];
+        }
+      });
+      seen->complete = seen->scroller.DirectManipulationCompleted(winrt::auto_revoke, [weak](auto&&, auto&&) {
+        if (auto seen = weak.lock()) {
+          ++seen->completed[seen->unmounted];
+        }
+      });
+      seen->unload = seen->scroller.Unloaded(winrt::auto_revoke, [weak](auto&&, auto&&) {
+        if (auto seen = weak.lock()) {
+          ++seen->unloaded;
+        }
+      });
+      seen->release = winrt::box_value(mux::Input::PointerEventHandler([weak](auto&&, auto&&) {
+        if (auto seen = weak.lock()) {
+          ++seen->released[seen->unmounted];
+        }
+      }));
+      seen->scroller.AddHandler(mux::UIElement::PointerReleasedEvent(), seen->release, true);
+      seen->scroller.AddHandler(mux::UIElement::PointerCaptureLostEvent(), winrt::box_value(mux::Input::PointerEventHandler([weak](auto&&, auto&&) {
+                                  if (auto seen = weak.lock()) {
+                                    ++seen->captureLost[seen->unmounted];
+                                  }
+                                })),
+                                true);
+      bringToFront();
+      const POINT from = pointIn(*list, 0.5, 0.7);
+      // Up by a third of the list over 20 frames, then held still for 60 (about 1 s) before the lift.
+      const LONG up = pointIn(*list, 0.5, 0.4).y - from.y;
+      auto script = pointerScript(PT_TOUCH, {from}, {0, up}, 0, 20, false, 60);
+      AppHost::after(600, [this, seen] {
+        seen->unmounted = true;
+        actInJs("listSceneShown", {0});
+      });
+      inject(std::move(script), [this, done, name, shown, error, seen](Injection injection) {
+        const bool sent = injected(name, injection);
+        AppHost::after(500, [this, done, name, shown, error, seen, sent] {
+          const bool gone = listOfCount(302) == nullptr;
+          actInJs("listSceneShown", {1});
+          sceneKindStart(7, 302, 20'000, [this, done, name, shown, error, seen, sent, gone](bool again, std::string againError) {
+            auto* list = listOfCount(302);
+            const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+            record(name, shown && sent && gone && again && list != nullptr && !metrics.moving,
+                   format("before the unmount: %d manipulations started, %d completed, %d releases, %d captures lost; after it: %d started, "
+                          "%d completed, %d releases, %d captures lost; the ScrollViewer unloaded %d times; the list %s; the next list %s; ",
+                          seen->started[0], seen->completed[0], seen->released[0], seen->captureLost[0], seen->started[1], seen->completed[1],
+                          seen->released[1], seen->captureLost[1], seen->unloaded, gone ? "gone" : "still there", metrics.moving ? "moving" : "at rest") +
+                       listState(list) + error + againError);
+            done();
+          });
+        });
+      });
+    });
   }
 
   /** What one pair of wheel notches did (checkListNotchBeforeFinal). */
