@@ -312,6 +312,9 @@ jobs:
           New-ItemProperty -Path $key -Name DumpFolder -Value $dumps -PropertyType ExpandString -Force | Out-Null
           New-ItemProperty -Path $key -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
           New-ItemProperty -Path $key -Name DumpCount -Value 2 -PropertyType DWord -Force | Out-Null
+          # No Windows Error Reporting dialog for any crash on this runner (a fail-fast too, such as the crash probes'
+          # below): a run must end, not wait on a window nobody closes.
+          New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' -Name DontShowUI -Value 1 -PropertyType DWord -Force | Out-Null
 
       - name: Run Debug self-test
         id: windows-debug-self-test
@@ -349,9 +352,19 @@ jobs:
             }
           ' "$RUNNER_TEMP/windows-debug-selftest.json"
 
+      # The Release build as an app ships it, checked for development-only code. The self-test then runs a build of the
+      # same sources with symbols (below), whose exe differs in more than its debug directory.
       - name: Build Release windows-example
         working-directory: apps/windows-example
-        # With its PDB (line tables) outside the output folder, which check:release requires to hold none: for crash dumps.
+        run: bun run nitro-ui-windows build --release
+
+      - name: Verify the Release build has no development-only code
+        working-directory: apps/windows-example
+        run: bun run check:release
+
+      - name: Build Release windows-example with symbols
+        working-directory: apps/windows-example
+        # Its PDB (line tables) outside the output folder, for reading crash dumps of the Release self-test and probes.
         run: bun run nitro-ui-windows build --release --symbols "$RUNNER_TEMP/windows-release-symbols"
 
       - name: Keep crash dumps of the Release example
@@ -398,14 +411,11 @@ jobs:
             }
           ' "$RUNNER_TEMP/windows-release-selftest.json"
 
-      - name: Verify the Release build has no development-only code
-        working-directory: apps/windows-example
-        run: bun run check:release
-
-      # The host's crash report is opt-in: without NITRO_WINDOWS_CRASH_REPORT none of it is installed and a crash takes
-      # Windows' own path, exit code included; with it, the same crash ends the same way after the report's lines, and
-      # an exception the app catches or marks handled leaves it running. In both builds, after the self-tests (the probes
-      # crash on purpose: their Windows Error Reporting dumps go to a folder of their own, as minidumps).
+      # The example's crash report (windows/native/CrashReport.cpp) is opt-in: without NITRO_WINDOWS_CRASH_REPORT none of
+      # it is installed and a crash ends the app as without it, exit code included; with it, the same crash ends the same
+      # way after the report's lines, and an exception the app catches or marks handled leaves it running. In both
+      # builds, after the self-tests (the probes crash on purpose: the dumps Windows Error Reporting writes for their
+      # fail-fasts go to a folder of their own, as minidumps).
       - name: Check the crash report
         working-directory: apps/windows-example
         timeout-minutes: 15
