@@ -271,6 +271,12 @@ describe('run against the dev server', () => {
     ['http://127.0.\t0.1:8081', null],
     ['http://127.0.0.1:80\t81', null],
     ['http://127.0.0.1:8081/a b', null],
+    ['8081', null],
+    ['http://127.1:8081', null],
+    ['http://0x7f.0.0.1:8081', null],
+    ['http://010.0.0.1:8081', null],
+    ['http://a<b', null],
+    ['http://dev.example', 'http://dev.example'],
   ]
 
   test('takes the server addresses the app takes, and refuses those it refuses', () => {

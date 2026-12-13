@@ -1206,6 +1206,12 @@ private:
         {"http://127.0.\t0.1:8081", std::nullopt},
         {"http://127.0.0.1:80\t81", std::nullopt},
         {"http://127.0.0.1:8081/a b", std::nullopt},
+        {"8081", std::nullopt},
+        {"http://127.1:8081", std::nullopt},
+        {"http://0x7f.0.0.1:8081", std::nullopt},
+        {"http://010.0.0.1:8081", std::nullopt},
+        {"http://a<b", std::nullopt},
+        {"http://dev.example", "http://dev.example"},
     };
     std::string wrong;
     for (const auto& [input, expected] : cases) {

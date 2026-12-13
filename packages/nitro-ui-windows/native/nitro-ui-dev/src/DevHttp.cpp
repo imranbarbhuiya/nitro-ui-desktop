@@ -3,11 +3,13 @@
 
 #include <NitroWindows/Prelude.h>
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -193,6 +195,45 @@ HttpResult send(const std::string& url, const wchar_t* verb, const std::string* 
   return result;
 }
 
+/**
+ A host as `run` takes it (validHost in runApp.ts): a name of ASCII letters, digits, '-', '.' and '_', or an IPv6
+ address in brackets. A name whose last label is a number is an IPv4 address to `new URL` (`8081` is 0.0.31.145, `127.1`
+ is 127.0.0.1) and to Windows: only four decimal numbers of 0 to 255, which both read the same, are taken.
+ */
+bool validHost(const std::string& host) {
+  const auto all = [](std::string_view text, auto test) { return !text.empty() && std::all_of(text.begin(), text.end(), test); };
+  const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+  if (host.starts_with('[')) {
+    return host.size() > 2 && host.back() == ']' &&
+           all(std::string_view(host).substr(1, host.size() - 2), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) || c == ':' || c == '.'; });
+  }
+  if (!all(host, [&](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '.' || c == '_'; })) {
+    return false;
+  }
+  std::string_view name = host;
+  if (name.ends_with('.')) {
+    name.remove_suffix(1);
+  }
+  const std::string_view last = name.substr(name.find_last_of('.') == std::string_view::npos ? 0 : name.find_last_of('.') + 1);
+  const bool hex = last.size() >= 2 && last[0] == '0' && (last[1] == 'x' || last[1] == 'X') &&
+                   std::all_of(last.begin() + 2, last.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
+  if (!all(last, digit) && !hex) {
+    return true;
+  }
+  // Four decimal numbers of 0 to 255, without leading zeros (`010` is octal to `new URL`).
+  std::string_view rest = host;
+  for (int part = 0; part < 4; ++part) {
+    const size_t dot = rest.find('.');
+    const std::string_view number = part < 3 ? rest.substr(0, dot) : rest;
+    if ((part < 3 && dot == std::string_view::npos) || !all(number, digit) || number.size() > 3 || (number.size() > 1 && number[0] == '0') ||
+        std::stoi(std::string(number)) > 255) {
+      return false;
+    }
+    rest = part < 3 ? rest.substr(dot + 1) : std::string_view();
+  }
+  return true;
+}
+
 } // namespace
 
 std::optional<std::string> serverURL(const std::string& input) {
@@ -232,7 +273,8 @@ std::optional<std::string> serverURL(const std::string& input) {
   const std::string host = hostAndPort.substr(0, portColon);
   const std::string port = portColon == std::string::npos || portColon > hostAndPort.size() ? std::string() : hostAndPort.substr(portColon);
   const bool bracketed = host.size() > 2 && host.front() == '[' && host.back() == ']';
-  if (host.empty() || (!bracketed && host.find_first_of(":[]") != std::string::npos) || (bracketed && host.find_first_of("[]", 1) != host.size() - 1)) {
+  if (host.empty() || (!bracketed && host.find_first_of(":[]") != std::string::npos) || (bracketed && host.find_first_of("[]", 1) != host.size() - 1) ||
+      !validHost(host)) {
     return std::nullopt;
   }
   if (!port.empty()) {

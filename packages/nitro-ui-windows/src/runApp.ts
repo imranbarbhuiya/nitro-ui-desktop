@@ -40,7 +40,7 @@ export function effectiveServerURL(serverURL: string | undefined, env: Record<st
  * a trailing slash. Without a scheme it is http, as the app reads it (`127.0.0.1:8081`). Not one with a user name or
  * password (`http://127.0.0.1:8081@other.example` is other.example), a query or a fragment, even an empty one: the app
  * joins its scripts' paths to the address. Nor one with a backslash, a space or a control character anywhere, which
- * `new URL` would read as something else (`http:\\127.0.0.1` as `http://127.0.0.1`).
+ * `new URL` would read as something else (`http:\\127.0.0.1` as `http://127.0.0.1`), nor a host validHost refuses.
  */
 export function parseServerURL(serverURL: string): URL {
   const invalid = () => new Error(`Invalid dev server URL "${serverURL}". Pass an http URL such as --server ${devServerURL(DEFAULT_DEV_SERVER_PORT)}.`)
@@ -57,7 +57,7 @@ export function parseServerURL(serverURL: string): URL {
     )
   }
   const hostAndPort = /^(\[[^[\]]+\]|[^:[\]]+)(?::(\d{1,5}))?$/.exec(authority)
-  if (hostAndPort === null || /[\\\x00-\x20\x7f]/.test(written) || Number(hostAndPort[2] ?? 0) > 65535) throw invalid()
+  if (hostAndPort === null || /[\\\x00-\x20\x7f]/.test(written) || Number(hostAndPort[2] ?? 0) > 65535 || !validHost(hostAndPort[1]!)) throw invalid()
   let url: URL
   try {
     url = new URL(written)
@@ -66,6 +66,21 @@ export function parseServerURL(serverURL: string): URL {
   }
   if (url.hostname === '' || url.username !== '' || url.password !== '') throw invalid()
   return url
+}
+
+/**
+ * A host as the app takes it (validHost in nitro-ui-dev's DevHttp.cpp): a name of ASCII letters, digits, '-', '.' and
+ * '_', or an IPv6 address in brackets. A name whose last label is a number is an IPv4 address to `new URL` (`8081` is
+ * 0.0.31.145, `127.1` is 127.0.0.1) and to Windows: only four decimal numbers of 0 to 255, which both read the same,
+ * are taken.
+ */
+function validHost(host: string): boolean {
+  if (host.startsWith('[')) return /^\[[0-9A-Fa-f:.]+\]$/.test(host)
+  if (!/^[A-Za-z0-9._-]+$/.test(host)) return false
+  const last = host.replace(/\.$/, '').split('.').pop() ?? ''
+  if (!/^(\d+|0[xX][0-9A-Fa-f]*)$/.test(last)) return true
+  const octet = '(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)'
+  return new RegExp(`^${octet}(\\.${octet}){3}$`).test(host)
 }
 
 /** The URL of the dev server's `path`, joined as the app joins it: under the address's own path, if it has one. */
