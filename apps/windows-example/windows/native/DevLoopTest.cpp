@@ -303,7 +303,7 @@ public:
           "launcher: server addresses with a user name, a query, a fragment, a backslash, a space or a bad port are refused, and [::1], a path, a trailing slash and no scheme are taken",
           "launcher: an unreachable dev server shows the launcher with the error",
           "launcher: an error or a warning while the list shows keeps the typed text and the focus, and does not activate it again",
-          "launcher: an address refused for its user name and password shows neither, in its error or its address box",
+          "launcher: a typed address with a user name and password is refused with an error that shows neither, and the address box for an address refused at launch holds neither",
           "launcher: a download whose thread cannot start ends the load with the error, and no loading indicator stays",
           "launcher: a URL typed through UI Automation connects and the app loads",
           "dev loop: the loading indicator shows while a bundle downloads",
@@ -1443,11 +1443,16 @@ private:
                 }
                 const bool user = error.detail.find("someone") != std::string::npos;
                 const bool named = error.detail.find("http://***@127.0.0.1:1 ") != std::string::npos;
-                record("launcher: an address refused for its user name and password shows neither, in its error or its address box",
-                       wrong.empty() && typedSeen.ok && error.ok && leaked.empty() && !user && named,
+                // The error the launcher holds is the one UI Automation read. (The box keeps what was typed, as it
+                // does for any refused address: the user's own input. For an address refused at launch it gets
+                // serverURLWithoutUserInfo, checked above.)
+                const bool same = winrt::to_string(dev::ui::launcherProbe().errorText) == error.detail;
+                record("launcher: a typed address with a user name and password is refused with an error that shows neither, and the address box for an address refused at launch holds neither",
+                       wrong.empty() && typedSeen.ok && error.ok && leaked.empty() && !user && named && same,
                        (wrong.empty() ? format("%zu addresses as expected", count) : wrong) + "; " + typedSeen.detail + "; error \"" +
                            (leaked.empty() && !user ? error.detail : std::string("(not shown: it holds the user info)")) + "\"" +
-                           (leaked.empty() ? "" : ", pieces of the password:" + leaked) + (user ? ", the user name" : ""));
+                           (leaked.empty() ? "" : ", pieces of the password:" + leaked) + (user ? ", the user name" : "") +
+                           (same ? "" : ", not the error the launcher holds"));
                 done();
               },
               15'000);
