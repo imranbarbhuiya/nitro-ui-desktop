@@ -1659,6 +1659,10 @@ void HybridListView::endMotion() {
   _moving = false;
   _inputAhead = false;
   _quietChecks = 0;
+  // Home or End whose motion brought no event (nothing moved): no later scroll the list did not ask for (a row brought
+  // into view, UI Automation) goes on to the start or the end.
+  _headingToEnd = false;
+  _headingToStart = false;
   // As at a final ViewChanged.
   settleShift();
 }

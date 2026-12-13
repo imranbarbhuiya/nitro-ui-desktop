@@ -1047,6 +1047,7 @@ public:
         {"listWallFoldAfterReversal", [this](Done done) { checkListWallFoldAfterReversal(std::move(done)); }},
         {"listWheelDownAtWall", [this](Done done) { checkListWheelDownAtWall(std::move(done)); }},
         {"listStaleFinalBeforeKey", [this](Done done) { checkListStaleFinalBeforeKey(std::move(done)); }},
+        {"listKeyWithoutMotion", [this](Done done) { checkListKeyWithoutMotion(std::move(done)); }},
         {"listUnmountMidGesture", [this](Done done) { checkListUnmountMidGesture(std::move(done)); }},
         {"listReparentSameTurn", [this](Done done) { checkListReparentSameTurn(std::move(done)); }},
         {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
@@ -7577,6 +7578,91 @@ private:
           done();
         });
       });
+    });
+  }
+
+  void checkListKeyWithoutMotion(Done done) {
+    // End, then Home, whose motion never comes (a PreviewKeyDown handler takes the key before the ScrollViewer; the list's
+    // own handler still sees it): the rest check ends the motion with no view event. Then a scroll the list did not ask
+    // for (as UI Automation's Scroll pattern makes) goes where it was asked, not on to the end or the start that the key
+    // headed for.
+    const std::string name = "list: End or Home whose motion never comes leaves no heading behind: a later scroll the list did not ask for stays where it "
+                             "goes";
+    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
+      auto* list = listOfCount(302);
+      if (list == nullptr) {
+        record(name, false, "no list; " + error);
+        done();
+        return;
+      }
+      namespace mux = winrt::Microsoft::UI::Xaml;
+      auto scroller = list->native().scroller;
+      auto taken = std::make_shared<int>(0);
+      const auto handler = winrt::box_value(mux::Input::KeyEventHandler([taken](auto&&, mux::Input::KeyRoutedEventArgs const& args) {
+        if (args.Key() == winrt::Windows::System::VirtualKey::End || args.Key() == winrt::Windows::System::VirtualKey::Home) {
+          ++*taken;
+          args.Handled(true);
+        }
+      }));
+      scroller.AddHandler(mux::UIElement::PreviewKeyDownEvent(), handler, false);
+      bringToFront();
+      clearTextFocus();
+      const bool focused = scroller.Focus(mux::FocusState::Keyboard);
+      const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+      auto results = std::make_shared<std::vector<std::string>>();
+      auto passed = std::make_shared<bool>(shown && ready && focused);
+      // One key: sent, its motion ended at rest, then a scroll from outside the list, 200 points down (End) or up (Home).
+      auto step = std::make_shared<std::function<void(int)>>();
+      *step = [this, done, name, error, scroller, handler, taken, focused, site, results, passed, step](int index) {
+        if (index == 2) {
+          scroller.RemoveHandler(mux::UIElement::PreviewKeyDownEvent(), handler);
+          record(name, *passed && *taken == 2,
+                 format("%d keys taken before the ScrollViewer; ", *taken) + joined(*results) + "; " + listState(listOfCount(302)) + error +
+                     (focused ? "" : " (the list did not take the focus)"));
+          AppHost::after(0, [step] { *step = nullptr; });
+          done();
+          return;
+        }
+        const bool end = index == 0;
+        const auto endedBefore = ListView::stats().motionsEndedAtRest;
+        postKey(site, end ? VK_END : VK_HOME);
+        waitUntil(
+            [endedBefore] {
+              auto* list = listOfCount(302);
+              return list == nullptr || (ListView::stats().motionsEndedAtRest > endedBefore && !list->metrics().moving);
+            },
+            [this, scroller, results, passed, step, index, end](bool ended) {
+              auto* list = listOfCount(302);
+              if (list == nullptr) {
+                *passed = false;
+                (*step)(2);
+                return;
+              }
+              const double from = list->metrics().offset;
+              const double shiftBefore = list->metrics().shift;
+              const double target = end ? from + 200 : std::max(from - 200, 1.0);
+              scroller.ChangeView(nullptr, target, nullptr, true);
+              waitUntil(
+                  [] {
+                    auto* list = listOfCount(302);
+                    return list == nullptr || (listSettled(list) && !list->metrics().moving && !list->metrics().pending);
+                  },
+                  [results, passed, step, index, end, ended, from, target, shiftBefore](bool settled) {
+                    auto* list = listOfCount(302);
+                    const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+                    // The scroll's target as the list counts it: a shift that folded at its end moved the view and the
+                    // rows together by it.
+                    const bool there = list != nullptr && std::abs(metrics.offset - (target + metrics.shift - shiftBefore)) <= 1.0;
+                    const bool headed = end ? metrics.offset >= metrics.maxOffset - 0.5 : metrics.offset <= 0.5;
+                    *passed = *passed && ended && settled && there && !headed;
+                    results->push_back(format("%s: the motion %s; a scroll from %.1f to %.1f, then at %.1f of %.1f%s", end ? "End" : "Home",
+                                              ended ? "ended at rest" : "did not end", from, target, metrics.offset, metrics.maxOffset,
+                                              headed ? (end ? ", at the end" : ", at the start") : ""));
+                    (*step)(index + 1);
+                  });
+            });
+      };
+      (*step)(0);
     });
   }
 
