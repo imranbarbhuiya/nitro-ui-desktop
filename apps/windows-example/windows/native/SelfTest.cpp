@@ -33,6 +33,7 @@
 #include <NitroUIRenderer/HybridFonts.hpp>
 #include <NitroUIRenderer/HybridImageLoader.hpp>
 #include <NitroUIRenderer/HybridImageView.hpp>
+#include <NitroUIRenderer/HybridListView.hpp>
 #include <NitroUIRenderer/HybridLabel.hpp>
 #include <NitroUIRenderer/HybridTextInput.hpp>
 #include <NitroUIRenderer/HybridViewController.hpp>
@@ -57,6 +58,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -349,6 +351,28 @@ std::string actInJs(const std::string& name, std::initializer_list<double> args)
   } catch (const std::exception& error) {
     return error.what();
   }
+}
+
+/** Runs the JS microtasks queued from native code (a view's frame set from here: the list's apply runs as one). */
+std::string drainJs() {
+  auto* runtime = AppHost::runtime();
+  if (runtime == nullptr) {
+    return "no JS runtime";
+  }
+  try {
+    runtime->runtime().drainMicrotasks();
+    return {};
+  } catch (const std::exception& error) {
+    return error.what();
+  }
+}
+
+/** Sets the width of `view`'s frame, as a layout pass would, and runs what that queued. Returns the error, or empty. */
+std::string setFrameWidth(WinView& view, double width) {
+  auto frame = view.getFrame();
+  frame.width = width;
+  view.setFrame(frame);
+  return drainJs();
 }
 
 JsReport readJsReport() {
@@ -793,6 +817,8 @@ struct MouseFrame {
   DWORD buttons = 0;
   std::function<void()> before;
   int wheel = 0;
+  /** Sent once this holds (polled, as waitUntil does), or once it timed out; the check reads the outcome itself. */
+  std::function<bool()> until;
 };
 
 /**
@@ -978,6 +1004,44 @@ public:
         {"splitKeyBack", [this](Done done) { checkSplitKeyBack(std::move(done)); }},
         {"splitCollapseFocus", [this](Done done) { checkSplitCollapseFocus(std::move(done)); }},
         {"splitFocusMovedWhileCollapsed", [this](Done done) { checkSplitFocusMovedWhileCollapsed(std::move(done)); }},
+        {"listShown", [this](Done done) { checkListShown(std::move(done)); }},
+        {"listFarAnchor", [this](Done done) { checkListFarAnchor(std::move(done)); }},
+        {"listOpensAtEnd", [this](Done done) { checkListOpensAtEnd(std::move(done)); }},
+        {"listBackToStart", [this](Done done) { checkListBackToStart(std::move(done)); }},
+        {"listHidesInBind", [this](Done done) { checkListHidesInBind(std::move(done)); }},
+        {"listZeroRows", [this](Done done) { checkListZeroRows(std::move(done)); }},
+        {"listThinRows", [this](Done done) { checkListThinRows(std::move(done)); }},
+        {"listCellCap", [this](Done done) { checkListCellCap(std::move(done)); }},
+        {"listCellCapScroll", [this](Done done) { checkListCellCapScroll(std::move(done)); }},
+        {"listFillUpgrade", [this](Done done) { checkListFillUpgrade(std::move(done)); }},
+        {"listStartShiftHigh", [this](Done done) { checkListStartShift(6, 300, "above", std::move(done)); }},
+        {"listStartShiftLow", [this](Done done) { checkListStartShift(7, 302, "below", std::move(done)); }},
+        {"listFoldNotch", [this](Done done) { checkListFoldNotch(false, std::move(done)); }},
+        {"listFoldNotchSnapshots", [this](Done done) { checkListFoldNotch(true, std::move(done)); }},
+        {"listSnapshotAtRest", [this](Done done) { checkListSnapshotAtRest(std::move(done)); }},
+        {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
+        {"listNotchChanges", [this](Done done) { checkListNotchChanges(std::move(done)); }},
+        {"listSnapshotShift", [this](Done done) { checkListSnapshotShift(std::move(done)); }},
+        {"listLongContent", [this](Done done) { checkListLongContent(std::move(done)); }},
+        {"listHorizontal", [this](Done done) { checkListHorizontal(std::move(done)); }},
+        {"listRecycling", [this](Done done) { checkListRecycling(std::move(done)); }},
+        {"listWheel", [this](Done done) { checkListWheel(std::move(done)); }},
+        {"listWheelSteady", [this](Done done) { checkListWheelSteady(std::move(done)); }},
+        {"listAnchoredEnd", [this](Done done) { checkListAnchoredEnd(std::move(done)); }},
+        {"listAnchorKeys", [this](Done done) { checkListAnchorKeys(std::move(done)); }},
+        {"listAnchorUia", [this](Done done) { checkListAnchorUia(std::move(done)); }},
+        {"listKeyboard", [this](Done done) { checkListKeyboard(std::move(done)); }},
+        {"listTapAcrossRecycle", [this](Done done) { checkListTapAcrossRecycle(std::move(done)); }},
+        {"listFieldAcrossRecycle", [this](Done done) { checkListFieldAcrossRecycle(std::move(done)); }},
+        {"listTouch", [this](Done done) { checkListTouch(std::move(done)); }},
+        {"listChanges", [this](Done done) { checkListChanges(std::move(done)); }},
+        {"listSizeOfSet", [this](Done done) { checkListSizeOfSet(std::move(done)); }},
+        {"listPooledAnimations", [this](Done done) { checkListPooledAnimations(std::move(done)); }},
+        {"listRefresh", [this](Done done) { checkListRefresh(std::move(done)); }},
+        {"listReparent", [this](Done done) { checkListReparent(std::move(done)); }},
+        {"listResize", [this](Done done) { checkListResize(std::move(done)); }},
+        {"listFrameTimes", [this](Done done) { checkListFrameTimes(std::move(done)); }},
+        {"listPlacement", [this](Done done) { checkListPlacement(std::move(done)); }},
         {"inFlightReload", [this](Done done) { checkNetworkInFlight(1, "reload", std::move(done)); }},
         {"imagesAheadOfQueue", [this](Done done) { checkAheadOfQueue(std::move(done)); }},
         {"imagesInFlightReload", [this](Done done) { checkImagesInFlight(1, "reload", std::move(done)); }},
@@ -2000,6 +2064,8 @@ private:
     std::vector<double> sent;
     /** The back (X1) button is down. */
     bool xDown = false;
+    /** How long the current frame waited for its `until`, in ms. */
+    double waited = 0;
   };
 
   void mouseFrame(std::shared_ptr<MouseRun> run, size_t index, std::function<void(Injection)> done) {
@@ -2022,6 +2088,20 @@ private:
       return;
     }
     auto& frame = run->frames[index];
+    if (frame.until) {
+      bool ready = false;
+      try {
+        ready = frame.until();
+      } catch (...) {
+        ready = true;
+      }
+      if (!ready && run->waited < kWaitTimeout) {
+        run->waited += kWaitPoll;
+        AppHost::after(kWaitPoll, [this, run, index, done = std::move(done)]() mutable { mouseFrame(run, index, std::move(done)); });
+        return;
+      }
+      run->waited = 0;
+    }
     try {
       if (frame.before) {
         frame.before();
@@ -3333,7 +3413,9 @@ private:
                      const auto now = NavigationStack::transitionStats();
                      record("stack: popping two screens at once slides the top one out and takes both out of the content area",
                             ready && pushed && met && now.animated == stats.animated + 1,
-                            format("transitions animated %zu -> %zu; ", stats.animated, now.animated) + stackState() + pushError + error);
+                            format("transitions animated %zu -> %zu (started %zu -> %zu); animation effects %s; ", stats.animated, now.animated, stats.started,
+                                   now.started, HybridAnimator::animationsEnabled() ? "on" : "off") +
+                                stackState() + pushError + error);
                      done();
                    });
                  });
@@ -5300,6 +5382,2668 @@ private:
         });
       });
     });
+  }
+
+  // ------------------------------------------------------------------------------------------- List
+  using ListView = margelo::nitro::renderer::HybridListView;
+
+  static ListView* listWith(const std::function<bool(const ListView::Metrics&)>& match) {
+    return dynamic_cast<ListView*>(findView([&match](WinView& view) {
+      auto* list = dynamic_cast<ListView*>(&view);
+      return list != nullptr && match(list->metrics());
+    }));
+  }
+  /** The List tab's harness scene (1000 rows) and its long list. */
+  static ListView* sceneList() {
+    return listWith([](const ListView::Metrics& metrics) { return metrics.items == 1000; });
+  }
+  static ListView* bigList() {
+    // 100,000 rows, give or take the ones the change checks insert and remove (the scene lists have other counts).
+    return listWith([](const ListView::Metrics& metrics) { return metrics.items >= 99'000 && metrics.items <= 101'000; });
+  }
+
+  static std::string listState(ListView* list) {
+    if (list == nullptr) {
+      return "no list";
+    }
+    const auto metrics = list->metrics();
+    const auto stats = ListView::stats();
+    return format("%zu rows, offset %.1f of %.1f (content %.1f, viewport %.1f), rows %lld-%lld in view, %zu blank; cells %zu active, %zu pooled, "
+                  "%zu outgoing, %zu mounted, %zu live in all lists%s",
+                  metrics.items, metrics.offset, metrics.maxOffset, metrics.contentLength, metrics.viewportLength, static_cast<long long>(metrics.firstVisible),
+                  static_cast<long long>(metrics.lastVisible), metrics.blank, metrics.active, metrics.pooled, metrics.outgoing, metrics.mounted, stats.cellsLive,
+                  metrics.anchored ? ", anchored" : "") +
+           (metrics.shift != 0 ? format(", start moved by %.1f", metrics.shift) : "") + (metrics.pending ? ", a scroll pending" : "") +
+           (metrics.moving ? ", moving" : "") + (std::isnan(metrics.foldTarget) ? "" : format(", a fold to %.1f on its way", metrics.foldTarget)) +
+           (metrics.staleRows > 0 || metrics.fillScheduled
+                ? format(", %zu rows stale (%s, %d renders left this turn; %zu fills queued, %zu run, longest wait %.1f ms)", metrics.staleRows,
+                         metrics.fillScheduled ? (metrics.fillUrgent ? "a fill queued at normal priority" : "a fill queued at low priority") : "no fill queued", metrics.bindBudget, stats.deferredFills, stats.fillsRun,
+                         stats.longestFillWaitMicroseconds / 1000)
+                : "");
+  }
+
+  static std::string sceneOffsets() {
+    return format("onScroll %.0f calls, last (%.1f, %.1f), lowest (%.1f, %.1f); ", probeNumber("list.offsets"), probeNumber("list.x"), probeNumber("list.y"),
+                  probeNumber("list.minX"), probeNumber("list.minY"));
+  }
+
+  static bool sceneAt(double x, double y) {
+    return probeNumber("list.offsets") > 0 && std::abs(probeNumber("list.x") - x) < 0.5 && std::abs(probeNumber("list.y") - y) < 0.5;
+  }
+
+  /** The rows in view are all bound and placed, and nothing animates. */
+  static bool listSettled(ListView* list) {
+    if (list == nullptr) {
+      return false;
+    }
+    const auto metrics = list->metrics();
+    return metrics.firstVisible >= 0 && metrics.blank == 0 && metrics.outgoing == 0 && ListView::stats().animationsRunning == 0;
+  }
+
+  /** A new harness scene (a new List and data source, as the harness's createScene), then `then` once its rows show. */
+  void sceneStart(bool horizontal, int anchor, std::function<void(bool)> then) {
+    // Kept alive while waiting, so the new list cannot take the old one's address.
+    std::shared_ptr<WinView> old;
+    if (auto* list = sceneList()) {
+      old = list->sharedView();
+    }
+    const auto error = actInJs("listScene", {horizontal ? 1.0 : 0.0, static_cast<double>(anchor)});
+    waitUntil(
+        [old, horizontal] {
+          auto* list = sceneList();
+          return list != nullptr && list != old.get() && list->metrics().horizontal == horizontal && listSettled(list);
+        },
+        [then = std::move(then), error](bool met) { then(met && error.empty()); });
+  }
+
+  void checkListShown(Done done) {
+    HybridAnimator::overrideAnimationsEnabled(true);
+    _listWide.width = AppHost::rootView()->frame().width;
+    _listWide.height = AppHost::rootView()->frame().height;
+    selectTab(
+        L"List", [] { return listSettled(sceneList()) && listSettled(bigList()); },
+        [this, done](bool met) {
+          auto* big = bigList();
+          const auto metrics = big == nullptr ? ListView::Metrics{} : big->metrics();
+          record("list: the List tab shows a list of 100,000 rows with cells only for the rows in and near view",
+                 met && metrics.items == 100'000 && metrics.active > 0 && metrics.active < 40 && metrics.active + metrics.pooled == metrics.mounted,
+                 listState(big) + waited(met));
+          // UI Automation: the list is a List, its rows are list items named after their text, with their positions.
+          runUia(
+              AppHost::rootWindow()->native().hwnd,
+              [](IUIAutomation& automation, IUIAutomationElement& root) {
+                UiaOutcome outcome;
+                VARIANT list{};
+                list.vt = VT_I4;
+                list.lVal = UIA_ListControlTypeId;
+                const auto lists = findAll(automation, root, UIA_ControlTypePropertyId, list);
+                // The row's own text is named "Section 1" too: the list item is the one with that control type.
+                auto named = findAll(automation, root, UIA_NamePropertyId, variantString(L"Section 1"));
+                std::vector<winrt::com_ptr<IUIAutomationElement>> rows;
+                for (auto& element : named) {
+                  CONTROLTYPEID elementType = 0;
+                  if (SUCCEEDED(element->get_CurrentControlType(&elementType)) && elementType == UIA_ListItemControlTypeId) {
+                    rows.push_back(element);
+                  }
+                }
+                CONTROLTYPEID type = 0;
+                int position = 0;
+                int size = 0;
+                if (!rows.empty()) {
+                  rows.front()->get_CurrentControlType(&type);
+                  VARIANT value{};
+                  if (SUCCEEDED(rows.front()->GetCurrentPropertyValue(UIA_PositionInSetPropertyId, &value)) && value.vt == VT_I4) {
+                    position = value.lVal;
+                  }
+                  VariantClear(&value);
+                  if (SUCCEEDED(rows.front()->GetCurrentPropertyValue(UIA_SizeOfSetPropertyId, &value)) && value.vt == VT_I4) {
+                    size = value.lVal;
+                  }
+                  VariantClear(&value);
+                }
+                outcome.ok = lists.size() >= 2 && rows.size() == 1 && type == UIA_ListItemControlTypeId && position == 1 && size == 100'000;
+                outcome.detail = format("%zu lists, %zu \"Section 1\" list items of %zu elements so named (control type %d, position %d of %d)", lists.size(),
+                                        rows.size(), named.size(), static_cast<int>(type), position, size);
+                return outcome;
+              },
+              [this, done](UiaOutcome outcome) {
+                record("list: UI Automation sees the lists as List controls and a row as a list item with its position in the list", outcome.ok, outcome.detail);
+                done();
+              });
+        });
+  }
+
+  // Upstream's list-scroll-offset harness tests (v0.5.0), as the behaviour spec of onScroll after anchor jumps. The
+  // expected offsets and their tolerance (under half a point) are upstream's. Where the Windows port differs: the scene
+  // is a list in the List tab next to the long list, not a harness root of its own; each test waits until the new list's
+  // rows show before it moves the anchor; each expectation gets 5 s, not 3 s (the hosted runner is slower); "never below
+  // zero" checks the smallest x and y onScroll reported rather than every offset in a list.
+  void checkListFarAnchor(Done done) {
+    sceneStart(false, 0, [this, done](bool ready) {
+      const auto error = actInJs("listAnchor", {1});
+      waitUntil([] { return sceneAt(0, 500 * 64); }, [this, done, ready, error](bool met) {
+        record("list (harness): onScroll reports where a jump to a far row lands", ready && met && error.empty(),
+               sceneOffsets() + listState(sceneList()) + error + waited(met));
+        done();
+      });
+    });
+  }
+
+  void checkListOpensAtEnd(Done done) {
+    sceneStart(false, 2, [this, done](bool ready) {
+      waitUntil([] { return sceneAt(0, 1000 * 64 - 320); }, [this, done, ready](bool met) {
+        record("list (harness): onScroll reports the offset of a list that opens anchored at its end", ready && met,
+               sceneOffsets() + listState(sceneList()) + waited(met));
+        done();
+      });
+    });
+  }
+
+  void checkListBackToStart(Done done) {
+    sceneStart(false, 2, [this, done](bool ready) {
+      waitUntil([] { return sceneAt(0, 1000 * 64 - 320); }, [this, done, ready](bool atEnd) {
+        actInJs("listAnchor", {1});
+        waitUntil([] { return sceneAt(0, 500 * 64); }, [this, done, ready, atEnd](bool atFar) {
+          actInJs("listAnchor", {3});
+          waitUntil([] { return sceneAt(0, 0); }, [this, done, ready, atEnd, atFar](bool atStart) {
+            record("list (harness): onScroll never goes below zero on the way back to the first row",
+                   ready && atEnd && atFar && atStart && probeNumber("list.minY") >= 0 && probeNumber("list.minX") >= 0,
+                   format("end %s, far row %s, start %s; ", atEnd ? "reached" : "missed", atFar ? "reached" : "missed", atStart ? "reached" : "missed") +
+                       sceneOffsets() + listState(sceneList()));
+            done();
+          });
+        });
+      });
+    });
+  }
+
+  void checkListHorizontal(Done done) {
+    sceneStart(true, 0, [this, done](bool ready) {
+      actInJs("listAnchor", {1});
+      waitUntil([] { return sceneAt(500 * 64, 0); }, [this, done, ready](bool atFar) {
+        actInJs("listAnchor", {2});
+        waitUntil([] { return sceneAt(1000 * 64 - 320, 0); }, [this, done, ready, atFar](bool atEnd) {
+          record("list (harness): onScroll reports horizontal jumps on the x axis", ready && atFar && atEnd,
+                 format("far row %s, end %s; ", atFar ? "reached" : "missed", atEnd ? "reached" : "missed") + sceneOffsets() + listState(sceneList()));
+          // The long list gets the tab's whole width for the checks after these.
+          actInJs("listSceneShown", {0});
+          waitUntil([] { return sceneList() == nullptr && listSettled(bigList()); }, [done](bool) { done(); });
+        });
+      });
+    });
+  }
+
+  /** Jumps the long list to each offset in turn (fractions of its range), checking every jump shows its rows. */
+  void listJumps(std::shared_ptr<std::vector<double>> fractions, size_t at, std::shared_ptr<std::string> trail, size_t mostCells,
+                 std::function<void(bool, std::string, size_t)> then) {
+    if (at == fractions->size()) {
+      then(true, *trail, mostCells);
+      return;
+    }
+    auto* list = bigList();
+    if (list == nullptr) {
+      then(false, *trail + "no list", mostCells);
+      return;
+    }
+    const double target = (*fractions)[at] * list->metrics().maxOffset;
+    list->scrollTo(target, false);
+    // Settled, with the pictures in the rows in view the ones of those rows (not the ones their cells showed before).
+    waitUntil(
+        [target] {
+          auto* list = bigList();
+          return list != nullptr && listSettled(list) && (std::abs(list->metrics().offset - target) < 1 || list->metrics().offset >= list->metrics().maxOffset - 1) &&
+                 picturesProblem().empty();
+        },
+        [this, fractions, at, trail, mostCells, then = std::move(then)](bool met) mutable {
+          auto* list = bigList();
+          const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+          *trail += format("%.0f%%: rows %lld-%lld%s; ", (*fractions)[at] * 100, static_cast<long long>(metrics.firstVisible),
+                           static_cast<long long>(metrics.lastVisible), met ? "" : (" NOT SETTLED: " + picturesProblem()).c_str());
+          mostCells = std::max(mostCells, ListView::stats().cellsLive);
+          if (!met) {
+            then(false, *trail + listState(list), mostCells);
+            return;
+          }
+          listJumps(fractions, at + 1, trail, mostCells, std::move(then));
+        });
+  }
+
+  void checkListRecycling(Done done) {
+    const auto before = ListView::stats();
+    auto fractions = std::make_shared<std::vector<double>>(std::vector<double>{0.1, 0.35, 0.5, 0.72, 0.9, 1.0, 0.6, 0.2, 0.0});
+    listJumps(fractions, 0, std::make_shared<std::string>(), before.cellsLive, [this, done, before](bool met, std::string trail, size_t mostCells) {
+      const auto after = ListView::stats();
+      auto* list = bigList();
+      const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+      record("list: jumps across 100,000 rows show every row in view, pictures included, recycling a bounded set of cells",
+             met && mostCells < 80 && metrics.active + metrics.pooled == metrics.mounted && metrics.offset < 1,
+             trail + format("cells live %zu -> at most %zu, created %zu -> %zu, binds %zu -> %zu; ", before.cellsLive, mostCells, before.cellsCreated,
+                            after.cellsCreated, before.binds, after.binds) +
+                 listState(list));
+      done();
+    });
+  }
+
+  void checkListWheel(Done done) {
+    const std::string name = "list: the mouse wheel over the list scrolls it, with rows shown all the way";
+    auto* list = bigList();
+    if (list == nullptr) {
+      record(name, false, "no list");
+      done();
+      return;
+    }
+    const double start = list->metrics().offset;
+    const POINT point = pointIn(*list, 0.5, 0.5);
+    std::vector<MouseFrame> frames{{point, 0, {}}};
+    for (int notch = 0; notch < 12; ++notch) {
+      frames.push_back({point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, -WHEEL_DELTA});
+    }
+    ListView::resetSyncTiming();
+    mouseStep(name, std::move(frames), done, [this, name, start](Done next) {
+      // Settled: the offset stays put across two polls.
+      auto last = std::make_shared<double>(-1);
+      waitUntil(
+          [start, last] {
+            auto* list = bigList();
+            if (list == nullptr) {
+              return false;
+            }
+            const double offset = list->metrics().offset;
+            const bool still = offset == *last;
+            *last = offset;
+            return offset > start + 100 && still && listSettled(list);
+          },
+          [this, name, start, next](bool met) {
+            auto* list = bigList();
+            const auto stats = ListView::stats();
+            record(name, met, format("offset %.1f -> %.1f; %zu syncs, %.2f ms on average, %.2f ms at most; ", start, list == nullptr ? 0.0 : list->metrics().offset,
+                                     stats.syncs, stats.syncs == 0 ? 0.0 : stats.syncMicroseconds / stats.syncs / 1000, stats.longestSyncMicroseconds / 1000) +
+                                  listState(list) + waited(met));
+            next();
+          });
+    });
+  }
+
+  /** Puts keyboard focus on the long list. */
+  static bool focusList() {
+    auto* list = bigList();
+    return list != nullptr && list->native().scroller.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard);
+  }
+
+  static bool listAtEnd() {
+    auto* list = bigList();
+    return list != nullptr && listSettled(list) && list->metrics().lastVisible == static_cast<int64_t>(list->metrics().items - 1) &&
+           list->metrics().offset >= list->metrics().maxOffset - 1;
+  }
+
+  void checkListKeyboard(Done done) {
+    // From the top, where the rows in view measured themselves: Page Down goes exactly a viewport down (the rows above
+    // the new view are the measured ones it left), End reaches the end on the first press, Home the start.
+    auto* list = bigList();
+    if (list != nullptr) {
+      list->scrollTo(0, false);
+    }
+    waitUntil(listStill(), [this, done](bool top) {
+      bringToFront();
+      const std::string unready = clearTextFocus();
+      const bool focused = focusList();
+      const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+      auto* list = bigList();
+      const double start = list == nullptr ? 0 : list->metrics().offset;
+      const double page = list == nullptr ? 0 : list->native().scroller.ViewportHeight();
+      postKey(site, VK_NEXT);
+      waitUntil(
+          [start, still = listStill()] {
+            auto* list = bigList();
+            return list != nullptr && list->metrics().offset > start + 50 && still();
+          },
+          [this, done, top, focused, unready, site, start, page](bool paged) {
+            const double afterPage = bigList() == nullptr ? 0 : bigList()->metrics().offset;
+            postKey(site, VK_END);
+            waitUntil(
+                [still = listStill()] { return listAtEnd() && still(); },
+                [this, done, top, focused, unready, site, start, page, afterPage, paged](bool ended) {
+                  const std::string endState = listState(bigList());
+                  postKey(site, VK_HOME);
+                  waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); },
+                            [this, done, top, focused, unready, start, page, afterPage, paged, ended, endState](bool home) {
+                              record("list: with focus, Page Down goes exactly one viewport down, End reaches the end on the first press, Home the start",
+                                     top && focused && paged && std::abs(afterPage - start - page) <= 1 && ended && home,
+                                     format("focus moved in %s; Page Down %.1f -> %.1f (viewport %.1f); End %s; at the end: ", focused ? "yes" : "no", start,
+                                            afterPage, page, ended ? "reached it" : "missed it") +
+                                         endState + "; after Home: " + listState(bigList()) + failureDetail(home, unready));
+                              done();
+                            });
+                });
+          });
+    });
+  }
+
+  static std::string cellText(size_t index) {
+    auto* list = bigList();
+    if (list == nullptr) {
+      return "";
+    }
+    auto cell = list->cellAt(index);
+    return cell == nullptr ? "" : cell->accessibleText();
+  }
+
+  /** `action` changes the long list; then waits until it has `count` rows and `ready`, settled, and `onApplied` ran. */
+  void listChange(const std::string& action, std::initializer_list<double> args, double count, std::function<bool()> ready,
+                  std::function<void(bool, size_t, size_t)> then) {
+    const auto before = ListView::stats();
+    const auto error = actInJs(action, args);
+    waitUntil(
+        [count, ready, before] {
+          auto* list = bigList();
+          return list != nullptr && list->metrics().items == count && listSettled(list) && ListView::stats().appliedCalls > before.appliedCalls && ready();
+        },
+        [then = std::move(then), before, error](bool met) {
+          const auto after = ListView::stats();
+          then(met && error.empty(), after.animations - before.animations, after.appliedCalls - before.appliedCalls);
+        });
+  }
+
+  void checkListSizeOfSet(Done done) {
+    // An insert below the first rows: rows 0 and 1 keep their cells without a rebind (same row, same place), and UI
+    // Automation must still read the new count on them.
+    const std::string name = "list: after an insert, UI Automation reads the new number of rows on every row, the ones kept without a rebind too";
+    auto* list = bigList();
+    if (list != nullptr) {
+      list->scrollTo(0, false);
+    }
+    waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [this, done, name](bool top) {
+      const double count = probeNumber("list.count");
+      const std::string second = cellText(2);
+      listChange("listInsert", {2}, count + 1, [second] { return cellText(2) != second && cellText(3) == second; }, [this, done, name, top, count](bool inserted, size_t, size_t) {
+        const auto expected = static_cast<int>(count + 1);
+        runUia(
+            AppHost::rootWindow()->native().hwnd,
+            [expected](IUIAutomation& automation, IUIAutomationElement& root) {
+              UiaOutcome outcome;
+              VARIANT type{};
+              type.vt = VT_I4;
+              type.lVal = UIA_ListControlTypeId;
+              // The long list: the one whose view is the smallest sliver of its content.
+              winrt::com_ptr<IUIAutomationElement> longest;
+              double smallest = 1;
+              for (const auto& element : findAll(automation, root, UIA_ControlTypePropertyId, type)) {
+                winrt::com_ptr<IUIAutomationScrollPattern> scroll;
+                double size = 100;
+                if (SUCCEEDED(element->GetCurrentPatternAs(UIA_ScrollPatternId, IID_PPV_ARGS(scroll.put()))) && scroll != nullptr &&
+                    SUCCEEDED(scroll->get_CurrentVerticalViewSize(&size)) && size < smallest) {
+                  smallest = size;
+                  longest = element;
+                }
+              }
+              if (longest == nullptr) {
+                outcome.detail = "no long list";
+                return outcome;
+              }
+              VARIANT item{};
+              item.vt = VT_I4;
+              item.lVal = UIA_ListItemControlTypeId;
+              std::vector<std::string> wrong;
+              size_t rows = 0;
+              bool first = false;
+              for (const auto& element : findAll(automation, *longest, UIA_ControlTypePropertyId, item)) {
+                VARIANT position{};
+                VARIANT size{};
+                if (SUCCEEDED(element->GetCurrentPropertyValue(UIA_PositionInSetPropertyId, &position)) && position.vt == VT_I4 &&
+                    SUCCEEDED(element->GetCurrentPropertyValue(UIA_SizeOfSetPropertyId, &size)) && size.vt == VT_I4) {
+                  ++rows;
+                  first = first || position.lVal == 1;
+                  if (size.lVal != expected) {
+                    wrong.push_back(format("row %d of %d", static_cast<int>(position.lVal), static_cast<int>(size.lVal)));
+                  }
+                }
+                VariantClear(&position);
+                VariantClear(&size);
+              }
+              outcome.ok = rows > 2 && first && wrong.empty();
+              outcome.detail = format("%zu list items, the first row among them %s; expected %d rows; ", rows, first ? "yes" : "no", expected) +
+                               (wrong.empty() ? std::string("every one says so") : "these do not: " + joined(wrong));
+              return outcome;
+            },
+            [this, done, name, top, inserted, count](UiaOutcome outcome) {
+              record(name, top && inserted && outcome.ok, outcome.detail);
+              listChange("listRemove", {2}, count, [] { return true; }, [done](bool, size_t, size_t) { done(); });
+            });
+      });
+    });
+  }
+
+  void checkListChanges(Done done) {
+    HybridAnimator::overrideAnimationsEnabled(true);
+    auto* list = bigList();
+    if (list != nullptr) {
+      list->scrollTo(0, false);
+    }
+    waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [this, done](bool top) {
+      const double count = probeNumber("list.count");
+      listChange("listInsert", {2}, count + 1, [] { return cellText(2).find("Row 100000") != std::string::npos; },
+                 [this, done, top, count](bool inserted, size_t insertAnimations, size_t insertApplied) {
+                   record("list: an animated insert fades the new row in, slides the rows below down, and calls onApplied once",
+                          top && inserted && insertAnimations == 1 && insertApplied == 1 && cellText(3).find("Row 2 ") != std::string::npos,
+                          format("row 2 \"%s\", row 3 \"%s\"; %zu animations, onApplied %zu; ", cellText(2).c_str(), cellText(3).c_str(), insertAnimations,
+                                 insertApplied) +
+                              listState(bigList()));
+                   listChange("listMove", {1, 4}, count + 1, [] { return cellText(4).find("Row 1 ") != std::string::npos; },
+                              [this, done, count](bool moved, size_t moveAnimations, size_t moveApplied) {
+                                record("list: an animated move slides the row to its new place", moved && moveAnimations == 1 && moveApplied == 1,
+                                       format("row 4 \"%s\"; %zu animations, onApplied %zu; ", cellText(4).c_str(), moveAnimations, moveApplied) +
+                                           listState(bigList()));
+                                listChange("listMove", {4, 1}, count + 1, [] { return cellText(1).find("Row 1 ") != std::string::npos; },
+                                           [this, done, count](bool, size_t, size_t) {
+                                             listChange("listRemove", {2}, count, [] { return cellText(2).find("Row 2 ") != std::string::npos; },
+                                                        [this, done, count](bool removed, size_t removeAnimations, size_t removeApplied) {
+                                                          record("list: an animated remove fades the row out and closes the gap",
+                                                                 removed && removeAnimations == 1 && removeApplied == 1,
+                                                                 format("row 2 \"%s\"; %zu animations, onApplied %zu; ", cellText(2).c_str(), removeAnimations,
+                                                                        removeApplied) +
+                                                                     listState(bigList()));
+                                                          checkListChangesWithoutAnimation(done, count);
+                                                        });
+                                           });
+                              });
+                 });
+    });
+  }
+
+  void checkListChangesWithoutAnimation(Done done, double count) {
+    // Windows' animation effects off (emulated): the change shows at once and onApplied still runs once.
+    HybridAnimator::overrideAnimationsEnabled(false);
+    listChange("listUpdate", {3}, count, [] { return cellText(3).find("Row 1000003") != std::string::npos; },
+               [this, done](bool updated, size_t animations, size_t applied) {
+                 HybridAnimator::overrideAnimationsEnabled(true);
+                 record("list: with animation effects off, an update rebinds the row at once and calls onApplied once", updated && animations == 0 && applied == 1,
+                        format("row 3 \"%s\"; %zu animations, onApplied %zu; ", cellText(3).c_str(), animations, applied) + listState(bigList()));
+                 done();
+               });
+  }
+
+  void checkListRefresh(Done done) {
+    bringToFront();
+    const std::string unready = clearTextFocus();
+    const bool focused = focusList();
+    const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+    const double refreshes = probeNumber("list.refreshes");
+    postKey(site, VK_F5);
+    waitUntil([refreshes] { return probeNumber("list.refreshes") == refreshes + 1 && bigList() != nullptr && bigList()->metrics().refreshShown; },
+              [this, done, focused, unready, refreshes](bool started) {
+                runUia(
+                    AppHost::rootWindow()->native().hwnd,
+                    [](IUIAutomation& automation, IUIAutomationElement& root) {
+                      UiaOutcome outcome;
+                      VARIANT progress{};
+                      progress.vt = VT_I4;
+                      progress.lVal = UIA_ProgressBarControlTypeId;
+                      const auto bars = findAll(automation, root, UIA_ControlTypePropertyId, progress);
+                      // The ring's peer puts its state before the name: "Busy Refreshing".
+                      std::string names;
+                      size_t refreshing = 0;
+                      for (const auto& bar : bars) {
+                        BSTR name = nullptr;
+                        if (SUCCEEDED(bar->get_CurrentName(&name)) && name != nullptr) {
+                          const auto text = winrt::to_string(name);
+                          names += "\"" + text + "\" ";
+                          refreshing += text.find("Refreshing") != std::string::npos ? 1 : 0;
+                          SysFreeString(name);
+                        }
+                      }
+                      outcome.ok = refreshing == 1;
+                      outcome.detail = format("progress bars: %s", names.c_str());
+                      return outcome;
+                    },
+                    [this, done, focused, unready, refreshes, started](UiaOutcome outcome) {
+                      record("list: F5 with focus in the list calls onRefresh, and the refresh indicator shows (named for UI Automation) while it runs",
+                             focused && started && outcome.ok && probeBool("list.refreshing"),
+                             format("focus moved in %s; onRefresh %.0f -> %.0f; ", focused ? "yes" : "no", refreshes, probeNumber("list.refreshes")) +
+                                 outcome.detail + failureDetail(started, unready));
+                      const double pressedAgain = probeNumber("list.refreshes");
+                      const auto requests = ListView::stats().refreshRequests;
+                      focusList();
+                      postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_F5);
+                      // Once the list saw the key (it asked to refresh, and was told one runs), the refresh ends.
+                      waitUntil([requests] { return ListView::stats().refreshRequests > requests; }, [this, done, pressedAgain](bool) {
+                        actInJs("listRefreshDone", {});
+                        waitUntil([] { return bigList() != nullptr && !bigList()->metrics().refreshShown && !probeBool("list.refreshing"); },
+                                  [this, done, pressedAgain](bool ended) {
+                                    record("list: F5 while refreshing does not call onRefresh again; refreshing={false} hides the indicator",
+                                           ended && probeNumber("list.refreshes") == pressedAgain,
+                                           format("onRefresh %.0f -> %.0f", pressedAgain, probeNumber("list.refreshes")) + waited(ended));
+                                    checkListPull(done);
+                                  });
+                      });
+                    });
+              });
+  }
+
+  void checkListPull(Done done) {
+    // The touch pull's path: the RefreshContainer around the list asks for a refresh.
+    namespace controls = winrt::Microsoft::UI::Xaml::Controls;
+    auto* list = bigList();
+    controls::RefreshContainer container{nullptr};
+    if (list != nullptr) {
+      for (const auto& child : list->native().surface.Children()) {
+        if (auto found = child.try_as<controls::RefreshContainer>()) {
+          container = found;
+        }
+      }
+    }
+    const double refreshes = probeNumber("list.refreshes");
+    if (container != nullptr) {
+      container.RequestRefresh();
+    }
+    waitUntil([refreshes] { return probeNumber("list.refreshes") == refreshes + 1 && probeBool("list.refreshing"); }, [this, done, refreshes, container](bool met) {
+      record("list: a pull through the list's RefreshContainer (the touch gesture's path) calls onRefresh", container != nullptr && met,
+             format("container %s; onRefresh %.0f -> %.0f", container != nullptr ? "found" : "missing", refreshes, probeNumber("list.refreshes")) + waited(met));
+      actInJs("listRefreshDone", {});
+      waitUntil([] { return bigList() != nullptr && !bigList()->metrics().refreshShown; }, [done](bool) { done(); });
+    });
+  }
+
+  /** Every cell in view of the long list is as wide as its viewport. */
+  static bool cellsFitWidth() {
+    auto* list = bigList();
+    if (list == nullptr || !listSettled(list)) {
+      return false;
+    }
+    const auto metrics = list->metrics();
+    const double width = list->frame().width;
+    for (int64_t index = metrics.firstVisible; index <= metrics.lastVisible; ++index) {
+      auto cell = list->cellAt(static_cast<size_t>(index));
+      if (cell == nullptr || std::abs(cell->frame().width - width) > 0.5) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** The window's content size before the list checks narrow it. */
+  struct {
+    double width = 0;
+    double height = 0;
+  } _listWide;
+
+  void checkListResize(Done done) {
+    auto* list = bigList();
+    const double before = list == nullptr ? 0 : list->frame().width;
+    const auto started = std::chrono::steady_clock::now();
+    AppHost::rootWindow()->resizeClient(_listWide.width - 240, _listWide.height);
+    waitUntil([before] { return bigList() != nullptr && bigList()->frame().width < before - 100 && cellsFitWidth(); }, [this, done, before, started](bool narrow) {
+      const double narrowMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+      const double narrowWidth = bigList() == nullptr ? 0 : bigList()->frame().width;
+      const auto widened = std::chrono::steady_clock::now();
+      AppHost::rootWindow()->resizeClient(_listWide.width, _listWide.height);
+      waitUntil([before] { return bigList() != nullptr && std::abs(bigList()->frame().width - before) < 0.5 && cellsFitWidth(); },
+                [this, done, before, narrow, narrowMs, narrowWidth, widened](bool wide) {
+                  const double wideMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - widened).count();
+                  record("list: resizing the window lays the rows out again at the new width", narrow && wide,
+                         format("width %.0f -> %.0f in %.0f ms -> %.0f in %.0f ms (as polled, every %d ms); ", before, narrowWidth, narrowMs,
+                                bigList() == nullptr ? 0.0 : bigList()->frame().width, wideMs, static_cast<int>(kWaitPoll)) +
+                             listState(bigList()));
+                  done();
+                });
+    });
+  }
+
+  /** Frame times while the long list scrolls by code every frame, as fast as a fling. */
+  struct ListFrames {
+    winrt::event_token token{};
+    std::vector<double> intervals;
+    std::chrono::steady_clock::time_point last{};
+    double offset = 0;
+    double step = 0;
+    int frames = 0;
+    int blankFrames = 0;
+    size_t mostCells = 0;
+    bool finished = false;
+  };
+
+  static double percentile(std::vector<double> values, double fraction) {
+    if (values.empty()) {
+      return 0;
+    }
+    std::sort(values.begin(), values.end());
+    return values[std::min(values.size() - 1, static_cast<size_t>(fraction * static_cast<double>(values.size() - 1) + 0.5))];
+  }
+
+  static size_t privateBytes() {
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters));
+    return counters.PrivateUsage;
+  }
+
+  /** Scrolls the long list by `step` points every rendered frame for `frames` frames, then calls `then` with what it saw. */
+  void scrollFrames(double step, int frames, std::function<void(std::shared_ptr<ListFrames>)> then) {
+    namespace media = winrt::Microsoft::UI::Xaml::Media;
+    auto run = std::make_shared<ListFrames>();
+    run->step = step;
+    run->frames = frames;
+    run->offset = bigList() == nullptr ? 0 : bigList()->metrics().offset;
+    ListView::resetSyncTiming();
+    run->token = media::CompositionTarget::Rendering([run, then](auto&&, auto&&) {
+      if (run->finished) {
+        return;
+      }
+      const auto now = std::chrono::steady_clock::now();
+      if (run->last != std::chrono::steady_clock::time_point{}) {
+        run->intervals.push_back(std::chrono::duration<double, std::milli>(now - run->last).count());
+      }
+      run->last = now;
+      auto* list = bigList();
+      if (list == nullptr || run->frames-- <= 0) {
+        run->finished = true;
+        media::CompositionTarget::Rendering(run->token);
+        // Off this event's dispatch before going on.
+        AppHost::after(0, [run, then] { then(run); });
+        return;
+      }
+      // What this frame shows: the rows synced for the previous step.
+      const auto metrics = list->metrics();
+      if (metrics.blank > 0) {
+        ++run->blankFrames;
+      }
+      // This list's own cells (other lists' wait for the JS garbage collector after their scenes went).
+      run->mostCells = std::max(run->mostCells, metrics.active + metrics.pooled + metrics.outgoing);
+      run->offset += run->step;
+      list->scrollTo(run->offset, false);
+    });
+  }
+
+  static std::string framesText(const ListFrames& run) {
+    const auto stats = ListView::stats();
+    return format("%zu frames: interval p50 %.1f ms, p95 %.1f ms, max %.1f ms; sync %.2f ms on average, %.2f ms at most (%zu syncs); %d frames with "
+                  "blank rows; at most %zu cells",
+                  run.intervals.size(), percentile(run.intervals, 0.5), percentile(run.intervals, 0.95), percentile(run.intervals, 1.0),
+                  stats.syncs == 0 ? 0.0 : stats.syncMicroseconds / static_cast<double>(stats.syncs) / 1000, stats.longestSyncMicroseconds / 1000, stats.syncs,
+                  run.blankFrames, run.mostCells);
+  }
+
+  void checkListFrameTimes(Done done) {
+    auto* list = bigList();
+    if (list != nullptr) {
+      list->scrollTo(0, false);
+    }
+    waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [this, done](bool top) {
+      const size_t memoryStart = privateBytes();
+      const std::string start = top ? "" : "; not at the top first: " + listState(bigList());
+      // About 3,600 points a second at 60 Hz: a fast fling, down 300 frames, then back up, then down again.
+      scrollFrames(60, 300, [this, done, top, memoryStart, start](std::shared_ptr<ListFrames> down) {
+        const size_t memoryDown = privateBytes();
+        const std::string downText = framesText(*down);
+        scrollFrames(-60, 300, [this, done, top, memoryStart, memoryDown, down, downText, start](std::shared_ptr<ListFrames> up) {
+          const size_t memoryUp = privateBytes();
+          const std::string upText = framesText(*up);
+          // A second pass over the same rows: memory must stay flat once the cells exist.
+          scrollFrames(60, 300, [this, done, top, memoryStart, memoryDown, memoryUp, down, up, downText, upText, start](std::shared_ptr<ListFrames> again) {
+            const size_t memoryAgain = privateBytes();
+            const double megabyte = 1024.0 * 1024.0;
+            const double growth = (static_cast<double>(memoryAgain) - static_cast<double>(memoryDown)) / megabyte;
+            // Frame times depend on the machine: reported, not checked. Blank rows and the cells are, and memory loosely: once
+            // the cells exist, a second pass over the same rows must not take tens of megabytes.
+            record("list: scrolling 100,000 rows every frame shows every row in view in every frame, with a bounded set of cells and under 64 MB more "
+                   "memory over a second pass (frame times reported)",
+                   top && down->blankFrames == 0 && up->blankFrames == 0 && again->blankFrames == 0 && down->mostCells < 80 && up->mostCells < 80 &&
+                       again->mostCells < 80 && growth < 64,
+                   "down: " + downText + "; up: " + upText + "; down again: " + framesText(*again) +
+                       format("; private bytes %.1f MB at the start, %.1f MB after the first pass, %.1f MB after the way back, %.1f MB after the second "
+                              "pass (%+.1f MB over the second pass)",
+                              static_cast<double>(memoryStart) / megabyte, static_cast<double>(memoryDown) / megabyte, static_cast<double>(memoryUp) / megabyte,
+                              static_cast<double>(memoryAgain) / megabyte, growth) +
+                       start);
+            auto* list = bigList();
+            if (list != nullptr) {
+              list->scrollTo(0, false);
+            }
+            waitUntil([] { return bigList() != nullptr && listSettled(bigList()); }, [done](bool) { done(); });
+          });
+        });
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------------------------------- List: binding and placing
+  static ListView* listOfCount(size_t count) {
+    return listWith([count](const ListView::Metrics& metrics) { return metrics.items == count; });
+  }
+
+  /** A new scene list of `kind` (ListExample.tsx's sceneKinds), then `then` once it shows its `count` rows in view. */
+  void sceneKindStart(int kind, size_t count, double timeout, std::function<void(bool, std::string)> then) {
+    // Kept alive while waiting, so the new list cannot take the old one's address.
+    std::shared_ptr<WinView> old;
+    if (auto* list = listOfCount(count)) {
+      old = list->sharedView();
+    }
+    const auto error = actInJs("listSceneKind", {static_cast<double>(kind)});
+    waitUntilFor(
+        timeout,
+        [old, count] {
+          auto* list = listOfCount(count);
+          return list != nullptr && list != old.get() && listSettled(list);
+        },
+        [then = std::move(then), error](bool met) { then(met && error.empty(), error); });
+  }
+
+  void checkListHidesInBind(Done done) {
+    // Row 3 of this scene hides the list from its layout effect, inside the flushSync of the bind that renders it: the
+    // list's data source goes (clearDataSource) while the list still binds the rows in view.
+    const auto error = actInJs("listSceneKind", {1});
+    waitUntil([] { return probeBool("list.sceneHidden") && listOfCount(30) == nullptr && listSettled(bigList()); }, [this, done, error](bool met) {
+      record("list: a row whose render hides its list (its data source goes while the list binds rows) stops the binding there, without a crash",
+             met && error.empty(),
+             format("scene list %s, hidden by its row %s; ", listOfCount(30) == nullptr ? "gone" : "still shown", probeBool("list.sceneHidden") ? "yes" : "no") +
+                 listState(bigList()) + error + waited(met));
+      done();
+    });
+  }
+
+  void checkListZeroRows(Done done) {
+    // Ten rows of 44 points, 50,000 of height 0, ten of 44 again, in a 320-point viewport.
+    const auto before = ListView::stats();
+    sceneKindStart(2, 50'020, 20'000, [this, done, before](bool shown, std::string error) {
+      // Halfway, the viewport takes in the rows of height 0 between the two runs.
+      if (auto* list = listOfCount(50'020)) {
+        list->scrollTo(list->metrics().maxOffset / 2, false);
+      }
+      waitUntilFor(
+          20'000,
+          [] {
+            auto* list = listOfCount(50'020);
+            return list != nullptr && listSettled(list) && list->metrics().firstVisible <= 9 && list->metrics().lastVisible >= 50'010;
+          },
+          [this, done, before, shown, error](bool met) {
+            auto* list = listOfCount(50'020);
+            const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+            const auto after = ListView::stats();
+            record("list: 50,000 rows of height 0 get no cells: the rows of 44 points on both sides of them show, and only those bind",
+                   shown && met && metrics.active <= 16 && after.binds - before.binds < 80 && after.cellsCreated - before.cellsCreated < 30,
+                   format("binds %zu -> %zu, cells created %zu -> %zu; ", before.binds, after.binds, before.cellsCreated, after.cellsCreated) + listState(list) +
+                       error + (met ? "" : " (not settled with both runs in view)"));
+            done();
+          });
+    });
+  }
+
+  /** Whether every cell of `list` is `width` points wide (its rows bound again for a new width). */
+  static bool cellsWide(ListView* list, double width) {
+    if (list == nullptr) {
+      return false;
+    }
+    const auto metrics = list->metrics();
+    for (int64_t index = metrics.firstVisible; index >= 0 && index <= metrics.lastVisible; ++index) {
+      const auto cell = list->cellAt(static_cast<size_t>(index));
+      if (cell == nullptr || std::abs(cell->frame().width - width) > 0.5) {
+        return false;
+      }
+    }
+    return metrics.firstVisible >= 0;
+  }
+
+  void checkListThinRows(Done done) {
+    // 400 rows half a point high: all of them in the 320-point viewport.
+    const auto before = ListView::stats();
+    sceneKindStart(3, 400, 20'000, [this, done, before](bool shown, std::string error) {
+      auto* list = listOfCount(400);
+      const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+      const auto after = ListView::stats();
+      // Counted at each render (not from the budget): more than 256 in one turn of the UI thread fails, whatever ran them.
+      record("list: 400 rows half a point high, all in view, bind over several turns of at most 256 renders each, until every one shows",
+             shown && metrics.blank == 0 && metrics.firstVisible == 0 && metrics.lastVisible == 399 && metrics.active == 400 &&
+                 after.deferredFills >= before.deferredFills + 1 && after.mostBindsPerTurn <= 256,
+             format("%zu syncs left rows for the next turn, at most %zu renders in one turn; ", after.deferredFills - before.deferredFills,
+                    after.mostBindsPerTurn) +
+                 listState(list) + error);
+      // A narrower list: every row binds again for the new width, also within 256 renders a turn.
+      const auto narrowed = ListView::stats();
+      const auto narrowError = actInJs("listSceneWidth", {240});
+      // Up to 20 s for a slow host; the detail says whether a fill is still queued and how many rows wait, if they never come.
+      waitUntilFor(20'000, [] { return cellsWide(listOfCount(400), 240) && listSettled(listOfCount(400)); }, [this, done, narrowed, narrowError](bool met) {
+        auto* list = listOfCount(400);
+        const auto after = ListView::stats();
+        record("list: the 400 thin rows bind again for a narrower list over several turns, at most 256 renders in each, the rows in view not waiting at low priority",
+               met && narrowError.empty() && after.mostBindsPerTurn <= 256 && after.binds - narrowed.binds >= 400 && list != nullptr &&
+                   list->metrics().active == 400 && after.urgentFills > narrowed.urgentFills && after.fillsRun > narrowed.fillsRun,
+               format("%zu renders, at most %zu in one turn, %zu syncs left rows for the next turn, %zu fills ran (%zu at normal priority), ",
+                      after.binds - narrowed.binds, after.mostBindsPerTurn, after.deferredFills - narrowed.deferredFills, after.fillsRun - narrowed.fillsRun,
+                      after.urgentFills - narrowed.urgentFills) +
+                   format("longest wait for a fill %.1f ms; ", after.longestFillWaitMicroseconds / 1000) + listState(list) + narrowError +
+                   (met ? "" : " (still not there after 20 s)"));
+        // Wider again, with the UI thread kept busy from the turn the rows go stale: a stream of normal-priority work (each
+        // item queues the next, as a busy app's work would come) never leaves the queue empty, so low-priority work (and the
+        // app's timers) wait until it stops. The rows in view, stale until their fill, still render again in time: that fill
+        // does not wait at low priority. The list's frame is set from here, as the layout would set it, after the stream
+        // started: the fill is queued while the stream runs, so the check cannot pass with a fill that ran before it.
+        const auto widened = ListView::stats();
+        const auto busy = std::make_shared<Busy>();
+        busy->goal = [binds = widened.binds] {
+          auto* list = listOfCount(400);
+          return list != nullptr && ListView::stats().binds - binds >= 400 && list->metrics().staleRows == 0 && !list->metrics().fillScheduled;
+        };
+        busy->until = GetTickCount64() + 60'000;
+        spin(busy);
+        auto* narrow = listOfCount(400);
+        const std::string widenError = narrow == nullptr ? std::string("no list") : setFrameWidth(*narrow, 320);
+        const auto widening = narrow == nullptr ? ListView::Metrics{} : narrow->metrics();
+        // The 5 s from the end of this turn (its renders take a while on a slow host); the stream's first item is queued.
+        busy->started = GetTickCount64();
+        busy->until = busy->started + 5'000;
+        // Polled from the stream itself too (a timer's tick waits behind it): met only while the stream ran.
+        waitUntilFor(15'000, [busy] { return busy->met || GetTickCount64() >= busy->until; }, [this, done, widened, widenError, widening, busy](bool) {
+          busy->stop = true;
+          const bool met = busy->met;
+          auto* list = listOfCount(400);
+          const auto after = ListView::stats();
+          record("list: with the UI thread kept busy by normal-priority work from the turn the rows go stale, the 400 thin rows still render again "
+                 "for a wider list within 5 s",
+                 widening.fillScheduled && widening.fillUrgent && busy->spins > 0 && met && widenError.empty() && after.mostBindsPerTurn <= 256 &&
+                     after.binds - widened.binds >= 400 && after.fillsRun > widened.fillsRun,
+                 format("once wider: %zu rows stale, %s; %zu busy items ran, %s; %zu renders, %zu fills queued, %zu ran (%zu at normal priority); ",
+                        widening.staleRows,
+                        widening.fillScheduled ? (widening.fillUrgent ? "a fill queued at normal priority" : "a fill queued at low priority") : "no fill queued",
+                        busy->spins, met ? format("the rows rendered again after %llu ms of it", busy->metAfter).c_str() : "the rows not rendered again while it ran",
+                        after.binds - widened.binds, after.deferredFills - widened.deferredFills, after.fillsRun - widened.fillsRun,
+                        after.urgentFills - widened.urgentFills) +
+                     listState(list) + widenError);
+          // Back to the layout's width (240), then wider through the app, as the steps after this one expect: at rest
+          // before the next step, whatever happened.
+          if (list != nullptr) {
+            setFrameWidth(*list, 240);
+          }
+          waitUntil([] { return cellsWide(listOfCount(400), 240) && listSettled(listOfCount(400)) && !listOfCount(400)->metrics().fillScheduled; },
+                    [this, done](bool) {
+                      actInJs("listSceneWidth", {320});
+                      waitUntil([] { return cellsWide(listOfCount(400), 320) && listSettled(listOfCount(400)) && !listOfCount(400)->metrics().fillScheduled; },
+                                [done](bool) { done(); });
+                    });
+        });
+      });
+    });
+  }
+
+  struct Busy {
+    bool stop = false;
+    ULONGLONG until = 0;
+    size_t spins = 0;
+    /** Checked every 50 items; once true, the stream stops and `metAfter` says how long it took (ms). */
+    std::function<bool()> goal;
+    bool met = false;
+    ULONGLONG started = 0;
+    ULONGLONG metAfter = 0;
+  };
+
+  /** Keeps a normal-priority item in the UI thread's queue until `busy` stops (or its time is up). */
+  static void spin(const std::shared_ptr<Busy>& busy) {
+    if (busy->stop || GetTickCount64() >= busy->until) {
+      return;
+    }
+    if (busy->spins % 50 == 0 && busy->goal && busy->goal()) {
+      busy->met = true;
+      busy->metAfter = GetTickCount64() - busy->started;
+      return;
+    }
+    ++busy->spins;
+    winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Normal,
+                                                                                         [busy] { spin(busy); });
+  }
+
+  void checkListCellCap(Done done) {
+    // 2,000 rows a tenth of a point high, all in view: the list keeps at most 512 cells, for the rows nearest the start.
+    const auto before = ListView::stats();
+    sceneKindStart(8, 2'000, 20'000, [this, done, before](bool shown, std::string error) {
+      waitUntil(
+          [] {
+            auto* list = listOfCount(2'000);
+            return list != nullptr && listSettled(list) && list->metrics().active == 512;
+          },
+          [this, done, shown, error, before](bool met) {
+            auto* list = listOfCount(2'000);
+            const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+            const auto stats = ListView::stats();
+            // Each of the 512 rows rendered once: none of the rows over the cap rendered into a cell and gave it up again.
+            const size_t renders = stats.binds - before.binds;
+            const bool nearest = list != nullptr && list->cellAt(0) != nullptr && list->cellAt(511) != nullptr && list->cellAt(512) == nullptr;
+            std::string cells;
+            for (const size_t index : {size_t{0}, size_t{100}, size_t{511}}) {
+              const auto cell = list == nullptr ? nullptr : list->cellAt(index);
+              if (cell != nullptr) {
+                const auto& frame = cell->frame();
+                cells += format("row %zu frame %.3fx%.3f, %s, placed at %.3f; ", index, frame.width, frame.height,
+                                cell->native().element.Visibility() == winrt::Microsoft::UI::Xaml::Visibility::Visible ? "visible" : "collapsed", list->cellOffset(index));
+              }
+            }
+            record("list: 2,000 rows a tenth of a point high, all in view, get at most 512 cells, the rows nearest the start, and no more renders",
+                   shown && met && metrics.active == 512 && metrics.overCap == 2'000 - 512 && metrics.blank == 0 && stats.mostActive <= 512 && nearest &&
+                       renders <= 512,
+                   format("%zu renders, %zu rows in view without a cell over the cap, at most %zu cells at once in any list; ", renders, metrics.overCap,
+                          stats.mostActive) +
+                       cells +
+                       listState(list) + error + waited(met));
+            done();
+          });
+    });
+  }
+
+  void checkListCellCapScroll(Done done) {
+    // 4,000 rows half a point high, 640 in view: the 512 cells go to the rows nearest the view's start. A step of 10 points
+    // down takes 20 rows out of the view's start (around it now, their cells kept) and brings 20 more of the rows nearest
+    // the start into the view's first 512: at the cap, those take the cells of the rows around the view (the farthest
+    // first), so the 512 rows nearest the view's start still have cells. Back up by 10 points, the 20 rows coming in at
+    // the view's start find every cell on a row in view: they take those of the rows farthest from the view's start.
+    sceneKindStart(10, 4'000, 20'000, [this, done](bool shown, std::string error) {
+      if (auto* list = listOfCount(4'000)) {
+        list->scrollTo(500, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(4'000);
+            return list != nullptr && listSettled(list) && std::abs(list->metrics().offset - 500) < 0.5 && list->metrics().active == 512 &&
+                   !list->metrics().fillScheduled;
+          },
+          [this, done, shown, error](bool atMiddle) {
+            auto* list = listOfCount(4'000);
+            const int64_t first = list == nullptr ? -1 : list->metrics().firstVisible;
+            if (list != nullptr) {
+              list->scrollTo(510, false);
+            }
+            waitUntil(
+                [] {
+                  auto* list = listOfCount(4'000);
+                  return list != nullptr && listSettled(list) && std::abs(list->metrics().offset - 510) < 0.5 && !list->metrics().fillScheduled;
+                },
+                [this, done, shown, error, atMiddle, first](bool stepped) {
+                  // The 512 rows nearest the view's start without a cell.
+                  const auto missingNearStart = [](ListView* list) {
+                    const auto metrics = list->metrics();
+                    size_t missing = 0;
+                    for (int64_t index = metrics.firstVisible; index >= 0 && index < metrics.firstVisible + 512; ++index) {
+                      missing += list->cellAt(static_cast<size_t>(index)) == nullptr ? 1 : 0;
+                    }
+                    return missing;
+                  };
+                  auto* list = listOfCount(4'000);
+                  const auto down = list == nullptr ? ListView::Metrics{} : list->metrics();
+                  const size_t missingDown = list == nullptr ? 512 : missingNearStart(list);
+                  const bool gone = list != nullptr && first >= 0 && list->cellAt(static_cast<size_t>(first)) == nullptr;
+                  if (list != nullptr) {
+                    list->scrollTo(500, false);
+                  }
+                  waitUntil(
+                      [] {
+                        auto* list = listOfCount(4'000);
+                        return list != nullptr && listSettled(list) && std::abs(list->metrics().offset - 500) < 0.5 && !list->metrics().fillScheduled;
+                      },
+                      [this, done, shown, error, atMiddle, first, stepped, down, missingDown, gone, missingNearStart](bool back) {
+                        auto* list = listOfCount(4'000);
+                        const auto up = list == nullptr ? ListView::Metrics{} : list->metrics();
+                        const size_t missingUp = list == nullptr ? 512 : missingNearStart(list);
+                        record("list: at the cap of 512 cells, rows coming into the view's first 512 take the cells of rows around the view, or of the rows in "
+                               "view farthest from its start, so the rows nearest the view's start keep cells",
+                               shown && atMiddle && stepped && back && down.firstVisible == first + 20 && down.active == 512 && missingDown == 0 && gone &&
+                                   up.firstVisible == first && up.active == 512 && missingUp == 0,
+                               format("first row in view %lld; 10 points down %lld, %zu of the 512 rows nearest the view's start without a cell, the row that "
+                                      "left the view %s; back up %lld, %zu without a cell; ",
+                                      static_cast<long long>(first), static_cast<long long>(down.firstVisible), missingDown,
+                                      gone ? "gave its cell up" : "kept its cell", static_cast<long long>(up.firstVisible), missingUp) +
+                                   listState(list) + error + waited(atMiddle && stepped && back));
+                        done();
+                      });
+                });
+          });
+    });
+  }
+
+  void checkListFillUpgrade(Done done) {
+    // The harness scene, rows of 64 points. Steps of 60 points down, all in one turn: the rows a step brings into view were
+    // bound already, around the view (64 points of it), so each binds only rows around the view, until the turn's budget
+    // is spent and a fill is queued for those: at low priority. Then, with the UI thread kept busy by normal-priority work,
+    // the list narrower (its frame set from here, as the layout would): the rows in view are stale too, and the fill queued
+    // for the rows around the view must not keep waiting at low priority for them.
+    sceneKindStart(0, 1'000, 20'000, [this, done](bool shown, std::string error) {
+      waitUntil(
+          [] {
+            auto* list = listOfCount(1'000);
+            return list != nullptr && listSettled(list) && !list->metrics().fillScheduled;
+          },
+          [this, done, shown, error](bool settled) {
+            auto* list = listOfCount(1'000);
+            const auto before = ListView::stats();
+            int steps = 0;
+            while (list != nullptr && steps < 2'000 && !list->metrics().fillScheduled && list->metrics().offset + 60 <= list->metrics().maxOffset) {
+              list->scrollTo(list->metrics().offset + 60, false);
+              // The view's change comes with the layout: done now, so that the next step starts from it.
+              list->native().scroller.UpdateLayout();
+              ++steps;
+            }
+            const auto queued = list == nullptr ? ListView::Metrics{} : list->metrics();
+            const double width = list == nullptr ? 0 : list->getFrame().width;
+            const auto busy = std::make_shared<Busy>();
+            busy->goal = [width] {
+              auto* list = listOfCount(1'000);
+              return list != nullptr && cellsWide(list, width - 24);
+            };
+            busy->until = GetTickCount64() + 60'000;
+            spin(busy);
+            const std::string narrowError = list == nullptr ? std::string("no list") : setFrameWidth(*list, width - 24);
+            const auto narrowed = list == nullptr ? ListView::Metrics{} : list->metrics();
+            // The 5 s from the end of this turn; the stream's first item is queued.
+            busy->started = GetTickCount64();
+            busy->until = busy->started + 5'000;
+            waitUntilFor(15'000, [busy] { return busy->met || GetTickCount64() >= busy->until; },
+                         [this, done, shown, error, settled, before, steps, queued, narrowed, narrowError, busy, width](bool) {
+                           busy->stop = true;
+                           auto* list = listOfCount(1'000);
+                           const auto after = ListView::stats();
+                           const auto state = [](const ListView::Metrics& metrics) {
+                             return metrics.fillScheduled ? (metrics.fillUrgent ? "a fill queued at normal priority" : "a fill queued at low priority")
+                                                          : "no fill queued";
+                           };
+                           record("list: a fill queued at low priority for the rows around the view goes at normal priority once rows in view wait too, "
+                                  "with the UI thread kept busy by normal-priority work",
+                                  shown && settled && queued.fillScheduled && !queued.fillUrgent && narrowed.fillScheduled && narrowed.fillUrgent &&
+                                      busy->spins > 0 && busy->met && narrowError.empty() && after.fillsUpgraded > before.fillsUpgraded,
+                                  format("%d steps of 60 points, then %s with %zu rows in view blank; narrower: %zu rows stale, %s; %zu busy items ran, %s; "
+                                         "%zu fills upgraded, %zu run; ",
+                                         steps, state(queued), queued.blank, narrowed.staleRows, state(narrowed), busy->spins,
+                                         busy->met ? format("the rows in view rendered again after %llu ms of it", busy->metAfter).c_str()
+                                                   : "the rows in view not rendered again while it ran",
+                                         after.fillsUpgraded - before.fillsUpgraded, after.fillsRun - before.fillsRun) +
+                                      listState(list) + error + narrowError + waited(settled));
+                           // The layout's width again.
+                           if (list != nullptr) {
+                             setFrameWidth(*list, width);
+                           }
+                           waitUntil([width] { return cellsWide(listOfCount(1'000), width) && listSettled(listOfCount(1'000)); }, [done](bool) { done(); });
+                         });
+          });
+    });
+  }
+
+  /**
+   How far each row in view starts from where the row before it ends, the worst of them: from XAML's own transforms (at
+   the display's scale), and as WinUI's 32-bit floats hold the cells' places at 150% (emulated: the cell's Canvas offset
+   and its window's, each a float, in physical pixels).
+   */
+  struct Seams {
+    int compared = 0;
+    double worst = 0;
+    double worstEmulated = 0;
+    std::string text() const {
+      return format("%d row edges, worst gap or overlap %.3f points as shown, %.3f pixels at 150%% (emulated)", compared, worst, worstEmulated);
+    }
+    bool clean() const {
+      return compared > 0 && worst < 0.01 && worstEmulated < 0.01;
+    }
+  };
+
+  static Seams seams(ListView& list) {
+    namespace controls = winrt::Microsoft::UI::Xaml::Controls;
+    Seams seams;
+    const auto metrics = list.metrics();
+    const bool horizontal = metrics.horizontal;
+    auto root = AppHost::rootView()->native().element;
+    double previousEnd = NAN;
+    double previousEmulatedEnd = NAN;
+    for (int64_t index = metrics.firstVisible; index >= 0 && index <= metrics.lastVisible; ++index) {
+      auto cell = list.cellAt(static_cast<size_t>(index));
+      if (cell == nullptr) {
+        previousEnd = NAN;
+        previousEmulatedEnd = NAN;
+        continue;
+      }
+      const auto element = cell->native().element;
+      const auto origin = element.TransformToVisual(root).TransformPoint({0, 0});
+      const double start = horizontal ? origin.X : origin.Y;
+      const double extent = horizontal ? element.ActualWidth() : element.ActualHeight();
+      const auto window = winrt::Microsoft::UI::Xaml::Media::VisualTreeHelper::GetParent(element).try_as<winrt::Microsoft::UI::Xaml::UIElement>();
+      const double cellOffset = horizontal ? controls::Canvas::GetLeft(element) : controls::Canvas::GetTop(element);
+      const double windowOffset = window == nullptr ? 0 : (horizontal ? controls::Canvas::GetLeft(window) : controls::Canvas::GetTop(window));
+      const double held = static_cast<double>(static_cast<float>(windowOffset)) + static_cast<double>(static_cast<float>(cellOffset));
+      const double emulatedStart = held * 1.5;
+      if (!std::isnan(previousEnd)) {
+        seams.worst = std::max(seams.worst, std::abs(start - previousEnd));
+        seams.worstEmulated = std::max(seams.worstEmulated, std::abs(emulatedStart - previousEmulatedEnd));
+        ++seams.compared;
+      }
+      previousEnd = start + extent;
+      previousEmulatedEnd = emulatedStart + extent * 1.5;
+    }
+    return seams;
+  }
+
+  /** What each frame showed while the wheel took a scene list to its start (checkListStartShift). */
+  struct StartRun {
+    winrt::event_token token{};
+    size_t count = 0;
+    int frames = 0;
+    /** Frames whose first row in view started below the view's top edge, and by how much at most. */
+    int gaps = 0;
+    double worstGap = 0;
+    /** Frames whose first row in view was more than a viewport of rows before the last frame's, and the most rows. */
+    int jumps = 0;
+    int64_t worstJump = 0;
+    /** The same forward: the view thrown past rows it had not shown yet. */
+    int forward = 0;
+    int64_t worstForward = 0;
+    /** Frames where the viewport had rows without a cell in their place (or none at all). */
+    int blankFrames = 0;
+    int64_t previous = -1;
+    double previousOffset = 0;
+    double previousShift = 0;
+    bool finished = false;
+    /** NITRO_WINDOWS_SELF_TEST_LIST_TRACE=1: every frame's first row in view, offset and shift on stdout. */
+    bool trace = false;
+    /** The first few gap, jump and blank frames: the row, where it is, the view's offset, the list's shift and whether a scroll was pending. */
+    std::string gapFrames;
+    std::string jumpFrames;
+    std::string blankFrameList;
+    /** Frames in a row with rows in view blank so far, and the runs of two or more (blank on screen, not only at this event). */
+    int blankStreak = 0;
+    int blankRuns = 0;
+  };
+
+  /** Outcome of wheelToStart. */
+  enum class Wheeled { Reached, NotReached, NotSent };
+
+  /** Wheel notches up over the scene list of `count` rows, 40 at a time about 32 ms apart, until it shows its first row at its start. */
+  void wheelToStart(const std::string& name, size_t count, int rounds, std::function<void(Wheeled)> then) {
+    auto* list = listOfCount(count);
+    if (list == nullptr) {
+      then(Wheeled::NotReached);
+      return;
+    }
+    const auto metrics = list->metrics();
+    if (metrics.offset <= 0.5 && metrics.firstVisible == 0) {
+      then(Wheeled::Reached);
+      return;
+    }
+    if (rounds >= 25) {
+      then(Wheeled::NotReached);
+      return;
+    }
+    // Without waiting for the motion of a notch to end: back-to-back notches, as a user spinning the wheel.
+    const POINT point = pointIn(*list, 0.5, 0.5);
+    std::vector<MouseFrame> frames{{point, 0, {}}};
+    for (int notch = 0; notch < 40; ++notch) {
+      frames.push_back({point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, WHEEL_DELTA});
+      frames.push_back({point, 0, {}});
+    }
+    sendMouse(std::move(frames), [this, name, count, rounds, then](Injection injection) {
+      if (!injected(name, injection)) {
+        then(Wheeled::NotSent);
+        return;
+      }
+      wheelToStart(name, count, rounds + 1, then);
+    });
+  }
+
+  /** Where row `index`'s cell is on screen along the list's axis (as XAML renders it), or NaN without a cell. */
+  static double shownAt(ListView& list, size_t index) {
+    const auto cell = list.cellAt(index);
+    if (cell == nullptr) {
+      return NAN;
+    }
+    const auto origin = cell->native().element.TransformToVisual(AppHost::rootView()->native().element).TransformPoint({0, 0});
+    return list.metrics().horizontal ? origin.X : origin.Y;
+  }
+
+  /** Where the list's ScrollViewer draws its content (its content's origin against its viewport) and row `row` (arranged, against placed). */
+  static std::string viewDrawn(ListView& list, size_t row) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    const auto root = AppHost::rootView()->native().element;
+    const auto scroller = list.native().scroller;
+    const auto content = scroller.Content().try_as<xaml::UIElement>();
+    if (content == nullptr) {
+      return "no content";
+    }
+    const double viewport = scroller.TransformToVisual(root).TransformPoint({0, 0}).Y;
+    const double origin = content.TransformToVisual(root).TransformPoint({0, 0}).Y;
+    const auto cell = list.cellAt(row);
+    double arranged = NAN;
+    double placed = NAN;
+    if (cell != nullptr) {
+      const auto element = cell->native().element;
+      arranged = element.ActualOffset().y;
+      placed = xaml::Controls::Canvas::GetTop(element);
+    }
+    // The scroll views around the list, and the list's own place on screen: a wheel's motion may go on in them.
+    std::string around;
+    for (auto node = xaml::Media::VisualTreeHelper::GetParent(scroller); node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
+      if (const auto outer = node.try_as<xaml::Controls::ScrollViewer>()) {
+        around += format(", a ScrollViewer around it at (%.1f, %.1f)", outer.HorizontalOffset(), outer.VerticalOffset());
+      }
+    }
+    return format("list at %.1f on screen, drawn at offset %.1f (VerticalOffset %.1f); row %zu arranged at %.1f, placed at %.1f in its window", viewport, viewport - origin,
+                  scroller.VerticalOffset(), row, arranged, placed) +
+           around;
+  }
+
+  /**
+   What the list decided at each notch of foldNotches (HybridListView::setTrace): where the notch started (a scroll or a
+   fold still on its way), what the snapshot at it did, the folds and scrolls that followed and the view's events.
+   NITRO_WINDOWS_SELF_TEST_SLOW_FRAMES=<ms> holds the UI thread that long in each frame and
+   NITRO_WINDOWS_SELF_TEST_BUSY_MS=<ms> keeps it busy that long every 16 ms (a slower machine, as the hosted runner), and
+   NITRO_WINDOWS_SELF_TEST_LIST_TRACE=1 prints every line, with the list's state at each frame.
+   */
+  struct FoldLog {
+    ListView* list = nullptr;
+    bool print = false;
+    int slowFrames = 0;
+    int busyMs = 0;
+    std::vector<std::vector<std::string>> notches;
+    winrt::event_token frames{};
+    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer busy{nullptr};
+    bool running = false;
+
+    void start() {
+      running = true;
+      if (busyMs > 0) {
+        // Work on the UI thread every 16 ms, as a busy app's: input and the view's events wait behind it.
+        busy = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
+        busy.Interval(std::chrono::milliseconds(16));
+        busy.IsRepeating(true);
+        busy.Tick([ms = busyMs](auto&&, auto&&) {
+          const auto until = GetTickCount64() + static_cast<ULONGLONG>(ms);
+          while (GetTickCount64() < until) {
+          }
+        });
+        busy.Start();
+      }
+      ListView::setTrace([this](const ListView& from, const std::string& line) {
+        if (&from == list && !notches.empty()) {
+          notches.back().push_back(line);
+        }
+      });
+      if (print || slowFrames > 0) {
+        frames = winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering([this](auto&&, auto&&) {
+          if (!running) {
+            return;
+          }
+          if (slowFrames > 0) {
+            Sleep(static_cast<DWORD>(slowFrames));
+          }
+          if (print && list != nullptr && !notches.empty() && listOfCount(302) == list) {
+            const auto metrics = list->metrics();
+            notches.back().push_back(format("frame: offset %.1f, shift %.1f, %s, pending %.1f, fold to %.1f", metrics.offset, metrics.shift,
+                                            metrics.moving ? "moving" : "still", metrics.pendingOffset, metrics.foldTarget));
+          }
+        });
+      }
+    }
+
+    void stop() {
+      if (!running) {
+        return;
+      }
+      running = false;
+      if (busy != nullptr) {
+        busy.Stop();
+        busy = nullptr;
+      }
+      ListView::setTrace(nullptr);
+      if (frames.value != 0) {
+        winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(frames);
+      }
+    }
+
+    /** The notches that moved the rows by other than most did: each with what the list decided during it. */
+    std::string odd(const std::vector<double>& moves) const {
+      std::map<long long, int> counts;
+      for (const double move : moves) {
+        if (!std::isnan(move)) {
+          ++counts[std::llround(move * 10)];
+        }
+      }
+      long long usual = 0;
+      int most = 0;
+      for (const auto& [move, count] : counts) {
+        if (count > most) {
+          most = count;
+          usual = move;
+        }
+      }
+      std::string text;
+      int shown = 0;
+      for (size_t index = 0; index < moves.size() && index < notches.size(); ++index) {
+        if (!std::isnan(moves[index]) && std::llround(moves[index] * 10) == usual) {
+          continue;
+        }
+        if (++shown > 6) {
+          text += "(more notches moved otherwise); ";
+          break;
+        }
+        text += format("notch %zu moved %.1f: ", index, moves[index]);
+        int frames = 0;
+        for (const auto& line : notches[index]) {
+          // The view's frames in the middle of a motion only say it moved: counted, not listed.
+          const bool between = line.rfind("changed to", 0) == 0 && line.find(", final") == std::string::npos;
+          if (between) {
+            ++frames;
+          } else if (line.rfind("frame:", 0) != 0 && line.rfind("changing", 0) != 0) {
+            text += (frames > 0 ? format("(%d frames) ", frames) : std::string()) + line + "; ";
+            frames = 0;
+          }
+        }
+      }
+      return text;
+    }
+  };
+
+  /**
+   Wheel notches up over the scene list of `count` rows, each sent as soon as the one before stopped moving the view (its
+   final ViewChanged, and one poll without change: the end of its motion, when a fold at rest sends its own scroll), until the first row in view is
+   `stopAt` or less. How far a row in view moved on screen with each notch goes into `moves`.
+   */
+  void foldNotches(const std::string& name, size_t count, int64_t stopAt, int left, bool snapshots, std::shared_ptr<std::vector<double>> moves,
+                   std::shared_ptr<FoldLog> log, std::function<void(Wheeled)> then) {
+    auto* list = listOfCount(count);
+    if (list == nullptr) {
+      then(Wheeled::NotReached);
+      return;
+    }
+    const auto metrics = list->metrics();
+    if (metrics.firstVisible >= 0 && metrics.firstVisible <= stopAt) {
+      then(Wheeled::Reached);
+      return;
+    }
+    if (left == 0) {
+      then(Wheeled::NotReached);
+      return;
+    }
+    const auto row = static_cast<size_t>((metrics.firstVisible + metrics.lastVisible) / 2);
+    const double before = shownAt(*list, row);
+    const double start = metrics.offset;
+    const POINT point = pointIn(*list, 0.5, 0.5);
+    log->notches.push_back({viewDrawn(*list, row)});
+    log->notches.back().push_back(format("at %.1f, shift %.1f, row %zu at %.1f in the content, %.1f on screen%s%s", metrics.offset, metrics.shift, row,
+                                   list->cellOffset(row), before,
+                                   std::isnan(metrics.pendingOffset) ? "" : format(", a scroll to %.1f pending", metrics.pendingOffset).c_str(),
+                                   std::isnan(metrics.foldTarget) ? "" : format(", a fold to %.1f on its way", metrics.foldTarget).c_str()));
+    sendMouse({{point, 0, {}}, {point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, WHEEL_DELTA}},
+              [this, name, count, stopAt, left, snapshots, moves, log, then, row, before, start](Injection injection) {
+                if (!injected(name, injection)) {
+                  then(Wheeled::NotSent);
+                  return;
+                }
+                if (snapshots) {
+                  if (auto* list = listOfCount(count)) {
+                    const auto now = list->metrics();
+                    log->notches.back().push_back(format("snapshot sent at %.1f, %s", now.offset, now.moving ? "moving" : "not moving yet"));
+                  }
+                  // A new snapshot while the notch moves the view (and the fold at its rest may be under way): the last row, far
+                  // below, takes a new version of the same height. Not another height: the content's length would change during
+                  // the wheel's motion, and the ScrollViewer may end that motion a few points short of its own (seen once, 77.7
+                  // of 80 points), whatever the list does.
+                  actInJs("listSceneRowSize", {static_cast<double>(count - 1), 64.0});
+                }
+                waitUntil([count, start] { return listOfCount(count) != nullptr && std::abs(listOfCount(count)->metrics().offset - start) > 0.5; },
+                          [this, name, count, stopAt, left, snapshots, moves, log, then, row, before](bool moved) {
+                            auto last = std::make_shared<double>(NAN);
+                            waitUntil(
+                                [count, last] {
+                                  auto* list = listOfCount(count);
+                                  if (list == nullptr) {
+                                    return false;
+                                  }
+                                  // The motion is over once the ScrollViewer said so (its final ViewChanged), and the view stayed
+                                  // for a poll. Not the offset alone: on a slow machine the view can stay on one offset for
+                                  // several frames in the middle of the wheel's motion.
+                                  const auto metrics = list->metrics();
+                                  const bool same = metrics.offset == *last && !metrics.moving;
+                                  *last = metrics.offset;
+                                  return same;
+                                },
+                                [this, name, count, stopAt, left, snapshots, moves, log, then, row, before, moved](bool stopped) {
+                                  auto* list = listOfCount(count);
+                                  moves->push_back(list == nullptr || !moved ? NAN : shownAt(*list, row) - before);
+                                  if (list != nullptr) {
+                                    const auto metrics = list->metrics();
+                                    log->notches.back().push_back(viewDrawn(*list, row));
+                                    log->notches.back().push_back(format("ended at %.1f%s, shift %.1f, row %zu at %.1f in the content, %.1f on screen%s", metrics.offset, metrics.moving ? " (moving)" : "",
+                                                                         metrics.shift, row, list->cellOffset(row), shownAt(*list, row),
+                                                                         std::isnan(metrics.pendingOffset) ? "" : format(", a scroll to %.1f pending", metrics.pendingOffset).c_str()));
+                                  }
+                                  if (!moved || !stopped) {
+                                    then(Wheeled::NotReached);
+                                    return;
+                                  }
+                                  foldNotches(name, count, stopAt, left - 1, snapshots, moves, log, then);
+                                });
+                          });
+              });
+  }
+
+  /** Scrolls the scene list of `count` rows up by `step` points, up to `left` times, until it is at rest with a shift. */
+  void scrollUpToShift(size_t count, double step, int left, std::function<void(bool)> then) {
+    auto* list = listOfCount(count);
+    if (list == nullptr || left == 0) {
+      then(false);
+      return;
+    }
+    list->scrollTo(std::max(0.0, list->metrics().offset - step), false);
+    waitUntil(
+        [count] {
+          auto* list = listOfCount(count);
+          return list != nullptr && listSettled(list) && !list->metrics().moving && !list->metrics().fillScheduled && !list->metrics().pending;
+        },
+        [this, count, step, left, then](bool settled) {
+          auto* list = listOfCount(count);
+          if (settled && list != nullptr && std::abs(list->metrics().shift) > 1) {
+            then(true);
+            return;
+          }
+          scrollUpToShift(count, step, settled ? left - 1 : 0, then);
+        });
+  }
+
+  void checkListSnapshotAtRest(Done done) {
+    // Rows of 64 points estimated at 24, from the middle up: the rows above measure taller as they come in, and the list
+    // keeps that as a shift of its start. A snapshot from the app at rest (animated, as the data source's updates are)
+    // folds the shift with a scroll of the same distance: the rows and the view move together, which is no move on
+    // screen. No row may slide (a slide from its old place in the content would throw it by the shift and back).
+    const std::string name = "list: an animated snapshot at rest folds the list's shift with the view and slides no row: the rows in view stay where they "
+                             "are on screen";
+    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+      if (auto* list = listOfCount(302)) {
+        list->scrollTo(0.5 * list->metrics().maxOffset, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(302);
+            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20 && !list->metrics().fillScheduled;
+          },
+          [this, done, name, shown, error](bool middle) {
+            scrollUpToShift(302, 150, 6, [this, done, name, shown, error, middle](bool shifted) {
+              auto* list = listOfCount(302);
+              if (list == nullptr) {
+                record(name, false, "no list; " + error);
+                done();
+                return;
+              }
+              const auto rest = list->metrics();
+              const auto row = static_cast<size_t>((rest.firstVisible + rest.lastVisible) / 2);
+              const double before = shownAt(*list, row);
+              const auto statsBefore = ListView::stats();
+              const auto snapshotError = actInJs("listSceneRowSize", {301.0, 64.0});
+              // As the next frame draws it: the fold's scroll lands with the layout pass.
+              list->native().scroller.UpdateLayout();
+              const auto applied = list->metrics();
+              const double right = shownAt(*list, row);
+              const auto statsApplied = ListView::stats();
+              waitUntil(
+                  [] {
+                    auto* list = listOfCount(302);
+                    return list != nullptr && listSettled(list) && !list->metrics().moving && ListView::stats().animationsRunning == 0;
+                  },
+                  [this, done, name, shown, error, middle, shifted, rest, row, before, statsBefore, snapshotError, applied, right, statsApplied](bool settled) {
+                    auto* list = listOfCount(302);
+                    const double later = list == nullptr ? NAN : shownAt(*list, row);
+                    const auto after = ListView::stats();
+                    record(name,
+                           shown && middle && shifted && settled && snapshotError.empty() && !rest.moving && statsApplied.shiftsFolded > statsBefore.shiftsFolded &&
+                               after.animations == statsBefore.animations && std::abs(right - before) < 0.5 && std::abs(later - before) < 0.5,
+                           format("at rest at %.1f with a shift of %.1f; the snapshot %s the shift, the view at %.1f; row %zu on screen at %.1f, %.1f in the next "
+                                  "frame, %.1f at rest; %zu animations started; ",
+                                  rest.offset, rest.shift, statsApplied.shiftsFolded > statsBefore.shiftsFolded ? "folded" : "did not fold", applied.offset, row,
+                                  before, right, later, after.animations - statsBefore.animations) +
+                               listState(list) + error + snapshotError + waited(middle && settled) + (shifted ? "" : " (no shift at rest)"));
+                    done();
+                  });
+            });
+          });
+    });
+  }
+
+  void checkListPageUpToStart(Done done) {
+    // Rows of 64 points estimated at 150, from row 6: the rows above measure shorter as Page Up (the ScrollViewer's own
+    // motion) brings them in, which moves the content's start below the view's top. No frame of the pages up to the start
+    // shows a gap above the first row (the list holds it at the top in the frame that bound it), and the list ends at the
+    // start, the first row at its top and no shift left.
+    const std::string name = "list: Page Up to the start over rows that measure shorter than estimated shows no gap above the first row in any frame, "
+                             "and ends with the first row at the top";
+    sceneKindStart(6, 300, 20'000, [this, done, name](bool shown, std::string error) {
+      if (auto* list = listOfCount(300)) {
+        list->scrollTo(6 * 150, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(300);
+            return list != nullptr && listSettled(list) && !list->metrics().fillScheduled && !list->metrics().moving && list->metrics().firstVisible >= 3;
+          },
+          [this, done, name, shown, error](bool placed) {
+            bringToFront();
+            const std::string unready = clearTextFocus();
+            auto* list = listOfCount(300);
+            const bool focused = list != nullptr && list->native().scroller.Focus(winrt::Microsoft::UI::Xaml::FocusState::Keyboard);
+            const double start = list == nullptr ? NAN : list->metrics().offset;
+            const double startShift = list == nullptr ? NAN : list->metrics().shift;
+            struct Frames {
+              int seen = 0;
+              int atStart = 0;
+              double worst = 0;
+              std::string worstAt;
+              winrt::event_token token{};
+            };
+            auto frames = std::make_shared<Frames>();
+            frames->token = winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering([frames](auto&&, auto&&) {
+              auto* list = listOfCount(300);
+              if (list == nullptr) {
+                return;
+              }
+              ++frames->seen;
+              const auto metrics = list->metrics();
+              if (metrics.firstVisible != 0) {
+                return;
+              }
+              ++frames->atStart;
+              const double top = list->native().scroller.TransformToVisual(AppHost::rootView()->native().element).TransformPoint({0, 0}).Y;
+              const double gap = shownAt(*list, 0) - top;
+              if (gap > frames->worst) {
+                frames->worst = gap;
+                frames->worstAt = format("%.1f points at offset %.1f, shift %.1f%s", gap, metrics.offset, metrics.shift, metrics.moving ? ", moving" : "");
+              }
+            });
+            const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+            auto presses = std::make_shared<int>(0);
+            auto press = std::make_shared<std::function<void()>>();
+            *press = [this, done, name, shown, error, placed, unready, focused, start, startShift, frames, site, presses, press] {
+              ++*presses;
+              postKey(site, VK_PRIOR);
+              auto still = std::make_shared<std::pair<double, int>>(-1.0, 0);
+              waitUntil(
+                  [still] {
+                    auto* list = listOfCount(300);
+                    if (list == nullptr) {
+                      return false;
+                    }
+                    const auto metrics = list->metrics();
+                    still->second = metrics.offset == still->first ? still->second + 1 : 0;
+                    still->first = metrics.offset;
+                    return still->second >= 3 && !metrics.moving && listSettled(list) && !metrics.fillScheduled;
+                  },
+                  [this, done, name, shown, error, placed, unready, focused, start, startShift, frames, presses, press](bool stopped) {
+                    auto* list = listOfCount(300);
+                    const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+                    if (stopped && metrics.offset > 0.5 && *presses < 8) {
+                      (*press)();
+                      return;
+                    }
+                    winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(frames->token);
+                    const double top = list == nullptr ? NAN : list->native().scroller.TransformToVisual(AppHost::rootView()->native().element).TransformPoint({0, 0}).Y;
+                    const double first = list == nullptr ? NAN : shownAt(*list, 0) - top;
+                    record(name,
+                           shown && placed && focused && stopped && startShift != 0 && frames->atStart > 0 && frames->worst < 0.5 && metrics.offset < 0.5 &&
+                               std::abs(first) < 0.5 && metrics.shift == 0,
+                           format("from %.1f (shift %.1f), %d presses; %d frames, %d with the first row in view; worst gap above it %s; at the end the first row "
+                                  "%.1f points below the top; ",
+                                  start, startShift, *presses, frames->seen, frames->atStart, frames->worstAt.empty() ? "none" : frames->worstAt.c_str(), first) +
+                               listState(list) + error + waited(placed && stopped) + failureDetail(focused, unready));
+                    *press = nullptr;
+                    done();
+                  });
+            };
+            (*press)();
+          });
+    });
+  }
+
+  /** The scene list of 302 rows estimated at 24 (and the rows the change checks insert into it). */
+  static ListView* estLowList() {
+    return listWith([](const ListView::Metrics& metrics) { return metrics.items >= 302 && metrics.items <= 310; });
+  }
+
+  struct ChangeNotch {
+    std::string kind;
+    /** The path the list's trace gave for the snapshot ("keeps" or the reason it folds), or why there was none. */
+    std::string path;
+    bool movingAtChange = false;
+    double shiftAtChange = 0;
+    double moved = NAN;
+  };
+
+  /**
+   One wheel notch up over the estLow scene list; once the view moves, the snapshot `change` makes (`added` rows above
+   the row it follows). `then` with how far a row in view moved on screen and what the list did with the snapshot.
+   */
+  void changeNotch(const std::string& name, const std::string& kind, int added, std::function<std::string(ListView&)> change,
+                   std::function<void(ChangeNotch)> then) {
+    auto* list = estLowList();
+    if (list == nullptr) {
+      then({kind, "no list"});
+      return;
+    }
+    const auto metrics = list->metrics();
+    const auto row = static_cast<size_t>((metrics.firstVisible + metrics.lastVisible) / 2);
+    const double before = shownAt(*list, row);
+    const double start = metrics.offset;
+    const POINT point = pointIn(*list, 0.5, 0.5);
+    auto result = std::make_shared<ChangeNotch>();
+    result->kind = kind;
+    sendMouse({{point, 0, {}}, {point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, WHEEL_DELTA}},
+              [this, name, added, change, then, row, before, start, result](Injection injection) {
+                if (!injected(name, injection)) {
+                  result->path = "the wheel not sent";
+                  then(*result);
+                  return;
+                }
+                waitUntil(
+                    [start] {
+                      auto* list = estLowList();
+                      return list != nullptr && (list->metrics().moving || std::abs(list->metrics().offset - start) > 0.5);
+                    },
+                    [this, added, change, then, row, before, result](bool moving) {
+                      auto* list = estLowList();
+                      if (!moving || list == nullptr) {
+                        result->path = "the view did not move";
+                        then(*result);
+                        return;
+                      }
+                      const auto at = list->metrics();
+                      result->movingAtChange = at.moving;
+                      result->shiftAtChange = at.shift;
+                      auto lines = std::make_shared<std::vector<std::string>>();
+                      ListView::setTrace([lines, list](const ListView& from, const std::string& line) {
+                        if (&from == list) {
+                          lines->push_back(line);
+                        }
+                      });
+                      const std::string error = change(*list);
+                      ListView::setTrace(nullptr);
+                      result->path = error.empty() ? "no fold or keep (no shift)" : "the change failed: " + error;
+                      for (const auto& line : *lines) {
+                        if (line.rfind("snapshot: ", 0) == 0) {
+                          result->path = line.substr(10);
+                        }
+                      }
+                      auto last = std::make_shared<double>(NAN);
+                      waitUntil(
+                          [last] {
+                            auto* list = estLowList();
+                            if (list == nullptr) {
+                              return false;
+                            }
+                            const auto metrics = list->metrics();
+                            const bool same = metrics.offset == *last && !metrics.moving;
+                            *last = metrics.offset;
+                            return same;
+                          },
+                          [then, row, before, result, added](bool) {
+                            auto* list = estLowList();
+                            result->moved = list == nullptr ? NAN : shownAt(*list, row + added) - before;
+                            then(*result);
+                          });
+                    });
+              });
+  }
+
+  void checkListNotchChanges(Done done) {
+    // Rows of 64 points estimated at 24, from the middle up, with a shift kept: a wheel notch at a time, and once the
+    // view moves a snapshot from the app. A row far below sized as it was keeps every row down to the view: the shift is
+    // kept through the motion, and the notches with one move the rows in view by the same distance. A row inserted above
+    // the view, one above it of another type, and one above it of another size do not: the list folds the shift with the
+    // view, a scroll of its own during the motion (how far those notches moved the rows is in the detail: the scroll cuts
+    // the wheel's motion short).
+    const std::string name = "list: snapshots during a wheel notch keep the shift only while the rows down to the view are kept (not with a row inserted, "
+                             "retyped or resized above it), and the notches that keep it move the rows in view by the same distance";
+    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+      if (auto* list = listOfCount(302)) {
+        list->scrollTo(0.5 * list->metrics().maxOffset, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(302);
+            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20 && !list->metrics().fillScheduled;
+          },
+          [this, done, name, shown, error](bool middle) {
+            bringToFront();
+            auto notches = std::make_shared<std::vector<ChangeNotch>>();
+            const auto above = [](ListView& list) { return static_cast<double>(std::max<int64_t>(0, list.metrics().firstVisible - 1)); };
+            struct Step {
+              std::string kind;
+              int added;
+              std::function<std::string(ListView&)> change;
+              const char* expect;
+            };
+            auto steps = std::make_shared<std::vector<Step>>(std::vector<Step>{
+                {"a row far below, the same size", 0, [](ListView& list) { return actInJs("listSceneRowSize", {static_cast<double>(list.metrics().items - 1), 64.0}); },
+                 "keeps"},
+                {"a row inserted above the view", 1, [above](ListView& list) { return actInJs("listSceneInsert", {above(list), 64.0}); }, "rows down to the view changed"},
+                {"a row above the view of another type", 0, [above](ListView& list) { return actInJs("listSceneType", {above(list)}); }, "rows down to the view changed"},
+                {"a row above the view of another size", 0, [above](ListView& list) { return actInJs("listSceneRowSize", {above(list), 96.0}); },
+                 "rows down to the view changed"},
+                {"a row far below, the same size, again", 0,
+                 [](ListView& list) { return actInJs("listSceneRowSize", {static_cast<double>(list.metrics().items - 1), 64.0}); }, "keeps"},
+            });
+            auto next = std::make_shared<std::function<void(size_t)>>();
+            auto warmups = std::make_shared<int>(0);
+            *next = [this, done, name, shown, error, middle, notches, steps, next, warmups](size_t index) {
+              if (index < steps->size()) {
+                // A notch with no snapshot first while the list has no shift (a fold took it): the rows it brings in above
+                // the view measure taller, and the snapshot then has a shift to keep or fold.
+                auto* list = estLowList();
+                if (list != nullptr && list->metrics().shift == 0 && *warmups < 3) {
+                  ++*warmups;
+                  changeNotch(name, "no snapshot", 0, [](ListView&) { return std::string(); }, [next, index](ChangeNotch) { (*next)(index); });
+                  return;
+                }
+                *warmups = 0;
+                const auto& step = (*steps)[index];
+                changeNotch(name, step.kind, step.added, step.change, [next, notches, index](ChangeNotch notch) {
+                  notches->push_back(std::move(notch));
+                  (*next)(index + 1);
+                });
+                return;
+              }
+              bool paths = notches->size() == steps->size();
+              double low = INFINITY;
+              double high = -INFINITY;
+              std::string text;
+              for (size_t at = 0; at < notches->size(); ++at) {
+                const auto& notch = (*notches)[at];
+                const auto& expect = (*steps)[at].expect;
+                const bool expected = notch.movingAtChange && notch.path.find(expect) != std::string::npos;
+                paths = paths && expected;
+                if (std::string(expect) == "keeps") {
+                  low = std::min(low, notch.moved);
+                  high = std::max(high, notch.moved);
+                }
+                const std::string verdict = expected ? std::string("as expected") : "expected " + std::string(expect);
+                text += format("%s: %s at a shift of %.1f, %s (%s); moved %.1f; ", notch.kind.c_str(), notch.movingAtChange ? "moving" : "not moving yet",
+                               notch.shiftAtChange, notch.path.c_str(), verdict.c_str(), notch.moved);
+              }
+              const double spread = high - low;
+              record(name, shown && middle && paths && std::isfinite(spread) && spread <= 1 && low > 10,
+                     text + format("spread %.1f over the notches that kept the shift; ", spread) + listState(estLowList()) + error + waited(middle));
+              // This function holds itself: let go of it once it has returned.
+              AppHost::after(0, [next] { *next = nullptr; });
+              done();
+            };
+            (*next)(0);
+          });
+    });
+  }
+
+  void checkListFoldNotch(bool snapshots, Done done) {
+    // Rows of 64 points estimated at 24, from the middle: the rows above measure taller as the wheel brings them in, and
+    // near the start the list folds that at each rest with a scroll of its own. Each notch goes as soon as the one before
+    // ended, as a user spinning the wheel, so it can meet that scroll: the rows in view still move by the same distance.
+    const std::string name = std::string("list: wheel notches up, each as the last one ends, move the rows in view by the same distance while the list folds "
+                                         "rows measured above into the content") +
+                             (snapshots ? ", with a new snapshot from the app at each notch" : "");
+    sceneKindStart(7, 302, 20'000, [this, done, name, snapshots](bool shown, std::string error) {
+      if (auto* list = listOfCount(302)) {
+        list->scrollTo(0.5 * list->metrics().maxOffset, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(302);
+            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20;
+          },
+          [this, done, name, shown, error, snapshots](bool middle) {
+            const auto before = ListView::stats();
+            auto moves = std::make_shared<std::vector<double>>();
+            auto log = std::make_shared<FoldLog>();
+            log->list = listOfCount(302);
+            log->print = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
+            log->slowFrames = _wtoi(env(L"NITRO_WINDOWS_SELF_TEST_SLOW_FRAMES").c_str());
+            log->busyMs = _wtoi(env(L"NITRO_WINDOWS_SELF_TEST_BUSY_MS").c_str());
+            log->start();
+            foldNotches(name, 302, 8, 200, snapshots, moves, log, [this, done, name, shown, error, middle, before, moves, log, snapshots](Wheeled wheeled) {
+              log->stop();
+              const auto after = ListView::stats();
+              if (wheeled != Wheeled::NotSent) {
+                double spread = 0;
+                const std::string text = movesText(*moves, spread);
+                if (log->print) {
+                  for (size_t index = 0; index < log->notches.size(); ++index) {
+                    for (const auto& line : log->notches[index]) {
+                      printf("NITRO_FOLD_NOTCH %zu (moved %.1f): %s\n", index, index < moves->size() ? (*moves)[index] : NAN, line.c_str());
+                    }
+                  }
+                  fflush(stdout);
+                }
+                record(name,
+                       shown && middle && wheeled == Wheeled::Reached && moves->size() >= 5 && spread <= 1 && moves->front() > 10 &&
+                           after.shiftsFolded > before.shiftsFolded && (!snapshots || after.shiftsKept > before.shiftsKept),
+                       format("%zu notches, a row in view moved by (points): ", moves->size()) + text +
+                           format("; spread %.1f; %zu folds, %zu at the start, %zu undone (the wheel dropped their scroll), %zu snapshots kept the shift; ",
+                                  spread, after.shiftsFolded - before.shiftsFolded, after.foldsAtStart - before.foldsAtStart,
+                                  after.foldsUndone - before.foldsUndone, after.shiftsKept - before.shiftsKept) +
+                           (log->slowFrames > 0 ? format("each frame slowed by %d ms; ", log->slowFrames) : std::string()) +
+                           (log->busyMs > 0 ? format("the UI thread busy %d ms of every 16; ", log->busyMs) : std::string()) + log->odd(*moves) +
+                           listState(listOfCount(302)) + error + waited(middle));
+              }
+              done();
+            });
+          });
+    });
+  }
+
+  void checkListSnapshotShift(Done done) {
+    // Rows of 64 points measured (as estimated), no anchor, the view 10 points down: row 0 takes a new version 40 points
+    // shorter. The bind keeps row 1 where it was on screen and moves the rows' start, so row 0 ends up below the view's
+    // top: the list folds that at once (no scroll follows to do it), and at rest the first row starts at the view's top.
+    const std::string name = "list: a row above the view's top that a new snapshot makes shorter, the view 10 points down, leaves no gap above the first "
+                             "row at rest";
+    sceneKindStart(0, 1'000, 20'000, [this, done, name](bool shown, std::string error) {
+      if (auto* list = listOfCount(1'000)) {
+        list->scrollTo(10, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(1'000);
+            return list != nullptr && listSettled(list) && !list->metrics().pending && std::abs(list->metrics().offset - 10) < 0.5;
+          },
+          [this, done, name, shown, error](bool placed) {
+            const auto before = ListView::stats();
+            const auto actError = actInJs("listSceneRowSize", {0, 24});
+            waitUntil(
+                [] {
+                  auto* list = listOfCount(1'000);
+                  const auto cell = list == nullptr ? nullptr : list->cellAt(0);
+                  return cell != nullptr && std::abs(cell->frame().height - 24) < 0.5 && listSettled(list) && !list->metrics().pending &&
+                         list->metrics().shift == 0;
+                },
+                [this, done, name, shown, error, placed, before, actError](bool met) {
+                  auto* list = listOfCount(1'000);
+                  const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+                  const auto after = ListView::stats();
+                  const double place = list == nullptr || metrics.firstVisible < 0 ? -1 : list->cellOffset(static_cast<size_t>(metrics.firstVisible));
+                  const auto cell = list == nullptr ? nullptr : list->cellAt(0);
+                  record(name,
+                         shown && placed && met && actError.empty() && metrics.firstVisible == 0 && cell != nullptr && place >= 0 &&
+                             place <= metrics.offset + 0.5 && metrics.offset <= 10.5 && after.foldsAtStart > before.foldsAtStart,
+                         format("row 0 %.1f points high at %.1f, offset %.1f; %zu folds at the start; ", cell == nullptr ? 0.0 : cell->frame().height, place,
+                                metrics.offset, after.foldsAtStart - before.foldsAtStart) +
+                             listState(list) + error + actError + (placed ? "" : " (not 10 points down)") + waited(met));
+                  done();
+                });
+          });
+    });
+  }
+
+  void checkListStartShift(int kind, size_t count, const std::string& estimate, Done done) {
+    // Rows of 64 points, estimated at 150 (the rows above the view measure shorter as they come in: the content's start
+    // moves toward the end, and would show a gap above the first row) or at 24 (taller: the start moves above the
+    // content, and the ScrollViewer would stop at offset 0 with rows still above, then jump to the first row).
+    const std::string name = format("list: rows of 64 points estimated %s, wheeled up from the middle without pause, reach the first row with no gap above "
+                                    "it and no rows skipped in any frame",
+                                    estimate == "above" ? "at 150 points" : "at 24 points");
+    const bool above = estimate == "above";
+    sceneKindStart(kind, count, 20'000, [this, done, count, name, above](bool shown, std::string error) {
+      if (auto* list = listOfCount(count)) {
+        list->scrollTo(0.5 * list->metrics().maxOffset, false);
+      }
+      waitUntil(
+          [count] {
+            auto* list = listOfCount(count);
+            return list != nullptr && listSettled(list) && list->metrics().firstVisible > 20;
+          },
+          [this, done, count, name, shown, error, above](bool middle) {
+            namespace media = winrt::Microsoft::UI::Xaml::Media;
+            const auto before = ListView::stats();
+            const auto run = std::make_shared<StartRun>();
+            run->count = count;
+            run->trace = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
+            run->token = media::CompositionTarget::Rendering([run](auto&&, auto&&) {
+              auto* list = listOfCount(run->count);
+              if (run->finished || list == nullptr) {
+                return;
+              }
+              const auto metrics = list->metrics();
+              ++run->frames;
+              if (run->trace) {
+                printf("NITRO_LIST_FRAME %d: row %lld, offset %.1f, shift %.1f%s%s\n", run->frames, static_cast<long long>(metrics.firstVisible), metrics.offset,
+                       metrics.shift, metrics.pending ? ", pending" : "", metrics.blank > 0 ? format(", %zu blank", metrics.blank).c_str() : "");
+                fflush(stdout);
+              }
+              // Rows in the viewport without a cell in their place (cellOffset's -1 is no test: with the start moved above the
+              // content, a row's place can be negative). The wheel moves the ScrollViewer before the list hears of it, and this
+              // event comes before the frame's layout, where the list syncs for the new offset: a row blank here in one frame
+              // only may never be on screen. Blank in two frames in a row, it was.
+              const bool blank = metrics.firstVisible < 0 || metrics.blank > 0;
+              run->blankStreak = blank ? run->blankStreak + 1 : 0;
+              run->blankRuns += run->blankStreak == 2 ? 1 : 0;
+              if (blank) {
+                ++run->blankFrames;
+                if (run->blankFrames <= 6) {
+                  run->blankFrameList += format(" [frame %d: rows %lld-%lld, %zu blank, offset %.1f, shift %.1f", run->frames,
+                                                static_cast<long long>(metrics.firstVisible), static_cast<long long>(metrics.lastVisible), metrics.blank,
+                                                metrics.offset, metrics.shift) +
+                                         (metrics.blankReason.empty() ? "" : "; " + metrics.blankReason) + "]";
+                }
+                if (metrics.firstVisible < 0) {
+                  return;
+                }
+              }
+              // A gap: the first row in view starts below the view's top. (Without a cell it is a blank frame, counted above; a row
+              // placed above the content's origin, at a negative place, starts above the view's top, which is never below 0.)
+              const double place = list->cellOffset(static_cast<size_t>(metrics.firstVisible));
+              if (list->cellAt(static_cast<size_t>(metrics.firstVisible)) != nullptr && place > metrics.offset + 0.5) {
+                ++run->gaps;
+                run->worstGap = std::max(run->worstGap, place - metrics.offset);
+                if (run->gaps <= 6) {
+                  run->gapFrames += format(" [frame %d: row %lld at %.1f, offset %.1f, shift %.1f%s]", run->frames, static_cast<long long>(metrics.firstVisible),
+                                           place, metrics.offset, metrics.shift, metrics.pending ? ", pending" : "");
+                }
+              }
+              const auto rows = static_cast<int64_t>(std::ceil(metrics.viewportLength / 64)) + 1;
+              if (run->previous >= 0 && run->previous - metrics.firstVisible > rows) {
+                ++run->jumps;
+                run->worstJump = std::max(run->worstJump, run->previous - metrics.firstVisible);
+              }
+              // Wheeled up, the first row in view never goes forward by more than a viewport: that would throw the view past
+              // rows it then scrolls through again.
+              if (run->previous >= 0 && metrics.firstVisible - run->previous > rows) {
+                ++run->forward;
+                run->worstForward = std::max(run->worstForward, metrics.firstVisible - run->previous);
+                if (run->forward <= 6) {
+                  run->jumpFrames += format(" [frame %d: row %lld -> %lld, offset %.1f -> %.1f, shift %.1f -> %.1f%s]", run->frames,
+                                            static_cast<long long>(run->previous), static_cast<long long>(metrics.firstVisible), run->previousOffset,
+                                            metrics.offset, run->previousShift, metrics.shift, metrics.pending ? ", pending" : "");
+                }
+              }
+              run->previous = metrics.firstVisible;
+              run->previousOffset = metrics.offset;
+              run->previousShift = metrics.shift;
+            });
+            const auto from = listOfCount(count) == nullptr ? -1 : listOfCount(count)->metrics().firstVisible;
+            wheelToStart(name, count, 0, [this, done, count, name, shown, error, middle, before, run, from, above](Wheeled wheeled) {
+              waitUntil(
+                  [count] {
+                    auto* list = listOfCount(count);
+                    return list != nullptr && listSettled(list) && list->metrics().offset <= 0.5 && list->metrics().firstVisible == 0;
+                  },
+                  [this, done, count, name, shown, error, middle, before, run, from, wheeled, above](bool top) {
+                    run->finished = true;
+                    media::CompositionTarget::Rendering(run->token);
+                    const auto after = ListView::stats();
+                    if (wheeled != Wheeled::NotSent) {
+                      // The list folded at the start on the way (so there was a moved start to fold there, not only the fold at rest
+                      // further down): the check went through the case it is about. Estimated above, the first row was held at the
+                      // view's top during the motion at least once (the gap it would have shown).
+                      const size_t folds = after.foldsAtStart - before.foldsAtStart;
+                      const size_t pins = after.startPins - before.startPins;
+                      record(name,
+                             shown && middle && wheeled == Wheeled::Reached && top && run->frames > 0 && run->gaps == 0 && run->jumps == 0 &&
+                                 run->forward == 0 && run->blankRuns == 0 && folds > 0 && (!above || pins > 0),
+                             format("from row %lld: %d frames, %d with a gap above the first row (at most %.1f points), %d where the first row in view "
+                                    "went back more than a viewport (at most %lld rows), ",
+                                    static_cast<long long>(from), run->frames, run->gaps, run->worstGap, run->jumps, static_cast<long long>(run->worstJump)) +
+                                 format("%d where it went forward more than a viewport (at most %lld rows), %d with rows in view blank (%d runs of two "
+                                        "frames or more); ",
+                                        run->forward, static_cast<long long>(run->worstForward), run->blankFrames, run->blankRuns) +
+                                 format("%zu folds at the start (%zu holding the first row at the top), %zu folds in all; ", folds, pins,
+                                        after.shiftsFolded - before.shiftsFolded) +
+                                 listState(listOfCount(count)) + (run->gapFrames.empty() ? "" : ";" + run->gapFrames) +
+                                 (run->jumpFrames.empty() ? "" : "; forward:" + run->jumpFrames) + (run->blankFrameList.empty() ? "" : "; blank:" + run->blankFrameList) +
+                                 error + waited(top));
+                    }
+                    done();
+                  });
+            });
+          });
+    });
+  }
+
+  /** A long scene list (`count` rows, mostly of `rowSize` points, anchored at its last row), checked for seams. */
+  void longScene(int kind, size_t count, double rowSize, double length, std::function<void()> then) {
+    const auto before = ListView::stats();
+    sceneKindStart(kind, count, 60'000, [this, count, rowSize, length, before, then = std::move(then)](bool shown, std::string error) {
+      waitUntil(
+          [count] {
+            auto* list = listOfCount(count);
+            return list != nullptr && listSettled(list) && list->metrics().lastVisible == static_cast<int64_t>(count - 1);
+          },
+          [this, count, rowSize, length, before, shown, error, then](bool met) {
+            auto* list = listOfCount(count);
+            const auto found = list == nullptr ? Seams{} : seams(*list);
+            const auto after = ListView::stats();
+            // Past 2^24 points WinUI's floats do not hold every point (the report says so, once): there the rows are only checked
+            // to show, and their edges reported. Below it they meet exactly, and nothing is reported.
+            const bool precise = length <= 16'777'216;
+            record(format("list: %zu rows of %.0f points (%.0f points of content), anchored at the last row, show%s", count, rowSize, length,
+                          precise ? " edge to edge, with no length report" : " (edges reported, not checked), and the length is reported once"),
+                   shown && met && (!precise || found.clean()) && found.compared > 0 && after.lengthReports == before.lengthReports + (precise ? 0 : 1),
+                   found.text() + format("; %zu length reports, the window moved %zu times; ", after.lengthReports - before.lengthReports,
+                                         after.windowMoves - before.windowMoves) +
+                       listState(list) + error + waited(met));
+            then();
+          });
+    });
+  }
+
+  void checkListLongContent(Done done) {
+    // 8.8 million points (under 2^24, placed precisely, so the seams are checked), 17.6 million (just past it), and 440
+    // million: 200,000 rows of 2,200 points stand in for 10,000,000 of 44 (the same length, a fiftieth of the rows to
+    // build in JS).
+    longScene(9, 200'001, 44, 200'001 * 44.0, [this, done] {
+      longScene(4, 400'000, 44, 400'000 * 44.0, [this, done] {
+        longScene(5, 200'000, 2'200, 199'990 * 2'200.0 + 10 * 44.0, [this, done] {
+          // Its rows go before the checks after these.
+          actInJs("listSceneShown", {0});
+          waitUntil([] { return listOfCount(200'000) == nullptr && listSettled(bigList()); }, [done](bool) { done(); });
+        });
+      });
+    });
+  }
+
+  /** The long list jumped to `fraction` of its range, then `then` with its seams there. */
+  void seamsAt(double fraction, std::function<void(bool, Seams)> then) {
+    // The offset asked for (rows measured on landing move the end, and a fraction of it, on).
+    auto* list = bigList();
+    const double target = list == nullptr ? 0 : fraction * list->metrics().maxOffset;
+    if (list != nullptr) {
+      list->scrollTo(target, false);
+    }
+    waitUntil(
+        [fraction, target] {
+          auto* list = bigList();
+          if (list == nullptr || !listSettled(list)) {
+            return false;
+          }
+          const auto metrics = list->metrics();
+          return std::abs(metrics.offset - target) <= 1 || (fraction >= 1 && metrics.offset >= metrics.maxOffset - 1);
+        },
+        [then = std::move(then)](bool met) {
+          auto* list = bigList();
+          then(met, list == nullptr ? Seams{} : seams(*list));
+        });
+  }
+
+  void checkListPlacement(Done done) {
+    // The long list's last fifth, 3.5 to 4.4 million points down: rows edge to edge as shown and at 150% (emulated), and
+    // no length report (it is under 16,777,216 points).
+    const auto before = ListView::stats();
+    seamsAt(0.8, [this, done, before](bool at80, Seams seams80) {
+      seamsAt(0.9, [this, done, before, at80, seams80](bool at90, Seams seams90) {
+        seamsAt(1.0, [this, done, before, at80, seams80, at90, seams90](bool at100, Seams seams100) {
+          const auto after = ListView::stats();
+          record("list: in the last fifth of 100,000 rows (millions of points down) rows show edge to edge, also at 150% (emulated)",
+                 at80 && at90 && at100 && seams80.clean() && seams90.clean() && seams100.clean() && after.lengthReports == before.lengthReports,
+                 "at 80%: " + seams80.text() + "; at 90%: " + seams90.text() + "; at the end: " + seams100.text() +
+                     format("; %zu length reports; ", after.lengthReports - before.lengthReports) + listState(bigList()));
+          auto* list = bigList();
+          if (list != nullptr) {
+            list->scrollTo(0, false);
+          }
+          waitUntil([] { return bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); }, [done](bool) { done(); });
+        });
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------------------------------- List: the user's scrolling
+  /** The rows in view stopped moving: the long list's offset is the same over three polls, and it settled. */
+  static std::function<bool()> listStill() {
+    auto last = std::make_shared<std::pair<double, int>>(-1.0, 0);
+    return [last] {
+      auto* list = bigList();
+      if (list == nullptr) {
+        return false;
+      }
+      const double offset = list->metrics().offset;
+      last->second = offset == last->first ? last->second + 1 : 0;
+      last->first = offset;
+      return last->second >= 3 && listSettled(list);
+    };
+  }
+
+  /**
+   `left` wheel notches over the long list, one at a time, each once the one before settled. For each, how far a row in
+   view moved on screen goes into `moves`: by the wheel's distance alone, if rows that measured themselves on the way did
+   not move it.
+   */
+  void listNotches(const std::string& name, int left, bool up, std::shared_ptr<std::vector<double>> moves, std::function<void(bool)> then) {
+    auto* list = bigList();
+    if (left == 0 || list == nullptr) {
+      then(list != nullptr);
+      return;
+    }
+    const auto metrics = list->metrics();
+    const auto row = static_cast<size_t>((metrics.firstVisible + metrics.lastVisible) / 2);
+    const double before = list->cellOffset(row) - metrics.offset;
+    const double start = metrics.offset;
+    const POINT point = pointIn(*list, 0.5, 0.5);
+    sendMouse({{point, 0, {}}, {point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, up ? WHEEL_DELTA : -WHEEL_DELTA}},
+              [this, name, left, up, moves, then, row, before, start](Injection injection) {
+                if (!injected(name, injection)) {
+                  then(false);
+                  return;
+                }
+                // The wheel handled first (the offset moved), then the motion over: on a slow runner the list can be still
+                // for three polls before the wheel reaches it.
+                waitUntil([start] { return bigList() != nullptr && std::abs(bigList()->metrics().offset - start) > 0.5; }, [this, name, left, up, moves, then, row,
+                                                                                                                             before](bool moved) {
+                  waitUntil(listStill(), [this, name, left, up, moves, then, row, before, moved](bool met) {
+                    auto* list = bigList();
+                    const double place = list == nullptr ? -1 : list->cellOffset(row);
+                    moves->push_back(list == nullptr || place < 0 ? NAN : place - list->metrics().offset - before);
+                    if (!met || !moved) {
+                      then(false);
+                      return;
+                    }
+                    listNotches(name, left - 1, up, moves, then);
+                  });
+                });
+              });
+  }
+
+  static std::string movesText(const std::vector<double>& moves, double& spread) {
+    std::string text;
+    double low = INFINITY;
+    double high = -INFINITY;
+    bool missing = moves.empty();
+    for (const double move : moves) {
+      text += format("%.1f ", move);
+      missing = missing || std::isnan(move);
+      low = std::min(low, move);
+      high = std::max(high, move);
+    }
+    spread = missing ? INFINITY : high - low;
+    return text;
+  }
+
+  void checkListWheelSteady(Done done) {
+    // From the middle of the list (a jump binds only the rows in view): the rows above have their estimated height until
+    // the wheel brings them in and they measure themselves.
+    const std::string name = "list: from the middle, each of 30 wheel notches up moves the rows in view by the same distance while rows above measure themselves";
+    auto* list = bigList();
+    if (list != nullptr) {
+      list->scrollTo(0.5 * list->metrics().maxOffset, false);
+    }
+    waitUntil(listStill(), [this, done, name](bool ready) {
+      auto moves = std::make_shared<std::vector<double>>();
+      listNotches(name, 30, true, moves, [this, done, name, ready, moves](bool notched) {
+        double spread = 0;
+        const std::string text = movesText(*moves, spread);
+        if (notched || moves->size() == 30) {
+          record(name, ready && notched && moves->size() == 30 && spread <= 1 && moves->front() > 10,
+                 "a row in view moved by (points): " + text + format("; spread %.1f; ", spread) + listState(bigList()));
+        }
+        done();
+      });
+    });
+  }
+
+  /** Anchors the long list at its last row (afresh: JS takes the anchor away first, so the same anchor reaches the list). */
+  void anchorBigList(std::function<void(bool)> then) {
+    actInJs("listBigAnchor", {0});
+    waitUntil([] { return !probeBool("list.bigAnchored"); }, [this, then = std::move(then)](bool) {
+      actInJs("listBigAnchor", {1});
+      waitUntil(
+          [] {
+            auto* list = bigList();
+            return list != nullptr && list->metrics().anchored && listSettled(list) && list->metrics().lastVisible == static_cast<int64_t>(list->metrics().items - 1) &&
+                   list->metrics().offset >= list->metrics().maxOffset - 1;
+          },
+          then);
+    });
+  }
+
+  void checkListAnchoredEnd(Done done) {
+    anchorBigList([this, done](bool anchored) {
+      // It stays at the end once the last rows measured themselves: ten polls in a row.
+      auto still = std::make_shared<int>(0);
+      waitUntil(
+          [still] {
+            auto* list = bigList();
+            const bool atEnd = list != nullptr && list->metrics().anchored && list->metrics().offset >= list->metrics().maxOffset - 1 &&
+                               list->metrics().lastVisible == static_cast<int64_t>(list->metrics().items - 1);
+            *still = atEnd ? *still + 1 : 0;
+            return *still >= 10;
+          },
+          [this, done, anchored](bool held) {
+            record("list: anchored at its last row, the long list opens at its end and stays there once the rows in view measured themselves", anchored && held,
+                   listState(bigList()) + waited(anchored && held));
+            const std::string name = "list: anchored at the end, the wheel releases the anchor, and each of 30 notches up moves the rows in view by the same distance";
+            auto moves = std::make_shared<std::vector<double>>();
+            listNotches(name, 30, true, moves, [this, done, name, moves](bool notched) {
+              double spread = 0;
+              const std::string text = movesText(*moves, spread);
+              auto* list = bigList();
+              if (notched || moves->size() == 30) {
+                record(name, notched && moves->size() == 30 && spread <= 1 && moves->front() > 10 && list != nullptr && !list->metrics().anchored,
+                       "a row in view moved by (points): " + text + format("; spread %.1f; ", spread) + listState(list));
+              }
+              done();
+            });
+          });
+    });
+  }
+
+  void checkListAnchorKeys(Done done) {
+    anchorBigList([this, done](bool anchored) {
+      bringToFront();
+      const std::string unready = clearTextFocus();
+      const bool focused = focusList();
+      const double start = bigList() == nullptr ? 0 : bigList()->metrics().offset;
+      // Page Up, which the ScrollViewer handles: the anchor gives way to it, and the list does not go back to the end.
+      postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_PRIOR);
+      auto moved = std::make_shared<int>(0);
+      waitUntil(
+          [start, moved] {
+            auto* list = bigList();
+            const bool away = list != nullptr && list->metrics().offset < start - 50 && listSettled(list);
+            *moved = away ? *moved + 1 : 0;
+            return *moved >= 5;
+          },
+          [this, done, anchored, focused, unready, start](bool away) {
+            auto* list = bigList();
+            record("list: anchored at the end, Page Up (handled by the ScrollViewer) releases the anchor and the list stays where it went",
+                   anchored && focused && away && list != nullptr && !list->metrics().anchored,
+                   format("focus moved in %s; offset %.1f -> %.1f; ", focused ? "yes" : "no", start, list == nullptr ? 0.0 : list->metrics().offset) +
+                       listState(list) + failureDetail(away, unready));
+            done();
+          });
+    });
+  }
+
+  void checkListAnchorUia(Done done) {
+    anchorBigList([this, done](bool anchored) {
+      runUia(
+          AppHost::rootWindow()->native().hwnd,
+          [](IUIAutomation& automation, IUIAutomationElement& root) {
+            UiaOutcome outcome;
+            VARIANT type{};
+            type.vt = VT_I4;
+            type.lVal = UIA_ListControlTypeId;
+            const auto lists = findAll(automation, root, UIA_ControlTypePropertyId, type);
+            // The long list: of the lists, the one whose view is the smallest sliver of its content (other lists in the
+            // tab can be long too).
+            winrt::com_ptr<IUIAutomationScrollPattern> longest;
+            double smallest = 1;
+            for (const auto& element : lists) {
+              winrt::com_ptr<IUIAutomationScrollPattern> scroll;
+              if (FAILED(element->GetCurrentPatternAs(UIA_ScrollPatternId, IID_PPV_ARGS(scroll.put()))) || scroll == nullptr) {
+                continue;
+              }
+              double size = 100;
+              scroll->get_CurrentVerticalViewSize(&size);
+              if (size < smallest) {
+                smallest = size;
+                longest = scroll;
+              }
+            }
+            if (longest == nullptr) {
+              outcome.detail = format("no long list with the Scroll pattern among %zu lists", lists.size());
+              return outcome;
+            }
+            const HRESULT result = longest->SetScrollPercent(UIA_ScrollPatternNoScroll, 50);
+            outcome.ok = SUCCEEDED(result);
+            outcome.detail = format("SetScrollPercent(50) returned 0x%08lx (view %.4f%% of the content)", static_cast<unsigned long>(result), smallest);
+            return outcome;
+          },
+          [this, done, anchored](UiaOutcome outcome) {
+            auto moved = std::make_shared<int>(0);
+            waitUntil(
+                [moved] {
+                  auto* list = bigList();
+                  const bool half = list != nullptr && std::abs(list->metrics().offset - list->metrics().maxOffset / 2) < list->metrics().maxOffset * 0.01 &&
+                                    listSettled(list);
+                  *moved = half ? *moved + 1 : 0;
+                  return *moved >= 5;
+                },
+                [this, done, anchored, outcome](bool half) {
+                  auto* list = bigList();
+                  record("list: anchored at the end, UI Automation's Scroll pattern scrolls the list halfway and releases the anchor",
+                         anchored && outcome.ok && half && list != nullptr && !list->metrics().anchored, outcome.detail + "; " + listState(list) + waited(half));
+                  actInJs("listBigAnchor", {0});
+                  if (list != nullptr) {
+                    list->scrollTo(0, false);
+                  }
+                  waitUntil([] { return !probeBool("list.bigAnchored") && bigList() != nullptr && bigList()->metrics().offset < 0.5 && listSettled(bigList()); },
+                            [done](bool) { done(); });
+                });
+          });
+    });
+  }
+
+  /** In the long list's cell for row `index`, its first view of type `View` (depth first), or null. */
+  template <typename View>
+  static View* inCell(size_t index) {
+    auto* list = bigList();
+    auto cell = list == nullptr ? nullptr : list->cellAt(index);
+    if (cell == nullptr) {
+      return nullptr;
+    }
+    std::function<View*(WinView&)> visit = [&visit](WinView& view) -> View* {
+      if (auto* found = dynamic_cast<View*>(&view)) {
+        return found;
+      }
+      for (const auto& child : view.children()) {
+        if (auto* found = visit(*child)) {
+          return found;
+        }
+      }
+      return nullptr;
+    };
+    return visit(*cell);
+  }
+
+  void checkListTapAcrossRecycle(Done done) {
+    // Pressed on row 1, then wheeled until row 1 left the list and its cell went to the pool (and may show another row),
+    // then released: not a tap, on any row. A click after it is one, on the row it lands on.
+    const std::string name = "list: a press held while the wheel scrolls its row out of the list ends without a tap; a click after it taps its row";
+    auto* list = bigList();
+    if (list != nullptr) {
+      list->scrollTo(0, false);
+    }
+    waitUntil(listStill(), [this, done, name](bool ready) {
+      auto* list = bigList();
+      auto cell = list == nullptr ? nullptr : list->cellAt(1);
+      if (cell == nullptr) {
+        record(name, false, "row 1 has no cell; " + listState(list));
+        done();
+        return;
+      }
+      const POINT point = pointIn(*cell, 0.5, 0.5);
+      const double taps = probeNumber("list.taps");
+      auto recycled = std::make_shared<bool>(false);
+      std::vector<MouseFrame> frames{{point, 0, {}}, {point, MOUSEEVENTF_LEFTDOWN, {}}};
+      for (int notch = 0; notch < 8; ++notch) {
+        frames.push_back({point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, -WHEEL_DELTA});
+      }
+      MouseFrame release{point, MOUSEEVENTF_LEFTUP, [recycled] { *recycled = bigList() != nullptr && bigList()->cellAt(1) == nullptr; }};
+      release.until = [still = listStill()] { return still() && bigList()->cellAt(1) == nullptr; };
+      frames.push_back(release);
+      mouseStep(name, std::move(frames), done, [this, name, ready, taps, recycled](Done next) {
+        // The click: the row in the middle of the list now, or the next tappable one after it.
+        auto* list = bigList();
+        const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+        auto target = static_cast<size_t>((metrics.firstVisible + metrics.lastVisible) / 2);
+        while (target % 50 == 0 || target % 50 == 10 || target % 50 == 25) {
+          ++target;
+        }
+        auto cell = list == nullptr ? nullptr : list->cellAt(target);
+        if (cell == nullptr) {
+          record(name, false, format("row %zu has no cell to click; ", target) + listState(list));
+          next();
+          return;
+        }
+        const POINT click = pointIn(*cell, 0.5, 0.5);
+        mouseStep(name, {{click, 0, {}}, {click, MOUSEEVENTF_LEFTDOWN, {}}, {click, MOUSEEVENTF_LEFTUP, {}}}, next,
+                  [this, name, ready, taps, recycled, target](Done next) {
+                    waitUntil([taps] { return probeNumber("list.taps") > taps; }, [this, name, ready, taps, recycled, target, next](bool tapped) {
+                      record(name,
+                             ready && *recycled && tapped && probeNumber("list.taps") == taps + 1 && probeNumber("list.tapped") == static_cast<double>(target),
+                             format("row 1 recycled before the release %s; taps %.0f -> %.0f, the last on row %.0f (the click was on row %zu); ",
+                                    *recycled ? "yes" : "no", taps, probeNumber("list.taps"), probeNumber("list.tapped"), target) +
+                                 listState(bigList()) + waited(tapped));
+                      next();
+                    });
+                  });
+      });
+    });
+  }
+
+  /** Whether the keyboard focus is on the long list's ScrollViewer. */
+  static bool focusOnList() {
+    auto* list = bigList();
+    if (list == nullptr) {
+      return false;
+    }
+    auto root = list->native().scroller.XamlRoot();
+    return root != nullptr && winrt::Microsoft::UI::Xaml::Input::FocusManager::GetFocusedElement(root) == list->native().scroller;
+  }
+
+  /** Wheel notches down over the long list, one at a time, until row `index` has no cell (at most `left`). */
+  void wheelUntilRecycled(const std::string& name, size_t index, int left, std::function<void(bool)> then) {
+    auto* list = bigList();
+    if (list == nullptr || list->cellAt(index) == nullptr || left == 0) {
+      then(list != nullptr && list->cellAt(index) == nullptr);
+      return;
+    }
+    const POINT point = pointIn(*list, 0.5, 0.5);
+    sendMouse({{point, 0, {}}, {point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, -WHEEL_DELTA}}, [this, name, index, left, then](Injection injection) {
+      if (!injected(name, injection)) {
+        then(false);
+        return;
+      }
+      waitUntil(listStill(), [this, name, index, left, then](bool) { wheelUntilRecycled(name, index, left - 1, then); });
+    });
+  }
+
+  void checkListFieldAcrossRecycle(Done done) {
+    // Typing in row 10's text field, then wheeling it out of the list: its cell goes to the pool (and shows another row
+    // later). What is typed then goes into no row's field.
+    const std::string name = "list: once the wheel scrolls the row with the focused text field out of the list, typing goes into no row, and focus is on the list";
+    // A few rows down: row 10 in view also in a short window.
+    auto* list = bigList();
+    if (list != nullptr) {
+      list->scrollTo(200, false);
+    }
+    waitUntil([still = listStill()] { return still() && inCell<margelo::nitro::renderer::HybridTextInput>(10) != nullptr; }, [this, done, name](bool ready) {
+      auto* field = inCell<margelo::nitro::renderer::HybridTextInput>(10);
+      if (field == nullptr) {
+        record(name, false, "row 10 has no text field; " + listState(bigList()));
+        done();
+        return;
+      }
+      actInJs("listTypedReset", {});
+      bringToFront();
+      const bool focused = field->focus();
+      const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+      postText(site, L"ab");
+      waitUntil([] { return probeString("list.typed").find("10:ab;") != std::string::npos; }, [this, done, name, ready, focused, site](bool typed) {
+        wheelUntilRecycled(name, 10, 30, [this, done, name, ready, focused, site, typed](bool recycled) {
+          const std::string before = probeString("list.typed");
+          const bool onList = focusOnList();
+          const auto requests = ListView::stats().refreshRequests;
+          postText(site, L"cd");
+          // F5 after the text: once the list saw it, the text before it was handled.
+          postKey(site, VK_F5);
+          waitUntil([requests] { return ListView::stats().refreshRequests > requests; },
+                    [this, done, name, ready, focused, typed, recycled, before, onList](bool handled) {
+                      const std::string after = probeString("list.typed");
+                      record(name, ready && focused && typed && recycled && handled && onList && after == before,
+                             format("field focused %s; typed into row 10 %s; row 10 recycled %s; focus on the list %s; the fields reported \"%s\" before, "
+                                    "\"%s\" after; ",
+                                    focused ? "yes" : "no", typed ? "yes" : "no", recycled ? "yes" : "no", onList ? "yes" : "no", before.c_str(), after.c_str()) +
+                                 listState(bigList()) + waited(handled));
+                      actInJs("listRefreshDone", {});
+                      waitUntil([] { return bigList() != nullptr && !bigList()->metrics().refreshShown; }, [done](bool) { done(); });
+                    });
+        });
+      });
+    });
+  }
+
+  void checkListTouch(Done done) {
+    // A vertical touch drag scrolls the list (Direct Manipulation); a sideways one on a row is the pan's around the list
+    // (the list's content leaves that axis to the app), and the list does not move.
+    // Without refreshControl: once the wheel was used, a RefreshContainer around the ScrollViewer keeps touch drags from
+    // panning it (WinUI; the same before the list's touch changes). Given back after the sideways drag.
+    const std::string name = "list: without refreshControl, a vertical touch drag scrolls the list";
+    actInJs("listBigRefresh", {0});
+    waitUntil([] { return bigList() != nullptr && !inRefreshContainer(*bigList()); }, [this, done, name](bool unwrapped) {
+      auto* list = bigList();
+      if (list != nullptr) {
+        list->scrollTo(0, false);
+      }
+      waitUntil(listStill(), [this, done, name, unwrapped](bool still) { listVerticalTouch(name, unwrapped && still, done); });
+    });
+  }
+
+  /**
+   The middle of a row of the long list in view whose middle is between `low` and `high` of the list's height, at `fx` of
+   its width: not one with a text field (every 50th from row 10), which would take a touch. The list's own point at
+   `fx`, (low + high) / 2 if there is none.
+   */
+  static POINT plainRowPoint(ListView& list, double fx, double low, double high) {
+    const auto metrics = list.metrics();
+    const LONG top = pointIn(list, fx, low).y;
+    const LONG bottom = pointIn(list, fx, high).y;
+    for (int64_t index = metrics.firstVisible; index >= 0 && index <= metrics.lastVisible; ++index) {
+      if (index % 50 == 10) {
+        continue;
+      }
+      if (auto row = list.cellAt(static_cast<size_t>(index)); row != nullptr) {
+        const POINT middle = pointIn(*row, fx, 0.5);
+        if (middle.y >= top && middle.y <= bottom) {
+          return middle;
+        }
+      }
+    }
+    return pointIn(list, fx, (low + high) / 2);
+  }
+
+  static bool inRefreshContainer(ListView& list) {
+    const auto parent = winrt::Microsoft::UI::Xaml::Media::VisualTreeHelper::GetParent(list.native().scroller);
+    return parent != nullptr && parent.try_as<winrt::Microsoft::UI::Xaml::Controls::RefreshContainer>() != nullptr;
+  }
+
+  void listVerticalTouch(const std::string& name, bool ready, Done done) {
+    auto* list = bigList();
+    if (list == nullptr) {
+      record(name, false, "no list");
+      done();
+      return;
+    }
+    // From a row in the lower half, room for the drag up within the window.
+    const POINT from = plainRowPoint(*list, 0.5, 0.5, 0.8);
+    const std::string pans = probeString("list.pan");
+    gestureStep(name, pointerScript(PT_TOUCH, {from}, {0, -pixels(200)}, 0, 12), [this, done] { checkListSidewaysTouch(done); }, [this, name, ready, pans](Done next) {
+      waitUntil(listStill(), [this, name, ready, next, pans](bool still) {
+        auto* list = bigList();
+        record(name, ready && still && list != nullptr && list->metrics().offset > 50,
+               format("pan states \"%s\"; ", appended("list.pan", pans).c_str()) + listState(list) + waited(still));
+        next();
+      });
+    });
+  }
+
+  void checkListSidewaysTouch(Done done) {
+    const std::string name = "list: without refreshControl, a sideways touch drag on a row of the vertical list goes to the pan around the list, which begins and ends";
+    // refreshControl back once the drag is over (checkListTouch).
+    Done restore = [this, done] {
+      actInJs("listBigRefresh", {1});
+      waitUntil([] { return bigList() != nullptr && inRefreshContainer(*bigList()) && listSettled(bigList()); }, [done](bool) { done(); });
+    };
+    auto* list = bigList();
+    if (list == nullptr) {
+      record(name, false, "no list");
+      restore();
+      return;
+    }
+    const double offset = list->metrics().offset;
+    const std::string before = probeString("list.pan");
+    gestureStep(name, pointerScript(PT_TOUCH, {plainRowPoint(*list, 0.3, 0.3, 0.7)}, {pixels(160), 0}, 0, 12), restore, [this, name, offset, before](Done next) {
+      waitUntil([before] { return appended("list.pan", before).find("ended") != std::string::npos; }, [this, name, offset, before, next](bool ended) {
+        auto* list = bigList();
+        const std::string states = appended("list.pan", before);
+        record(name, ended && states.rfind("began", 0) == 0 && list != nullptr && std::abs(list->metrics().offset - offset) < 0.5,
+               format("pan states \"%s\"; list offset %.1f -> %.1f", states.c_str(), offset, list == nullptr ? 0.0 : list->metrics().offset) + waited(ended));
+        next();
+      });
+    });
+  }
+
+  void checkListPooledAnimations(Done done) {
+    // An animated insert at the top, and a jump away while its fades and slides run: the cells that go back to their
+    // pools stop animating (they would fade or slide the rows they show next).
+    HybridAnimator::overrideAnimationsEnabled(true);
+    auto* list = bigList();
+    if (list != nullptr) {
+      list->scrollTo(0, false);
+    }
+    waitUntil(listStill(), [this, done](bool top) {
+      const double count = probeNumber("list.count");
+      const auto before = ListView::stats();
+      auto seen = std::make_shared<std::pair<bool, size_t>>(false, 0);
+      const auto error = actInJs("listInsert", {2});
+      waitUntil(
+          [count, before, seen] {
+            auto* list = bigList();
+            if (list == nullptr || list->metrics().items != count + 1 || ListView::stats().animations == before.animations) {
+              return false;
+            }
+            // Caught while they run: the jump goes now, in this turn.
+            seen->first = ListView::stats().animationsRunning > 0;
+            list->scrollTo(list->metrics().maxOffset / 2, false);
+            seen->second = list->metrics().pooledAnimating;
+            return true;
+          },
+          [this, done, top, count, seen, error](bool inserted) {
+            record("list: a jump away while an animated insert runs leaves no fade or slide running on the cells that went back to their pools",
+                   top && inserted && seen->first && seen->second == 0 && error.empty(),
+                   format("insert animating at the jump %s; %zu animations on pooled cells; ", seen->first ? "yes" : "no", seen->second) + listState(bigList()) +
+                       error + waited(inserted));
+            auto* list = bigList();
+            if (list != nullptr) {
+              list->scrollTo(0, false);
+            }
+            waitUntil(listStill(), [this, done, count](bool) {
+              listChange("listRemove", {2}, count, [] { return cellText(2).find("Row 2 ") != std::string::npos; }, [done](bool, size_t, size_t) { done(); });
+            });
+          });
+    });
+  }
+
+  void checkListReparent(Done done) {
+    // refreshControl taken away and given back: the ScrollViewer moves out of the RefreshContainer and into a new one, and
+    // keeps its offset and the keyboard focus.
+    auto* list = bigList();
+    const double target = list == nullptr ? 0 : std::floor(list->metrics().maxOffset * 0.3);
+    if (list != nullptr) {
+      list->scrollTo(target, false);
+    }
+    waitUntil(listStill(), [this, done, target](bool ready) {
+      const bool focused = focusList();
+      const auto step = [this, target](double on, std::function<void(bool, std::string)> then) {
+        const auto before = ListView::stats();
+        actInJs("listBigRefresh", {on});
+        waitUntil(
+            [before, target] {
+              auto* list = bigList();
+              return ListView::stats().reparents > before.reparents && list != nullptr && std::abs(list->metrics().offset - target) < 1 && listSettled(list) &&
+                     focusOnList();
+            },
+            [then, target](bool met) {
+              auto* list = bigList();
+              then(met, format("offset %.1f (was %.1f), focus on the list %s", list == nullptr ? 0.0 : list->metrics().offset, target,
+                               focusOnList() ? "yes" : "no"));
+            });
+      };
+      step(0, [this, done, step, ready, focused](bool removed, std::string removedText) {
+        step(1, [this, done, ready, focused, removed, removedText](bool added, std::string addedText) {
+          record("list: taking refreshControl away and giving it back moves the list out of its RefreshContainer and into a new one, keeping its offset and focus",
+                 ready && focused && removed && added, "without: " + removedText + "; with it again: " + addedText);
+          auto* list = bigList();
+          if (list != nullptr) {
+            list->scrollTo(0, false);
+          }
+          waitUntil(listStill(), [done](bool) { done(); });
+        });
+      });
+    });
+  }
+
+  /** The long list's rows in view with a picture show the right one (red in rows 25, 125, ..., blue in rows 75, 175, ...). */
+  static std::string picturesProblem() {
+    auto* list = bigList();
+    if (list == nullptr) {
+      return "no list";
+    }
+    const auto metrics = list->metrics();
+    for (int64_t index = metrics.firstVisible; index >= 0 && index <= metrics.lastVisible; ++index) {
+      if (index % 50 != 25) {
+        continue;
+      }
+      auto* image = inCell<HybridImageView>(static_cast<size_t>(index));
+      if (image == nullptr || !image->hasLoadedImage()) {
+        return format("row %lld shows no picture", static_cast<long long>(index));
+      }
+      const auto pixels = shownPixels(*image);
+      const bool red = index % 100 == 25;
+      // Premultiplied BGRA.
+      if (pixels.size() < 4 || pixels[0] != (red ? 0 : 255) || pixels[2] != (red ? 255 : 0)) {
+        return format("row %lld shows %s", static_cast<long long>(index),
+                      pixels.size() < 4 ? "no pixels" : format("BGRA %u,%u,%u,%u, not %s", pixels[0], pixels[1], pixels[2], pixels[3], red ? "red" : "blue").c_str());
+      }
+    }
+    return "";
   }
 
   // ------------------------------------------------------------------------------------------- Images
@@ -7770,6 +10514,7 @@ private:
     checkExitCancelledNetworking();
     checkNetworkingReleased();
     checkImagesReleased();
+    checkListsReleased();
     report();
     AppHost::setExitCode(failures() == 0 ? 0 : 2);
   }
@@ -7819,6 +10564,15 @@ private:
     const size_t live = networking::diagnostics::liveFetchTasks();
     record("teardown: no networking worker thread is left running and no request is alive", workers == 0 && live == 0,
            format("workers %zu, live requests %zu", workers, live));
+  }
+
+  /** The runtime is gone: every list cell went with it, and no list animation still runs. */
+  void checkListsReleased() {
+    const auto stats = margelo::nitro::renderer::HybridListView::stats();
+    record("teardown: every list cell was released and no list animation is left running", stats.cellsLive == 0 && stats.animationsRunning == 0,
+           format("cells created %zu, live %zu; list animations %zu, running %zu; ", stats.cellsCreated, stats.cellsLive, stats.animations, stats.animationsRunning) +
+               format("fills queued %zu, run %zu, %zu at normal priority, longest wait %.1f ms", stats.deferredFills, stats.fillsRun, stats.urgentFills,
+                      stats.longestFillWaitMicroseconds / 1000));
   }
 
   size_t failures() const {

@@ -1,4 +1,5 @@
 #include "NativeElement.hpp"
+#include "ScrollFollow.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUIRenderer/HybridScrollView.hpp>
 #include <NitroUIRenderer/HybridScrollViewContent.hpp>
@@ -15,9 +16,20 @@ struct ScrollHandlers {
   mux::UIElement::PointerPressed_revoker pressed;
 };
 
-/** A scroll view's own ScrollViewer (its content is the view's panel), not one inside a control such as a text box. */
+/** What marks a list's content Canvas (markListContent). */
+constexpr wchar_t kListContentTag[] = L"NitroListContent";
+
+/**
+ A scroll view's own ScrollViewer (its content is the view's panel) or a list's (its content is the marked Canvas), not
+ one inside a control such as a text box.
+ */
 bool isScrollView(const controls::ScrollViewer& viewer) {
-  return viewer.Content().try_as<winrt::NitroWin::NitroPanel>() != nullptr;
+  const auto content = viewer.Content();
+  if (content.try_as<winrt::NitroWin::NitroPanel>() != nullptr) {
+    return true;
+  }
+  const auto canvas = content.try_as<controls::Canvas>();
+  return canvas != nullptr && winrt::unbox_value_or<winrt::hstring>(canvas.Tag(), L"") == kListContentTag;
 }
 
 /** Whether a ScrollViewer around `element` scrolls along that axis. */
@@ -32,9 +44,12 @@ bool ancestorScrolls(const mux::DependencyObject& element, bool horizontal) {
   return false;
 }
 
-void followContent(const controls::ScrollViewer& viewer);
+} // namespace
 
-/** The scroll views inside `element` follow again: whether `element` scrolls along an axis changed. */
+void markListContent(const controls::Canvas& content) {
+  content.Tag(winrt::box_value(winrt::hstring(kListContentTag)));
+}
+
 void followDescendants(const mux::DependencyObject& element) {
   const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(element);
   for (int32_t index = 0; index < count; ++index) {
@@ -48,11 +63,12 @@ void followDescendants(const mux::DependencyObject& element) {
 }
 
 /**
- An axis scrolls when the content is larger than the view along it, as UIScrollView does. An axis with nothing to scroll
- does not take touch drags when no scroll view around this one scrolls along it: the content's manipulation along that
- axis is the app's, not Direct Manipulation's, so the pointer stays with a pan recognizer around the scroll view (a
- sideways drag in a vertical list), as on iOS. When a scroll view around it does scroll along that axis, the drag is
- Direct Manipulation's, which chains it to that one (a vertical drag on a carousel in a feed scrolls the feed).
+ An axis scrolls when the content is larger than the view along it, as UIScrollView does (a list's too). An axis with
+ nothing to scroll does not take touch drags when no scroll view around this one scrolls along it: the content's
+ manipulation along that axis is the app's, not Direct Manipulation's, so the pointer stays with a pan recognizer around
+ the scroll view (a sideways drag in a vertical list), as on iOS. When a scroll view around it does scroll along that
+ axis, the drag is Direct Manipulation's, which chains it to that one (a vertical drag on a carousel in a feed scrolls
+ the feed).
  */
 void followContent(const controls::ScrollViewer& viewer) {
   const bool horizontal = viewer.ScrollableWidth() > 0.5;
@@ -73,8 +89,6 @@ void followContent(const controls::ScrollViewer& viewer) {
     }
   }
 }
-
-} // namespace
 
 HybridScrollView::HybridScrollView() : WinView(Kind::Scroll) {
   auto scroller = _native->scroller;

@@ -23,25 +23,31 @@ struct NitroAutomationPeer : peers::FrameworkElementAutomationPeerT<NitroAutomat
   explicit NitroAutomationPeer(winrt::NitroWin::NitroPanel const& panel) : Base(panel), _panel(panel) {}
 
   peers::AutomationControlType GetAutomationControlTypeCore() const {
+    if (listItem()) {
+      return peers::AutomationControlType::ListItem;
+    }
     return tappable() ? peers::AutomationControlType::Button : peers::AutomationControlType::Group;
   }
   winrt::hstring GetClassNameCore() const {
     return L"NitroUI.View";
   }
   winrt::hstring GetLocalizedControlTypeCore() const {
+    if (listItem()) {
+      return L"list item";
+    }
     return tappable() ? L"button" : L"group";
   }
   winrt::hstring GetNameCore() const {
-    if (auto* view = owner(); view != nullptr && view->isTappable()) {
+    if (auto* view = owner(); view != nullptr && (view->isTappable() || listItem())) {
       return winrt::to_hstring(view->accessibleText());
     }
     return {};
   }
   bool IsControlElementCore() const {
-    return tappable();
+    return tappable() || listItem();
   }
   bool IsContentElementCore() const {
-    return tappable();
+    return tappable() || listItem();
   }
   winrt::Windows::Foundation::IInspectable GetPatternCore(peers::PatternInterface const& pattern) {
     if (pattern == peers::PatternInterface::Invoke && tappable()) {
@@ -72,6 +78,10 @@ struct NitroAutomationPeer : peers::FrameworkElementAutomationPeerT<NitroAutomat
   }
 
 private:
+  bool listItem() const {
+    auto panel = _panel.get();
+    return panel != nullptr && winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(panel)->listItem;
+  }
   bool tappable() const {
     auto* view = owner();
     return view != nullptr && view->isTappable();
