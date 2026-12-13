@@ -9631,7 +9631,9 @@ private:
 
   /** The colors down a column of the composed window at client x `x`, from client y `top` to `bottom`. */
   static std::vector<uint32_t> composedColumn(int x, int top, int bottom) {
-    const auto pixels = printClient(AppHost::rootWindow()->native().hwnd);
+    return composedColumn(printClient(AppHost::rootWindow()->native().hwnd), x, top, bottom);
+  }
+  static std::vector<uint32_t> composedColumn(const ClientPixels& pixels, int x, int top, int bottom) {
     std::vector<uint32_t> column;
     for (int y = top; y < bottom; ++y) {
       column.push_back(pixels.at(x, y));
@@ -9694,6 +9696,178 @@ private:
     return shift.matched ? std::abs(shift.shift) : -1;
   }
 
+  /** One frame of a pull traced with NITRO_WINDOWS_SELF_TEST_PULL_FRAMES (PullMarkers), in client pixels, positive down. */
+  struct PullFrame {
+    double at = 0;
+    double pull = 0;
+    double net = 0;
+    ColumnShift rows;
+  };
+
+  /**
+   NITRO_WINDOWS_SELF_TEST_PULL_FRAMES=1: two markers that trace a pull frame by frame, to tell what moves the rows. One
+   in the list's content Canvas, which WinUI's pull translates (with anything else that moves the ScrollViewer's content
+   as a whole), and one in the rows' window Canvas inside it, which the list translates back while it holds the rows
+   (holdRowsAgainstPull). Each is a magenta box in a white frame, read from the composed window to a fraction of a pixel
+   by the white-to-magenta blend at its edges. Per frame: `pull`, how far the content marker moved (the pull as the
+   compositor drew it); `net`, how far the window marker moved (where the rows are); `counter`, their difference (the
+   list's opposite translation as drawn); and `rows`, the rows' shift (columnShift) in the same shot. Diagnostic only:
+   the markers are a child of each Canvas, so a mounted count read meanwhile counts one more.
+   */
+  struct PullMarkers {
+    winrt::Microsoft::UI::Xaml::Controls::Panel content{nullptr};
+    winrt::Microsoft::UI::Xaml::Controls::Panel window{nullptr};
+    winrt::Microsoft::UI::Xaml::Controls::Border onContent{nullptr};
+    winrt::Microsoft::UI::Xaml::Controls::Border onWindow{nullptr};
+    int contentX = 0;
+    int windowX = 0;
+    int top = 0;
+    int bottom = 0;
+    double contentStart = 0;
+    double windowStart = 0;
+    std::vector<PullFrame> frames;
+  };
+
+  /** Markers for a pull at the top of `list` (they go where its top shows at offset 0), null unless asked for. */
+  static std::shared_ptr<PullMarkers> pullMarkers(ListView& list, int most) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    if (env(L"NITRO_WINDOWS_SELF_TEST_PULL_FRAMES").empty()) {
+      return nullptr;
+    }
+    auto scroller = list.native().scroller;
+    auto content = scroller.Content().try_as<xaml::Controls::Panel>();
+    if (content == nullptr || content.Children().Size() == 0) {
+      return nullptr;
+    }
+    auto window = content.Children().GetAt(0).try_as<xaml::Controls::Panel>();
+    if (window == nullptr) {
+      return nullptr;
+    }
+    auto markers = std::make_shared<PullMarkers>();
+    markers->content = content;
+    markers->window = window;
+    const double width = scroller.ActualWidth();
+    const double top = scroller.ActualHeight() * 0.3;
+    const auto origin = window.TransformToVisual(content).TransformPoint({0, 0});
+    const auto box = [](const xaml::Controls::Panel& parent, double x, double y) {
+      xaml::Controls::Border marker;
+      marker.Width(10);
+      marker.Height(16);
+      marker.Background(xaml::Media::SolidColorBrush(winrt::Windows::UI::Color{255, 255, 0, 255}));
+      marker.BorderBrush(xaml::Media::SolidColorBrush(winrt::Windows::UI::Color{255, 255, 255, 255}));
+      marker.BorderThickness(xaml::Thickness{3, 3, 3, 3});
+      marker.IsHitTestVisible(false);
+      xaml::Controls::Canvas::SetLeft(marker, x);
+      xaml::Controls::Canvas::SetTop(marker, y);
+      parent.Children().Append(marker);
+      return marker;
+    };
+    markers->onContent = box(content, width * 0.03, top);
+    markers->onWindow = box(window, width * 0.07 - origin.X, top - origin.Y);
+    const HWND hwnd = AppHost::rootWindow()->native().hwnd;
+    POINT contentAt = screenPoint(scroller, hwnd, {static_cast<float>(width * 0.03 + 5), static_cast<float>(top + 8)});
+    POINT windowAt = screenPoint(scroller, hwnd, {static_cast<float>(width * 0.07 + 5), static_cast<float>(top + 8)});
+    ScreenToClient(hwnd, &contentAt);
+    ScreenToClient(hwnd, &windowAt);
+    markers->contentX = contentAt.x;
+    markers->windowX = windowAt.x;
+    markers->top = std::max(0, static_cast<int>(contentAt.y) - most - static_cast<int>(pixels(16)));
+    markers->bottom = static_cast<int>(contentAt.y) + most + static_cast<int>(pixels(16));
+    return markers;
+  }
+
+  /** The centre of a marker down client column `x` of `shot`, between `top` and `bottom`; NaN where none shows. */
+  static double markerCentre(const ClientPixels& shot, int x, int top, int bottom) {
+    // How magenta against white: 1 inside the box, 0 on its white frame, the share of magenta on the blended edges.
+    const auto weight = [&](int y) {
+      const uint32_t color = shot.at(x, y);
+      const int red = (color >> 16) & 0xff;
+      const int green = (color >> 8) & 0xff;
+      const int blue = color & 0xff;
+      return std::clamp((std::min(red, blue) - green) / 255.0, 0.0, 1.0);
+    };
+    int peak = -1;
+    for (int y = top; y < bottom; ++y) {
+      if (weight(y) > 0.9) {
+        peak = y;
+        break;
+      }
+    }
+    if (peak < 0) {
+      return std::nan("");
+    }
+    int first = peak;
+    while (first > top && weight(first - 1) > 0.02) {
+      --first;
+    }
+    double sum = 0;
+    double moment = 0;
+    for (int y = first; y < bottom && (y <= peak || weight(y) > 0.02); ++y) {
+      sum += weight(y);
+      moment += weight(y) * (y + 0.5);
+    }
+    return moment / sum;
+  }
+
+  /** Whether both markers show (true without markers), and where they are now as their place before the pull. */
+  static bool pullMarkersShown(const std::shared_ptr<PullMarkers>& markers) {
+    if (markers == nullptr) {
+      return true;
+    }
+    const auto shot = printClient(AppHost::rootWindow()->native().hwnd);
+    markers->contentStart = markerCentre(shot, markers->contentX, markers->top, markers->bottom);
+    markers->windowStart = markerCentre(shot, markers->windowX, markers->top, markers->bottom);
+    return !std::isnan(markers->contentStart) && !std::isnan(markers->windowStart);
+  }
+
+  /** The rows' column in a shot, and with markers, the frame traced from the same shot. */
+  static std::vector<uint32_t> tracedColumn(const std::shared_ptr<PullMarkers>& markers, const std::vector<uint32_t>& before, POINT upper, POINT lower,
+                                            int most, ColumnMotion& motion) {
+    const auto shot = printClient(AppHost::rootWindow()->native().hwnd);
+    auto column = composedColumn(shot, upper.x, upper.y, lower.y);
+    const auto shift = columnShift(before, column, most);
+    motion.add(shift);
+    if (markers != nullptr) {
+      markers->frames.push_back({clockMs(), markerCentre(shot, markers->contentX, markers->top, markers->bottom) - markers->contentStart,
+                                 markerCentre(shot, markers->windowX, markers->top, markers->bottom) - markers->windowStart, shift});
+    }
+    return column;
+  }
+
+  /**
+   The traced frames, one NITRO_PULL_FRAME line each, with the time from the press and where the touch was then
+   (`injection`'s frames: the press, `moveFrames` moves, `restFrames` still, the lift); the markers go.
+   */
+  static void printPullFrames(const std::shared_ptr<PullMarkers>& markers, const char* check, const Injection& injection, int moveFrames, int restFrames) {
+    if (markers == nullptr) {
+      return;
+    }
+    const auto& sent = injection.sent;
+    const double pressed = sent.empty() ? 0 : sent.front();
+    const auto phase = [&](double at) {
+      const size_t lift = static_cast<size_t>(moveFrames + restFrames + 1);
+      if (sent.size() <= lift || at < sent.front()) {
+        return "before";
+      }
+      if (at < sent[static_cast<size_t>(moveFrames)]) {
+        return "moving";
+      }
+      return at < sent[lift] ? "still" : "lifted";
+    };
+    for (const auto& frame : markers->frames) {
+      std::printf("NITRO_PULL_FRAME %s t=%.0f %s pull=%.2f net=%.2f counter=%.2f rows=%d%s\n", check, frame.at - pressed, phase(frame.at), frame.pull, frame.net,
+                  frame.net - frame.pull, frame.rows.shift, frame.rows.matched ? "" : " unmatched");
+    }
+    std::fflush(stdout);
+    for (const auto& [parent, marker] : {std::pair{markers->content, markers->onContent}, std::pair{markers->window, markers->onWindow}}) {
+      uint32_t at = 0;
+      if (parent.Children().IndexOf(marker, at)) {
+        parent.Children().RemoveAt(at);
+      }
+    }
+    markers->frames.clear();
+  }
+
   void checkListPullWithoutRefresh(Done done) {
     // At the top without refreshControl, a touch drag down well past WinUI's pull threshold. The RefreshContainer kept for
     // a refresh control given back still pulls the ScrollViewer's content and asks for a refresh past 0.8 of its
@@ -9712,10 +9886,12 @@ private:
       return;
     }
     list->scrollTo(0, false);
-    waitUntil(listStill(), [this, done, name](bool top) {
+    auto markers = pullMarkers(*list, static_cast<int>(pixels(std::max(120.0, list->metrics().pullSize + 20))));
+    waitUntil([still = listStill(), markers] { return still() && pullMarkersShown(markers); }, [this, done, name, markers](bool top) {
       auto* list = bigList();
       if (list == nullptr) {
         record(name, false, "no list");
+        printPullFrames(markers, "", {}, 0, 0);
         done();
         return;
       }
@@ -9749,11 +9925,11 @@ private:
       auto seen = std::make_shared<Seen>();
       auto sample = std::make_shared<std::function<void()>>();
       std::weak_ptr<std::function<void()>> weakSample = sample;
-      *sample = [weakSample, seen, before, upper, lower, most] {
+      *sample = [weakSample, seen, before, upper, lower, most, markers] {
         if (!seen->sampling) {
           return;
         }
-        seen->motion.add(columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
+        tracedColumn(markers, before, upper, lower, most, seen->motion);
         ++seen->samples;
         if (auto* list = bigList()) {
           seen->indicator = seen->indicator || list->metrics().refreshShown;
@@ -9768,7 +9944,7 @@ private:
       (*sample)();
       gestureStep(
           name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), done,
-          [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, lengthGiven](Done next) {
+          [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, lengthGiven, markers](Done next) {
             // The rows where they were before the drag, the list still, and WinUI's request in (it comes as the
             // tracker leaves the interaction, after the lift).
             auto back = std::make_shared<int>(-1);
@@ -9777,8 +9953,9 @@ private:
               auto* list = bigList();
               return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving;
             };
-            auto finish = [this, name, top, metrics, stats, refreshes, seen, sample, back, next, length, lengthGiven](bool still) {
+            auto finish = [this, name, top, metrics, stats, refreshes, seen, sample, back, next, length, lengthGiven, markers](bool still) {
               seen->sampling = false;
+              printPullFrames(markers, "without", _injection, 40, 30);
               auto* list = bigList();
               const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
               const auto after = ListView::stats();
@@ -9828,10 +10005,12 @@ private:
       return;
     }
     list->scrollTo(0, false);
-    waitUntil(listStill(), [this, done, name](bool top) {
+    auto markers = pullMarkers(*list, static_cast<int>(pixels(std::max(120.0, list->metrics().pullSize + 20))));
+    waitUntil([still = listStill(), markers] { return still() && pullMarkersShown(markers); }, [this, done, name, markers](bool top) {
       auto* list = bigList();
       if (list == nullptr) {
         record(name, false, "no list");
+        printPullFrames(markers, "", {}, 0, 0);
         done();
         return;
       }
@@ -9856,11 +10035,11 @@ private:
       auto seen = std::make_shared<Seen>();
       auto sample = std::make_shared<std::function<void()>>();
       std::weak_ptr<std::function<void()>> weakSample = sample;
-      *sample = [weakSample, seen, before, upper, lower, most] {
+      *sample = [weakSample, seen, before, upper, lower, most, markers] {
         if (!seen->sampling) {
           return;
         }
-        seen->motion.add(columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
+        tracedColumn(markers, before, upper, lower, most, seen->motion);
         ++seen->samples;
         if (auto* list = bigList()) {
           seen->indicator = seen->indicator || list->metrics().refreshShown;
@@ -9873,7 +10052,7 @@ private:
       };
       (*sample)();
       gestureStep(name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), done,
-                  [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length](Done next) {
+                  [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, markers](Done next) {
                     // The refresh JS was asked for, running and shown.
                     waitUntil(
                         [stats, refreshes] {
@@ -9881,7 +10060,7 @@ private:
                           return ListView::stats().refreshCalls > stats.refreshCalls && probeNumber("list.refreshes") > refreshes && probeBool("list.refreshing") &&
                                  list != nullptr && list->metrics().refreshShown;
                         },
-                        [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, next](bool started) {
+                        [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, next, markers](bool started) {
                           const auto calls = ListView::stats().refreshCalls - stats.refreshCalls;
                           const double jsCalls = probeNumber("list.refreshes") - refreshes;
                           actInJs("listRefreshDone", {});
@@ -9893,8 +10072,9 @@ private:
                                 return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving && !list->metrics().refreshShown &&
                                        !probeBool("list.refreshing");
                               },
-                              [this, name, top, metrics, seen, sample, back, calls, jsCalls, length, started, next](bool ended) {
+                              [this, name, top, metrics, seen, sample, back, calls, jsCalls, length, started, next, markers](bool ended) {
                                 seen->sampling = false;
+                                printPullFrames(markers, "givenBack", _injection, 40, 30);
                                 auto* list = bigList();
                                 const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
                                 // The pull moves the content by up to the visualizer's height: at least 0.4 of it.
