@@ -1480,7 +1480,8 @@ void HybridListView::viewChanged(double x, double y, bool final) {
         _pendingOffset.reset();
         resolveFold(main);
         _offset = main;
-        if (!foldAtStart()) {
+        // A final from before the user's input (its first frame not shown yet): no scroll of its own before that motion.
+        if (!foldAtStart(!inputAhead)) {
           syncVisibleCells();
         }
       }
@@ -1498,14 +1499,16 @@ void HybridListView::viewChanged(double x, double y, bool final) {
     // The ScrollViewer went to the end (End, a fling, a scroll bar drag to the bottom); the rows measured on the way
     // moved it, by more than a viewport too (End from the top binds rows all the way). The view goes to the end the
     // content has now.
-    if (final && _headingToEnd) {
+    // Not at a final from before the user's input (Home or End, its first frame not shown yet): the key's own motion
+    // has not started, and its own final event goes there.
+    if (final && _headingToEnd && !inputAhead) {
       _headingToEnd = false;
       if (!_anchorId.has_value() && std::abs(_offset - maxOffset()) > 0.5) {
         scrollProgrammatically(maxOffset());
         syncVisibleCells();
       }
     }
-    if (final && _headingToStart) {
+    if (final && _headingToStart && !inputAhead) {
       _headingToStart = false;
       if (!_anchorId.has_value() && _offset > 0.5) {
         foldShift(false, "Home or a scroll bar reached the start");

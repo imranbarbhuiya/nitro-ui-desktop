@@ -1045,6 +1045,7 @@ public:
         {"listRestCheckDuringInput", [this](Done done) { checkListRestCheckDuringInput(std::move(done)); }},
         {"listWallFoldAfterReversal", [this](Done done) { checkListWallFoldAfterReversal(std::move(done)); }},
         {"listWheelDownAtWall", [this](Done done) { checkListWheelDownAtWall(std::move(done)); }},
+        {"listStaleFinalBeforeKey", [this](Done done) { checkListStaleFinalBeforeKey(std::move(done)); }},
         {"listUnmountMidGesture", [this](Done done) { checkListUnmountMidGesture(std::move(done)); }},
         {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
         {"listNotchChanges", [this](Done done) { checkListNotchChanges(std::move(done)); }},
@@ -7426,6 +7427,94 @@ private:
                   done();
                 });
           });
+    });
+  }
+
+  void checkListStaleFinalBeforeKey(Done done) {
+    // Home, then End, pressed on the scene list with a final ViewChanged from a motion before the key delivered after the
+    // key's input and before its first frame (a KeyDown handler added after the list's sends it). That event must not run
+    // the key's heading (Home: the fold and a scroll to the start; End: a scroll to the end) ahead of the key's own motion:
+    // no scroll from the list between it and the motion's first frame. The key's own motion then goes all the way.
+    const std::string name = "list: a final ViewChanged from before Home's or End's first frame does not scroll ahead of the key's motion, and the key "
+                             "still takes the list to the start or the end";
+    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
+      auto* list = listOfCount(302);
+      if (list == nullptr) {
+        record(name, false, "no list; " + error);
+        done();
+        return;
+      }
+      namespace mux = winrt::Microsoft::UI::Xaml;
+      struct Seen {
+        bool watching = false;
+        int stale = 0;
+        /** The list's scrolls and folds from the stale final event to the key's first frame, for Home then End. */
+        std::string between[2];
+        int key = 0;
+        winrt::Windows::Foundation::IInspectable handler{nullptr};
+      };
+      auto seen = std::make_shared<Seen>();
+      std::weak_ptr<Seen> weak = seen;
+      ListView::setTrace([weak](const ListView& from, const std::string& line) {
+        auto seen = weak.lock();
+        if (seen == nullptr || !seen->watching || &from != listOfCount(302)) {
+          return;
+        }
+        if (line.starts_with("changing to")) {
+          seen->watching = false;
+        } else if (line.starts_with("scroll ") || line.starts_with("fold")) {
+          seen->between[seen->key] += " [" + line + "]";
+        }
+      });
+      auto scroller = list->native().scroller;
+      seen->handler = winrt::box_value(mux::Input::KeyEventHandler([weak](auto&&, mux::Input::KeyRoutedEventArgs const& args) {
+        auto seen = weak.lock();
+        auto* list = listOfCount(302);
+        const auto key = args.Key();
+        if (seen == nullptr || list == nullptr || (key != winrt::Windows::System::VirtualKey::Home && key != winrt::Windows::System::VirtualKey::End)) {
+          return;
+        }
+        // The previous motion's final event, after the key's input and before its first frame.
+        ++seen->stale;
+        seen->watching = true;
+        list->viewChanged(0, list->metrics().offset, true);
+      }));
+      scroller.AddHandler(mux::UIElement::KeyDownEvent(), seen->handler, true);
+      bringToFront();
+      clearTextFocus();
+      const bool focused = scroller.Focus(mux::FocusState::Keyboard);
+      const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+      postKey(site, VK_HOME);
+      const auto still = [](bool start) {
+        return [start] {
+          auto* list = listOfCount(302);
+          if (list == nullptr) {
+            return true;
+          }
+          const auto metrics = list->metrics();
+          return listSettled(list) && !metrics.moving && !metrics.pending && (start ? metrics.offset <= 0.5 && metrics.shift == 0 : metrics.offset >= metrics.maxOffset - 0.5);
+        };
+      };
+      waitUntil(still(true), [this, done, name, shown, error, ready, seen, focused, site, scroller, still](bool atStart) {
+        auto* list = listOfCount(302);
+        const auto home = list == nullptr ? ListView::Metrics{} : list->metrics();
+        seen->key = 1;
+        postKey(site, VK_END);
+        waitUntil(still(false), [this, done, name, shown, error, ready, seen, focused, scroller, atStart, home](bool atEnd) {
+          ListView::setTrace(nullptr);
+          scroller.RemoveHandler(winrt::Microsoft::UI::Xaml::UIElement::KeyDownEvent(), seen->handler);
+          auto* list = listOfCount(302);
+          const auto end = list == nullptr ? ListView::Metrics{} : list->metrics();
+          record(name,
+                 shown && ready && focused && seen->stale == 2 && seen->between[0].empty() && seen->between[1].empty() && atStart && atEnd,
+                 format("%d stale final events; Home: %s, then at %.1f with a shift of %.1f; End: %s, then at %.1f of %.1f; ", seen->stale,
+                        seen->between[0].empty() ? "no scroll before its first frame" : ("before its first frame:" + seen->between[0]).c_str(), home.offset,
+                        home.shift, seen->between[1].empty() ? "no scroll before its first frame" : ("before its first frame:" + seen->between[1]).c_str(),
+                        end.offset, end.maxOffset) +
+                     listState(list) + error + (focused ? "" : " (the list did not take the focus)") + waited(ready && atStart && atEnd));
+          done();
+        });
+      });
     });
   }
 
