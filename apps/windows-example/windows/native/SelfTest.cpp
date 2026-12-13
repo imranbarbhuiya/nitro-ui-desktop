@@ -7131,14 +7131,27 @@ private:
     });
   }
 
+  /** What checkListQuietChecksInARow saw at each step. */
+  struct QuietSteps {
+    int step = 0;
+    ListView::Metrics waiting;
+    int afterFrame = -2;
+    ListView::Metrics stalled;
+    int afterIntermediate = -2;
+    ListView::Metrics mid;
+    ListView::Stats during;
+    ListView::Metrics ended;
+  };
+
   void checkListQuietChecksInARow(Done done) {
     // The list's handlers driven in the order a slow machine delivers them: the wheel's input, then no frame for three rest
-    // checks (450 ms), then the motion's first frame, then a stall of one rest check in the middle of the motion. Only rest
-    // checks in a row with no view event between them end a motion: the stall is the first of a new count, and the
-    // motion goes on to its final ViewChanged. (Ended there, a fold at rest could scroll inside the motion, or the next
-    // snapshot fold instead of keeping the shift.)
+    // checks (450 ms), then the motion's first frame, then a stall of one rest check, an intermediate ViewChanged, and
+    // another stall. Only rest checks in a row with no view event between them end a motion: each stall is the first of a
+    // new count, and the motion goes on to its final ViewChanged. (Ended there, a fold at rest could scroll inside the
+    // motion, or the next snapshot fold instead of keeping the shift.) Each step runs on the list's trace line for the rest
+    // check it follows (queued right after it, before the next can come), not on a poll a stall could make miss it.
     const std::string name = "list: a motion ends at rest only after rest checks in a row with no view event between them: three quiet checks before its "
-                             "first frame and a stall after it do not end it";
+                             "first frame, a stall after it, and an intermediate ViewChanged do not end it";
     middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
       auto* list = listOfCount(302);
       if (list == nullptr) {
@@ -7146,54 +7159,71 @@ private:
         done();
         return;
       }
+      auto steps = std::make_shared<QuietSteps>();
       const auto before = ListView::stats();
+      std::weak_ptr<QuietSteps> weak = steps;
+      ListView::setTrace([weak](const ListView& from, const std::string& line) {
+        auto steps = weak.lock();
+        if (steps == nullptr || &from != listOfCount(302) || !line.starts_with("rest check: ")) {
+          return;
+        }
+        const int count = std::atoi(line.c_str() + std::strlen("rest check: "));
+        const bool next = (steps->step == 0 && count == 3) || ((steps->step == 1 || steps->step == 2) && count == 1);
+        if (!next) {
+          return;
+        }
+        ++steps->step;
+        winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue(
+            winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::High, [weak, step = steps->step] {
+              auto steps = weak.lock();
+              auto* list = listOfCount(302);
+              if (steps == nullptr || list == nullptr) {
+                return;
+              }
+              const double offset = list->metrics().offset;
+              if (step == 1) {
+                // Three quiet checks, and now the motion's first frame, at the offset the view has.
+                steps->waiting = list->metrics();
+                list->viewChanging(0, offset, false, false);
+                steps->afterFrame = list->metrics().quietChecks;
+              } else if (step == 2) {
+                // A stall of one rest check, then an intermediate ViewChanged.
+                steps->stalled = list->metrics();
+                list->viewChanged(0, offset, false);
+                steps->afterIntermediate = list->metrics().quietChecks;
+              } else {
+                // Another stall, then the motion's end as the ScrollViewer reports it.
+                steps->mid = list->metrics();
+                steps->during = ListView::stats();
+                list->viewChanged(0, offset, true);
+                steps->ended = list->metrics();
+                steps->step = 4;
+              }
+            });
+      });
       list->userScrolled();
       waitUntilFor(
-          2000,
-          [] {
+          restChecksWithin(12),
+          [steps] {
             auto* list = listOfCount(302);
-            return list == nullptr || list->metrics().quietChecks >= 3 || !list->metrics().moving;
+            return list == nullptr || steps->step == 4 || (!list->metrics().moving && steps->step < 3);
           },
-          [this, done, name, shown, error, ready, before](bool quiet) {
+          [this, done, name, shown, error, ready, before, steps](bool met) {
+            ListView::setTrace(nullptr);
             auto* list = listOfCount(302);
-            if (list == nullptr) {
-              record(name, false, "no list; " + error);
-              done();
-              return;
-            }
-            const auto waiting = list->metrics();
-            // The motion's first frame, at the offset the view has.
-            list->viewChanging(0, waiting.offset, false, false);
-            const int afterFrame = list->metrics().quietChecks;
-            // A stall: one rest check with no view event.
-            waitUntilFor(
-                1000,
-                [checks = afterFrame] {
-                  auto* list = listOfCount(302);
-                  return list == nullptr || list->metrics().quietChecks > checks || !list->metrics().moving;
-                },
-                [this, done, name, shown, error, ready, before, quiet, waiting, afterFrame](bool stalled) {
-                  auto* list = listOfCount(302);
-                  if (list == nullptr) {
-                    record(name, false, "no list; " + error);
-                    done();
-                    return;
-                  }
-                  const auto mid = list->metrics();
-                  const auto during = ListView::stats();
-                  // The motion's end, as the ScrollViewer reports it.
-                  list->viewChanged(0, mid.offset, true);
-                  const auto ended = list->metrics();
-                  record(name,
-                         shown && ready && quiet && stalled && waiting.moving && waiting.quietChecks == 3 && afterFrame == 0 && mid.moving &&
-                             during.motionsEndedAtRest == before.motionsEndedAtRest && !ended.moving,
-                         format("before the first frame: %s, %d quiet checks; after it: %d; after the stall: %s, %d quiet checks, %zu motions ended at rest; "
-                                "after the final ViewChanged: %s; ",
-                                waiting.moving ? "moving" : "not moving", waiting.quietChecks, afterFrame, mid.moving ? "moving" : "not moving", mid.quietChecks,
-                                during.motionsEndedAtRest - before.motionsEndedAtRest, ended.moving ? "moving" : "not moving") +
-                             listState(list) + error + waited(ready && quiet && stalled));
-                  done();
-                });
+            const bool reached = steps->step == 4;
+            record(name,
+                   shown && ready && met && reached && steps->waiting.moving && steps->waiting.quietChecks == 3 && steps->afterFrame == 0 &&
+                       steps->stalled.moving && steps->stalled.quietChecks == 1 && steps->afterIntermediate == 0 && steps->mid.moving &&
+                       steps->mid.quietChecks == 1 && steps->during.motionsEndedAtRest == before.motionsEndedAtRest && !steps->ended.moving,
+                   format("%d of 3 steps; before the first frame: %s, %d quiet checks; after it: %d; after a stall: %s, %d; after an intermediate "
+                          "ViewChanged: %d; after another stall: %s, %d, %zu motions ended at rest; after the final ViewChanged: %s; ",
+                          std::min(steps->step, 3), steps->waiting.moving ? "moving" : "not moving", steps->waiting.quietChecks, steps->afterFrame,
+                          steps->stalled.moving ? "moving" : "not moving", steps->stalled.quietChecks, steps->afterIntermediate,
+                          steps->mid.moving ? "moving" : "not moving", steps->mid.quietChecks,
+                          steps->during.motionsEndedAtRest - before.motionsEndedAtRest, steps->ended.moving ? "moving" : "not moving") +
+                       listState(list) + error + waited(ready && met));
+            done();
           });
     });
   }

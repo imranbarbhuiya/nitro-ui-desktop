@@ -1653,6 +1653,7 @@ void HybridListView::restCheck() {
     if (_manipulating || _scrollBarHeld) {
       _quietChecks = 0;
     }
+    trace("rest check: %d in a row", _quietChecks);
     armRestCheck();
     return;
   }
