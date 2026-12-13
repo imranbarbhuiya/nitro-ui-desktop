@@ -49,8 +49,13 @@ HttpResult download(const std::string& url, const std::filesystem::path& file, u
 HttpResult post(const std::string& url, const std::string& contentType, const std::string& body, std::string& response, uint32_t timeoutMs,
                 uint64_t maxBytes);
 
-/** Runs `work` on a new thread that `stopWorkers` cancels and waits for. False, running nothing, once stopping. */
+/**
+ Runs `work` on a new thread that `stopWorkers` cancels and waits for. False, running nothing, once stopping or when no
+ thread could start.
+ */
 bool runWorker(std::function<void()> work);
+/** For the dev loop test: while set, `runWorker` starts nothing and returns false, as when no thread can start. */
+void refuseWorkersForTest(bool refuse);
 /** Aborts every request in flight and waits (up to a few seconds) for the workers to return. UI thread, at exit. */
 void stopWorkers();
 /** How many dev requests were opened and how many got the request policy; the self-test compares them. */

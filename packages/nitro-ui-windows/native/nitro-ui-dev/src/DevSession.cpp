@@ -456,7 +456,7 @@ void downloadScripts(Downloaded& loaded, const std::string& url, Cancellation* c
 
 /** Downloads on a worker; `deliver` always gets the result on the UI thread, an error included. */
 void startDownload(uint64_t generation, const std::string& url, std::shared_ptr<Cancellation> cancellation) {
-  runWorker([generation, url, cancellation] {
+  const bool started = runWorker([generation, url, cancellation] {
     Downloaded loaded;
     try {
       downloadScripts(loaded, url, cancellation.get());
@@ -472,6 +472,19 @@ void startDownload(uint64_t generation, const std::string& url, std::shared_ptr<
       }
     });
   });
+  if (!started) {
+    // No thread for the download (none could start, or the app is exiting): the load ends with an error all the same,
+    // after the current task as a download's result arrives (the caller may be a JS call into the runtime it ends).
+    windows::enqueueOnUIThread([generation, url] {
+      Downloaded failed;
+      failed.error = "the download could not start";
+      try {
+        deliver(generation, url, std::move(failed));
+      } catch (...) {
+        failLoadAfterException(url);
+      }
+    });
+  }
 }
 
 void releaseJsCallbacks() {
@@ -561,6 +574,10 @@ void loadFrom(const std::string& url, bool useSavedBundle) {
 
 uint64_t loadsStarted() {
   return state().loads;
+}
+
+bool loadInFlight() {
+  return state().loading.has_value();
 }
 
 std::wstring appName() {

@@ -26,6 +26,7 @@ struct Workers {
   std::condition_variable idle;
   size_t running = 0;
   bool stopping = false;
+  bool refusedForTest = false;
   std::vector<std::weak_ptr<net::AbortableHandle>> handles;
 };
 
@@ -302,11 +303,17 @@ bool Cancellation::onCancel(std::function<void()> abort) {
   return true;
 }
 
+void refuseWorkersForTest(bool refuse) {
+  auto& state = workers();
+  std::scoped_lock lock(state.mutex);
+  state.refusedForTest = refuse;
+}
+
 bool runWorker(std::function<void()> work) {
   auto& state = workers();
   {
     std::scoped_lock lock(state.mutex);
-    if (state.stopping) {
+    if (state.stopping || state.refusedForTest) {
       return false;
     }
     ++state.running;

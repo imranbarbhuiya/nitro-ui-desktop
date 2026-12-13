@@ -265,6 +265,7 @@ public:
           [this](Done done) { checkServerAddresses(std::move(done)); },
           [this](Done done) { checkLauncherError(std::move(done)); },
           [this](Done done) { checkLauncherKeepsTyping(std::move(done)); },
+          [this](Done done) { checkDownloadWithoutWorker(std::move(done)); },
           [this](Done done) { checkLauncherConnect(std::move(done)); },
           [this](Done done) { checkMalformedBuildError(std::move(done)); },
       };
@@ -1172,6 +1173,30 @@ private:
         });
   }
 
+
+  /**
+   A load whose download gets no worker thread (none can start): the load ends with the error in the launcher, the
+   loading indicator goes, and no load stays in flight.
+   */
+  void checkDownloadWithoutWorker(Done done) {
+    const uint64_t loads = dev::loadsStarted();
+    dev::refuseWorkersForTest(true);
+    dev::loadFrom(_serverURL, false);
+    dev::refuseWorkersForTest(false);
+    until(
+        [](Uia& uia) -> Seen {
+          auto error = uia.byId(L"DevLauncherError");
+          const bool loading = uia.byId(L"DevLoading") != nullptr;
+          const std::string text = error == nullptr ? std::string() : Uia::name(*error);
+          return {text.find("the download could not start") != std::string::npos && !loading && !dev::loadInFlight(),
+                  "error \"" + text + "\"" + (loading ? ", loading indicator shown" : "") + (dev::loadInFlight() ? ", a load in flight" : "")};
+        },
+        [this, done, loads](Seen seen) {
+          record("launcher: a download whose thread cannot start ends the load with the error, and no loading indicator stays",
+                 seen.ok && dev::loadsStarted() == loads + 1, seen.detail + ", " + std::to_string(dev::loadsStarted() - loads) + " load started");
+          done();
+        });
+  }
 
   void checkLauncherError(Done done) {
     until(

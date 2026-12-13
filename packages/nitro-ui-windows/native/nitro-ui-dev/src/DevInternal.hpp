@@ -45,6 +45,8 @@ void triggerReload();
 void loadFrom(const std::string& url, bool useSavedBundle);
 /** How many loads started (the dev loop test). */
 uint64_t loadsStarted();
+/** Whether a load is in flight: started, and its result not delivered yet (the dev loop test). */
+bool loadInFlight();
 /** The app's name for dev window titles. */
 std::wstring appName();
 /** Whether a runtime currently runs. */
