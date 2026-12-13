@@ -351,7 +351,8 @@ jobs:
 
       - name: Build Release windows-example
         working-directory: apps/windows-example
-        run: bun run nitro-ui-windows build --release
+        # With its PDB (line tables) outside the output folder, which check:release requires to hold none: for crash dumps.
+        run: bun run nitro-ui-windows build --release --symbols "$RUNNER_TEMP/windows-release-symbols"
 
       - name: Keep crash dumps of the Release example
         shell: pwsh
@@ -430,7 +431,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # Only after a failure: a dump needs the exe and its PDB of the same build to be read.
+      # Only after a failure: a dump needs the exe and its PDB of the same build to be read (Debug's next to its exe,
+      # Release's from build --symbols).
       - name: Upload crash dumps with the exe and its symbols
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -438,6 +440,7 @@ jobs:
           name: windows-example-crash-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/windows-crash-dumps
+            ${{ runner.temp }}/windows-release-symbols
             apps/windows-example/windows/build/*/NitroUIExample.exe
             apps/windows-example/windows/build/*/NitroUIExample.pdb
           if-no-files-found: ignore
