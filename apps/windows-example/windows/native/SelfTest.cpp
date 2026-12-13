@@ -9705,14 +9705,15 @@ private:
   };
 
   /**
-   NITRO_WINDOWS_SELF_TEST_PULL_FRAMES=1: two markers that trace a pull frame by frame, to tell what moves the rows. One
+   Two markers that trace a pull frame by frame, to tell what moves the rows (checkListPullWithoutRefresh always, the
+   other pull checks with NITRO_WINDOWS_SELF_TEST_PULL_FRAMES=1, which also prints the frames). One
    in the list's content Canvas, which WinUI's pull translates (with anything else that moves the ScrollViewer's content
    as a whole), and one in the rows' window Canvas inside it, which the list translates back while it holds the rows
    (holdRowsAgainstPull). Each is a magenta box in a white frame, read from the composed window to a fraction of a pixel
    by the white-to-magenta blend at its edges. Per frame: `pull`, how far the content marker moved (the pull as the
    compositor drew it); `net`, how far the window marker moved (where the rows are); `counter`, their difference (the
-   list's opposite translation as drawn); and `rows`, the rows' shift (columnShift) in the same shot. Diagnostic only:
-   the markers are a child of each Canvas, so a mounted count read meanwhile counts one more.
+   list's opposite translation as drawn); and `rows`, the rows' shift (columnShift) in the same shot. The markers are a
+   child of each Canvas while they are there, so a mounted count read meanwhile counts one more.
    */
   struct PullMarkers {
     winrt::Microsoft::UI::Xaml::Controls::Panel content{nullptr};
@@ -9728,10 +9729,14 @@ private:
     std::vector<PullFrame> frames;
   };
 
-  /** Markers for a pull at the top of `list` (they go where its top shows at offset 0), null unless asked for. */
-  static std::shared_ptr<PullMarkers> pullMarkers(ListView& list, int most) {
+  static bool pullFramesPrinted() {
+    return !env(L"NITRO_WINDOWS_SELF_TEST_PULL_FRAMES").empty();
+  }
+
+  /** Markers for a pull at the top of `list` (they go where its top shows at offset 0): `always`, or when traced. */
+  static std::shared_ptr<PullMarkers> pullMarkers(ListView& list, int most, bool always = false) {
     namespace xaml = winrt::Microsoft::UI::Xaml;
-    if (env(L"NITRO_WINDOWS_SELF_TEST_PULL_FRAMES").empty()) {
+    if (!always && !pullFramesPrinted()) {
       return nullptr;
     }
     auto scroller = list.native().scroller;
@@ -9834,9 +9839,18 @@ private:
     return column;
   }
 
+  /** The most the window marker moved in any traced frame, either way; infinite if it was not found in one. */
+  static double mostNet(const PullMarkers& markers) {
+    double most = 0;
+    for (const auto& frame : markers.frames) {
+      most = std::isnan(frame.net) ? std::numeric_limits<double>::infinity() : std::max(most, std::abs(frame.net));
+    }
+    return most;
+  }
+
   /**
-   The traced frames, one NITRO_PULL_FRAME line each, with the time from the press and where the touch was then
-   (`injection`'s frames: the press, `moveFrames` moves, `restFrames` still, the lift); the markers go.
+   The traced frames, one NITRO_PULL_FRAME line each when traced, with the time from the press and where the touch was
+   then (`injection`'s frames: the press, `moveFrames` moves, `restFrames` still, the lift); the markers go.
    */
   static void printPullFrames(const std::shared_ptr<PullMarkers>& markers, const char* check, const Injection& injection, int moveFrames, int restFrames) {
     if (markers == nullptr) {
@@ -9854,7 +9868,7 @@ private:
       }
       return at < sent[lift] ? "still" : "lifted";
     };
-    for (const auto& frame : markers->frames) {
+    for (const auto& frame : pullFramesPrinted() ? markers->frames : std::vector<PullFrame>{}) {
       std::printf("NITRO_PULL_FRAME %s t=%.0f %s pull=%.2f net=%.2f counter=%.2f rows=%d%s\n", check, frame.at - pressed, phase(frame.at), frame.pull, frame.net,
                   frame.net - frame.pull, frame.rows.shift, frame.rows.matched ? "" : " unmatched");
     }
@@ -9871,10 +9885,15 @@ private:
   void checkListPullWithoutRefresh(Done done) {
     // At the top without refreshControl, a touch drag down well past WinUI's pull threshold. The RefreshContainer kept for
     // a refresh control given back still pulls the ScrollViewer's content and asks for a refresh past 0.8 of its
-    // visualizer's height (WinUI; ListView.cpp, holdRowsAgainstPull). The list holds the rows against that pull: they do
-    // not move during the drag or WinUI's refresh animations after it (read back from the composed window each frame, as
-    // the pull moves the content on the compositor only), no indicator shows, and onRefresh is not called, natively or in
-    // JS. That WinUI did ask (a request the list ignored) shows the drag went past the threshold, so the check cannot pass
+    // visualizer's height (WinUI; ListView.cpp, holdRowsAgainstPull). The list holds the rows against that pull, and the
+    // ScrollViewer's own overpan past the top that comes with it: they do not move during the drag or WinUI's refresh
+    // animations after it (read back from the composed window each frame, as the pull moves the content on the
+    // compositor only), no indicator shows, and onRefresh is not called, natively or in JS. Where it is exact, with a
+    // marker in the rows' Canvas (PullMarkers): within 0.75 px in every frame. The compositor draws the pulled content at
+    // whole pixels and the list's opposite translation as it is, so below the pull's full height the rows can be up to
+    // half a pixel off; the rest is reading the marker. On screen, blended over two pixel rows, that is a shift of 0 or 1
+    // px for the column comparison. Without the overpan held too, the rows were a whole pixel or more off (2 px seen).
+    // That WinUI did ask (a request the list ignored) shows the drag went past the threshold, so the check cannot pass
     // on a drag too short to get there. NITRO_WINDOWS_SELF_TEST_PULL=<points> sets the drag's length, to compare lengths:
     // the threshold is then reported, not required.
     const std::string name =
@@ -9886,7 +9905,7 @@ private:
       return;
     }
     list->scrollTo(0, false);
-    auto markers = pullMarkers(*list, static_cast<int>(pixels(std::max(120.0, list->metrics().pullSize + 20))));
+    auto markers = pullMarkers(*list, static_cast<int>(pixels(std::max(120.0, list->metrics().pullSize + 20))), true);
     waitUntil([still = listStill(), markers] { return still() && pullMarkersShown(markers); }, [this, done, name, markers](bool top) {
       auto* list = bigList();
       if (list == nullptr) {
@@ -9943,7 +9962,10 @@ private:
       };
       (*sample)();
       gestureStep(
-          name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), done,
+          name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), [markers, done] {
+            printPullFrames(markers, "", {}, 0, 0);
+            done();
+          },
           [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, lengthGiven, markers](Done next) {
             // The rows where they were before the drag, the list still, and WinUI's request in (it comes as the
             // tracker leaves the interaction, after the lift).
@@ -9955,6 +9977,9 @@ private:
             };
             auto finish = [this, name, top, metrics, stats, refreshes, seen, sample, back, next, length, lengthGiven, markers](bool still) {
               seen->sampling = false;
+              // Where the rows' window Canvas was, to a fraction of a pixel: half a pixel of the compositor's rounding,
+              // and up to 0.2 px more where the markers are read (a constant 0.16 px seen at the pull's full height).
+              const double held = markers == nullptr ? std::numeric_limits<double>::infinity() : mostNet(*markers);
               printPullFrames(markers, "without", _injection, 40, 30);
               auto* list = bigList();
               const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
@@ -9966,12 +9991,12 @@ private:
               const bool shown = seen->indicator || now.refreshShown;
               record(name,
                      top && still && list != nullptr && metrics.rowsHeldAgainstPull && (crossed || lengthGiven) && calls == 0 && jsCalls == 0 && !shown &&
-                         !seen->wrapped && seen->motion.most <= 1 && seen->motion.unmatched == 0 && *back == 0 && now.offset <= 0.5,
+                         !seen->wrapped && held <= 0.75 && seen->motion.most <= 1 && seen->motion.unmatched == 0 && *back == 0 && now.offset <= 0.5,
                      format("a %ld px drag (%s; WinUI's threshold is %ld px, 0.8 of its visualizer's %.0f points): WinUI asked for %llu refreshes, "
-                            "onRefresh called %llu times natively and %.0f in JS; the rows moved by up to %d px (%d samples, %d matching no shift) and are "
+                            "onRefresh called %llu times natively and %.0f in JS; the rows' Canvas moved by up to %.2f px (markers), the rows on screen by up to %d px (%d samples, %d matching no shift) and are "
                             "%d px from their place after it (-1: no match); rows %s against the pull; indicator %s; ",
                             static_cast<long>(length), lengthGiven ? "NITRO_WINDOWS_SELF_TEST_PULL" : "down the list", static_cast<long>(pixels(metrics.pullSize * 0.8)),
-                            metrics.pullSize, static_cast<unsigned long long>(requests), static_cast<unsigned long long>(calls), jsCalls, seen->motion.most,
+                            metrics.pullSize, static_cast<unsigned long long>(requests), static_cast<unsigned long long>(calls), jsCalls, held, seen->motion.most,
                             seen->samples, seen->motion.unmatched, *back, metrics.rowsHeldAgainstPull ? "held" : "NOT held", shown ? "shown" : "not shown") +
                          (crossed || lengthGiven ? std::string() : std::string("the drag never got past WinUI's threshold; ")) + listState(list) +
                          waited(top && still));
@@ -10051,7 +10076,11 @@ private:
         });
       };
       (*sample)();
-      gestureStep(name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30), done,
+      gestureStep(name, pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 30),
+                  [markers, done] {
+                    printPullFrames(markers, "", {}, 0, 0);
+                    done();
+                  },
                   [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, markers](Done next) {
                     // The refresh JS was asked for, running and shown.
                     waitUntil(

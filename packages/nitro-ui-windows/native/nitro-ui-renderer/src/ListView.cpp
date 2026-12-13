@@ -780,7 +780,11 @@ void HybridListView::holdRowsAgainstPull(bool hold) {
   // presenter: the "already has an owner" failure that ends the app (setRefreshControl). So while the refresh control
   // is away, the cells' `window` Canvas, inside `content`, takes the opposite of that Translation on the compositor:
   // the rows stay where they are through a pull, and through the refresh animations WinUI runs if the pull goes past
-  // its threshold (that request calls nothing: refreshRequested). The tracker itself still runs, unseen.
+  // its threshold (that request calls nothing: refreshRequested). The tracker itself still runs, unseen. It takes the
+  // opposite of the ScrollViewer's own overpan past the top too: the ScrollViewer starts panning a touch before the
+  // adapter redirects it to the tracker, and keeps the content that much (a whole pixel or a few) past the top until the
+  // touch lifts. Past the top only: elsewhere (scrolled, or past the end) the ScrollViewer's Translation is not above 0.
+  // What is left is under half a pixel: the compositor draws the content at whole pixels, the opposite as it is.
   // Nothing to start or stop: no composition visual is made for the window (GetElementVisual makes one).
   if (hold == _rowsHeld) {
     return;
@@ -804,8 +808,9 @@ void HybridListView::holdRowsAgainstPull(bool hold) {
     return;
   }
   mux::Hosting::ElementCompositionPreview::SetIsTranslationEnabled(state.window, true);
-  auto opposite = window.Compositor().CreateExpressionAnimation(L"-pull.Translation");
+  auto opposite = window.Compositor().CreateExpressionAnimation(L"-pull.Translation - Vector3(0, Max(scroll.Translation.Y, 0), 0)");
   opposite.SetReferenceParameter(L"pull", pull);
+  opposite.SetReferenceParameter(L"scroll", mux::Hosting::ElementCompositionPreview::GetScrollViewerManipulationPropertySet(state.scroller));
   window.StartAnimation(L"Translation", opposite);
   _rowsHeld = true;
 }
