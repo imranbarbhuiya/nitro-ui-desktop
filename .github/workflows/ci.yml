@@ -297,9 +297,10 @@ jobs:
         working-directory: apps/windows-example
         run: bun run nitro-ui-windows build
 
-      # A crash that runs none of the app's handlers (a fail-fast) still leaves a minidump: Windows Error Reporting's
-      # local dumps, for the example's exe only, on this throwaway runner. The app writes its own dump on the crashes it
-      # reports (NITRO_WINDOWS_CRASH_DUMPS).
+      # A crash that runs none of the app's handlers (a fail-fast) still leaves a dump: Windows Error Reporting's local
+      # dumps, for the example's exe only, on this throwaway runner. A full one: a stowed exception (0xC000027B) keeps the
+      # stack its error was raised on in the heap, which a minidump leaves out. The app writes its own dump on the crashes
+      # it reports (NITRO_WINDOWS_CRASH_DUMPS).
       - name: Keep crash dumps of the example
         shell: pwsh
         run: |
@@ -308,8 +309,8 @@ jobs:
           $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\NitroUIExample.exe'
           New-Item -Path $key -Force | Out-Null
           New-ItemProperty -Path $key -Name DumpFolder -Value $dumps -PropertyType ExpandString -Force | Out-Null
-          New-ItemProperty -Path $key -Name DumpType -Value 1 -PropertyType DWord -Force | Out-Null
-          New-ItemProperty -Path $key -Name DumpCount -Value 4 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpCount -Value 2 -PropertyType DWord -Force | Out-Null
 
       - name: Run Debug self-test
         id: windows-debug-self-test
