@@ -139,6 +139,8 @@ public:
     bool moving = false;
     /** Rest checks in a row that found the view still. */
     int quietChecks = 0;
+    /** An input whose motion has shown no frame yet (no ViewChanging since it). */
+    bool inputAhead = false;
     /** The offset a programmatic scroll asked for that has not landed, or NaN. */
     double pendingOffset = NAN;
     /** A fold's scroll on its way: where it goes, and the shift it folded (NaN and 0 when none). */
@@ -329,8 +331,10 @@ private:
    */
   bool scrollProgrammatically(double offset);
   bool clampOffset();
-  /** Releases the anchor if the ScrollViewer moved to `offset` on its own (see ListView.cpp). */
-  void releaseAnchorIfMoved(double offset);
+  /** Releases the anchor if the ScrollViewer moved to `offset` on its own (see ListView.cpp), at a `final` event or not. */
+  void releaseAnchorIfMoved(double offset, bool final);
+  /** The anchor, a programmatic scroll on its way and a heading to the start or the end give way to the user's scroll. */
+  void giveWayToUser();
   Reparent keepThroughReparent() const;
   void restoreAfterReparent(const Reparent& kept);
   void updateScrollBars();
@@ -431,6 +435,8 @@ private:
   uint64_t _restEvents = 0;
   /** Rest checks in a row that found the view still (restCheck). */
   int _quietChecks = 0;
+  /** The user's input came and its motion has shown no frame yet (userScrolled, until a ViewChanging). */
+  bool _inputAhead = false;
   /** When the fill on its way was queued, for Stats::longestFillWaitMicroseconds. */
   std::chrono::steady_clock::time_point _fillQueuedAt{};
 };

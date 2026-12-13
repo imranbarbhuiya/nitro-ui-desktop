@@ -1021,6 +1021,8 @@ public:
         {"listSnapshotAtRest", [this](Done done) { checkListSnapshotAtRest(std::move(done)); }},
         {"listQuietChecksInARow", [this](Done done) { checkListQuietChecksInARow(std::move(done)); }},
         {"listRestCheckEndsMotion", [this](Done done) { checkListRestCheckEndsMotion(std::move(done)); }},
+        {"listNotchBeforeFinal", [this](Done done) { checkListNotchBeforeFinal(std::move(done)); }},
+        {"listFinalBeforeInputFrame", [this](Done done) { checkListFinalBeforeInputFrame(std::move(done)); }},
         {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
         {"listNotchChanges", [this](Done done) { checkListNotchChanges(std::move(done)); }},
         {"listSnapshotShift", [this](Done done) { checkListSnapshotShift(std::move(done)); }},
@@ -7142,6 +7144,224 @@ private:
                           statsApplied.shiftsFolded - before.shiftsFolded, elapsed, after.motionsEndedAtRest - before.motionsEndedAtRest, now.offset) +
                        listState(list) + error + snapshotError + waited(ready && ended));
             done();
+          });
+    });
+  }
+
+  void checkListFinalBeforeInputFrame(Done done) {
+    // The handlers driven in the order a slow machine can deliver them: the user's input, then the final ViewChanged of
+    // the motion before it (its first frame not shown yet), then a snapshot in the same turn. The final event does not
+    // end the input's motion: the snapshot keeps the shift (folding it would scroll before the input's first frame).
+    // The input's first frame and its own final event end it.
+    const std::string name = "list: a final ViewChanged from the motion before the user's input does not end the input's motion: a snapshot after it keeps "
+                             "the shift, and the input's own frame and final event end it";
+    middleWithShift([this, done, name](bool shown, std::string error, bool ready) {
+      auto* list = listOfCount(302);
+      if (list == nullptr) {
+        record(name, false, "no list; " + error);
+        done();
+        return;
+      }
+      const auto rest = list->metrics();
+      const auto before = ListView::stats();
+      list->userScrolled();
+      list->viewChanged(0, rest.offset, true);
+      const auto afterFinal = list->metrics();
+      const auto snapshotError = actInJs("listSceneRowSize", {301.0, 64.0});
+      const auto applied = ListView::stats();
+      const auto shifted = list->metrics();
+      list->viewChanging(0, shifted.offset, false, false);
+      const auto framed = list->metrics();
+      list->viewChanged(0, shifted.offset, true);
+      const auto ended = list->metrics();
+      record(name,
+             shown && ready && snapshotError.empty() && !rest.moving && rest.shift != 0 && afterFinal.moving && afterFinal.inputAhead &&
+                 applied.shiftsKept == before.shiftsKept + 1 && applied.shiftsFolded == before.shiftsFolded && shifted.shift == rest.shift &&
+                 !framed.inputAhead && framed.moving && !ended.moving,
+             format("at rest at %.1f with a shift of %.1f; after the input and the final event: %s%s; the snapshot: %zu kept, %zu folded, shift %.1f; "
+                    "after the input's first frame: %s; after its final event: %s; ",
+                    rest.offset, rest.shift, afterFinal.moving ? "moving" : "not moving", afterFinal.inputAhead ? ", the input ahead" : "",
+                    applied.shiftsKept - before.shiftsKept, applied.shiftsFolded - before.shiftsFolded, shifted.shift,
+                    framed.inputAhead ? "the input still ahead" : "no input ahead", ended.moving ? "moving" : "not moving") +
+                 listState(list) + error + snapshotError + waited(ready));
+      done();
+    });
+  }
+
+  /** What one pair of wheel notches did (checkListNotchBeforeFinal). */
+  struct NotchPair {
+    int gapFrames = 0;
+    double startOffset = NAN;
+    double startShift = NAN;
+    double moved = NAN;
+    /** A final ViewChanged came after the second notch's input and before its first frame. */
+    bool finalAfterInput = false;
+    /** A programmatic scroll was asked between the second notch's input and its first frame. */
+    bool scrollBetween = false;
+    std::vector<std::string> lines;
+  };
+
+  void notchPairs(const std::string& name, std::vector<int> gaps, double notch, std::shared_ptr<std::vector<NotchPair>> pairs,
+                  std::shared_ptr<std::vector<std::string>> lines, std::function<void(Wheeled)> then) {
+    auto* list = listOfCount(302);
+    if (list == nullptr) {
+      then(Wheeled::NotReached);
+      return;
+    }
+    // Short of the wall, where a notch moves less.
+    if (gaps.empty() || list->metrics().offset <= 400) {
+      then(Wheeled::Reached);
+      return;
+    }
+    const int gap = gaps.front();
+    gaps.erase(gaps.begin());
+    const auto metrics = list->metrics();
+    const auto row = static_cast<size_t>((metrics.firstVisible + metrics.lastVisible) / 2);
+    const double before = shownAt(*list, row);
+    const POINT point = pointIn(*list, 0.5, 0.5);
+    lines->clear();
+    // The second notch goes `gap` frames of the first's motion after its first frame (0: right after the first input).
+    auto frames = std::make_shared<int>(0);
+    auto token = std::make_shared<winrt::event_token>();
+    *token = winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering([frames](auto&&, auto&&) { ++*frames; });
+    auto firstFrame = std::make_shared<int>(-1);
+    std::vector<MouseFrame> mouse{{point, 0, {}}, {point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, WHEEL_DELTA}};
+    MouseFrame second{point, static_cast<DWORD>(MOUSEEVENTF_WHEEL), {}, WHEEL_DELTA};
+    second.until = [gap, frames, firstFrame] {
+      auto* list = listOfCount(302);
+      if (gap == 0 || list == nullptr) {
+        return true;
+      }
+      if (*firstFrame < 0 && list->metrics().moving && !list->metrics().inputAhead) {
+        *firstFrame = *frames;
+      }
+      return *firstFrame >= 0 && *frames - *firstFrame >= gap;
+    };
+    second.before = [lines] { lines->push_back("(second notch)"); };
+    // A negative gap: one notch alone.
+    if (gap >= 0) {
+      mouse.push_back(std::move(second));
+    }
+    const double startOffset = metrics.offset;
+    const double startShift = metrics.shift;
+    sendMouse(std::move(mouse), [this, name, gaps, notch, pairs, lines, then, gap, row, before, token, startOffset, startShift](Injection injection) {
+      if (!injected(name, injection)) {
+        winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(*token);
+        then(Wheeled::NotSent);
+        return;
+      }
+      auto last = std::make_shared<double>(NAN);
+      waitUntil(
+          [last] {
+            auto* list = listOfCount(302);
+            if (list == nullptr) {
+              return false;
+            }
+            const auto metrics = list->metrics();
+            const bool same = metrics.offset == *last && !metrics.moving && !metrics.pending;
+            *last = metrics.offset;
+            return same;
+          },
+          [this, name, gaps, notch, pairs, lines, then, gap, row, before, token, startOffset, startShift](bool stopped) {
+            winrt::Microsoft::UI::Xaml::Media::CompositionTarget::Rendering(*token);
+            auto* list = listOfCount(302);
+            NotchPair pair;
+            pair.gapFrames = gap;
+            pair.startOffset = startOffset;
+            pair.startShift = startShift;
+            pair.moved = list == nullptr ? NAN : shownAt(*list, row) - before;
+            pair.lines = *lines;
+            // From the second input to its motion's first frame: a final ViewChanged (of the first notch), and any scroll the list asked.
+            const auto marker = std::find(lines->begin(), lines->end(), "(second notch)");
+            bool inputSeen = false;
+            for (auto it = marker; it != lines->end(); ++it) {
+              if (it->rfind("user scrolled", 0) == 0) {
+                inputSeen = true;
+              } else if (inputSeen && it->rfind("changing to", 0) == 0) {
+                break;
+              } else if (inputSeen && it->find(", final") != std::string::npos) {
+                pair.finalAfterInput = true;
+              } else if (inputSeen && (it->rfind("scroll ", 0) == 0 || it->rfind("fold of", 0) == 0)) {
+                pair.scrollBetween = true;
+              }
+            }
+            pairs->push_back(std::move(pair));
+            if (!stopped) {
+              then(Wheeled::NotReached);
+              return;
+            }
+            notchPairs(name, gaps, notch, pairs, lines, then);
+          });
+    });
+  }
+
+  void checkListNotchBeforeFinal(Done done) {
+    // Rows of 64 points estimated at 24, wheeled up toward the start: the rows above measure taller as they come in (a
+    // shift), and near the start the list folds it whenever a motion ends. Pairs of notches, the second sent at points of
+    // the first's motion (right after its input, and later frames up to its end): the second input may come before the
+    // first motion's final ViewChanged. That event must not end the motion the second input started, nor fold with a
+    // scroll before its first frame: each pair moves the rows by two notches.
+    const std::string name = "list: a second wheel notch sent before the first one's motion ends, near the start with a shift, moves the rows by two notches, "
+                             "and no fold scrolls between its input and its first frame";
+    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+      if (auto* list = listOfCount(302)) {
+        list->scrollTo(1500, false);
+      }
+      waitUntil(
+          [] {
+            auto* list = listOfCount(302);
+            return list != nullptr && listSettled(list) && !list->metrics().fillScheduled && !list->metrics().pending && !list->metrics().moving &&
+                   list->metrics().offset > 1000;
+          },
+          [this, done, name, shown, error](bool placed) {
+            auto lines = std::make_shared<std::vector<std::string>>();
+            const bool print = env(L"NITRO_WINDOWS_SELF_TEST_LIST_TRACE") == L"1";
+            const auto slowdown = Slowdown::fromEnv();
+            slowdown->start();
+            ListView::setTrace([lines](const ListView& from, const std::string& line) {
+              if (&from == listOfCount(302)) {
+                lines->push_back(line);
+              }
+            });
+            // One notch alone first: how far a notch moves the rows.
+            auto single = std::make_shared<std::vector<NotchPair>>();
+            notchPairs(name, {-1}, 0, single, lines, [this, done, name, shown, error, placed, lines, print, single, slowdown](Wheeled first) {
+              (void)first;
+              const double notch = single->empty() ? NAN : single->front().moved;
+              auto pairs = std::make_shared<std::vector<NotchPair>>();
+              notchPairs(name, {0, 2, 4, 6, 8, 10, 12, 14, 16, 18}, notch, pairs, lines,
+                         [this, done, name, shown, error, placed, lines, print, pairs, notch, slowdown](Wheeled wheeled) {
+                           ListView::setTrace(nullptr);
+                           slowdown->stop();
+                           int races = 0;
+                           int scrolls = 0;
+                           int off = 0;
+                           std::string text;
+                           for (const auto& pair : *pairs) {
+                             races += pair.finalAfterInput ? 1 : 0;
+                             scrolls += pair.scrollBetween ? 1 : 0;
+                             const bool whole = std::abs(pair.moved - 2 * notch) <= 1;
+                             off += whole ? 0 : 1;
+                             text += format("[gap %d frames, from %.1f with a shift of %.1f: moved %.1f%s%s] ", pair.gapFrames, pair.startOffset,
+                                            pair.startShift, pair.moved, pair.finalAfterInput ? ", a final after the input" : "",
+                                            pair.scrollBetween ? ", a scroll before its first frame" : "");
+                             if (print || !whole || pair.scrollBetween) {
+                               for (const auto& line : pair.lines) {
+                                 printf("NITRO_NOTCH_PAIR gap %d (moved %.1f): %s\n", pair.gapFrames, pair.moved, line.c_str());
+                               }
+                               fflush(stdout);
+                             }
+                           }
+                           record(name,
+                                  shown && placed && wheeled != Wheeled::NotSent && !std::isnan(notch) && std::abs(notch) > 10 && pairs->size() >= 4 && off == 0 &&
+                                      scrolls == 0,
+                                  format("one notch moved %.1f; %zu pairs: ", notch, pairs->size()) + text +
+                                      format("; %d pairs with a final ViewChanged after the second input, %d with a scroll before its first frame, %d not two notches; ",
+                                             races, scrolls, off) +
+                                      slowdown->text() + listState(listOfCount(302)) + error + waited(placed));
+                           done();
+                         });
+            });
           });
     });
   }

@@ -583,6 +583,7 @@ void HybridListView::setHorizontal(bool horizontal) {
     _pendingOffset.reset();
     // A motion along the old axis is over.
     _moving = false;
+    _inputAhead = false;
     _manipulating = false;
     auto scroller = listNative(*_native).scroller;
     _offset = horizontal ? scroller.HorizontalOffset() : scroller.VerticalOffset();
@@ -760,6 +761,7 @@ void HybridListView::restoreAfterReparent(const Reparent& kept) {
   _refocus = kept.focused;
   // Out of the tree, the ScrollViewer ends a motion without a final ViewChanged.
   _moving = false;
+  _inputAhead = false;
   _manipulating = false;
   ++listStats.reparents;
 }
@@ -767,6 +769,7 @@ void HybridListView::restoreAfterReparent(const Reparent& kept) {
 void HybridListView::scrollerLoaded() {
   // In the tree (again): a motion it had when it left (unmounted, hidden, moved) ended without a final ViewChanged.
   _moving = false;
+  _inputAhead = false;
   _manipulating = false;
   if (_refocus) {
     _refocus = false;
@@ -1386,8 +1389,10 @@ void HybridListView::viewChanging(double x, double y, bool towardStart, bool tow
   if (_pendingOffset.has_value()) {
     return;
   }
+  // The user's input shows its first frame (a programmatic scroll's frames, above, are not its).
+  _inputAhead = false;
   const double main = _horizontal ? x : y;
-  releaseAnchorIfMoved(main);
+  releaseAnchorIfMoved(main, false);
   resolveFold(main);
   // Kept for the whole motion: rows on the way that measure themselves move the end it heads for.
   _headingToEnd = (_headingToEnd || towardEnd) && !towardStart;
@@ -1412,7 +1417,13 @@ void HybridListView::viewChanged(double x, double y, bool final) {
   const double main = _horizontal ? x : y;
   trace("changed to %.1f%s, pending %.1f", main, final ? ", final" : "", _pendingOffset.value_or(NAN));
   ++_viewEvents;
-  if (final) {
+  // A final event from a motion before the user's latest input (a notch sent before the last one's motion ended, its
+  // first frame not shown yet) does not end that input's motion: it goes on, and nothing folds until it is over.
+  const bool inputAhead = final && _inputAhead;
+  if (inputAhead) {
+    trace("final, an input ahead: the motion goes on");
+    armRestCheck();
+  } else if (final) {
     _moving = false;
     _quietChecks = 0;
   } else {
@@ -1429,7 +1440,9 @@ void HybridListView::viewChanged(double x, double y, bool final) {
           _offset = main;
           syncVisibleCells();
         }
-        settleShift();
+        if (!inputAhead) {
+          settleShift();
+        }
         // scrollTo(0) landed (and folded at the start if rows measured on the way): the next scroll that no input starts
         // (a row brought into view, UI Automation) does not go to the start.
         _headingToStart = false;
@@ -1449,7 +1462,7 @@ void HybridListView::viewChanged(double x, double y, bool final) {
       }
     }
   } else {
-    releaseAnchorIfMoved(main);
+    releaseAnchorIfMoved(main, final);
     resolveFold(main);
     _offset = main;
     // In a motion (an intermediate ViewChanged) only a gap folds, by moving the rows: a scroll of its own would cut the
@@ -1476,7 +1489,7 @@ void HybridListView::viewChanged(double x, double y, bool final) {
         syncVisibleCells();
       }
     }
-    if (final) {
+    if (final && !inputAhead) {
       settleShift();
     }
   }
@@ -1495,19 +1508,24 @@ void HybridListView::viewChanged(double x, double y, bool final) {
 
 void HybridListView::userScrolled() {
   trace("user scrolled%s%s", _pendingOffset.has_value() ? ", a scroll pending" : "", _foldInFlight.has_value() ? ", a fold on its way" : "");
+  giveWayToUser();
+  _scrollBarHeld = false;
+  // The motion this input starts: its first frame may come several frames later on a slow machine, and a programmatic
+  // scroll asked before it (a snapshot's fold) leaves the ScrollViewer's offset and what it shows apart, by up to a
+  // third of a wheel notch. Over at its final ViewChanged (not one from a motion before it: _inputAhead), or once the
+  // view stays still (restCheck): a wheel at the wall moves nothing.
+  _moving = true;
+  _inputAhead = true;
+  _quietChecks = 0;
+  armRestCheck();
+}
+
+void HybridListView::giveWayToUser() {
   _anchorId.reset();
   // A fold's scroll that has not landed stays known (resolveFold): the user's motion may start from before it.
   _pendingOffset.reset();
   _headingToEnd = false;
   _headingToStart = false;
-  _scrollBarHeld = false;
-  // The motion this input starts: its first frame may come several frames later on a slow machine, and a programmatic
-  // scroll asked before it (a snapshot's fold) leaves the ScrollViewer's offset and what it shows apart, by up to a
-  // third of a wheel notch. Over at its final ViewChanged, or once the view stays still (restCheck): a wheel at the wall
-  // moves nothing.
-  _moving = true;
-  _quietChecks = 0;
-  armRestCheck();
 }
 
 void HybridListView::armRestCheck() {
@@ -1566,17 +1584,23 @@ void HybridListView::endMotion() {
   trace("motion over without a final view event");
   ++listStats.motionsEndedAtRest;
   _moving = false;
+  _inputAhead = false;
   _quietChecks = 0;
   // As at a final ViewChanged.
   settleShift();
 }
 
-void HybridListView::releaseAnchorIfMoved(double offset) {
+void HybridListView::releaseAnchorIfMoved(double offset, bool final) {
   // Anchored, the list moves the view itself (scrollProgrammatically, which waits for its offset to land). A move it
   // did not ask for is the user's: a scroll key the ScrollViewer handled, UI Automation's Scroll pattern, a row brought
   // into view as the focus moved into it. Not a clamp: the ScrollViewer keeps the view in a content that shrank.
   if (_anchorId.has_value() && std::abs(offset - _offset) > 0.5 && _offset <= maxOffset() + 0.5) {
-    userScrolled();
+    trace("anchor released: the view moved to %.1f%s", offset, final ? " (final)" : "");
+    giveWayToUser();
+    // The move is this view event's own: no input ahead of it. At a final event the motion is over already.
+    if (!final) {
+      _moving = true;
+    }
   }
 }
 
@@ -2488,6 +2512,7 @@ HybridListView::Metrics HybridListView::metrics() const {
   metrics.bindBudget = _turnArmed ? _bindBudget : kMaxBindsPerTurn;
   metrics.moving = _moving;
   metrics.quietChecks = _quietChecks;
+  metrics.inputAhead = _inputAhead;
   metrics.pendingOffset = _pendingOffset.value_or(NAN);
   if (_foldInFlight.has_value() && !_foldInFlight->dropped.empty()) {
     metrics.foldTarget = _foldInFlight->target;
