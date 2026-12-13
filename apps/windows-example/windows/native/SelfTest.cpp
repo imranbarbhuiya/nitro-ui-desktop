@@ -8618,10 +8618,10 @@ private:
                                          "rows measured above into the content") +
                              (snapshots ? ", with a new snapshot from the app at each notch" : "");
     sceneKindStart(7, 302, 20'000, [this, done, name, snapshots](bool shown, std::string error) {
-      // About 40 rows down (not the middle): the rows above them still fold several times on the way up, in a third of
-      // the notches.
+      // About 30 rows down (not the middle): the rows above them still fold several times on the way up (4 folds in 47
+      // notches here).
       if (auto* list = listOfCount(302)) {
-        list->scrollTo(0.15 * list->metrics().maxOffset, false);
+        list->scrollTo(0.3 * list->metrics().maxOffset, false);
       }
       waitUntil(
           [] {
