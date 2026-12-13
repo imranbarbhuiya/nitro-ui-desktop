@@ -9602,10 +9602,12 @@ private:
 
   void checkListSidewaysTouch(Done done) {
     const std::string name = "list: without refreshControl, a sideways touch drag on a row of the vertical list goes to the pan around the list, which begins and ends";
-    // refreshControl back once the drag is over (checkListTouch).
+    // Then a drag down at the top, and refreshControl back once the drags are over (checkListTouch).
     Done restore = [this, done] {
-      actInJs("listBigRefresh", {1});
-      waitUntil([] { return bigList() != nullptr && inRefreshContainer(*bigList()) && listSettled(bigList()); }, [done](bool) { done(); });
+      checkListPullWithoutRefresh([this, done] {
+        actInJs("listBigRefresh", {1});
+        waitUntil([] { return bigList() != nullptr && inRefreshContainer(*bigList()) && listSettled(bigList()); }, [done](bool) { done(); });
+      });
     };
     auto* list = bigList();
     if (list == nullptr) {
@@ -9623,6 +9625,112 @@ private:
                format("pan states \"%s\"; list offset %.1f -> %.1f", states.c_str(), offset, list == nullptr ? 0.0 : list->metrics().offset) + waited(ended));
         next();
       });
+    });
+  }
+
+  /** The colors down a column of the composed window at client x `x`, from client y `top` to `bottom`. */
+  static std::vector<uint32_t> composedColumn(int x, int top, int bottom) {
+    const auto pixels = printClient(AppHost::rootWindow()->native().hwnd);
+    std::vector<uint32_t> column;
+    for (int y = top; y < bottom; ++y) {
+      column.push_back(pixels.at(x, y));
+    }
+    return column;
+  }
+
+  /**
+   How far down (in pixels, up to `most`) `now` shows `before`: the shift that matches the most pixels of the two
+   columns, 0 when no shift matches more than none does.
+   */
+  static int columnShift(const std::vector<uint32_t>& before, const std::vector<uint32_t>& now, int most) {
+    const auto matches = [&](int shift) {
+      int count = 0;
+      for (size_t y = static_cast<size_t>(most); y < now.size() && y < before.size(); ++y) {
+        count += similarColor(now[y], before[y - shift], 8) ? 1 : 0;
+      }
+      return count;
+    };
+    int best = 0;
+    int bestMatches = matches(0);
+    for (int shift = 1; shift <= most; ++shift) {
+      if (const int count = matches(shift); count > bestMatches) {
+        best = shift;
+        bestMatches = count;
+      }
+    }
+    return best;
+  }
+
+  void checkListPullWithoutRefresh(Done done) {
+    // At the top without refreshControl, a touch drag down: no refresh, and the rows in place once the finger is up. The
+    // RefreshContainer kept for a refresh control given back still pulls the ScrollViewer's content while the finger is
+    // down (PARITY.md, clearRefreshControl): how far is read back from the composed window during the drag (the pull
+    // moves the rows on the compositor only) and reported.
+    const std::string name = "list: without refreshControl, a touch drag down at the top asks for no refresh, and the rows are back in place after it";
+    auto* list = bigList();
+    if (list == nullptr) {
+      record(name, false, "no list");
+      done();
+      return;
+    }
+    list->scrollTo(0, false);
+    waitUntil(listStill(), [this, done, name](bool top) {
+      auto* list = bigList();
+      if (list == nullptr) {
+        record(name, false, "no list");
+        done();
+        return;
+      }
+      const HWND window = AppHost::rootWindow()->native().hwnd;
+      POINT upper = pointIn(*list, 0.12, 0.05);
+      POINT lower = pointIn(*list, 0.12, 0.95);
+      ScreenToClient(window, &upper);
+      ScreenToClient(window, &lower);
+      const int most = static_cast<int>(pixels(120));
+      const auto before = composedColumn(upper.x, upper.y, lower.y);
+      const auto requests = ListView::stats().refreshRequests;
+      // The largest shift seen while the drag runs, sampled each frame until the injection is over.
+      auto sampled = std::make_shared<std::pair<int, int>>(0, 0);
+      auto sampling = std::make_shared<bool>(true);
+      std::shared_ptr<std::function<void()>> sample = std::make_shared<std::function<void()>>();
+      std::weak_ptr<std::function<void()>> weakSample = sample;
+      *sample = [weakSample, sampled, sampling, before, upper, lower, most] {
+        if (!*sampling) {
+          return;
+        }
+        sampled->first = std::max(sampled->first, columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
+        ++sampled->second;
+        AppHost::after(16, [weakSample] {
+          if (auto next = weakSample.lock()) {
+            (*next)();
+          }
+        });
+      };
+      (*sample)();
+      const POINT from = plainRowPoint(*list, 0.5, 0.15, 0.4);
+      gestureStep(name, pointerScript(PT_TOUCH, {from}, {0, pixels(200)}, 0, 12, false, 30), done,
+                  [this, name, top, requests, sampled, sampling, sample, before, upper, lower, most](Done next) {
+                    *sampling = false;
+                    // Back in place: the composed rows where they were before the drag.
+                    auto back = std::make_shared<int>(-1);
+                    waitUntil(
+                        [back, before, upper, lower, most] {
+                          *back = columnShift(before, composedColumn(upper.x, upper.y, lower.y), most);
+                          auto* list = bigList();
+                          return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving;
+                        },
+                        [this, name, top, requests, sampled, next, back](bool still) {
+                          auto* list = bigList();
+                          const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
+                          const auto asked = ListView::stats().refreshRequests - requests;
+                          record(name, top && still && list != nullptr && metrics.offset <= 0.5 && asked == 0 && !metrics.refreshShown,
+                                 format("the rows moved down by up to %d px during the drag (%d samples, WinUI's pull: PARITY.md), %d px from their place after it; "
+                                        "%llu refreshes asked; ",
+                                        sampled->first, sampled->second, *back, static_cast<unsigned long long>(asked)) +
+                                     listState(list) + waited(top && still));
+                          next();
+                        });
+                  });
     });
   }
 
