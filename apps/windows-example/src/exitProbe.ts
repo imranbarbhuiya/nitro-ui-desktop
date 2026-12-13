@@ -4,8 +4,9 @@ import { Application } from 'nitro-ui-renderer'
  * The dev loop test's exit mode (scripts/devLoopTest.ts): NITRO_WINDOWS_EXIT_PROBE is "<code> [where]", and the app's
  * native probe (windows/native/ExitProbe.cpp) exits there. At "top" (the default) it exits from inside this call, while
  * the bundle's top level runs and before the root window exists; at "throw" it does so and then throws. At "reload"
- * this call asks for a reload, and the old runtime's teardown queues the exit; at "hook" the teardown exits itself, and
- * at "hookfail" it does so in a reload whose download fails. At "root", exitInRootCallbackIfAsked exits from inside the
+ * this call asks for a reload, and the old runtime's teardown queues the exit; at "hook" the teardown exits itself, at
+ * "hookthrow" it does so and a later teardown hook throws, and at "hookfail" it does so in a reload whose download
+ * fails. At "root", exitInRootCallbackIfAsked exits from inside the
  * root callback, before the window it makes is shown; at "started" the probe exits from an onStarted hook, before the
  * bundle runs, and at "launched" from an onLaunched hook. Without the variable, and in a Release build (which has no
  * probe), nothing happens.
@@ -16,6 +17,7 @@ interface ExitProbeClass {
   exit(code: number): void
   exitAtReloadTeardown(code: number): boolean
   exitInReloadTeardown(code: number): boolean
+  exitInReloadTeardownThenThrow(code: number): boolean
   exitInFailedReloadTeardown(code: number): boolean
 }
 
@@ -57,6 +59,10 @@ export function exitIfAsked(): void {
     case 'hook':
       // The same reload, and the exit comes from inside its teardown.
       if (probe.exitInReloadTeardown(code)) Application.reloadRuntime()
+      return
+    case 'hookthrow':
+      // The same, and a teardown hook added after the exiting one throws.
+      if (probe.exitInReloadTeardownThenThrow(code)) Application.reloadRuntime()
       return
     case 'hookfail':
       // The same, in a reload to a server that is not there: the dev loader's teardown for the failed load exits.

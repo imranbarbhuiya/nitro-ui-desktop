@@ -406,6 +406,16 @@ const EXIT_CASES: ExitCase[] = [
     passed: "AppHost::exit from inside the dev loader's teardown for a reload ran no new runtime",
   },
   {
+    name: "exit from a reload's teardown hook, and a later teardown hook throws (bundled JS)",
+    where: 'hookthrow',
+    devServer: false,
+    problems: (lines) => [
+      lines.includes('NITRO_EXIT_PROBE a later teardown hook throws') ? '' : 'the later teardown hook never threw',
+      ...afterReload("from the reload's teardown hook", 'the teardown hook never called AppHost::exit')(lines),
+    ],
+    passed: 'the exit asked for in a teardown hook stood when a later teardown hook threw',
+  },
+  {
     name: 'exit from the teardown hook of a reload that fails to download (dev server)',
     where: 'hookfail',
     devServer: true,
@@ -415,16 +425,18 @@ const EXIT_CASES: ExitCase[] = [
     ],
     passed: 'AppHost::exit from the teardown of a failed load showed no launcher and ran no new runtime',
   },
-  {
-    name: 'exit from an onLaunched hook (dev server)',
-    where: 'launched',
-    devServer: true,
-    problems: (lines) => [
-      lines.includes(`NITRO_EXIT_PROBE exit(${PROBE_EXIT_CODE}) from an onLaunched hook`) ? '' : 'the hook never called AppHost::exit',
-      counted(lines, 'NITRO_LAUNCHED') === 1 ? '' : `${counted(lines, 'NITRO_LAUNCHED')} launches where one was expected`,
-    ],
-    passed: 'AppHost::exit from an onLaunched hook was not taken as a load',
-  },
+  ...([true, false] as const).map(
+    (devServer): ExitCase => ({
+      name: `exit from an onLaunched hook (${devServer ? 'dev server' : 'bundled JS'})`,
+      where: 'launched',
+      devServer: devServer,
+      problems: (lines) => [
+        lines.includes(`NITRO_EXIT_PROBE exit(${PROBE_EXIT_CODE}) from an onLaunched hook`) ? '' : 'the hook never called AppHost::exit',
+        counted(lines, 'NITRO_LAUNCHED') === 1 ? '' : `${counted(lines, 'NITRO_LAUNCHED')} launches where one was expected`,
+      ],
+      passed: 'AppHost::exit from an onLaunched hook was not taken as a load',
+    }),
+  ),
 ]
 
 /**
@@ -432,7 +444,8 @@ const EXIT_CASES: ExitCase[] = [
  * bundle's top level, before the root window exists, as a single-instance check would, and again with code after the
  * call that throws; from the root callback; with the bundled JS (the host's launch) and from the dev server (the dev
  * loader's run); from an onStarted hook and an onLaunched hook; while a reload's launch waits in the queue; and from
- * inside a reload's teardown, with the bundled JS and from the dev server, there also in a reload whose download fails.
+ * inside a reload's teardown, with the bundled JS and from the dev server, there also in a reload whose download fails
+ * and, with the bundled JS, with a later teardown hook that throws.
  * Each run exits with the code asked for after a whole teardown.
  */
 async function exitMode(serverURL: string): Promise<void> {

@@ -9,7 +9,8 @@
 //            next runtime's launch waits in the queue;
 //   hook     the same reload, and a runtime teardown hook exits from inside the reload's teardown, with the root
 //            window still there;
-//   hookfail the same, with the reload sent to a loopback port nothing listens on (DevBundles.openAfterRestart):
+//   hookthrow the same, and a teardown hook added after the exiting one throws: the exit's code stands;
+//   hookfail the same as hook, with the reload sent to a loopback port nothing listens on (DevBundles.openAfterRestart):
 //            the download fails, and the dev loader's teardown of the running app runs the hook (dev server only);
 //   launched an onLaunched hook, once the root window shows.
 // Without the variable it does nothing. Debug builds only (NITRO_WINDOWS_DEV_TOOLS): a Release build has no probe, and
@@ -24,6 +25,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -125,6 +127,25 @@ public:
   }
 
   /**
+   As exitInReloadTeardown, and a teardown hook added after the exiting one throws (the host reports and swallows it):
+   the exit's code must stand.
+   */
+  static bool exitInReloadTeardownThenThrow(double code) {
+    if (!exitInReloadTeardown(code)) {
+      return false;
+    }
+    margelo::nitro::windows::addRuntimeTeardownHook([thrown = false]() mutable {
+      if (std::exchange(thrown, true)) {
+        return;
+      }
+      std::printf("NITRO_EXIT_PROBE a later teardown hook throws\n");
+      std::fflush(stdout);
+      throw std::runtime_error("[exitProbe] a teardown hook after the exit throws");
+    });
+    return true;
+  }
+
+  /**
    As exitInReloadTeardown, and the reload goes to a loopback port nothing listens on: its download fails, and the dev
    loader tears the running app down to show the error, which runs the hook. Port 1 on 127.0.0.1: a refused connection,
    nothing leaves the PC.
@@ -153,6 +174,7 @@ const std::shared_ptr<const margelo::nitro::HybridClass>& ExitProbe::Class::get(
     clazz.registerStaticHybridMethod("exit", &ExitProbe::exit);
     clazz.registerStaticHybridMethod("exitAtReloadTeardown", &ExitProbe::exitAtReloadTeardown);
     clazz.registerStaticHybridMethod("exitInReloadTeardown", &ExitProbe::exitInReloadTeardown);
+    clazz.registerStaticHybridMethod("exitInReloadTeardownThenThrow", &ExitProbe::exitInReloadTeardownThenThrow);
     clazz.registerStaticHybridMethod("exitInFailedReloadTeardown", &ExitProbe::exitInFailedReloadTeardown);
   });
   return hybridClass;
