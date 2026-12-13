@@ -186,10 +186,24 @@ describe('start', () => {
     test('waits for a log that is not there yet', async () => {
       const log = join(directory, 'later.log')
       let output = ''
-      const stop = followAppLog(log, (text) => {
-        output += text
-      })
+      // The log is written after the follower's first look found none: a log already there at that look is an earlier
+      // session's, and its text is not printed.
+      let looked = false
+      const stop = followAppLog(
+        log,
+        (text) => {
+          output += text
+        },
+        async (file) => {
+          try {
+            return await stat(file, { bigint: true })
+          } finally {
+            looked = true
+          }
+        },
+      )
       try {
+        await until(() => looked)
         await writeFile(log, 'hello\n')
         await until(() => output === 'hello\n')
       } finally {
