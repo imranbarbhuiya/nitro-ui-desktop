@@ -1000,7 +1000,9 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
     const auto before = _foldInFlight;
     const bool taken = scrollProgrammatically(_offset);
     trace("snapshot fold: scroll %.1f -> %.1f, %s", from, _offset, !taken ? "refused" : _pendingOffset.has_value() ? "on its way" : "there");
-    if (taken && _pendingOffset.has_value()) {
+    // Refused, the scroll stays pending (reapplyPending asks again): a motion may still drop it, so the fold is known
+    // as well.
+    if (_pendingOffset.has_value()) {
       foldOnItsWay(before, from, shift);
     } else {
       _foldInFlight.reset();
