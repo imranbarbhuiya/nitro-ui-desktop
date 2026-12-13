@@ -54,7 +54,7 @@ void HybridDevBundles::showLauncher(const Callback<void(const std::string&, bool
 void HybridDevBundles::openAfterRestart(const std::string& url, bool useSavedBundle) {
   const auto valid = serverURL(url);
   if (!valid.has_value()) {
-    throw std::invalid_argument("DevBundles.openAfterRestart needs an http or https server URL, got \"" + url + "\".");
+    throw std::invalid_argument("DevBundles.openAfterRestart needs an http or https server URL, got \"" + redactedServerURL(url) + "\".");
   }
   pendingServer() = ServerChoice{*valid, useSavedBundle};
 }

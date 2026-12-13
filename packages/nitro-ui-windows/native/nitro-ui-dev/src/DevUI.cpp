@@ -420,7 +420,7 @@ void updatePicker(Picker& picker) {
     const double megabytes = static_cast<double>(entry.size) / (1024.0 * 1024.0);
     wchar_t size[32];
     swprintf(size, std::size(size), L"%.1f MB", megabytes);
-    labels.push_back(wide(entry.serverURL) + L" · saved " + entry.savedAt + L" · " + size);
+    labels.push_back(wide(redactedServerURL(entry.serverURL)) + L" · saved " + entry.savedAt + L" · " + size);
   }
   if (labels == picker.savedLabels) {
     return;
@@ -615,7 +615,7 @@ void drawMenu() {
   mux::Automation::AutomationProperties::SetAutomationId(status, L"DevMenuStatus");
   stack.Children().Append(status);
   const auto session = currentSession();
-  auto server = ui::text(session.has_value() ? wide(session->serverURL) : L"No dev server", 12);
+  auto server = ui::text(session.has_value() ? wide(redactedServerURL(session->serverURL)) : L"No dev server", 12);
   server.FontFamily(mux::Media::FontFamily(L"Cascadia Mono,Consolas"));
   server.Opacity(0.75);
   stack.Children().Append(server);
@@ -642,7 +642,7 @@ void drawMenu() {
         winrt::Windows::ApplicationModel::DataTransfer::DataPackage package;
         package.SetText(winrt::to_hstring(session->serverURL));
         winrt::Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
-        ui::showToast(L"Copied " + wide(session->serverURL), "doc.on.doc", nullptr);
+        ui::showToast(L"Copied " + wide(redactedServerURL(session->serverURL)), "doc.on.doc", nullptr);
         const uint64_t generation = state().toastGeneration;
         // Hides only this toast, not one shown since.
         ui::after(1500, [generation] {

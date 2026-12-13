@@ -726,7 +726,7 @@ void callReloadHandler() {
 void configure(const std::string& url) {
   const auto valid = serverURL(url);
   if (!valid.has_value() || (*valid != url && *valid + "/" != url)) {
-    throw std::invalid_argument("DevErrors.configure needs an http or https server URL, got \"" + url + "\".");
+    throw std::invalid_argument("DevErrors.configure needs an http or https server URL, got \"" + redactedServerURL(url) + "\".");
   }
   state().serverURL = *valid;
 }

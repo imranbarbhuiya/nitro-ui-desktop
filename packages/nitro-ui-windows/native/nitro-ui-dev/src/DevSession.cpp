@@ -366,7 +366,7 @@ void failLoadAfterException(const std::string& url) {
   const std::string message = exceptionMessage();
   reportError();
   try {
-    failLoad(url, L"Loading from " + wide(url) + L" failed: " + wide(message));
+    failLoad(url, L"Loading from " + wide(redactedServerURL(url)) + L" failed: " + wide(message));
   } catch (...) {
     reportError();
   }
@@ -421,7 +421,7 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
     }
     // The client runs and stays connected: fixing the app reloads it.
     ui::hideLoading();
-    launcher::setStatus(L"The app bundle from " + wide(url) + L" failed to run.");
+    launcher::setStatus(L"The app bundle from " + wide(redactedServerURL(url)) + L" failed to run.");
     errors::showLoadError(error.what(), "Bundle Error");
     return;
   }
@@ -432,7 +432,7 @@ void run(uint64_t generation, const std::string& url, Downloaded loaded) {
   }
   if (loaded.buildError.has_value()) {
     ui::hideLoading();
-    launcher::setStatus(L"Waiting for " + wide(url) + L" to build the app.");
+    launcher::setStatus(L"Waiting for " + wide(redactedServerURL(url)) + L" to build the app.");
     errors::showBuildError(loaded.buildError->second, loaded.buildError->first);
     return;
   }
@@ -470,7 +470,7 @@ void deliver(uint64_t generation, const std::string& url, Downloaded loaded) {
     if (!loaded.fromCache) {
       removeScripts({loaded.client, loaded.app});
     }
-    failLoad(url, L"Could not connect to " + wide(url) + L": " + wide(loaded.error));
+    failLoad(url, L"Could not connect to " + wide(redactedServerURL(url)) + L": " + wide(loaded.error));
     return;
   }
   // The runtime that was running keeps running until the new scripts are here.
@@ -636,7 +636,7 @@ void loadFrom(const std::string& url, bool useSavedBundle) {
   s.download = std::make_shared<Cancellation>();
   s.loading = ServerChoice{url, useSavedBundle};
   launcher::hide();
-  launcher::setStatus(L"Loading the app from " + wide(url) + L"…");
+  launcher::setStatus(L"Loading the app from " + wide(redactedServerURL(url)) + L"…");
   ui::showLoading(true);
   if (useSavedBundle) {
     if (const auto saved = savedFiles(url)) {

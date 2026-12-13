@@ -136,7 +136,7 @@ export async function checkDevServer(root: string, serverURL: string, isDesktop:
   await assertDevServerReachable(url, () => isDesktop(root, 'windows', url))
   if ((await isDesktop(root, 'windows', url)) === false) {
     console.warn(
-      `The dev server at ${url} wasn't started by \`nitro-ui-windows start\` for this app. ` +
+      `The dev server at ${redactServerURL(url)} wasn't started by \`nitro-ui-windows start\` for this app. ` +
       "If it is `nitro-ui start`, it serves the iOS bundle: `Platform.OS` is 'ios' and desktop APIs throw. " +
       'Run `nitro-ui-windows start` on its own port instead (see --port and --server).',
     )
@@ -158,10 +158,10 @@ export async function assertDevServerReachable(serverURL: string, starting: () =
     throw new Error(`HTTP ${response.status}`)
   } catch {
     if ((await starting()) === true) {
-      throw new Error(`The dev server at ${serverURL} is still starting. Run this again once \`nitro-ui-windows start\` prints its address.`)
+      throw new Error(`The dev server at ${redactServerURL(serverURL)} is still starting. Run this again once \`nitro-ui-windows start\` prints its address.`)
     }
     throw new Error(
-      `Dev server is not running at ${serverURL}. Start it with \`nitro-ui-windows start\`, ` +
+      `Dev server is not running at ${redactServerURL(serverURL)}. Start it with \`nitro-ui-windows start\`, ` +
       'pass `--server <url>` if it runs elsewhere, or pass `--no-dev-server` to run the JS bundled into the build.',
     )
   } finally {
@@ -359,7 +359,7 @@ export async function runWindows(options: RunOptions): Promise<void> {
       child.unref()
       console.log(
         usesDevServer
-          ? `Launched ${displayPath(executable)} (pid ${pid}) against ${serverURL}. Its output goes to ${displayPath(logPath)}, which \`nitro-ui-windows start\` prints.`
+          ? `Launched ${displayPath(executable)} (pid ${pid}) against ${redactServerURL(serverURL)}. Its output goes to ${displayPath(logPath)}, which \`nitro-ui-windows start\` prints.`
           : `Launched ${displayPath(executable)} (pid ${pid}). Its output goes to ${displayPath(logPath)}; \`run --attach\` streams it.`,
       )
       return
