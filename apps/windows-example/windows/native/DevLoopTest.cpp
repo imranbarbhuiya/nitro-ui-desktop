@@ -942,6 +942,50 @@ private:
     });
   }
 
+  /**
+   Two console errors in one turn, logged from the app's sheet with its field focused: the second draws the error sheet
+   again before the first one's first layout, and the sheet still takes the focus (Escape dismisses it, not the app's).
+   */
+  void checkTwoErrorsOverAppSheet(Done done) {
+    until(
+        [](Uia& uia) -> Seen {
+          auto field = uia.byName(L"Probe sheet field");
+          return field == nullptr ? Seen{false, "no field"} : Seen{Uia::focus(*field), "field focused"};
+        },
+        [this, done](Seen fieldFocused) {
+          waitFor([] { return focusSeen() == "field: Probe sheet field"; }, [this, done, fieldFocused](bool inField) {
+            const size_t before = dev::errors::reportCount();
+            invoke(L"Log two probe errors", [this, done, fieldFocused, inField, before](Seen) {
+              waitFor([before] { return dev::errors::reportCount() >= before + 2 && dev::errors::sheetVisible(); }, [this, done, fieldFocused, inField, before](bool shown) {
+                const size_t logged = dev::errors::reportCount() - before;
+                waitFor([] { return focusSeen().starts_with("dev tools: "); }, [this, done, fieldFocused, inField, shown, logged](bool sheetFocused) {
+                  const std::string inSheet = focusSeen();
+                  const HWND target = site();
+                  if (target != nullptr) {
+                    postKey(target, VK_ESCAPE);
+                  }
+                  waitFor([] { return !dev::errors::sheetVisible(); }, [this, done, fieldFocused, inField, shown, logged, sheetFocused, inSheet](bool closed) {
+                    runUia(probeSheetShown, [this, done, fieldFocused, inField, shown, logged, sheetFocused, inSheet, closed](Seen sheet) {
+                      record("errors: two console errors in one turn over an app sheet: the error sheet takes the focus, and Escape dismisses it only",
+                             fieldFocused.ok && inField && shown && logged == 2 && sheetFocused && closed && sheet.ok,
+                             fieldFocused.detail + ", " + std::to_string(logged) + " errors logged, " + (shown ? "sheet shown" : "no sheet") + ", focus \"" + inSheet +
+                                 "\", " + (closed ? "dismissed by Escape" : "still shown") + ", " + sheet.detail);
+                      dev::errors::hide();
+                      invoke(L"Close probe sheet", [this, done](Seen) {
+                        until([](Uia& uia) -> Seen {
+                          auto shown = probeSheetShown(uia);
+                          return {!shown.ok && !uia.roots.empty(), shown.detail};
+                        }, [done](Seen) { done(); });
+                      });
+                    });
+                  });
+                });
+              });
+            });
+          });
+        });
+  }
+
   void checkErrorSheetOverAppSheet(Done done) {
     dev::errors::show("Dev loop probe error over an app sheet", "Console Error");
     waitFor([] { return focusSeen().starts_with("dev tools: "); }, [this, done](bool sheetFocused) {
@@ -960,12 +1004,7 @@ private:
                      "sheet focus \"" + inSheet + "\", after 500 ms \"" + kept + "\", " + (closed ? "dismissed by Escape" : "still shown") + ", " + sheet.detail +
                          ", focus then \"" + focusSeen() + "\"");
               dev::errors::hide();
-              invoke(L"Close probe sheet", [this, done](Seen) {
-                until([](Uia& uia) -> Seen {
-                  auto shown = probeSheetShown(uia);
-                  return {!shown.ok && !uia.roots.empty(), shown.detail};
-                }, [done](Seen) { done(); });
-              });
+              checkTwoErrorsOverAppSheet(done);
             });
           });
         });

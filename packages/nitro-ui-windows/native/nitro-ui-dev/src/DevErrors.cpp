@@ -99,6 +99,11 @@ struct ErrorState {
   controls::Button banner{nullptr};
   /** What had the focus before the sheet took it, to give it back when the sheet goes. */
   winrt::weak_ref<mux::DependencyObject> returnFocus;
+  /**
+   The sheet asked for the focus and has not got it yet (it waits for the sheet's first layout): a redraw before then
+   asks again, for its own sheet.
+   */
+  bool focusPending = false;
 };
 
 ErrorState& state() {
@@ -448,6 +453,7 @@ void removeSheet() {
   const bool hadFocus = ui::hasFocusWithin(s.sheet);
   removeElement(s.sheet);
   s.sheet = nullptr;
+  s.focusPending = false;
   if (hadFocus) {
     ui::restoreFocus(s.returnFocus);
   }
@@ -466,9 +472,10 @@ void drawSheet() {
     removeSheet();
     return;
   }
-  // Drawn again (an answer from the dev server, another error): the focus stays where it is in the sheet's place.
+  // Drawn again (an answer from the dev server, another error): the focus stays where it is in the sheet's place, or
+  // goes to the sheet still if the one replaced had not got it yet (two errors in one turn: before its first layout).
   const bool redraw = s.sheet != nullptr;
-  const bool hadFocus = redraw && ui::hasFocusWithin(s.sheet);
+  const bool hadFocus = redraw && (ui::hasFocusWithin(s.sheet) || s.focusPending);
   if (!redraw) {
     s.returnFocus = ui::appFocus();
   }
@@ -613,8 +620,15 @@ void drawSheet() {
   layer.Children().Append(scrim);
   s.sheet = scrim;
   // The sheet is modal: the focus goes in (once it is in the tree), so Enter and Space don't act on the app under it.
+  s.focusPending = false;
   if (!redraw || hadFocus) {
-    ui::focusWhenLoaded(dismissButton != nullptr ? dismissButton : reload);
+    s.focusPending = true;
+    ui::focusWhenLoaded(dismissButton != nullptr ? dismissButton : reload, [sheet = winrt::make_weak(scrim)] {
+      auto& s = state();
+      if (s.sheet != nullptr && s.sheet == sheet.get()) {
+        s.focusPending = false;
+      }
+    });
   }
 }
 
@@ -793,6 +807,10 @@ void updateBanner() {
 
 bool sheetVisible() {
   return state().sheet != nullptr;
+}
+
+size_t reportCount() {
+  return state().reports.size();
 }
 
 bool dismissSheet() {

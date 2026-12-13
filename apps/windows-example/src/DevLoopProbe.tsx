@@ -13,11 +13,22 @@ function useTap(onTap: () => void) {
   }, [onTap])
 }
 
-/** A sheet of the app's own, with a text field: the dev menu and the error sheet open over it in the dev loop test. */
+/**
+ * A sheet of the app's own, with a text field: the dev menu and the error sheet open over it in the dev loop test, and
+ * two errors logged in one turn must still take the focus from it.
+ */
 function ProbeSheet({ controller }: { controller: ViewController }) {
   const theme = useExampleTheme()
   const close = useMemo(() => () => controller.dismiss(true, () => {}), [controller])
   const closeTap = useTap(close)
+  const logTwo = useMemo(
+    () => () => {
+      console.error(new Error('Dev loop probe error one'))
+      console.error(new Error('Dev loop probe error two'))
+    },
+    [],
+  )
+  const logTwoTap = useTap(logTwo)
   return (
     <View style={{ background: theme.card }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12, alignItems: 'flex-start' }}>
       <Text fontSize={18} fontWeight="semibold" color={theme.textStrong}>
@@ -27,6 +38,11 @@ function ProbeSheet({ controller }: { controller: ViewController }) {
       <View style={{ background: theme.chip, cornerRadius: 10 }} layout={{ paddingVertical: 8, paddingHorizontal: 16 }} gestureRecognizers={closeTap}>
         <Text fontSize={14} color={theme.textStrong}>
           Close probe sheet
+        </Text>
+      </View>
+      <View style={{ background: theme.chip, cornerRadius: 10 }} layout={{ paddingVertical: 8, paddingHorizontal: 16 }} gestureRecognizers={logTwoTap}>
+        <Text fontSize={14} color={theme.textStrong}>
+          Log two probe errors
         </Text>
       </View>
     </View>

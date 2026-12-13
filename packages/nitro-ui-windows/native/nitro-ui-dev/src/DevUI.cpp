@@ -662,15 +662,22 @@ void drawMenu() {
 
 // ------------------------------------------------------------------------------------------------ ui
 namespace ui {
-void focusWhenLoaded(const mux::Controls::Control& control) {
+void focusWhenLoaded(const mux::Controls::Control& control, std::function<void()> focused) {
   if (control.Focus(mux::FocusState::Programmatic)) {
+    if (focused) {
+      focused();
+    }
     return;
   }
   auto loaded = std::make_shared<winrt::event_token>();
-  *loaded = control.Loaded([loaded](winrt::Windows::Foundation::IInspectable const& sender, mux::RoutedEventArgs const&) {
+  *loaded = control.Loaded([loaded, focused](winrt::Windows::Foundation::IInspectable const& sender, mux::RoutedEventArgs const&) {
     const auto element = sender.as<controls::Control>();
     element.Loaded(*loaded);
-    guarded([&] { element.Focus(mux::FocusState::Programmatic); });
+    guarded([&] {
+      if (element.Focus(mux::FocusState::Programmatic) && focused) {
+        focused();
+      }
+    });
   });
 }
 

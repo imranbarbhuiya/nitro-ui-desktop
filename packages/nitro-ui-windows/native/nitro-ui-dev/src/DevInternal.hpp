@@ -94,8 +94,11 @@ mux::Controls::TextBlock text(const std::wstring& value, double size = 13, bool 
 void removeElement(const mux::UIElement& element);
 /** Runs `task` once after `milliseconds`. */
 void after(int milliseconds, std::function<void()> task);
-/** Focuses `control` now, or once it is in the tree (before its first layout, Focus does nothing). */
-void focusWhenLoaded(const mux::Controls::Control& control);
+/**
+ Focuses `control` now, or once it is in the tree (before its first layout, Focus does nothing). `focused`, if given,
+ runs once it has the focus.
+ */
+void focusWhenLoaded(const mux::Controls::Control& control, std::function<void()> focused = nullptr);
 /** What has the focus in the window the dev UI draws in, unless it is the dev UI: to give back when the dev UI goes. */
 winrt::weak_ref<mux::DependencyObject> appFocus();
 /** Whether the focus is in `element`. */
@@ -171,6 +174,8 @@ void present();
 /** Draws the banner of errors and warnings the sheet isn't showing (or hides it). */
 void updateBanner();
 bool sheetVisible();
+/** The errors and warnings held (a message logged again counts once). */
+size_t reportCount();
 /** Escape: closes the sheet unless it shows a build error. */
 bool dismissSheet();
 /** Drops the sheet, the banner and the reports, and their XAML. At exit. */
