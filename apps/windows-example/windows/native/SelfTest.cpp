@@ -54,6 +54,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -7610,8 +7611,12 @@ private:
         int stale = 0;
         /** The list's scrolls and folds from the stale final event to the key's first frame, for Home then End. */
         std::string between[2];
-        /** The list's trace for each key (the first 60 lines), printed when the check fails. */
-        std::vector<std::string> trace[2];
+        /**
+         The list's trace for each key: its last 60 lines (a Home from the middle has many "changing to" lines before the
+         stop), and how many came before them; printed when the check fails.
+         */
+        std::deque<std::string> trace[2];
+        size_t dropped[2]{};
         int key = 0;
         winrt::Windows::Foundation::IInspectable handler{nullptr};
       };
@@ -7619,8 +7624,13 @@ private:
       std::weak_ptr<Seen> weak = seen;
       ListView::setTrace([weak](const ListView& from, const std::string& line) {
         auto seen = weak.lock();
-        if (seen != nullptr && &from == listOfCount(302) && seen->trace[seen->key].size() < 60) {
-          seen->trace[seen->key].push_back(line);
+        if (seen != nullptr && &from == listOfCount(302)) {
+          auto& trace = seen->trace[seen->key];
+          trace.push_back(line);
+          if (trace.size() > 60) {
+            trace.pop_front();
+            ++seen->dropped[seen->key];
+          }
         }
         if (seen == nullptr || !seen->watching || &from != listOfCount(302)) {
           return;
@@ -7674,6 +7684,7 @@ private:
           if (!passed) {
             // What the list did for each key, for a failure that comes only now and then (once at 30 ms frames, busy 8 ms).
             for (int key = 0; key < 2; ++key) {
+              std::printf("NITRO_STALE_FINAL_TRACE %s: (%zu lines before these)\n", key == 0 ? "Home" : "End", seen->dropped[key]);
               for (const auto& line : seen->trace[key]) {
                 std::printf("NITRO_STALE_FINAL_TRACE %s: %s\n", key == 0 ? "Home" : "End", line.c_str());
               }
