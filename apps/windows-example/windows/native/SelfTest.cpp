@@ -7758,12 +7758,13 @@ private:
   };
 
   void checkListUnmountMidGesture(Done done) {
-    // A touch drag on the scene list, held after it moved, and the list unmounted (its scene hidden) while the finger is
-    // still down; then the finger lifts. Which of the ScrollViewer's events come, before the unmount and after it, is in
-    // the detail (the list counts on DirectManipulationCompleted and on a release or a lost capture to let go of a held
-    // view). The check: no crash, and the next list starts at rest.
-    const std::string name = "list: a list unmounted during a touch drag that holds it goes without a crash, and the next list starts at rest (which of "
-                             "the ScrollViewer's events came is in the detail)";
+    // A touch drag on the scene list, held, and the list's view taken out of the tree a few frames after the manipulation
+    // started (the finger still down), the list kept alive; then the finger lifts, and the view goes back. The ScrollViewer
+    // ends its motion with no final ViewChanged and no completion (measured: DirectManipulationCompleted does not come): out
+    // of the tree no rest check runs, and back in it the list is at rest, nothing held. Which of the ScrollViewer's events
+    // came is in the detail.
+    const std::string name = "list: a list whose ScrollViewer leaves the tree during a touch drag runs no rest check while out of it, and is at rest with "
+                             "nothing held once back (which of the ScrollViewer's events came is in the detail)";
     sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
       auto* list = listOfCount(302);
       if (list == nullptr) {
@@ -7773,16 +7774,27 @@ private:
       }
       namespace mux = winrt::Microsoft::UI::Xaml;
       struct Seen {
-        bool unmounted = false;
+        bool out = false;
+        bool back = false;
         int started[2]{};
         int completed[2]{};
         int released[2]{};
         int captureLost[2]{};
         int unloaded = 0;
+        int loaded = 0;
+        /** Frames since the manipulation started (-1 before), and the state when the view went out. */
+        int framesSinceStart = -1;
+        ListView::Metrics atOut;
+        size_t checksAtOut = 0;
+        size_t checksBeforeBack = 0;
+        ListView::Metrics afterBack;
+        ListTakenOut taken;
+        winrt::event_token frames{};
         mux::Controls::ScrollViewer scroller{nullptr};
         mux::Controls::ScrollViewer::DirectManipulationStarted_revoker start;
         mux::Controls::ScrollViewer::DirectManipulationCompleted_revoker complete;
         mux::FrameworkElement::Unloaded_revoker unload;
+        mux::FrameworkElement::Loaded_revoker load;
         winrt::Windows::Foundation::IInspectable release{nullptr};
       };
       auto seen = std::make_shared<Seen>();
@@ -7790,12 +7802,13 @@ private:
       std::weak_ptr<Seen> weak = seen;
       seen->start = seen->scroller.DirectManipulationStarted(winrt::auto_revoke, [weak](auto&&, auto&&) {
         if (auto seen = weak.lock()) {
-          ++seen->started[seen->unmounted];
+          ++seen->started[seen->out];
+          seen->framesSinceStart = std::max(seen->framesSinceStart, 0);
         }
       });
       seen->complete = seen->scroller.DirectManipulationCompleted(winrt::auto_revoke, [weak](auto&&, auto&&) {
         if (auto seen = weak.lock()) {
-          ++seen->completed[seen->unmounted];
+          ++seen->completed[seen->out];
         }
       });
       seen->unload = seen->scroller.Unloaded(winrt::auto_revoke, [weak](auto&&, auto&&) {
@@ -7803,43 +7816,71 @@ private:
           ++seen->unloaded;
         }
       });
+      seen->load = seen->scroller.Loaded(winrt::auto_revoke, [weak](auto&&, auto&&) {
+        if (auto seen = weak.lock()) {
+          ++seen->loaded;
+        }
+      });
       seen->release = winrt::box_value(mux::Input::PointerEventHandler([weak](auto&&, auto&&) {
         if (auto seen = weak.lock()) {
-          ++seen->released[seen->unmounted];
+          ++seen->released[seen->out];
         }
       }));
       seen->scroller.AddHandler(mux::UIElement::PointerReleasedEvent(), seen->release, true);
       seen->scroller.AddHandler(mux::UIElement::PointerCaptureLostEvent(), winrt::box_value(mux::Input::PointerEventHandler([weak](auto&&, auto&&) {
                                   if (auto seen = weak.lock()) {
-                                    ++seen->captureLost[seen->unmounted];
+                                    ++seen->captureLost[seen->out];
                                   }
                                 })),
                                 true);
+      // Five frames after the manipulation started (the drag under way, whatever a frame takes here): out of the tree.
+      seen->frames = mux::Media::CompositionTarget::Rendering([weak](auto&&, auto&&) {
+        auto seen = weak.lock();
+        auto* list = listOfCount(302);
+        if (seen == nullptr || list == nullptr || seen->out || seen->framesSinceStart < 0 || ++seen->framesSinceStart < 5) {
+          return;
+        }
+        seen->atOut = list->metrics();
+        seen->checksAtOut = ListView::stats().restChecksInMotion;
+        seen->out = seen->taken.takeOut(*list);
+        seen->framesSinceStart = -2;
+      });
       bringToFront();
       const POINT from = pointIn(*list, 0.5, 0.7);
-      // Up by a third of the list over 20 frames, then held still for 60 (about 1 s) before the lift.
+      // Up by a third of the list over 20 frames, then held still for 60 frames before the lift.
       const LONG up = pointIn(*list, 0.5, 0.4).y - from.y;
       auto script = pointerScript(PT_TOUCH, {from}, {0, up}, 0, 20, false, 60);
-      AppHost::after(600, [this, seen] {
-        seen->unmounted = true;
-        actInJs("listSceneShown", {0});
-      });
       inject(std::move(script), [this, done, name, shown, error, seen](Injection injection) {
-        const bool sent = injected(name, injection);
-        AppHost::after(500, [this, done, name, shown, error, seen, sent] {
-          const bool gone = listOfCount(302) == nullptr;
-          actInJs("listSceneShown", {1});
-          sceneKindStart(7, 302, 20'000, [this, done, name, shown, error, seen, sent, gone](bool again, std::string againError) {
-            auto* list = listOfCount(302);
-            const auto metrics = list == nullptr ? ListView::Metrics{} : list->metrics();
-            record(name, shown && sent && gone && again && list != nullptr && !metrics.moving,
-                   format("before the unmount: %d manipulations started, %d completed, %d releases, %d captures lost; after it: %d started, "
-                          "%d completed, %d releases, %d captures lost; the ScrollViewer unloaded %d times; the list %s; the next list %s; ",
-                          seen->started[0], seen->completed[0], seen->released[0], seen->captureLost[0], seen->started[1], seen->completed[1],
-                          seen->released[1], seen->captureLost[1], seen->unloaded, gone ? "gone" : "still there", metrics.moving ? "moving" : "at rest") +
-                       listState(list) + error + againError);
-            done();
-          });
+        mux::Media::CompositionTarget::Rendering(seen->frames);
+        if (!injected(name, injection)) {
+          seen->taken.putBack();
+          done();
+          return;
+        }
+        // Out of the tree for as long as a motion takes to end at rest: no rest check may run in it.
+        AppHost::after((ListView::kQuietChecks + 1) * ListView::kRestCheckMs, [this, done, name, shown, error, seen] {
+          seen->checksBeforeBack = ListView::stats().restChecksInMotion;
+          seen->taken.putBack();
+          seen->back = true;
+          waitUntil(
+              [seen] { return seen->scroller.IsLoaded() && listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
+              [this, done, name, shown, error, seen](bool loaded) {
+                auto* list = listOfCount(302);
+                seen->afterBack = list == nullptr ? ListView::Metrics{} : list->metrics();
+                record(name,
+                       shown && seen->out && seen->atOut.moving && loaded && seen->checksBeforeBack == seen->checksAtOut && !seen->afterBack.moving &&
+                           !seen->afterBack.inputAhead,
+                       format("out of the tree %s, %s; rest checks while out: %zu; back: %s, %s%s; before it went out: %d manipulations started, %d "
+                              "completed, %d releases, %d captures lost; while out: %d started, %d completed, %d releases, %d captures lost; the "
+                              "ScrollViewer unloaded %d times, loaded %d; ",
+                              seen->out ? "after 5 frames of the drag" : "never (no parent panel)", seen->atOut.moving ? "moving" : "not moving",
+                              seen->checksBeforeBack - seen->checksAtOut, loaded ? "loaded" : "not loaded", seen->afterBack.moving ? "moving" : "at rest",
+                              seen->afterBack.inputAhead ? ", an input ahead" : "", seen->started[0], seen->completed[0], seen->released[0],
+                              seen->captureLost[0], seen->started[1], seen->completed[1], seen->released[1], seen->captureLost[1], seen->unloaded,
+                              seen->loaded) +
+                           listState(list) + error + waited(loaded));
+                done();
+              });
         });
       });
     });
