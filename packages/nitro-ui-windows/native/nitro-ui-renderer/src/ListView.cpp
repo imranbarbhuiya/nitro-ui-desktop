@@ -29,6 +29,8 @@ std::atomic<size_t> cellsCreated{0};
 std::atomic<size_t> cellsLive{0};
 /** The test's trace (HybridListView::setTrace). UI thread only. */
 std::function<void(const HybridListView&, const std::string&)> traceSink;
+/** The test's added cost per render (HybridListView::setRenderCost), in ms. UI thread only. */
+double renderCost = 0;
 
 /** Inserted rows fade in, deleted ones fade out and moved ones slide, for as long as on macOS. */
 constexpr double kAnimationSeconds = 0.2;
@@ -2001,6 +2003,11 @@ double HybridListView::bind(Cell& cell, size_t index, const std::shared_ptr<list
     } catch (...) {
       reportError();
     }
+    if (renderCost > 0) {
+      const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(renderCost);
+      while (std::chrono::steady_clock::now() < until) {
+      }
+    }
   }
   if (_snapshot != held) {
     // Cleared (or replaced) during the render: the caller stops; the extents are the next snapshot's.
@@ -2551,6 +2558,10 @@ HybridListView::Stats HybridListView::stats() {
   stats.cellsCreated = cellsCreated.load();
   stats.cellsLive = cellsLive.load();
   return stats;
+}
+
+void HybridListView::setRenderCost(double milliseconds) {
+  renderCost = std::max(0.0, milliseconds);
 }
 
 void HybridListView::setTrace(std::function<void(const HybridListView&, const std::string&)> sink) {

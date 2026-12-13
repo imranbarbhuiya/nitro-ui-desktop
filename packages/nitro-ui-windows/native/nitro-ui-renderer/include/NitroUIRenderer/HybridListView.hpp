@@ -146,6 +146,12 @@ public:
    shift, a fold, a programmatic scroll and what ChangeView said, the view's events). Unset with nullptr.
    */
   static void setTrace(std::function<void(const HybridListView&, const std::string&)> sink);
+  /**
+   For tests: every row render (each bind, a row rendered again for a new width included) takes this many
+   milliseconds more, spun on the UI thread after it: the checks' limits tried at a slower machine's cost per render.
+   0 (the default) adds nothing.
+   */
+  static void setRenderCost(double milliseconds);
   bool horizontal() const {
     return _horizontal;
   }
