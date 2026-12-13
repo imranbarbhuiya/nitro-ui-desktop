@@ -69,6 +69,7 @@
 #include <string>
 #include <future>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -1162,11 +1163,12 @@ private:
   }
 
   /**
-   How long a check waits for `renders` row renders: 15 ms each (a hosted runner's Debug build takes about 10), three
-   times over, and 5 s for the rest. Sized from the render count, not from this PC's timings.
+   How long a check waits for `renders` row renders: 15 ms each (a hosted runner's Debug build takes about 10) plus what
+   the render-cost knob adds to each, three times over, and 5 s for the rest. Sized from the render count, not from this
+   PC's timings.
    */
-  static double renderWait(size_t renders) {
-    return 5'000 + 3 * 15.0 * static_cast<double>(renders);
+  double renderWait(size_t renders) const {
+    return 5'000 + 3 * (15.0 + _renderCostMs) * static_cast<double>(renders);
   }
 
   /**
@@ -1214,6 +1216,12 @@ private:
   }
 
   void record(const std::string& name, bool passed, const std::string& detail) {
+    if (_injectionStopped.contains(name)) {
+      // Skipped or failed already where its input could not be sent (injected): one result per check.
+      std::printf("SELF_TEST_NOTE %s (its input was not sent, not counted): would %s: %s\n", name.c_str(), passed ? "pass" : "fail", detail.c_str());
+      std::fflush(stdout);
+      return;
+    }
     _results.push_back({name, passed, detail});
     std::printf("SELF_TEST %s %s: %s\n", passed ? "PASS" : "FAIL", name.c_str(), detail.c_str());
     std::fflush(stdout);
@@ -1221,6 +1229,9 @@ private:
 
   /** A check that could not run here (another window covers the app's): counted apart, and CI fails on any. */
   void skip(const std::string& name, const std::string& detail) {
+    if (_injectionStopped.contains(name)) {
+      return;
+    }
     _skipped.push_back({name, false, detail});
     std::printf("SELF_TEST SKIP %s: %s\n", name.c_str(), detail.c_str());
     std::fflush(stdout);
@@ -2203,13 +2214,18 @@ private:
         return true;
       case Injection::Outcome::Covered:
         skip(name, injection.detail);
+        _injectionStopped.insert(name);
         return false;
       case Injection::Outcome::Failed:
         record(name, false, injection.detail);
+        _injectionStopped.insert(name);
         return false;
     }
     return false;
   }
+
+  /** Checks whose input could not be sent (a skip or a failure recorded by `injected`): what they record after is not counted again. */
+  std::unordered_set<std::string> _injectionStopped;
 
   /**
    Runs `script`, then `then(next)` checks the result (`_injection` has when each frame went out) and runs `next`. A
@@ -6775,13 +6791,6 @@ private:
   }
 
   /**
-   What the list decided at each notch of foldNotches (HybridListView::setTrace): where the notch started (a scroll or a
-   fold still on its way), what the snapshot at it did, the folds and scrolls that followed and the view's events.
-   NITRO_WINDOWS_SELF_TEST_SLOW_FRAMES=<ms> holds the UI thread that long in each frame and
-   NITRO_WINDOWS_SELF_TEST_BUSY_MS=<ms> keeps it busy that long every 16 ms (a slower machine, as the hosted runner), and
-   NITRO_WINDOWS_SELF_TEST_LIST_TRACE=1 prints every line, with the list's state at each frame.
-   */
-  /**
    NITRO_WINDOWS_SELF_TEST_SLOW_FRAMES=<ms> holds the UI thread that long in each frame, and NITRO_WINDOWS_SELF_TEST_BUSY_MS=<ms>
    keeps it busy that long every 16 ms (a slower machine, as the hosted runner), from start() to stop() or its end.
    */
@@ -6837,6 +6846,13 @@ private:
     }
   };
 
+  /**
+   What the list decided at each notch of foldNotches (HybridListView::setTrace): where the notch started (a scroll or a
+   fold still on its way), what the snapshot at it did, the folds and scrolls that followed and the view's events.
+   NITRO_WINDOWS_SELF_TEST_SLOW_FRAMES=<ms> holds the UI thread that long in each frame and
+   NITRO_WINDOWS_SELF_TEST_BUSY_MS=<ms> keeps it busy that long every 16 ms (a slower machine, as the hosted runner), and
+   NITRO_WINDOWS_SELF_TEST_LIST_TRACE=1 prints every line, with the list's state at each frame.
+   */
   struct FoldLog {
     ListView* list = nullptr;
     bool print = false;

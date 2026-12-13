@@ -955,6 +955,7 @@ void HybridListView::apply(Update& update, bool crossAxisChanged) {
     _shift = 0;
     _foldInFlight.reset();
     _moving = false;
+    _inputAhead = false;
     _endHeld = false;
     // Once per data source: self-sizing rows around the limit would report it again at every crossing.
     _lengthReported = false;
