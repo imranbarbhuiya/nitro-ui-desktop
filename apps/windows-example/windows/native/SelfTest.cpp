@@ -9639,27 +9639,59 @@ private:
     return column;
   }
 
+  /** How far `now` shows `before`, in pixels: positive down. `matched` is false when no shift matches well enough. */
+  struct ColumnShift {
+    int shift = 0;
+    bool matched = false;
+  };
+
   /**
-   How far down (in pixels, up to `most`) `now` shows `before`: the shift that matches the most pixels of the two
-   columns, 0 when no shift matches more than none does.
+   How far (in pixels, up to `most` either way) `now` shows `before`: the shift that matches the most pixels of the two
+   columns where both have them, the smaller one on a tie. Unmatched when even that shift matches under 80% of them: a
+   shift beyond `most`, or a column showing something else.
    */
-  static int columnShift(const std::vector<uint32_t>& before, const std::vector<uint32_t>& now, int most) {
+  static ColumnShift columnShift(const std::vector<uint32_t>& before, const std::vector<uint32_t>& now, int most) {
+    const size_t size = std::min(before.size(), now.size());
+    if (most < 0 || size <= static_cast<size_t>(2 * most)) {
+      return {};
+    }
+    const size_t compared = size - static_cast<size_t>(2 * most);
     const auto matches = [&](int shift) {
-      int count = 0;
-      for (size_t y = static_cast<size_t>(most); y < now.size() && y < before.size(); ++y) {
-        count += similarColor(now[y], before[y - shift], 8) ? 1 : 0;
+      size_t count = 0;
+      for (size_t y = static_cast<size_t>(most); y < size - static_cast<size_t>(most); ++y) {
+        count += similarColor(now[y], before[static_cast<size_t>(static_cast<int>(y) - shift)], 8) ? 1 : 0;
       }
       return count;
     };
     int best = 0;
-    int bestMatches = matches(0);
-    for (int shift = 1; shift <= most; ++shift) {
-      if (const int count = matches(shift); count > bestMatches) {
-        best = shift;
-        bestMatches = count;
+    size_t bestMatches = matches(0);
+    for (int distance = 1; distance <= most; ++distance) {
+      for (const int shift : {distance, -distance}) {
+        if (const size_t count = matches(shift); count > bestMatches) {
+          best = shift;
+          bestMatches = count;
+        }
       }
     }
-    return best;
+    return {best, bestMatches * 5 >= compared * 4};
+  }
+
+  /** The most a sampled column moved, in pixels either way, and how many samples matched no shift. */
+  struct ColumnMotion {
+    int most = 0;
+    int unmatched = 0;
+    void add(const ColumnShift& shift) {
+      if (shift.matched) {
+        most = std::max(most, std::abs(shift.shift));
+      } else {
+        ++unmatched;
+      }
+    }
+  };
+
+  /** 0 when `shift` matched with no shift, its distance when it matched elsewhere, -1 when it matched nothing. */
+  static int placeOf(const ColumnShift& shift) {
+    return shift.matched ? std::abs(shift.shift) : -1;
   }
 
   void checkListPullWithoutRefresh(Done done) {
@@ -9708,7 +9740,7 @@ private:
       // Sampled each frame from before the press until the record: the most the rows moved, and whether an indicator
       // or the RefreshContainer around the list showed.
       struct Seen {
-        int shift = 0;
+        ColumnMotion motion;
         int samples = 0;
         bool indicator = false;
         bool wrapped = false;
@@ -9721,7 +9753,7 @@ private:
         if (!seen->sampling) {
           return;
         }
-        seen->shift = std::max(seen->shift, columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
+        seen->motion.add(columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
         ++seen->samples;
         if (auto* list = bigList()) {
           seen->indicator = seen->indicator || list->metrics().refreshShown;
@@ -9741,7 +9773,7 @@ private:
             // tracker leaves the interaction, after the lift).
             auto back = std::make_shared<int>(-1);
             auto inPlace = [back, before, upper, lower, most] {
-              *back = columnShift(before, composedColumn(upper.x, upper.y, lower.y), most);
+              *back = placeOf(columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
               auto* list = bigList();
               return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving;
             };
@@ -9757,13 +9789,13 @@ private:
               const bool shown = seen->indicator || now.refreshShown;
               record(name,
                      top && still && list != nullptr && metrics.rowsHeldAgainstPull && (crossed || lengthGiven) && calls == 0 && jsCalls == 0 && !shown &&
-                         !seen->wrapped && seen->shift <= 1 && *back == 0 && now.offset <= 0.5,
+                         !seen->wrapped && seen->motion.most <= 1 && seen->motion.unmatched == 0 && *back == 0 && now.offset <= 0.5,
                      format("a %ld px drag (%s; WinUI's threshold is %ld px, 0.8 of its visualizer's %.0f points): WinUI asked for %llu refreshes, "
-                            "onRefresh called %llu times natively and %.0f in JS; the rows moved by up to %d px (%d samples) and are %d px from their "
-                            "place after it; rows %s against the pull; indicator %s; ",
+                            "onRefresh called %llu times natively and %.0f in JS; the rows moved by up to %d px (%d samples, %d matching no shift) and are "
+                            "%d px from their place after it (-1: no match); rows %s against the pull; indicator %s; ",
                             static_cast<long>(length), lengthGiven ? "NITRO_WINDOWS_SELF_TEST_PULL" : "down the list", static_cast<long>(pixels(metrics.pullSize * 0.8)),
-                            metrics.pullSize, static_cast<unsigned long long>(requests), static_cast<unsigned long long>(calls), jsCalls, seen->shift,
-                            seen->samples, *back, metrics.rowsHeldAgainstPull ? "held" : "NOT held", shown ? "shown" : "not shown") +
+                            metrics.pullSize, static_cast<unsigned long long>(requests), static_cast<unsigned long long>(calls), jsCalls, seen->motion.most,
+                            seen->samples, seen->motion.unmatched, *back, metrics.rowsHeldAgainstPull ? "held" : "NOT held", shown ? "shown" : "not shown") +
                          (crossed || lengthGiven ? std::string() : std::string("the drag never got past WinUI's threshold; ")) + listState(list) +
                          waited(top && still));
               next();
@@ -9816,7 +9848,7 @@ private:
       const auto stats = ListView::stats();
       const double refreshes = probeNumber("list.refreshes");
       struct Seen {
-        int shift = 0;
+        ColumnMotion motion;
         int samples = 0;
         bool indicator = false;
         bool sampling = true;
@@ -9828,7 +9860,7 @@ private:
         if (!seen->sampling) {
           return;
         }
-        seen->shift = std::max(seen->shift, columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
+        seen->motion.add(columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
         ++seen->samples;
         if (auto* list = bigList()) {
           seen->indicator = seen->indicator || list->metrics().refreshShown;
@@ -9856,7 +9888,7 @@ private:
                           auto back = std::make_shared<int>(-1);
                           waitUntil(
                               [back, before, upper, lower, most] {
-                                *back = columnShift(before, composedColumn(upper.x, upper.y, lower.y), most);
+                                *back = placeOf(columnShift(before, composedColumn(upper.x, upper.y, lower.y), most));
                                 auto* list = bigList();
                                 return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving && !list->metrics().refreshShown &&
                                        !probeBool("list.refreshing");
@@ -9869,10 +9901,10 @@ private:
                                 const int followed = static_cast<int>(pixels(metrics.pullSize * 0.4));
                                 record(name,
                                        top && started && ended && list != nullptr && !metrics.rowsHeldAgainstPull && metrics.pullSize > 0 && calls == 1 &&
-                                           jsCalls == 1 && seen->indicator && seen->shift >= followed && *back == 0 && now.offset <= 0.5,
-                                       format("a %ld px drag: the rows moved with it by up to %d px (%d samples; at least %d expected), and are %d px from their "
-                                              "place after the refresh; onRefresh called %llu times natively and %.0f in JS; indicator %s; rows %s; ",
-                                              static_cast<long>(length), seen->shift, seen->samples, followed, *back, static_cast<unsigned long long>(calls),
+                                           jsCalls == 1 && seen->indicator && seen->motion.most >= followed && *back == 0 && now.offset <= 0.5,
+                                       format("a %ld px drag: the rows moved with it by up to %d px (%d samples, %d matching no shift; at least %d expected), and are "
+                                              "%d px from their place after the refresh (-1: no match); onRefresh called %llu times natively and %.0f in JS; indicator %s; rows %s; ",
+                                              static_cast<long>(length), seen->motion.most, seen->samples, seen->motion.unmatched, followed, *back, static_cast<unsigned long long>(calls),
                                               jsCalls, seen->indicator ? "shown" : "NOT shown", metrics.rowsHeldAgainstPull ? "still held" : "not held") +
                                            listState(list) + waited(started && ended));
                                 next();
