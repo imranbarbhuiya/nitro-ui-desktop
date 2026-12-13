@@ -8,6 +8,8 @@
 #include <shellapi.h>
 #include <winrt/Windows.Data.Json.h>
 
+#include <algorithm>
+#include <cwctype>
 #include <fstream>
 #include <mutex>
 #include <random>
@@ -88,7 +90,10 @@ std::wstring executableStem() {
   return fs::path(std::wstring(path, length)).stem().wstring();
 }
 
-/** `%LOCALAPPDATA%\NitroUI\<exe name>\Dev`: the remembered server and the saved bundles. */
+/**
+ `%LOCALAPPDATA%\NitroUI\<exe name>\Dev`: the remembered server and the saved bundles. Without LOCALAPPDATA, under
+ %TEMP% instead, beside the scripts' folder (`temporaryDirectory`, named apart from it).
+ */
 fs::path dataDirectory() {
   std::wstring base = env(L"LOCALAPPDATA");
   if (base.empty()) {
@@ -97,9 +102,20 @@ fs::path dataDirectory() {
   return fs::path(base) / L"NitroUI" / executableStem() / L"Dev";
 }
 
-/** `%TEMP%\NitroUI\<exe name>\dev`: scripts while a runtime maps them. */
+/** `%TEMP%\NitroUI\<exe name>\DevScripts`: scripts while a runtime maps them. */
 fs::path temporaryDirectory() {
-  return fs::temp_directory_path() / L"NitroUI" / executableStem() / L"dev";
+  return fs::temp_directory_path() / L"NitroUI" / executableStem() / L"DevScripts";
+}
+
+/** The names `temporaryScript` gives: `<hex>-client.js` and `<hex>-app.js`. */
+bool isTemporaryScriptName(const std::wstring& name) {
+  for (const std::wstring suffix : {L"-client.js", L"-app.js"}) {
+    if (name.size() > suffix.size() && name.ends_with(suffix) &&
+        std::all_of(name.begin(), name.end() - static_cast<std::ptrdiff_t>(suffix.size()), [](wchar_t c) { return std::iswxdigit(c) != 0; })) {
+      return true;
+    }
+  }
+  return false;
 }
 
 std::string randomHex() {
@@ -130,7 +146,8 @@ fs::path temporaryScript(const char* name) {
 
 /**
  Deletes the scripts an earlier run left (one that crashed, or a script still mapped when it exited). Only those not
- written in the last hour: another instance of the app may be running from newer ones.
+ written in the last hour (another instance of the app may be running from newer ones), and only files named as this
+ code names them, whatever else is in the folder.
  */
 void sweepTemporaryScripts() {
   std::error_code error;
@@ -138,7 +155,7 @@ void sweepTemporaryScripts() {
   for (const auto& entry : fs::directory_iterator(temporaryDirectory(), error)) {
     std::error_code ignored;
     const auto written = entry.last_write_time(ignored);
-    if (!ignored && entry.is_regular_file(ignored) && now - written > std::chrono::hours(1)) {
+    if (!ignored && entry.is_regular_file(ignored) && now - written > std::chrono::hours(1) && isTemporaryScriptName(entry.path().filename().wstring())) {
       fs::remove(entry.path(), ignored);
     }
   }
