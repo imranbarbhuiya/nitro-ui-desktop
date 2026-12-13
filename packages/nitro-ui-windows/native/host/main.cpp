@@ -39,6 +39,7 @@
 #include <chrono>
 #include <crtdbg.h>
 #include <csignal>
+#include <cctype>
 #include <cstdarg>
 #include <cstdlib>
 #include <exception>
@@ -657,6 +658,26 @@ std::string baseName(const std::string& path) {
   return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
+/**
+ `name` with the directories of any absolute path in it left out (clang names a lambda after its source file:
+ "lambda at C:/src/app/Thing.cpp:12:3", with backslashes, becomes "lambda at Thing.cpp:12:3").
+ */
+std::string withoutDirectories(std::string name) {
+  for (size_t at = name.find(":\\"); at != std::string::npos; at = name.find(":\\", at)) {
+    if (at == 0 || !std::isalpha(static_cast<unsigned char>(name[at - 1]))) {
+      at += 2;
+      continue;
+    }
+    const size_t start = at - 1;
+    size_t end = name.find_first_of(":'>", at + 1);
+    end = end == std::string::npos ? name.size() : end;
+    const size_t slash = name.find_last_of("\\/", end);
+    name.erase(start, slash + 1 - start);
+    at = start;
+  }
+  return name;
+}
+
 std::string moduleAndOffset(const void* address) {
   HMODULE module = nullptr;
   if (address == nullptr ||
@@ -690,7 +711,7 @@ std::string frameText(const void* address) {
   DWORD64 displacement = 0;
   const auto at = reinterpret_cast<DWORD64>(address);
   if (SymFromAddr(GetCurrentProcess(), at, &displacement, symbol)) {
-    result += std::string(" ") + symbol->Name;
+    result += " " + withoutDirectories(symbol->Name);
     IMAGEHLP_LINE64 line{};
     line.SizeOfStruct = sizeof(line);
     DWORD lineDisplacement = 0;
