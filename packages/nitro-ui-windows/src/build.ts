@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, win32 } from 'node:path'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { CommandFailedError, run, runLines } from '#tooling/run'
@@ -147,13 +147,29 @@ async function copyAssets(from: string, to: string): Promise<void> {
   if (await directoryExists(from)) await cp(from, to, { recursive: true })
 }
 
+/**
+ Why `symbols` cannot take a build's PDB, or undefined: it is for Release builds only (`release` must be true, not just
+ left out), and not in the output directory, or under it, whose files ship with the app.
+ */
+export function symbolsProblem(symbols: string, release: boolean | undefined, outputDirectory: string): string | undefined {
+  if (release !== true) return '--symbols is for --release builds: a Debug build has its PDB next to the exe.'
+  // Windows paths, compared without case as the file system does.
+  const fromOutput = win32.relative(win32.resolve(outputDirectory).toLowerCase(), win32.resolve(symbols).toLowerCase())
+  if (fromOutput === '' || (!fromOutput.startsWith('..') && !win32.isAbsolute(fromOutput))) {
+    return `--symbols ${symbols} is in the build's output directory ${outputDirectory}, whose files ship with the app: name a directory outside it.`
+  }
+  return undefined
+}
+
 export async function buildWindows(options: BuildOptions): Promise<BuildResult> {
   const { root, verbose } = options
   const configuration = configurationName(options.release)
   const lower = configuration.toLowerCase()
   const started = performance.now()
-  if (options.symbols !== undefined && options.release === false) {
-    throw new Error('--symbols is for --release builds: a Debug build has its PDB next to the exe.')
+  const outputDirectory = join(root, 'windows', 'build', configuration)
+  if (options.symbols !== undefined) {
+    const problem = symbolsProblem(options.symbols, options.release, outputDirectory)
+    if (problem !== undefined) throw new Error(problem)
   }
 
   const prepared = await prepareWindows(root, { clean: options.clean, verbose: verbose })
@@ -210,7 +226,6 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     env: { ...process.env, NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts') },
   })
   console.log(`Bundled JS (${lower}) in ${((performance.now() - bundleStarted) / 1000).toFixed(1)}s`)
-  const outputDirectory = join(root, 'windows', 'build', configuration)
   await copyAssets(join(bundleDirectory, 'assets'), join(outputDirectory, 'assets'))
 
   await options.beforeNativeBuild?.(executablePath(root, config, configuration))
