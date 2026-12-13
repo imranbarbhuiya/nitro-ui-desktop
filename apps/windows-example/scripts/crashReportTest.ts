@@ -1,0 +1,109 @@
+// Checks the host's crash report against windows/native/CrashProbe.cpp, in each built configuration (Debug and
+// Release under windows/build; pass --debug or --release for one). The report is opt-in: without
+// NITRO_WINDOWS_CRASH_REPORT (or a self-test) nothing of it is installed, and a crash takes Windows' own path, exit
+// code included. With it, the same crashes end the same way, after the report's lines; an exception the app catches,
+// or a XAML exception the app's own handler marks handled, lets the app go on.
+//
+// Usage: bun scripts/crashReportTest.ts [--debug|--release]
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+
+const app = join(import.meta.dir, '..')
+const built = (config: string) => existsSync(join(app, 'windows', 'build', config, 'NitroUIExample.exe'))
+const argv = process.argv.slice(2)
+const configs = (argv.includes('--debug') || argv.includes('--release') ? ['Debug', 'Release'].filter((config) => argv.includes(`--${config.toLowerCase()}`)) : ['Debug', 'Release']).filter(built)
+if (configs.length === 0) {
+  console.error('No build of the example to check: build it first (bun run build, bun run build:release).')
+  process.exit(1)
+}
+
+// Bun keeps the low byte of a Windows exit code.
+const ACCESS_VIOLATION = 0xc0000005 & 0xff // 5
+const STOWED_EXCEPTION = 0xc000027b & 0xff // 123
+
+/** The report's own lines (the probe prints NITRO_CRASH_PROBE lines, which are not among them). */
+const REPORT_LINE = /^NITRO_(CRASH|CRASH_FRAME|FAULT|ESCAPED|HOST crash report)\b/m
+
+type Case = {
+  probe: string
+  report: boolean
+  exit: number
+  /** Lines the output must have. */
+  has: RegExp[]
+}
+
+const cases: Case[] = [
+  { probe: 'state', report: false, exit: 0, has: [/^NITRO_CRASH_PROBE to_hresult handler none$/m] },
+  { probe: 'state', report: true, exit: 0, has: [/^NITRO_HOST crash report on$/m, /^NITRO_CRASH_PROBE to_hresult handler set$/m] },
+  { probe: 'fault', report: false, exit: ACCESS_VIOLATION, has: [/^NITRO_CRASH_PROBE fault next$/m] },
+  { probe: 'fault', report: true, exit: ACCESS_VIOLATION, has: [/^NITRO_FAULT 0xC0000005, writing 0x0 at NitroUIExample\.exe\+0x[0-9a-f]+/m] },
+  { probe: 'escape', report: false, exit: STOWED_EXCEPTION, has: [/^NITRO_CRASH_PROBE escape next$/m] },
+  {
+    probe: 'escape',
+    report: true,
+    exit: STOWED_EXCEPTION,
+    has: [/^NITRO_ESCAPED class std::runtime_error: thrown out of a DispatcherQueue task, reaching a WinRT caller at .*from a DispatcherQueue handler/m],
+  },
+  { probe: 'caught', report: false, exit: 0, has: [/^NITRO_CRASH_PROBE caught: thrown by the app's own object$/m] },
+  { probe: 'caught', report: true, exit: 0, has: [/^NITRO_CRASH_PROBE caught: thrown by the app's own object$/m] },
+  { probe: 'chain', report: false, exit: 0, has: [/^NITRO_CRASH_PROBE caught: thrown by the app's own object$/m, /^NITRO_CRASH_PROBE chain: the app's to_hresult handler ran [1-9]\d* times$/m] },
+  { probe: 'chain', report: true, exit: 0, has: [/^NITRO_CRASH_PROBE caught: thrown by the app's own object$/m, /^NITRO_CRASH_PROBE chain: the app's to_hresult handler ran [1-9]\d* times$/m] },
+  { probe: 'xaml', report: false, exit: STOWED_EXCEPTION, has: [/^NITRO_CRASH_PROBE xaml next$/m] },
+  {
+    probe: 'xaml',
+    report: true,
+    exit: STOWED_EXCEPTION,
+    has: [/^NITRO_CRASH unhandled exception in a XAML callback 0x80004005 .*: thrown out of a XAML Rendering handler$/m, /^NITRO_CRASH unhandled error reported to WinRT/m],
+  },
+  { probe: 'handled', report: false, exit: 0, has: [/^NITRO_CRASH_PROBE handled: thrown out of a XAML Rendering handler$/m] },
+  {
+    probe: 'handled',
+    report: true,
+    exit: 0,
+    has: [/^NITRO_CRASH unhandled exception in a XAML callback/m, /^NITRO_CRASH_PROBE handled: thrown out of a XAML Rendering handler$/m],
+  },
+]
+
+/** Generous: a launch takes about a second here and longer on a hosted runner. */
+const RUN_LIMIT_MS = 90_000
+
+async function runProbe(config: string, probe: Case) {
+  const env: Record<string, string | undefined> = { ...process.env, NITRO_WINDOWS_CRASH_PROBE: probe.probe }
+  // Either of these turns the report on.
+  delete env.NITRO_WINDOWS_SELF_TEST
+  delete env.NITRO_WINDOWS_CRASH_REPORT
+  if (probe.report) env.NITRO_WINDOWS_CRASH_REPORT = '1'
+  const args = ['x', 'nitro-ui-windows', 'run', '--attach', '--skip-build', ...(config === 'Release' ? ['--release'] : [])]
+  const child = Bun.spawn(['bun', ...args], { cwd: app, env, stdout: 'pipe', stderr: 'pipe' })
+  const timer = setTimeout(() => child.kill(), RUN_LIMIT_MS)
+  try {
+    const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
+    const exit = await child.exited
+    return { exit, output: `${stdout}\n${stderr}`.replace(/\r\n/g, '\n') }
+  } finally {
+    clearTimeout(timer)
+    child.kill()
+  }
+}
+
+let failures = 0
+for (const config of configs) {
+  for (const probe of cases) {
+    const name = `${config} ${probe.probe}, report ${probe.report ? 'on' : 'off'}`
+    const { exit, output } = await runProbe(config, probe)
+    const problems: string[] = []
+    if (exit !== probe.exit) problems.push(`exited with ${exit}, expected ${probe.exit}`)
+    for (const line of probe.has) if (!line.test(output)) problems.push(`no line matching ${line}`)
+    if (!probe.report && REPORT_LINE.test(output)) problems.push(`a report line with the report off: ${output.match(REPORT_LINE)?.[0]}`)
+    if (problems.length === 0) {
+      console.log(`ok   ${name}`)
+    } else {
+      failures++
+      console.log(`FAIL ${name}: ${problems.join('; ')}`)
+      console.log(output.split('\n').filter((line) => line.startsWith('NITRO_') || line.includes('exited with')).join('\n'))
+    }
+  }
+}
+
+console.log(`${cases.length * configs.length - failures} passed, ${failures} failed (${configs.join(', ')})`)
+process.exit(failures === 0 ? 0 : 1)
