@@ -7986,6 +7986,14 @@ private:
           waitUntil(
               [seen] { return seen->scroller.IsLoaded() && listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
               [this, done, name, shown, error, seen](bool loaded) {
+              // Loaded and laid out: at rest, nothing held, once its handlers and a layout's ViewChanged ran.
+              waitUntilFor(
+                  1000,
+                  [] {
+                    auto* list = listOfCount(302);
+                    return list == nullptr || (!list->metrics().moving && !list->metrics().inputAhead);
+                  },
+                  [this, done, name, shown, error, seen, loaded](bool) {
                 auto* list = listOfCount(302);
                 seen->afterBack = list == nullptr ? ListView::Metrics{} : list->metrics();
                 record(name,
@@ -8001,6 +8009,7 @@ private:
                               seen->loaded) +
                            listState(list) + error + waited(loaded));
                 done();
+                  });
               });
         });
       });
@@ -8031,9 +8040,11 @@ private:
       auto seen = std::make_shared<Seen>();
       std::weak_ptr<Seen> weak = seen;
       auto scroller = list->native().scroller;
-      seen->unload = scroller.Unloaded(winrt::auto_revoke, [weak](auto&&, auto&&) {
+      seen->unload = scroller.Unloaded(winrt::auto_revoke, [weak](winrt::Windows::Foundation::IInspectable const& sender, auto&&) {
         if (auto seen = weak.lock()) {
-          seen->order += seen->order.empty() ? "Unloaded" : ", Unloaded";
+          // What the list's own Unloaded handler goes by (it returns if the ScrollViewer is loaded again).
+          const bool loaded = sender.as<mux::FrameworkElement>().IsLoaded();
+          seen->order += std::string(seen->order.empty() ? "" : ", ") + "Unloaded (IsLoaded " + (loaded ? "true" : "false") + ")";
         }
       });
       seen->load = scroller.Loaded(winrt::auto_revoke, [weak](auto&&, auto&&) {
