@@ -2,6 +2,7 @@
 // "<code> [where]", and the app calls `AppHost::exit(code)` there:
 //   top      (the default) the bundle's top level (src/exitProbe.ts), from inside a JS call, before the root window
 //            exists, as an app's single-instance check would;
+//   throw    the same, and the bundle then throws;
 //   reload   the bundle's top level asks for a reload, and a task the old runtime's teardown queued exits while the
 //            next runtime's launch waits in the queue.
 // Without the variable it does nothing.

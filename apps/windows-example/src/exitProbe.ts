@@ -3,7 +3,7 @@ import { Application } from 'nitro-ui-renderer'
 /**
  * The dev loop test's exit mode (scripts/devLoopTest.ts): NITRO_WINDOWS_EXIT_PROBE is "<code> [where]", and the app's
  * native probe (windows/native/ExitProbe.cpp) exits there. At "top" (the default) it exits from inside this call, while
- * the bundle's top level runs and before the root window exists. At "reload" this call asks for a reload, and the old
+ * the bundle's top level runs and before the root window exists; at "throw" it does so and then throws. At "reload" this call asks for a reload, and the old
  * runtime's teardown queues the exit. Without the variable, nothing happens.
  */
 interface ExitProbeClass {
@@ -34,6 +34,10 @@ export function exitIfAsked(): void {
       // The exit is queued after this call: the bundle goes on to its end, and the host shows no window.
       console.info('[exitProbe] the bundle runs on after AppHost::exit')
       return
+    case 'throw':
+      // Code after the call fails: the exit's code stands, and no launch error is reported.
+      probe.exit(code)
+      throw new Error('[exitProbe] the bundle throws after AppHost::exit')
     case 'reload':
       // The reload runs after this bundle launched; a second run of the bundle only prints that it ran.
       if (probe.exitAtReloadTeardown(code)) Application.reloadRuntime()

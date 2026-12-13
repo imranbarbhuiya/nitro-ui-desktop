@@ -7,8 +7,8 @@
 // requests (edit src/DevLoopProbe.tsx, break and fix it, stop and restart the dev server), launches the app once more
 // through `nitro-ui-windows run --attach --server` as a developer would, then launches it against a port nothing
 // listens on to check the launcher. Last, it has the app call AppHost::exit (src/exitProbe.ts): from its bundle's top
-// level before the root window exists, once with the bundled JS and once from the dev server, and between a reload and
-// the launch it queued.
+// level before the root window exists, and again with code after the call that throws, once with the bundled JS and once
+// from the dev server; and between a reload and the launch it queued.
 // src/DevLoopProbe.tsx is put back and every process it started is stopped on every exit path. Exits 0 when every check
 // passed.
 import { spawn, spawnSync, type Subprocess } from 'bun'
@@ -336,8 +336,8 @@ interface ExitCase {
   /** NITRO_WINDOWS_EXIT_PROBE's place (see windows/native/ExitProbe.cpp). */
   where: string
   devServer: boolean
-  /** What else the run's output must hold: a problem for each thing it lacks. */
-  problems: (lines: string[]) => string[]
+  /** What else the run's output and its stderr must hold: a problem for each thing they lack. */
+  problems: (lines: string[], errors: string) => string[]
   passed: string
 }
 
@@ -348,9 +348,19 @@ const fromTopLevel = (lines: string[]) => [
   lines.some((line) => line.startsWith('NITRO_LAUNCHED')) ? 'the root window was launched' : '',
 ]
 
+/** The same, and the bundle throws after the call: the exit's code stands, and no launch error is reported. */
+const throwsAfter = (lines: string[], errors: string) => [
+  lines.some((line) => line.startsWith('NITRO_EXIT_PROBE exit(')) ? '' : 'the bundle never called the probe',
+  lines.some((line) => line.startsWith('NITRO_HOST an error after AppHost::exit, which goes on: ')) ? '' : 'no note of the error after the exit',
+  errors.includes('NITRO_LAUNCH_ERROR') ? 'a launch error was reported' : '',
+  lines.some((line) => line.startsWith('NITRO_LAUNCHED')) ? 'the root window was launched' : '',
+]
+
 const EXIT_CASES: ExitCase[] = [
   { name: 'exit (bundled JS)', where: 'top', devServer: false, problems: fromTopLevel, passed: "AppHost::exit from the bundle's top level returned and showed no window" },
   { name: 'exit (dev server)', where: 'top', devServer: true, problems: fromTopLevel, passed: "AppHost::exit from the bundle's top level returned and showed no window" },
+  { name: 'exit, then a throw (bundled JS)', where: 'throw', devServer: false, problems: throwsAfter, passed: 'an error after AppHost::exit was noted, not reported' },
+  { name: 'exit, then a throw (dev server)', where: 'throw', devServer: true, problems: throwsAfter, passed: 'an error after AppHost::exit was noted, not reported' },
   {
     name: 'exit during a reload (bundled JS)',
     where: 'reload',
@@ -402,11 +412,12 @@ async function exitMode(serverURL: string): Promise<void> {
     children.delete(child)
     writeFileSync(join(out, `${file}.log`), text)
     const lines = text.split(/\r?\n/)
+    const errors = existsSync(join(out, `${file}.err.log`)) ? readFileSync(join(out, `${file}.err.log`), 'utf8') : ''
     const destroyed = lines.find((line) => line.startsWith('NITRO_RUNTIME_DESTROYED'))
     const problems = [
       exitCode === PROBE_EXIT_CODE ? '' : `exited with ${exitCode}`,
       lines.includes(`NITRO_EXIT code=${PROBE_EXIT_CODE} undelivered_ui_tasks=0`) ? '' : 'no NITRO_EXIT line with its code',
-      ...exitCase.problems(lines),
+      ...exitCase.problems(lines, errors),
       destroyed !== undefined && /released_off_ui_thread=0 leaked=0 live_views=0/.test(destroyed) ? '' : (destroyed ?? 'no NITRO_RUNTIME_DESTROYED'),
     ].filter(Boolean)
     if (problems.length === 0) pass(`${name}: ${exitCase.passed}, and exited with ${PROBE_EXIT_CODE}; ${destroyed!.replace('NITRO_RUNTIME_DESTROYED ', 'teardown ')}`)

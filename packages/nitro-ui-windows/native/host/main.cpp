@@ -303,6 +303,8 @@ struct Host {
   bool closing = false;
   size_t reloads = 0;
   bool reported = false;
+  /** exitAfterReleases queued the exit. */
+  bool exitQueued = false;
   /** The test script and the launch hooks ran (after the first launch that showed a window). */
   bool launchHooksRan = false;
 #if defined(NITRO_WINDOWS_DEV_TOOLS)
@@ -410,6 +412,10 @@ struct Host {
       runtime = std::make_unique<margelo::nitro::runtime::JSRuntime>([] { nitroWindowsRegisterModules(); });
       runtime->runFile(utf8(scripts.client), scripts.clientURL);
     } catch (const std::exception& error) {
+      if (closing) {
+        noteErrorAfterExit(error.what());
+        return;
+      }
       const std::string message = error.what();
       tearDownDevRuntime();
       throw DevScriptError(false, message);
@@ -427,8 +433,16 @@ struct Host {
       renderer::HybridWindow::setNextPlacement(std::exchange(devPlacement, std::nullopt));
       window = std::dynamic_pointer_cast<renderer::HybridWindow>(renderer::HybridApplication::launchRootScene());
     } catch (const std::exception& error) {
+      if (closing) {
+        noteErrorAfterExit(error.what());
+        return;
+      }
       throw DevScriptError(true, error.what());
     } catch (const winrt::hresult_error& error) {
+      if (closing) {
+        noteErrorAfterExit(utf8(std::wstring(error.message())));
+        return;
+      }
       throw DevScriptError(true, utf8(std::wstring(error.message())));
     }
     std::printf("NITRO_LAUNCHED js_ms=%.1f since_process_start_ms=%.1f\n", millisecondsSinceProcessStart() - launchStarted,
@@ -500,6 +514,10 @@ struct Host {
 
   /** The bundle could not run or show its window: the host reports it and exits with 1. */
   bool failLaunch(const std::string& error) {
+    if (closing) {
+      noteErrorAfterExit(error);
+      return false;
+    }
     std::fprintf(stderr, "NITRO_LAUNCH_ERROR: %s\n", error.c_str());
     std::fflush(stderr);
     exitCode = 1;
@@ -576,6 +594,14 @@ struct Host {
     if (!queued) {
       shutdown();
     }
+  }
+
+  /**
+   The bundle threw after it asked to exit (AppHost::exit from its top level, and code after that call failed): the
+   exit's code stands and its teardown is already queued, so the error is noted, not reported as a failed launch.
+   */
+  void noteErrorAfterExit(const std::string& error) {
+    line("NITRO_HOST %s\n", "an error after AppHost::exit, which goes on: " + error);
   }
 
   /** The old runtime could not be torn down: the host exits as after a failed launch. */
@@ -681,6 +707,10 @@ struct Host {
    UI thread. Those tasks are queued now, ahead of this low-priority one: report and exit after they ran.
    */
   void exitAfterReleases() {
+    // Once: the teardown AppHost::exit queued and a failed launch or reload may both ask.
+    if (std::exchange(exitQueued, true)) {
+      return;
+    }
     queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this] {
       report();
       mux::Application::Current().Exit();
