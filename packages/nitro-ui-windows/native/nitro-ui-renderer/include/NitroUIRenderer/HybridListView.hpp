@@ -152,8 +152,6 @@ public:
     int quietChecks = 0;
     /** An input whose motion has shown no frame yet (no ViewChanging since it). */
     bool inputAhead = false;
-    /** The view was at the end when rows measured there moved it in a motion: it goes to the end once the motion is over. */
-    bool endHeld = false;
     /** The offset a programmatic scroll asked for that has not landed, or NaN. */
     double pendingOffset = NAN;
     /** A fold's scroll on its way: where it goes, and the shift it folded (NaN and 0 when none). */
@@ -336,8 +334,6 @@ private:
   void restCheck();
   /** A motion is over without a final ViewChanged (the view did not move, or the ScrollViewer left the tree). */
   void endMotion();
-  /** At a motion's end: the view goes to the content's end if it was there when rows measured there moved it (`_endHeld`). */
-  void followEndAfterMotion();
   double leadingPadding() const;
   double trailingPadding() const;
   double viewportLength() const;
@@ -457,11 +453,6 @@ private:
   /** Which way the user's last input went, and whether one came since the last rest check ran. */
   ScrollInput _lastInput = ScrollInput::Unknown;
   bool _inputSinceRestCheck = false;
-  /**
-   The view was at the content's end in a motion when rows measured there moved the end: it goes to the end once the
-   motion is over (followEndAfterMotion), not in it. Cleared when the view or the user's input goes toward the start.
-   */
-  bool _endHeld = false;
   /** When the fill on its way was queued, for Stats::longestFillWaitMicroseconds. */
   std::chrono::steady_clock::time_point _fillQueuedAt{};
 };
