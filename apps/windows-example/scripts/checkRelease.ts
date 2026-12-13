@@ -36,6 +36,9 @@ const DEV_LOOP_MARKERS = [
   'DevBundles.openAfterRestart',
   ' Dev Server',
   'Change dev server',
+  // The example's Debug-only test probes (windows/native/ExitProbe.cpp and DevLoopTest.cpp)
+  'NITRO_EXIT_PROBE',
+  'DEV_TEST_PLAN',
 ]
 
 const errors: string[] = []
