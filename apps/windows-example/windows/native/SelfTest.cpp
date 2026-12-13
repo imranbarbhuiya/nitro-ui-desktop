@@ -9547,9 +9547,19 @@ private:
     return pointIn(list, fx, (low + high) / 2);
   }
 
+  /** The RefreshContainer around the list's ScrollViewer, null if it has none (its content, not its visual parent:
+   that is the presenter in the container's template). */
+  static winrt::Microsoft::UI::Xaml::Controls::RefreshContainer refreshContainerOf(ListView& list) {
+    for (const auto& child : list.native().surface.Children()) {
+      if (auto container = child.try_as<winrt::Microsoft::UI::Xaml::Controls::RefreshContainer>(); container != nullptr && container.Content() == list.native().scroller) {
+        return container;
+      }
+    }
+    return nullptr;
+  }
+
   static bool inRefreshContainer(ListView& list) {
-    const auto parent = winrt::Microsoft::UI::Xaml::Media::VisualTreeHelper::GetParent(list.native().scroller);
-    return parent != nullptr && parent.try_as<winrt::Microsoft::UI::Xaml::Controls::RefreshContainer>() != nullptr;
+    return refreshContainerOf(list) != nullptr;
   }
 
   void listVerticalTouch(const std::string& name, bool ready, Done done) {
@@ -9639,15 +9649,25 @@ private:
     });
   }
 
+  /** The RefreshContainer around the long list's ScrollViewer, null if none. */
+  static winrt::Microsoft::UI::Xaml::Controls::RefreshContainer listRefreshContainer() {
+    auto* list = bigList();
+    return list == nullptr ? nullptr : refreshContainerOf(*list);
+  }
+
   void checkListReparent(Done done) {
-    // refreshControl taken away and given back: the ScrollViewer moves out of the RefreshContainer and into a new one, and
-    // keeps its offset and the keyboard focus.
+    // refreshControl taken away and given back: the ScrollViewer moves out of the RefreshContainer and back into the same
+    // one, and keeps its offset and the keyboard focus. A new container would claim the ScrollViewer's content for its
+    // pull while the old one may still hold it, and XAML ends the app with E_INVALIDARG ("PointerEventRouter
+    // (Interaction) object already has an owner"); that happens now and then, so the check is that no second container
+    // is made.
+    const auto first = listRefreshContainer();
     auto* list = bigList();
     const double target = list == nullptr ? 0 : std::floor(list->metrics().maxOffset * 0.3);
     if (list != nullptr) {
       list->scrollTo(target, false);
     }
-    waitUntil(listStill(), [this, done, target](bool ready) {
+    waitUntil(listStill(), [this, done, target, first](bool ready) {
       const bool focused = focusList();
       const auto step = [this, target](double on, std::function<void(bool, std::string)> then) {
         const auto before = ListView::stats();
@@ -9664,10 +9684,15 @@ private:
                                focusOnList() ? "yes" : "no"));
             });
       };
-      step(0, [this, done, step, ready, focused](bool removed, std::string removedText) {
-        step(1, [this, done, ready, focused, removed, removedText](bool added, std::string addedText) {
-          record("list: taking refreshControl away and giving it back moves the list out of its RefreshContainer and into a new one, keeping its offset and focus",
-                 ready && focused && removed && added, "without: " + removedText + "; with it again: " + addedText);
+      step(0, [this, done, step, ready, focused, first](bool removed, std::string removedText) {
+        const bool outside = listRefreshContainer() == nullptr;
+        step(1, [this, done, ready, focused, removed, removedText, first, outside](bool added, std::string addedText) {
+          const auto again = listRefreshContainer();
+          const bool same = first != nullptr && again == first;
+          record("list: taking refreshControl away and giving it back moves the list out of its RefreshContainer and back into the same one, keeping its offset and focus",
+                 ready && focused && removed && added && outside && same,
+                 "without: " + removedText + (outside ? ", out of the container" : ", still in a container") + "; with it again: " + addedText + "; " +
+                     (first == nullptr ? "no container before" : again == nullptr ? "no container after" : same ? "the same container" : "a new container"));
           auto* list = bigList();
           if (list != nullptr) {
             list->scrollTo(0, false);
