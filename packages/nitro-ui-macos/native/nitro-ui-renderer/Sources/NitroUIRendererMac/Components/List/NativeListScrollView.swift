@@ -596,6 +596,12 @@ final class NativeListScrollView: NitroScrollViewBase {
       // run loop. The overscan covers that turn.
       LayoutRequests.shared.afterPass { [weak self] in
         guard let self else { return }
+        // A row that the list is rendering can open a sheet from its own mount, and this is then inside the list's
+        // sync. That sync ignores a nested one and has already picked its rows, so the rows move once it has ended.
+        if self.isSyncingVisibleCells {
+          DispatchQueue.main.async(execute: reposition)
+          return
+        }
         let isOutermostSync = self.beginBindBudget(rows: 0)
         defer { self.endBindBudget(isOutermostSync) }
         reposition()

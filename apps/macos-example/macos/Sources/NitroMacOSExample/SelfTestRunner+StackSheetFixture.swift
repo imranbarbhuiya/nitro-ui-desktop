@@ -8,6 +8,7 @@ extension SelfTestRunner {
     guard await clickTab("Tab:Counter", in: window, contentView: contentView) else { return }
     await runStackStartsOnModalRouteCheck(window: window)
     await runListReflowWhileSheetOpensCheck(window: window)
+    await runRowOpensSheetWhileListSyncsCheck(window: window)
   }
 
   /// A stack whose first state already holds a modal route, as after a deep link, opens that screen as a sheet.
@@ -31,6 +32,11 @@ extension SelfTestRunner {
       passed: sheetOpened && showsSheetScreen && showsHomeBelow && closed && sheetClosed,
       detail: "sheetOpened=\(sheetOpened) sheetScreen=\(showsSheetScreen) homeBelow=\(showsHomeBelow) closed=\(closed && sheetClosed)"
     )
+    await unmountStackSheetFixture(window: window)
+  }
+
+  /// Back to the gallery, and waits until the fixture's views are gone: the next check looks for them by their text.
+  private func unmountStackSheetFixture(window: NSWindow) async {
     _ = evalJS("globalThis.__nitroMountStackSheetFixture('off'); 'ok'")
     _ = await waitUntil {
       window.contentView.map { self.findSelfSizingInput(in: $0, placeholder: "Reflow input") == nil } ?? true
@@ -62,13 +68,13 @@ extension SelfTestRunner {
   private func runListReflowWhileSheetOpensCheck(window: NSWindow) async {
     let name = "list.selfSizingRow.reflowWhileSheetOpens"
     _ = evalJS("globalThis.__nitroMountStackSheetFixture('home'); 'ok'")
-    defer { _ = evalJS("globalThis.__nitroMountStackSheetFixture('off'); 'ok'") }
     let found = await waitFor { () -> SelfSizingInput? in
       guard let root = window.contentView else { return nil }
       return self.findSelfSizingInput(in: root, placeholder: "Reflow input")
     }
     guard let input = found, let viewport = input.host.enclosingScrollView else {
       record(name, passed: false, detail: "Missing the fixture's input row")
+      await unmountStackSheetFixture(window: window)
       return
     }
     // The input is taller than the list, so no row below it has a cell yet.
@@ -121,5 +127,90 @@ extension SelfTestRunner {
 
     _ = stackSheetRun("closeSheet")
     _ = await waitUntil { window.attachedSheet == nil }
+    await unmountStackSheetFixture(window: window)
+  }
+
+  /// A scroll brings a row into view, and that row empties a self-sizing input in another row and opens a sheet
+  /// from its own mount. The window is laid out while the list is still rendering the rows of that scroll, and the
+  /// input's row shrinks in that layout. The list can't move its rows there, so it moves them, and renders the ones
+  /// that the shrunk row brings into view, on the next turn of the run loop.
+  private func runRowOpensSheetWhileListSyncsCheck(window: NSWindow) async {
+    let name = "list.selfSizingRow.reflowWhileRowOpensSheet"
+    let presenterRow = 8
+    _ = evalJS("globalThis.__nitroMountStackSheetFixture('rowOpensSheet'); 'ok'")
+    let found = await waitFor { () -> SelfSizingInput? in
+      guard let root = window.contentView else { return nil }
+      return self.findSelfSizingInput(in: root, placeholder: "Reflow input")
+    }
+    guard let root = window.contentView, let input = found, let viewport = input.host.enclosingScrollView else {
+      record(name, passed: false, detail: "Missing the fixture's input row")
+      await unmountStackSheetFixture(window: window)
+      return
+    }
+    _ = await waitUntil { self.shownReflowRows(in: window).count == presenterRow - 1 }
+    let addedRows = stackSheetRun("addRowsBelow")
+    _ = await waitUntil { NitroListDiagnostics.inspect(in: root).first?.totalItemCount == 81 }
+    await sleepMs(100)
+    // The row that opens the sheet has no cell yet. The scroll below gives it one, before any other row.
+    let tallHeight = input.host.frame.height
+    let rowsBefore = shownReflowRows(in: window)
+    let startsWithoutPresenterRow = addedRows && rowsBefore.count == presenterRow - 1 && rowsBefore[presenterRow] == nil
+
+    var reported: [String] = []
+    let previousObserver = UIErrorHandler.observer
+    UIErrorHandler.observer = { error in
+      reported.append(String(describing: error))
+      previousObserver?(error)
+    }
+    let ran = stackSheetRun("clearInputAndOpenSheetWhenRowMounts")
+    NitroListDiagnostics.scrollList(at: 0, in: root, to: CGPoint(x: 0, y: 150))
+    // Both happened inside the scroll, so inside the list's sync.
+    let openedInsideTheScroll = window.attachedSheet != nil
+    let shrankInsideTheScroll = input.host.frame.height < 60
+    let sheetOpened = await waitUntil { window.attachedSheet != nil }
+    let shrunkHeight = input.host.frame.height
+
+    // The rows whose 24 points are whole inside the list now.
+    let viewportFrame = viewport.convert(viewport.bounds, to: nil)
+    func expectedRows() -> [Int] {
+      let inputBottom = input.host.convert(input.host.bounds, to: nil).minY
+      return (1 ... 80).filter { number in
+        let rowTop = inputBottom - CGFloat(number - 1) * 24
+        return rowTop <= viewportFrame.maxY && rowTop - 24 >= viewportFrame.minY
+      }
+    }
+    _ = await waitUntil(attempts: 40) {
+      let rows = self.shownReflowRows(in: window)
+      return expectedRows().allSatisfy { rows[$0] != nil }
+    }
+    await sleepMs(100)
+    UIErrorHandler.observer = previousObserver
+
+    let rows = shownReflowRows(in: window)
+    let expected = expectedRows()
+    var missing: [Int] = []
+    var misplaced: [Int] = []
+    let inputBottom = input.host.convert(input.host.bounds, to: nil).minY
+    for number in expected {
+      guard let frame = rows[number] else {
+        missing.append(number)
+        continue
+      }
+      let rowTop = inputBottom - CGFloat(number - 1) * 24
+      if frame.midY > rowTop || frame.midY < rowTop - 24 { misplaced.append(number) }
+    }
+    record(
+      name,
+      passed: ran && startsWithoutPresenterRow && openedInsideTheScroll && shrankInsideTheScroll && sheetOpened
+        && expected.count > 10 && reported.isEmpty && missing.isEmpty && misplaced.isEmpty,
+      detail: "ran=\(ran) inputHeight \(tallHeight)->\(shrunkHeight) rowsBefore=\(rowsBefore.keys.sorted().last ?? 0) "
+        + "insideTheScroll(sheet=\(openedInsideTheScroll) shrunk=\(shrankInsideTheScroll)) sheet=\(sheetOpened) "
+        + "expectedRows=\(expected.first ?? 0)...\(expected.last ?? 0) shown=\(rows.count) missing=\(missing.prefix(12)) "
+        + "misplaced=\(misplaced.prefix(6)) errors=\(reported.prefix(2))"
+    )
+
+    _ = stackSheetRun("closeSheet")
+    _ = await waitUntil { window.attachedSheet == nil }
+    await unmountStackSheetFixture(window: window)
   }
 }

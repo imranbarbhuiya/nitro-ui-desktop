@@ -256,7 +256,7 @@ export function App() {
         ) : navigationFixesMounted ? (
           <NavigationFixesFixture />
         ) : stackSheetFixtureMode !== 'off' ? (
-          <StackSheetFixture key={stackSheetFixtureMode} startsOnSheet={stackSheetFixtureMode === 'sheet'} />
+          <StackSheetFixture key={stackSheetFixtureMode} mode={stackSheetFixtureMode} />
         ) : viewFixesMounted ? (
           <ViewFixesFixture />
         ) : (
