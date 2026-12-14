@@ -48,6 +48,11 @@ extension SelfTestRunner {
     evalJS("globalThis.__nitroStackSheetFixture.run('\(action)')") == "ok"
   }
 
+  /// The fixture's list is the only one in the window. Read without a layout pass, which the checks must not add.
+  private func reflowListMetrics(in window: NSWindow) -> NitroListMetrics? {
+    window.contentView.flatMap { NitroListDiagnostics.inspect(in: $0).first }
+  }
+
   /// The label rows of the fixture's list that are shown, by row number, with their frames in the window.
   private func shownReflowRows(in window: NSWindow) -> [Int: NSRect] {
     guard let root = window.contentView else { return [:] }
@@ -88,12 +93,16 @@ extension SelfTestRunner {
       reported.append(String(describing: error))
       previousObserver?(error)
     }
+    let deferredSyncsBefore = reflowListMetrics(in: window)?.deferredSyncCount ?? Int.max
     let ran = stackSheetRun("clearInputAndOpenSheet")
     // No await before these readings. The handler's React update is committed by the time it returns, the sheet
     // opens inside that update, and the row shrinks while AppKit presents the sheet. If the row shrank in a later
     // turn of the run loop instead, the rest of this check would pass without the case it is for.
     let openedInsideTheUpdate = window.attachedSheet != nil
     let shrankInsideTheUpdate = input.host.frame.height < 60
+    // The update also lays every row out at its end, which would shrink the row by now with no layout from AppKit.
+    // Only the layout request leaves the new rows to a deferred sync, and it has scheduled that sync by now.
+    let deferredInsideTheUpdate = (reflowListMetrics(in: window)?.deferredSyncCount ?? 0) > deferredSyncsBefore
     let sheetOpened = await waitUntil { window.attachedSheet != nil }
     // The rows that fit the list now, whole.
     let shrunkHeight = input.host.frame.height
@@ -117,10 +126,12 @@ extension SelfTestRunner {
     }
     record(
       name,
-      passed: ran && isTallEnough && rowsBefore == 0 && openedInsideTheUpdate && shrankInsideTheUpdate && sheetOpened
-        && shrunkHeight < 60 && reported.isEmpty && missing.isEmpty && misplaced.isEmpty,
+      passed: ran && isTallEnough && rowsBefore == 0 && openedInsideTheUpdate && shrankInsideTheUpdate
+        && deferredInsideTheUpdate && sheetOpened && shrunkHeight < 60 && reported.isEmpty && missing.isEmpty
+        && misplaced.isEmpty,
       detail: "ran=\(ran) inputHeight \(tallHeight)->\(shrunkHeight) rowsBefore=\(rowsBefore) sheet=\(sheetOpened) "
-        + "insideTheUpdate(sheet=\(openedInsideTheUpdate) shrunk=\(shrankInsideTheUpdate)) "
+        + "insideTheUpdate(sheet=\(openedInsideTheUpdate) shrunk=\(shrankInsideTheUpdate) "
+        + "deferredSync=\(deferredInsideTheUpdate)) "
         + "expectedRows=\(expectedRows) shown=\(rows.count) missing=\(missing.prefix(6)) misplaced=\(misplaced.prefix(6)) "
         + "errors=\(reported.prefix(2))"
     )
@@ -162,11 +173,15 @@ extension SelfTestRunner {
       reported.append(String(describing: error))
       previousObserver?(error)
     }
+    let postponedBefore = reflowListMetrics(in: window)?.postponedRepositionCount ?? Int.max
     let ran = stackSheetRun("clearInputAndOpenSheetWhenRowMounts")
     NitroListDiagnostics.scrollList(at: 0, in: root, to: CGPoint(x: 0, y: 150))
     // Both happened inside the scroll, so inside the list's sync.
     let openedInsideTheScroll = window.attachedSheet != nil
     let shrankInsideTheScroll = input.host.frame.height < 60
+    // The row's own React update also lays every row out at its end. Only the layout request finds the list inside
+    // its sync and puts the move off.
+    let postponedInsideTheScroll = (reflowListMetrics(in: window)?.postponedRepositionCount ?? 0) > postponedBefore
     let sheetOpened = await waitUntil { window.attachedSheet != nil }
     let shrunkHeight = input.host.frame.height
 
@@ -201,10 +216,12 @@ extension SelfTestRunner {
     }
     record(
       name,
-      passed: ran && startsWithoutPresenterRow && openedInsideTheScroll && shrankInsideTheScroll && sheetOpened
-        && expected.count > 10 && reported.isEmpty && missing.isEmpty && misplaced.isEmpty,
+      passed: ran && startsWithoutPresenterRow && openedInsideTheScroll && shrankInsideTheScroll
+        && postponedInsideTheScroll && sheetOpened && expected.count > 10 && reported.isEmpty && missing.isEmpty
+        && misplaced.isEmpty,
       detail: "ran=\(ran) inputHeight \(tallHeight)->\(shrunkHeight) rowsBefore=\(rowsBefore.keys.sorted().last ?? 0) "
-        + "insideTheScroll(sheet=\(openedInsideTheScroll) shrunk=\(shrankInsideTheScroll)) sheet=\(sheetOpened) "
+        + "insideTheScroll(sheet=\(openedInsideTheScroll) shrunk=\(shrankInsideTheScroll) "
+        + "postponed=\(postponedInsideTheScroll)) sheet=\(sheetOpened) "
         + "expectedRows=\(expected.first ?? 0)...\(expected.last ?? 0) shown=\(rows.count) missing=\(missing.prefix(12)) "
         + "misplaced=\(misplaced.prefix(6)) errors=\(reported.prefix(2))"
     )

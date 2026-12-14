@@ -52,6 +52,7 @@ final class NativeListScrollView: NitroScrollViewBase {
   private var mostRowsBoundInOneSync = 0
   private var deferredSyncCount = 0
   private var fullSyncCount = 0
+  private var postponedRepositionCount = 0
 
   private var boundsObserver: NSObjectProtocol?
   private var liveScrollStartObserver: NSObjectProtocol?
@@ -600,6 +601,7 @@ final class NativeListScrollView: NitroScrollViewBase {
         // A row that the list is rendering can open a sheet from its own mount, and this is then inside the list's
         // sync. That sync ignores a nested one and has already picked its rows, so the rows move once it has ended.
         if self.isSyncingVisibleCells {
+          self.postponedRepositionCount += 1
           DispatchQueue.main.async(execute: reposition)
           return
         }
@@ -1312,7 +1314,8 @@ final class NativeListScrollView: NitroScrollViewBase {
       rowsBoundCount: rowsBoundCount,
       mostRowsBoundInOneSync: mostRowsBoundInOneSync,
       deferredSyncCount: deferredSyncCount,
-      fullSyncCount: fullSyncCount
+      fullSyncCount: fullSyncCount,
+      postponedRepositionCount: postponedRepositionCount
     )
   }
 }
