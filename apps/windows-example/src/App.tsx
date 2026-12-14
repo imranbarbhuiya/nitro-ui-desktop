@@ -5,6 +5,7 @@ import { Application, Image, MaskedView, TapGestureRecognizer, Text, View } from
 import { Fonts, type Label } from 'nitro-ui-renderer/hybrids'
 import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
+import { DevLoopProbe } from './DevLoopProbe'
 import { GesturesScreen } from './GesturesScreen'
 import { ImagesScreen } from './ImagesScreen'
 import { InputScreen } from './InputScreen'
@@ -19,7 +20,7 @@ import { useExampleTheme } from './theme'
 
 const Tab = createBottomTabNavigator()
 
-/** The Counter screen, a Gallery screen with an image and a glass card, the Scroll, Input, Gestures, Motion, Nesting and Images screens, a stack navigator and a split navigator. */
+/** The Counter screen, a Gallery screen with an image and a glass card, the Scroll, Input, Gestures, Motion, Nesting and Images screens, a stack navigator, a split navigator, a list and the dev loop's probe. */
 export function App() {
   return (
     <NavigationContainer>
@@ -35,6 +36,7 @@ export function App() {
         <Tab.Screen name="Stack" component={StackExample} />
         <Tab.Screen name="Split" component={SplitExample} />
         <Tab.Screen name="List" component={ListExample} />
+        <Tab.Screen name="Dev" component={DevLoopProbe} />
       </Tab.Navigator>
     </NavigationContainer>
   )

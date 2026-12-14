@@ -24,8 +24,11 @@ public:
     return false;
   }
 
-  /** Host side: creates the scene, asks JS for its window and shows it. Returns the window. */
-  static std::shared_ptr<HybridWindowSpec> launchRootScene();
+  /**
+   Host side: creates the scene, asks JS for its window and shows it, unless `show` (when given) then returns false:
+   the app asked to exit from inside the callback. Returns the window.
+   */
+  static std::shared_ptr<HybridWindowSpec> launchRootScene(const std::function<bool()>& show = nullptr);
   /** Host side: drops the JS callback before the runtime goes away. */
   static void reset();
   /**

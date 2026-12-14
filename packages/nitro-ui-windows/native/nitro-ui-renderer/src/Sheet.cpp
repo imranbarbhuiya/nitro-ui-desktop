@@ -1,5 +1,6 @@
 #include "SheetHost.hpp"
 #include "NativeElement.hpp"
+#include "OverlayLayers.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
@@ -331,7 +332,8 @@ void SheetHost::keepFocus(const mux::Input::GettingFocusEventArgs& args) {
     return;
   }
   const auto target = args.NewFocusedElement();
-  if (target == nullptr) {
+  if (target == nullptr || inOverlayLayer(target)) {
+    // Nothing, or a layer over the app and its sheets (the dev tools): its own.
     return;
   }
   for (mux::DependencyObject node = target; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {

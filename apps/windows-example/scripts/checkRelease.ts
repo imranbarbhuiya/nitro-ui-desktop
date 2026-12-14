@@ -1,6 +1,8 @@
 // Checks that windows/build/Release holds a release build: Hermes bytecode instead of the JS source, no debug database,
 // and none of the strings only development builds carry (nitro-core's NITRO_DEBUG checks, React's development warnings).
-// When windows/build/Debug exists, it must contain those strings, so the markers are known to still mean something.
+// The dev loop (nitro-ui-dev: the dev server loader, error sheet, dev menu) is compiled into Debug only, so its strings
+// must not be in the Release exe either. When windows/build/Debug exists, its exe must contain all of those strings, so
+// the markers are known to still mean something; a Debug folder without the exe is an error rather than a skipped check.
 // The Release exe also loads no DLL at start-up that only development or crash reporting needs (DbgHelp): it is not
 // in its imports, nor its delay-loaded imports.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -22,8 +24,28 @@ const DEV_MARKERS = [
   'Invalid hook call',
 ]
 
+/** Strings of the native dev loop, compiled into the Debug exe only (as narrow or UTF-16 literals). */
+const DEV_LOOP_MARKERS = [
+  // The launch arguments the dev loader reads
+  'NitroUIDevServerURL',
+  'NitroUITestRun',
+  // The dev server endpoints it calls
+  'app.js?platform=ios',
+  'open-in-editor',
+  // nitro-ui-dev's hybrid objects and UI
+  'DevBundles.openAfterRestart',
+  ' Dev Server',
+  'Change dev server',
+  // The example's Debug-only test probes (windows/native/ExitProbe.cpp and DevLoopTest.cpp)
+  'NITRO_EXIT_PROBE',
+  'DEV_TEST_PLAN',
+]
+
 const errors: string[] = []
-const contains = (file: string, marker: string) => readFileSync(file).includes(Buffer.from(marker, 'latin1'))
+const contains = (file: string, marker: string) => {
+  const bytes = readFileSync(file)
+  return bytes.includes(Buffer.from(marker, 'latin1')) || bytes.includes(Buffer.from(marker, 'utf16le'))
+}
 
 const releaseFiles = readdirSync(release)
 if (!releaseFiles.includes(`${NAME}.exe`)) errors.push(`${NAME}.exe is missing from ${release}`)
@@ -36,6 +58,11 @@ for (const marker of DEV_MARKERS) {
     if (contains(file, marker)) errors.push(`${file} contains the development-only string "${marker}"`)
   }
 }
+const releaseExe = join(release, `${NAME}.exe`)
+for (const marker of DEV_LOOP_MARKERS) {
+  if (existsSync(releaseExe) && contains(releaseExe, marker)) errors.push(`${releaseExe} contains the dev loop's string "${marker}"`)
+}
+for (const file of releaseFiles.filter((name) => /^NitroUIDev|nitro-ui-dev/i.test(name))) errors.push(`${file} (the dev loop) must not ship in Release`)
 
 /** DLLs the exe must not import: its loader would map them and run their DllMain in every app. */
 const NOT_IMPORTED = ['dbghelp.dll']
@@ -78,7 +105,6 @@ function importedDlls(image: Buffer): string[] {
   return names
 }
 
-const releaseExe = join(release, `${NAME}.exe`)
 let importCount = 0
 if (existsSync(releaseExe)) {
   const imports = importedDlls(readFileSync(releaseExe))
@@ -89,10 +115,17 @@ if (existsSync(releaseExe)) {
   }
 }
 
-if (existsSync(debug)) {
-  const debugBinaries = [`${NAME}.exe`, 'main.js'].map((file) => join(debug, file)).filter((file) => existsSync(file))
+const debugExe = join(debug, `${NAME}.exe`)
+const checkDebug = existsSync(debug)
+if (checkDebug && !existsSync(debugExe)) {
+  errors.push(`${debug} has no ${NAME}.exe, so the markers cannot be checked against it: build Debug again or delete the folder`)
+} else if (checkDebug) {
+  const debugBinaries = [debugExe, join(debug, 'main.js')].filter((file) => existsSync(file))
   for (const marker of DEV_MARKERS) {
     if (!debugBinaries.some((file) => contains(file, marker))) errors.push(`No Debug binary contains "${marker}": update DEV_MARKERS`)
+  }
+  for (const marker of DEV_LOOP_MARKERS) {
+    if (!contains(debugExe, marker)) errors.push(`The Debug exe does not contain "${marker}": update DEV_LOOP_MARKERS`)
   }
 }
 
@@ -101,5 +134,5 @@ if (errors.length > 0) {
   process.exit(1)
 }
 console.log(
-  `Release build has no development-only strings (${DEV_MARKERS.length} markers checked${existsSync(debug) ? ', all present in Debug' : ''}), and of its ${importCount} imported DLLs none is ${NOT_IMPORTED.join(' or ')}.`,
+  `Release build has no development-only strings (${DEV_MARKERS.length} markers checked, plus ${DEV_LOOP_MARKERS.length} of the dev loop${checkDebug ? ', all present in the Debug build' : '; no Debug build to check them against'}), and of its ${importCount} imported DLLs none is ${NOT_IMPORTED.join(' or ')}.`,
 )

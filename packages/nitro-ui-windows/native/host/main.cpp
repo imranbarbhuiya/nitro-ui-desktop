@@ -3,7 +3,11 @@
 // An unpackaged WinUI 3 app: bootstraps the Windows App SDK runtime (MddBootstrapInitialize2), creates the Application
 // and its Window in code (no .xaml, no resources.pri), and runs the app's JS bundle on the UI thread.
 //
-//   <App>.exe            runs main.js (Debug) or main.hbc + the compiled-in framework (Release) next to the exe.
+//   <App>.exe            runs main.hbc + the compiled-in framework (Release), or in Debug loads the app from a dev
+//                        server (`-NitroUIDevServerURL <url>`, else the last one the app ran from, else
+//                        http://127.0.0.1:8081; see nitro-ui-dev). `-NitroUITestRun YES` neither saves the bundle nor
+//                        remembers the server.
+//   <App>.exe -NitroUINoDevServer YES   (Debug) runs main.js next to the exe instead.
 //   <App>.exe --probe    runs a built-in script that checks the runtime without a window, prints NITRO_PROBE_RESULT and exits.
 //
 // Environment:
@@ -25,6 +29,9 @@
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
 #include <NitroWindows/AppHost.hpp>
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
+#include <DevHost.hpp>
+#endif
 #include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.System.h>
 
@@ -251,6 +258,11 @@ std::vector<std::function<void()>>& launchHooks() {
   return hooks;
 }
 
+std::vector<std::function<void()>>& startedHooks() {
+  static std::vector<std::function<void()>> hooks;
+  return hooks;
+}
+
 std::vector<std::function<void()>>& tornDownHooks() {
   static std::vector<std::function<void()>> hooks;
   return hooks;
@@ -292,6 +304,17 @@ struct Host {
   bool closing = false;
   size_t reloads = 0;
   bool reported = false;
+  /** exitAfterReleases queued the exit. */
+  bool exitQueued = false;
+  /** The test script and the launch hooks ran (after the first launch that showed a window). */
+  bool launchHooksRan = false;
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
+  /** Debug builds load the app from a dev server unless launched with `-NitroUINoDevServer YES`. */
+  bool dev = false;
+  /** Runtimes the dev loader started, and the last root window's placement for the next one. */
+  size_t devRuns = 0;
+  std::optional<renderer::HybridWindow::Placement> devPlacement;
+#endif
 
   void start() {
     queue = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
@@ -312,9 +335,32 @@ struct Host {
     renderer::HybridWindow::setDefaults(nitroWindowsAppDisplayName(), 800, 600);
     renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
     renderer::HybridApplication::setReloadHandler([this] { reload(); });
+    for (auto& hook : startedHooks()) {
+      hook();
+    }
+    if (closing) {
+      // AppHost::exit from a started hook: no bundle runs, and the teardown it queued runs next.
+      return;
+    }
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
+    dev = margelo::nitro::dev::DevSession::enabled();
+    if (dev) {
+      startDevSession();
+      return;
+    }
+#endif
     if (!launch()) {
       return;
     }
+    launched();
+  }
+
+  /** After the first launch that showed a window: the first-frame timing, the test script and the launch hooks. */
+  void launched() {
+    if (launchHooksRan) {
+      return;
+    }
+    launchHooksRan = true;
     firstFrame = mux::Media::CompositionTarget::Rendering(winrt::auto_revoke, [this](auto&&, auto&&) {
       firstFrame.revoke();
       const double now = millisecondsSinceProcessStart();
@@ -328,7 +374,138 @@ struct Host {
     }
   }
 
-  /** Runs the bundle in a new runtime and shows the root window it creates. False if that failed: the host exits. */
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
+  /**
+   The dev loader (nitro-ui-dev) downloads the dev client and the app from the dev server and asks the host to run
+   them; a reload downloads again while the current runtime keeps running, then asks the host to replace it.
+   */
+  void startDevSession() {
+    line("NITRO_HOST mode=%s\n", "debug (dev server)");
+    margelo::nitro::dev::DevHostDelegate delegate;
+    delegate.run = [this](const margelo::nitro::dev::DevScripts& scripts) { return runDevScripts(scripts); };
+    delegate.tearDown = [this] { tearDownDevRuntime(); };
+    delegate.exiting = [this] { return shutDown || closing; };
+    delegate.quit = [this] {
+      if (shutDown || closing) {
+        return;
+      }
+      closing = true;
+      // After the launcher window's Closed handler returned.
+      queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this] {
+        shutdown();
+        exitAfterReleases();
+      });
+    };
+    margelo::nitro::dev::DevSession::start(std::move(delegate));
+  }
+
+  /** False when the app is exiting (AppHost::exit before or during the run): the dev loader takes nothing as loaded. */
+  bool runDevScripts(const margelo::nitro::dev::DevScripts& scripts) {
+    using margelo::nitro::dev::DevScriptError;
+    // Not after AppHost::exit either: its teardown is queued behind this download's end, and a new runtime would run first.
+    if (shutDown || closing) {
+      return false;
+    }
+    // The dev loader tears the old runtime down itself before it asks for a run (and stops there if a teardown hook
+    // asked the app to exit), so none is left here today: kept for a loader that would not.
+    if (runtime != nullptr) {
+      tearDownDevRuntime();
+      if (closing) {
+        // AppHost::exit from the old runtime's teardown: no new runtime.
+        return false;
+      }
+    }
+    renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
+    if (devRuns++ > 0) {
+      ++reloads;
+    }
+    line("NITRO_HOST bundle=%s\n", scripts.app.empty() ? std::string("(none: the dev server reported a build error)") : scripts.appURL);
+    launchStarted = millisecondsSinceProcessStart();
+    try {
+      runtime = std::make_unique<margelo::nitro::runtime::JSRuntime>([] { nitroWindowsRegisterModules(); });
+      runtime->runFile(utf8(scripts.client), scripts.clientURL);
+    } catch (const std::exception& error) {
+      if (closing) {
+        noteErrorAfterExit(error.what());
+        return false;
+      }
+      const std::string message = error.what();
+      tearDownDevRuntime();
+      throw DevScriptError(false, message);
+    }
+    if (closing) {
+      // AppHost::exit from the dev client's script: the app's script does not run.
+      return false;
+    }
+    if (scripts.app.empty()) {
+      // A build error: the client shows it.
+      return true;
+    }
+    try {
+      runtime->runFile(utf8(scripts.app), scripts.appURL);
+      if (closing) {
+        // AppHost::exit from the bundle's top level: no window, and the teardown it queued runs next.
+        return false;
+      }
+      renderer::HybridWindow::setNextPlacement(std::exchange(devPlacement, std::nullopt));
+      const auto root = renderer::HybridApplication::launchRootScene([this] { return !closing; });
+      if (closing) {
+        // AppHost::exit from the root callback: the window it made is not shown, and goes with the runtime.
+        return false;
+      }
+      window = std::dynamic_pointer_cast<renderer::HybridWindow>(root);
+    } catch (const std::exception& error) {
+      if (closing) {
+        noteErrorAfterExit(error.what());
+        return false;
+      }
+      throw DevScriptError(true, error.what());
+    } catch (const winrt::hresult_error& error) {
+      if (closing) {
+        noteErrorAfterExit(utf8(std::wstring(error.message())));
+        return false;
+      }
+      throw DevScriptError(true, utf8(std::wstring(error.message())));
+    }
+    std::printf("NITRO_LAUNCHED js_ms=%.1f since_process_start_ms=%.1f\n", millisecondsSinceProcessStart() - launchStarted,
+                millisecondsSinceProcessStart());
+    std::fflush(stdout);
+    if (window != nullptr) {
+      margelo::nitro::dev::DevSession::windowShown(window->native().host);
+      launched();
+    }
+    // AppHost::exit from an onLaunched hook closed the window: not a load either.
+    return !closing;
+  }
+
+  /** As a reload tears down: the window closes (its placement kept for the next one) and the runtime goes. */
+  void tearDownDevRuntime() {
+    reloading = true;
+    struct Reloading {
+      bool& flag;
+      ~Reloading() {
+        flag = false;
+      }
+    } reloadingUntilReturn{reloading};
+    renderer::HybridAnimator::finishAll(true);
+    margelo::nitro::windows::runRuntimeTeardownHooks();
+    if (window != nullptr) {
+      devPlacement = window->placement();
+      window->close();
+    }
+    window.reset();
+    renderer::HybridApplication::reset();
+    runtime.reset();
+    renderer::HybridWindow::setThemeOverride(std::nullopt);
+    renderer::WinContext::setTestScale(1.0);
+    renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
+  }
+#endif
+
+  /**
+   Runs the bundle in a new runtime and shows the root window it creates. False if that failed, or if the bundle asked
+   to exit (AppHost::exit) while it ran: the host exits.
+   */
   bool launch() {
     const bool release = margelo::nitro::runtime::JSRuntime::hasStaticFramework();
     std::filesystem::path bundle = env(L"NITRO_BUNDLE");
@@ -341,7 +518,16 @@ struct Host {
       launchStarted = millisecondsSinceProcessStart();
       runtime = std::make_unique<margelo::nitro::runtime::JSRuntime>([] { nitroWindowsRegisterModules(); });
       runtime->runFile(utf8(bundle), utf8(bundle.filename()));
-      window = std::dynamic_pointer_cast<renderer::HybridWindow>(renderer::HybridApplication::launchRootScene());
+      if (closing) {
+        // AppHost::exit from the bundle's top level: no window, and the teardown it queued runs next.
+        return false;
+      }
+      const auto root = renderer::HybridApplication::launchRootScene([this] { return !closing; });
+      if (closing) {
+        // AppHost::exit from the root callback: the window it made is not shown, and goes with the runtime.
+        return false;
+      }
+      window = std::dynamic_pointer_cast<renderer::HybridWindow>(root);
       std::printf("NITRO_LAUNCHED js_ms=%.1f since_process_start_ms=%.1f\n", millisecondsSinceProcessStart() - launchStarted,
                   millisecondsSinceProcessStart());
       std::fflush(stdout);
@@ -357,6 +543,10 @@ struct Host {
 
   /** The bundle could not run or show its window: the host reports it and exits with 1. */
   bool failLaunch(const std::string& error) {
+    if (closing) {
+      noteErrorAfterExit(error);
+      return false;
+    }
     std::fprintf(stderr, "NITRO_LAUNCH_ERROR: %s\n", error.c_str());
     std::fflush(stderr);
     exitCode = 1;
@@ -376,6 +566,14 @@ struct Host {
     if (shutDown || reloading || closing || (window != nullptr && window->native().closed)) {
       return;
     }
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
+    if (dev) {
+      // Downloads again; the dev loader replaces the runtime once the scripts are here.
+      line("NITRO_HOST %s\n", "reloading from the dev server");
+      margelo::nitro::dev::DevSession::reload();
+      return;
+    }
+#endif
     line("NITRO_HOST %s\n", "reloading the runtime");
     std::optional<renderer::HybridWindow::Placement> placement;
     try {
@@ -414,7 +612,8 @@ struct Host {
     renderer::HybridWindow::setOnClosed([this] { onWindowClosed(); });
     // The old runtime's views queued their XAML releases while it was destroyed: launch after they ran.
     const bool queued = queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this, placement] {
-      if (shutDown) {
+      // AppHost::exit since the reload (a timer, a native callback) queued its teardown behind this launch.
+      if (shutDown || closing) {
         return;
       }
       renderer::HybridWindow::setNextPlacement(placement);
@@ -426,8 +625,24 @@ struct Host {
     }
   }
 
-  /** The old runtime could not be torn down: the host exits as after a failed launch. */
+  /**
+   The bundle threw after it asked to exit (AppHost::exit from its top level, and code after that call failed): the
+   exit's code stands and its teardown is already queued, so the error is noted, not reported as a failed launch.
+   */
+  void noteErrorAfterExit(const std::string& error) {
+    line("NITRO_HOST %s\n", "an error after AppHost::exit, which goes on: " + error);
+  }
+
+  /**
+   The old runtime could not be torn down: the host exits as after a failed launch. After AppHost::exit from the
+   teardown (a teardown hook asked for its own code, and the teardown then threw), as failLaunch: the exit's code stands
+   and its teardown is queued already, so the error is noted.
+   */
   void failReload(const std::string& error) {
+    if (closing) {
+      noteErrorAfterExit(error);
+      return;
+    }
     std::fprintf(stderr, "NITRO_RELOAD_ERROR: %s\n", error.c_str());
     std::fflush(stderr);
     exitCode = 1;
@@ -529,6 +744,10 @@ struct Host {
    UI thread. Those tasks are queued now, ahead of this low-priority one: report and exit after they ran.
    */
   void exitAfterReleases() {
+    // Once: the teardown AppHost::exit queued and a failed launch or reload may both ask.
+    if (std::exchange(exitQueued, true)) {
+      return;
+    }
     queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this] {
       report();
       mux::Application::Current().Exit();
@@ -544,6 +763,12 @@ struct Host {
       timer.Stop();
     }
     timers.clear();
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
+    if (dev) {
+      // Downloads stop, and the launcher window and the dev UI go while the runtime is still there.
+      margelo::nitro::dev::DevSession::shutdown();
+    }
+#endif
     // Running, paused and delayed animations complete now, while the views and the runtime are still there.
     renderer::HybridAnimator::finishAll();
     margelo::nitro::windows::runRuntimeTeardownHooks();
@@ -552,6 +777,12 @@ struct Host {
     window.reset();
     renderer::HybridApplication::reset();
     runtime.reset();
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
+    if (dev) {
+      // The scripts the runtime ran, now that it is gone.
+      margelo::nitro::dev::DevSession::deleteScripts();
+    }
+#endif
   }
 
   void report() {
@@ -709,6 +940,10 @@ void AppHost::onLaunched(std::function<void()> hook) {
   launchHooks().push_back(std::move(hook));
 }
 
+void AppHost::onStarted(std::function<void()> hook) {
+  startedHooks().push_back(std::move(hook));
+}
+
 std::shared_ptr<renderer::HybridWindow> AppHost::rootWindow() {
   return host == nullptr ? nullptr : host->window;
 }
@@ -769,10 +1004,19 @@ void AppHost::exit(int code) {
     return;
   }
   host->exitCode = code;
-  if (host->window != nullptr) {
+  if (host->window != nullptr && !host->reloading) {
     host->window->close();
-  } else {
-    mux::Application::Current().Exit();
+  } else if (!host->shutDown && !host->closing) {
+    // During a reload's teardown (a runtime teardown hook, the old runtime's finalizers) the window's close is the
+    // reload's own, which onWindowClosed ignores: the exit is queued here, and the reload's launch does not run.
+    // No root window: the bundle's top level runs (native code it calls, such as a single-instance check), or a Debug
+    // app shows the dev server launcher or a build error. Torn down after the current task returned, as the window's
+    // close does: the caller may be a JS call into the runtime the teardown destroys. No window shows meanwhile (launch).
+    host->closing = true;
+    host->queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [] {
+      host->shutdown();
+      host->exitAfterReleases();
+    });
   }
 }
 

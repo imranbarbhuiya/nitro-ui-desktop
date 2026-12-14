@@ -41,6 +41,8 @@ export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>
   NitroGlass: ['HybridLiquidGlass', 'HybridNativeLiquidGlassContainerView', 'HybridNativeLiquidGlassView'],
   NitroLinks: ['HybridLinking'],
   NitroUINetworking: ['HybridFetchCancellation', 'HybridNetworking', 'HybridResponse', 'HybridWebSocket'],
+  // Debug builds only (see DEBUG_MODULES).
+  NitroUIDev: ['HybridDevBundles', 'HybridDevErrors', 'HybridDevLoadingView', 'HybridDevMenu', 'HybridDevToast'],
 }
 
 /** The headers of the classes above that live in this package's native/ directory, by library. */
@@ -51,6 +53,7 @@ export const NATIVE_IMPLEMENTATION_DIRECTORIES: Readonly<Record<string, string>>
   NitroGlass: 'nitro-ui-glass/include/NitroGlass',
   NitroLinks: 'nitro-links/include/NitroLinks',
   NitroUINetworking: 'nitro-networking/include/NitroUINetworking',
+  NitroUIDev: 'nitro-ui-dev/include/NitroUIDev',
 }
 
 /** Implementations that come from the upstream package instead of native/. */
@@ -93,6 +96,12 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
   NitroLinks: { directory: 'nitro-links', sources: ['HybridLinking.cpp'] },
   // WinHTTP for fetch and WebSocket; shlwapi for file: URLs in FormData.
   NitroUINetworking: { directory: 'nitro-networking', sources: ['Networking.cpp', 'WebSocket.cpp', 'WinHttp.cpp'], libraries: ['winhttp', 'shlwapi'] },
+  // Debug builds only: the dev loader, launcher, loading indicator, toast, dev menu and error sheet.
+  NitroUIDev: {
+    directory: 'nitro-ui-dev',
+    sources: ['DevErrors.cpp', 'DevHttp.cpp', 'DevSession.cpp', 'DevUI.cpp', 'HybridDev.cpp'],
+    libraries: ['winhttp'],
+  },
 }
 
 export function handWrittenClasses(lib: string): Set<string> {

@@ -151,12 +151,43 @@ describe('cli', () => {
     return { exitCode: exitCode, output: `${stdout}${stderr}` }
   }
 
-  test('says create and start are coming later', async () => {
-    for (const command of ['create', 'start']) {
-      const result = await cli(command)
+  test('says create is coming later', async () => {
+    const result = await cli('create')
+    expect(result.exitCode).toBe(1)
+    expect(result.output).toContain('nitro-ui-windows create is coming in a later preview')
+  })
+
+  test('start takes a port and the root only', async () => {
+    const port = await cli('start', '--port', 'eighty')
+    expect(port.exitCode).toBe(1)
+    expect(port.output).toContain('--port')
+    // Number() reads these as 80, 1000, 80 and 8081.
+    for (const notDecimal of ['0x50', '1e3', '80.0', ' 8081']) {
+      const result = await cli('start', '--port', notDecimal)
       expect(result.exitCode).toBe(1)
-      expect(result.output).toContain(`nitro-ui-windows ${command} is coming in a later preview`)
+      expect(result.output).toContain(`Invalid --port "${notDecimal}"`)
     }
+    const release = await cli('start', '--release')
+    expect(release.exitCode).toBe(1)
+    expect(release.output).toContain("start doesn't take --release")
+  })
+
+  test('run takes --server only for a Debug run that launches the app', async () => {
+    const server = ['--server', 'http://127.0.0.1:9000']
+    for (const [option, reason] of [
+      ['--release', 'not with --release'],
+      ['--no-dev-server', 'not with --no-dev-server'],
+      ['--build-only', 'not with --build-only'],
+    ] as const) {
+      const result = await cli('run', option, ...server)
+      expect(result.exitCode).toBe(1)
+      expect(result.output).toContain(`--server goes with a Debug run that launches the app, ${reason}`)
+    }
+  })
+
+  test('the help names NITRO_DEV_SERVER_URL for run and start', async () => {
+    const result = await cli('--help')
+    expect(result.output.match(/NITRO_DEV_SERVER_URL/g)).toHaveLength(2)
   })
 
   test('rejects options a command does not take', async () => {

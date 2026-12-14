@@ -1,14 +1,16 @@
 import { spawn } from 'node:child_process'
-import { closeSync, openSync } from 'node:fs'
+import { closeSync, openSync, rmSync } from 'node:fs'
 import { mkdir, open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { isDesktopDevServer } from '#tooling/devServerMarker'
 import { displayPath, fileExists } from '#tooling/files'
 import { FORWARDED_SIGNALS, forwardSignals, runCapture } from '#tooling/run'
 import { buildWindows, configurationName, executablePath, type BuildArch, type BuildConfiguration } from './build'
 import { readWindowsConfig } from './config'
 import { sameWindowsPath } from './paths'
 import { STAGE_DIRECTORY } from './prepare'
+import { DEFAULT_DEV_SERVER_PORT, devServerURL } from './startKeys'
 
 export interface RunOptions {
   root: string
@@ -18,8 +20,180 @@ export interface RunOptions {
   attach: boolean
   buildOnly: boolean
   skipBuild: boolean
+  /** Debug only: the dev server the app loads its JS from (default: `NITRO_DEV_SERVER_URL`, then 127.0.0.1:8081). */
+  serverURL?: string
+  /** Debug only: run the JS bundled into the build instead of loading it from a dev server. */
+  noDevServer?: boolean
   appArgs: string[]
   verbose?: boolean
+}
+
+/** The dev server URL a Debug `run` uses: `--server`, else `NITRO_DEV_SERVER_URL`, else `start`'s default. */
+export function effectiveServerURL(serverURL: string | undefined, env: Record<string, string | undefined>): string {
+  const url = serverURL ?? env.NITRO_DEV_SERVER_URL
+  return url === undefined || url === '' ? devServerURL(DEFAULT_DEV_SERVER_PORT) : url
+}
+
+/**
+ * A dev server address the app's dev loader accepts (`serverURL` in nitro-ui-dev's DevHttp.cpp): an http or https URL
+ * with a host and at most a port of 1 to 5 digits, and optionally a path the server's files are under, with or without
+ * a trailing slash. Without a scheme it is http, as the app reads it (`127.0.0.1:8081`). Not one with a user name or
+ * password (`http://127.0.0.1:8081@other.example` is other.example), a query or a fragment, even an empty one: the app
+ * joins its scripts' paths to the address. Nor one with a backslash, a space or a control character anywhere, which
+ * `new URL` would read as something else (`http:\\127.0.0.1` as `http://127.0.0.1`), nor a host validHost refuses.
+ */
+export function parseServerURL(serverURL: string): URL {
+  const shown = redactServerURL(serverURL)
+  const invalid = () => new Error(`Invalid dev server URL "${shown}". Pass an http URL such as --server ${devServerURL(DEFAULT_DEV_SERVER_PORT)}.`)
+  // Trimmed of what the app trims, and http when it names no scheme.
+  const trimmed = serverURL.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '')
+  const written = trimmed.includes('://') ? trimmed : `http://${trimmed}`
+  // As written, not as parsed: `new URL` drops an empty query or fragment and an empty user name.
+  const authority = /^https?:\/\/([^/]*)/i.exec(written)?.[1]
+  if (authority === undefined) throw invalid()
+  if (authority.includes('@') || /[?#]/.test(written)) {
+    throw new Error(
+      `Invalid dev server URL "${shown}": a server address has no user name, password, query or fragment. ` +
+        `Pass one such as --server ${devServerURL(DEFAULT_DEV_SERVER_PORT)}.`,
+    )
+  }
+  const hostAndPort = /^(\[[^[\]]+\]|[^:[\]]+)(?::(\d{1,5}))?$/.exec(authority)
+  if (hostAndPort === null || /[\\\x00-\x20\x7f]/.test(written) || Number(hostAndPort[2] ?? 0) > 65535 || !validHost(hostAndPort[1]!)) throw invalid()
+  let url: URL
+  try {
+    url = new URL(written)
+  } catch {
+    throw invalid()
+  }
+  if (url.hostname === '' || url.username !== '' || url.password !== '') throw invalid()
+  return url
+}
+
+/**
+ * `http://` or `https://` at the very start of an address. No other word before `://` is a scheme here: in
+ * `admin://secret/x@host` it is a user name, and the password starts at the `//`.
+ */
+const SCHEME_PREFIX = /^https?:\/\//i
+/** A host the way an address names one (a name, an IPv4 address or an IPv6 address in brackets), maybe with a port. */
+const PLAIN_AUTHORITY = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?$/
+
+/**
+ * `serverURL` to print, with whatever may be a user name and password as `***`: `http://user:secret@host:7000` shows
+ * as `http://***@host:7000`. What may hold them is the text after `http://` or `https://` at the start (or a leading `//`, or from the
+ * start when there is neither) up to the last `@`.
+ * - With no `@` there, the address is printed as it is.
+ * - An `@` before the first `/`, `?` or `#` is in the authority: everything before it goes.
+ * - An `@` after one, when the text before that delimiter is a plain host and port: the host, the port and the
+ *   delimiter are printed and the rest goes, as in `http://127.0.0.1:99999/***`, so the port can still be fixed. That
+ *   text may also be a user name and a password of 1 to 5 digits ending at the delimiter (`http://admin:1234#…`):
+ *   then the user name shows, and of the password those digits and the delimiter after them, six characters at most.
+ * - Otherwise the delimiter is in the password (`user:pa/ss@host`, `user:pass://word@host`, `user://word/x@host`), and everything up to the
+ *   last `@` goes.
+ * Every message that names a dev server address prints it through this, accepted addresses included.
+ */
+export function redactServerURL(serverURL: string): string {
+  const prefix = SCHEME_PREFIX.exec(serverURL)?.[0] ?? (serverURL.startsWith('//') ? '//' : '')
+  const rest = serverURL.slice(prefix.length)
+  const at = rest.lastIndexOf('@')
+  if (at === -1) return serverURL
+  const delimiter = rest.search(/[/?#]/)
+  if (delimiter !== -1 && delimiter < at && PLAIN_AUTHORITY.test(rest.slice(0, delimiter))) return `${prefix}${rest.slice(0, delimiter + 1)}***`
+  return `${prefix}***${rest.slice(at)}`
+}
+
+/**
+ * A host as the app takes it (validHost in nitro-ui-dev's DevHttp.cpp): a name of ASCII letters, digits, '-', '.' and
+ * '_', or an IPv6 address in brackets. A name whose last label is a number is an IPv4 address to `new URL` (`8081` is
+ * 0.0.31.145, `127.1` is 127.0.0.1) and to Windows: only four decimal numbers of 0 to 255, which both read the same,
+ * are taken.
+ */
+function validHost(host: string): boolean {
+  if (host.startsWith('[')) return /^\[[0-9A-Fa-f:.]+\]$/.test(host)
+  if (!/^[A-Za-z0-9._-]+$/.test(host)) return false
+  const last = host.replace(/\.$/, '').split('.').pop() ?? ''
+  if (!/^(\d+|0[xX][0-9A-Fa-f]*)$/.test(last)) return true
+  const octet = '(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)'
+  return new RegExp(`^${octet}(\\.${octet}){3}$`).test(host)
+}
+
+/** The URL of the dev server's `path`, joined as the app joins it: under the address's own path, if it has one. */
+export function serverFileURL(serverURL: string, path: string): URL {
+  return new URL(`${parseServerURL(serverURL).href.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`)
+}
+
+/**
+ * `serverURL` as `run` probes it and gives it to the app: parsed as the app parses it (parseServerURL), without a
+ * trailing slash. `new URL` alone reads `127.0.0.1:8081` as nothing and `localhost:8081` as a scheme with no host.
+ */
+export function normalizedServerURL(serverURL: string): string {
+  return parseServerURL(serverURL).href.replace(/\/+$/, '')
+}
+
+/**
+ * Before a Debug launch: fails unless a dev server answers at `serverURL`, and warns when it is not this app's `start`.
+ * Returns the address normalised (normalizedServerURL), which the probe, the check and the app all use. `isDesktop` is
+ * for the tests.
+ */
+export async function checkDevServer(root: string, serverURL: string, isDesktop: typeof isDesktopDevServer = isDesktopDevServer): Promise<string> {
+  const url = normalizedServerURL(serverURL)
+  await assertDevServerReachable(url, () => isDesktop(root, 'windows', url))
+  if ((await isDesktop(root, 'windows', url)) === false) {
+    console.warn(
+      `The dev server at ${redactServerURL(url)} wasn't started by \`nitro-ui-windows start\` for this app. ` +
+      "If it is `nitro-ui start`, it serves the iOS bundle: `Platform.OS` is 'ios' and desktop APIs throw. " +
+      'Run `nitro-ui-windows start` on its own port instead (see --port and --server).',
+    )
+  }
+  return url
+}
+
+/**
+ * Fails unless a dev server answers at `serverURL`. `starting` says whether this app's own `start` is running on that
+ * port, so a server that has not begun to listen yet is told apart from one that is not there.
+ */
+export async function assertDevServerReachable(serverURL: string, starting: () => Promise<boolean | undefined> = async () => false): Promise<void> {
+  const probeURL = serverFileURL(serverURL, 'client.js')
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 1500)
+  try {
+    const response = await fetch(probeURL, { method: 'HEAD', signal: controller.signal, redirect: 'manual' })
+    if (response.ok || response.status === 405) return
+    throw new Error(`HTTP ${response.status}`)
+  } catch {
+    if ((await starting()) === true) {
+      throw new Error(`The dev server at ${redactServerURL(serverURL)} is still starting. Run this again once \`nitro-ui-windows start\` prints its address.`)
+    }
+    throw new Error(
+      `Dev server is not running at ${redactServerURL(serverURL)}. Start it with \`nitro-ui-windows start\`, ` +
+      'pass `--server <url>` if it runs elsewhere, or pass `--no-dev-server` to run the JS bundled into the build.',
+    )
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** The app's arguments: in Debug, the dev server to load from (or none), then the ones given after `--`. */
+export function launchArguments(options: { release: boolean; noDevServer?: boolean; serverURL: string; appArgs: readonly string[] }): string[] {
+  const args: string[] = []
+  if (options.release === false) {
+    if (options.noDevServer === true) args.push('-NitroUINoDevServer', 'YES')
+    else args.push('-NitroUIDevServerURL', options.serverURL)
+  }
+  return [...args, ...options.appArgs]
+}
+
+/**
+ * Opens a new, empty app log at `path` for writing. The old one is deleted first rather than truncated, so a new file
+ * (a new file ID) tells `start`'s follower to read from the beginning even when the new log has already outgrown the
+ * old one by the time it looks. When the old log cannot be deleted it is truncated.
+ */
+export function openFreshLog(path: string): number {
+  try {
+    rmSync(path, { force: true })
+  } catch {
+    // Truncated below.
+  }
+  return openSync(path, 'w')
 }
 
 /** `.nitro/windows/logs/<debug|release>.log`: the app's stdout and stderr from the last `run`. */
@@ -123,7 +297,7 @@ export async function followFile(path: string, done: Promise<unknown>, write: (t
  * down on it. Bun's `kill()` on Windows is TerminateProcess, which would cut that short, so instead of forwarding the
  * signal this keeps the CLI waiting for the app, and force-stops the app if it's still running 5 seconds later.
  */
-function awaitConsoleStop(pid: number): () => void {
+export function awaitConsoleStop(pid: number): () => void {
   let forceStop: ReturnType<typeof setTimeout> | undefined
   const handler = (): void => {
     forceStop ??= setTimeout(() => void runCapture(['taskkill', '/PID', String(pid), '/T', '/F'], { cwd: tmpdir() }), 5000)
@@ -143,6 +317,10 @@ async function stopInstances(executable: string): Promise<void> {
 export async function runWindows(options: RunOptions): Promise<void> {
   const { root } = options
   const configuration = configurationName(options.release)
+  const usesDevServer = options.release === false && options.noDevServer !== true && options.buildOnly === false
+  const writtenURL = effectiveServerURL(options.serverURL, process.env)
+  const serverURL = usesDevServer ? await checkDevServer(root, writtenURL) : writtenURL
+  const appArgs = launchArguments({ release: options.release, noDevServer: options.noDevServer, serverURL: serverURL, appArgs: options.appArgs })
   let executable: string
   if (options.skipBuild) {
     executable = executablePath(root, await readWindowsConfig(root), configuration)
@@ -167,11 +345,11 @@ export async function runWindows(options: RunOptions): Promise<void> {
 
   const logPath = appLogPath(root, configuration)
   await mkdir(dirname(logPath), { recursive: true })
-  const log = openSync(logPath, 'w')
+  const log = openFreshLog(logPath)
   try {
     if (options.attach === false) {
       // Detached, without a console, so it outlives this command and its terminal.
-      const child = spawn(executable, options.appArgs, {
+      const child = spawn(executable, appArgs, {
         cwd: dirname(executable),
         detached: true,
         windowsHide: true,
@@ -182,11 +360,15 @@ export async function runWindows(options: RunOptions): Promise<void> {
         child.once('spawn', () => resolvePid(child.pid ?? 0))
       })
       child.unref()
-      console.log(`Launched ${displayPath(executable)} (pid ${pid}). Its output goes to ${displayPath(logPath)}; \`run --attach\` streams it.`)
+      console.log(
+        usesDevServer
+          ? `Launched ${displayPath(executable)} (pid ${pid}) against ${redactServerURL(serverURL)}. Its output goes to ${displayPath(logPath)}, which \`nitro-ui-windows start\` prints.`
+          : `Launched ${displayPath(executable)} (pid ${pid}). Its output goes to ${displayPath(logPath)}; \`run --attach\` streams it.`,
+      )
       return
     }
 
-    const child = Bun.spawn([executable, ...options.appArgs], {
+    const child = Bun.spawn([executable, ...appArgs], {
       cwd: dirname(executable),
       // The app is a GUI-subsystem exe: this makes it join the CLI's console, through which Ctrl+C reaches it.
       env: { ...process.env, NITRO_WINDOWS_ATTACH_CONSOLE: '1' },

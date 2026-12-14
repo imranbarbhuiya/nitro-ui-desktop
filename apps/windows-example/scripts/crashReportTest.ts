@@ -74,7 +74,8 @@ async function runProbe(config: string, probe: Case) {
   delete env.NITRO_WINDOWS_SELF_TEST
   delete env.NITRO_WINDOWS_CRASH_REPORT
   if (probe.report) env.NITRO_WINDOWS_CRASH_REPORT = '1'
-  const args = ['x', 'nitro-ui-windows', 'run', '--attach', '--skip-build', ...(config === 'Release' ? ['--release'] : [])]
+  // Debug with the JS bundled into the build: the probe needs no dev server.
+  const args = ['x', 'nitro-ui-windows', 'run', '--attach', '--skip-build', ...(config === 'Release' ? ['--release'] : ['--no-dev-server'])]
   const child = Bun.spawn(['bun', ...args], { cwd: app, env, stdout: 'pipe', stderr: 'pipe' })
   // `bun x` starts the CLI, which starts the app: a run that hangs is ended with all of them.
   let timedOut = false

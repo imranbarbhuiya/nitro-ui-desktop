@@ -327,7 +327,7 @@ jobs:
             NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-debug-selftest.json" \
             NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-debug-screenshots" \
             NITRO_WINDOWS_CRASH_DUMPS="$RUNNER_TEMP/windows-crash-dumps/debug" \
-            bun run nitro-ui-windows run --attach --skip-build
+            bun run nitro-ui-windows run --attach --skip-build --no-dev-server
 
       - name: Show how the Debug self-test ended
         if: failure() && steps.windows-debug-self-test.outcome == 'failure'
@@ -351,6 +351,17 @@ jobs:
               process.exit(1);
             }
           ' "$RUNNER_TEMP/windows-debug-selftest.json"
+
+      - name: Run the dev loop test
+        working-directory: apps/windows-example
+        # Starts the dev server on 127.0.0.1 and the Debug build against it, then through `nitro-ui-windows run`, then the
+        # launcher against a port nothing listens on, then the exit mode's app runs. The app runs are stopped after 8, 3
+        # and 8 minutes, the exit mode's after 6 in all, and each of the two dev server starts (the first and the
+        # restart) after 3: 31 minutes at worst, and this leaves 4 for the script's own steps. Every process the script
+        # starts is stopped on every exit path, src/DevLoopProbe.tsx is put back, and summary.txt holds every result as
+        # it comes.
+        timeout-minutes: 35
+        run: bun run dev-loop-test --out "$RUNNER_TEMP/windows-dev-loop"
 
       # The Release build as an app ships it, checked for development-only code. The self-test then runs a build of the
       # same sources with symbols (below), whose exe differs in more than its debug directory: that exe is checked too.
@@ -441,6 +452,7 @@ jobs:
           path: |
             ${{ runner.temp }}/windows-*-selftest.json
             ${{ runner.temp }}/windows-*-screenshots
+            ${{ runner.temp }}/windows-dev-loop
             apps/windows-example/.nitro/windows/logs
           if-no-files-found: ignore
           retention-days: 7
