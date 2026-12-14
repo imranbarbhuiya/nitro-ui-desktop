@@ -16,25 +16,42 @@ afterAll(async () => {
   await Promise.all(directories.map((directory) => rm(directory, { recursive: true, force: true })))
 })
 
+const platformSources = new Set(['nitro-ui-core', 'nitro-ui-windows'])
+
+/** The name an import or export specifier gives, written as an identifier (`Platform`) or a string (`'Platform'`). */
+function specifierName(name: ESTree.Node): string | undefined {
+  if (name.type === 'Identifier') return name.name
+  if (name.type === 'Literal' && typeof name.value === 'string') return name.value
+  return undefined
+}
+
 /**
- * Where a module reads `Platform` (imported from `nitro-ui-core` or `nitro-ui-windows`, under any name) and where it
- * uses `disposesImageViews`. Each entry names the use and the method or variable it is in, so a new read or a new use
- * shows up as a new entry.
+ * Where a module reads `Platform` (imported from `nitro-ui-core` or `nitro-ui-windows`, under any name) or passes it on
+ * (re-exported from there), and where it uses `disposesImageViews`. Each entry names the use and the method or variable
+ * it is in, so a new read or a new use shows up as a new entry.
  */
 function platformUses(source: string): { platform: string[]; disposesImageViews: string[] } {
   const program = parseAst(source, { lang: 'ts' })
   const names = new Set<string>()
+  const platform: string[] = []
   for (const statement of program.body) {
+    if (statement.type === 'ExportAllDeclaration' && statement.exportKind !== 'type' && platformSources.has(statement.source.value)) {
+      platform.push(`${statement.source.value} re-exported whole in (module)`)
+    }
+    if (statement.type === 'ExportNamedDeclaration' && statement.exportKind !== 'type' && statement.source !== null && platformSources.has(statement.source.value)) {
+      for (const specifier of statement.specifiers) {
+        if (specifier.exportKind !== 'type' && specifierName(specifier.local) === 'Platform') platform.push('Platform re-exported in (module)')
+      }
+    }
     if (statement.type !== 'ImportDeclaration' || statement.importKind === 'type') continue
-    if (statement.source.value !== 'nitro-ui-core' && statement.source.value !== 'nitro-ui-windows') continue
+    if (!platformSources.has(statement.source.value)) continue
     for (const specifier of statement.specifiers) {
       if (specifier.type === 'ImportNamespaceSpecifier') names.add(`${specifier.local.name}.*`)
-      else if (specifier.type === 'ImportSpecifier' && specifier.imported.type === 'Identifier' && specifier.imported.name === 'Platform') {
+      else if (specifier.type === 'ImportSpecifier' && specifier.importKind !== 'type' && specifierName(specifier.imported) === 'Platform') {
         names.add(specifier.local.name)
       }
     }
   }
-  const platform: string[] = []
   const disposesImageViews: string[] = []
   const within: string[] = []
   const named = (node: ESTree.Node): string | undefined => {
@@ -108,6 +125,28 @@ export const config = {
       ],
       disposesImageViews: ['createInstance', 'commitUpdate'],
     })
+  })
+
+  test('the guard sees Platform imported by a string name and passed on by a re-export', () => {
+    expect(platformUses(`import { 'Platform' as Where } from 'nitro-ui-core'
+export const disposesImageViews = Where.OS === 'ios'
+`).platform).toEqual(['Platform.OS in disposesImageViews'])
+    expect(
+      platformUses(`export { Platform } from 'nitro-ui-core'
+export { 'Platform' as Where, type Other } from 'nitro-ui-windows'
+export * from 'nitro-ui-core'
+export * as Core from 'nitro-ui-windows'
+export { Platform as Elsewhere } from 'other-package'
+export type * from 'nitro-ui-core'
+`).platform,
+    ).toEqual([
+      'Platform re-exported in (module)',
+      'Platform re-exported in (module)',
+      'nitro-ui-core re-exported whole in (module)',
+      'nitro-ui-windows re-exported whole in (module)',
+    ])
+    // Types only: nothing is read at run time.
+    expect(platformUses(`import { type Platform } from 'nitro-ui-core'\nexport type { Platform } from 'nitro-ui-core'\n`).platform).toEqual([])
   })
 
   test('a Windows bundle reads Platform as iOS in the host config and as Windows elsewhere', async () => {
