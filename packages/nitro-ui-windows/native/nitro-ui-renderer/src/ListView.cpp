@@ -250,6 +250,8 @@ struct HybridListView::Cell {
   bool pooled = false;
   /** Shows its row as it was: to bind again (a new version or the list's width) once the budget allows (bindMissing). */
   bool stale = false;
+  /** Its last render threw and it was marked stale to be bound again (once: a render that throws every time is not retried). */
+  bool retriedAfterError = false;
 
   mux::FrameworkElement element() const {
     return view->native().element;
@@ -2223,10 +2225,22 @@ double HybridListView::bind(Cell& cell, size_t index, const std::shared_ptr<list
     ++listStats.binds;
     // Copied: the render may clear the data source.
     auto renderer = *_renderer;
+    bool rendered = true;
     try {
       renderer.callSync(cell.id, std::static_pointer_cast<HybridViewSpec>(cell.view), itemId, static_cast<double>(index));
     } catch (...) {
+      rendered = false;
       reportError();
+    }
+    if (rendered) {
+      cell.retriedAfterError = false;
+    } else if (!cell.retriedAfterError) {
+      // The cell does not show the row recorded for it: React refuses a render while it commits (XAML can lay out inside a
+      // commit, and the ScrollViewer's events that layout raises sync the rows), or the render threw. Bound again by a
+      // fill, after the current task; once, so a render that throws every time does not run on every turn.
+      cell.retriedAfterError = true;
+      cell.stale = true;
+      scheduleFill();
     }
     if (renderCost > 0) {
       const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(renderCost);
