@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { rolldown } from 'rolldown'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { runCapture } from '#tooling/run'
-import { inlinePlatform } from '../src/inlinePlatform'
+import { inlinePlatform, iosModules } from '../src/inlinePlatform'
 import { packageRoot } from '../src/packageDirectory'
 
 async function bundleAndEval(options: {
@@ -75,6 +75,19 @@ export const Platform = {
 }
 
 describe('inlinePlatform (macOS)', () => {
+  // `Platform` reads as iOS in the whole module, so a new read there has to be checked against the macOS renderer.
+  test('the reconciler host config reads Platform only to dispose deleted Image views', async () => {
+    const path = join(packageDirectory('nitro-ui-renderer', [packageRoot()]), 'src/NitroRendererHostConfig.ts')
+    expect(iosModules.some((pattern) => pattern.test(path))).toBe(true)
+
+    const source = await readFile(path, 'utf8')
+    const reads = source
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => /\bPlatform\s*\./.test(line))
+    expect(reads).toEqual(['const disposesImageViews = Platform.OS === "ios";'])
+  })
+
   test('inlines Platform.OS and Platform.select with macOS preference and iOS fallback', async () => {
     const { code, value } = await bundleAndEval({
       platform: 'ios',

@@ -154,6 +154,56 @@ extension SelfTestRunner {
     )
   }
 
+  private func navFixImageRequests() -> Int {
+    guard let json = evalJS("globalThis.__nitroNavigationFixesBridge.snapshot()"),
+          let data = json.data(using: .utf8),
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      return -1
+    }
+    return (object["imageRequests"] as? Int) ?? -1
+  }
+
+  /// An image on a tab that is hidden keeps its bitmap and does not load again when the tab returns, and one that
+  /// React deletes while its tab is hidden lets the bitmap go. Leaves the second tab shown.
+  private func runHiddenScreenImageChecks(window: NSWindow) async {
+    func hasBitmap(_ view: NSView) -> Bool {
+      collectLayers(view.layer).contains { $0.contents != nil }
+    }
+    await navFixRun("showSecondTab")
+    let found = await waitFor { () -> NSView? in
+      guard let root = window.contentView else { return nil }
+      return self.allSubviews(in: root).first {
+        String(describing: type(of: $0)) == "NitroImageView" && hasBitmap($0)
+      }
+    }
+    guard let imageView = found else {
+      record("navFix.hiddenScreenImage.found", passed: false, detail: "No image with a bitmap on the second tab")
+      return
+    }
+    let requestsWhenShown = navFixImageRequests()
+
+    await navFixRun("showThirdTab")
+    let keptWhileHidden = imageView.window == nil && hasBitmap(imageView)
+    await navFixRun("showSecondTab")
+    let requestsAfterReturn = navFixImageRequests()
+    record(
+      "navFix.hiddenScreenImageKeepsBitmap",
+      passed: keptWhileHidden && requestsWhenShown == 1 && requestsAfterReturn == 1 && hasBitmap(imageView),
+      detail: "keptWhileHidden=\(keptWhileHidden) requests=\(requestsWhenShown)->\(requestsAfterReturn) shownAgain=\(hasBitmap(imageView))"
+    )
+
+    await navFixRun("showThirdTab")
+    let bitmapBeforeDelete = hasBitmap(imageView)
+    await navFixRun("secondRemoveImage")
+    let released = await waitUntil { !hasBitmap(imageView) }
+    record(
+      "navFix.imageDeletedOnHiddenScreenReleasesBitmap",
+      passed: bitmapBeforeDelete && released && imageView.window == nil,
+      detail: "bitmapBeforeDelete=\(bitmapBeforeDelete) released=\(released)"
+    )
+    await navFixRun("showSecondTab")
+  }
+
   private func navFixRun(_ action: String) async {
     let result = evalJS("globalThis.__nitroNavigationFixesBridge.run('\(action)')") ?? "nil"
     if result != "ok" {
@@ -398,6 +448,8 @@ extension SelfTestRunner {
       passed: escapePresses == 1 && navFixSnapshot().routes["second"] == ["SecondHome"],
       detail: "presses=\(escapePresses) routes=\(navFixSnapshot().routes["second"] ?? [])"
     )
+
+    await runHiddenScreenImageChecks(window: window)
 
     // A one-screen stack wrapping a split leaves the toolbar to the split.
     await navFixRun("showThirdTab")
