@@ -536,10 +536,14 @@ extension SelfTestRunner {
     let quitPolicy = delegate.shouldTerminateAfterLastWindowClosedHandler
     // A reload closes the only window; with this policy that used to quit the app.
     delegate.shouldTerminateAfterLastWindowClosedHandler = { true }
-    original.setFrame(
-      NSRect(x: original.frame.minX + 37, y: original.frame.minY - 23, width: 810, height: 590),
-      display: true
-    )
+    var moved = NSRect(x: original.frame.minX + 37, y: original.frame.minY - 23, width: 810, height: 590)
+    // A window that hangs off the screen is put back on it when it is shown again, so the frame to keep is inside
+    // the screen wherever the window was before, such as after a drag to the screen's edge.
+    if let visible = (original.screen ?? NSScreen.main)?.visibleFrame {
+      moved.origin.x = max(visible.minX, min(moved.minX, visible.maxX - moved.width))
+      moved.origin.y = max(visible.minY, min(moved.minY, visible.maxY - moved.height))
+    }
+    original.setFrame(moved, display: true)
     let expected = original.frame
     delegate.reloadRuntime()
     // A Debug reload evaluates the whole bundle again, so it gets five seconds.
