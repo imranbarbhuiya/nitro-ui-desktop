@@ -1,6 +1,6 @@
-# NitroUI 0.5.0 macOS Feature Parity
+# NitroUI 0.6.1 macOS Feature Parity
 
-This matrix tracks every member of every Nitrogen spec in NitroUI `0.5.0` (`nitro-ui-core`, `nitro-links`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`) and compares `nitro-ui-macos` against iOS.
+This matrix tracks every member of every Nitrogen spec in NitroUI `0.6.1` (`nitro-ui-core`, `nitro-links`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`) and compares `nitro-ui-macos` against iOS.
 
 `test/parity.test.ts` parses every `.nitro.ts` spec in these packages and fails if any spec member is missing from or drifts out of this document.
 
@@ -50,7 +50,7 @@ Status legend:
 | `Performance` | `constructor` | `works` | Shared Apple monotonic clock |
 | `Performance` | `timeOrigin` | `works` | Shared Apple monotonic clock |
 | `Performance` | `now()` | `works` | Shared Apple monotonic clock |
-| `Platform` | `static OS` | `Mac equivalent` | Native spec returns `.ios` for unmodified 0.5.0 dev server protocol; JS bundler plugin replaces static and runtime `Platform.OS` with `'macos'` |
+| `Platform` | `static OS` | `Mac equivalent` | Native spec returns `.ios` for unmodified 0.6.1 dev server protocol; JS bundler plugin replaces static and runtime `Platform.OS` with `'macos'` |
 | `Timers` | `constructor` | `works` | Shared Apple dispatch timers |
 | `Timers` | `setTimeout()` | `works` | Shared Apple dispatch timers |
 | `Timers` | `clearTimeout()` | `works` | Shared Apple dispatch timers |
@@ -71,7 +71,7 @@ Status legend:
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| `JSRuntime` / `PreparedJavaScript` / `NitroUIRuntimeCxx` | `works` | Linked directly from upstream `nitro-ui-runtime@0.5.0` |
+| `JSRuntime` / `PreparedJavaScript` / `NitroUIRuntimeCxx` | `works` | Linked directly from upstream `nitro-ui-runtime@0.6.1` |
 | `NitroUIAppDelegate` | `Mac equivalent` | AppKit `NSApplicationDelegate` lifecycle, standard main menu (About, Services, Hide, Zoom, Full Screen, Bring All to Front), reopen, opened URLs kept until a handler is set, memory pressure, runtime reload that keeps the window frame, and Debug `DevLoader` hook |
 | JS globals (`console`, `URL`, `fetch`, `WebSocket`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed identically via upstream `nitro-ui-runtime` JS entry |
 

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Button, ProgressIndicator } from 'nitro-ui-desktop'
 import {
-  createListDataSource,
   Image,
   List,
+  ListDataSource,
   Text,
   View,
   type ListItem,
@@ -158,7 +158,7 @@ export function ListScreen({
   onMatchCountChange?: (count: number) => void
 }) {
   const avatars = useMemo(() => getProceduralAvatarPool(), [])
-  const dataSource = useMemo(() => createListDataSource<InboxListTypes>(), [])
+  const dataSource = useMemo(() => new ListDataSource<InboxListTypes>(), [])
   const [itemCount, setItemCount] = useState(TOTAL_MESSAGES)
 
   useEffect(() => {

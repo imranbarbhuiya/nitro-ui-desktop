@@ -7,7 +7,7 @@ const modules = [
   { lib: 'NitroGlass', namespace: 'glass' },
 ]
 
-const project = cmakeLists({ executableName: 'My App', coreVersion: '0.5.0', modules: modules })
+const project = cmakeLists({ executableName: 'My App', coreVersion: '0.6.1', modules: modules })
 
 /** The lines of `text` from the one starting with `start` up to the next blank line. */
 function block(text: string, start: string): string {
@@ -50,7 +50,7 @@ describe('cmakeLists', () => {
     expect(project.indexOf('NitroUIRenderer')).toBeGreaterThan(project.indexOf('NitroUICore'))
     expect(project).toContain('nitro_windows_module(NitroUIRenderer')
     expect(project).toContain('nitro_windows_module(NitroGlass')
-    expect(() => cmakeLists({ executableName: 'App', coreVersion: '0.5.0', modules: modules.slice(1) })).toThrow(/NitroUICore/)
+    expect(() => cmakeLists({ executableName: 'App', coreVersion: '0.6.1', modules: modules.slice(1) })).toThrow(/NitroUICore/)
   })
 
   test('turns off C++20 module scanning', () => {
@@ -58,7 +58,7 @@ describe('cmakeLists', () => {
   })
 
   test('needs nitro-ui-renderer, whose WinUI views the host shows', () => {
-    expect(() => cmakeLists({ executableName: 'App', coreVersion: '0.5.0', modules: modules.slice(0, 1) })).toThrow(/nitro-ui-renderer/)
+    expect(() => cmakeLists({ executableName: 'App', coreVersion: '0.6.1', modules: modules.slice(0, 1) })).toThrow(/nitro-ui-renderer/)
   })
 
   test("compiles the WinUI sources of the app's modules only", () => {
@@ -103,7 +103,7 @@ describe('cmakeLists', () => {
 
 describe('the Debug-only dev tools', () => {
   const withDevTools = [...modules, { lib: 'NitroUIDev', namespace: 'dev', debugOnly: true }]
-  const debugProject = cmakeLists({ executableName: 'My App', coreVersion: '0.5.0', modules: withDevTools })
+  const debugProject = cmakeLists({ executableName: 'My App', coreVersion: '0.6.1', modules: withDevTools })
   const section = block(debugProject, '# ---------------------------------------------------------------------------- Debug only')
 
   test('are built, linked and announced to the app in one Debug section', () => {

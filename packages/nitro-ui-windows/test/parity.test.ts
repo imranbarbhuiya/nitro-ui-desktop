@@ -173,7 +173,7 @@ function parseParity(markdown: string): { rows: Row[]; sections: Set<string>; to
 describe('PARITY.md drift check', () => {
   const parity = parseParity(readFileSync(resolve(import.meta.dir, '../PARITY.md'), 'utf8'))
 
-  test('lists every spec member in NitroUI 0.5.0 exactly once, with a valid status', () => {
+  test('lists every spec member in NitroUI 0.6.1 exactly once, with a valid status', () => {
     for (const pkg of TRACKED_PACKAGES) {
       expect(parity.sections.has(pkg)).toBe(true)
     }

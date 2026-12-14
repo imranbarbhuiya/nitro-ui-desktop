@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import {
-  createListDataSource,
   GestureRecognizerState,
   Image,
   List,
+  ListDataSource,
   PanGestureRecognizer,
   TapGestureRecognizer,
   Text,
@@ -149,7 +149,7 @@ export function ListExample() {
   const [scene, setScene] = useState({ key: 0, horizontal: false, anchor: undefined as Anchor | undefined, shown: true, kind: 'harness' as SceneKind })
   const [sceneWidth, setSceneWidth] = useState(viewportSize)
   const sceneSource = useMemo(() => {
-    const source = createListDataSource<SceneTypes>()
+    const source = new ListDataSource<SceneTypes>()
     source.replaceData(sceneItemsOf(scene.kind))
     return source
     // A new source for each scene, as the harness's createScene makes one.
@@ -200,7 +200,7 @@ export function ListExample() {
     [theme],
   )
   const bigSource = useMemo(() => {
-    const source = createListDataSource<BigTypes>()
+    const source = new ListDataSource<BigTypes>()
     source.replaceData(Array.from({ length: bigCount }, (_, n) => bigItem(n)))
     return source
   }, [])

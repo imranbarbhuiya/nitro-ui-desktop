@@ -87,6 +87,10 @@ describe('the pinned upstream commit', () => {
     expect(upstreamSuiteCommit('0.5.0')).toBe('0d462c76e77fdb9225004b9da276f9e939e2ec42')
   })
 
+  test('is the commit the 0.6.1 tag pointed to', () => {
+    expect(upstreamSuiteCommit('0.6.1')).toBe('069a53a5bb62a13b3ad681419e7ad5a87550131a')
+  })
+
   test('is required: a release without one says how to pin it', () => {
     expect(() => upstreamSuiteCommit('0.6.0', pins)).toThrow(
       "No upstream commit is pinned for NitroUI 0.6.0, so its harness suite can't be fetched. " +
