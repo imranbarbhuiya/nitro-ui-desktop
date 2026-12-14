@@ -27,6 +27,8 @@ interface SelfSizingInputBridge {
   setText(text: string): void
   /** Anchors the list with the self-sizing row to that row's top, or removes the anchor. */
   setRowAnchored(isAnchored: boolean): void
+  /** Whether the update that anchors the list has been committed. */
+  isRowAnchored(): boolean
 }
 
 declare global {
@@ -80,12 +82,18 @@ export function TextInputScreen() {
   // tree out itself. `height: undefined` removes the fixed height a multiline TextInput has by default.
   const selfSizingRef = useRef<TextInputRef | null>(null)
   const [isSelfSizingRowAnchored, setSelfSizingRowAnchored] = useState(false)
+  // Set in an effect: by then the list has the anchor of this render.
+  const committedRowAnchor = useRef(false)
+  useEffect(() => {
+    committedRowAnchor.current = isSelfSizingRowAnchored
+  }, [isSelfSizingRowAnchored])
   useEffect(() => {
     globalThis.__nitroSelfSizingInput = {
       setText: (text) => {
         selfSizingRef.current?.setText(text)
       },
       setRowAnchored: setSelfSizingRowAnchored,
+      isRowAnchored: () => committedRowAnchor.current,
     }
     return () => {
       globalThis.__nitroSelfSizingInput = undefined

@@ -113,7 +113,8 @@ extension SelfTestRunner {
     // Anchored to the input's row, at the top: the row grows and the list has no reason to scroll. The row below
     // moves all the same.
     _ = evalJS("globalThis.__nitroSelfSizingInput.setRowAnchored(true); 'ok'")
-    await sleepMs(150)
+    // An unanchored list passes the rest of this check too, so the anchor has to be there first.
+    let isAnchored = await waitUntil { self.evalJS("String(globalThis.__nitroSelfSizingInput.isRowAnchored())") == "true" }
     let anchoredRowBelowBefore = frameInWindow(rowBelow).minY
     input.editor.insertText(Self.fourLines, replacementRange: NSRange(location: NSNotFound, length: 0))
     layOutLikeADisplayPass(window)
@@ -123,14 +124,15 @@ extension SelfTestRunner {
     let anchoredShiftLater = anchoredRowBelowBefore - frameInWindow(rowBelow).minY
     record(
       "list.selfSizingRow.rowBelowMovesInAnAnchoredList",
-      passed: anchoredGrowth > 30 && abs(anchoredShift - anchoredGrowth) < 0.5 && abs(anchoredShiftLater - anchoredGrowth) < 0.5,
-      detail: "inputGrewBy=\(anchoredGrowth) rowBelowMovedBy=\(anchoredShift), later=\(anchoredShiftLater)"
+      passed: isAnchored && anchoredGrowth > 30 && abs(anchoredShift - anchoredGrowth) < 0.5
+        && abs(anchoredShiftLater - anchoredGrowth) < 0.5,
+      detail: "anchored=\(isAnchored) inputGrewBy=\(anchoredGrowth) rowBelowMovedBy=\(anchoredShift), later=\(anchoredShiftLater)"
     )
 
     input.editor.string = ""
     input.editor.didChangeText()
     _ = await waitUntil { abs(self.frameInWindow(input.host).height - heightBefore) < 0.5 }
     _ = evalJS("globalThis.__nitroSelfSizingInput.setRowAnchored(false); 'ok'")
-    await sleepMs(100)
+    _ = await waitUntil { self.evalJS("String(globalThis.__nitroSelfSizingInput.isRowAnchored())") == "false" }
   }
 }
