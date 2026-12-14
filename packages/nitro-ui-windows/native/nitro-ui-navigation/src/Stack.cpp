@@ -63,6 +63,7 @@ struct StackNative {
   mux::FrameworkElement::SizeChanged_revoker contentSizeChanged;
   mux::UIElement::KeyDown_revoker keyDown;
   mux::FrameworkElement::Loaded_revoker loaded;
+  mux::FrameworkElement::Unloaded_revoker unloaded;
   /** The boxed PointerPressed handler, added for handled presses too. */
   winrt::Windows::Foundation::IInspectable pointerPressed{nullptr};
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer timer{nullptr};
@@ -336,6 +337,28 @@ HybridNavigationStack::HybridNavigationStack() : WinView(Kind::Container), _list
         report();
       }
     }
+  });
+  // Out of the window, such as when the controller it is in is dismissed, its sheets close with it (as UIKit dismisses
+  // what a dismissed controller presented). Moving it unloads and loads it again: only if it is still out afterwards.
+  // Loaded opens them again.
+  state->unloaded = outer.Unloaded(winrt::auto_revoke, [raw](auto&&, auto&&) {
+    auto* owner = raw->owner.load();
+    if (owner == nullptr) {
+      return;
+    }
+    // Not shared_from_this: the stack can be on its way out on another thread.
+    auto weak = owner->weak_from_this();
+    winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue([weak] {
+      auto self = std::dynamic_pointer_cast<HybridNavigationStack>(weak.lock());
+      if (self == nullptr || SheetHost::inWindow(self->_native->element)) {
+        return;
+      }
+      try {
+        self->closeModals(0, false);
+      } catch (...) {
+        report();
+      }
+    });
   });
   _native->element = outer;
   _native->surface = outer;

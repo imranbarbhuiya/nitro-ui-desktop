@@ -36,6 +36,16 @@ export const probeState = {
     sheetsClosed: 0,
     clearAndPresentError: '',
   },
+  /**
+   The stack presented with a first state that has a modal screen (FirstStateStack): its routes, whether it was
+   restored from a saved state, and the presentations and dismissals that completed.
+   */
+  firstState: {
+    routes: '',
+    restored: 0,
+    presented: 0,
+    dismissed: 0,
+  },
   /** console.error calls since the app started (React reports a refused update there), and the last message. */
   console: {
     errors: 0,

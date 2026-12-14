@@ -997,6 +997,7 @@ public:
         {"stackSheet", [this](Done done) { checkStackSheet(std::move(done)); }},
         {"stackSheetLightDismiss", [this](Done done) { checkStackSheetLightDismiss(std::move(done)); }},
         {"stackSheetsStacked", [this](Done done) { checkStackSheetsStacked(std::move(done)); }},
+        {"stackFirstState", [this](Done done) { checkStackFirstState(std::move(done), 1); }},
         {"stackSheetEscapeTyping", [this](Done done) { checkStackSheetEscapeTyping(std::move(done)); }},
         {"stackHeldEscape", [this](Done done) { checkStackHeldEscape(std::move(done)); }},
         {"stackHeldAltLeft", [this](Done done) { checkStackHeldAltLeft(std::move(done)); }},
@@ -3775,6 +3776,46 @@ private:
                      });
                    });
                  });
+    });
+  }
+
+  /**
+   A stack whose first state already has its modal screen over the home screen, as a deep link (`mode` 1) or a restored
+   state (`mode` 2) gives it: its sheet opens once the stack is in a window (it is not when the screens arrive), over the
+   home screen. Then the restored run, with the state the first run saved.
+   */
+  void checkStackFirstState(Done done, int mode) {
+    const size_t sheetsBefore = SheetHost::openCount();
+    const double presented = probeNumber("firstState.presented");
+    const auto error = actInJs("stackFirstState", {static_cast<double>(mode)});
+    const auto opened = [sheetsBefore, presented] {
+      auto sheet = anyLabel("First-state sheet content");
+      return probeNumber("firstState.presented") > presented && SheetHost::openCount() == sheetsBefore + 2 && sheet != nullptr && !hiddenInTree(*sheet) &&
+             anyLabel("First-state home") != nullptr && probeString("firstState.routes") == "FirstHome,FirstSheet";
+    };
+    waitUntil(opened, [this, done, mode, sheetsBefore, error](bool met) {
+      const bool restored = probeNumber("firstState.restored") == 1;
+      record(mode == 1 ? "stack: a first state of [Home, Sheet] from a deep link opens the modal sheet over the home screen"
+                       : "stack: a first state of [Home, Sheet] restored from a saved state opens the modal sheet over the home screen",
+             met && error.empty() && restored == (mode == 2),
+             format("routes %s, sheets %zu -> %zu, restored %s; sheet content %s, home %s", probeString("firstState.routes").c_str(), sheetsBefore,
+                    SheetHost::openCount(), restored ? "yes" : "no",
+                    anyLabel("First-state sheet content") == nullptr ? "missing" : (hiddenInTree(*anyLabel("First-state sheet content")) ? "hidden" : "shown"),
+                    anyLabel("First-state home") == nullptr ? "missing" : (hiddenInTree(*anyLabel("First-state home")) ? "hidden" : "shown")) +
+                 error + waited(met));
+      const double dismissed = probeNumber("firstState.dismissed");
+      actInJs("stackFirstStateClose", {});
+      waitUntil([sheetsBefore, dismissed] { return probeNumber("firstState.dismissed") > dismissed && SheetHost::openCount() == sheetsBefore && SheetHost::transitionCount() == 0; },
+                [this, done, mode, sheetsBefore](bool closed) {
+                  if (!closed) {
+                    record("stack: the first-state stack and its sheet close", false, format("%zu sheets open, %zu before", SheetHost::openCount(), sheetsBefore));
+                  }
+                  if (mode == 1) {
+                    checkStackFirstState(done, 2);
+                  } else {
+                    done();
+                  }
+                });
     });
   }
 

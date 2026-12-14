@@ -2,6 +2,7 @@ import { Linking } from 'nitro-links'
 import { Platform } from 'nitro-ui-core'
 import { createElement } from 'react'
 import { Appearance, Application, Keyboard, renderRoot, Text, ViewController } from 'nitro-ui-renderer'
+import { dismissFirstStateStack, presentFirstStateStack } from './FirstStateStack'
 import { runNetworkTests, startInFlightNetworking } from './networkTests'
 import { runWindowsNetworkChecks, startFetchLifetimes } from './networkTests/windowsChecks'
 import { probeActions, probeState } from './probeState'
@@ -153,6 +154,13 @@ export function installSelfTestProbe(controller: ViewController): void {
       probeState.stack.dismissCompletions++
       if (setTextLines > 0) probeActions.inputSelfSizingSetText?.(setTextLines)
     })
+  }
+  // A stack whose first state has its modal screen over the home screen: deep-linked (1) or restored (2).
+  probeActions.stackFirstState = (mode = 1) => {
+    presentFirstStateStack(controller, mode)
+  }
+  probeActions.stackFirstStateClose = () => {
+    dismissFirstStateStack()
   }
   // The networking suite against the test server's ports, and work left open for a reload or the exit to cancel.
   probeActions.networkTests = (port = 0, rawHeadersPort = 0) => {
