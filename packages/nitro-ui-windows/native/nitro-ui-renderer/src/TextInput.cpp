@@ -234,6 +234,12 @@ void HybridTextInput::setIsUserInteractionEnabled(bool enabled) {
   _native->textBox.IsTabStop(enabled);
 }
 
+void HybridTextInput::setBorderWidth(const std::optional<double>& borderWidth) {
+  WinView::setBorderWidth(borderWidth);
+  // The TextBox's height held to the frame leaves room for the border: a new border alone changes no frame.
+  holdHeightToFrame();
+}
+
 TextInputChange HybridTextInput::snapshot() {
   return TextInputChange(getText(), getSelectedTextRange(), getMarkedTextRange());
 }

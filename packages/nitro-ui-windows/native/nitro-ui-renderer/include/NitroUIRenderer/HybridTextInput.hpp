@@ -39,6 +39,7 @@ public:
   bool getIsFocused() override;
   /** Also makes the TextBox read-only and takes it out of the Tab order, so it is not editable at all. */
   void setIsUserInteractionEnabled(bool enabled) override;
+  void setBorderWidth(const std::optional<double>& borderWidth) override;
   void setText(const std::string& text) override;
   void setOnBeforeTextChange(const std::optional<BeforeTextChange>& callback) override;
   bool focus() override;
