@@ -1,7 +1,7 @@
 {
   "name": "nitro-ui-windows",
-  "version": "0.0.8",
-  "description": "Windows target, bundler platform plugin, and CLI for NitroUI. Preview: not released yet.",
+  "version": "0.0.9",
+  "description": "Windows target, bundler platform plugin, and CLI for NitroUI. Preview.",
   "license": "MIT",
   "homepage": "https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-windows#readme",
   "bugs": "https://github.com/imranbarbhuiya/nitro-ui-desktop/issues",
@@ -32,7 +32,8 @@
     "src",
     "native",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "PARITY.md"
   ],
   "engines": {
     "bun": ">=1.4.4"

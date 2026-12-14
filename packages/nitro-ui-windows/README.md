@@ -1,6 +1,6 @@
 # nitro-ui-windows
 
-> **Preview, not released.** This package is not published yet, and its commands and files may still change.
+> **Preview.** Commands and files may still change between releases. The desktop APIs in `nitro-ui-desktop` (windows, menus, tray, dialogs and the rest) are macOS-only for now.
 
 Out-of-tree native Windows target and CLI for NitroUI `0.6.1` apps. It builds your app into an unpackaged WinUI 3 executable that runs the JavaScript on Hermes and renders NitroUI's views with XAML. A fresh `create-nitro-ui@0.6.1` app shows its default screen: the tab navigator (as a WinUI `SelectorBar`), views, text and bundled images.
 
@@ -34,6 +34,19 @@ To build:
 To run, the **Windows App Runtime 2.7.2** or a later 2.x (x64) must be installed: apps are unpackaged and find it through the Windows App SDK bootstrapper, which `build` copies next to the executable. Install it with the official installer, `https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-x64.exe`. The `Microsoft.WindowsAppRuntime.2` winget package can lag behind and be too old.
 
 `nitro-ui-windows doctor` checks all of these.
+
+## Add it to an app
+
+In a NitroUI 0.6.1 app, on Windows:
+
+```sh
+bun add nitro-ui-windows
+bunx nitro-ui-windows doctor   # check the toolchain below
+bunx nitro-ui-windows init
+bun run windows:start           # dev server: press d to build and launch the app
+```
+
+`init` adds `windows/config.json`, `windows/app.manifest` and the `windows`, `windows:start` and `windows:build` scripts. The first build compiles Hermes and takes several minutes; later builds are incremental.
 
 ## Commands
 

@@ -11,9 +11,8 @@ Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with native App
 | Package | What it is |
 | --- | --- |
 | [`nitro-ui-macos`](packages/nitro-ui-macos) | The macOS renderer, dev tools, bundler plugin, and CLI |
-| [`nitro-ui-desktop`](packages/nitro-ui-desktop) | Desktop APIs: windows, menus, tray, dialogs, clipboard, notifications, shell, shortcuts, drag and drop, and native AppKit controls |
-
-Windows is in progress. [`nitro-ui-windows`](packages/nitro-ui-windows) is a preview in this repository and is not published yet.
+| [`nitro-ui-desktop`](packages/nitro-ui-desktop) | Desktop APIs: windows, menus, tray, dialogs, clipboard, notifications, shell, shortcuts, drag and drop, and native AppKit controls (macOS) |
+| [`nitro-ui-windows`](packages/nitro-ui-windows) | Preview: the Windows renderer, dev tools, bundler plugin, and CLI (WinUI 3). The desktop APIs are macOS-only for now |
 
 ## Start
 
