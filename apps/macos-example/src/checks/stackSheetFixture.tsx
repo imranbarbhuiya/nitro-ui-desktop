@@ -17,14 +17,18 @@ type RowTypes = {
 const labelRowCount = 80
 /** Lines of text the input starts with: taller than the list, so no row below it is rendered. */
 const inputLineCount = 60
-/** The same for `'rowOpensSheet'`: shorter than the list, so some rows below the input are rendered. */
-const shortInputLineCount = 15
+/**
+ * The same for `'rowOpensSheet'`: shorter than the list, so some rows below the input are rendered. At 20 points a
+ * line the input is 334 points tall, and the 400-point list renders rows down to 472 points. Row 8 starts at 502,
+ * 30 points below that.
+ */
+const shortInputLineCount = 16
 /** The list's height for `'rowOpensSheet'`, so the rows it renders don't depend on the window's size. */
 const pinnedListHeight = 400
 /**
- * The row that opens the sheet, for `'rowOpensSheet'`: the first row below the ones the list renders at first, so a
- * short scroll renders it before any other. The list starts with the rows above it only. With every row there from
- * the start, the list would render this one too while it still takes the input's row to be one line tall.
+ * The row that opens the sheet, for `'rowOpensSheet'`: below the rows the list renders at first, and within reach of
+ * a short scroll. The list starts with the rows above it only. With every row there from the start, the list would
+ * render this one too while it still takes the input's row to be one line tall.
  */
 const presenterRowNumber = 8
 

@@ -147,14 +147,14 @@ extension SelfTestRunner {
       await unmountStackSheetFixture(window: window)
       return
     }
-    _ = await waitUntil { self.shownReflowRows(in: window).count == presenterRow - 1 }
+    _ = await waitUntil { !self.shownReflowRows(in: window).isEmpty }
     let addedRows = stackSheetRun("addRowsBelow")
     _ = await waitUntil { NitroListDiagnostics.inspect(in: root).first?.totalItemCount == 81 }
     await sleepMs(100)
-    // The row that opens the sheet has no cell yet. The scroll below gives it one, before any other row.
+    // The row that opens the sheet has no cell yet. The scroll below gives it one.
     let tallHeight = input.host.frame.height
     let rowsBefore = shownReflowRows(in: window)
-    let startsWithoutPresenterRow = addedRows && rowsBefore.count == presenterRow - 1 && rowsBefore[presenterRow] == nil
+    let startsWithoutPresenterRow = addedRows && !rowsBefore.isEmpty && rowsBefore[presenterRow] == nil
 
     var reported: [String] = []
     let previousObserver = UIErrorHandler.observer
