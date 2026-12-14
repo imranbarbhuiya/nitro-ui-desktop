@@ -94,12 +94,13 @@ struct TextHandlers {
   controls::TextBox::TextCompositionChanged_revoker compositionChanged;
   controls::TextBox::TextCompositionEnded_revoker compositionEnded;
   /**
-   A multiline input's scroll area, whose text the input measures (measure), and its ExtentHeight callback, which asks
-   for a pass when the text laid out at a new width changes height.
+   A multiline input's scroll area, whose text the input measures (measure), and its callbacks: ExtentHeight asks for a
+   pass when the text grows past the height held, ViewportWidth when the text area gets a new width (measure).
    */
   mux::FrameworkElement::Loaded_revoker loaded;
   controls::ScrollViewer content{nullptr};
   int64_t extentCallback = 0;
+  int64_t viewportCallback = 0;
 
   TextHandlers() = default;
   TextHandlers(const TextHandlers&) = delete;
@@ -107,6 +108,7 @@ struct TextHandlers {
   ~TextHandlers() {
     if (content != nullptr) {
       content.UnregisterPropertyChangedCallback(controls::ScrollViewer::ExtentHeightProperty(), extentCallback);
+      content.UnregisterPropertyChangedCallback(controls::ScrollViewer::ViewportWidthProperty(), viewportCallback);
     }
   }
 };
@@ -174,8 +176,8 @@ NLSize HybridTextInput::measure(void* context, float width, NLConstraintMode wid
   if (self->_multiline) {
     // A multiline TextBox animates its height toward its text, so its own measure trails the text by a few frames, and
     // its scroll area's extent is never less than its viewport. The text itself is measured instead, at the width it
-    // has on screen, without a height limit. A new width lays the text out again, which changes the extent, which asks
-    // for another pass (attachHandlers).
+    // has on screen, without a height limit. A new width on screen asks for another pass (attachHandlers): the extent
+    // alone would not when the text gets shorter, as it stays at the height held.
     if (auto text = textView(*self->_native)) {
       const auto padding = box.Padding();
       const auto border = box.BorderThickness();
@@ -469,11 +471,13 @@ void HybridTextInput::attachHandlers() {
         input->holdHeightToFrame();
       }
       if (watched->content != nullptr) {
-        watched->extentCallback = watched->content.RegisterPropertyChangedCallback(controls::ScrollViewer::ExtentHeightProperty(), [self](auto&&, auto&&) {
+        const auto askForPass = [self](auto&&, auto&&) {
           if (auto input = self()) {
             input->invalidateLayout();
           }
-        });
+        };
+        watched->extentCallback = watched->content.RegisterPropertyChangedCallback(controls::ScrollViewer::ExtentHeightProperty(), askForPass);
+        watched->viewportCallback = watched->content.RegisterPropertyChangedCallback(controls::ScrollViewer::ViewportWidthProperty(), askForPass);
       }
     };
     handlers->loaded = box.Loaded(winrt::auto_revoke, [watch](const winrt::Windows::Foundation::IInspectable& sender, auto&&) { watch(sender.as<controls::TextBox>()); });
