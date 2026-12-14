@@ -4,10 +4,12 @@
 #include <NitroModules/NitroDefines.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/WinView.hpp>
+#include <algorithm>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -26,10 +28,14 @@ struct State {
   std::vector<std::function<void()>> followUps;
   bool flushQueued = false;
   bool running = false;
-  // The passes that ran from layout since the last queued task ran.
+  // The passes that ran from layout since the last queued task ran, and how many of them each view asked for.
   int layoutPasses = 0;
+  std::unordered_map<const WinView*, int> asks;
   size_t requested = 0;
   size_t laidOut = 0;
+  int mostLayoutPasses = 0;
+  size_t limited = 0;
+  size_t repeated = 0;
 #if defined(NITRO_DEBUG)
   std::unordered_set<std::string> reportedTypes;
 #endif
@@ -53,6 +59,7 @@ void installTeardownHook() {
       current.requests.clear();
       current.followUps.clear();
       current.layoutPasses = 0;
+      current.asks.clear();
     });
   });
 }
@@ -132,6 +139,7 @@ void queueFlush() {
     auto& flushing = state();
     flushing.flushQueued = false;
     flushing.layoutPasses = 0;
+    flushing.asks.clear();
     if (flushing.requests.empty() || flushing.running) {
       return;
     }
@@ -152,19 +160,26 @@ void add(WinView& view) {
   installTeardownHook();
   auto& current = state();
   ++current.requested;
+  // Typing can change the text more than once per edit. One request covers the view until its pass ran.
+  auto shared = view.sharedView();
+  const bool pending = std::any_of(current.requests.begin(), current.requests.end(), [&shared](const auto& request) { return sameView(request, shared); });
+  const int asks = pending ? current.asks[&view] : ++current.asks[&view];
   if (current.layoutPasses < kLayoutPassLimit) {
     if (auto panel = panelAbove(view)) {
       panel.InvalidateMeasure();
     }
-  } else {
-    reportPassLimit(view);
-  }
-  // Typing can change the text more than once per edit. One request covers the view until its pass ran.
-  auto shared = view.sharedView();
-  for (const auto& request : current.requests) {
-    if (sameView(request, shared)) {
-      return;
+  } else if (!pending) {
+    // Past the limit the request waits for the queued task. Many views that each ask once (every multiline input in a
+    // window resized, each in a view of its own, gets its pass in a layout iteration of its own) reach the limit too:
+    // only a view that asked again after each of the passes is reported.
+    ++current.limited;
+    if (asks >= kLayoutPassLimit) {
+      ++current.repeated;
+      reportPassLimit(view);
     }
+  }
+  if (pending) {
+    return;
   }
   current.requests.push_back(shared);
   queueFlush();
@@ -176,6 +191,7 @@ void runFromLayout() {
     return;
   }
   ++current.layoutPasses;
+  current.mostLayoutPasses = std::max(current.mostLayoutPasses, current.layoutPasses);
   runPending();
 }
 
@@ -189,7 +205,11 @@ void afterPass(std::function<void()> work) {
 
 Stats stats() {
   const auto& current = state();
-  return {current.requested, current.requests.size() + current.followUps.size(), current.laidOut};
+  return {current.requested, current.requests.size() + current.followUps.size(), current.laidOut, current.mostLayoutPasses, current.limited, current.repeated};
+}
+
+void resetMostLayoutPasses() {
+  state().mostLayoutPasses = 0;
 }
 
 } // namespace LayoutRequests

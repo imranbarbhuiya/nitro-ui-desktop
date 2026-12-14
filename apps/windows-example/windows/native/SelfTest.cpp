@@ -13003,7 +13003,7 @@ private:
             return;
           }
           checkInputPlaceholderOneLine(widening, placeholder);
-          checkInputWidened(widening, [this, done, bordered] { checkInputBorderOnly(bordered, done); });
+          checkInputWidened(widening, [this, done, bordered] { checkInputBorderOnly(bordered, [this, done] { checkInputManyResized(done); }); });
         });
   }
 
@@ -13107,6 +13107,87 @@ private:
                             done();
                           });
               });
+  }
+
+  /**
+   Twelve fixed-height multiline inputs, each in a view of its own, and the window made narrower and wide again: every
+   input's text area gets a new width in the same frame and asks for a layout pass (to measure a self-sizing input
+   again). Each gets its pass in a layout iteration of its own, so together they can reach the pass limit, and the rest
+   wait for the queued task: none of them asked again, so nothing is reported ("asked for layout again" in Debug), and
+   each input keeps its height.
+   */
+  void checkInputManyResized(Done done) {
+    using margelo::nitro::renderer::HybridTextInput;
+    using margelo::nitro::renderer::LayoutRequests::stats;
+    static constexpr int kInputs = 12;
+    const auto inputs = [] {
+      std::vector<std::shared_ptr<HybridTextInput>> found;
+      for (int index = 1; index <= kInputs; ++index) {
+        if (auto input = inputWithPlaceholder(format("Fixed %d", index)); input != nullptr && placedInWindow(input).height > 0 && textScroller(input->native().element) != nullptr) {
+          found.push_back(input);
+        }
+      }
+      return found;
+    };
+    const auto shownError = actInJs("inputMany", {static_cast<double>(kInputs)});
+    waitUntil([inputs] { return inputs().size() == kInputs; }, [this, done, inputs, shownError](bool shown) {
+      const auto start = AppHost::rootView()->frame();
+      const auto widths = std::make_shared<std::vector<double>>();
+      const auto heights = std::make_shared<std::vector<double>>();
+      for (const auto& input : inputs()) {
+        widths->push_back(textScroller(input->native().element).ViewportWidth());
+        heights->push_back(placedInWindow(input).height);
+      }
+      // Every input's text area at a width other than `from`, and nothing pending.
+      const auto resized = [inputs](std::shared_ptr<std::vector<double>> from) {
+        return [inputs, from] {
+          const auto now = inputs();
+          if (now.size() != kInputs || stats().pending != 0) {
+            return false;
+          }
+          for (size_t index = 0; index < now.size(); ++index) {
+            if (std::abs(textScroller(now[index]->native().element).ViewportWidth() - (*from)[index]) < 1) {
+              return false;
+            }
+          }
+          return true;
+        };
+      };
+      const int mostBefore = stats().mostLayoutPasses;
+      margelo::nitro::renderer::LayoutRequests::resetMostLayoutPasses();
+      const auto before = stats();
+      const double narrow = std::max(480.0, start.width - 240);
+      AppHost::rootWindow()->resizeClient(narrow, start.height);
+      waitUntil(resized(widths), [this, done, inputs, start, widths, heights, resized, mostBefore, before, narrow, shownError, shown](bool narrowMet) {
+        const auto narrowed = stats();
+        const auto narrowWidths = std::make_shared<std::vector<double>>();
+        for (const auto& input : inputs()) {
+          narrowWidths->push_back(textScroller(input->native().element).ViewportWidth());
+        }
+        AppHost::rootWindow()->resizeClient(start.width, start.height);
+        waitUntil(
+            [resized, narrowWidths, start] { return nearSize(AppHost::rootView()->frame(), start.width, start.height) && resized(narrowWidths)(); },
+            [this, done, inputs, heights, mostBefore, before, narrowed, narrow, start, shownError, shown, narrowMet](bool wideMet) {
+              const auto after = stats();
+              int heightsKept = 0;
+              const auto now = inputs();
+              for (size_t index = 0; index < now.size() && index < heights->size(); ++index) {
+                heightsKept += std::abs(placedInWindow(now[index]).height - (*heights)[index]) < kTolerance ? 1 : 0;
+              }
+              record("input: twelve fixed-height multiline inputs in views of their own, the window resized, are not reported as asking for layout again",
+                     shownError.empty() && shown && narrowMet && wideMet && after.repeated == before.repeated && narrowed.requested - before.requested >= kInputs &&
+                         after.requested - narrowed.requested >= kInputs && heightsKept == kInputs,
+                     shownError + format("narrowed to %.0f and back to %.0f points: %zu then %zu layout requests; %zu waited for the queued task (past the limit), %zu "
+                                         "reported as asking again; the most passes from "
+                                         "layout before a queued task ran: %d while resizing (the limit is 8; %d in the process before); %d of %d inputs kept their height",
+                                         narrow, start.width, narrowed.requested - before.requested, after.requested - narrowed.requested, after.limited - before.limited,
+                                         after.repeated - before.repeated, after.mostLayoutPasses, mostBefore, heightsKept, kInputs) +
+                         waited(shown && narrowMet && wideMet));
+              actInJs("inputMany", {0});
+              waitUntil([] { return inputWithPlaceholder("Fixed 1") == nullptr; }, [done](bool) { done(); });
+            });
+      });
+    });
   }
 
   /**

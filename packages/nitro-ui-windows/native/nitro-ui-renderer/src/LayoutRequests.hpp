@@ -48,8 +48,16 @@ struct Stats {
   size_t pending = 0;
   /** The requests whose view was still there when their pass ran, in the process: none for views the runtime let go. */
   size_t laidOut = 0;
+  /** The most passes that ran from layout before a queued task ran, in the process (or since `resetMostLayoutPasses`). */
+  int mostLayoutPasses = 0;
+  /** The requests made once that many passes had run (the pass limit), which wait for the queued task. */
+  size_t limited = 0;
+  /** Of those, the ones from a view that asked again after each of the passes (reported in Debug). */
+  size_t repeated = 0;
 };
 Stats stats();
+/** Starts `Stats::mostLayoutPasses` over from 0, to measure what one change asks for (tests). */
+void resetMostLayoutPasses();
 
 } // namespace LayoutRequests
 

@@ -105,6 +105,7 @@ export function InputScreen() {
   const fitInputRef = useRef<TextInputRef | null>(null)
   const [fitWidth, setFitWidth] = useState(400)
   const [fitBorder, setFitBorder] = useState(1)
+  const [manyInputs, setManyInputs] = useState(0)
   // The last row's input cleared from a layout effect (mode 0) or an effect (mode 1) of a commit: its row shrinks while
   // React commits.
   const [endClear, setEndClear] = useState({ count: 0, mode: 0 })
@@ -173,6 +174,7 @@ export function InputScreen() {
     probeActions.inputFitSetText = (words = 0) => fitInputRef.current?.setText(wordsOf(words))
     probeActions.inputFitWidth = (width = 400) => setFitWidth(width)
     probeActions.inputFitBorder = (width = 1) => setFitBorder(width)
+    probeActions.inputMany = (count = 0) => setManyInputs(count)
     return () => {
       delete probeActions.inputSelfSizingSetText
       delete probeActions.inputSelfSizingRowSetText
@@ -181,6 +183,7 @@ export function InputScreen() {
       delete probeActions.inputFitSetText
       delete probeActions.inputFitWidth
       delete probeActions.inputFitBorder
+      delete probeActions.inputMany
     }
   }, [])
   // One handler that shrinks the row and presents a sheet, whose presentation is a React update of its own.
@@ -284,6 +287,24 @@ export function InputScreen() {
           layout={{ width: 160, height: undefined, padding: 6, borderWidth: 1 }}
         />
       </View>
+      {manyInputs > 0
+        ? // Rows of six, each input in a view of its own, as wide as the window lets it be (wider than a TextBox's least
+          // width): a resize gives every one a new width.
+          Array.from({ length: Math.ceil(manyInputs / 6) }, (_, row) => (
+            <View key={row} layout={{ flexDirection: 'row', gap: 4 }}>
+              {Array.from({ length: Math.min(6, manyInputs - row * 6) }, (_, column) => (
+                <View key={column} layout={{ flex: 1 }}>
+                  <TextInput
+                    multiline={true}
+                    placeholder={`Fixed ${row * 6 + column + 1}`}
+                    style={{ background: theme.card, borderColor: theme.border }}
+                    layout={{ borderWidth: 1 }}
+                  />
+                </View>
+              ))}
+            </View>
+          ))
+        : null}
     </View>
   )
 }

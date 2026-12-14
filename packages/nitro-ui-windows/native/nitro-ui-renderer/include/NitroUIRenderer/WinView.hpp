@@ -147,8 +147,9 @@ public:
    Call it on the UI thread when the content's size changes outside a React update, such as when the user types. The
    pass runs in XAML's layout pass of the next frame, or in a task on the UI thread's queue if that comes first. A
    request made during the pass, such as from `frameChanged`, is laid out in the same layout pass.
-   Call it only when the content's size changed, not every time the view receives a frame in `frameChanged`. A view that
-   asks for layout again after every pass is put off to a queued task, and Debug builds report it.
+   Call it only when the content's size changed, not every time the view receives a frame in `frameChanged`. Past 8 passes
+   from layout before the UI thread's queue runs, requests wait for a queued task, and Debug builds report a view that
+   asked again after each of those passes.
    In a prop setter `NLMarkDirty(node())` is enough, because the renderer runs layout at the end of the update.
    */
   void invalidateLayout();
