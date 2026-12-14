@@ -46,6 +46,8 @@ struct Stats {
   size_t requested = 0;
   /** The requests and follow-ups not run yet: none after the runtime's teardown. */
   size_t pending = 0;
+  /** The requests whose view was still there when their pass ran, in the process: none for views the runtime let go. */
+  size_t laidOut = 0;
 };
 Stats stats();
 

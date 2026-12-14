@@ -29,6 +29,7 @@ struct State {
   // The passes that ran from layout since the last queued task ran.
   int layoutPasses = 0;
   size_t requested = 0;
+  size_t laidOut = 0;
 #if defined(NITRO_DEBUG)
   std::unordered_set<std::string> reportedTypes;
 #endif
@@ -96,6 +97,7 @@ void runPending() {
   current.running = true;
   for (const auto& request : requests) {
     if (auto view = request.lock()) {
+      ++current.laidOut;
       // A React update that ran first left the tree clean, and this does nothing. A measure that throws (a XAML call that
       // failed) costs that tree its pass, not the other trees.
       try {
@@ -187,7 +189,7 @@ void afterPass(std::function<void()> work) {
 
 Stats stats() {
   const auto& current = state();
-  return {current.requested, current.requests.size() + current.followUps.size()};
+  return {current.requested, current.requests.size() + current.followUps.size(), current.laidOut};
 }
 
 } // namespace LayoutRequests

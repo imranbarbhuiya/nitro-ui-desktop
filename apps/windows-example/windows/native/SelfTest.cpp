@@ -14040,6 +14040,17 @@ private:
     // after the last task on the UI thread's queue: the teardown drops it (checkTeardown).
     _dismissAtExitError = actInJs("dismissOverRoot", {1, 3});
     _layoutRequestedAtExit = margelo::nitro::renderer::LayoutRequests::stats().requested;
+    // Registered last, so it runs after every other teardown hook (the dismissal's completion and the layout requests'
+    // own included) and before anything queued runs: a pass that runs after this one runs once the runtime is gone.
+    margelo::nitro::windows::addRuntimeTeardownHook([this] {
+      if (!_teardownHooksSeen) {
+        _teardownHooksSeen = true;
+        const auto stats = margelo::nitro::renderer::LayoutRequests::stats();
+        _layoutRequestedInTeardown = stats.requested - _layoutRequestedAtExit;
+        _layoutPendingAfterTeardown = stats.pending;
+        _layoutLaidOutAfterTeardown = stats.laidOut;
+      }
+    });
     _dismissAnimatingAtExit = SheetHost::animatingCount() > 0;
     _reloadAtExitError = actInJs("reload", {});
     // The teardown is checked after the runtime is gone (checkTeardown); the exit code is final there.
@@ -14071,9 +14082,15 @@ private:
     checkImagesReleased();
     checkListsReleased();
     const auto layoutRequests = margelo::nitro::renderer::LayoutRequests::stats();
-    record("teardown: a layout pass asked for from the teardown (a dismissal's completion) is dropped with the views",
-           _dismissAtExitError.empty() && layoutRequests.requested > _layoutRequestedAtExit && layoutRequests.pending == 0,
-           format("asked for during the teardown %zu, pending after it %zu", layoutRequests.requested - _layoutRequestedAtExit, layoutRequests.pending));
+    // The dismissal's completion asks from a hook that runs after the layout requests' own (which drops what was asked
+    // before it), so its request is still pending when the hooks end; its pass, queued, finds the view gone with the
+    // runtime and lays nothing out.
+    record("teardown: a layout pass asked for from the teardown (a dismissal's completion) lays nothing out once the runtime is gone",
+           _dismissAtExitError.empty() && _teardownHooksSeen && _layoutRequestedInTeardown > 0 && layoutRequests.laidOut == _layoutLaidOutAfterTeardown &&
+               layoutRequests.pending == 0,
+           format("asked for during the teardown %zu, pending once its hooks ran %zu (%s); laid out after that %zu; pending at the end %zu",
+                  _layoutRequestedInTeardown, _layoutPendingAfterTeardown, _teardownHooksSeen ? "seen" : "hooks never ran",
+                  layoutRequests.laidOut - _layoutLaidOutAfterTeardown, layoutRequests.pending));
     report();
     AppHost::setExitCode(failures() == 0 ? 0 : 2);
   }
@@ -14230,6 +14247,10 @@ private:
   std::string _dismissAtExitError;
   bool _dismissAnimatingAtExit = false;
   size_t _layoutRequestedAtExit = 0;
+  bool _teardownHooksSeen = false;
+  size_t _layoutRequestedInTeardown = 0;
+  size_t _layoutPendingAfterTeardown = 0;
+  size_t _layoutLaidOutAfterTeardown = 0;
   std::vector<Result> _skipped;
   /** The latest gesture or mouse step's injection. */
   Injection _injection;
