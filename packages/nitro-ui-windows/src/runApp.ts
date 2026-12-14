@@ -69,14 +69,17 @@ export function parseServerURL(serverURL: string): URL {
   return url
 }
 
-/** A scheme at the very start of an address, with its `//`. */
-const SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//
+/**
+ * `http://` or `https://` at the very start of an address. No other word before `://` is a scheme here: in
+ * `admin://secret/x@host` it is a user name, and the password starts at the `//`.
+ */
+const SCHEME_PREFIX = /^https?:\/\//i
 /** A host the way an address names one (a name, an IPv4 address or an IPv6 address in brackets), maybe with a port. */
 const PLAIN_AUTHORITY = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?$/
 
 /**
  * `serverURL` to print, with whatever may be a user name and password as `***`: `http://user:secret@host:7000` shows
- * as `http://***@host:7000`. What may hold them is the text after a scheme at the start (or a leading `//`, or from the
+ * as `http://***@host:7000`. What may hold them is the text after `http://` or `https://` at the start (or a leading `//`, or from the
  * start when there is neither) up to the last `@`.
  * - With no `@` there, the address is printed as it is.
  * - An `@` before the first `/`, `?` or `#` is in the authority: everything before it goes.
@@ -84,7 +87,7 @@ const PLAIN_AUTHORITY = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?$/
  *   delimiter are printed and the rest goes, as in `http://127.0.0.1:99999/***`, so the port can still be fixed. That
  *   text may also be a user name and a password of 1 to 5 digits ending at the delimiter (`http://admin:1234#…`):
  *   then the user name shows, and of the password those digits and the delimiter after them, six characters at most.
- * - Otherwise the delimiter is in the password (`user:pa/ss@host`, `user:pass://word@host`), and everything up to the
+ * - Otherwise the delimiter is in the password (`user:pa/ss@host`, `user:pass://word@host`, `user://word/x@host`), and everything up to the
  *   last `@` goes.
  * Every message that names a dev server address prints it through this, accepted addresses included.
  */

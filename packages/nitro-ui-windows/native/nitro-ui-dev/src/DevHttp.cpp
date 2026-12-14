@@ -271,17 +271,10 @@ struct Hidden {
 };
 
 std::optional<Hidden> hiddenPart(const std::string& input) {
-  size_t start = 0;
-  const auto letter = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
-  if (!input.empty() && letter(input[0])) {
-    size_t end = 1;
-    while (end < input.size() && (letter(input[end]) || (input[end] >= '0' && input[end] <= '9') || input[end] == '+' || input[end] == '-' || input[end] == '.')) {
-      ++end;
-    }
-    if (input.compare(end, 3, "://") == 0) {
-      start = end + 3;
-    }
-  }
+  // Only http:// and https:// are a scheme here, as in redactServerURL (runApp.ts): in `admin://secret/x@host` the word
+  // before `://` is a user name, and the password starts at the `//`.
+  const std::string head = net::lowercase(input.substr(0, 8));
+  size_t start = head.starts_with("https://") ? 8 : head.starts_with("http://") ? 7 : 0;
   if (start == 0 && input.starts_with("//")) {
     start = 2;
   }

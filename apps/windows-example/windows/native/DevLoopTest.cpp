@@ -1408,6 +1408,9 @@ private:
         {"http://admin:12?Kq7zXv9w@127.0.0.1:7000", "http://admin:12?***", "http://admin:12"},
         {"http://admin:12345#Kq7zXv9w@127.0.0.1:7000", "http://admin:12345#***", "http://admin:12345"},
         {"http://admin:123456#Kq7zXv9w@127.0.0.1:7000", "http://***@127.0.0.1:7000", "http://127.0.0.1:7000"},
+        {"admin://Kq7zXv9w/x@127.0.0.1:7000", "***@127.0.0.1:7000", "127.0.0.1:7000"},
+        {"HTTPS://user:secret@127.0.0.1:7000", "HTTPS://***@127.0.0.1:7000", "HTTPS://127.0.0.1:7000"},
+        {"ftp://user:secret@127.0.0.1:7000", "***@127.0.0.1:7000", "127.0.0.1:7000"},
     };
     std::string wrong;
     for (const auto& [input, redacted, bare] : cases) {

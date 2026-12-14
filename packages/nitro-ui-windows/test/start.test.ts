@@ -321,6 +321,10 @@ describe('run against the dev server', () => {
     expect(redactServerURL('http://user:se/cret@127.0.0.1')).toBe('http://***@127.0.0.1')
     // A scheme is one at the start only: a password with :// in it is not taken for one.
     expect(redactServerURL('user:pass://word@127.0.0.1:8081')).toBe('***@127.0.0.1:8081')
+    // Nor is a user name before a password that starts with //: only http:// and https:// are schemes, in any case.
+    expect(redactServerURL('admin://Kq7zXv9w/x@127.0.0.1:7000')).toBe('***@127.0.0.1:7000')
+    expect(redactServerURL('HTTPS://user:secret@127.0.0.1:7000')).toBe('HTTPS://***@127.0.0.1:7000')
+    expect(redactServerURL('ftp://user:secret@127.0.0.1:7000')).toBe('***@127.0.0.1:7000')
     // An @ in the password, a leading // and no scheme at all.
     expect(redactServerURL('user:p@ss@host:1')).toBe('***@host:1')
     expect(redactServerURL('//user:pw@host')).toBe('//***@host')
@@ -342,6 +346,7 @@ describe('run against the dev server', () => {
     expect(() => parseServerURL('user:secret@127.0.0.1:8081')).toThrow('"***@127.0.0.1:8081"')
     expect(() => parseServerURL('http://127.0.0.1:99999/@x')).toThrow('"http://127.0.0.1:99999/***"')
     expect(() => parseServerURL('http://admin:1234#Kq7zXv9w@127.0.0.1:7000')).toThrow('"http://admin:1234#***"')
+    expect(() => parseServerURL('admin://Kq7zXv9w/x@127.0.0.1:7000')).toThrow('"***@127.0.0.1:7000"')
   })
 
   test('prints no more than six characters in a row of a password, in thousands of addresses', () => {
@@ -361,9 +366,13 @@ describe('run against the dev server', () => {
     const hosts = ['127.0.0.1', 'localhost', 'dev.example', '[::1]']
     let checked = 0
     const edges = ['12345#Kq7zXv9w', '12345?Kq7z', '12345/Kq7z', '123456#Kq7z', '1#', '99999#a@b#c?d/e']
+    // A password that starts with // after a user name and no scheme reads as `word://host`: fixed too, with no scheme.
+    const afterSlashes = ['//Kq7zXv9w/x', '//Kq7zXv9w?x', '//Kq7zXv9w#x', '//abc.de:80/Kq7zXv9w']
     for (let index = 0; index < 4000; index++) {
-      const password = edges[index] ?? pick(passwordCharacters, 1 + next(16))
-      const address = `${schemes[next(schemes.length)]}${pick(letters, 1 + next(8))}:${password}@${hosts[next(hosts.length)]}:${1 + next(65535)}`
+      const slashes = afterSlashes[index - edges.length]
+      const password = edges[index] ?? slashes ?? pick(passwordCharacters, 1 + next(16))
+      const scheme = schemes[next(schemes.length)]
+      const address = `${slashes === undefined ? scheme : ''}${pick(letters, 1 + next(8))}:${password}@${hosts[next(hosts.length)]}:${1 + next(65535)}`
       const messages = [redactServerURL(address)]
       try {
         parseServerURL(address)
@@ -394,6 +403,8 @@ describe('run against the dev server', () => {
       // A password of digits that ends at # or ?: its digits are all that may show.
       { address: 'http://admin:1234#Hv6qTz3m@127.0.0.1:7000', shown: '"http://admin:1234#***"', password: 'Hv6qTz3m' },
       { address: 'http://admin:12?Rc8wLy5p@127.0.0.1:7000', shown: '"http://admin:12?***"', password: 'Rc8wLy5p' },
+      // A password that starts with // after a user name and no scheme: the user name is no scheme.
+      { address: 'admin://Gd2nYb7s/x@127.0.0.1:7000', shown: '"***@127.0.0.1:7000"', password: 'Gd2nYb7s' },
     ]
     // A folder with no app: both commands end on their own early, start after its warning (it finds no NitroUI
     // packages to serve), run on the address before it looks for a build. No server or app is started.
