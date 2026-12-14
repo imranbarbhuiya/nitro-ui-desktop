@@ -250,7 +250,7 @@ struct HybridListView::Cell {
   bool pooled = false;
   /** Shows its row as it was: to bind again (a new version or the list's width) once the budget allows (bindMissing). */
   bool stale = false;
-  /** Its last render threw and it was marked stale to be bound again (once: a render that throws every time is not retried). */
+  /** Its last render threw and it was marked stale to be bound again (once per row it is given: a render that throws every time is not retried). */
   bool retriedAfterError = false;
 
   mux::FrameworkElement element() const {
@@ -2299,6 +2299,8 @@ void HybridListView::recycle(const std::shared_ptr<Cell>& cell) {
   }
   cell->pooled = true;
   cell->stale = false;
+  // The next row it shows gets its own retry: a refused render of that row must not be left on screen for good.
+  cell->retriedAfterError = false;
   cell->itemId.reset();
   cell->index.reset();
   cell->version.reset();
