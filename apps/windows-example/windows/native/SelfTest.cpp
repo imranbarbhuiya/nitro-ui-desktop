@@ -31,6 +31,7 @@
 #include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUINetworking/NetworkingDiagnostics.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
+#include <NitroUIRenderer/HybridContainerView.hpp>
 #include <NitroUIRenderer/HybridFonts.hpp>
 #include <NitroUIRenderer/HybridImageLoader.hpp>
 #include <NitroUIRenderer/HybridImageView.hpp>
@@ -924,6 +925,24 @@ PointerScript pointerScript(POINTER_INPUT_TYPE type, const std::vector<POINT>& c
   }
   return script;
 }
+
+/** An image loader of the app's own (not the built-in one): counts the views it was asked to load and to let go of. */
+class CountingImageLoader final : public margelo::nitro::renderer::HybridImageLoaderSpec {
+public:
+  size_t requests = 0;
+  size_t drops = 0;
+
+  margelo::nitro::Promise<std::shared_ptr<margelo::nitro::renderer::HybridImageSpec>> loadImage() override {
+    return margelo::nitro::Promise<std::shared_ptr<margelo::nitro::renderer::HybridImageSpec>>::rejected(
+        std::make_exception_ptr(std::runtime_error("CountingImageLoader loads nothing")));
+  }
+  void requestImage(const std::shared_ptr<margelo::nitro::renderer::HybridImageViewSpec>&) override {
+    ++requests;
+  }
+  void dropImage(const std::shared_ptr<margelo::nitro::renderer::HybridImageViewSpec>&) override {
+    ++drops;
+  }
+};
 
 /** What the self-test's teardown hook saw of the decodes waiting for memory (`checkFactoryInFlight`). */
 struct FactoryTeardown {
@@ -11584,9 +11603,57 @@ private:
                               taggedImage("img:dispose") == nullptr ? "yes" : "no", view != nullptr && view->hasLoadedImage() ? "yes" : "no") +
                            error + waited(met));
                 selectTab(L"Images", [] { return taggedImage("img:tint") != nullptr && !hiddenInTree(*taggedImage("img:tint")); },
-                          [done](bool) { done(); });
+                          [this, done](bool) { checkImageCustomLoaderDeleted(done); });
               });
         });
+  }
+
+  void checkImageCustomLoaderDeleted(Done done) {
+    checkImageCustomLoaderDeleted(false, [this, done] { checkImageCustomLoaderDeleted(true, done); });
+  }
+
+  void checkImageCustomLoaderDeleted(bool nested, Done done) {
+    // An image view with a loader of the app's own, on the shown screen, deleted as React deletes it: taken out of its
+    // parent (`nested`: the view around it is), then disposed in the same turn. It is out of the window then, and is told
+    // to let go of its image there, as iOS tells it (dispose calls dropImage when the view has no window). dispose asks
+    // XAML whether the element is loaded, which it reports false as soon as the element leaves the tree, before its
+    // Unloaded event: the detail says what it reported.
+    const std::string name = std::string("images: an image view with an app's own loader deleted from the shown screen") +
+                             (nested ? " inside a deleted view" : "") + " has the loader drop its image at once";
+    auto* anchor = taggedImage("img:object");
+    auto parent = anchor == nullptr ? nullptr : anchor->parentView();
+    if (parent == nullptr) {
+      record(name, false, "no shown image to put the view next to");
+      done();
+      return;
+    }
+    auto view = std::make_shared<HybridImageView>();
+    auto loader = std::make_shared<CountingImageLoader>();
+    view->setImage(HybridImageView::ImageSource{std::static_pointer_cast<margelo::nitro::renderer::HybridImageLoaderSpec>(loader)});
+    view->afterUpdate();
+    std::shared_ptr<WinView> removed = view;
+    if (nested) {
+      auto around = std::make_shared<margelo::nitro::renderer::HybridContainerView>();
+      around->appendChild(view);
+      removed = around;
+    }
+    parent->appendChild(std::dynamic_pointer_cast<margelo::nitro::renderer::HybridViewSpec>(removed));
+    waitUntil([view, loader] { return view->isAttached() && loader->requests > 0; }, [this, done, name, view, loader, parent, removed](bool shown) {
+      const size_t dropsBefore = loader->drops;
+      parent->removeChild(std::dynamic_pointer_cast<margelo::nitro::renderer::HybridViewSpec>(removed));
+      const bool loadedAfterRemoval = view->isAttached();
+      view->dispose();
+      const size_t droppedAtDispose = loader->drops - dropsBefore;
+      waitUntil([view] { return !view->isAttached(); }, [this, done, name, view, loader, dropsBefore, droppedAtDispose, loadedAfterRemoval, shown](bool unloaded) {
+        const size_t dropped = loader->drops - dropsBefore;
+        record(name, shown && unloaded && droppedAtDispose == 1 && dropped == 1 && !view->hasLoadedImage(),
+               format("asked for its image %zu times; XAML reported it loaded just after the removal: %s; dropImage called %zu times at dispose, %zu once XAML "
+                      "unloaded it; an image shown %s",
+                      loader->requests, loadedAfterRemoval ? "yes" : "no", droppedAtDispose, dropped, view->hasLoadedImage() ? "yes" : "no") +
+                   waited(shown && unloaded));
+        done();
+      });
+    });
   }
 
   // ------------------------------------------------------------------------------------------- Nesting
