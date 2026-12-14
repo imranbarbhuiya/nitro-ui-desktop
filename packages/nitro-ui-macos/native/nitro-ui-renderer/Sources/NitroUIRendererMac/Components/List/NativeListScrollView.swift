@@ -43,6 +43,8 @@ final class NativeListScrollView: NitroScrollViewBase {
 
   /// Whether a sync is running with a budget of row renders.
   private var isBindBudgetActive = false
+  /// The row renders the sync that is running started with.
+  private var rowBindBudget = 0
   private var remainingRowBinds = 0
   private var didExhaustBindBudget = false
   private var deferredSyncTimer: Timer?
@@ -587,7 +589,17 @@ final class NativeListScrollView: NitroScrollViewBase {
     if LayoutRequests.shared.isRunning {
       // A native view resized the cell outside a React update. The rows have to move in the display pass that draws
       // the cell's new content, so they move as soon as the pass has laid its trees out.
-      LayoutRequests.shared.afterPass(reposition)
+      //
+      // That is not always a display pass. AppKit also lays a window out while it presents a sheet, which can be in
+      // the middle of a React commit, and React can't render a row there. So the rows that have a cell move now and
+      // none is rendered: a budget of no row renders leaves the rows that come into view to the next turn of the
+      // run loop. The overscan covers that turn.
+      LayoutRequests.shared.afterPass { [weak self] in
+        guard let self else { return }
+        let isOutermostSync = self.beginBindBudget(rows: 0)
+        defer { self.endBindBudget(isOutermostSync) }
+        reposition()
+      }
     } else {
       // The rows move after the React update that resized the cell.
       DispatchQueue.main.async(execute: reposition)
@@ -858,11 +870,13 @@ final class NativeListScrollView: NitroScrollViewBase {
   // MARK: - Row Render Budget
 
   /// Gives a sync its budget of row renders, unless the sync it runs inside already has one.
-  /// Returns whether it did; pass that to `endBindBudget` when the sync ends.
-  private func beginBindBudget() -> Bool {
+  /// Returns whether it did; pass that to `endBindBudget` when the sync ends. With a budget of
+  /// `rows: 0` the sync moves and recycles cells and leaves every row render to the next turn.
+  private func beginBindBudget(rows: Int = NativeListScrollView.maxRowBindsPerSync) -> Bool {
     guard !isBindBudgetActive else { return false }
     isBindBudgetActive = true
-    remainingRowBinds = Self.maxRowBindsPerSync
+    rowBindBudget = rows
+    remainingRowBinds = rows
     didExhaustBindBudget = false
     return true
   }
@@ -870,7 +884,7 @@ final class NativeListScrollView: NitroScrollViewBase {
   private func endBindBudget(_ isOutermostSync: Bool) {
     guard isOutermostSync else { return }
     isBindBudgetActive = false
-    mostRowsBoundInOneSync = max(mostRowsBoundInOneSync, Self.maxRowBindsPerSync - remainingRowBinds)
+    mostRowsBoundInOneSync = max(mostRowsBoundInOneSync, rowBindBudget - remainingRowBinds)
     if didExhaustBindBudget {
       scheduleDeferredSync()
     }

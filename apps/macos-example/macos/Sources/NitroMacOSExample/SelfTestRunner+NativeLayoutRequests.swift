@@ -4,7 +4,7 @@ import Foundation
 /// Inputs that take their height from their text, on the Inputs tab. No React update follows an edit to them, so
 /// the input has to ask for the layout pass itself, and the pass has to run before the next frame is drawn.
 extension SelfTestRunner {
-  private struct SelfSizingInput {
+  struct SelfSizingInput {
     let host: NSView
     let editor: NSTextView
   }
@@ -17,7 +17,7 @@ extension SelfTestRunner {
     await runSelfSizingRowChecks(window: window, contentView: contentView)
   }
 
-  private func findSelfSizingInput(in contentView: NSView, placeholder: String) -> SelfSizingInput? {
+  func findSelfSizingInput(in contentView: NSView, placeholder: String) -> SelfSizingInput? {
     for field in allSubviews(in: contentView).compactMap({ $0 as? NSTextField })
     where field.stringValue == placeholder {
       guard let host = field.superview else { continue }

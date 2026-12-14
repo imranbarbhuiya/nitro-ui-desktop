@@ -17,6 +17,7 @@ extension SelfTestRunner {
     runOpenURLBufferCheck()
     await runSplitToolbarChecks(window: window, contentView: contentView)
     await runStackFixtureChecks(window: window, contentView: contentView)
+    await runStackSheetFixtureChecks(window: window, contentView: contentView)
     await runReopenedWindowRejoinsSceneCheck()
     // Replaces the main window, so it runs last.
     await runReloadKeepsWindowCheck()
