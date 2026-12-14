@@ -1059,6 +1059,7 @@ public:
         {"listStaleFinalBeforeKey", [this](Done done) { checkListStaleFinalBeforeKey(std::move(done)); }},
         {"listKeyWithoutMotion", [this](Done done) { checkListKeyWithoutMotion(std::move(done)); }},
         {"listUnmountMidGesture", [this](Done done) { checkListUnmountMidGesture(std::move(done)); }},
+        {"listUnmountMidPull", [this](Done done) { checkListUnmountMidPull(std::move(done)); }},
         {"listReparentSameTurn", [this](Done done) { checkListReparentSameTurn(std::move(done)); }},
         {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
         {"listNotchChanges", [this](Done done) { checkListNotchChanges(std::move(done)); }},
@@ -8202,6 +8203,149 @@ private:
                 done();
                   });
               });
+        });
+      });
+    });
+  }
+
+  void checkListUnmountMidPull(Done done) {
+    // The scene list given a refresh control and then without it (its RefreshContainer kept, the rows held against its
+    // pull: holdRowsAgainstPull), a touch drag down at its top, and the list unmounted from JS while the finger is down
+    // and the pull has moved the content past WinUI's threshold and stopped. Then the finger lifts over the place where
+    // the list was, and the kept container asks for a refresh of a list no longer in the tree (the view is still alive
+    // until JS lets it go: refreshRequested calls nothing, the refresh control being away; once released, the handler's
+    // weak reference finds nothing). Nothing fails: no error reported from the list's handlers (a native one is only
+    // logged) and no console error, onRefresh not called natively or in JS, and a new scene list shows after it.
+    const std::string name = "list: a list without refreshControl unmounted during a touch pull at its top (the kept RefreshContainer pulling): nothing "
+                             "fails, onRefresh is not called, and a new list shows after it";
+    constexpr double kPulledAtLeast = 40;
+    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+      error += actInJs("listSceneRefresh", {1});
+      waitUntil([] { return listOfCount(302) != nullptr && inRefreshContainer(*listOfCount(302)) && listSettled(listOfCount(302)); },
+                [this, done, name, shown, error](bool wrapped) mutable {
+        error += actInJs("listSceneRefresh", {0});
+        waitUntil(
+            [] {
+              auto* list = listOfCount(302);
+              return list != nullptr && !inRefreshContainer(*list) && list->metrics().rowsHeldAgainstPull && listSettled(list);
+            },
+            [this, done, name, shown, wrapped, error](bool held) mutable {
+          auto* list = listOfCount(302);
+          if (list == nullptr) {
+            record(name, false, "no scene list; " + error);
+            done();
+            return;
+          }
+          list->scrollTo(0, false);
+          auto markers = pullMarkers(*list, static_cast<int>(pixels(std::max(120.0, list->metrics().pullSize + 20))), true);
+          waitUntil([markers] { return listOfCount(302) != nullptr && listSettled(listOfCount(302)) && pullMarkersShown(markers); },
+                    [this, done, name, shown, wrapped, held, error, markers](bool top) mutable {
+            auto* list = listOfCount(302);
+            if (list == nullptr || markers == nullptr) {
+              record(name, false, std::string(list == nullptr ? "no scene list; " : "no pull markers; ") + error);
+              done();
+              return;
+            }
+            struct Seen {
+              bool lifted = false;
+              bool unmounted = false;
+              double pulled = 0;
+              double last = std::numeric_limits<double>::quiet_NaN();
+              int steady = 0;
+              double pulledAtUnmount = 0;
+              std::string unmountError;
+              Injection injection;
+            };
+            auto seen = std::make_shared<Seen>();
+            const auto stats = ListView::stats();
+            const double jsRefreshes = probeNumber("list.sceneRefreshes");
+            const double consoleErrors = probeNumber("console.errors");
+            const POINT from = plainRowPoint(*list, 0.5, 0.06, 0.2);
+            // Down to half the list's height below its bottom (the touch stays the list's), in the window: a 320-point
+            // list's own height pulls the content just short of WinUI's threshold.
+            RECT client{};
+            GetClientRect(AppHost::rootWindow()->native().hwnd, &client);
+            POINT bottom{0, client.bottom - static_cast<LONG>(pixels(8))};
+            ClientToScreen(AppHost::rootWindow()->native().hwnd, &bottom);
+            const LONG length = std::min(pointIn(*list, 0.5, 1.5).y, bottom.y) - from.y;
+            bringToFront();
+            // Down over 40 frames, then held still for 60 frames (about a second) before the lift.
+            inject(pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 60), [seen](Injection injection) {
+              seen->lifted = true;
+              seen->injection = std::move(injection);
+            });
+            // Each frame until the lift: how far the content marker moved. Once it is past kPulledAtLeast and has not moved
+            // for 4 frames (the finger still, at the farthest the pull goes), the unmount: past WinUI's threshold, if the
+            // pull gets there, so that the kept container asks for a refresh after the lift.
+            auto poll = std::make_shared<std::function<void()>>();
+            std::weak_ptr<std::function<void()>> weakPoll = poll;
+            *poll = [this, weakPoll, seen, markers] {
+              if (seen->lifted || seen->unmounted) {
+                return;
+              }
+              const auto shot = printClient(AppHost::rootWindow()->native().hwnd);
+              const double pull = markerCentre(shot, markers->contentX, markers->top, markers->bottom) - markers->contentStart;
+              if (!std::isnan(pull)) {
+                seen->pulled = std::max(seen->pulled, pull);
+                seen->steady = std::abs(pull - seen->last) < 0.5 ? seen->steady + 1 : 0;
+                seen->last = pull;
+              }
+              if (seen->pulled >= pixels(kPulledAtLeast) && seen->steady >= 4) {
+                seen->unmounted = true;
+                seen->pulledAtUnmount = seen->pulled;
+                seen->unmountError = actInJs("listSceneShown", {0});
+                return;
+              }
+              AppHost::after(16, [weakPoll] {
+                if (auto next = weakPoll.lock()) {
+                  (*next)();
+                }
+              });
+            };
+            (*poll)();
+            // The list gone, the finger lifted and WinUI's request in if the pull went past its threshold (it comes as the
+            // tracker leaves the interaction, after the lift); then a new scene list, shown and settled.
+            const double threshold = pixels(list->metrics().pullSize * 0.8);
+            waitUntil([seen, stats, threshold] {
+                        return seen->lifted && (!seen->unmounted || listOfCount(302) == nullptr) &&
+                               (seen->pulledAtUnmount < threshold + 2 || ListView::stats().refreshRequests > stats.refreshRequests);
+                      },
+                      [this, done, name, shown, wrapped, held, top, error, seen, poll, markers, stats, jsRefreshes, consoleErrors, threshold](bool lifted) {
+              const bool gone = listOfCount(302) == nullptr;
+              const auto injectionError = seen->unmountError;
+              actInJs("listSceneShown", {1});
+              waitUntil([] { return listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
+                        [this, done, name, shown, wrapped, held, top, error, seen, poll, markers, stats, jsRefreshes, consoleErrors, threshold, lifted,
+                         gone, injectionError](bool back) {
+                const auto after = ListView::stats();
+                const auto requests = after.refreshRequests - stats.refreshRequests;
+                const auto calls = after.refreshCalls - stats.refreshCalls;
+                const double js = probeNumber("list.sceneRefreshes") - jsRefreshes;
+                const double errors = probeNumber("console.errors") - consoleErrors;
+                const auto reported = after.errorsReported - stats.errorsReported;
+                // The markers went with the list when it unmounted; if it never did, they come out of it here.
+                printPullFrames(markers, "", {}, 0, 0);
+                if (!injected(name, seen->injection)) {
+                  done();
+                  return;
+                }
+                record(name,
+                       shown && wrapped && held && top && lifted && seen->unmounted && seen->pulledAtUnmount >= threshold && requests > 0 && gone && back &&
+                           calls == 0 && js == 0 && errors == 0 && reported == 0 &&
+                           error.empty() && injectionError.empty(),
+                       format("scene list %s, in a RefreshContainer %s, then without refreshControl, rows %s against the pull; the content moved down "
+                              "%.1f px (at least %.0f wanted; WinUI's threshold is %.0f px) before the unmount, %s; the list %s after it; WinUI "
+                              "asked for %llu refreshes (of a list still alive), onRefresh called %llu times natively and %.0f in JS; %llu errors reported from the lists' handlers, %.0f console errors%s; a new list %s; ",
+                              shown ? "shown" : "not shown", wrapped ? "yes" : "no", held ? "held" : "NOT held", seen->pulledAtUnmount,
+                              static_cast<double>(pixels(kPulledAtLeast)), threshold,
+                              seen->unmounted ? "the finger still down" : "never: the finger lifted first", gone ? "gone" : "still there",
+                              static_cast<unsigned long long>(requests), static_cast<unsigned long long>(calls), js, static_cast<unsigned long long>(reported), errors,
+                              errors > 0 ? (" (last: " + probeString("console.lastError") + ")").c_str() : "", back ? "shown" : "not shown") +
+                           error + injectionError + waited(lifted && back));
+                done();
+              });
+            });
+          });
         });
       });
     });

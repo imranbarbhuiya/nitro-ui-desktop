@@ -30,6 +30,8 @@ HybridListView::Stats listStats;
 /** A cell is finalized on the JS runtime's thread: these two counters are atomic. */
 std::atomic<size_t> cellsCreated{0};
 std::atomic<size_t> cellsLive{0};
+/** Errors reported from the lists' handlers (reportError), from whichever thread caught them. */
+std::atomic<size_t> errorsReported{0};
 /** The test's trace (HybridListView::setTrace). UI thread only. */
 std::function<void(const HybridListView&, const std::string&)> traceSink;
 /** The test's added cost per render (HybridListView::setRenderCost), in ms. UI thread only. */
@@ -72,6 +74,7 @@ constexpr double kWindowReach = 65536;
 constexpr double kPreciseLength = 16'777'216;
 
 void reportError() {
+  ++errorsReported;
   GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
 }
 
@@ -2786,6 +2789,7 @@ HybridListView::Stats HybridListView::stats() {
   auto stats = listStats;
   stats.cellsCreated = cellsCreated.load();
   stats.cellsLive = cellsLive.load();
+  stats.errorsReported = errorsReported.load();
   return stats;
 }
 

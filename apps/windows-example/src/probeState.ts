@@ -176,6 +176,8 @@ export const probeState = {
     typed: '',
     /** Whether the scene list a row render hid is gone. */
     sceneHidden: false,
+    /** onRefresh calls of the scene list, given a refresh control by listSceneRefresh. */
+    sceneRefreshes: 0,
     /** Whether JS gives the long list an anchor, as committed. */
     bigAnchored: false,
     /** The states the pan around the long list reported, comma-separated. */

@@ -214,6 +214,8 @@ public:
     size_t refreshRequests = 0;
     /** Times the list called onRefresh. */
     size_t refreshCalls = 0;
+    /** Errors the lists' handlers caught and reported (GlobalErrorHandler), on any thread. */
+    size_t errorsReported = 0;
     /** Times the ScrollViewer moved into or out of the RefreshContainer. */
     size_t reparents = 0;
     /** Times the cells' window moved, and lists reported as too long to place precisely (see ListView.cpp). */
