@@ -35,6 +35,13 @@ set(HERMES_SLOW_DEBUG OFF CACHE BOOL "" FORCE)
 set(NITRO_HERMESC "\${NITRO_HERMES_COMPILERS}/hermesc.exe")
 set(NITRO_SHERMES "\${NITRO_HERMES_COMPILERS}/shermes.exe")
 set(IMPORT_HOST_COMPILERS "\${NITRO_WINDOWS}/cmake/ImportHostCompilers.cmake" CACHE FILEPATH "" FORCE)
+# Release with build --symbols <directory>: line tables for everything (no change to the code generated), for the
+# PDB the executable's link writes there.
+set(NITRO_SYMBOLS_DIRECTORY "" CACHE PATH "Release: where the executable's PDB goes, outside the output directory")
+if(NITRO_SYMBOLS_DIRECTORY AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+  string(APPEND CMAKE_C_FLAGS_RELEASE " -gline-tables-only -gcodeview")
+  string(APPEND CMAKE_CXX_FLAGS_RELEASE " -gline-tables-only -gcodeview")
+endif()
 # Hermes is compiled -O3 -DNDEBUG even in Debug builds, as on Android: a -O0 VM is too slow to develop with.
 set(NITRO_C_FLAGS_DEBUG "\${CMAKE_C_FLAGS_DEBUG}")
 set(NITRO_CXX_FLAGS_DEBUG "\${CMAKE_CXX_FLAGS_DEBUG}")

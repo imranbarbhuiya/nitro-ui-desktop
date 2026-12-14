@@ -84,10 +84,21 @@ public:
   /** The ScrollViewer moved (`final`: it came to rest, or a programmatic change landed), or is about to (`final` false). */
   void viewChanging(double x, double y, bool towardStart, bool towardEnd);
   void viewChanged(double x, double y, bool final);
+  /**
+   The rest check runs this long after the user's input or the view's last event (restCheck): a fold's scroll the input
+   may have dropped is resolved then. A motion with no final ViewChanged is over after kQuietChecks of them in a row
+   without a view event (600 ms: on a slow machine the first frame of a wheel's motion can come well after its input).
+   */
+  static constexpr int kRestCheckMs = 150;
+  static constexpr int kQuietChecks = 4;
+  /** Which way the user's input goes along the scroll axis, where its handler can tell (the wheel's delta, the key). */
+  enum class ScrollInput { Unknown, TowardStart, TowardEnd };
   /** The user scrolled (wheel, touch, keys, a scroll bar, UI Automation): an anchor no longer holds. */
-  void userScrolled();
+  void userScrolled(ScrollInput input = ScrollInput::Unknown);
   /** The ScrollViewer is in the tree (again). */
   void scrollerLoaded();
+  /** The ScrollViewer left the tree: the rest check stops and the motion is over (scrollerLoaded starts over); not if it is back already. */
+  void scrollerUnloaded();
   /** Asks the ScrollViewer again for a programmatic scroll that has not landed, once it can. */
   void reapplyPending();
   /** The user asked to refresh (F5, or a pull on touch). */
@@ -119,6 +130,13 @@ public:
     bool anchored = false;
     bool refreshing = false;
     bool refreshShown = false;
+    /**
+     Whether the rows are held against the pull of the RefreshContainer kept for a refresh control given back (see
+     ListView.cpp, holdRowsAgainstPull), and the height of its RefreshVisualizer (0 without one): a pull past 0.8 of it
+     makes WinUI ask for a refresh.
+     */
+    bool rowsHeldAgainstPull = false;
+    double pullSize = 0;
     /** Snapshot animations still running on cells that went back to their pool (none should). */
     size_t pooledAnimating = 0;
     /** How far the rows' start is moved from the content's (rows above the view that measured themselves). */
@@ -132,8 +150,15 @@ public:
     size_t staleRows = 0;
     /** Row renders a sync may still do in this turn of the UI thread (a full budget once the turn is over). */
     int bindBudget = 0;
-    /** The ScrollViewer moves (a ViewChanging came, and no final ViewChanged since). */
+    /**
+     The view moves, or the user's input is about to move it: from the input or a ViewChanging to the final ViewChanged,
+     or to the rest check that found the view still long enough.
+     */
     bool moving = false;
+    /** Rest checks in a row that found the view still (-1: an input came after the one on its way was set, which does not count). */
+    int quietChecks = 0;
+    /** An input whose motion has shown no frame yet (no ViewChanging since it). */
+    bool inputAhead = false;
     /** The offset a programmatic scroll asked for that has not landed, or NaN. */
     double pendingOffset = NAN;
     /** A fold's scroll on its way: where it goes, and the shift it folded (NaN and 0 when none). */
@@ -146,6 +171,12 @@ public:
    shift, a fold, a programmatic scroll and what ChangeView said, the view's events). Unset with nullptr.
    */
   static void setTrace(std::function<void(const HybridListView&, const std::string&)> sink);
+  /**
+   For tests: every row render (each bind, a row rendered again for a new width included) takes this many
+   milliseconds more, spun on the UI thread after it: the checks' limits tried at a slower machine's cost per render.
+   0 (the default) adds nothing.
+   */
+  static void setRenderCost(double milliseconds);
   bool horizontal() const {
     return _horizontal;
   }
@@ -169,8 +200,13 @@ public:
     size_t appliedCalls = 0;
     /** Syncs that left rows for the next turn, their budget of row renders spent. */
     size_t deferredFills = 0;
-    /** Times F5 or a pull asked to refresh, whether or not one started. */
+    /**
+     Times F5 or a pull asked to refresh, whether or not one started: with refreshControl taken away, a pull through the
+     RefreshContainer kept for it still asks (WinUI), and nothing comes of it.
+     */
     size_t refreshRequests = 0;
+    /** Times the list called onRefresh. */
+    size_t refreshCalls = 0;
     /** Times the ScrollViewer moved into or out of the RefreshContainer. */
     size_t reparents = 0;
     /** Times the cells' window moved, and lists reported as too long to place precisely (see ListView.cpp). */
@@ -200,6 +236,10 @@ public:
     size_t fillsUpgraded = 0;
     /** Snapshots applied during a motion that kept the shift (the rows down to the view unchanged): no scroll. */
     size_t shiftsKept = 0;
+    /** Motions the rest check ended (no final ViewChanged came: a wheel at the wall, a ScrollViewer gone mid-motion). */
+    size_t motionsEndedAtRest = 0;
+    /** Rest checks that ran in a motion with the view still for a whole interval (restCheck). */
+    size_t restChecksInMotion = 0;
   };
   static Stats stats();
   static void resetSyncTiming();
@@ -292,8 +332,8 @@ private:
   bool foldAtStart(bool scroll = true);
   /** foldAtStart for a change made outside the view's events (a bind, a resize): without scrolling while the view moves. */
   bool foldAtStartNow();
-  /** The content's start goes back to its place; the view goes with the rows (`keepView`) or stays. */
-  void foldShift(bool keepView);
+  /** The content's start goes back to its place; the view goes with the rows (`keepView`) or stays. `why` is for the trace. */
+  void foldShift(bool keepView, const char* why);
   /** Moves the content's start and the rows by `delta`, not the view. */
   void moveStart(double delta);
   /** The first offset after the user moved the view while a fold's scroll was on its way: undoes it if it did not land. */
@@ -313,15 +353,22 @@ private:
   /**
    Scrolls the ScrollViewer to `offset` along the scroll axis, clamped; the cells follow at once. False if the
    ScrollViewer refused the change for now: the offset stays pending and is asked for again (`reapplyPending`).
+   `toEnd`: the scroll is meant to reach the content's end (End's or a scroll bar's follow-up, the list following its
+   end, a scroll from code to the end or past it), and goes on to the end if rows bound on its way move it. A clamp, a
+   fold or a scroll to the start that happens to land at the end is not.
    */
-  bool scrollProgrammatically(double offset);
+  bool scrollProgrammatically(double offset, bool toEnd = false);
   bool clampOffset();
-  /** Releases the anchor if the ScrollViewer moved to `offset` on its own (see ListView.cpp). */
-  void releaseAnchorIfMoved(double offset);
+  /** Releases the anchor if the ScrollViewer moved to `offset` on its own (see ListView.cpp), at a `final` event or not. */
+  void releaseAnchorIfMoved(double offset, bool final);
+  /** The anchor, a programmatic scroll on its way and a heading to the start or the end give way to the user's scroll. */
+  void giveWayToUser();
   Reparent keepThroughReparent() const;
   void restoreAfterReparent(const Reparent& kept);
   void updateScrollBars();
   void updateRefreshIndicator();
+  /** Starts or stops holding the rows in place against the kept RefreshContainer's pull (see ListView.cpp). */
+  void holdRowsAgainstPull(bool hold);
   void attachHandlers();
   /** A line for the test's trace (setTrace), if one is set. */
   void trace(const char* pattern, ...) const;
@@ -340,6 +387,7 @@ private:
   std::optional<OnScroll> _onScroll;
   std::optional<Callback<void()>> _onRefresh;
   bool _refreshConfigured = false;
+  bool _rowsHeld = false;
   bool _refreshing = false;
   double _refreshOffset = 0;
   std::optional<double> _refreshTint;
@@ -389,6 +437,13 @@ private:
   double _offset = 0;
   std::optional<double> _pendingOffset;
   int _pendingRetries = 0;
+  /**
+   The pending offset was asked for as the content's end (`scrollProgrammatically`'s `toEnd`: End's or a scroll bar's
+   follow-up, the list following its end, a scroll from code to the end or past it), not merely clamped there: rows that
+   measure themselves while it is on its way move the end, and it goes on there once it lands, unless the user's input
+   is ahead of it.
+   */
+  bool _pendingToEnd = false;
   double _reportedX = 0;
   double _reportedY = 0;
   double _viewportWidth = 0;
@@ -418,6 +473,11 @@ private:
   uint64_t _restEvents = 0;
   /** Rest checks in a row that found the view still (restCheck). */
   int _quietChecks = 0;
+  /** The user's input came and its motion has shown no frame yet (userScrolled, until a ViewChanging). */
+  bool _inputAhead = false;
+  /** Which way the user's last input went, and whether one came since the last rest check ran. */
+  ScrollInput _lastInput = ScrollInput::Unknown;
+  bool _inputSinceRestCheck = false;
   /** When the fill on its way was queued, for Stats::longestFillWaitMicroseconds. */
   std::chrono::steady_clock::time_point _fillQueuedAt{};
 };

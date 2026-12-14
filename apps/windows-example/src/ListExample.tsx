@@ -74,6 +74,14 @@ function sceneItemsOf(kind: SceneKind): ListItem<SceneTypes>[] {
   }
 }
 
+/**
+ `count` rows with new keys and no extent of their own, as search results replacing the scene's rows: by the scene's
+ estimate (24 points for estLow) they fit the viewport, and they measure 64.
+ */
+function shortItemsOf(count: number): ListItem<SceneTypes>[] {
+  return Array.from({ length: count }, (_, index) => ({ key: `s${index}`, type: 'row', data: { index: index } }))
+}
+
 /** A row that hides the scene list from its layout effect, inside the bind that renders it (row 3). */
 function HidingRow({ index, hide }: { index: number; hide: () => void }) {
   useLayoutEffect(() => {
@@ -161,10 +169,13 @@ export function ListExample() {
       const item = sceneSource.getItem(index)
       sceneSource.updateItem(index, item.type === 'row' ? { key: item.key, type: 'alt', data: item.data } : { key: item.key, type: 'row', data: item.data })
     }
+    // The scene's rows replaced by `count` short ones (shortItemsOf) in one snapshot.
+    probeActions.listSceneReplace = (count = 10) => sceneSource.replaceData(shortItemsOf(count))
     return () => {
       delete probeActions.listSceneRowSize
       delete probeActions.listSceneInsert
       delete probeActions.listSceneType
+      delete probeActions.listSceneReplace
     }
   }, [sceneSource])
   const hideScene = useMemo(

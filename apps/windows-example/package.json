@@ -10,7 +10,8 @@
     "run:release": "nitro-ui-windows run --release",
     "self-test": "NITRO_WINDOWS_SELF_TEST=1 nitro-ui-windows run --attach",
     "self-test:release": "NITRO_WINDOWS_SELF_TEST=1 nitro-ui-windows run --attach --release",
-    "check:release": "bun scripts/checkRelease.ts"
+    "check:release": "bun scripts/checkRelease.ts",
+    "check:crash-report": "bun scripts/crashReportTest.ts"
   },
   "dependencies": {
     "nitro-links": "0.5.0",

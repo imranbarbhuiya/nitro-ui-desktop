@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildErrors, configureCommand, executablePath, parseArch, parseJobs } from '../src/build'
+import { buildErrors, configureCommand, executablePath, parseArch, parseJobs, symbolsProblem } from '../src/build'
 import { windowsConfigSchema } from '../src/config'
 import { NATIVE_IMPLEMENTATION_DIRECTORIES, UPSTREAM_IMPLEMENTATIONS, WINDOWS_IMPLEMENTATIONS } from '../src/implementations'
 import { APP_MANIFEST_PATH, initWindows } from '../src/init'
@@ -22,7 +22,7 @@ describe('build options', () => {
 
   test('configure Ninja with the generated toolchain, paths with spaces as single arguments', () => {
     const stageRoot = join('C:', 'My App', '.nitro', 'windows')
-    const command = configureCommand({
+    const options = {
       cmake: 'cmake.exe',
       stageRoot: stageRoot,
       buildDirectory: join(stageRoot, 'build', 'debug'),
@@ -31,12 +31,41 @@ describe('build options', () => {
       python: 'C:\\Program Files\\Python314\\python.exe',
       outputDirectory: join('C:', 'My App', 'windows', 'build', 'Debug'),
       bundleFile: join(stageRoot, 'bundle', 'main.js'),
-    })
+    } as const
+    const command = configureCommand(options)
     expect(command.slice(0, 7)).toEqual(['cmake.exe', '-S', stageRoot, '-B', join(stageRoot, 'build', 'debug'), '-G', 'Ninja'])
     expect(command).toContain(`-DCMAKE_TOOLCHAIN_FILE=${join(stageRoot, 'toolchain-clang.cmake')}`)
     expect(command).toContain('-DPython_EXECUTABLE=C:\\Program Files\\Python314\\python.exe')
     expect(command).toContain('-DNITRO_FRAMEWORK_SOURCE=')
+    expect(command).toContain('-DNITRO_SYMBOLS_DIRECTORY=')
+    // A Release build's PDB elsewhere (build --symbols), passed as one argument.
+    const symbols = join('C:', 'My Symbols')
+    expect(configureCommand({ ...options, symbolsDirectory: symbols })).toContain(`-DNITRO_SYMBOLS_DIRECTORY=${symbols}`)
     expect(executablePath(join('C:', 'My App'), { name: 'My App' }, 'Release')).toBe(join('C:', 'My App', 'windows', 'build', 'Release', 'My App.exe'))
+  })
+
+  test('--symbols takes a Release build only, and a directory outside the output directory', () => {
+    const output = 'C:\\My App\\windows\\build\\Release'
+    expect(symbolsProblem('C:\\symbols', true, output)).toBeUndefined()
+    expect(symbolsProblem('C:\\My App\\windows\\build\\Release-symbols', true, output)).toBeUndefined()
+    expect(symbolsProblem('C:\\My App\\windows\\build', true, output)).toBeUndefined()
+    // A Debug build, and a caller that leaves `release` out.
+    expect(symbolsProblem('C:\\symbols', false, output)).toContain('for --release builds')
+    expect(symbolsProblem('C:\\symbols', undefined, output)).toContain('for --release builds')
+    // The output directory itself, a directory in it, and either in another case: its files ship with the app.
+    // `..` only as a whole segment leaves it: `..pdb` is a directory inside it, `..\Release\x` comes back into it.
+    expect(symbolsProblem(`${output}\\..\\Release-symbols`, true, output)).toBeUndefined()
+    for (const inside of [
+      output,
+      `${output}\\pdb`,
+      'c:\\my app\\WINDOWS\\build\\release\\symbols',
+      `${output}\\pdb\\..`,
+      `${output}\\..pdb`,
+      `${output}\\...`,
+      `${output}\\..\\Release\\pdb`,
+    ]) {
+      expect(symbolsProblem(inside, true, output)).toContain('ship with the app')
+    }
   })
 
   test('pick the errors out of a Ninja log', () => {
