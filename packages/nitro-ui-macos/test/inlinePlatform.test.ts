@@ -80,12 +80,23 @@ describe('inlinePlatform (macOS)', () => {
     const path = join(packageDirectory('nitro-ui-renderer', [packageRoot()]), 'src/NitroRendererHostConfig.ts')
     expect(iosModules.some((pattern) => pattern.test(path))).toBe(true)
 
-    const source = await readFile(path, 'utf8')
-    const reads = source
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => /\bPlatform\s*\./.test(line))
-    expect(reads).toEqual(['const disposesImageViews = Platform.OS === "ios";'])
+    const lines = (await readFile(path, 'utf8')).split('\n').map((line) => line.trim())
+    const matching = (pattern: RegExp) => lines.filter((line) => pattern.test(line))
+
+    // `Platform` is imported under its own name and nothing else comes from nitro-ui-core: an alias or a namespace
+    // import would read it without the name showing up below.
+    expect(matching(/nitro-ui-core/)).toEqual(['import { Platform } from "nitro-ui-core";'])
+    // The import and one read. A second read, a destructuring or a copy of `Platform` adds a line.
+    expect(matching(/\bPlatform\b/)).toEqual([
+      'import { Platform } from "nitro-ui-core";',
+      'const disposesImageViews = Platform.OS === "ios";',
+    ])
+    // What the read turns on: tracking Image views, and disposing them when React deletes them.
+    expect(matching(/\bdisposesImageViews\b/)).toEqual([
+      'const disposesImageViews = Platform.OS === "ios";',
+      'if (disposesImageViews && type === "Image") {',
+      'if (disposesImageViews && disposedViews.has(instance)) return;',
+    ])
   })
 
   test('inlines Platform.OS and Platform.select with macOS preference and iOS fallback', async () => {
