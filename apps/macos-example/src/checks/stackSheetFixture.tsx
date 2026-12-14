@@ -46,6 +46,14 @@ const actions: Record<string, () => void> = {}
 let input: TextInputRef | null = null
 let opensSheetWhenRowMounts = false
 let growRow: (() => void) | undefined
+let opensSheetOnNextScroll = false
+
+/** The list's scroll handler for `'anchoredAtEnd'`. It runs while the list scrolls to keep its anchored row in place. */
+function openSheetOnScroll() {
+  if (!opensSheetOnNextScroll) return
+  opensSheetOnNextScroll = false
+  actions.clearInputAndOpenSheet?.()
+}
 
 /**
  * `'home'` starts on the list. `'sheet'` starts with the modal route already in the stack's first state.
@@ -138,9 +146,14 @@ function ReflowHome({ navigation }: { navigation: StackNavigationProp<Routes, 'R
       opensSheetWhenRowMounts = true
     }
     actions.growRow = () => growRow?.()
+    // The same from the list's scroll handler, the next time the list scrolls.
+    actions.clearInputAndOpenSheetOnNextScroll = () => {
+      opensSheetOnNextScroll = true
+    }
     actions.closeSheet = () => navigation.popToTop()
     return () => {
       opensSheetWhenRowMounts = false
+      opensSheetOnNextScroll = false
     }
   }, [navigation])
   const rows = useMemo(() => {
@@ -179,6 +192,7 @@ function ReflowHome({ navigation }: { navigation: StackNavigationProp<Routes, 'R
           renderers={renderers}
           estimatedItemSize={24}
           anchorItem={isAnchoredAtEnd ? endAnchor : undefined}
+          onScroll={isAnchoredAtEnd ? openSheetOnScroll : undefined}
           layout={{ flex: 1 }}
         />
       </View>

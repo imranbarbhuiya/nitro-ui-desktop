@@ -271,6 +271,7 @@ extension SelfTestRunner {
     }
     await sleepMs(150)
     await runRowGrowsInAnchoredListCheck(name: growName, window: window, input: input, startsAtEnd: startsAtEnd)
+    await runScrollHandlerOpensSheetCheck(window: window, input: input)
     await unmountStackSheetFixture(window: window)
   }
 
@@ -318,5 +319,72 @@ extension SelfTestRunner {
         + "rowGrewBy=\(growerGrewBy) itsBottomMovedBy=\(growerBottomMovedBy) rowAboveMovedUpBy=\(rowAboveMovedUpBy) "
         + "rowsRendered=\(rowsRendered) blank=\(after.blankVisibleRowCount)"
     )
+  }
+
+  /// The row grows again, and the list scrolls to keep its last row in place. Its scroll handler empties the input
+  /// and opens a sheet. The input's row shrinks while AppKit presents the sheet, which is inside the handler's React
+  /// update and inside the list's scroll. The rows that come into view above are rendered after that update.
+  private func runScrollHandlerOpensSheetCheck(window: NSWindow, input: SelfSizingInput) async {
+    let name = "list.selfSizingRow.reflowWhileScrollHandlerOpensSheet"
+    guard let viewport = input.host.enclosingScrollView else {
+      record(name, passed: false, detail: "Missing the fixture's list")
+      return
+    }
+    let tallHeight = input.host.frame.height
+    let offsetBefore = reflowListMetrics(in: window)?.scrollOffset.y ?? 0
+    let postponedBefore = reflowListMetrics(in: window)?.postponedRepositionCount ?? Int.max
+    var reported: [String] = []
+    let previousObserver = UIErrorHandler.observer
+    UIErrorHandler.observer = { error in
+      reported.append(String(describing: error))
+      previousObserver?(error)
+    }
+    let armed = stackSheetRun("clearInputAndOpenSheetOnNextScroll")
+    let ran = stackSheetRun("growRow")
+    let sheetOpened = await waitUntil { window.attachedSheet != nil }
+    // The list is at its end again, 300 points further up now that the input's row is one line tall.
+    let settled = await waitUntil {
+      let metrics = self.reflowListMetrics(in: window)
+      return self.isAtEnd(metrics) && (metrics?.scrollOffset.y ?? .infinity) < offsetBefore - 200
+    }
+    await sleepMs(150)
+    UIErrorHandler.observer = previousObserver
+
+    let metrics = reflowListMetrics(in: window)
+    // The move was put off, which only happens when the row shrank inside the list's scroll.
+    let postponed = (metrics?.postponedRepositionCount ?? 0) > postponedBefore
+    let shrunkHeight = input.host.frame.height
+    // Rows 40, 39, ... are stacked upwards from the top of the row that grew. The ones that are whole inside the
+    // list have to be shown, each in its place.
+    let viewportFrame = viewport.convert(viewport.bounds, to: nil)
+    let rows = shownReflowRows(in: window)
+    var expected: [Int] = []
+    var missing: [Int] = []
+    var misplaced: [Int] = []
+    if let growerTop = reflowRowFrame(showing: "Reflow grower", in: window)?.maxY {
+      for number in stride(from: 40, through: 1, by: -1) {
+        let rowBottom = growerTop + CGFloat(40 - number) * 24
+        guard rowBottom + 24 <= viewportFrame.maxY else { break }
+        expected.append(number)
+        guard let frame = rows[number] else {
+          missing.append(number)
+          continue
+        }
+        if frame.midY < rowBottom || frame.midY > rowBottom + 24 { misplaced.append(number) }
+      }
+    }
+    record(
+      name,
+      passed: armed && ran && sheetOpened && settled && postponed && tallHeight > 300 && shrunkHeight < 60
+        && expected.count >= 8 && reported.isEmpty && missing.isEmpty && misplaced.isEmpty
+        && metrics?.blankVisibleRowCount == 0,
+      detail: "armed=\(armed) ran=\(ran) inputHeight \(tallHeight)->\(shrunkHeight) sheet=\(sheetOpened) "
+        + "offset \(offsetBefore)->\(metrics?.scrollOffset.y ?? -1) atEnd=\(settled) postponed=\(postponed) "
+        + "expectedRows=\(expected.last ?? 0)...\(expected.first ?? 0) shown=\(rows.count) missing=\(missing.prefix(12)) "
+        + "misplaced=\(misplaced.prefix(6)) blank=\(metrics?.blankVisibleRowCount ?? -1) errors=\(reported.prefix(2))"
+    )
+
+    _ = stackSheetRun("closeSheet")
+    _ = await waitUntil { window.attachedSheet == nil }
   }
 }

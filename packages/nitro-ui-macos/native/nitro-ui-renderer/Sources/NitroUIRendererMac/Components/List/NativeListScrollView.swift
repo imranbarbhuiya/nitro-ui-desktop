@@ -600,7 +600,11 @@ final class NativeListScrollView: NitroScrollViewBase {
         guard let self else { return }
         // A row that the list is rendering can open a sheet from its own mount, and this is then inside the list's
         // sync. That sync ignores a nested one and has already picked its rows, so the rows move once it has ended.
-        if self.isSyncingVisibleCells {
+        //
+        // The list also scrolls between the syncs of one budget, to its anchor or back inside its content, and the
+        // app's scroll handler can open a sheet there. The budget below would not replace the one that is open, and
+        // rows would be rendered inside the handler's React update.
+        if self.isSyncingVisibleCells || self.isBindBudgetActive {
           self.postponedRepositionCount += 1
           DispatchQueue.main.async(execute: reposition)
           return

@@ -31,8 +31,8 @@ internal import QuartzCore
   /// Syncs after a scroll or layout that walked the rows in range, instead of finding the range
   /// and its cells unchanged.
   public let fullSyncCount: Int
-  /// Times a row changed size in a view's layout request while the list was in the middle of a sync, so that its
-  /// rows moved on the next turn of the main run loop instead.
+  /// Times a row changed size in a view's layout request while the list was in the middle of a sync or of a scroll
+  /// between two syncs, so that its rows moved on the next turn of the main run loop instead.
   public let postponedRepositionCount: Int
 }
 
