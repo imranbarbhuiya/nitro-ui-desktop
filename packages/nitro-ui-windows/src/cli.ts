@@ -10,8 +10,8 @@ import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
 const usage = `Usage: nitro-ui-windows <command> [options]
 
-Preview: Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION} is not released yet. Apps run in a WinUI 3 window with the core
-views (View, Text, Image, tap gestures, tab navigation); every other class throws "not implemented on Windows yet".
+Preview: Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION}. Apps run in a WinUI 3 window; PARITY.md lists what works,
+and a class that is not there yet throws "not implemented on Windows yet".
 Running an app needs the Windows App Runtime ${WINDOWS_APP_SDK_VERSION.split('.').slice(0, 2).join('.')} (x64) installed.
 
 Commands:
