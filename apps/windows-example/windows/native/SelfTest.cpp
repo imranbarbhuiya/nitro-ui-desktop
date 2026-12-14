@@ -13199,7 +13199,7 @@ private:
                     return probeNumber("input.endClears") > clearsBefore && list->cellAt(10) != nullptr && list->cellAt(10)->frame().height < 60 &&
                            listSettled(list.get()) && rowsShown() && metrics.offset + 40 < before.offset && metrics.offset >= metrics.maxOffset - 0.5;
                   },
-                  [this, done, name, list, expected, shownEnd, error, tall, end, before, statsBefore, consoleBefore, clearsBefore, cleared, rowsShown,
+                  [this, done, name, list, forced, expected, shownEnd, error, tall, end, before, statsBefore, consoleBefore, clearsBefore, cleared, rowsShown,
                    traced](bool met) {
                     margelo::nitro::renderer::HybridTextInput::setLaysOutOnSetText(false);
                     HybridListView::setTrace(nullptr);
@@ -13223,9 +13223,11 @@ private:
                     }
                     // The shorter content clamped the view to its new end.
                     const bool clamped = before.offset > after.offset + 40 && after.offset >= after.maxOffset - 0.5;
+                    // Forced, the list's layout pass runs inside the effect: with nothing there, the variant tested nothing.
+                    const bool ranInEffect = !forced || inEffectCount > 0;
                     record(name,
                            shownEnd && error.empty() && tall && end && cleared.empty() && clamped && rowsShown() && reported == 0 && consoleErrors == 0 &&
-                               thrown.empty(),
+                               thrown.empty() && ranInEffect,
                            format("at the end %s, last row tall %s; cleared %.0f times; offset %.1f of %.1f (content %.1f) -> %.1f of %.1f (content %.1f), %s; rows "
                                   "%lld-%lld in view, %zu blank, %zu stale, %s; in the effect the list %s; %llu errors reported from the lists' handlers, %.0f "
                                   "console errors%s",
@@ -13233,7 +13235,7 @@ private:
                                   before.maxOffset, before.contentLength, after.offset, after.maxOffset, after.contentLength,
                                   clamped ? "clamped" : "NOT clamped", static_cast<long long>(after.firstVisible), static_cast<long long>(after.lastVisible), after.blank, after.staleRows,
                                   rows.empty() ? "every row with a cell shows its own text" : rows.c_str(),
-                                  inEffectCount == 0 ? "did nothing" : inEffect.c_str(), static_cast<unsigned long long>(reported), consoleErrors,
+                                  inEffectCount == 0 ? (forced ? "did nothing, though laid out at once (this variant tested nothing)" : "did nothing") : inEffect.c_str(), static_cast<unsigned long long>(reported), consoleErrors,
                                   consoleErrors == 0 ? "" : (" (" + probeString("console.lastError") + ")").c_str()) +
                                (thrown.empty() ? "" : "; the effect threw " + thrown) + error + cleared + waited(met));
                     list->scrollTo(0, false);
