@@ -5663,7 +5663,7 @@ private:
         });
   }
 
-  // Upstream's list-scroll-offset harness tests (v0.5.0), as the behaviour spec of onScroll after anchor jumps. The
+  // Upstream's list-scroll-offset harness tests (v0.6.1, the same expectations as v0.5.0), as the behaviour spec of onScroll after anchor jumps. The
   // expected offsets and their tolerance (under half a point) are upstream's. Where the Windows port differs: the scene
   // is a list in the List tab next to the long list, not a harness root of its own; each test waits until the new list's
   // rows show before it moves the anchor; each expectation gets 5 s, not 3 s (the hosted runner is slower); "never below

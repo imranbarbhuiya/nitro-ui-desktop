@@ -1,7 +1,8 @@
 // An httpbin-style server for the networking tests in src/networkTests, which the native self-test
-// (windows/native/SelfTest.cpp) starts and stops. Copied from nitro-ui v0.5.0, apps/example/test-server/server.ts and
-// rawHeaders.ts (MIT, Copyright (c) 2026 Margelo), which port the Express test server of react-native-nitro-fetch
-// (MIT); see src/networkTests/THIRD_PARTY_LICENSES.md. Changes for Windows are marked "Windows:".
+// (windows/native/SelfTest.cpp) starts and stops. Copied from nitro-ui v0.6.1 (unchanged since v0.5.0),
+// apps/example/test-server/server.ts and rawHeaders.ts (MIT, Copyright (c) 2026 Margelo), which port the Express test
+// server of react-native-nitro-fetch (MIT); see src/networkTests/THIRD_PARTY_LICENSES.md. Changes for Windows are
+// marked "Windows:".
 //
 // Windows: both servers run in this one process, listen on free loopback ports (or PORT and RAW_HEADERS_PORT), print
 // one line with the two ports for the self-test to read, and exit when their standard input closes, so they never
