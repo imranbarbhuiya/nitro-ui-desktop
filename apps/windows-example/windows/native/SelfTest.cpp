@@ -10293,10 +10293,18 @@ private:
       const auto before = composedColumn(upper.x, upper.y, lower.y);
       const auto stats = ListView::stats();
       const double refreshes = probeNumber("list.refreshes");
+      // The indicator over time, in ms from the drag's start: when the samples (every frame) first and last saw it, how many did,
+      // when the step's poll saw it, when the step ended the refresh and when a sample first saw it gone after that.
       struct Seen {
         ColumnMotion motion;
         int samples = 0;
-        bool indicator = false;
+        int shown = 0;
+        double firstShown = -1;
+        double lastShown = -1;
+        double polled = -1;
+        double ended = -1;
+        double hidden = -1;
+        double start = clockMs();
         bool sampling = true;
       };
       auto seen = std::make_shared<Seen>();
@@ -10309,7 +10317,14 @@ private:
         tracedColumn(markers, before, upper, lower, most, seen->motion);
         ++seen->samples;
         if (auto* list = bigList()) {
-          seen->indicator = seen->indicator || list->metrics().refreshShown;
+          const double at = clockMs() - seen->start;
+          if (list->metrics().refreshShown) {
+            ++seen->shown;
+            seen->firstShown = seen->firstShown < 0 ? at : seen->firstShown;
+            seen->lastShown = at;
+          } else if (seen->ended >= 0 && seen->hidden < 0) {
+            seen->hidden = at;
+          }
         }
         AppHost::after(16, [weakSample] {
           if (auto next = weakSample.lock()) {
@@ -10324,16 +10339,23 @@ private:
                     done();
                   },
                   [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, markers, pull, resized](Done next) {
-                    // The refresh JS was asked for, running and shown.
+                    // The refresh JS was asked for, running and shown, and a sample saw the indicator: the step ends the
+                    // refresh at once, which hides it, and the poll can see it before any sample does (one or two runs in
+                    // 50 at the hosted runner's speed, the indicator then recorded as not shown).
                     waitUntil(
-                        [stats, refreshes] {
+                        [stats, refreshes, seen] {
                           auto* list = bigList();
+                          const bool shown = list != nullptr && list->metrics().refreshShown;
+                          if (shown && seen->polled < 0) {
+                            seen->polled = clockMs() - seen->start;
+                          }
                           return ListView::stats().refreshCalls > stats.refreshCalls && probeNumber("list.refreshes") > refreshes && probeBool("list.refreshing") &&
-                                 list != nullptr && list->metrics().refreshShown;
+                                 shown && seen->shown > 0;
                         },
                         [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, next, markers, pull, resized](bool started) {
                           const auto calls = ListView::stats().refreshCalls - stats.refreshCalls;
                           const double jsCalls = probeNumber("list.refreshes") - refreshes;
+                          seen->ended = clockMs() - seen->start;
                           actInJs("listRefreshDone", {});
                           auto back = std::make_shared<int>(-1);
                           waitUntil(
@@ -10352,12 +10374,14 @@ private:
                                 const int followed = static_cast<int>(pixels(metrics.pullSize * 0.4));
                                 record(name,
                                        top && resized && started && ended && list != nullptr && !metrics.rowsHeldAgainstPull && metrics.pullSize > 0 && calls == 1 &&
-                                           jsCalls == 1 && seen->indicator && seen->motion.most >= followed && *back == 0 && now.offset <= 0.5,
+                                           jsCalls == 1 && seen->shown > 0 && seen->motion.most >= followed && *back == 0 && now.offset <= 0.5,
                                        std::string(resized ? "" : pull == 1 ? "the window did not narrow; " : "the window did not widen again; ") +
                                        format("a %ld px drag: the rows moved with it by up to %d px (%d samples, %d matching no shift; at least %d expected), and are "
-                                              "%d px from their place after the refresh (-1: no match); onRefresh called %llu times natively and %.0f in JS; indicator %s; rows %s; ",
+                                              "%d px from their place after the refresh (-1: no match); onRefresh called %llu times natively and %.0f in JS; indicator %s (in ms from the "
+                                              "drag's start, -1 never: samples saw it from %.0f to %.0f, %d of them; the poll at %.0f; the refresh ended at %.0f; gone by %.0f); rows %s; ",
                                               static_cast<long>(length), seen->motion.most, seen->samples, seen->motion.unmatched, followed, *back, static_cast<unsigned long long>(calls),
-                                              jsCalls, seen->indicator ? "shown" : "NOT shown", metrics.rowsHeldAgainstPull ? "still held" : "not held") +
+                                              jsCalls, seen->shown > 0 ? "shown" : "NOT shown", seen->firstShown, seen->lastShown, seen->shown, seen->polled, seen->ended,
+                                              seen->hidden, metrics.rowsHeldAgainstPull ? "still held" : "not held") +
                                            listState(list) + waited(started && ended));
                                 next();
                               });
