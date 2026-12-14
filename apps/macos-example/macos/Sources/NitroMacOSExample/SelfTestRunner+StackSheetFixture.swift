@@ -9,6 +9,7 @@ extension SelfTestRunner {
     await runStackStartsOnModalRouteCheck(window: window)
     await runListReflowWhileSheetOpensCheck(window: window)
     await runRowOpensSheetWhileListSyncsCheck(window: window)
+    await runAnchoredAtEndChecks(window: window)
   }
 
   /// A stack whose first state already holds a modal route, as after a deep link, opens that screen as a sheet.
@@ -51,6 +52,20 @@ extension SelfTestRunner {
   /// The fixture's list is the only one in the window. Read without a layout pass, which the checks must not add.
   private func reflowListMetrics(in window: NSWindow) -> NitroListMetrics? {
     window.contentView.flatMap { NitroListDiagnostics.inspect(in: $0).first }
+  }
+
+  /// The frame in the window of the list row that shows `text`.
+  private func reflowRowFrame(showing text: String, in window: NSWindow) -> NSRect? {
+    guard let root = window.contentView else { return nil }
+    for view in allSubviews(in: root) where !view.isHiddenOrHasHiddenAncestor {
+      guard view.accessibilityRole() == .staticText, view.accessibilityValue() as? String == text else { continue }
+      var current: NSView? = view
+      while let candidate = current {
+        if NitroListDiagnostics.rowIndex(of: candidate) != nil { return candidate.convert(candidate.bounds, to: nil) }
+        current = candidate.superview
+      }
+    }
+    return nil
   }
 
   /// The label rows of the fixture's list that are shown, by row number, with their frames in the window.
@@ -229,5 +244,79 @@ extension SelfTestRunner {
     _ = stackSheetRun("closeSheet")
     _ = await waitUntil { window.attachedSheet == nil }
     await unmountStackSheetFixture(window: window)
+  }
+
+  private func isAtEnd(_ metrics: NitroListMetrics?) -> Bool {
+    guard let metrics else { return false }
+    return metrics.scrollOffset.y > 100 && abs(metrics.scrollOffset.y - metrics.maxScrollOffset.y) < 1
+  }
+
+  /// A list anchored to its last row, with a row that grows above the input's row and the last row.
+  private func runAnchoredAtEndChecks(window: NSWindow) async {
+    let growName = "list.anchoredAtEnd.rowGrowsInAReactUpdate"
+    let lastRow = "Reflow row 41"
+    _ = evalJS("globalThis.__nitroMountStackSheetFixture('anchoredAtEnd'); 'ok'")
+    let found = await waitFor { () -> SelfSizingInput? in
+      guard let root = window.contentView else { return nil }
+      return self.findSelfSizingInput(in: root, placeholder: "Reflow input")
+    }
+    guard let input = found else {
+      record(growName, passed: false, detail: "Missing the fixture's input row")
+      await unmountStackSheetFixture(window: window)
+      return
+    }
+    // Anchored: scrolled to its end, with the last row there.
+    let startsAtEnd = await waitUntil {
+      self.isAtEnd(self.reflowListMetrics(in: window)) && self.reflowRowFrame(showing: lastRow, in: window) != nil
+    }
+    await sleepMs(150)
+    await runRowGrowsInAnchoredListCheck(name: growName, window: window, input: input, startsAtEnd: startsAtEnd)
+    await unmountStackSheetFixture(window: window)
+  }
+
+  /// A React update makes a row taller. The rows after it, down to the anchored last row, stay where they are, the
+  /// rows before it move up by what it grew, and the list renders no row for that.
+  private func runRowGrowsInAnchoredListCheck(name: String, window: NSWindow, input: SelfSizingInput, startsAtEnd: Bool) async {
+    let growth: CGFloat = 40
+    let before = reflowListMetrics(in: window)
+    let lastBefore = reflowRowFrame(showing: "Reflow row 41", in: window)
+    let inputBefore = input.host.convert(input.host.bounds, to: nil)
+    let growerBefore = reflowRowFrame(showing: "Reflow grower", in: window)
+    let aboveBefore = reflowRowFrame(showing: "Reflow row 40", in: window)
+
+    let ran = stackSheetRun("growRow")
+    let offsetBefore = before?.scrollOffset.y ?? 0
+    let scrolled = await waitUntil {
+      abs((self.reflowListMetrics(in: window)?.scrollOffset.y ?? 0) - (offsetBefore + growth)) < 1
+    }
+    await sleepMs(100)
+
+    let after = reflowListMetrics(in: window)
+    let lastAfter = reflowRowFrame(showing: "Reflow row 41", in: window)
+    let inputAfter = input.host.convert(input.host.bounds, to: nil)
+    let growerAfter = reflowRowFrame(showing: "Reflow grower", in: window)
+    let aboveAfter = reflowRowFrame(showing: "Reflow row 40", in: window)
+    guard let before, let after, let lastBefore, let lastAfter, let growerBefore, let growerAfter,
+          let aboveBefore, let aboveAfter else {
+      record(name, passed: false, detail: "ran=\(ran) startsAtEnd=\(startsAtEnd) scrolled=\(scrolled), and a row or the list is missing")
+      return
+    }
+    // Window coordinates grow upwards.
+    let endMovedBy = lastAfter.minY - lastBefore.minY
+    let inputMovedBy = inputAfter.minY - inputBefore.minY
+    let growerGrewBy = growerAfter.height - growerBefore.height
+    let growerBottomMovedBy = growerAfter.minY - growerBefore.minY
+    let rowAboveMovedUpBy = aboveAfter.minY - aboveBefore.minY
+    let rowsRendered = after.rowsBoundCount - before.rowsBoundCount
+    record(
+      name,
+      passed: ran && startsAtEnd && scrolled && isAtEnd(after) && abs(endMovedBy) < 0.5 && abs(inputMovedBy) < 0.5
+        && abs(growerGrewBy - growth) < 0.5 && abs(growerBottomMovedBy) < 0.5 && abs(rowAboveMovedUpBy - growth) < 0.5
+        && rowsRendered == 0 && after.blankVisibleRowCount == 0,
+      detail: "ran=\(ran) startsAtEnd=\(startsAtEnd) offset \(before.scrollOffset.y)->\(after.scrollOffset.y) "
+        + "max=\(after.maxScrollOffset.y) endMovedBy=\(endMovedBy) inputMovedBy=\(inputMovedBy) "
+        + "rowGrewBy=\(growerGrewBy) itsBottomMovedBy=\(growerBottomMovedBy) rowAboveMovedUpBy=\(rowAboveMovedUpBy) "
+        + "rowsRendered=\(rowsRendered) blank=\(after.blankVisibleRowCount)"
+    )
   }
 }

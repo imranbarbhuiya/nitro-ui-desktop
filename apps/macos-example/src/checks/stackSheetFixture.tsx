@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { createStackNavigator, NavigationContainer, type StackNavigationProp } from 'nitro-ui-navigation'
 import { List, ListDataSource, Text, TextInput, View, type ListRenderers, type TextInputRef } from 'nitro-ui-renderer'
 
@@ -11,6 +11,8 @@ type RowTypes = {
   label: { text: string }
   /** A label row that empties the input and opens the sheet when it mounts, once a check has asked it to. */
   presenter: { text: string }
+  /** A label row that a check makes taller, in a React update of its own. */
+  grower: { text: string }
 }
 
 /** Rows below the input. More than the list shows once the input is one line tall. */
@@ -23,7 +25,7 @@ const inputLineCount = 60
  * 30 points below that.
  */
 const shortInputLineCount = 16
-/** The list's height for `'rowOpensSheet'`, so the rows it renders don't depend on the window's size. */
+/** The list's height for `'rowOpensSheet'` and `'anchoredAtEnd'`, so the rows it renders don't depend on the window's size. */
 const pinnedListHeight = 400
 /**
  * The row that opens the sheet, for `'rowOpensSheet'`: below the rows the list renders at first, and within reach of
@@ -31,16 +33,26 @@ const pinnedListHeight = 400
  * render this one too while it still takes the input's row to be one line tall.
  */
 const presenterRowNumber = 8
+/**
+ * Label rows above the row that grows, for `'anchoredAtEnd'`. Below it come the input's row and one last label row,
+ * which the list is anchored to: together those three fill the list.
+ */
+const rowsAboveGrower = 40
+/** Points the growing row gains each time. The rows above it stay within what the list renders past its edge. */
+const growStep = 40
+const endAnchor = { type: 'label', key: `row-${rowsAboveGrower + 1}`, alignment: 1 } as const
 
 const actions: Record<string, () => void> = {}
 let input: TextInputRef | null = null
 let opensSheetWhenRowMounts = false
+let growRow: (() => void) | undefined
 
 /**
  * `'home'` starts on the list. `'sheet'` starts with the modal route already in the stack's first state.
  * `'rowOpensSheet'` starts on a list that gets a row which can open the sheet from its own mount.
+ * `'anchoredAtEnd'` starts on a list that is anchored to its last row and has a row that can grow.
  */
-export type StackSheetFixtureMode = 'off' | 'home' | 'sheet' | 'rowOpensSheet'
+export type StackSheetFixtureMode = 'off' | 'home' | 'sheet' | 'rowOpensSheet' | 'anchoredAtEnd'
 
 const FixtureMode = createContext<StackSheetFixtureMode>('home')
 
@@ -72,6 +84,7 @@ const renderers: ListRenderers<RowTypes> = {
   ),
   label: ({ item }) => <LabelRow text={item.data.text} />,
   presenter: ({ item }) => <PresenterRow text={item.data.text} />,
+  grower: ({ item }) => <GrowerRow text={item.data.text} />,
 }
 
 function LabelRow({ text }: { text: string }) {
@@ -94,8 +107,25 @@ function PresenterRow({ text }: { text: string }) {
   return <LabelRow text={text} />
 }
 
+function GrowerRow({ text }: { text: string }) {
+  const [extraHeight, setExtraHeight] = useState(0)
+  useEffect(() => {
+    growRow = () => setExtraHeight((height) => height + growStep)
+    return () => {
+      growRow = undefined
+    }
+  }, [])
+  return (
+    <View layout={{ height: 24 + extraHeight, paddingHorizontal: 8, justifyContent: 'center' }}>
+      <Text fontSize={12}>{text}</Text>
+    </View>
+  )
+}
+
 function ReflowHome({ navigation }: { navigation: StackNavigationProp<Routes, 'ReflowHome'> }) {
-  const hasPresenterRow = useContext(FixtureMode) === 'rowOpensSheet'
+  const mode = useContext(FixtureMode)
+  const hasPresenterRow = mode === 'rowOpensSheet'
+  const isAnchoredAtEnd = mode === 'anchoredAtEnd'
   useEffect(() => {
     // One handler empties the input, which shrinks its row outside a React update, and opens a sheet, which is a
     // React update. The rows that the shrunk row brings into view have to be rendered after that update.
@@ -107,6 +137,7 @@ function ReflowHome({ navigation }: { navigation: StackNavigationProp<Routes, 'R
     actions.clearInputAndOpenSheetWhenRowMounts = () => {
       opensSheetWhenRowMounts = true
     }
+    actions.growRow = () => growRow?.()
     actions.closeSheet = () => navigation.popToTop()
     return () => {
       opensSheetWhenRowMounts = false
@@ -114,25 +145,42 @@ function ReflowHome({ navigation }: { navigation: StackNavigationProp<Routes, 'R
   }, [navigation])
   const rows = useMemo(() => {
     const source = new ListDataSource<RowTypes>()
-    const lineCount = hasPresenterRow ? shortInputLineCount : inputLineCount
+    const lineCount = hasPresenterRow || isAnchoredAtEnd ? shortInputLineCount : inputLineCount
     const lines = Array.from({ length: lineCount }, (_, index) => `Line ${index + 1}`)
-    const items = (labelRows: number) => [
-      { key: 'input', type: 'input' as const, data: { text: lines.join('\n') } },
-      ...Array.from({ length: labelRows }, (_, index) => ({
-        key: `row-${index + 1}`,
-        type: hasPresenterRow && index + 1 === presenterRowNumber ? ('presenter' as const) : ('label' as const),
-        data: { text: `Reflow row ${index + 1}` },
-      })),
-    ]
+    const inputRow = { key: 'input', type: 'input' as const, data: { text: lines.join('\n') } }
+    const labelRow = (number: number) => ({
+      key: `row-${number}`,
+      type: hasPresenterRow && number === presenterRowNumber ? ('presenter' as const) : ('label' as const),
+      data: { text: `Reflow row ${number}` },
+    })
+    const items = (labelRows: number) => [inputRow, ...Array.from({ length: labelRows }, (_, index) => labelRow(index + 1))]
+    if (isAnchoredAtEnd) {
+      source.replaceData(
+        [
+          ...Array.from({ length: rowsAboveGrower }, (_, index) => labelRow(index + 1)),
+          { key: 'grower', type: 'grower' as const, data: { text: 'Reflow grower' } },
+          inputRow,
+          labelRow(rowsAboveGrower + 1),
+        ],
+        false,
+      )
+      return source
+    }
     source.replaceData(items(hasPresenterRow ? presenterRowNumber - 1 : labelRowCount), false)
     // By now the list has measured the input's row, and the rows this adds are all below the ones it renders.
     actions.addRowsBelow = () => source.replaceData(items(labelRowCount), false)
     return source
-  }, [hasPresenterRow])
+  }, [hasPresenterRow, isAnchoredAtEnd])
   return (
     <View layout={{ flex: 1 }}>
-      <View layout={hasPresenterRow ? { height: pinnedListHeight } : { flex: 1 }}>
-        <List dataSource={rows} renderers={renderers} estimatedItemSize={24} layout={{ flex: 1 }} />
+      <View layout={hasPresenterRow || isAnchoredAtEnd ? { height: pinnedListHeight } : { flex: 1 }}>
+        <List
+          dataSource={rows}
+          renderers={renderers}
+          estimatedItemSize={24}
+          anchorItem={isAnchoredAtEnd ? endAnchor : undefined}
+          layout={{ flex: 1 }}
+        />
       </View>
     </View>
   )
