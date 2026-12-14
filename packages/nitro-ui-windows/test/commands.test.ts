@@ -40,6 +40,28 @@ describe('build options', () => {
     expect(stalePackages(buildStamp([...configure, '-DX=1'], before), before)).toBeUndefined()
   })
 
+  test('a build directory with files but no stamp is rebuilt from scratch', () => {
+    const packages = { 'nitro-hermes': '0.6.1 C:\\app\\node_modules\\nitro-hermes' }
+    // A removal that failed partway (a file in use) can delete the stamp and leave the objects.
+    expect(stalePackages(undefined, packages, { hasFiles: true })).toBe('it has build files but no record of the packages they were built from')
+    // A new or empty build directory has nothing to keep.
+    expect(stalePackages(undefined, packages, { hasFiles: false })).toBeUndefined()
+  })
+
+  test('package directories are compared case-insensitively on Windows only', () => {
+    const before = { 'nitro-hermes': '0.6.1 C:\\App\\node_modules\\nitro-hermes' }
+    const respelled = { 'nitro-hermes': '0.6.1 c:/app/node_modules/nitro-hermes/' }
+    expect(stalePackages(buildStamp([], before), respelled, { platform: 'win32' })).toBeUndefined()
+    expect(stalePackages(buildStamp([], before), respelled, { platform: 'linux' })).toBe('nitro-hermes 0.6.1 -> 0.6.1 since it was built')
+    // The version still counts as it is spelled, and another directory is still another directory.
+    expect(stalePackages(buildStamp([], before), { 'nitro-hermes': '0.6.1-RC.1 C:\\App\\node_modules\\nitro-hermes' }, { platform: 'win32' })).toBe(
+      'nitro-hermes 0.6.1 -> 0.6.1-RC.1 since it was built',
+    )
+    expect(stalePackages(buildStamp([], before), { 'nitro-hermes': '0.6.1 D:\\App\\node_modules\\nitro-hermes' }, { platform: 'win32' })).toBe(
+      'nitro-hermes 0.6.1 -> 0.6.1 since it was built',
+    )
+  })
+
   test('configure Ninja with the generated toolchain, paths with spaces as single arguments', () => {
     const stageRoot = join('C:', 'My App', '.nitro', 'windows')
     const options = {
