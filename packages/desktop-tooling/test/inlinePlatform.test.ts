@@ -12,7 +12,12 @@ afterAll(async () => {
 })
 
 /** Bundles `source` with stand-in `nitro-ui-core`, `nitro-ui-macos`, and `nitro-ui-windows` packages and returns what it exports. */
-async function bundle(desktop: DesktopPlatform, platform: 'ios' | 'android', source: string): Promise<{ code: string; value: unknown }> {
+async function bundle(
+  desktop: DesktopPlatform,
+  platform: 'ios' | 'android',
+  source: string,
+  iosModules: readonly RegExp[] = [],
+): Promise<{ code: string; value: unknown }> {
   const directory = await mkdtemp(join(tmpdir(), 'desktop-tooling-platform-'))
   directories.push(directory)
   for (const name of ['nitro-ui-core', 'nitro-ui-macos', 'nitro-ui-windows']) {
@@ -33,7 +38,7 @@ async function bundle(desktop: DesktopPlatform, platform: 'ios' | 'android', sou
   const entry = join(directory, 'entry.ts')
   await writeFile(entry, source)
 
-  const build = await rolldown({ input: entry, plugins: [inlineDesktopPlatform(desktop, platform)], platform: 'neutral' })
+  const build = await rolldown({ input: entry, plugins: [inlineDesktopPlatform(desktop, platform, iosModules)], platform: 'neutral' })
   const generated = await build.generate({ format: 'iife', name: 'TestBundle' })
   await build.close()
   const code = generated.output[0]?.code
@@ -78,5 +83,27 @@ export const os = Platform.OS
   test('leaves android bundles alone', async () => {
     const { value } = await bundle('windows', 'android', source('windows'))
     expect(value).toMatchObject({ os: 'android', dynamicOS: 'ios', fallback: 'android-no' })
+  })
+
+  test('inlines ios in a module listed as an iOS module', async () => {
+    const { value } = await bundle('windows', 'ios', source('windows'), [/[\\/]entry\.ts$/])
+    // Only what is inlined reads as iOS. The runtime Platform module still answers windows.
+    expect(value).toEqual({
+      os: 'ios',
+      dynamicOS: 'windows',
+      preferred: 'ios-no',
+      fallback: 'ios-ok',
+      dynamicFallback: 'ios-ok',
+    })
+  })
+
+  test('inlines the desktop platform in modules that are not listed', async () => {
+    const { value } = await bundle('windows', 'ios', source('windows'), [/[\\/]other\.ts$/])
+    expect(value).toMatchObject({ os: 'windows', preferred: 'windows-ok' })
+  })
+
+  test('leaves a listed module alone in an android bundle', async () => {
+    const { value } = await bundle('windows', 'android', source('windows'), [/[\\/]entry\.ts$/])
+    expect(value).toMatchObject({ os: 'android', fallback: 'android-no' })
   })
 })

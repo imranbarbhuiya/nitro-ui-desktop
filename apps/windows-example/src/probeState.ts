@@ -27,6 +27,34 @@ export const probeState = {
     /** Keyboard.dismiss() calls that resolved, and the error of the last one that rejected. */
     dismissed: 0,
     dismissError: '',
+    /**
+     The "Clear the row and open a sheet" handler: how often it ran, the sheets it presented that finished presenting
+     and that were dismissed, and the error it threw, if any.
+     */
+    clearAndPresent: 0,
+    sheetsShown: 0,
+    sheetsClosed: 0,
+    clearAndPresentError: '',
+    /** The last row's input cleared from an effect (inputSelfSizingEndClear): how often, and the error it threw, if any. */
+    endClears: 0,
+    endClearError: '',
+    /** Whether that effect's setText is on the stack (the native side reads it from what the clear makes it do). */
+    endClearing: false,
+  },
+  /**
+   The stack presented with a first state that has a modal screen (FirstStateStack): its routes, whether it was
+   restored from a saved state, and the presentations and dismissals that completed.
+   */
+  firstState: {
+    routes: '',
+    restored: 0,
+    presented: 0,
+    dismissed: 0,
+  },
+  /** console.error calls since the app started (React reports a refused update there), and the last message. */
+  console: {
+    errors: 0,
+    lastError: '',
   },
   gestures: {
     /** The states each recognizer reported, comma-separated (`began,changed,ended`). */
@@ -153,6 +181,8 @@ export const probeState = {
     typed: '',
     /** Whether the scene list a row render hid is gone. */
     sceneHidden: false,
+    /** onRefresh calls of the scene list, given a refresh control by listSceneRefresh. */
+    sceneRefreshes: 0,
     /** Whether JS gives the long list an anchor, as committed. */
     bigAnchored: false,
     /** The states the pan around the long list reported, comma-separated. */

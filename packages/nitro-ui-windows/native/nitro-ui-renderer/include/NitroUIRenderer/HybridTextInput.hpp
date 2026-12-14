@@ -39,6 +39,7 @@ public:
   bool getIsFocused() override;
   /** Also makes the TextBox read-only and takes it out of the Tab order, so it is not editable at all. */
   void setIsUserInteractionEnabled(bool enabled) override;
+  void setBorderWidth(const std::optional<double>& borderWidth) override;
   void setText(const std::string& text) override;
   void setOnBeforeTextChange(const std::optional<BeforeTextChange>& callback) override;
   bool focus() override;
@@ -58,6 +59,12 @@ public:
    active (which get the keyboard back when activated). UI thread.
    */
   static std::vector<std::shared_ptr<HybridTextInput>> focusedInputs();
+  /**
+   Tests only: setText lays the window out at once (UpdateLayout), as WinUI builds do where a TextBox whose line count
+   changes lays itself out (EN_REQUESTRESIZE). setText from a React effect then runs a layout pass inside the commit.
+   UI thread.
+   */
+  static void setLaysOutOnSetText(bool laysOut);
 
   // XAML event handlers (TextInput.cpp). UI thread.
   /** Returns whether to cancel the edit to `proposed` (the full text it would leave, with `\n` line breaks). */
@@ -85,11 +92,20 @@ private:
   TextInputChange snapshot();
   void emitText();
   void emitSelection();
-  void invalidateLayout();
+  /** The text or placeholder changed what the input measures: it lays itself out and tells the layout listeners. */
+  void contentSizeChanged();
+  /**
+   Holds a multiline TextBox at its frame's height. A multiline TextBox animates its own height to its text (a dependent
+   animation that outranks any height set on it), so without this it would trail its frame for a few frames with part of
+   its text scrolled out of view. Its minimum and maximum height outrank that animation.
+   */
+  void holdHeightToFrame();
   template <typename T>
   ListenerSubscription addListener(const Listeners<T>& listeners, const T& listener);
 
   bool _multiline;
+  /** The TextBox's own minimum height (its style's), before holdHeightToFrame replaced it. */
+  std::optional<double> _ownMinHeight;
   std::optional<std::string> _placeholder;
   std::optional<BeforeTextChange> _onBeforeTextChange;
   Listeners<ChangeListener> _textListeners = std::make_shared<std::map<int, ChangeListener>>();

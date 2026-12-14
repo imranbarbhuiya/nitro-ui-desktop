@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import {
-  createListDataSource,
   GestureRecognizerState,
   Image,
   List,
+  ListDataSource,
   PanGestureRecognizer,
   TapGestureRecognizer,
   Text,
@@ -146,10 +146,10 @@ let nextSceneRow = 0
  */
 export function ListExample() {
   const theme = useExampleTheme()
-  const [scene, setScene] = useState({ key: 0, horizontal: false, anchor: undefined as Anchor | undefined, shown: true, kind: 'harness' as SceneKind })
+  const [scene, setScene] = useState({ key: 0, horizontal: false, anchor: undefined as Anchor | undefined, shown: true, kind: 'harness' as SceneKind, refresh: false })
   const [sceneWidth, setSceneWidth] = useState(viewportSize)
   const sceneSource = useMemo(() => {
-    const source = createListDataSource<SceneTypes>()
+    const source = new ListDataSource<SceneTypes>()
     source.replaceData(sceneItemsOf(scene.kind))
     return source
     // A new source for each scene, as the harness's createScene makes one.
@@ -200,7 +200,7 @@ export function ListExample() {
     [theme],
   )
   const bigSource = useMemo(() => {
-    const source = createListDataSource<BigTypes>()
+    const source = new ListDataSource<BigTypes>()
     source.replaceData(Array.from({ length: bigCount }, (_, n) => bigItem(n)))
     return source
   }, [])
@@ -215,14 +215,14 @@ export function ListExample() {
       probeState.list.minY = 0
       probeState.list.x = 0
       probeState.list.y = 0
-      setScene((current) => ({ key: current.key + 1, horizontal: horizontal !== 0, anchor: anchors[anchor], shown: true, kind: 'harness' }))
+      setScene((current) => ({ key: current.key + 1, horizontal: horizontal !== 0, anchor: anchors[anchor], shown: true, kind: 'harness', refresh: false }))
     }
     probeActions.listSceneKind = (kind = 0) => {
       const sceneKind = sceneKinds[kind] ?? 'harness'
       probeState.list.sceneHidden = false
       const last = sceneItemsOf(sceneKind).length - 1
       const anchor: Anchor | undefined = longKinds.includes(sceneKind) ? { type: 'row', key: `${last}`, alignment: 1 } : undefined
-      setScene((current) => ({ key: current.key + 1, horizontal: false, anchor: anchor, shown: true, kind: sceneKind }))
+      setScene((current) => ({ key: current.key + 1, horizontal: false, anchor: anchor, shown: true, kind: sceneKind, refresh: false }))
     }
     probeActions.listBigAnchor = (on = 1) => {
       const last = bigSource.getItem(bigSource.itemCount - 1)
@@ -234,6 +234,7 @@ export function ListExample() {
     }
     probeActions.listAnchor = (anchor = 0) => setScene((current) => ({ ...current, anchor: anchors[anchor] }))
     probeActions.listSceneShown = (shown = 1) => setScene((current) => ({ ...current, shown: shown !== 0 }))
+    probeActions.listSceneRefresh = (on = 1) => setScene((current) => ({ ...current, refresh: on !== 0 }))
     probeActions.listSceneWidth = (width = viewportSize) => setSceneWidth(width)
     probeActions.listInsert = (index = 0) => bigSource.insertItem(index, { key: `i${nextInserted}`, type: 'row', data: { n: nextInserted++ } })
     probeActions.listRemove = (index = 0) => bigSource.removeItem(index)
@@ -252,6 +253,7 @@ export function ListExample() {
         'listTypedReset',
         'listAnchor',
         'listSceneShown',
+        'listSceneRefresh',
         'listSceneWidth',
         'listInsert',
         'listRemove',
@@ -347,6 +349,16 @@ export function ListExample() {
               anchorItem={scene.anchor}
               estimatedItemSize={estimateOf(scene.kind)}
               onScroll={onSceneScroll}
+              refreshControl={
+                scene.refresh
+                  ? {
+                      refreshing: false,
+                      onRefresh: () => {
+                        probeState.list.sceneRefreshes++
+                      },
+                    }
+                  : undefined
+              }
               layout={sceneLayout}
             />
           </View>

@@ -45,7 +45,7 @@ nitro-ui-macos create <AppName> [--no-install] [--package <spec>]
 | `--no-install` | Off | Skip `bun install` and `prepare`. Run them yourself later. |
 | `--package <spec>` | The running `nitro-ui-macos` version | Dependency spec written for `nitro-ui-macos` in the new `package.json`, such as a version, a tarball path, or a git URL. |
 
-`create` runs `bunx create-nitro-ui@0.5.0 <dir> --no-install`, adds `nitro-ui-macos` to `dependencies`, runs `init`, then runs `bun install` and `prepare`.
+`create` runs `bunx create-nitro-ui@0.6.1 <dir> --no-install`, adds `nitro-ui-macos` to `dependencies`, runs `init`, then runs `bun install` and `prepare`.
 
 ## `init`
 
@@ -183,7 +183,7 @@ nitro-ui-macos test [file patterns...] [--skip-build] [-t <regex>] [--test-timeo
 Tests are written with [`nitro-ui-harness`](https://www.npmjs.com/package/nitro-ui-harness) in files named `*.harness.ts` or `*.harness.tsx`. They run in the app's Hermes runtime, so they can call native modules and render real AppKit views. Add the harness at the NitroUI version `nitro-ui-macos` supports:
 
 ```sh
-bun add -d nitro-ui-harness@0.5.0
+bun add -d nitro-ui-harness@0.6.1
 ```
 
 ```tsx title="src/platform.harness.ts"

@@ -260,6 +260,8 @@ export function ImagesScreen() {
   const theme = useExampleTheme()
   const [remote, setRemote] = useState<Remote | null>(null)
   const [recycled, setRecycled] = useState(false)
+  // An Image object's view that React deletes while the screen is on a hidden tab (the reconciler disposes it).
+  const [disposable, setDisposable] = useState(true)
   const [big, setBig] = useState<ImageLoader | null>(null)
   const [heavy, setHeavy] = useState<Heavy | null>(null)
   const [twins, setTwins] = useState(false)
@@ -282,6 +284,9 @@ export function ImagesScreen() {
     }
     probeActions.imagesRecycle = () => {
       setRecycled(true)
+    }
+    probeActions.imagesRemoveDisposable = () => {
+      setDisposable(false)
     }
     probeActions.imagesRecycleRelease = () => {
       releaseRecycle()
@@ -309,6 +314,7 @@ export function ImagesScreen() {
       delete probeActions.imagesStart
       delete probeActions.imagesBig
       delete probeActions.imagesRecycle
+      delete probeActions.imagesRemoveDisposable
       delete probeActions.imagesRecycleRelease
       delete probeActions.imagesHeavy
       delete probeActions.imagesHeavyDone
@@ -344,6 +350,7 @@ export function ImagesScreen() {
         <Tagged tag="img:object">
           <Image image={objectImage} resizeMode="center" layout={{ width: 90, height: 60 }} />
         </Tagged>
+        <Tagged tag="img:dispose">{disposable && <Image image={objectImage} resizeMode="center" layout={{ width: 90, height: 60 }} />}</Tagged>
         <Tagged tag="img:data">
           <Image image={dataLoader} resizeMode="stretch" layout={{ width: 30, height: 20 }} />
         </Tagged>

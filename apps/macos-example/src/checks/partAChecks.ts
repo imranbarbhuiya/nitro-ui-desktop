@@ -634,9 +634,12 @@ export async function runProgrammaticChecks(
         box.setTranslation(200, 0, 0)
       })
       springUnder.startAnimation()
+      // The overshoot peak is brief, and samples 25 ms apart can land on either side of it. Sampled every few
+      // milliseconds over the same 400 ms.
       let maxX = 10
-      for (let i = 0; i < 16; i++) {
-        await sleep(25)
+      const samplingEnds = Date.now() + 400
+      while (Date.now() < samplingEnds) {
+        await sleep(4)
         const curX = box.getFrameInWindow().x
         if (curX > maxX) maxX = curX
       }

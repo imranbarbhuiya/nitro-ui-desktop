@@ -78,6 +78,7 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
       'ImageObject.cpp',
       'ImagePixels.cpp',
       'Label.cpp',
+      'LayoutRequests.cpp',
       'ListView.cpp',
       'MaskedView.cpp',
       'NitroPanel.cpp',

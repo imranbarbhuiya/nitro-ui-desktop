@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  createListDataSource,
   List,
+  ListDataSource,
   ScrollView,
   ScrollViewContent,
   TapGestureRecognizer,
@@ -195,13 +195,13 @@ function ActionChip({ label, onPress }: { label: string; onPress: () => void }) 
 export function ListScreen() {
   const theme = useExampleTheme()
   const dataSource = useMemo(() => {
-    const ds = createListDataSource<ListRowTypes>()
+    const ds = new ListDataSource<ListRowTypes>()
     ds.replaceData(makeSampleItems(60), false)
     return ds
   }, [])
 
   const horizontalSource = useMemo(() => {
-    const ds = createListDataSource<HorizontalTypes>()
+    const ds = new ListDataSource<HorizontalTypes>()
     ds.replaceData(makeHorizontalItems(40), false)
     return ds
   }, [])
@@ -517,7 +517,7 @@ export function ListScreen() {
 
 export function ListBenchScreen({ count }: { count: number }) {
   const dataSource = useMemo(() => {
-    const ds = createListDataSource<SampleRowTypes>()
+    const ds = new ListDataSource<SampleRowTypes>()
     ds.replaceData(makeSampleItems(count), false)
     return ds
   }, [count])

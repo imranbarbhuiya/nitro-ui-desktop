@@ -41,9 +41,9 @@ describe('version checks', () => {
   })
 
   test('assertExactSupportedVersion rejects mismatched versions clearly', () => {
-    expect(() => assertExactSupportedVersion('nitro-ui-macos', 'nitro-ui-core', '0.5.0', '0.5.0')).not.toThrow()
-    expect(() => assertExactSupportedVersion('nitro-ui-macos', 'nitro-ui-core', '0.5.1', '0.5.0')).toThrow(
-      /Unsupported nitro-ui-core version 0\.5\.1 \(expected 0\.5\.0\)/,
+    expect(() => assertExactSupportedVersion('nitro-ui-macos', 'nitro-ui-core', '0.6.1', '0.6.1')).not.toThrow()
+    expect(() => assertExactSupportedVersion('nitro-ui-macos', 'nitro-ui-core', '0.6.2', '0.6.1')).toThrow(
+      /Unsupported nitro-ui-core version 0\.6\.2 \(expected 0\.6\.1\)/,
     )
     expect(() => assertExactSupportedVersion('nitro-ui-macos', 'nitro-core', '1.0.0', SUPPORTED_NITRO_CORE_VERSION)).toThrow(
       /Unsupported nitro-core version 1\.0\.0/,
@@ -77,7 +77,7 @@ describe('version checks', () => {
           searchRoots: [dir],
           layoutEngine: 'nitro-ui-layout-starlight',
         }),
-      ).rejects.toThrow(/Unsupported nitro-ui-renderer version 0\.6\.0 \(expected 0\.5\.0\)/)
+      ).rejects.toThrow(/Unsupported nitro-ui-renderer version 0\.6\.0 \(expected 0\.6\.1\)/)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -111,7 +111,7 @@ describe('version checks', () => {
           searchRoots: [dir],
           layoutEngine: 'nitro-ui-layout-starlight',
         }),
-      ).rejects.toThrow(/Unsupported nitro-ui-glass version 0\.4\.0 \(expected 0\.5\.0\)/)
+      ).rejects.toThrow(/Unsupported nitro-ui-glass version 0\.4\.0 \(expected 0\.6\.1\)/)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -128,7 +128,7 @@ describe('version checks', () => {
           searchRoots: [dir],
           layoutEngine: 'nitro-ui-layout-starlight',
         }),
-      ).rejects.toThrow(/Unsupported nitro-links version 0\.6\.0 \(expected 0\.5\.0\)/)
+      ).rejects.toThrow(/Unsupported nitro-links version 0\.6\.0 \(expected 0\.6\.1\)/)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

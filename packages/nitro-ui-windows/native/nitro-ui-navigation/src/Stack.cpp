@@ -6,6 +6,7 @@
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSharedElement.hpp>
 #include <NitroUINavigation/HybridNavigationStack.hpp>
+#include <NitroUIRenderer/HandlerOwner.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <algorithm>
 #include <atomic>
@@ -63,6 +64,7 @@ struct StackNative {
   mux::FrameworkElement::SizeChanged_revoker contentSizeChanged;
   mux::UIElement::KeyDown_revoker keyDown;
   mux::FrameworkElement::Loaded_revoker loaded;
+  mux::FrameworkElement::Unloaded_revoker unloaded;
   /** The boxed PointerPressed handler, added for handled presses too. */
   winrt::Windows::Foundation::IInspectable pointerPressed{nullptr};
   winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer timer{nullptr};
@@ -99,7 +101,7 @@ struct StackNative {
   /** The element that had focus in a card when it went under a pushed one, focused again when the card comes back. */
   std::vector<std::pair<winrt::weak_ref<mux::UIElement>, winrt::weak_ref<mux::DependencyObject>>> rememberedFocus;
   /** Cleared by `~HybridNavigationStack` (any thread), so handlers stop reaching the view. */
-  std::atomic<HybridNavigationStack*> owner{nullptr};
+  renderer::HandlerOwner<HybridNavigationStack> owner;
 
   ~StackNative() {
     if (timer != nullptr) {
@@ -251,7 +253,7 @@ void keepFocus(HybridNavigationStack& stack, const FocusSpot& spot) {
 
 HybridNavigationStack::HybridNavigationStack() : WinView(Kind::Container), _listeners(std::make_shared<std::map<int, Callback<void(double)>>>()) {
   auto state = std::make_shared<StackNative>();
-  state->owner = this;
+  state->owner.set(this);
   auto panel = _native->panel;
   setFillsAvailableSize(true);
 
@@ -280,7 +282,7 @@ HybridNavigationStack::HybridNavigationStack() : WinView(Kind::Container), _list
   state->title = bar.FindName(L"Title").as<controls::TextBlock>();
   auto* raw = state.get();
   state->backClicked = state->back.Click(winrt::auto_revoke, [raw](auto&&, auto&&) {
-    if (auto* self = raw->owner.load()) {
+    if (auto self = raw->owner.lock()) {
       try {
         self->goBack();
       } catch (...) {
@@ -289,14 +291,14 @@ HybridNavigationStack::HybridNavigationStack() : WinView(Kind::Container), _list
     }
   });
   state->contentSizeChanged = panel.SizeChanged(winrt::auto_revoke, [raw](auto&&, mux::SizeChangedEventArgs const& args) {
-    if (auto* self = raw->owner.load()) {
+    if (auto self = raw->owner.lock()) {
       self->contentSizeChanged(args.NewSize().Width, args.NewSize().Height);
     }
   });
   // Alt+Left and the Back key while focus is in the stack; an inner stack takes them first.
   state->keyDown = outer.KeyDown(winrt::auto_revoke, [raw](auto&&, mux::Input::KeyRoutedEventArgs const& args) {
     using winrt::Windows::System::VirtualKey;
-    auto* self = raw->owner.load();
+    auto self = raw->owner.lock();
     if (self == nullptr || args.Handled()) {
       return;
     }
@@ -313,7 +315,7 @@ HybridNavigationStack::HybridNavigationStack() : WinView(Kind::Container), _list
   // The mouse's back button, also over views that handle presses themselves; once per press (BackInput.hpp).
   state->pointerPressed = winrt::box_value(mux::Input::PointerEventHandler([raw](winrt::Windows::Foundation::IInspectable const& sender,
                                                                 mux::Input::PointerRoutedEventArgs const& args) {
-    auto* self = raw->owner.load();
+    auto self = raw->owner.lock();
     if (self == nullptr) {
       return;
     }
@@ -329,13 +331,34 @@ HybridNavigationStack::HybridNavigationStack() : WinView(Kind::Container), _list
   outer.AddHandler(mux::UIElement::PointerPressedEvent(), state->pointerPressed, true);
   // Sheets need the window: modal screens added before the stack was shown open once it is.
   state->loaded = outer.Loaded(winrt::auto_revoke, [raw](auto&&, auto&&) {
-    if (auto* self = raw->owner.load()) {
+    if (auto self = raw->owner.lock()) {
       try {
         self->updateModals();
       } catch (...) {
         report();
       }
     }
+  });
+  // Out of the window, such as when the controller it is in is dismissed, its sheets close with it (as UIKit dismisses
+  // what a dismissed controller presented). Moving it unloads and loads it again: only if it is still out afterwards.
+  // Loaded opens them again.
+  state->unloaded = outer.Unloaded(winrt::auto_revoke, [raw](auto&&, auto&&) {
+    auto owner = raw->owner.lock();
+    if (owner == nullptr) {
+      return;
+    }
+    std::weak_ptr<HybridNavigationStack> weak = owner;
+    winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue([weak] {
+      auto self = weak.lock();
+      if (self == nullptr || SheetHost::inWindow(self->_native->element)) {
+        return;
+      }
+      try {
+        self->closeModals(0, false);
+      } catch (...) {
+        report();
+      }
+    });
   });
   _native->element = outer;
   _native->surface = outer;
@@ -347,7 +370,7 @@ HybridNavigationStack::~HybridNavigationStack() {
   // Any thread, before ~WinView hands the XAML to the UI thread: handlers stop reaching this object. The sheets go to the
   // UI thread with their own deleter.
   if (_native != nullptr && _native->extension != nullptr) {
-    std::static_pointer_cast<StackNative>(_native->extension)->owner = nullptr;
+    std::static_pointer_cast<StackNative>(_native->extension)->owner.clear();
   }
 }
 

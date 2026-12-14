@@ -1,5 +1,6 @@
-// Copied from nitro-ui v0.5.0, apps/example/__tests__/websocket.harness.ts (MIT, Copyright (c) 2026 Margelo), and run by the
-// Windows self-test through ./harness. Changes for Windows are marked "Windows:". See THIRD_PARTY_LICENSES.md.
+// Copied from nitro-ui v0.6.1 (unchanged since v0.5.0), apps/example/__tests__/websocket.harness.ts (MIT, Copyright (c)
+// 2026 Margelo), and run by the Windows self-test through ./harness. Changes for Windows are marked "Windows:". See
+// THIRD_PARTY_LICENSES.md.
 
 // Ported from react-native-nitro-fetch's example/__tests__/nitrowebsockets.harness.ts at 28a1efd
 // (https://github.com/margelo/react-native-nitro-fetch). MIT License, Copyright (c) 2025 Szymon Kapala.

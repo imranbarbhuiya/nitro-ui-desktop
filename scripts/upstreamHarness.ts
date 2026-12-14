@@ -24,6 +24,7 @@ const STAMP_FILE = 'VERSION'
  */
 export const UPSTREAM_SUITE_COMMITS: Readonly<Record<string, string>> = {
   '0.5.0': '0d462c76e77fdb9225004b9da276f9e939e2ec42',
+  '0.6.1': '069a53a5bb62a13b3ad681419e7ad5a87550131a',
 }
 
 /** The upstream git tag of a NitroUI release. Refuses anything that isn't a release version, such as a branch name. */

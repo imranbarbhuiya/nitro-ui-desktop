@@ -1,4 +1,5 @@
 #include "Gestures.hpp"
+#include "LayoutRequests.hpp"
 #include "ListModel.hpp"
 #include "NativeElement.hpp"
 #include "ScrollFollow.hpp"
@@ -29,6 +30,8 @@ HybridListView::Stats listStats;
 /** A cell is finalized on the JS runtime's thread: these two counters are atomic. */
 std::atomic<size_t> cellsCreated{0};
 std::atomic<size_t> cellsLive{0};
+/** Errors reported from the lists' handlers (reportError), from whichever thread caught them. */
+std::atomic<size_t> errorsReported{0};
 /** The test's trace (HybridListView::setTrace). UI thread only. */
 std::function<void(const HybridListView&, const std::string&)> traceSink;
 /** The test's added cost per render (HybridListView::setRenderCost), in ms. UI thread only. */
@@ -71,6 +74,7 @@ constexpr double kWindowReach = 65536;
 constexpr double kPreciseLength = 16'777'216;
 
 void reportError() {
+  ++errorsReported;
   GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
 }
 
@@ -246,6 +250,8 @@ struct HybridListView::Cell {
   bool pooled = false;
   /** Shows its row as it was: to bind again (a new version or the list's width) once the budget allows (bindMissing). */
   bool stale = false;
+  /** Its last render threw and it was marked stale to be bound again (once per row it is given: a render that throws every time is not retried). */
+  bool retriedAfterError = false;
 
   mux::FrameworkElement element() const {
     return view->native().element;
@@ -1445,15 +1451,27 @@ void HybridListView::cellResized(ListCellView& view, double previousWidth, doubl
   if (std::abs(extent - _extents->extent(index)) <= 0.25) {
     return;
   }
+  trace("row %zu resized %.1f -> %.1f%s", index, _extents->extent(index), extent, LayoutRequests::isRunning() ? " in a layout pass" : "");
   _measured[_snapshot->id(index)] = extent;
   compensate(index, extent - _extents->extent(index));
   _extents->set(index, extent);
   _lastRange.reset();
+  std::weak_ptr<WinView> weak = sharedView();
+  if (LayoutRequests::isRunning() && !_rowsMoveInPass) {
+    // A native view resized the row outside a React update, such as an input the user typed into. The rows after it move
+    // in the layout pass that draws the row's new content, once the pass has laid its trees out.
+    _rowsMoveInPass = true;
+    LayoutRequests::afterPass([weak] {
+      if (auto self = listOf(weak)) {
+        self->_rowsMoveInPass = false;
+        self->moveRowsInLayoutRequest();
+      }
+    });
+  }
   if (_sizeRepositionScheduled) {
     return;
   }
   _sizeRepositionScheduled = true;
-  std::weak_ptr<WinView> weak = sharedView();
   winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue([weak] {
     auto self = listOf(weak);
     if (self == nullptr) {
@@ -1472,6 +1490,25 @@ void HybridListView::cellResized(ListCellView& view, double previousWidth, doubl
       reportError();
     }
   });
+}
+
+void HybridListView::moveRowsInLayoutRequest() {
+  if (_snapshot == nullptr || _snapshot->empty() || _syncing) {
+    return;
+  }
+  // No JS here, so no row is rendered: the pass may run inside a React commit (XAML lays out synchronously when code asks
+  // it to, such as a stack's transition does, or a TextBox whose line count changes), where rendering a row is refused.
+  // The content keeps its size too: a new size would raise, in this same layout, the ScrollViewer's extent change and,
+  // where the view is clamped to a shorter content, its view change, and both sync the rows (rendering the ones that
+  // come into view) and call onScroll. The queued reposition that cellResized scheduled sizes the content, renders the
+  // rows that came into view and recycles the ones that left it.
+  trace("rows moved in a layout pass");
+  for (auto& [index, cell] : _active) {
+    if (index < _snapshot->count()) {
+      placeCell(*cell, index, rowStart(index), *_snapshot);
+    }
+  }
+  ++listStats.rowsMovedInLayoutRequests;
 }
 
 // ------------------------------------------------------------------------------------------- Scrolling
@@ -2142,6 +2179,9 @@ bool HybridListView::bindUntilViewportFilled(const std::shared_ptr<list::Snapsho
 
 // ------------------------------------------------------------------------------------------- Cells
 double HybridListView::bind(Cell& cell, size_t index, const std::shared_ptr<list::Snapshot>& held) {
+  if (LayoutRequests::isRunning()) {
+    ++listStats.bindsInLayoutRequests;
+  }
   _binding = &cell;
   struct Reset {
     Cell*& binding;
@@ -2185,10 +2225,22 @@ double HybridListView::bind(Cell& cell, size_t index, const std::shared_ptr<list
     ++listStats.binds;
     // Copied: the render may clear the data source.
     auto renderer = *_renderer;
+    bool rendered = true;
     try {
       renderer.callSync(cell.id, std::static_pointer_cast<HybridViewSpec>(cell.view), itemId, static_cast<double>(index));
     } catch (...) {
+      rendered = false;
       reportError();
+    }
+    if (rendered) {
+      cell.retriedAfterError = false;
+    } else if (!cell.retriedAfterError) {
+      // The cell does not show the row recorded for it: React refuses a render while it commits (XAML can lay out inside a
+      // commit, and the ScrollViewer's events that layout raises sync the rows), or the render threw. Bound again by a
+      // fill, after the current task; once, so a render that throws every time does not run on every turn.
+      cell.retriedAfterError = true;
+      cell.stale = true;
+      scheduleFill();
     }
     if (renderCost > 0) {
       const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(renderCost);
@@ -2247,6 +2299,8 @@ void HybridListView::recycle(const std::shared_ptr<Cell>& cell) {
   }
   cell->pooled = true;
   cell->stale = false;
+  // The next row it shows gets its own retry: a refused render of that row must not be left on screen for good.
+  cell->retriedAfterError = false;
   cell->itemId.reset();
   cell->index.reset();
   cell->version.reset();
@@ -2755,6 +2809,7 @@ HybridListView::Stats HybridListView::stats() {
   auto stats = listStats;
   stats.cellsCreated = cellsCreated.load();
   stats.cellsLive = cellsLive.load();
+  stats.errorsReported = errorsReported.load();
   return stats;
 }
 

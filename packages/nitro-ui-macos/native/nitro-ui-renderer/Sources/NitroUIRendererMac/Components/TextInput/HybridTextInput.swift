@@ -52,7 +52,7 @@ final class HybridTextInput: HybridTextInputSpec {
     set {
       guard view.placeholder != newValue else { return }
       view.placeholder = newValue
-      invalidateLayout()
+      contentSizeChanged()
     }
   }
 
@@ -73,7 +73,7 @@ final class HybridTextInput: HybridTextInputSpec {
     compositionStartText = nil
     replaceText(text: text)
     lastChange = Self.getChange(for: view)
-    invalidateLayout()
+    contentSizeChanged()
   }
 
   func setOnBeforeTextChange(callback: (any Callback<TextInputEdit, String>)?) throws {
@@ -187,8 +187,8 @@ final class HybridTextInput: HybridTextInputSpec {
     })
   }
 
-  private func invalidateLayout() {
-    layoutNode.markDirty()
+  private func contentSizeChanged() {
+    invalidateLayout()
     let currentListeners = Array(layoutListeners.values)
     for listener in currentListeners {
       do {
@@ -223,7 +223,7 @@ final class HybridTextInput: HybridTextInputSpec {
       emit(change, to: selectionListeners)
     }
     if change.text != previousChange.text {
-      invalidateLayout()
+      contentSizeChanged()
     }
     if view.currentMarkedRange == nil, let pendingText {
       self.pendingText = nil

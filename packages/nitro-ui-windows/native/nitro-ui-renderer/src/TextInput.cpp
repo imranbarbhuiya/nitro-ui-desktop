@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 
 namespace margelo::nitro::renderer {
 
@@ -14,6 +15,9 @@ using winrt::Windows::Foundation::Size;
 namespace controls = mux::Controls;
 
 namespace {
+
+/** HybridTextInput::setLaysOutOnSetText. UI thread only. */
+bool laysOutOnSetText = false;
 
 /** `\r\n` and lone `\r` as `\n`: the line breaks JS sees. Each stays one UTF-16 unit, so ranges line up. */
 std::string normalized(std::string text) {
@@ -51,6 +55,51 @@ void centerTextParts(const mux::DependencyObject& parent) {
   }
 }
 
+/** The template part of a TextBox with this name, once its template is applied; null before. */
+mux::FrameworkElement templatePart(const mux::DependencyObject& parent, std::wstring_view name) {
+  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
+  for (int32_t index = 0; index < count; ++index) {
+    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
+    if (const auto element = child.try_as<mux::FrameworkElement>(); element != nullptr && element.Name() == name) {
+      return element;
+    }
+    if (auto found = templatePart(child, name)) {
+      return found;
+    }
+  }
+  return nullptr;
+}
+
+/**
+ Keeps a multiline input's placeholder on one line, cut with an ellipsis, as iOS draws it (a one-line label over the
+ text view) and measures it (one line). WinUI wraps it with the text, and a wrapped placeholder taller than the empty
+ input would be clipped.
+ */
+void placeholderOnOneLine(const controls::TextBox& box) {
+  const auto part = templatePart(box, L"PlaceholderTextContentPresenter");
+  if (const auto text = part.try_as<controls::TextBlock>()) {
+    text.TextWrapping(mux::TextWrapping::NoWrap);
+    text.TextTrimming(mux::TextTrimming::CharacterEllipsis);
+  } else if (const auto presenter = part.try_as<controls::ContentPresenter>()) {
+    presenter.TextWrapping(mux::TextWrapping::NoWrap);
+  }
+}
+
+/** The TextBox's scroll area (template part ContentElement), once its template is applied; null before. */
+controls::ScrollViewer contentElement(const mux::DependencyObject& parent) {
+  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
+  for (int32_t index = 0; index < count; ++index) {
+    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
+    if (const auto scroller = child.try_as<controls::ScrollViewer>(); scroller != nullptr && scroller.Name() == L"ContentElement") {
+      return scroller;
+    }
+    if (auto found = contentElement(child)) {
+      return found;
+    }
+  }
+  return nullptr;
+}
+
 /** The TextBox's text as JS sees it: the TextBox stores each line break as `\r`. */
 std::string fromBox(const winrt::hstring& text) {
   auto utf8 = toUtf8(text);
@@ -75,7 +124,37 @@ struct TextHandlers {
   controls::TextBox::TextCompositionStarted_revoker compositionStarted;
   controls::TextBox::TextCompositionChanged_revoker compositionChanged;
   controls::TextBox::TextCompositionEnded_revoker compositionEnded;
+  /**
+   A multiline input's scroll area, whose text the input measures (measure), and its callbacks: ExtentHeight asks for a
+   pass when the text grows past the height held, ViewportWidth when the text area gets a new width (measure).
+   */
+  mux::FrameworkElement::Loaded_revoker loaded;
+  controls::ScrollViewer content{nullptr};
+  int64_t extentCallback = 0;
+  int64_t viewportCallback = 0;
+
+  TextHandlers() = default;
+  TextHandlers(const TextHandlers&) = delete;
+  TextHandlers& operator=(const TextHandlers&) = delete;
+  ~TextHandlers() {
+    if (content != nullptr) {
+      content.UnregisterPropertyChangedCallback(controls::ScrollViewer::ExtentHeightProperty(), extentCallback);
+      content.UnregisterPropertyChangedCallback(controls::ScrollViewer::ViewportWidthProperty(), viewportCallback);
+    }
+  }
 };
+
+/** A multiline input's scroll area (the TextBox's template part ContentElement), once found; null otherwise. */
+controls::ScrollViewer textArea(const NativeElement& native) {
+  const auto* handlers = static_cast<const TextHandlers*>(native.extension.get());
+  return handlers != nullptr ? handlers->content : nullptr;
+}
+
+/** The text laid out inside a multiline input's scroll area, which the input measures for its height; null until then. */
+mux::UIElement textView(const NativeElement& native) {
+  const auto area = textArea(native);
+  return area == nullptr ? nullptr : area.Content().try_as<mux::UIElement>();
+}
 
 } // namespace
 
@@ -125,6 +204,24 @@ NLSize HybridTextInput::measure(void* context, float width, NLConstraintMode wid
   } else if (widthMode == NLMeasureAtMost && std::isfinite(width)) {
     resultWidth = std::min(resultWidth, width);
   }
+  if (self->_multiline) {
+    // A multiline TextBox animates its height toward its text, so its own measure trails the text by a few frames, and
+    // its scroll area's extent is never less than its viewport. The text itself is measured instead, at the width it
+    // has on screen, without a height limit. A new width on screen asks for another pass (attachHandlers): the extent
+    // alone would not when the text gets shorter, as it stays at the height held.
+    if (auto text = textView(*self->_native)) {
+      const auto padding = box.Padding();
+      const auto border = box.BorderThickness();
+      double textWidth = textArea(*self->_native).ViewportWidth();
+      if (textWidth <= 0) {
+        textWidth = std::isfinite(availableWidth) ? availableWidth - padding.Left - padding.Right - border.Left - border.Right : infinity;
+      }
+      text.InvalidateMeasure();
+      text.Measure(Size{static_cast<float>(std::max(textWidth, 0.0)), infinity});
+      const double chrome = padding.Top + padding.Bottom + border.Top + border.Bottom;
+      resultHeight = static_cast<float>(std::max(self->_ownMinHeight.value_or(box.MinHeight()), chrome + text.DesiredSize().Height));
+    }
+  }
   if (heightMode == NLMeasureExactly) {
     resultHeight = height;
   } else if (heightMode == NLMeasureAtMost && std::isfinite(height)) {
@@ -154,7 +251,7 @@ void HybridTextInput::setPlaceholder(const std::optional<std::string>& placehold
   _placeholder = placeholder;
   // The TextBox's automation peer names the field after its placeholder when it has no other name.
   _native->textBox.PlaceholderText(toHString(placeholder.value_or("")));
-  invalidateLayout();
+  contentSizeChanged();
 }
 
 bool HybridTextInput::getIsFocused() {
@@ -166,6 +263,12 @@ void HybridTextInput::setIsUserInteractionEnabled(bool enabled) {
   // Not just unclickable: neither the keyboard nor UI Automation edits it either.
   _native->textBox.IsReadOnly(!enabled);
   _native->textBox.IsTabStop(enabled);
+}
+
+void HybridTextInput::setBorderWidth(const std::optional<double>& borderWidth) {
+  WinView::setBorderWidth(borderWidth);
+  // The TextBox's height held to the frame leaves room for the border: a new border alone changes no frame.
+  holdHeightToFrame();
 }
 
 TextInputChange HybridTextInput::snapshot() {
@@ -193,7 +296,14 @@ void HybridTextInput::setText(const std::string& text) {
   replaceText(value);
   _knownText = value;
   _knownSelection = getSelectedTextRange();
-  invalidateLayout();
+  contentSizeChanged();
+  if (laysOutOnSetText) {
+    _native->textBox.UpdateLayout();
+  }
+}
+
+void HybridTextInput::setLaysOutOnSetText(bool laysOut) {
+  laysOutOnSetText = laysOut;
 }
 
 void HybridTextInput::replaceText(const std::string& text, std::optional<int32_t> caret) {
@@ -320,8 +430,9 @@ void HybridTextInput::emitSelection() {
   }
 }
 
-void HybridTextInput::invalidateLayout() {
-  NLMarkDirty(node());
+void HybridTextInput::contentSizeChanged() {
+  // NitroUI 0.6 lays an input out from native code: JS no longer asks for a pass when its listeners fire.
+  invalidateLayout();
   auto listeners = *_layoutListeners;
   for (auto& [id, listener] : listeners) {
     try {
@@ -335,6 +446,24 @@ void HybridTextInput::invalidateLayout() {
 // ------------------------------------------------------------------------------------------- native edits
 void HybridTextInput::frameChanged() {
   attachHandlers();
+  holdHeightToFrame();
+}
+
+void HybridTextInput::holdHeightToFrame() {
+  // Only once the input measures its text itself (measure): held, the TextBox measures as tall as its frame.
+  if (!_multiline || textView(*_native) == nullptr) {
+    return;
+  }
+  auto box = _native->textBox;
+  if (!_ownMinHeight.has_value()) {
+    _ownMinHeight = box.MinHeight();
+  }
+  const auto border = _native->surface.BorderThickness();
+  const double height = std::max(*_ownMinHeight, static_cast<double>(frame().height) - border.Top - border.Bottom);
+  if (box.MinHeight() != height || box.MaxHeight() != height) {
+    box.MinHeight(height);
+    box.MaxHeight(height);
+  }
 }
 
 void HybridTextInput::attachHandlers() {
@@ -364,6 +493,34 @@ void HybridTextInput::attachHandlers() {
       input->textChanged();
     }
   });
+  if (_multiline) {
+    // The text is laid out in XAML's layout pass, after the change that asked for a pass: its height asks again when it
+    // changes, in the same layout pass. Not the layout listeners: this can run inside a React commit (a synchronous
+    // layout), where JS must not be called.
+    std::weak_ptr<TextHandlers> weakHandlers = handlers;
+    const auto watch = [self, weakHandlers](const controls::TextBox& box) {
+      auto watched = weakHandlers.lock();
+      if (watched == nullptr || watched->content != nullptr) {
+        return;
+      }
+      watched->content = contentElement(box);
+      if (auto input = self(); input != nullptr && watched->content != nullptr) {
+        input->holdHeightToFrame();
+      }
+      if (watched->content != nullptr) {
+        placeholderOnOneLine(box);
+        const auto askForPass = [self](auto&&, auto&&) {
+          if (auto input = self()) {
+            input->invalidateLayout();
+          }
+        };
+        watched->extentCallback = watched->content.RegisterPropertyChangedCallback(controls::ScrollViewer::ExtentHeightProperty(), askForPass);
+        watched->viewportCallback = watched->content.RegisterPropertyChangedCallback(controls::ScrollViewer::ViewportWidthProperty(), askForPass);
+      }
+    };
+    handlers->loaded = box.Loaded(winrt::auto_revoke, [watch](const winrt::Windows::Foundation::IInspectable& sender, auto&&) { watch(sender.as<controls::TextBox>()); });
+    watch(box);
+  }
   handlers->selection = box.SelectionChanged(winrt::auto_revoke, [self](auto&&, auto&&) {
     if (auto input = self()) {
       input->selectionChanged();
@@ -431,7 +588,7 @@ void HybridTextInput::textChanged() {
     return;
   }
   _knownText = text;
-  invalidateLayout();
+  contentSizeChanged();
   if (!_composing) {
     emitText();
     return;
@@ -494,7 +651,7 @@ void HybridTextInput::compositionChanged(int32_t start, int32_t length) {
     // The keystroke's text change, whose TextChanged has not come yet: reported now, with this range; TextChanged then
     // finds nothing new.
     _knownText = text;
-    invalidateLayout();
+    contentSizeChanged();
     _compositionTextPending = true;
   }
   if (_compositionTextPending) {

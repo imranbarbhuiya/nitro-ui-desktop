@@ -17,6 +17,7 @@ extension SelfTestRunner {
     runOpenURLBufferCheck()
     await runSplitToolbarChecks(window: window, contentView: contentView)
     await runStackFixtureChecks(window: window, contentView: contentView)
+    await runStackSheetFixtureChecks(window: window, contentView: contentView)
     await runReopenedWindowRejoinsSceneCheck()
     // Replaces the main window, so it runs last.
     await runReloadKeepsWindowCheck()
@@ -152,6 +153,56 @@ extension SelfTestRunner {
       (object["routes"] as? [String: [String]]) ?? [:],
       (object["keyPresses"] as? [String: Int]) ?? [:]
     )
+  }
+
+  private func navFixImageRequests() -> Int {
+    guard let json = evalJS("globalThis.__nitroNavigationFixesBridge.snapshot()"),
+          let data = json.data(using: .utf8),
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      return -1
+    }
+    return (object["imageRequests"] as? Int) ?? -1
+  }
+
+  /// An image on a tab that is hidden keeps its bitmap and does not load again when the tab returns, and one that
+  /// React deletes while its tab is hidden lets the bitmap go. Leaves the second tab shown.
+  private func runHiddenScreenImageChecks(window: NSWindow) async {
+    func hasBitmap(_ view: NSView) -> Bool {
+      collectLayers(view.layer).contains { $0.contents != nil }
+    }
+    await navFixRun("showSecondTab")
+    let found = await waitFor { () -> NSView? in
+      guard let root = window.contentView else { return nil }
+      return self.allSubviews(in: root).first {
+        String(describing: type(of: $0)) == "NitroImageView" && hasBitmap($0)
+      }
+    }
+    guard let imageView = found else {
+      record("navFix.hiddenScreenImage.found", passed: false, detail: "No image with a bitmap on the second tab")
+      return
+    }
+    let requestsWhenShown = navFixImageRequests()
+
+    await navFixRun("showThirdTab")
+    let keptWhileHidden = imageView.window == nil && hasBitmap(imageView)
+    await navFixRun("showSecondTab")
+    let requestsAfterReturn = navFixImageRequests()
+    record(
+      "navFix.hiddenScreenImageKeepsBitmap",
+      passed: keptWhileHidden && requestsWhenShown == 1 && requestsAfterReturn == 1 && hasBitmap(imageView),
+      detail: "keptWhileHidden=\(keptWhileHidden) requests=\(requestsWhenShown)->\(requestsAfterReturn) shownAgain=\(hasBitmap(imageView))"
+    )
+
+    await navFixRun("showThirdTab")
+    let bitmapBeforeDelete = hasBitmap(imageView)
+    await navFixRun("secondRemoveImage")
+    let released = await waitUntil { !hasBitmap(imageView) }
+    record(
+      "navFix.imageDeletedOnHiddenScreenReleasesBitmap",
+      passed: bitmapBeforeDelete && released && imageView.window == nil,
+      detail: "bitmapBeforeDelete=\(bitmapBeforeDelete) released=\(released)"
+    )
+    await navFixRun("showSecondTab")
   }
 
   private func navFixRun(_ action: String) async {
@@ -399,6 +450,8 @@ extension SelfTestRunner {
       detail: "presses=\(escapePresses) routes=\(navFixSnapshot().routes["second"] ?? [])"
     )
 
+    await runHiddenScreenImageChecks(window: window)
+
     // A one-screen stack wrapping a split leaves the toolbar to the split.
     await navFixRun("showThirdTab")
     await sleepMs(200)
@@ -483,10 +536,14 @@ extension SelfTestRunner {
     let quitPolicy = delegate.shouldTerminateAfterLastWindowClosedHandler
     // A reload closes the only window; with this policy that used to quit the app.
     delegate.shouldTerminateAfterLastWindowClosedHandler = { true }
-    original.setFrame(
-      NSRect(x: original.frame.minX + 37, y: original.frame.minY - 23, width: 810, height: 590),
-      display: true
-    )
+    var moved = NSRect(x: original.frame.minX + 37, y: original.frame.minY - 23, width: 810, height: 590)
+    // A window that hangs off the screen is put back on it when it is shown again, so the frame to keep is inside
+    // the screen wherever the window was before, such as after a drag to the screen's edge.
+    if let visible = (original.screen ?? NSScreen.main)?.visibleFrame {
+      moved.origin.x = max(visible.minX, min(moved.minX, visible.maxX - moved.width))
+      moved.origin.y = max(visible.minY, min(moved.minY, visible.maxY - moved.height))
+    }
+    original.setFrame(moved, display: true)
     let expected = original.frame
     delegate.reloadRuntime()
     // A Debug reload evaluates the whole bundle again, so it gets five seconds.

@@ -8,7 +8,7 @@
 //
 //   { "path": ["WebSocket - Close", "close() fires the closed listener"], "reason": "..." }
 //
-// At NitroUI 0.5.0 all 185 tests pass on macOS, so nothing is skipped.
+// At NitroUI 0.6.1 all 189 tests pass on macOS, so nothing is skipped.
 {
   "skip": []
 }

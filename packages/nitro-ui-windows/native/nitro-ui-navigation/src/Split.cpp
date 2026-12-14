@@ -4,6 +4,7 @@
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSplit.hpp>
+#include <NitroUIRenderer/HandlerOwner.hpp>
 #include <algorithm>
 #include <atomic>
 #include <limits>
@@ -178,7 +179,7 @@ struct SplitNative {
   /** Where focus was parked while the remembered element was hidden: it goes back only from there (or from nowhere). */
   winrt::weak_ref<mux::UIElement> parkedFocus;
   /** Cleared by `~HybridNavigationSplit` (any thread), so handlers stop reaching the view. */
-  std::atomic<HybridNavigationSplit*> owner{nullptr};
+  renderer::HandlerOwner<HybridNavigationSplit> owner;
 
   ~SplitNative() {
     if (detail != nullptr && pointerPressed != nullptr) {
@@ -314,7 +315,7 @@ HybridNavigationSplit::HybridNavigationSplit()
       _displayModeListeners(std::make_shared<std::map<int, Callback<void(SplitDisplayMode)>>>()),
       _inspectorHiddenListeners(std::make_shared<std::map<int, Callback<void()>>>()) {
   auto state = std::make_shared<SplitNative>();
-  state->owner = this;
+  state->owner.set(this);
   setFillsAvailableSize(true);
 
   auto outer = mux::Markup::XamlReader::Load(kMarkup).as<controls::Grid>();
@@ -348,7 +349,7 @@ HybridNavigationSplit::HybridNavigationSplit()
 
   auto* raw = state.get();
   const auto guarded = [raw](auto&& action) {
-    if (auto* self = raw->owner.load()) {
+    if (auto self = raw->owner.lock()) {
       try {
         action(*self);
       } catch (...) {
@@ -418,7 +419,7 @@ HybridNavigationSplit::HybridNavigationSplit()
 HybridNavigationSplit::~HybridNavigationSplit() {
   // Any thread, before ~WinView hands the XAML to the UI thread. The inspector's sheet goes with its own deleter.
   if (_native != nullptr && _native->extension != nullptr) {
-    std::static_pointer_cast<SplitNative>(_native->extension)->owner = nullptr;
+    std::static_pointer_cast<SplitNative>(_native->extension)->owner.clear();
   }
 }
 

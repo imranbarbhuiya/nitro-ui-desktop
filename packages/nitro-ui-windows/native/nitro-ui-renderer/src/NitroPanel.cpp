@@ -1,3 +1,4 @@
+#include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
 #include "SheetHost.hpp"
 #include <NitroUIRenderer/WinView.hpp>
@@ -102,6 +103,9 @@ float finiteOr(float value, float fallback) {
 namespace winrt::NitroWin::implementation {
 
 Size NitroPanel::MeasureOverride(Size const& availableSize) {
+  // The passes native views asked for (WinView::invalidateLayout) run here, before this frame's layout reads the frames
+  // they apply. Nothing to do when none did.
+  margelo::nitro::renderer::LayoutRequests::runFromLayout();
   auto* view = owner.load();
   if (view == nullptr) {
     return {0, 0};

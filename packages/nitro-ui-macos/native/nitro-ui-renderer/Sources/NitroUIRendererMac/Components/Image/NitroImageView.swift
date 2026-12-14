@@ -26,6 +26,7 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
 
   var image: NSImage? {
     didSet {
+      contentIsStale = false
       // A recycled view that gets the cached image it already shows keeps it as it is.
       guard image !== oldValue else { return }
       updateDisplayedImage()
@@ -145,18 +146,49 @@ public final class NitroImageView: FlippedView, ShadowContentHost {
     updateImageLayerFrame()
   }
 
+  // A screen that is covered or on another tab leaves the window with its
+  // hierarchy intact and can return in the next frame. Its bitmap stays, so the
+  // view does not draw empty while the image loads again.
+  private var isOnHiddenScreen: Bool {
+    var ancestor: NSView? = self
+    while let view = ancestor {
+      if view.nextResponder is NSViewController { return true }
+      ancestor = view.superview
+    }
+    return false
+  }
+  private var keptContentWhileHidden = false
+
+  /// Set once the view is disposed while on screen: its bitmap goes when it leaves the window.
+  var releasesContentWhenHidden = false
+
+  /// The bitmap no longer matches what the view should show, so the view asks again when it returns.
+  func invalidateKeptContent() {
+    contentIsStale = true
+  }
+  private var contentIsStale = false
+
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     updateShadowRasterizationScale()
     updateDisplayedImage()
     do {
-      if window != nil {
+      if let window {
+        let scale = window.backingScaleFactor
+        let isCurrent = keptContentWhileHidden && !contentIsStale && image != nil
+          && bounds.size == attachedSize && scale == attachedScale
+        keptContentWhileHidden = false
+        contentIsStale = false
         attachedSize = bounds.size
-        attachedScale = window?.backingScaleFactor ?? 2
-        try delegate?.willShow()
+        attachedScale = scale
+        if !isCurrent { try delegate?.willShow() }
+      } else if isOnHiddenScreen && !releasesContentWhenHidden {
+        keptContentWhileHidden = true
       } else {
+        keptContentWhileHidden = false
         attachedScale = 0
         try delegate?.willHide()
+        if releasesContentWhenHidden { image = nil }
       }
     } catch {
       UIErrorHandler.report(error)

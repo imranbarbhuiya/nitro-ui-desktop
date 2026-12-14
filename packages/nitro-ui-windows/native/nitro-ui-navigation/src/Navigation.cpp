@@ -5,6 +5,7 @@
 #include <NitroUINavigation/HybridNavigationSplit.hpp>
 #include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUINavigation/HybridNavigationTabs.hpp>
+#include <NitroUIRenderer/HandlerOwner.hpp>
 #include <atomic>
 
 namespace margelo::nitro::navigation {
@@ -131,7 +132,7 @@ struct TabsNative {
   controls::SelectorBar::SelectionChanged_revoker selectionChanged;
   mux::FrameworkElement::SizeChanged_revoker contentSizeChanged;
   /** Cleared by `~HybridNavigationTabs` (any thread), so handlers stop reaching the view. */
-  std::atomic<HybridNavigationTabs*> owner{nullptr};
+  renderer::HandlerOwner<HybridNavigationTabs> owner;
 };
 
 TabsNative& tabsNative(renderer::NativeElement& native) {
@@ -142,7 +143,7 @@ TabsNative& tabsNative(renderer::NativeElement& native) {
 
 HybridNavigationTabs::HybridNavigationTabs() : WinView(Kind::Container), _listeners(std::make_shared<std::map<int, Callback<void(double)>>>()) {
   auto state = std::make_shared<TabsNative>();
-  state->owner = this;
+  state->owner.set(this);
   auto panel = _native->panel;
   setFillsAvailableSize(true);
 
@@ -168,7 +169,7 @@ HybridNavigationTabs::HybridNavigationTabs() : WinView(Kind::Container), _listen
 
   auto* raw = state.get();
   state->selectionChanged = bar.SelectionChanged(winrt::auto_revoke, [raw](controls::SelectorBar const& sender, auto&&) {
-    auto* self = raw->owner.load();
+    auto self = raw->owner.lock();
     if (self == nullptr || self->_programmaticUpdates > 0) {
       return;
     }
@@ -184,7 +185,7 @@ HybridNavigationTabs::HybridNavigationTabs() : WinView(Kind::Container), _listen
     }
   });
   state->contentSizeChanged = panel.SizeChanged(winrt::auto_revoke, [raw](auto&&, mux::SizeChangedEventArgs const& args) {
-    if (auto* self = raw->owner.load()) {
+    if (auto self = raw->owner.lock()) {
       self->contentSizeChanged(args.NewSize().Width, args.NewSize().Height);
     }
   });
@@ -198,10 +199,10 @@ HybridNavigationTabs::HybridNavigationTabs() : WinView(Kind::Container), _listen
 }
 
 HybridNavigationTabs::~HybridNavigationTabs() {
-  // Runs on whatever thread finalizes the view, before ~WinView hands the XAML to the UI thread: an atomic store, so the
-  // bar's handlers stop reaching this object while the XAML waits for its release.
+  // Runs on whatever thread finalizes the view, before ~WinView hands the XAML to the UI thread: the bar's handlers stop
+  // reaching this object while the XAML waits for its release, and one running now finishes first (HandlerOwner).
   if (_native != nullptr && _native->extension != nullptr) {
-    std::static_pointer_cast<TabsNative>(_native->extension)->owner = nullptr;
+    std::static_pointer_cast<TabsNative>(_native->extension)->owner.clear();
   }
 }
 

@@ -18,6 +18,7 @@
 // Prints `SELF_TEST_RESULT:` and a JSON report (also written to NITRO_WINDOWS_SELF_TEST_OUTPUT when set), then exits
 // 0 when every check passed and 2 otherwise. NITRO_WINDOWS_SELF_TEST_SCREENSHOTS=<directory> saves light and dark
 // screenshots rendered in-process.
+#include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include "SheetHost.hpp"
@@ -30,6 +31,7 @@
 #include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUINetworking/NetworkingDiagnostics.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
+#include <NitroUIRenderer/HybridContainerView.hpp>
 #include <NitroUIRenderer/HybridFonts.hpp>
 #include <NitroUIRenderer/HybridImageLoader.hpp>
 #include <NitroUIRenderer/HybridImageView.hpp>
@@ -924,6 +926,24 @@ PointerScript pointerScript(POINTER_INPUT_TYPE type, const std::vector<POINT>& c
   return script;
 }
 
+/** An image loader of the app's own (not the built-in one): counts the views it was asked to load and to let go of. */
+class CountingImageLoader final : public margelo::nitro::renderer::HybridImageLoaderSpec {
+public:
+  size_t requests = 0;
+  size_t drops = 0;
+
+  margelo::nitro::Promise<std::shared_ptr<margelo::nitro::renderer::HybridImageSpec>> loadImage() override {
+    return margelo::nitro::Promise<std::shared_ptr<margelo::nitro::renderer::HybridImageSpec>>::rejected(
+        std::make_exception_ptr(std::runtime_error("CountingImageLoader loads nothing")));
+  }
+  void requestImage(const std::shared_ptr<margelo::nitro::renderer::HybridImageViewSpec>&) override {
+    ++requests;
+  }
+  void dropImage(const std::shared_ptr<margelo::nitro::renderer::HybridImageViewSpec>&) override {
+    ++drops;
+  }
+};
+
 /** What the self-test's teardown hook saw of the decodes waiting for memory (`checkFactoryInFlight`). */
 struct FactoryTeardown {
   std::atomic<bool> armed{false};
@@ -974,6 +994,13 @@ public:
         {"linkLaunch", [this](Done done) { checkLinkLaunch(std::move(done)); }},
         {"scroll", [this](Done done) { checkScroll(std::move(done)); }},
         {"input", [this](Done done) { checkInput(std::move(done)); }},
+        {"inputSelfSizing", [this](Done done) { checkInputSelfSizing(std::move(done)); }},
+        {"inputSelfSizingEffect", [this](Done done) {
+           checkInputSelfSizingEndClear(0, false, [this, done] {
+             checkInputSelfSizingEndClear(0, true, [this, done] { checkInputSelfSizingEndClear(1, true, done); });
+           });
+         }},
+        {"inputFit", [this](Done done) { checkInputFit(std::move(done)); }},
         {"keys", [this](Done done) { checkKeys(std::move(done)); }},
         {"gestures", [this](Done done) { checkGestures(std::move(done)); }},
         {"nesting", [this](Done done) { checkNesting(std::move(done)); }},
@@ -995,6 +1022,7 @@ public:
         {"stackSheet", [this](Done done) { checkStackSheet(std::move(done)); }},
         {"stackSheetLightDismiss", [this](Done done) { checkStackSheetLightDismiss(std::move(done)); }},
         {"stackSheetsStacked", [this](Done done) { checkStackSheetsStacked(std::move(done)); }},
+        {"stackFirstState", [this](Done done) { checkStackFirstState(std::move(done), 1); }},
         {"stackSheetEscapeTyping", [this](Done done) { checkStackSheetEscapeTyping(std::move(done)); }},
         {"stackHeldEscape", [this](Done done) { checkStackHeldEscape(std::move(done)); }},
         {"stackHeldAltLeft", [this](Done done) { checkStackHeldAltLeft(std::move(done)); }},
@@ -1056,6 +1084,7 @@ public:
         {"listStaleFinalBeforeKey", [this](Done done) { checkListStaleFinalBeforeKey(std::move(done)); }},
         {"listKeyWithoutMotion", [this](Done done) { checkListKeyWithoutMotion(std::move(done)); }},
         {"listUnmountMidGesture", [this](Done done) { checkListUnmountMidGesture(std::move(done)); }},
+        {"listUnmountMidPull", [this](Done done) { checkListUnmountMidPull(std::move(done)); }},
         {"listReparentSameTurn", [this](Done done) { checkListReparentSameTurn(std::move(done)); }},
         {"listPageUpToStart", [this](Done done) { checkListPageUpToStart(std::move(done)); }},
         {"listNotchChanges", [this](Done done) { checkListNotchChanges(std::move(done)); }},
@@ -2087,7 +2116,8 @@ private:
    Injects `script` a frame every 16 ms, then `done` with when each frame went out. Injects nothing where another window
    covers ours; if one comes over it partway, the contacts lift where they are and the outcome is Covered.
    */
-  void inject(PointerScript script, std::function<void(Injection)> done) {
+  /** `sent`, if given, is called after each frame went out with how many have. */
+  void inject(PointerScript script, std::function<void(Injection)> done, std::function<void(size_t)> sent = {}) {
     const HWND window = AppHost::rootWindow()->native().hwnd;
     for (const auto& point : script.points) {
       if (!pointReachesWindow(point, window)) {
@@ -2101,11 +2131,11 @@ private:
       done({Injection::Outcome::Failed, format("CreateSyntheticPointerDevice failed (%lu)", GetLastError()), {}});
       return;
     }
-    injectFrame(device, std::make_shared<PointerScript>(std::move(script)), std::make_shared<Injection>(), 0, std::move(done));
+    injectFrame(device, std::make_shared<PointerScript>(std::move(script)), std::make_shared<Injection>(), 0, std::move(done), std::move(sent));
   }
 
   void injectFrame(HSYNTHETICPOINTERDEVICE device, std::shared_ptr<PointerScript> script, std::shared_ptr<Injection> injection, size_t index,
-                   std::function<void(Injection)> done) {
+                   std::function<void(Injection)> done, std::function<void(size_t)> sent) {
     const HWND window = AppHost::rootWindow()->native().hwnd;
     auto& frame = script->frames[index];
     for (const auto& info : frame) {
@@ -2125,13 +2155,16 @@ private:
       return;
     }
     injection->sent.push_back(clockMs());
+    if (sent) {
+      sent(index + 1);
+    }
     if (index + 1 == script->frames.size()) {
       DestroySyntheticPointerDevice(device);
       done(*injection);
       return;
     }
-    AppHost::after(16, [this, device, script, injection, index, done = std::move(done)]() mutable {
-      injectFrame(device, script, injection, index + 1, std::move(done));
+    AppHost::after(16, [this, device, script, injection, index, done = std::move(done), sent = std::move(sent)]() mutable {
+      injectFrame(device, script, injection, index + 1, std::move(done), std::move(sent));
     });
   }
 
@@ -3773,6 +3806,46 @@ private:
                      });
                    });
                  });
+    });
+  }
+
+  /**
+   A stack whose first state already has its modal screen over the home screen, as a deep link (`mode` 1) or a restored
+   state (`mode` 2) gives it: its sheet opens once the stack is in a window (it is not when the screens arrive), over the
+   home screen. Then the restored run, with the state the first run saved.
+   */
+  void checkStackFirstState(Done done, int mode) {
+    const size_t sheetsBefore = SheetHost::openCount();
+    const double presented = probeNumber("firstState.presented");
+    const auto error = actInJs("stackFirstState", {static_cast<double>(mode)});
+    const auto opened = [sheetsBefore, presented] {
+      auto sheet = anyLabel("First-state sheet content");
+      return probeNumber("firstState.presented") > presented && SheetHost::openCount() == sheetsBefore + 2 && sheet != nullptr && !hiddenInTree(*sheet) &&
+             anyLabel("First-state home") != nullptr && probeString("firstState.routes") == "FirstHome,FirstSheet";
+    };
+    waitUntil(opened, [this, done, mode, sheetsBefore, error](bool met) {
+      const bool restored = probeNumber("firstState.restored") == 1;
+      record(mode == 1 ? "stack: a first state of [Home, Sheet] from a deep link opens the modal sheet over the home screen"
+                       : "stack: a first state of [Home, Sheet] restored from a saved state opens the modal sheet over the home screen",
+             met && error.empty() && restored == (mode == 2),
+             format("routes %s, sheets %zu -> %zu, restored %s; sheet content %s, home %s", probeString("firstState.routes").c_str(), sheetsBefore,
+                    SheetHost::openCount(), restored ? "yes" : "no",
+                    anyLabel("First-state sheet content") == nullptr ? "missing" : (hiddenInTree(*anyLabel("First-state sheet content")) ? "hidden" : "shown"),
+                    anyLabel("First-state home") == nullptr ? "missing" : (hiddenInTree(*anyLabel("First-state home")) ? "hidden" : "shown")) +
+                 error + waited(met));
+      const double dismissed = probeNumber("firstState.dismissed");
+      actInJs("stackFirstStateClose", {});
+      waitUntil([sheetsBefore, dismissed] { return probeNumber("firstState.dismissed") > dismissed && SheetHost::openCount() == sheetsBefore && SheetHost::transitionCount() == 0; },
+                [this, done, mode, sheetsBefore](bool closed) {
+                  if (!closed) {
+                    record("stack: the first-state stack and its sheet close", false, format("%zu sheets open, %zu before", SheetHost::openCount(), sheetsBefore));
+                  }
+                  if (mode == 1) {
+                    checkStackFirstState(done, 2);
+                  } else {
+                    done();
+                  }
+                });
     });
   }
 
@@ -5620,7 +5693,7 @@ private:
         });
   }
 
-  // Upstream's list-scroll-offset harness tests (v0.5.0), as the behaviour spec of onScroll after anchor jumps. The
+  // Upstream's list-scroll-offset harness tests (v0.6.1, the same expectations as v0.5.0), as the behaviour spec of onScroll after anchor jumps. The
   // expected offsets and their tolerance (under half a point) are upstream's. Where the Windows port differs: the scene
   // is a list in the List tab next to the long list, not a harness root of its own; each test waits until the new list's
   // rows show before it moves the anchor; each expectation gets 5 s, not 3 s (the hosted runner is slower); "never below
@@ -8164,6 +8237,160 @@ private:
     });
   }
 
+  void checkListUnmountMidPull(Done done) {
+    // The scene list given a refresh control and then without it (its RefreshContainer kept, the rows held against its
+    // pull: holdRowsAgainstPull), a touch drag down at its top, and the list unmounted from JS while the finger is down
+    // and the pull has moved the content past WinUI's threshold and stopped. Then the finger lifts over the place where
+    // the list was, and the kept container asks for a refresh of a list no longer in the tree (the view is still alive
+    // until JS lets it go: refreshRequested calls nothing, the refresh control being away; once released, the handler's
+    // weak reference finds nothing). Nothing fails: no error reported from the list's handlers (a native one is only
+    // logged) and no console error, onRefresh not called natively or in JS, and a new scene list shows after it.
+    const std::string name = "list: a list without refreshControl unmounted during a touch pull at its top (the kept RefreshContainer pulling): nothing "
+                             "fails, onRefresh is not called, and a new list shows after it";
+    constexpr double kPulledAtLeast = 40;
+    sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
+      error += actInJs("listSceneRefresh", {1});
+      waitUntil([] { return listOfCount(302) != nullptr && inRefreshContainer(*listOfCount(302)) && listSettled(listOfCount(302)); },
+                [this, done, name, shown, error](bool wrapped) mutable {
+        error += actInJs("listSceneRefresh", {0});
+        waitUntil(
+            [] {
+              auto* list = listOfCount(302);
+              return list != nullptr && !inRefreshContainer(*list) && list->metrics().rowsHeldAgainstPull && listSettled(list);
+            },
+            [this, done, name, shown, wrapped, error](bool held) mutable {
+          auto* list = listOfCount(302);
+          if (list == nullptr) {
+            record(name, false, "no scene list; " + error);
+            done();
+            return;
+          }
+          list->scrollTo(0, false);
+          auto markers = pullMarkers(*list, static_cast<int>(pixels(std::max(120.0, list->metrics().pullSize + 20))), true);
+          waitUntil([markers] { return listOfCount(302) != nullptr && listSettled(listOfCount(302)) && pullMarkersShown(markers); },
+                    [this, done, name, shown, wrapped, held, error, markers](bool top) mutable {
+            auto* list = listOfCount(302);
+            if (list == nullptr || markers == nullptr) {
+              record(name, false, std::string(list == nullptr ? "no scene list; " : "no pull markers; ") + error);
+              done();
+              return;
+            }
+            struct Seen {
+              bool lifted = false;
+              bool unmounted = false;
+              double pulled = 0;
+              double last = std::numeric_limits<double>::quiet_NaN();
+              int steady = 0;
+              size_t framesSent = 0;
+              double pulledAtUnmount = 0;
+              std::string unmountError;
+              Injection injection;
+              // The list, alive until the record as if JS had not let it go yet: the request after the lift reaches it
+              // however soon the runtime collects what JS dropped.
+              std::shared_ptr<WinView> list;
+            };
+            auto seen = std::make_shared<Seen>();
+            seen->list = list->sharedView();
+            const auto stats = ListView::stats();
+            const double jsRefreshes = probeNumber("list.sceneRefreshes");
+            const double consoleErrors = probeNumber("console.errors");
+            const POINT from = plainRowPoint(*list, 0.5, 0.06, 0.2);
+            // Down to half the list's height below its bottom (the touch stays the list's), in the window: a 320-point
+            // list's own height pulls the content just short of WinUI's threshold.
+            RECT client{};
+            GetClientRect(AppHost::rootWindow()->native().hwnd, &client);
+            POINT bottom{0, client.bottom - static_cast<LONG>(pixels(8))};
+            ClientToScreen(AppHost::rootWindow()->native().hwnd, &bottom);
+            const LONG length = std::min(pointIn(*list, 0.5, 1.5).y, bottom.y) - from.y;
+            bringToFront();
+            // Down over 40 frames, then held still for 60 frames (about a second) before the lift.
+            constexpr size_t kMoveFrames = 40;
+            inject(
+                pointerScript(PT_TOUCH, {from}, {0, length}, 0, static_cast<int>(kMoveFrames), false, 60),
+                [seen](Injection injection) {
+                  seen->lifted = true;
+                  seen->injection = std::move(injection);
+                },
+                [seen](size_t sent) { seen->framesSent = sent; });
+            // Each frame until the lift: how far the content marker moved. Once it is past kPulledAtLeast and has not moved
+            // for 4 frames with the finger still (the press and every move frame sent: a stall in the move does not count),
+            // at the farthest the pull goes, the unmount: past WinUI's threshold, if the pull gets there, so that the kept
+            // container asks for a refresh after the lift.
+            auto poll = std::make_shared<std::function<void()>>();
+            std::weak_ptr<std::function<void()>> weakPoll = poll;
+            *poll = [this, weakPoll, seen, markers] {
+              if (seen->lifted || seen->unmounted) {
+                return;
+              }
+              const auto shot = printClient(AppHost::rootWindow()->native().hwnd);
+              const double pull = markerCentre(shot, markers->contentX, markers->top, markers->bottom) - markers->contentStart;
+              if (!std::isnan(pull)) {
+                seen->pulled = std::max(seen->pulled, pull);
+                const bool still = seen->framesSent > kMoveFrames;
+                seen->steady = still && std::abs(pull - seen->last) < 0.5 ? seen->steady + 1 : 0;
+                seen->last = pull;
+              }
+              if (seen->pulled >= pixels(kPulledAtLeast) && seen->steady >= 4) {
+                seen->unmounted = true;
+                seen->pulledAtUnmount = seen->pulled;
+                seen->unmountError = actInJs("listSceneShown", {0});
+                return;
+              }
+              AppHost::after(16, [weakPoll] {
+                if (auto next = weakPoll.lock()) {
+                  (*next)();
+                }
+              });
+            };
+            (*poll)();
+            // The list gone, the finger lifted and WinUI's request in if the pull went past its threshold (it comes as the
+            // tracker leaves the interaction, after the lift); then a new scene list, shown and settled.
+            const double threshold = pixels(list->metrics().pullSize * 0.8);
+            waitUntil([seen, stats, threshold] {
+                        return seen->lifted && (!seen->unmounted || listOfCount(302) == nullptr) &&
+                               (seen->pulledAtUnmount < threshold + 2 || ListView::stats().refreshRequests > stats.refreshRequests);
+                      },
+                      [this, done, name, shown, wrapped, held, top, error, seen, poll, markers, stats, jsRefreshes, consoleErrors, threshold](bool lifted) {
+              const bool gone = listOfCount(302) == nullptr;
+              const auto injectionError = seen->unmountError;
+              actInJs("listSceneShown", {1});
+              waitUntil([] { return listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
+                        [this, done, name, shown, wrapped, held, top, error, seen, poll, markers, stats, jsRefreshes, consoleErrors, threshold, lifted,
+                         gone, injectionError](bool back) {
+                const auto after = ListView::stats();
+                const auto requests = after.refreshRequests - stats.refreshRequests;
+                const auto calls = after.refreshCalls - stats.refreshCalls;
+                const double js = probeNumber("list.sceneRefreshes") - jsRefreshes;
+                const double errors = probeNumber("console.errors") - consoleErrors;
+                const auto reported = after.errorsReported - stats.errorsReported;
+                // The markers went with the list when it unmounted; if it never did, they come out of it here.
+                printPullFrames(markers, "", {}, 0, 0);
+                if (!injected(name, seen->injection)) {
+                  done();
+                  return;
+                }
+                record(name,
+                       shown && wrapped && held && top && lifted && seen->unmounted && seen->pulledAtUnmount >= threshold && requests > 0 && gone && back &&
+                           calls == 0 && js == 0 && errors == 0 && reported == 0 &&
+                           error.empty() && injectionError.empty(),
+                       format("scene list %s, in a RefreshContainer %s, then without refreshControl, rows %s against the pull; the content moved down "
+                              "%.1f px (at least %.0f wanted; WinUI's threshold is %.0f px) before the unmount, %s; the list %s after it; WinUI "
+                              "asked for %llu refreshes (of a list still alive), onRefresh called %llu times natively and %.0f in JS; %llu errors reported from the lists' handlers, %.0f console errors%s; a new list %s; ",
+                              shown ? "shown" : "not shown", wrapped ? "yes" : "no", held ? "held" : "NOT held", seen->pulledAtUnmount,
+                              static_cast<double>(pixels(kPulledAtLeast)), threshold,
+                              seen->unmounted ? "the finger still down" : "never: the finger lifted first", gone ? "gone" : "still there",
+                              static_cast<unsigned long long>(requests), static_cast<unsigned long long>(calls), js, static_cast<unsigned long long>(reported), errors,
+                              errors > 0 ? (" (last: " + probeString("console.lastError") + ")").c_str() : "", back ? "shown" : "not shown") +
+                           error + injectionError + waited(lifted && back));
+                done();
+              });
+            });
+          });
+        });
+      });
+    });
+  }
+
   void checkListReparentSameTurn(Done done) {
     // The list's view taken out and put back in one turn of the UI thread: in which order XAML raises the ScrollViewer's
     // Unloaded and Loaded is in the detail. The user's input starts a motion in the Loaded handler (one added after the
@@ -9866,6 +10093,17 @@ private:
     return most;
   }
 
+  /** The farthest the content marker moved down in a traced frame (the pull as the compositor drew it); 0 with none found. */
+  static double mostPull(const PullMarkers& markers) {
+    double most = 0;
+    for (const auto& frame : markers.frames) {
+      if (!std::isnan(frame.pull)) {
+        most = std::max(most, frame.pull);
+      }
+    }
+    return most;
+  }
+
   /**
    The traced frames, one NITRO_PULL_FRAME line each when traced, with the time from the press and where the touch was
    then (`injection`'s frames: the press, `moveFrames` moves, `restFrames` still, the lift); the markers go.
@@ -9920,8 +10158,10 @@ private:
     // half a pixel off; the rest is reading the marker. On screen, blended over two pixel rows, that is a shift of 0 or 1
     // px for the column comparison. Without the overpan held too, the rows were a whole pixel or more off (2 px seen).
     // That WinUI did ask (a request the list ignored) shows the drag went past the threshold, so the check cannot pass
-    // on a drag too short to get there. NITRO_WINDOWS_SELF_TEST_PULL=<points> sets the drag's length, to compare lengths:
-    // the threshold is then reported, not required.
+    // on a drag too short to get there. The content marker must also have moved down at least kPulledAtLeast in some
+    // frame: the pull reached the content and was held, not missing (a drag WinUI never took over, or rows that held
+    // still because nothing pulled them). NITRO_WINDOWS_SELF_TEST_PULL=<points> sets the drag's length, to compare
+    // lengths: the threshold and the content's move are then reported, not required.
     const std::string name =
         points > 0 ? "list: without refreshControl, a shorter touch drag down at the top, below the pull's full height, does not move the rows either"
                    : "list: without refreshControl, a touch drag down at the top past WinUI's pull threshold calls no onRefresh, shows no indicator and does not move the rows";
@@ -9994,7 +10234,7 @@ private:
             printPullFrames(markers, "", {}, 0, 0);
             done();
           },
-          [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, lengthGiven, markers, drag](Done next) {
+          [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, lengthGiven, markers, drag, points](Done next) {
             // The rows where they were before the drag, the list still, and WinUI's request in (it comes as the
             // tracker leaves the interaction, after the lift).
             auto back = std::make_shared<int>(-1);
@@ -10003,11 +10243,15 @@ private:
               auto* list = bigList();
               return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving;
             };
-            auto finish = [this, name, top, metrics, stats, refreshes, seen, sample, back, next, length, lengthGiven, markers, drag](bool still) {
+            auto finish = [this, name, top, metrics, stats, refreshes, seen, sample, back, next, length, lengthGiven, markers, drag, points](bool still) {
               seen->sampling = false;
               // Where the rows' window Canvas was, to a fraction of a pixel: half a pixel of the compositor's rounding,
               // and up to 0.2 px more where the markers are read (a constant 0.16 px seen at the pull's full height).
               const double held = markers == nullptr ? std::numeric_limits<double>::infinity() : mostNet(*markers);
+              // About half the visualizer's height: the 300-point drag pulls the content about 85 px at 100% scale.
+              constexpr double kPulledAtLeast = 40;
+              const double pulled = markers == nullptr ? 0 : mostPull(*markers);
+              const bool pulledFar = pulled >= pixels(kPulledAtLeast) || (lengthGiven && points == 0);
               printPullFrames(markers, lengthGiven ? "withoutGiven" : "without", _injection, 40, 30);
               auto* list = bigList();
               const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
@@ -10019,12 +10263,12 @@ private:
               const bool shown = seen->indicator || now.refreshShown;
               record(name,
                      top && still && list != nullptr && metrics.rowsHeldAgainstPull && (crossed || lengthGiven) && calls == 0 && jsCalls == 0 && !shown &&
-                         !seen->wrapped && held <= 0.75 && seen->motion.most <= 1 && seen->motion.unmatched == 0 && *back == 0 && now.offset <= 0.5,
+                         !seen->wrapped && pulledFar && held <= 0.75 && seen->motion.most <= 1 && seen->motion.unmatched == 0 && *back == 0 && now.offset <= 0.5,
                      format("a %ld px drag (%s; WinUI's threshold is %ld px, 0.8 of its visualizer's %.0f points): WinUI asked for %llu refreshes, "
-                            "onRefresh called %llu times natively and %.0f in JS; the rows' Canvas moved by up to %.2f px (markers), the rows on screen by up to %d px (%d samples, %d matching no shift) and are "
+                            "onRefresh called %llu times natively and %.0f in JS; the content moved down by up to %.1f px (at least %.0f wanted) and the rows' Canvas by up to %.2f px (markers), the rows on screen by up to %d px (%d samples, %d matching no shift) and are "
                             "%d px from their place after it (-1: no match); rows %s against the pull; indicator %s; ",
                             static_cast<long>(length), drag.c_str(), static_cast<long>(pixels(metrics.pullSize * 0.8)),
-                            metrics.pullSize, static_cast<unsigned long long>(requests), static_cast<unsigned long long>(calls), jsCalls, held, seen->motion.most,
+                            metrics.pullSize, static_cast<unsigned long long>(requests), static_cast<unsigned long long>(calls), jsCalls, pulled, static_cast<double>(pixels(kPulledAtLeast)), held, seen->motion.most,
                             seen->samples, seen->motion.unmatched, *back, metrics.rowsHeldAgainstPull ? "held" : "NOT held", shown ? "shown" : "not shown") +
                          (crossed || lengthGiven ? std::string() : std::string("the drag never got past WinUI's threshold; ")) + listState(list) +
                          waited(top && still));
@@ -10084,10 +10328,18 @@ private:
       const auto before = composedColumn(upper.x, upper.y, lower.y);
       const auto stats = ListView::stats();
       const double refreshes = probeNumber("list.refreshes");
+      // The indicator over time, in ms from the drag's start: when the samples (every frame) first and last saw it, how many did,
+      // when the step's poll saw it, when the step ended the refresh and when a sample first saw it gone after that.
       struct Seen {
         ColumnMotion motion;
         int samples = 0;
-        bool indicator = false;
+        int shown = 0;
+        double firstShown = -1;
+        double lastShown = -1;
+        double polled = -1;
+        double ended = -1;
+        double hidden = -1;
+        double start = clockMs();
         bool sampling = true;
       };
       auto seen = std::make_shared<Seen>();
@@ -10100,7 +10352,14 @@ private:
         tracedColumn(markers, before, upper, lower, most, seen->motion);
         ++seen->samples;
         if (auto* list = bigList()) {
-          seen->indicator = seen->indicator || list->metrics().refreshShown;
+          const double at = clockMs() - seen->start;
+          if (list->metrics().refreshShown) {
+            ++seen->shown;
+            seen->firstShown = seen->firstShown < 0 ? at : seen->firstShown;
+            seen->lastShown = at;
+          } else if (seen->ended >= 0 && seen->hidden < 0) {
+            seen->hidden = at;
+          }
         }
         AppHost::after(16, [weakSample] {
           if (auto next = weakSample.lock()) {
@@ -10115,16 +10374,23 @@ private:
                     done();
                   },
                   [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, markers, pull, resized](Done next) {
-                    // The refresh JS was asked for, running and shown.
+                    // The refresh JS was asked for, running and shown, and a sample saw the indicator: the step ends the
+                    // refresh at once, which hides it, and the poll can see it before any sample does (one or two runs in
+                    // 50 at the hosted runner's speed, the indicator then recorded as not shown).
                     waitUntil(
-                        [stats, refreshes] {
+                        [stats, refreshes, seen] {
                           auto* list = bigList();
+                          const bool shown = list != nullptr && list->metrics().refreshShown;
+                          if (shown && seen->polled < 0) {
+                            seen->polled = clockMs() - seen->start;
+                          }
                           return ListView::stats().refreshCalls > stats.refreshCalls && probeNumber("list.refreshes") > refreshes && probeBool("list.refreshing") &&
-                                 list != nullptr && list->metrics().refreshShown;
+                                 shown && seen->shown > 0;
                         },
                         [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, next, markers, pull, resized](bool started) {
                           const auto calls = ListView::stats().refreshCalls - stats.refreshCalls;
                           const double jsCalls = probeNumber("list.refreshes") - refreshes;
+                          seen->ended = clockMs() - seen->start;
                           actInJs("listRefreshDone", {});
                           auto back = std::make_shared<int>(-1);
                           waitUntil(
@@ -10143,12 +10409,14 @@ private:
                                 const int followed = static_cast<int>(pixels(metrics.pullSize * 0.4));
                                 record(name,
                                        top && resized && started && ended && list != nullptr && !metrics.rowsHeldAgainstPull && metrics.pullSize > 0 && calls == 1 &&
-                                           jsCalls == 1 && seen->indicator && seen->motion.most >= followed && *back == 0 && now.offset <= 0.5,
+                                           jsCalls == 1 && seen->shown > 0 && seen->motion.most >= followed && *back == 0 && now.offset <= 0.5,
                                        std::string(resized ? "" : pull == 1 ? "the window did not narrow; " : "the window did not widen again; ") +
                                        format("a %ld px drag: the rows moved with it by up to %d px (%d samples, %d matching no shift; at least %d expected), and are "
-                                              "%d px from their place after the refresh (-1: no match); onRefresh called %llu times natively and %.0f in JS; indicator %s; rows %s; ",
+                                              "%d px from their place after the refresh (-1: no match); onRefresh called %llu times natively and %.0f in JS; indicator %s (in ms from the "
+                                              "drag's start, -1 never: samples saw it from %.0f to %.0f, %d of them; the poll at %.0f; the refresh ended at %.0f; gone by %.0f); rows %s; ",
                                               static_cast<long>(length), seen->motion.most, seen->samples, seen->motion.unmatched, followed, *back, static_cast<unsigned long long>(calls),
-                                              jsCalls, seen->indicator ? "shown" : "NOT shown", metrics.rowsHeldAgainstPull ? "still held" : "not held") +
+                                              jsCalls, seen->shown > 0 ? "shown" : "NOT shown", seen->firstShown, seen->lastShown, seen->shown, seen->polled, seen->ended,
+                                              seen->hidden, metrics.rowsHeldAgainstPull ? "still held" : "not held") +
                                            listState(list) + waited(started && ended));
                                 next();
                               });
@@ -11268,10 +11536,124 @@ private:
                 record("images: then the new image shows", met, "bitmap " + sizeText(shownSize("img:recycle")) + waited(met));
                 screenshot(WinContext::isDark() ? L"images-dark.png" : L"images-light.png", [this, done] {
                   removeEscape();
-                  done();
+                  checkImagesKeptWhileHidden(done);
                 });
               });
         });
+  }
+
+  void checkImagesKeptWhileHidden(Done done) {
+    // A screen on another tab stays in the tree, collapsed: its images keep their bitmaps and ask for nothing when it
+    // shows again (NitroUI 0.6 keeps a hidden screen's bitmap on iOS too).
+    struct Shown {
+      std::weak_ptr<WinView> view;
+      uint64_t request = 0;
+      std::pair<uint32_t, uint32_t> size;
+    };
+    auto shown = std::make_shared<std::vector<Shown>>();
+    WinContext::forEachView([&](WinView& view) {
+      if (auto* image = dynamic_cast<HybridImageView*>(&view); image != nullptr && image->hasLoadedImage() && !hiddenInTree(view)) {
+        shown->push_back({view.sharedView(), image->currentRequest(), image->shownPixelSize()});
+      }
+    });
+    const auto unchanged = [shown] {
+      size_t count = 0;
+      for (const auto& entry : *shown) {
+        auto view = entry.view.lock();
+        auto* image = dynamic_cast<HybridImageView*>(view.get());
+        if (image != nullptr && image->hasLoadedImage() && image->currentRequest() == entry.request && image->shownPixelSize() == entry.size) {
+          ++count;
+        }
+      }
+      return count;
+    };
+    selectTab(
+        L"Gallery", [] { return taggedImage("img:tint") != nullptr && hiddenInTree(*taggedImage("img:tint")); },
+        [this, done, shown, unchanged](bool hidden) {
+          const size_t keptHidden = unchanged();
+          selectTab(
+              L"Images", [] { return taggedImage("img:tint") != nullptr && !hiddenInTree(*taggedImage("img:tint")); },
+              [this, done, shown, unchanged, hidden, keptHidden](bool showing) {
+                layOutLikeTheNextFrame();
+                const size_t kept = unchanged();
+                record("images: a screen on a hidden tab keeps its images' bitmaps, and showing it again asks for none of them",
+                       hidden && showing && shown->size() >= 10 && keptHidden == shown->size() && kept == shown->size(),
+                       format("hidden %s, shown again %s; of %zu images with a bitmap, %zu kept it unasked while hidden, %zu once shown again",
+                              hidden ? "yes" : "no", showing ? "yes" : "no", shown->size(), keptHidden, kept));
+                checkImageDeletedWhileHidden(done);
+              });
+        });
+  }
+
+  void checkImageDeletedWhileHidden(Done done) {
+    // React deletes an Image object's view on a hidden screen: the reconciler disposes it, and it lets go of its bitmap
+    // then, not when the garbage collector frees the view (held here, so it is not freed).
+    auto view = std::dynamic_pointer_cast<HybridImageView>(taggedImage("img:dispose") == nullptr ? nullptr : taggedImage("img:dispose")->sharedView());
+    const bool shownBefore = view != nullptr && view->hasLoadedImage();
+    selectTab(
+        L"Gallery", [] { return taggedImage("img:tint") != nullptr && hiddenInTree(*taggedImage("img:tint")); },
+        [this, done, view, shownBefore](bool hidden) {
+          const auto error = actInJs("imagesRemoveDisposable", {});
+          waitUntilFor(
+              10000, [view] { return view != nullptr && !view->hasLoadedImage() && taggedImage("img:dispose") == nullptr; },
+              [this, done, view, shownBefore, hidden, error](bool met) {
+                record("images: an Image object's view deleted on a hidden screen lets go of its bitmap at once",
+                       shownBefore && hidden && met && error.empty(),
+                       format("bitmap before %s, hidden %s, deleted %s, bitmap after %s", shownBefore ? "yes" : "no", hidden ? "yes" : "no",
+                              taggedImage("img:dispose") == nullptr ? "yes" : "no", view != nullptr && view->hasLoadedImage() ? "yes" : "no") +
+                           error + waited(met));
+                selectTab(L"Images", [] { return taggedImage("img:tint") != nullptr && !hiddenInTree(*taggedImage("img:tint")); },
+                          [this, done](bool) { checkImageCustomLoaderDeleted(done); });
+              });
+        });
+  }
+
+  void checkImageCustomLoaderDeleted(Done done) {
+    checkImageCustomLoaderDeleted(false, [this, done] { checkImageCustomLoaderDeleted(true, done); });
+  }
+
+  void checkImageCustomLoaderDeleted(bool nested, Done done) {
+    // An image view with a loader of the app's own, on the shown screen, deleted as React deletes it: taken out of its
+    // parent (`nested`: the view around it is), then disposed in the same turn. It is out of the window then, and is told
+    // to let go of its image there, as iOS tells it (dispose calls dropImage when the view has no window). dispose asks
+    // XAML whether the element is loaded, which it reports false as soon as the element leaves the tree, before its
+    // Unloaded event: the detail says what it reported.
+    const std::string name = std::string("images: an image view with an app's own loader deleted from the shown screen") +
+                             (nested ? " inside a deleted view" : "") + " has the loader drop its image at once";
+    auto* anchor = taggedImage("img:object");
+    auto parent = anchor == nullptr ? nullptr : anchor->parentView();
+    if (parent == nullptr) {
+      record(name, false, "no shown image to put the view next to");
+      done();
+      return;
+    }
+    auto view = std::make_shared<HybridImageView>();
+    auto loader = std::make_shared<CountingImageLoader>();
+    view->setImage(HybridImageView::ImageSource{std::static_pointer_cast<margelo::nitro::renderer::HybridImageLoaderSpec>(loader)});
+    view->afterUpdate();
+    std::shared_ptr<WinView> removed = view;
+    if (nested) {
+      auto around = std::make_shared<margelo::nitro::renderer::HybridContainerView>();
+      around->appendChild(view);
+      removed = around;
+    }
+    parent->appendChild(std::dynamic_pointer_cast<margelo::nitro::renderer::HybridViewSpec>(removed));
+    waitUntil([view, loader] { return view->isAttached() && loader->requests > 0; }, [this, done, name, view, loader, parent, removed](bool shown) {
+      const size_t dropsBefore = loader->drops;
+      parent->removeChild(std::dynamic_pointer_cast<margelo::nitro::renderer::HybridViewSpec>(removed));
+      const bool loadedAfterRemoval = view->isAttached();
+      view->dispose();
+      const size_t droppedAtDispose = loader->drops - dropsBefore;
+      waitUntil([view] { return !view->isAttached(); }, [this, done, name, view, loader, dropsBefore, droppedAtDispose, loadedAfterRemoval, shown](bool unloaded) {
+        const size_t dropped = loader->drops - dropsBefore;
+        record(name, shown && unloaded && droppedAtDispose == 1 && dropped == 1 && !view->hasLoadedImage(),
+               format("asked for its image %zu times; XAML reported it loaded just after the removal: %s; dropImage called %zu times at dispose, %zu once XAML "
+                      "unloaded it; an image shown %s",
+                      loader->requests, loadedAfterRemoval ? "yes" : "no", droppedAtDispose, dropped, view->hasLoadedImage() ? "yes" : "no") +
+                   waited(shown && unloaded));
+        done();
+      });
+    });
   }
 
   // ------------------------------------------------------------------------------------------- Nesting
@@ -12256,6 +12638,695 @@ private:
     return {};
   }
 
+  // ------------------------------------------------------------------------------------------- Self-sizing inputs
+  // The inputs on the Input screen that take their height from their text (src/InputScreen.tsx). Nothing re-renders when
+  // they are edited, so each asks for its own layout pass (WinView::invalidateLayout), which has to run before the next
+  // frame is drawn. The checks run XAML's layout pass themselves (UpdateLayout, what the next frame runs before it draws)
+  // right after the change, before any queued task, and read where XAML placed the views.
+
+  /**
+   Where XAML placed a view in the window, and its height, as the next frame draws it. For a text input, also how much
+   of its text is scrolled out of view: an input too short for its text scrolls it instead of showing it.
+   */
+  struct Placed {
+    double y = std::nan("");
+    double height = std::nan("");
+    double scrolledText = std::nan("");
+  };
+  static winrt::Microsoft::UI::Xaml::Controls::ScrollViewer textScroller(const winrt::Microsoft::UI::Xaml::DependencyObject& parent) {
+    using namespace winrt::Microsoft::UI::Xaml;
+    const int count = Media::VisualTreeHelper::GetChildrenCount(parent);
+    for (int index = 0; index < count; ++index) {
+      const auto child = Media::VisualTreeHelper::GetChild(parent, index);
+      if (auto scroller = child.try_as<Controls::ScrollViewer>(); scroller != nullptr && scroller.Name() == L"ContentElement") {
+        return scroller;
+      }
+      if (auto found = textScroller(child)) {
+        return found;
+      }
+    }
+    return nullptr;
+  }
+  static Placed placedInWindow(const std::shared_ptr<WinView>& view) {
+    auto root = AppHost::rootView();
+    if (view == nullptr || root == nullptr) {
+      return {};
+    }
+    const auto element = view->native().element;
+    const auto point = element.TransformToVisual(root->native().element).TransformPoint({0, 0});
+    const auto scroller = textScroller(element);
+    return {point.Y, element.ActualHeight(), scroller == nullptr ? std::nan("") : scroller.ScrollableHeight()};
+  }
+  /** The layout pass of the next frame, run now. */
+  static void layOutLikeTheNextFrame() {
+    if (auto root = AppHost::rootView()) {
+      root->native().element.UpdateLayout();
+    }
+  }
+  /** Any view, shown or not, list rows included (they are not children of their list). */
+  static std::shared_ptr<WinView> anyView(const std::function<bool(WinView&)>& predicate) {
+    std::shared_ptr<WinView> found;
+    WinContext::forEachView([&](WinView& view) {
+      if (found == nullptr && predicate(view)) {
+        found = view.sharedView();
+      }
+    });
+    return found;
+  }
+  static std::shared_ptr<WinView> anyLabel(const std::string& text) {
+    return anyView([&](WinView& view) { return std::string_view(view.typeName()) == "Label" && view.ownText() == text; });
+  }
+
+  /**
+   Less than one line of the inputs' text (about 19 points at the default size): a self-sizing input grows at least this
+   much per line. More than an input whose measure lags behind its text grows per line (about 11).
+   */
+  static constexpr double kLineAtLeast = 15;
+
+  /**
+   Posts Enter to the focused input and reads where `input` and `below` are at the end of the first layout pass after its
+   TextChanged (the renderer's handler, which asked for the pass, runs first): what the next frame draws. Calls `then`
+   with both (NaN if no Enter arrived).
+   */
+  void enterAndPlace(std::shared_ptr<margelo::nitro::renderer::HybridTextInput> input, std::shared_ptr<WinView> below, const std::string& expected,
+                     std::function<void(Placed, Placed)> then) {
+    auto changed = std::make_shared<bool>(false);
+    auto seen = std::make_shared<std::optional<std::pair<Placed, Placed>>>();
+    std::weak_ptr<margelo::nitro::renderer::HybridTextInput> weakInput = input;
+    std::weak_ptr<WinView> weakBelow = below;
+    auto textRevoker = std::make_shared<winrt::Microsoft::UI::Xaml::Controls::TextBox::TextChanged_revoker>(
+        input->native().textBox.TextChanged(winrt::auto_revoke, [changed, weakInput, expected](auto&&, auto&&) {
+          auto input = weakInput.lock();
+          if (input != nullptr && input->getText() == expected) {
+            *changed = true;
+          }
+        }));
+    auto layoutRevoker = std::make_shared<winrt::Microsoft::UI::Xaml::FrameworkElement::LayoutUpdated_revoker>(
+        AppHost::rootView()->native().element.LayoutUpdated(winrt::auto_revoke, [changed, seen, weakInput, weakBelow](auto&&, auto&&) {
+          auto input = weakInput.lock();
+          auto below = weakBelow.lock();
+          if (!*changed || seen->has_value() || input == nullptr || below == nullptr) {
+            return;
+          }
+          *seen = std::pair{placedInWindow(input), placedInWindow(below)};
+        }));
+    postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_RETURN);
+    waitUntil([seen] { return seen->has_value(); }, [seen, textRevoker, layoutRevoker, then = std::move(then)](bool) {
+      textRevoker->revoke();
+      layoutRevoker->revoke();
+      then(seen->has_value() ? (*seen)->first : Placed{}, seen->has_value() ? (*seen)->second : Placed{});
+    });
+  }
+
+  void checkInputSelfSizing(Done done) {
+    selectTab(
+        L"Input", [] { return inputWithPlaceholder("Self-sizing") != nullptr && placedInWindow(inputWithPlaceholder("Self-sizing")).height > 0; },
+        [this, done](bool met) {
+          auto input = inputWithPlaceholder("Self-sizing");
+          auto below = anyLabel("Below the self-sizing input");
+          if (input == nullptr || below == nullptr) {
+            record("input: the Input screen shows a self-sizing input and the text below it", false, "missing" + waited(met));
+            done();
+            return;
+          }
+          const Placed start = placedInWindow(input);
+          const Placed belowStart = placedInWindow(below);
+          bringToFront();
+          const bool focused = input->focus();
+          const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+          postText(site, L"one");
+          postKey(site, VK_RETURN);
+          postText(site, L"two");
+          postKey(site, VK_RETURN);
+          postText(site, L"three");
+          // Without a pass of its own, the input keeps its height until something else lays the screen out.
+          waitUntil([input, start] { return input->getText() == "one\ntwo\nthree" && placedInWindow(input).height > start.height + 30 && placedInWindow(input).scrolledText < kTolerance; },
+                    [this, done, input, below, start, belowStart, focused](bool met) {
+                      const Placed typed = placedInWindow(input);
+                      const Placed belowTyped = placedInWindow(below);
+                      const double growth = typed.height - start.height;
+                      const double shift = belowTyped.y - belowStart.y;
+                      record("input: typing lines into a self-sizing input grows it, and the text below it moves as far",
+                             focused && input->getText() == "one\ntwo\nthree" && growth > 2 * kLineAtLeast && std::abs(shift - growth) < kTolerance &&
+                                 typed.scrolledText < kTolerance,
+                             format("focus %s, text \"%s\"; height %.2f -> %.2f, the text below moved %.2f, text scrolled out of view %.2f",
+                                    focused ? "taken" : "refused", printable(input->getText()).c_str(), start.height, typed.height, shift,
+                                    typed.scrolledText) +
+                                 waited(met));
+                      enterAndPlace(input, below, "one\ntwo\nthree\n", [this, done, input, below, typed, belowTyped](Placed entered, Placed belowEntered) {
+                        const double growth = entered.height - typed.height;
+                        const double shift = belowEntered.y - belowTyped.y;
+                        record("input: a line typed into a self-sizing input is laid out in the layout pass of the next frame",
+                               growth > kLineAtLeast && std::abs(shift - growth) < kTolerance && entered.scrolledText < kTolerance,
+                               format("at the end of the first layout pass after TextChanged: height %.2f -> %.2f, the text below moved %.2f, text "
+                                      "scrolled out of view %.2f",
+                                      typed.height, entered.height, shift, entered.scrolledText));
+                        checkInputSelfSizingSetText(done, input, below);
+                      });
+                    });
+        });
+  }
+
+  void checkInputSelfSizingSetText(Done done, std::shared_ptr<margelo::nitro::renderer::HybridTextInput> input, std::shared_ptr<WinView> below) {
+    // setText from JS, outside a React update: laid out before the next frame, not at the call (as upstream documents).
+    const Placed before = placedInWindow(input);
+    const Placed belowBefore = placedInWindow(below);
+    const auto error = actInJs("inputSelfSizingSetText", {8});
+    layOutLikeTheNextFrame();
+    const Placed after = placedInWindow(input);
+    const Placed belowAfter = placedInWindow(below);
+    const double growth = after.height - before.height;
+    const double shift = belowAfter.y - belowBefore.y;
+    record("input: setText from JS on a self-sizing input is laid out in the layout pass of the next frame",
+           error.empty() && input->getText() == "1\n2\n3\n4\n5\n6\n7\n8" && growth > 4 * kLineAtLeast && std::abs(shift - growth) < kTolerance &&
+               after.scrolledText < kTolerance,
+           (error.empty() ? std::string() : error + "; ") + format("height %.2f -> %.2f, the text below moved %.2f, text scrolled out of view %.2f",
+                                                                   before.height, after.height, shift, after.scrolledText));
+    // Text set while its screen is hidden: XAML lays no hidden text out, so the input takes its height when it shows.
+    selectTab(
+        L"Gallery", [input] { return hiddenInTree(*input); },
+        [this, done, input](bool) {
+          const double frameBefore = input->frame().height;
+          const auto error = actInJs("inputSelfSizingSetText", {0});
+          selectTab(
+              L"Input", [input] { return !hiddenInTree(*input) && placedInWindow(input).height < 50; },
+              [this, done, input, frameBefore, error](bool met) {
+                const Placed shown = placedInWindow(input);
+                record("input: a self-sizing input whose text was cleared on a hidden screen is one line tall when it shows",
+                       error.empty() && input->getText().empty() && shown.height < 50,
+                       (error.empty() ? std::string() : error + "; ") + format("frame height %.2f before, %.2f shown", frameBefore, shown.height) +
+                           waited(met));
+                checkInputSelfSizingRow(done);
+              });
+        });
+  }
+
+  void checkInputSelfSizingRow(Done done) {
+    // A list row as tall as the input in it: the row after it moves in the same layout pass, not a turn later.
+    selectTab(
+        L"Input", [] { return inputWithPlaceholder("Self-sizing row") != nullptr && placedInWindow(inputWithPlaceholder("Self-sizing row")).height > 0; },
+        [this, done](bool met) {
+          auto input = inputWithPlaceholder("Self-sizing row");
+          auto below = anyLabel("Row below the self-sizing row");
+          if (input == nullptr || below == nullptr) {
+            record("list: the Input screen's list shows a self-sizing row and the row below it", false, "missing" + waited(met));
+            done();
+            return;
+          }
+          bringToFront();
+          const bool focused = input->focus();
+          const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+          postText(site, L"a");
+          postKey(site, VK_RETURN);
+          postText(site, L"b");
+          waitUntil([input] { return input->getText() == "a\nb"; }, [this, done, input, below, focused](bool met) {
+            const Placed before = placedInWindow(input);
+            const Placed belowBefore = placedInWindow(below);
+            enterAndPlace(input, below, "a\nb\n", [this, done, input, below, before, belowBefore, focused, met](Placed entered, Placed belowEntered) {
+              const double growth = entered.height - before.height;
+              const double shift = belowEntered.y - belowBefore.y;
+              record("list: a line typed into a self-sizing row moves the row below it in the same layout pass",
+                     focused && growth > kLineAtLeast && std::abs(shift - growth) < kTolerance && entered.scrolledText < kTolerance,
+                     format("focus %s; at the end of the first layout pass after TextChanged: row input height %.2f -> %.2f, the row below moved %.2f, "
+                            "text scrolled out of view %.2f",
+                            focused ? "taken" : "refused", before.height, entered.height, shift, entered.scrolledText) +
+                         waited(met));
+              // setText from JS, laid out by XAML's layout pass before any queued task ran: the rows after it move in that
+              // pass, and none is rendered there.
+              using margelo::nitro::renderer::HybridListView;
+              const auto statsBefore = HybridListView::stats();
+              const Placed set = placedInWindow(input);
+              const Placed belowSet = placedInWindow(below);
+              const auto error = actInJs("inputSelfSizingRowSetText", {6});
+              layOutLikeTheNextFrame();
+              const Placed laidOut = placedInWindow(input);
+              const Placed belowLaidOut = placedInWindow(below);
+              const auto stats = HybridListView::stats();
+              const double setGrowth = laidOut.height - set.height;
+              const double setShift = belowLaidOut.y - belowSet.y;
+              record("list: setText from JS on a self-sizing row moves the row below it in the layout pass of the next frame, rendering no row there",
+                     error.empty() && setGrowth > 2 * kLineAtLeast && std::abs(setShift - setGrowth) < kTolerance && laidOut.scrolledText < kTolerance &&
+                         stats.rowsMovedInLayoutRequests > statsBefore.rowsMovedInLayoutRequests &&
+                         stats.bindsInLayoutRequests == statsBefore.bindsInLayoutRequests,
+                     (error.empty() ? std::string() : error + "; ") +
+                         format("row input height %.2f -> %.2f, the row below moved %.2f, text scrolled out of view %.2f; rows moved in a pass %zu "
+                                "times, %zu rows rendered from a pass",
+                                set.height, laidOut.height, setShift, laidOut.scrolledText,
+                                stats.rowsMovedInLayoutRequests - statsBefore.rowsMovedInLayoutRequests,
+                                stats.bindsInLayoutRequests - statsBefore.bindsInLayoutRequests));
+              actInJs("inputSelfSizingRowSetText", {0});
+              checkInputSelfSizingCommit(done);
+            });
+          });
+        });
+  }
+
+  /** The text of the label in row `index` of `list`, or "(no cell)". */
+  static std::string rowText(margelo::nitro::renderer::HybridListView& list, size_t index) {
+    auto cell = list.cellAt(index);
+    if (cell == nullptr) {
+      return "(no cell)";
+    }
+    std::string text;
+    visit(*cell, [&](WinView& view, double, double) {
+      if (text.empty() && !view.ownText().empty()) {
+        text = view.ownText();
+      }
+    });
+    return text;
+  }
+
+  void checkInputSelfSizingCommit(Done done) {
+    // One handler shrinks the tall row (a pending pass) and presents a sheet (a React update). Rows that come into view
+    // are rendered, with their own content, and no row is rendered from the pass, which can run inside a commit. A render
+    // React refused counts in the lists' errorsReported (a native error, only logged), not in the console.
+    using margelo::nitro::renderer::HybridListView;
+    auto list = std::dynamic_pointer_cast<HybridListView>(anyView([](WinView& view) {
+      auto* list = dynamic_cast<HybridListView*>(&view);
+      return list != nullptr && rowText(*list, 1) == "Row below the self-sizing row";
+    }));
+    if (list == nullptr) {
+      record("list: a handler that shrinks a self-sizing row and opens a sheet renders the rows that come into view", false, "no list");
+      done();
+      return;
+    }
+    const auto error = actInJs("inputSelfSizingRowSetText", {60});
+    waitUntil([list] { return list->cellAt(0) != nullptr && list->cellAt(0)->frame().height > 300; }, [this, done, list, error](bool tall) {
+      const auto statsBefore = HybridListView::stats();
+      const double errorsBefore = probeNumber("console.errors");
+      const double shownBefore = probeNumber("input.sheetsShown");
+      // The rows the shrink brings into view: none of them has a cell yet.
+      std::vector<size_t> entering;
+      for (size_t index = 1; index <= 9; ++index) {
+        if (list->cellAt(index) == nullptr) {
+          entering.push_back(index);
+        }
+      }
+      const bool hiddenBelow = !entering.empty();
+      press(L"Clear the row and open a sheet", [this, done, list, error, tall, statsBefore, errorsBefore, shownBefore, hiddenBelow, entering](bool pressed) {
+        // Every row up to the first that enters has a cell, and every row with a cell shows its own content.
+        const auto rowsShown = [list, entering] {
+          for (size_t index = 1; index <= 9; ++index) {
+            const std::string expected = index == 1 ? "Row below the self-sizing row" : format("Self-sizing list row %zu", index + 1);
+            const bool required = !entering.empty() && index <= entering.front();
+            if ((required || list->cellAt(index) != nullptr) && rowText(*list, index) != expected) {
+              return false;
+            }
+          }
+          return true;
+        };
+        waitUntil([list, shownBefore, rowsShown] { return probeNumber("input.sheetsShown") > shownBefore && list->cellAt(0) != nullptr && list->cellAt(0)->frame().height < 100 && rowsShown(); },
+                  [this, done, list, error, tall, statsBefore, errorsBefore, hiddenBelow, entering, pressed, rowsShown](bool met) {
+                    const auto stats = HybridListView::stats();
+                    const double errors = probeNumber("console.errors") - errorsBefore;
+                    const std::string thrown = probeString("input.clearAndPresentError");
+                    std::string rows;
+                    for (size_t index = 1; index <= 9; ++index) {
+                      rows += (index == 1 ? "" : ", ") + rowText(*list, index);
+                    }
+                    record("list: a handler that shrinks a self-sizing row and opens a sheet renders the rows that come into view, and nothing from the pass",
+                           error.empty() && tall && hiddenBelow && pressed && rowsShown() && errors == 0 && thrown.empty() &&
+                               stats.errorsReported == statsBefore.errorsReported && stats.bindsInLayoutRequests == statsBefore.bindsInLayoutRequests,
+                           format("tall row %s, rows from %s out of view before, pressed %s; rows 1-9: %s; %.0f console errors%s, %zu errors reported from the "
+                                  "lists' handlers; %zu rows rendered from a pass, "
+                                  "rows moved in a pass %zu times",
+                                  tall ? "yes" : "no", entering.empty() ? "none" : std::to_string(entering.front()).c_str(), pressed ? "yes" : "no", rows.c_str(), errors,
+                                  errors == 0 ? "" : (" (" + probeString("console.lastError") + ")").c_str(),
+                                  stats.errorsReported - statsBefore.errorsReported, stats.bindsInLayoutRequests - statsBefore.bindsInLayoutRequests,
+                                  stats.rowsMovedInLayoutRequests - statsBefore.rowsMovedInLayoutRequests) +
+                               (thrown.empty() ? "" : "; the handler threw " + thrown) + waited(met));
+                    const double closedBefore = probeNumber("input.sheetsClosed");
+                    press(L"Close self-sizing sheet", [this, done, closedBefore](bool) {
+                      waitUntil([closedBefore] { return probeNumber("input.sheetsClosed") > closedBefore && SheetHost::openCount() == 0; },
+                                [done](bool) { done(); });
+                    });
+                  });
+      });
+    });
+  }
+
+  static constexpr const char* kLongPlaceholder = "A placeholder too long for one line at this width";
+
+  /** The template part of a TextBox with this name: null before its template is applied. */
+  static winrt::Microsoft::UI::Xaml::FrameworkElement templatePartNamed(const winrt::Microsoft::UI::Xaml::DependencyObject& parent, std::wstring_view name) {
+    using namespace winrt::Microsoft::UI::Xaml;
+    const int count = Media::VisualTreeHelper::GetChildrenCount(parent);
+    for (int index = 0; index < count; ++index) {
+      const auto child = Media::VisualTreeHelper::GetChild(parent, index);
+      if (auto element = child.try_as<FrameworkElement>(); element != nullptr && element.Name() == name) {
+        return element;
+      }
+      if (auto found = templatePartNamed(child, name)) {
+        return found;
+      }
+    }
+    return nullptr;
+  }
+
+  void checkInputFit(Done done) {
+    selectTab(
+        L"Input",
+        [] {
+          auto widening = inputWithPlaceholder("Widening");
+          auto bordered = inputWithPlaceholder("Bordered");
+          auto placeholder = inputWithPlaceholder(kLongPlaceholder);
+          return widening != nullptr && bordered != nullptr && placeholder != nullptr && placedInWindow(widening).height > 0 && placedInWindow(placeholder).height > 0 &&
+                 textScroller(placeholder->native().element) != nullptr && textScroller(bordered->native().element) != nullptr;
+        },
+        [this, done](bool met) {
+          auto widening = inputWithPlaceholder("Widening");
+          auto bordered = inputWithPlaceholder("Bordered");
+          auto placeholder = inputWithPlaceholder(kLongPlaceholder);
+          if (widening == nullptr || bordered == nullptr || placeholder == nullptr) {
+            record("input: the Input screen shows the widening, bordered and long-placeholder inputs", false, "missing" + waited(met));
+            done();
+            return;
+          }
+          checkInputPlaceholderOneLine(widening, placeholder);
+          checkInputWidened(widening, [this, done, bordered] { checkInputBorderOnly(bordered, [this, done] { checkInputManyResized(done); }); });
+        });
+  }
+
+  void checkInputPlaceholderOneLine(const std::shared_ptr<margelo::nitro::renderer::HybridTextInput>& oneLine,
+                                    const std::shared_ptr<margelo::nitro::renderer::HybridTextInput>& input) {
+    // As iOS draws a multiline input's placeholder (a one-line label) and counts it (one line): an empty input with a
+    // placeholder too long for its width is as tall as an empty one with a short placeholder, and shows the placeholder
+    // on one line, cut, rather than wrapped and clipped by the input.
+    using namespace winrt::Microsoft::UI::Xaml;
+    const auto part = templatePartNamed(input->native().textBox, L"PlaceholderTextContentPresenter");
+    const auto scroller = textScroller(input->native().element);
+    const double viewport = scroller == nullptr ? std::nan("") : scroller.ViewportHeight();
+    const double partHeight = part == nullptr ? std::nan("") : part.ActualHeight();
+    const auto text = part.try_as<Controls::TextBlock>();
+    const Placed placed = placedInWindow(input);
+    const Placed reference = placedInWindow(oneLine);
+    record("input: a multiline input's placeholder too long for its width is shown on one line, cut, and the input is one line tall, as on iOS",
+           oneLine->getText().empty() && input->getText().empty() && std::abs(placed.height - reference.height) < kTolerance && partHeight <= viewport + kTolerance &&
+               (text == nullptr || text.IsTextTrimmed()),
+           format("height %.2f (an empty input with a short placeholder: %.2f); the placeholder %.2f tall in a text area %.2f tall, %s", placed.height,
+                  reference.height, partHeight, viewport,
+                  text == nullptr ? (part == nullptr ? "no placeholder part" : "not a TextBlock") : text.IsTextTrimmed() ? "cut with an ellipsis" : "NOT cut"));
+  }
+
+  void checkInputWidened(const std::shared_ptr<margelo::nitro::renderer::HybridTextInput>& input, Done done) {
+    // A self-sizing input gets narrower (more lines) and wide again: it is as tall as it was at that width before. A
+    // wider input's text gets shorter, but its scroll area's extent stays at the height held, so only the new width on
+    // screen can ask for the pass that measures it again.
+    const double empty = placedInWindow(input).height;
+    const auto setError = actInJs("inputFitSetText", {24});
+    const auto wideError = actInJs("inputFitWidth", {400});
+    // A line taller than empty first: the text is measured in a later frame, and two polls with no frame between them
+    // would otherwise see the empty height twice and take it as settled.
+    waitUntil([input, empty] {
+                return input->getText().size() > 20 && std::abs(input->frame().width - 400) < kTolerance && placedInWindow(input).height > empty + kLineAtLeast;
+              },
+              [this, done, input, empty, setError, wideError](bool wideMet) {
+                // Settled: the same height in two polls in a row, which a pass still to come would change.
+                auto last = std::make_shared<double>(-1);
+                waitUntil(
+                    [input, last] {
+                      const double now = placedInWindow(input).height;
+                      const bool same = std::abs(now - *last) < 0.01;
+                      *last = now;
+                      return same;
+                    },
+                    [this, done, input, empty, setError, wideError, wideMet](bool settled) {
+                      const Placed wide = placedInWindow(input);
+                      const auto narrowError = actInJs("inputFitWidth", {160});
+                      waitUntil([input, wide] { return std::abs(input->frame().width - 160) < kTolerance && placedInWindow(input).height > wide.height + kLineAtLeast; },
+                                [this, done, input, empty, wide, setError, wideError, narrowError, wideMet, settled](bool narrowMet) {
+                                  const Placed narrow = placedInWindow(input);
+                                  const auto againError = actInJs("inputFitWidth", {400});
+                                  waitUntil(
+                                      [input, wide] {
+                                        return std::abs(input->frame().width - 400) < kTolerance && std::abs(placedInWindow(input).height - wide.height) < kTolerance;
+                                      },
+                                      [this, done, input, empty, wide, narrow, setError, wideError, narrowError, againError, wideMet, settled, narrowMet](bool againMet) {
+                                        const Placed again = placedInWindow(input);
+                                        const std::string errors = setError + wideError + narrowError + againError;
+                                        record("input: a self-sizing input made narrower and wide again is as tall as before, in the next passes, not at its next edit",
+                                               errors.empty() && wideMet && settled && narrowMet && againMet && std::abs(again.height - wide.height) < kTolerance &&
+                                                   again.scrolledText < kTolerance,
+                                               (errors.empty() ? std::string() : errors + "; ") +
+                                                   format("height %.2f empty, %.2f at 400 points wide, %.2f at 160, %.2f at 400 again (text scrolled out of view %.2f)",
+                                                          empty, wide.height, narrow.height, again.height, again.scrolledText) +
+                                                   waited(wideMet && settled && narrowMet && againMet));
+                                        actInJs("inputFitSetText", {0});
+                                        done();
+                                      });
+                                });
+                    });
+              });
+  }
+
+  void checkInputBorderOnly(const std::shared_ptr<margelo::nitro::renderer::HybridTextInput>& input, Done done) {
+    // A fixed-height input whose border alone gets wider and back (as a focus style does): its frame stays, and its text
+    // box is held to the room inside the new border.
+    const auto inside = [input](double border) {
+      const auto box = input->native().textBox;
+      return std::abs(box.ActualHeight() - (input->frame().height - 2 * border)) < kTolerance;
+    };
+    const auto describe = [input](double border) {
+      return format("border %.0f: frame %.2f tall, text box %.2f (%.2f inside the border)", border, input->frame().height, input->native().textBox.ActualHeight(),
+                    input->frame().height - 2 * border);
+    };
+    const bool before = inside(1);
+    const std::string start = describe(1);
+    const auto thickError = actInJs("inputFitBorder", {4});
+    waitUntil([input, inside] { return input->getBorderWidth().value_or(0) == 4 && inside(4); },
+              [this, done, input, inside, describe, before, start, thickError](bool thickMet) {
+                const std::string thick = describe(4);
+                const bool thickInside = inside(4);
+                const auto thinError = actInJs("inputFitBorder", {1});
+                waitUntil([input, inside] { return input->getBorderWidth().value_or(0) == 1 && inside(1); },
+                          [this, done, inside, describe, before, start, thick, thickInside, thickError, thinError, thickMet](bool thinMet) {
+                            const std::string errors = thickError + thinError;
+                            record("input: a fixed-height input whose border alone changes holds its text box to the room inside the new border",
+                                   errors.empty() && before && thickInside && inside(1),
+                                   (errors.empty() ? std::string() : errors + "; ") + start + "; " + thick + "; " + describe(1) + waited(thickMet && thinMet));
+                            done();
+                          });
+              });
+  }
+
+  /**
+   Twelve fixed-height multiline inputs, each in a view of its own, and the window made narrower and wide again: every
+   input's text area gets a new width in the same frame and asks for a layout pass (to measure a self-sizing input
+   again). Each gets its pass in a layout iteration of its own, so together they can reach the pass limit, and the rest
+   wait for the queued task: none of them asked again, so nothing is reported ("asked for layout again" in Debug), and
+   each input keeps its height.
+   */
+  void checkInputManyResized(Done done) {
+    using margelo::nitro::renderer::HybridTextInput;
+    using margelo::nitro::renderer::LayoutRequests::stats;
+    static constexpr int kInputs = 12;
+    const auto inputs = [] {
+      std::vector<std::shared_ptr<HybridTextInput>> found;
+      for (int index = 1; index <= kInputs; ++index) {
+        if (auto input = inputWithPlaceholder(format("Fixed %d", index)); input != nullptr && placedInWindow(input).height > 0 && textScroller(input->native().element) != nullptr) {
+          found.push_back(input);
+        }
+      }
+      return found;
+    };
+    const auto shownError = actInJs("inputMany", {static_cast<double>(kInputs)});
+    waitUntil([inputs] { return inputs().size() == kInputs; }, [this, done, inputs, shownError](bool shown) {
+      const auto start = AppHost::rootView()->frame();
+      const auto widths = std::make_shared<std::vector<double>>();
+      const auto heights = std::make_shared<std::vector<double>>();
+      for (const auto& input : inputs()) {
+        widths->push_back(textScroller(input->native().element).ViewportWidth());
+        heights->push_back(placedInWindow(input).height);
+      }
+      // Every input's text area at a width other than `from`, and nothing pending.
+      const auto resized = [inputs](std::shared_ptr<std::vector<double>> from) {
+        return [inputs, from] {
+          const auto now = inputs();
+          if (now.size() != kInputs || stats().pending != 0) {
+            return false;
+          }
+          for (size_t index = 0; index < now.size(); ++index) {
+            if (std::abs(textScroller(now[index]->native().element).ViewportWidth() - (*from)[index]) < 1) {
+              return false;
+            }
+          }
+          return true;
+        };
+      };
+      const int mostBefore = stats().mostLayoutPasses;
+      margelo::nitro::renderer::LayoutRequests::resetMostLayoutPasses();
+      const auto before = stats();
+      const double narrow = std::max(480.0, start.width - 240);
+      AppHost::rootWindow()->resizeClient(narrow, start.height);
+      waitUntil(resized(widths), [this, done, inputs, start, widths, heights, resized, mostBefore, before, narrow, shownError, shown](bool narrowMet) {
+        const auto narrowed = stats();
+        const auto narrowWidths = std::make_shared<std::vector<double>>();
+        for (const auto& input : inputs()) {
+          narrowWidths->push_back(textScroller(input->native().element).ViewportWidth());
+        }
+        AppHost::rootWindow()->resizeClient(start.width, start.height);
+        waitUntil(
+            [resized, narrowWidths, start] { return nearSize(AppHost::rootView()->frame(), start.width, start.height) && resized(narrowWidths)(); },
+            [this, done, inputs, heights, mostBefore, before, narrowed, narrow, start, shownError, shown, narrowMet](bool wideMet) {
+              const auto after = stats();
+              int heightsKept = 0;
+              const auto now = inputs();
+              for (size_t index = 0; index < now.size() && index < heights->size(); ++index) {
+                heightsKept += std::abs(placedInWindow(now[index]).height - (*heights)[index]) < kTolerance ? 1 : 0;
+              }
+              record("input: twelve fixed-height multiline inputs in views of their own, the window resized, are not reported as asking for layout again",
+                     shownError.empty() && shown && narrowMet && wideMet && after.repeated == before.repeated && narrowed.requested - before.requested >= kInputs &&
+                         after.requested - narrowed.requested >= kInputs && heightsKept == kInputs,
+                     shownError + format("narrowed to %.0f and back to %.0f points: %zu then %zu layout requests; %zu waited for the queued task (past the limit), %zu "
+                                         "reported as asking again; the most passes from "
+                                         "layout before a queued task ran: %d while resizing (the limit is 8; %d in the process before); %d of %d inputs kept their height",
+                                         narrow, start.width, narrowed.requested - before.requested, after.requested - narrowed.requested, after.limited - before.limited,
+                                         after.repeated - before.repeated, after.mostLayoutPasses, mostBefore, heightsKept, kInputs) +
+                         waited(shown && narrowMet && wideMet));
+              actInJs("inputMany", {0});
+              waitUntil([] { return inputWithPlaceholder("Fixed 1") == nullptr; }, [done](bool) { done(); });
+            });
+      });
+    });
+  }
+
+  /**
+   The self-sizing row list at its end, its last row an input with 5 lines (it starts in view: a row starting above the
+   view would move the content's start instead, compensate), and that input cleared from a layout effect (`mode` 0) or
+   an effect (1) of a React commit: the row shrinks, the content gets shorter, and the view is clamped to its new end.
+   Where XAML lays the row out at once (`forced`: HybridTextInput::setLaysOutOnSetText, as WinUI builds do where a
+   TextBox whose line count changes lays itself out; on the WinUI this app pins it lays it out in the next frame), that
+   layout runs inside the commit, where rendering a row is refused: what the list does in it must not render rows or
+   call onScroll. Every row in view has a cell, every row with a cell shows its own content, none is stale, and nothing
+   was refused (errorsReported, the console). What the list did while the effect's setText was on the stack is in the
+   detail.
+   */
+  void checkInputSelfSizingEndClear(int mode, bool forced, Done done) {
+    using margelo::nitro::renderer::HybridListView;
+    const std::string name = std::string("list: at the end of a list, its self-sizing last row cleared from ") + (mode == 0 ? "a layout effect" : "an effect") +
+                             (forced ? ", the row laid out at once (inside the commit)," : "") +
+                             " shrinks, and the rows show their own content, with nothing refused";
+    auto list = std::dynamic_pointer_cast<HybridListView>(anyView([](WinView& view) {
+      auto* list = dynamic_cast<HybridListView*>(&view);
+      return list != nullptr && rowText(*list, 1) == "Row below the self-sizing row";
+    }));
+    if (list == nullptr) {
+      record(name, false, "no list");
+      done();
+      return;
+    }
+    const auto expected = [](size_t index) { return index == 1 ? std::string("Row below the self-sizing row") : format("Self-sizing list row %zu", index + 1); };
+    // Rows in view have a cell; every label row with a cell (in view or not) shows its own text; none is stale.
+    const auto rowsShown = [list, expected] {
+      const auto metrics = list->metrics();
+      if (metrics.firstVisible < 0 || metrics.blank != 0 || metrics.staleRows != 0) {
+        return false;
+      }
+      for (int64_t index = metrics.firstVisible; index <= metrics.lastVisible; ++index) {
+        if (list->cellAt(static_cast<size_t>(index)) == nullptr) {
+          return false;
+        }
+      }
+      for (size_t index = 1; index <= 9; ++index) {
+        if (list->cellAt(index) != nullptr && rowText(*list, index) != expected(index)) {
+          return false;
+        }
+      }
+      return true;
+    };
+    const auto atEnd = [list] {
+      const auto metrics = list->metrics();
+      return listSettled(list.get()) && metrics.maxOffset > 0 && metrics.offset >= metrics.maxOffset - 0.5 && metrics.lastVisible == 10;
+    };
+    // Again each time the list settles short of its end (still settling from the check before).
+    list->scrollTo(1e6, false);
+    waitUntil(
+        [list, atEnd] {
+          if (atEnd() && list->cellAt(10) != nullptr) {
+            return true;
+          }
+          if (listSettled(list.get()) && !list->metrics().pending) {
+            list->scrollTo(1e6, false);
+          }
+          return false;
+        },
+        [this, done, name, list, mode, forced, rowsShown, atEnd, expected](bool shownEnd) {
+          // The end with the last row one line tall, then with 5 lines: the content longer by the row's growth (sized
+          // by the reposition queued after the pass that grew the row) before the view goes to its new end.
+          const double shortEnd = list->metrics().maxOffset;
+          const auto error = actInJs("inputSelfSizingEndSetText", {5});
+          waitUntil([list, shortEnd] { return list->cellAt(10) != nullptr && list->cellAt(10)->frame().height > 80 && list->metrics().maxOffset > shortEnd + 40; },
+                    [this, done, name, list, mode, forced, rowsShown, atEnd, expected, shownEnd, error](bool tall) {
+            list->scrollTo(1e6, false);
+            waitUntil(atEnd, [this, done, name, list, mode, forced, rowsShown, expected, shownEnd, error, tall](bool end) {
+              const auto before = list->metrics();
+              const auto statsBefore = HybridListView::stats();
+              const double consoleBefore = probeNumber("console.errors");
+              const double clearsBefore = probeNumber("input.endClears");
+              // What the list does from the clear on, and which of it while the effect's setText was on the stack.
+              auto traced = std::make_shared<std::vector<std::string>>();
+              HybridListView::setTrace([traced, list](const HybridListView& from, const std::string& line) {
+                if (&from == list.get()) {
+                  traced->push_back((probeBool("input.endClearing") ? "[in the effect] " : "") + line);
+                }
+              });
+              margelo::nitro::renderer::HybridTextInput::setLaysOutOnSetText(forced);
+              const auto cleared = actInJs("inputSelfSizingEndClear", {static_cast<double>(mode)});
+              // The clamp too: the queued reposition sets the shorter content, and WinUI clamps the view to it only in
+              // the next frame's layout, so the rows can be right and the list settled a frame before the view moves.
+              waitUntil(
+                  [list, clearsBefore, rowsShown, before] {
+                    const auto metrics = list->metrics();
+                    return probeNumber("input.endClears") > clearsBefore && list->cellAt(10) != nullptr && list->cellAt(10)->frame().height < 60 &&
+                           listSettled(list.get()) && rowsShown() && metrics.offset + 40 < before.offset && metrics.offset >= metrics.maxOffset - 0.5;
+                  },
+                  [this, done, name, list, forced, expected, shownEnd, error, tall, end, before, statsBefore, consoleBefore, clearsBefore, cleared, rowsShown,
+                   traced](bool met) {
+                    margelo::nitro::renderer::HybridTextInput::setLaysOutOnSetText(false);
+                    HybridListView::setTrace(nullptr);
+                    std::string inEffect;
+                    size_t inEffectCount = 0;
+                    for (const auto& line : *traced) {
+                      if (line.starts_with("[in the effect] ")) {
+                        inEffect += (inEffectCount++ == 0 ? "" : "; ") + line.substr(16);
+                      }
+                    }
+                    const auto after = list->metrics();
+                    const auto stats = HybridListView::stats();
+                    const auto reported = stats.errorsReported - statsBefore.errorsReported;
+                    const double consoleErrors = probeNumber("console.errors") - consoleBefore;
+                    const std::string thrown = probeString("input.endClearError");
+                    std::string rows;
+                    for (size_t index = 1; index <= 9; ++index) {
+                      if (list->cellAt(index) != nullptr && rowText(*list, index) != expected(index)) {
+                        rows += format("%srow %zu shows \"%s\"", rows.empty() ? "" : ", ", index, rowText(*list, index).c_str());
+                      }
+                    }
+                    // The shorter content clamped the view to its new end.
+                    const bool clamped = before.offset > after.offset + 40 && after.offset >= after.maxOffset - 0.5;
+                    // Forced, the list's layout pass runs inside the effect: with nothing there, the variant tested nothing.
+                    const bool ranInEffect = !forced || inEffectCount > 0;
+                    record(name,
+                           shownEnd && error.empty() && tall && end && cleared.empty() && clamped && rowsShown() && reported == 0 && consoleErrors == 0 &&
+                               thrown.empty() && ranInEffect,
+                           format("at the end %s, last row tall %s; cleared %.0f times; offset %.1f of %.1f (content %.1f) -> %.1f of %.1f (content %.1f), %s; rows "
+                                  "%lld-%lld in view, %zu blank, %zu stale, %s; in the effect the list %s; %llu errors reported from the lists' handlers, %.0f "
+                                  "console errors%s",
+                                  shownEnd && end ? "yes" : "no", tall ? "yes" : "no", probeNumber("input.endClears") - clearsBefore, before.offset,
+                                  before.maxOffset, before.contentLength, after.offset, after.maxOffset, after.contentLength,
+                                  clamped ? "clamped" : "NOT clamped", static_cast<long long>(after.firstVisible), static_cast<long long>(after.lastVisible), after.blank, after.staleRows,
+                                  rows.empty() ? "every row with a cell shows its own text" : rows.c_str(),
+                                  inEffectCount == 0 ? (forced ? "did nothing, though laid out at once (this variant tested nothing)" : "did nothing") : inEffect.c_str(), static_cast<unsigned long long>(reported), consoleErrors,
+                                  consoleErrors == 0 ? "" : (" (" + probeString("console.lastError") + ")").c_str()) +
+                               (thrown.empty() ? "" : "; the effect threw " + thrown) + error + cleared + waited(met));
+                    list->scrollTo(0, false);
+                    waitUntil([list] { return listSettled(list.get()) && list->metrics().offset <= 0.5; }, [done](bool) { done(); });
+                  });
+            });
+          });
+        });
+  }
+
   void checkInputFocus(Done done) {
     auto* name = textInput(0);
     bringToFront();
@@ -13056,7 +14127,21 @@ private:
     // A reload queued just before the window closes does not run: the host shuts down instead (checkTeardown).
     _reloadsAtExit = AppHost::reloadCount();
     // The controller presented over the root closes as the window does: the teardown checks its dismissal completed.
-    _dismissAtExitError = actInJs("dismissOverRoot", {1});
+    // Its completion sets the text of the self-sizing input in it, asking for a layout pass from the teardown itself,
+    // after the last task on the UI thread's queue: the teardown drops it (checkTeardown).
+    _dismissAtExitError = actInJs("dismissOverRoot", {1, 3});
+    _layoutRequestedAtExit = margelo::nitro::renderer::LayoutRequests::stats().requested;
+    // Registered last, so it runs after every other teardown hook (the dismissal's completion and the layout requests'
+    // own included) and before anything queued runs: a pass that runs after this one runs once the runtime is gone.
+    margelo::nitro::windows::addRuntimeTeardownHook([this] {
+      if (!_teardownHooksSeen) {
+        _teardownHooksSeen = true;
+        const auto stats = margelo::nitro::renderer::LayoutRequests::stats();
+        _layoutRequestedInTeardown = stats.requested - _layoutRequestedAtExit;
+        _layoutPendingAfterTeardown = stats.pending;
+        _layoutLaidOutAfterTeardown = stats.laidOut;
+      }
+    });
     _dismissAnimatingAtExit = SheetHost::animatingCount() > 0;
     _reloadAtExitError = actInJs("reload", {});
     // The teardown is checked after the runtime is gone (checkTeardown); the exit code is final there.
@@ -13087,6 +14172,16 @@ private:
     checkNetworkingReleased();
     checkImagesReleased();
     checkListsReleased();
+    const auto layoutRequests = margelo::nitro::renderer::LayoutRequests::stats();
+    // The dismissal's completion asks from a hook that runs after the layout requests' own (which drops what was asked
+    // before it), so its request is still pending when the hooks end; its pass, queued, finds the view gone with the
+    // runtime and lays nothing out.
+    record("teardown: a layout pass asked for from the teardown (a dismissal's completion) lays nothing out once the runtime is gone",
+           _dismissAtExitError.empty() && _teardownHooksSeen && _layoutRequestedInTeardown > 0 && layoutRequests.laidOut == _layoutLaidOutAfterTeardown &&
+               layoutRequests.pending == 0,
+           format("asked for during the teardown %zu, pending once its hooks ran %zu (%s); laid out after that %zu; pending at the end %zu",
+                  _layoutRequestedInTeardown, _layoutPendingAfterTeardown, _teardownHooksSeen ? "seen" : "hooks never ran",
+                  layoutRequests.laidOut - _layoutLaidOutAfterTeardown, layoutRequests.pending));
     report();
     AppHost::setExitCode(failures() == 0 ? 0 : 2);
   }
@@ -13242,6 +14337,11 @@ private:
   std::string _reloadAtExitError;
   std::string _dismissAtExitError;
   bool _dismissAnimatingAtExit = false;
+  size_t _layoutRequestedAtExit = 0;
+  bool _teardownHooksSeen = false;
+  size_t _layoutRequestedInTeardown = 0;
+  size_t _layoutPendingAfterTeardown = 0;
+  size_t _layoutLaidOutAfterTeardown = 0;
   std::vector<Result> _skipped;
   /** The latest gesture or mouse step's injection. */
   Injection _injection;
