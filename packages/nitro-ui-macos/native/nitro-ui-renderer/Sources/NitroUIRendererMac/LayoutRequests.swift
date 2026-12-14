@@ -34,6 +34,8 @@ final class LayoutRequests {
   #endif
 
   func add(_ view: any View) {
+    // Nothing here is locked. A view that asks from another thread would race with a pass on the main thread.
+    dispatchPrecondition(condition: .onQueue(.main))
     if layoutPasses < Self.layoutPassLimit {
       viewController(above: view.view)?.view.needsLayout = true
     } else {
