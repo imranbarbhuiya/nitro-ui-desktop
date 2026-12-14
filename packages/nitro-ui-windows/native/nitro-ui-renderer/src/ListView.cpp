@@ -1449,6 +1449,7 @@ void HybridListView::cellResized(ListCellView& view, double previousWidth, doubl
   if (std::abs(extent - _extents->extent(index)) <= 0.25) {
     return;
   }
+  trace("row %zu resized %.1f -> %.1f%s", index, _extents->extent(index), extent, LayoutRequests::isRunning() ? " in a layout pass" : "");
   _measured[_snapshot->id(index)] = extent;
   compensate(index, extent - _extents->extent(index));
   _extents->set(index, extent);
@@ -1496,6 +1497,7 @@ void HybridListView::moveRowsInLayoutRequest() {
   // No JS here, so no row is rendered: the pass may run inside a React commit (XAML lays out synchronously when code asks
   // it to, such as a stack's transition does), where rendering a row is refused. The queued reposition that cellResized
   // scheduled renders the rows that came into view, and recycles the ones that left it.
+  trace("rows moved in a layout pass");
   updateContentSize();
   for (auto& [index, cell] : _active) {
     if (index < _snapshot->count()) {

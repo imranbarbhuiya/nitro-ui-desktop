@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Keyboard,
   List,
@@ -32,6 +32,8 @@ type SelfSizingRowTypes = {
   /** A row as tall as the text of the input in it. */
   input: { placeholder: string }
   label: { text: string }
+  /** The last row: a self-sizing input of its own, cleared from an effect (inputSelfSizingEndClear). */
+  endInput: { placeholder: string }
 }
 
 /** `lines` lines of text, `1` to `lines`; empty for 0. */
@@ -93,6 +95,24 @@ export function InputScreen() {
 
   const selfSizingRef = useRef<TextInputRef | null>(null)
   const rowInputRef = useRef<TextInputRef | null>(null)
+  const endRowInputRef = useRef<TextInputRef | null>(null)
+  // The last row's input cleared from a layout effect (mode 0) or an effect (mode 1) of a commit: its row shrinks while
+  // React commits.
+  const [endClear, setEndClear] = useState({ count: 0, mode: 0 })
+  const clearEndRow = (mode: number) => {
+    if (endClear.count === 0 || endClear.mode !== mode) return
+    probeState.input.endClears++
+    probeState.input.endClearing = true
+    try {
+      endRowInputRef.current?.setText('')
+    } catch (error) {
+      probeState.input.endClearError = String(error)
+    } finally {
+      probeState.input.endClearing = false
+    }
+  }
+  useLayoutEffect(() => clearEndRow(0), [endClear])
+  useEffect(() => clearEndRow(1), [endClear])
   const selfSizingRows = useMemo(() => {
     const source = new ListDataSource<SelfSizingRowTypes>()
     source.replaceData(
@@ -100,6 +120,7 @@ export function InputScreen() {
         { key: 'input', type: 'input', data: { placeholder: 'Self-sizing row' } },
         { key: 'below', type: 'label', data: { text: 'Row below the self-sizing row' } },
         ...Array.from({ length: 8 }, (_, index) => ({ key: `row${index + 3}`, type: 'label' as const, data: { text: `Self-sizing list row ${index + 3}` } })),
+        { key: 'endInput', type: 'endInput', data: { placeholder: 'Self-sizing last row' } },
       ],
       false,
     )
@@ -110,6 +131,15 @@ export function InputScreen() {
       input: ({ item }) => (
         <TextInput
           ref={rowInputRef}
+          multiline={true}
+          placeholder={item.data.placeholder}
+          style={{ background: theme.card, borderColor: theme.border }}
+          layout={{ height: undefined, padding: 6, borderWidth: 1 }}
+        />
+      ),
+      endInput: ({ item }) => (
+        <TextInput
+          ref={endRowInputRef}
           multiline={true}
           placeholder={item.data.placeholder}
           style={{ background: theme.card, borderColor: theme.border }}
@@ -129,9 +159,13 @@ export function InputScreen() {
   useEffect(() => {
     probeActions.inputSelfSizingSetText = (lines = 0) => selfSizingRef.current?.setText(linesOf(lines))
     probeActions.inputSelfSizingRowSetText = (lines = 0) => rowInputRef.current?.setText(linesOf(lines))
+    probeActions.inputSelfSizingEndSetText = (lines = 0) => endRowInputRef.current?.setText(linesOf(lines))
+    probeActions.inputSelfSizingEndClear = (mode = 0) => setEndClear((current) => ({ count: current.count + 1, mode: mode }))
     return () => {
       delete probeActions.inputSelfSizingSetText
       delete probeActions.inputSelfSizingRowSetText
+      delete probeActions.inputSelfSizingEndSetText
+      delete probeActions.inputSelfSizingEndClear
     }
   }, [])
   // One handler that shrinks the row and presents a sheet, whose presentation is a React update of its own.

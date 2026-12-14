@@ -15,6 +15,9 @@ namespace controls = mux::Controls;
 
 namespace {
 
+/** HybridTextInput::setLaysOutOnSetText. UI thread only. */
+bool laysOutOnSetText = false;
+
 /** `\r\n` and lone `\r` as `\n`: the line breaks JS sees. Each stays one UTF-16 unit, so ranges line up. */
 std::string normalized(std::string text) {
   std::string out;
@@ -255,6 +258,13 @@ void HybridTextInput::setText(const std::string& text) {
   _knownText = value;
   _knownSelection = getSelectedTextRange();
   contentSizeChanged();
+  if (laysOutOnSetText) {
+    _native->textBox.UpdateLayout();
+  }
+}
+
+void HybridTextInput::setLaysOutOnSetText(bool laysOut) {
+  laysOutOnSetText = laysOut;
 }
 
 void HybridTextInput::replaceText(const std::string& text, std::optional<int32_t> caret) {

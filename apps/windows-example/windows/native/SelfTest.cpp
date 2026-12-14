@@ -976,6 +976,11 @@ public:
         {"scroll", [this](Done done) { checkScroll(std::move(done)); }},
         {"input", [this](Done done) { checkInput(std::move(done)); }},
         {"inputSelfSizing", [this](Done done) { checkInputSelfSizing(std::move(done)); }},
+        {"inputSelfSizingEffect", [this](Done done) {
+           checkInputSelfSizingEndClear(0, false, [this, done] {
+             checkInputSelfSizingEndClear(0, true, [this, done] { checkInputSelfSizingEndClear(1, true, done); });
+           });
+         }},
         {"keys", [this](Done done) { checkKeys(std::move(done)); }},
         {"gestures", [this](Done done) { checkGestures(std::move(done)); }},
         {"nesting", [this](Done done) { checkNesting(std::move(done)); }},
@@ -12786,7 +12791,8 @@ private:
 
   void checkInputSelfSizingCommit(Done done) {
     // One handler shrinks the tall row (a pending pass) and presents a sheet (a React update). Rows that come into view
-    // are rendered, with their own content, and no row is rendered from the pass, which can run inside a commit.
+    // are rendered, with their own content, and no row is rendered from the pass, which can run inside a commit. A render
+    // React refused counts in the lists' errorsReported (a native error, only logged), not in the console.
     using margelo::nitro::renderer::HybridListView;
     auto list = std::dynamic_pointer_cast<HybridListView>(anyView([](WinView& view) {
       auto* list = dynamic_cast<HybridListView*>(&view);
@@ -12833,12 +12839,13 @@ private:
                     }
                     record("list: a handler that shrinks a self-sizing row and opens a sheet renders the rows that come into view, and nothing from the pass",
                            error.empty() && tall && hiddenBelow && pressed && rowsShown() && errors == 0 && thrown.empty() &&
-                               stats.bindsInLayoutRequests == statsBefore.bindsInLayoutRequests,
-                           format("tall row %s, rows from %s out of view before, pressed %s; rows 1-9: %s; %.0f console errors%s; %zu rows rendered from a pass, "
+                               stats.errorsReported == statsBefore.errorsReported && stats.bindsInLayoutRequests == statsBefore.bindsInLayoutRequests,
+                           format("tall row %s, rows from %s out of view before, pressed %s; rows 1-9: %s; %.0f console errors%s, %zu errors reported from the "
+                                  "lists' handlers; %zu rows rendered from a pass, "
                                   "rows moved in a pass %zu times",
                                   tall ? "yes" : "no", entering.empty() ? "none" : std::to_string(entering.front()).c_str(), pressed ? "yes" : "no", rows.c_str(), errors,
                                   errors == 0 ? "" : (" (" + probeString("console.lastError") + ")").c_str(),
-                                  stats.bindsInLayoutRequests - statsBefore.bindsInLayoutRequests,
+                                  stats.errorsReported - statsBefore.errorsReported, stats.bindsInLayoutRequests - statsBefore.bindsInLayoutRequests,
                                   stats.rowsMovedInLayoutRequests - statsBefore.rowsMovedInLayoutRequests) +
                                (thrown.empty() ? "" : "; the handler threw " + thrown) + waited(met));
                     const double closedBefore = probeNumber("input.sheetsClosed");
@@ -12849,6 +12856,138 @@ private:
                   });
       });
     });
+  }
+
+  /**
+   The self-sizing row list at its end, its last row an input with 5 lines (it starts in view: a row starting above the
+   view would move the content's start instead, compensate), and that input cleared from a layout effect (`mode` 0) or
+   an effect (1) of a React commit: the row shrinks, the content gets shorter, and the view is clamped to its new end.
+   Where XAML lays the row out at once (`forced`: HybridTextInput::setLaysOutOnSetText, as WinUI builds do where a
+   TextBox whose line count changes lays itself out; on the WinUI this app pins it lays it out in the next frame), that
+   layout runs inside the commit, where rendering a row is refused: what the list does in it must not render rows or
+   call onScroll. Every row in view has a cell, every row with a cell shows its own content, none is stale, and nothing
+   was refused (errorsReported, the console). What the list did while the effect's setText was on the stack is in the
+   detail.
+   */
+  void checkInputSelfSizingEndClear(int mode, bool forced, Done done) {
+    using margelo::nitro::renderer::HybridListView;
+    const std::string name = std::string("list: at the end of a list, its self-sizing last row cleared from ") + (mode == 0 ? "a layout effect" : "an effect") +
+                             (forced ? ", the row laid out at once (inside the commit)," : "") +
+                             " shrinks, and the rows show their own content, with nothing refused";
+    auto list = std::dynamic_pointer_cast<HybridListView>(anyView([](WinView& view) {
+      auto* list = dynamic_cast<HybridListView*>(&view);
+      return list != nullptr && rowText(*list, 1) == "Row below the self-sizing row";
+    }));
+    if (list == nullptr) {
+      record(name, false, "no list");
+      done();
+      return;
+    }
+    const auto expected = [](size_t index) { return index == 1 ? std::string("Row below the self-sizing row") : format("Self-sizing list row %zu", index + 1); };
+    // Rows in view have a cell; every label row with a cell (in view or not) shows its own text; none is stale.
+    const auto rowsShown = [list, expected] {
+      const auto metrics = list->metrics();
+      if (metrics.firstVisible < 0 || metrics.blank != 0 || metrics.staleRows != 0) {
+        return false;
+      }
+      for (int64_t index = metrics.firstVisible; index <= metrics.lastVisible; ++index) {
+        if (list->cellAt(static_cast<size_t>(index)) == nullptr) {
+          return false;
+        }
+      }
+      for (size_t index = 1; index <= 9; ++index) {
+        if (list->cellAt(index) != nullptr && rowText(*list, index) != expected(index)) {
+          return false;
+        }
+      }
+      return true;
+    };
+    const auto atEnd = [list] {
+      const auto metrics = list->metrics();
+      return listSettled(list.get()) && metrics.maxOffset > 0 && metrics.offset >= metrics.maxOffset - 0.5 && metrics.lastVisible == 10;
+    };
+    // Again each time the list settles short of its end (still settling from the check before).
+    list->scrollTo(1e6, false);
+    waitUntil(
+        [list, atEnd] {
+          if (atEnd() && list->cellAt(10) != nullptr) {
+            return true;
+          }
+          if (listSettled(list.get()) && !list->metrics().pending) {
+            list->scrollTo(1e6, false);
+          }
+          return false;
+        },
+        [this, done, name, list, mode, forced, rowsShown, atEnd, expected](bool shownEnd) {
+          // The end with the last row one line tall, then with 5 lines: the content longer by the row's growth (sized
+          // by the reposition queued after the pass that grew the row) before the view goes to its new end.
+          const double shortEnd = list->metrics().maxOffset;
+          const auto error = actInJs("inputSelfSizingEndSetText", {5});
+          waitUntil([list, shortEnd] { return list->cellAt(10) != nullptr && list->cellAt(10)->frame().height > 80 && list->metrics().maxOffset > shortEnd + 40; },
+                    [this, done, name, list, mode, forced, rowsShown, atEnd, expected, shownEnd, error](bool tall) {
+            list->scrollTo(1e6, false);
+            waitUntil(atEnd, [this, done, name, list, mode, forced, rowsShown, expected, shownEnd, error, tall](bool end) {
+              const auto before = list->metrics();
+              const auto statsBefore = HybridListView::stats();
+              const double consoleBefore = probeNumber("console.errors");
+              const double clearsBefore = probeNumber("input.endClears");
+              // What the list does from the clear on, and which of it while the effect's setText was on the stack.
+              auto traced = std::make_shared<std::vector<std::string>>();
+              HybridListView::setTrace([traced, list](const HybridListView& from, const std::string& line) {
+                if (&from == list.get()) {
+                  traced->push_back((probeBool("input.endClearing") ? "[in the effect] " : "") + line);
+                }
+              });
+              margelo::nitro::renderer::HybridTextInput::setLaysOutOnSetText(forced);
+              const auto cleared = actInJs("inputSelfSizingEndClear", {static_cast<double>(mode)});
+              waitUntil(
+                  [list, clearsBefore, rowsShown] {
+                    return probeNumber("input.endClears") > clearsBefore && list->cellAt(10) != nullptr && list->cellAt(10)->frame().height < 60 &&
+                           listSettled(list.get()) && rowsShown();
+                  },
+                  [this, done, name, list, expected, shownEnd, error, tall, end, before, statsBefore, consoleBefore, clearsBefore, cleared, rowsShown,
+                   traced](bool met) {
+                    margelo::nitro::renderer::HybridTextInput::setLaysOutOnSetText(false);
+                    HybridListView::setTrace(nullptr);
+                    std::string inEffect;
+                    size_t inEffectCount = 0;
+                    for (const auto& line : *traced) {
+                      if (line.starts_with("[in the effect] ")) {
+                        inEffect += (inEffectCount++ == 0 ? "" : "; ") + line.substr(16);
+                      }
+                    }
+                    const auto after = list->metrics();
+                    const auto stats = HybridListView::stats();
+                    const auto reported = stats.errorsReported - statsBefore.errorsReported;
+                    const double consoleErrors = probeNumber("console.errors") - consoleBefore;
+                    const std::string thrown = probeString("input.endClearError");
+                    std::string rows;
+                    for (size_t index = 1; index <= 9; ++index) {
+                      if (list->cellAt(index) != nullptr && rowText(*list, index) != expected(index)) {
+                        rows += format("%srow %zu shows \"%s\"", rows.empty() ? "" : ", ", index, rowText(*list, index).c_str());
+                      }
+                    }
+                    // The shorter content clamped the view to its new end.
+                    const bool clamped = before.offset > after.offset + 40 && after.offset >= after.maxOffset - 0.5;
+                    record(name,
+                           shownEnd && error.empty() && tall && end && cleared.empty() && clamped && rowsShown() && reported == 0 && consoleErrors == 0 &&
+                               thrown.empty(),
+                           format("at the end %s, last row tall %s; cleared %.0f times; offset %.1f of %.1f (content %.1f) -> %.1f of %.1f (content %.1f), %s; rows "
+                                  "%lld-%lld in view, %zu blank, %zu stale, %s; in the effect the list %s; %llu errors reported from the lists' handlers, %.0f "
+                                  "console errors%s",
+                                  shownEnd && end ? "yes" : "no", tall ? "yes" : "no", probeNumber("input.endClears") - clearsBefore, before.offset,
+                                  before.maxOffset, before.contentLength, after.offset, after.maxOffset, after.contentLength,
+                                  clamped ? "clamped" : "NOT clamped", static_cast<long long>(after.firstVisible), static_cast<long long>(after.lastVisible), after.blank, after.staleRows,
+                                  rows.empty() ? "every row with a cell shows its own text" : rows.c_str(),
+                                  inEffectCount == 0 ? "did nothing" : inEffect.c_str(), static_cast<unsigned long long>(reported), consoleErrors,
+                                  consoleErrors == 0 ? "" : (" (" + probeString("console.lastError") + ")").c_str()) +
+                               (thrown.empty() ? "" : "; the effect threw " + thrown) + error + cleared + waited(met));
+                    list->scrollTo(0, false);
+                    waitUntil([list] { return listSettled(list.get()) && list->metrics().offset <= 0.5; }, [done](bool) { done(); });
+                  });
+            });
+          });
+        });
   }
 
   void checkInputFocus(Done done) {

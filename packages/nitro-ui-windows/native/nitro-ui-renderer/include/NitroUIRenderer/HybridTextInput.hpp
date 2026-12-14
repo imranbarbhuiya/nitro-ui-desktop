@@ -58,6 +58,12 @@ public:
    active (which get the keyboard back when activated). UI thread.
    */
   static std::vector<std::shared_ptr<HybridTextInput>> focusedInputs();
+  /**
+   Tests only: setText lays the window out at once (UpdateLayout), as WinUI builds do where a TextBox whose line count
+   changes lays itself out (EN_REQUESTRESIZE). setText from a React effect then runs a layout pass inside the commit.
+   UI thread.
+   */
+  static void setLaysOutOnSetText(bool laysOut);
 
   // XAML event handlers (TextInput.cpp). UI thread.
   /** Returns whether to cancel the edit to `proposed` (the full text it would leave, with `\n` line breaks). */

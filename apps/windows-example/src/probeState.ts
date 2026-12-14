@@ -35,6 +35,11 @@ export const probeState = {
     sheetsShown: 0,
     sheetsClosed: 0,
     clearAndPresentError: '',
+    /** The last row's input cleared from an effect (inputSelfSizingEndClear): how often, and the error it threw, if any. */
+    endClears: 0,
+    endClearError: '',
+    /** Whether that effect's setText is on the stack (the native side reads it from what the clear makes it do). */
+    endClearing: false,
   },
   /**
    The stack presented with a first state that has a modal screen (FirstStateStack): its routes, whether it was
