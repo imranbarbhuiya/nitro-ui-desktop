@@ -6,7 +6,32 @@ import Foundation
 extension SelfTestRunner {
   func runStackSheetFixtureChecks(window: NSWindow, contentView: NSView) async {
     guard await clickTab("Tab:Counter", in: window, contentView: contentView) else { return }
+    await runStackStartsOnModalRouteCheck(window: window)
     await runListReflowWhileSheetOpensCheck(window: window)
+  }
+
+  /// A stack whose first state already holds a modal route, as after a deep link, opens that screen as a sheet.
+  private func runStackStartsOnModalRouteCheck(window: NSWindow) async {
+    _ = evalJS("globalThis.__nitroMountStackSheetFixture('sheet'); 'ok'")
+    let sheetOpened = await waitUntil { window.attachedSheet != nil }
+    let sheet = window.attachedSheet
+    let showsSheetScreen = await waitUntil {
+      guard let content = sheet?.contentView else { return false }
+      return self.findText(in: content, prefix: "Reflow sheet") != nil
+    }
+    // The first screen is under the sheet, in the window.
+    let showsHomeBelow = window.contentView.map { self.findSelfSizingInput(in: $0, placeholder: "Reflow input") != nil } ?? false
+    let closed = stackSheetRun("closeSheet")
+    let sheetClosed = await waitUntil { window.attachedSheet == nil }
+    record(
+      "navFix.stackStartsOnModalRoute",
+      passed: sheetOpened && showsSheetScreen && showsHomeBelow && closed && sheetClosed,
+      detail: "sheetOpened=\(sheetOpened) sheetScreen=\(showsSheetScreen) homeBelow=\(showsHomeBelow) closed=\(closed && sheetClosed)"
+    )
+    _ = evalJS("globalThis.__nitroMountStackSheetFixture('off'); 'ok'")
+    _ = await waitUntil {
+      window.contentView.map { self.findSelfSizingInput(in: $0, placeholder: "Reflow input") == nil } ?? true
+    }
   }
 
   private func stackSheetRun(_ action: String) -> Bool {
@@ -32,8 +57,8 @@ extension SelfTestRunner {
   /// can't be rendered inside that update: they are rendered right after it, each with its own content.
   private func runListReflowWhileSheetOpensCheck(window: NSWindow) async {
     let name = "list.selfSizingRow.reflowWhileSheetOpens"
-    _ = evalJS("globalThis.__nitroMountStackSheetFixture(true); 'ok'")
-    defer { _ = evalJS("globalThis.__nitroMountStackSheetFixture(false); 'ok'") }
+    _ = evalJS("globalThis.__nitroMountStackSheetFixture('home'); 'ok'")
+    defer { _ = evalJS("globalThis.__nitroMountStackSheetFixture('off'); 'ok'") }
     let found = await waitFor { () -> SelfSizingInput? in
       guard let root = window.contentView else { return nil }
       return self.findSelfSizingInput(in: root, placeholder: "Reflow input")

@@ -19,8 +19,11 @@ const inputLineCount = 60
 const actions: Record<string, () => void> = {}
 let input: TextInputRef | null = null
 
+/** `'home'` starts on the list. `'sheet'` starts with the modal route already in the stack's first state. */
+export type StackSheetFixtureMode = 'off' | 'home' | 'sheet'
+
 declare global {
-  var __nitroMountStackSheetFixture: ((mounted: boolean) => void) | undefined
+  var __nitroMountStackSheetFixture: ((mode: StackSheetFixtureMode) => void) | undefined
   var __nitroStackSheetFixture: { run: (action: string) => string } | undefined
 }
 
@@ -94,10 +97,12 @@ function ReflowSheet() {
 }
 
 /** A stack whose first screen is a list with a self-sizing input row, and a modal screen. */
-export function StackSheetFixture() {
+export function StackSheetFixture({ startsOnSheet }: { startsOnSheet: boolean }) {
+  // What a deep link to the modal screen gives the stack as its first state.
+  const initialState = startsOnSheet ? { index: 1, routes: [{ name: 'ReflowHome' }, { name: 'ReflowSheet' }] } : undefined
   return (
     <View layout={{ flex: 1 }}>
-      <NavigationContainer>
+      <NavigationContainer initialState={initialState}>
         <Stack.Navigator initialRouteName="ReflowHome">
           <Stack.Screen name="ReflowHome" component={ReflowHome} options={{ title: 'Reflow Home' }} />
           <Stack.Screen name="ReflowSheet" component={ReflowSheet} options={{ title: 'Reflow Sheet', presentation: 'modal' }} />
