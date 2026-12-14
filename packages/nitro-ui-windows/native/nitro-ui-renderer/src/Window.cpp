@@ -247,10 +247,10 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
   openWindows().push_back(_native.get());
 
   // Handlers reach the window through `owner`, which the destructor clears before the XAML is released.
-  _native->owner = this;
+  _native->owner.set(this);
   auto* native = _native.get();
   _native->sizeChanged = host.SizeChanged(winrt::auto_revoke, [native](auto&&, auto&&) {
-    auto* self = native->owner.load();
+    auto self = native->owner.lock();
     if (self == nullptr) {
       return;
     }
@@ -258,11 +258,11 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
   });
   _native->loaded = host.Loaded(winrt::auto_revoke, [native](auto&&, auto&&) {
     native->xamlRootChanged = native->host.XamlRoot().Changed(winrt::auto_revoke, [native](auto&&, auto&&) {
-      if (auto* self = native->owner.load()) {
+      if (auto self = native->owner.lock()) {
         self->updateScale();
       }
     });
-    if (auto* self = native->owner.load()) {
+    if (auto self = native->owner.lock()) {
       self->updateScale();
     }
   });
@@ -276,7 +276,7 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
   // Key listeners see a key before the focused control does (a tunneling event), and a match takes it. While a text
   // input has focus, only shortcuts with Ctrl or Alt reach them, so typing stays typing.
   _native->previewKeyDown = host.PreviewKeyDown(winrt::auto_revoke, [native](auto&&, const mux::Input::KeyRoutedEventArgs& args) {
-    auto* self = native->owner.load();
+    auto self = native->owner.lock();
     if (self == nullptr || args.Handled()) {
       return;
     }
@@ -345,7 +345,7 @@ void HybridWindow::hostSizeChanged() {
 }
 
 HybridWindow::~HybridWindow() {
-  _native->owner = nullptr;
+  _native->owner.clear();
   auto release = [native = std::shared_ptr<NativeWindow>(std::move(_native))]() mutable {
     std::erase(openWindows(), native.get());
     if (native->settings != nullptr) {

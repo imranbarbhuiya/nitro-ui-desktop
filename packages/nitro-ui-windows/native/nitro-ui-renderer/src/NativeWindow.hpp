@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WinUI.hpp"
+#include <NitroUIRenderer/HandlerOwner.hpp>
 #include <atomic>
 
 namespace margelo::nitro::renderer {
@@ -14,7 +15,7 @@ struct NativeWindow {
   mux::Controls::Grid host{nullptr};
   HWND hwnd = nullptr;
   /** The window, cleared by its destructor (on any thread) so event handlers stop reaching it. */
-  std::atomic<HybridWindow*> owner{nullptr};
+  HandlerOwner<HybridWindow> owner;
   bool closed = false;
   mux::Window::Closed_revoker closedRevoker;
   mux::FrameworkElement::SizeChanged_revoker sizeChanged;
