@@ -30,6 +30,23 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
   nonisolated(unsafe) static var activeTrayMenuForTesting: NSMenu?
   nonisolated(unsafe) private static var testingButtonOverride: TrayClickButton?
 
+  /// The last click a test simulated. Nil in an app that never simulates one, so a real click reads nothing here.
+  private struct SimulatedClick {
+    let tray: ObjectIdentifier
+    /// From the start of the click until `performClick` has returned.
+    var isClicking: Bool
+    /// System uptime until which one more open of the tray's menu belongs to this click.
+    var secondOpenDeadline: TimeInterval?
+  }
+
+  nonisolated(unsafe) private static var simulatedClick: SimulatedClick?
+  nonisolated(unsafe) private static var secondOpensClosedForTesting = 0
+  nonisolated(unsafe) private static var unexplainedOpensForTesting = 0
+  /// How long after a simulated click the second open of the menu can still arrive. It came 18 to 46 ms after
+  /// `performClick` returned in the runs that were traced, some on a machine under load. This is five times the
+  /// longest.
+  private static let secondOpenWindow: TimeInterval = 0.25
+
   private static func findActiveTray(title: String) -> HybridDesktopTray? {
     return activeTrays.values.first { $0.title == title }
   }
@@ -48,8 +65,53 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
     }
     testingButtonOverride = clickButton
     defer { testingButtonOverride = nil }
-    button.performClick(nil)
+    performSimulatedClick(on: tray) { button.performClick(nil) }
     return true
+  }
+
+  /// Runs a programmatic click on the tray's button for a test.
+  ///
+  /// `performClick` opens the tray's menu itself and returns once the menu has closed. AppKit also asks the status
+  /// item to open its menu from a block on the main run loop, the way a real click reaches it. That request does
+  /// nothing while the menu is open. A test closes the menu within 50 ms, and the request often came after that and
+  /// opened the menu a second time. Nothing closed that menu, the test counted a second click, and the open menu
+  /// swallowed the next simulated click.
+  ///
+  /// That second open is part of the simulated click. For a short time after the click, one open of the same
+  /// tray's menu is closed again and not reported. Nothing waits for it: when it does not come, the next open after
+  /// the deadline is handled like any other.
+  private static func performSimulatedClick(on tray: HybridDesktopTray, _ click: () -> Void) {
+    let id = ObjectIdentifier(tray)
+    let opensMenu = tray.statusItem?.menu != nil
+    simulatedClick = SimulatedClick(tray: id, isClicking: true, secondOpenDeadline: nil)
+    click()
+    let deadline = opensMenu ? ProcessInfo.processInfo.systemUptime + secondOpenWindow : nil
+    simulatedClick = SimulatedClick(tray: id, isClicking: false, secondOpenDeadline: deadline)
+  }
+
+  /// Whether this open of the tray's menu is the second one of a simulated click, which the caller closes and does
+  /// not report. An open that no simulated click explains is counted, for a test to fail on.
+  private static func isSecondOpenOfSimulatedClick(for tray: HybridDesktopTray) -> Bool {
+    guard var click = simulatedClick, !click.isClicking else { return false }
+    if click.tray == ObjectIdentifier(tray), let deadline = click.secondOpenDeadline,
+       ProcessInfo.processInfo.systemUptime <= deadline {
+      // One per click.
+      click.secondOpenDeadline = nil
+      simulatedClick = click
+      secondOpensClosedForTesting += 1
+      return true
+    }
+    unexplainedOpensForTesting += 1
+    return false
+  }
+
+  /// The opens of a tray menu since the last call that came after a simulated click and were closed, and the ones
+  /// that no simulated click explains.
+  static func takeMenuOpenCountsForTesting() -> (secondOpensClosed: Int, unexplainedOpens: Int) {
+    let counts = (secondOpensClosedForTesting, unexplainedOpensForTesting)
+    secondOpensClosedForTesting = 0
+    unexplainedOpensForTesting = 0
+    return counts
   }
 
   public static func hasAttachedMenuForTesting(title: String) -> Bool {
@@ -66,7 +128,10 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
     }
     testingButtonOverride = .left
     defer { testingButtonOverride = nil }
-    return NSApp.sendAction(action, to: target, from: button)
+    // The action clicks the button itself when the tray has a menu.
+    var sent = false
+    performSimulatedClick(on: tray) { sent = NSApp.sendAction(action, to: target, from: button) }
+    return sent
   }
 
   public static var activeTrayCountForTesting: Int {
@@ -254,6 +319,10 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
   }
 
   fileprivate func handleMenuWillOpen(_ openingMenu: NSMenu) {
+    if Self.isSecondOpenOfSimulatedClick(for: self) {
+      openingMenu.cancelTrackingWithoutAnimation()
+      return
+    }
     Self.activeTrayMenuForTesting = openingMenu
     isOpeningMenu = true
     defer { isOpeningMenu = false }

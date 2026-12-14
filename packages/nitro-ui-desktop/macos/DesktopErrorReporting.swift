@@ -179,6 +179,13 @@ public enum DesktopDiagnostics {
     return HybridDesktopTray.invokeButtonActionForTesting(title: title)
   }
 
+  /// The opens of a tray menu since the last call that came right after a simulated click and were closed again,
+  /// and the ones that no simulated click explains. A test that simulates every click expects none of the latter.
+  @MainActor
+  public static func takeTrayMenuOpenCounts() -> (secondOpensClosed: Int, unexplainedOpens: Int) {
+    return HybridDesktopTray.takeMenuOpenCountsForTesting()
+  }
+
   @MainActor
   public static var activeTrayMenu: NSMenu? {
     return HybridDesktopTray.activeTrayMenuForTesting
