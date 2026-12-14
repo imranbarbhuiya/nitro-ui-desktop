@@ -2097,7 +2097,8 @@ private:
    Injects `script` a frame every 16 ms, then `done` with when each frame went out. Injects nothing where another window
    covers ours; if one comes over it partway, the contacts lift where they are and the outcome is Covered.
    */
-  void inject(PointerScript script, std::function<void(Injection)> done) {
+  /** `sent`, if given, is called after each frame went out with how many have. */
+  void inject(PointerScript script, std::function<void(Injection)> done, std::function<void(size_t)> sent = {}) {
     const HWND window = AppHost::rootWindow()->native().hwnd;
     for (const auto& point : script.points) {
       if (!pointReachesWindow(point, window)) {
@@ -2111,11 +2112,11 @@ private:
       done({Injection::Outcome::Failed, format("CreateSyntheticPointerDevice failed (%lu)", GetLastError()), {}});
       return;
     }
-    injectFrame(device, std::make_shared<PointerScript>(std::move(script)), std::make_shared<Injection>(), 0, std::move(done));
+    injectFrame(device, std::make_shared<PointerScript>(std::move(script)), std::make_shared<Injection>(), 0, std::move(done), std::move(sent));
   }
 
   void injectFrame(HSYNTHETICPOINTERDEVICE device, std::shared_ptr<PointerScript> script, std::shared_ptr<Injection> injection, size_t index,
-                   std::function<void(Injection)> done) {
+                   std::function<void(Injection)> done, std::function<void(size_t)> sent) {
     const HWND window = AppHost::rootWindow()->native().hwnd;
     auto& frame = script->frames[index];
     for (const auto& info : frame) {
@@ -2135,13 +2136,16 @@ private:
       return;
     }
     injection->sent.push_back(clockMs());
+    if (sent) {
+      sent(index + 1);
+    }
     if (index + 1 == script->frames.size()) {
       DestroySyntheticPointerDevice(device);
       done(*injection);
       return;
     }
-    AppHost::after(16, [this, device, script, injection, index, done = std::move(done)]() mutable {
-      injectFrame(device, script, injection, index + 1, std::move(done));
+    AppHost::after(16, [this, device, script, injection, index, done = std::move(done), sent = std::move(sent)]() mutable {
+      injectFrame(device, script, injection, index + 1, std::move(done), std::move(sent));
     });
   }
 
@@ -8258,11 +8262,16 @@ private:
               double pulled = 0;
               double last = std::numeric_limits<double>::quiet_NaN();
               int steady = 0;
+              size_t framesSent = 0;
               double pulledAtUnmount = 0;
               std::string unmountError;
               Injection injection;
+              // The list, alive until the record as if JS had not let it go yet: the request after the lift reaches it
+              // however soon the runtime collects what JS dropped.
+              std::shared_ptr<WinView> list;
             };
             auto seen = std::make_shared<Seen>();
+            seen->list = list->sharedView();
             const auto stats = ListView::stats();
             const double jsRefreshes = probeNumber("list.sceneRefreshes");
             const double consoleErrors = probeNumber("console.errors");
@@ -8276,13 +8285,18 @@ private:
             const LONG length = std::min(pointIn(*list, 0.5, 1.5).y, bottom.y) - from.y;
             bringToFront();
             // Down over 40 frames, then held still for 60 frames (about a second) before the lift.
-            inject(pointerScript(PT_TOUCH, {from}, {0, length}, 0, 40, false, 60), [seen](Injection injection) {
-              seen->lifted = true;
-              seen->injection = std::move(injection);
-            });
+            constexpr size_t kMoveFrames = 40;
+            inject(
+                pointerScript(PT_TOUCH, {from}, {0, length}, 0, static_cast<int>(kMoveFrames), false, 60),
+                [seen](Injection injection) {
+                  seen->lifted = true;
+                  seen->injection = std::move(injection);
+                },
+                [seen](size_t sent) { seen->framesSent = sent; });
             // Each frame until the lift: how far the content marker moved. Once it is past kPulledAtLeast and has not moved
-            // for 4 frames (the finger still, at the farthest the pull goes), the unmount: past WinUI's threshold, if the
-            // pull gets there, so that the kept container asks for a refresh after the lift.
+            // for 4 frames with the finger still (the press and every move frame sent: a stall in the move does not count),
+            // at the farthest the pull goes, the unmount: past WinUI's threshold, if the pull gets there, so that the kept
+            // container asks for a refresh after the lift.
             auto poll = std::make_shared<std::function<void()>>();
             std::weak_ptr<std::function<void()>> weakPoll = poll;
             *poll = [this, weakPoll, seen, markers] {
@@ -8293,7 +8307,8 @@ private:
               const double pull = markerCentre(shot, markers->contentX, markers->top, markers->bottom) - markers->contentStart;
               if (!std::isnan(pull)) {
                 seen->pulled = std::max(seen->pulled, pull);
-                seen->steady = std::abs(pull - seen->last) < 0.5 ? seen->steady + 1 : 0;
+                const bool still = seen->framesSent > kMoveFrames;
+                seen->steady = still && std::abs(pull - seen->last) < 0.5 ? seen->steady + 1 : 0;
                 seen->last = pull;
               }
               if (seen->pulled >= pixels(kPulledAtLeast) && seen->steady >= 4) {
