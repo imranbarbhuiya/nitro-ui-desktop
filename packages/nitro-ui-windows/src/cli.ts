@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { isMissingFile } from '#tooling/files'
 import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
 import { parseArch, parseJobs } from './build'
+import { redactServerURL } from './runApp'
 import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
 const usage = `Usage: nitro-ui-windows <command> [options]
@@ -111,7 +112,8 @@ try {
         throw new Error(`${command} doesn't take ${token.rawName}. Run \`nitro-ui-windows --help\` for each command's options.`)
       }
     }
-    if (extra.length > 0 && command !== 'create') throw new Error(`Unexpected argument for ${command}: ${extra.join(' ')}`)
+    // An extra argument may be a dev server address given without --server, user name and password included.
+    if (extra.length > 0 && command !== 'create') throw new Error(`Unexpected argument for ${command}: ${extra.map(redactServerURL).join(' ')}`)
     if (passthroughArgs.length > 0 && command !== 'run' && command !== 'windows') {
       throw new Error('Only run takes app arguments after --.')
     }

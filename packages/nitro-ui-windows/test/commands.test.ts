@@ -190,6 +190,14 @@ describe('cli', () => {
     expect(result.output.match(/NITRO_DEV_SERVER_URL/g)).toHaveLength(2)
   })
 
+  test('prints an unexpected argument without its user name and password', async () => {
+    const result = await cli('run', 'http://admin:Kq7zXv9w@127.0.0.1:7000', 'extra')
+    expect(result.exitCode).toBe(1)
+    expect(result.output).toContain('Unexpected argument for run: http://***@127.0.0.1:7000 extra')
+    expect(result.output).not.toContain('Kq7zXv9w')
+    expect(result.output).not.toContain('admin')
+  })
+
   test('rejects options a command does not take', async () => {
     const result = await cli('prepare', '--release')
     expect(result.exitCode).toBe(1)
