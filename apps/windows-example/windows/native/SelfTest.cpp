@@ -11270,8 +11270,51 @@ private:
                 record("images: then the new image shows", met, "bitmap " + sizeText(shownSize("img:recycle")) + waited(met));
                 screenshot(WinContext::isDark() ? L"images-dark.png" : L"images-light.png", [this, done] {
                   removeEscape();
-                  done();
+                  checkImagesKeptWhileHidden(done);
                 });
+              });
+        });
+  }
+
+  void checkImagesKeptWhileHidden(Done done) {
+    // A screen on another tab stays in the tree, collapsed: its images keep their bitmaps and ask for nothing when it
+    // shows again (NitroUI 0.6 keeps a hidden screen's bitmap on iOS too).
+    struct Shown {
+      std::weak_ptr<WinView> view;
+      uint64_t request = 0;
+      std::pair<uint32_t, uint32_t> size;
+    };
+    auto shown = std::make_shared<std::vector<Shown>>();
+    WinContext::forEachView([&](WinView& view) {
+      if (auto* image = dynamic_cast<HybridImageView*>(&view); image != nullptr && image->hasLoadedImage() && !hiddenInTree(view)) {
+        shown->push_back({view.sharedView(), image->currentRequest(), image->shownPixelSize()});
+      }
+    });
+    const auto unchanged = [shown] {
+      size_t count = 0;
+      for (const auto& entry : *shown) {
+        auto view = entry.view.lock();
+        auto* image = dynamic_cast<HybridImageView*>(view.get());
+        if (image != nullptr && image->hasLoadedImage() && image->currentRequest() == entry.request && image->shownPixelSize() == entry.size) {
+          ++count;
+        }
+      }
+      return count;
+    };
+    selectTab(
+        L"Gallery", [] { return taggedImage("img:tint") != nullptr && hiddenInTree(*taggedImage("img:tint")); },
+        [this, done, shown, unchanged](bool hidden) {
+          const size_t keptHidden = unchanged();
+          selectTab(
+              L"Images", [] { return taggedImage("img:tint") != nullptr && !hiddenInTree(*taggedImage("img:tint")); },
+              [this, done, shown, unchanged, hidden, keptHidden](bool showing) {
+                layOutLikeTheNextFrame();
+                const size_t kept = unchanged();
+                record("images: a screen on a hidden tab keeps its images' bitmaps, and showing it again asks for none of them",
+                       hidden && showing && shown->size() >= 10 && keptHidden == shown->size() && kept == shown->size(),
+                       format("hidden %s, shown again %s; of %zu images with a bitmap, %zu kept it unasked while hidden, %zu once shown again",
+                              hidden ? "yes" : "no", showing ? "yes" : "no", shown->size(), keptHidden, kept));
+                done();
               });
         });
   }
