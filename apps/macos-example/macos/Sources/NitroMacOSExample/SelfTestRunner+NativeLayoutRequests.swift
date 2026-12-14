@@ -1,0 +1,113 @@
+import AppKit
+import Foundation
+
+/// Inputs that take their height from their text, on the Inputs tab. No React update follows an edit to them, so
+/// the input has to ask for the layout pass itself, and the pass has to run before the next frame is drawn.
+extension SelfTestRunner {
+  private struct SelfSizingInput {
+    let host: NSView
+    let editor: NSTextView
+  }
+
+  private static let fourLines = "one\ntwo\nthree\nfour"
+
+  func runNativeLayoutRequestChecks(window: NSWindow, contentView: NSView) async {
+    guard await clickTab("Tab:Inputs", in: window, contentView: contentView) else { return }
+    await runSelfSizingInputChecks(window: window, contentView: contentView)
+    await runSelfSizingRowChecks(window: window, contentView: contentView)
+  }
+
+  private func findSelfSizingInput(in contentView: NSView, placeholder: String) -> SelfSizingInput? {
+    for field in allSubviews(in: contentView).compactMap({ $0 as? NSTextField })
+    where field.stringValue == placeholder {
+      guard let host = field.superview else { continue }
+      let scrollView = host.subviews.compactMap { $0 as? NSScrollView }.first
+      if let editor = scrollView?.documentView as? NSTextView {
+        return SelfSizingInput(host: host, editor: editor)
+      }
+    }
+    return nil
+  }
+
+  private func frameInWindow(_ view: NSView) -> NSRect {
+    view.convert(view.bounds, to: nil)
+  }
+
+  /// The layout a display pass runs before it draws, run now.
+  private func layOutLikeADisplayPass(_ window: NSWindow) {
+    window.layoutIfNeeded()
+  }
+
+  private func runSelfSizingInputChecks(window: NSWindow, contentView: NSView) async {
+    let found = await waitFor { self.findSelfSizingInput(in: contentView, placeholder: "Self-sizing") }
+    guard let input = found,
+          let label = findTextView(in: contentView, prefix: "Below the self-sizing input") else {
+      record("textInput.selfSizing.found", passed: false, detail: "Missing the self-sizing input or the text below it")
+      return
+    }
+
+    let heightBefore = frameInWindow(input.host).height
+    let labelBefore = frameInWindow(label).minY
+    input.editor.insertText(Self.fourLines, replacementRange: NSRange(location: NSNotFound, length: 0))
+    // No await between the edit and the readings: nothing but the layout of this display pass may run.
+    layOutLikeADisplayPass(window)
+    let heightAfterTyping = frameInWindow(input.host).height
+    let labelAfterTyping = frameInWindow(label).minY
+    let typedGrowth = heightAfterTyping - heightBefore
+    let labelShift = labelBefore - labelAfterTyping
+    record(
+      "textInput.selfSizing.typingLaysOutBeforeTheNextFrame",
+      passed: typedGrowth > 30 && abs(labelShift - typedGrowth) < 0.5,
+      detail: "height \(heightBefore)->\(heightAfterTyping), textBelowMovedBy=\(labelShift)"
+    )
+
+    let evaluated = evalJS("globalThis.__nitroSelfSizingInput.setText('1\\n2\\n3\\n4\\n5\\n6'); 'ok'")
+    layOutLikeADisplayPass(window)
+    let heightAfterSetText = frameInWindow(input.host).height
+    let labelAfterSetText = frameInWindow(label).minY
+    let setTextGrowth = heightAfterSetText - heightAfterTyping
+    let setTextShift = labelAfterTyping - labelAfterSetText
+    record(
+      "textInput.selfSizing.setTextLaysOutBeforeTheNextFrame",
+      passed: evaluated == "ok" && setTextGrowth > 15 && abs(setTextShift - setTextGrowth) < 0.5,
+      detail: "eval=\(evaluated ?? "nil") height \(heightAfterTyping)->\(heightAfterSetText), textBelowMovedBy=\(setTextShift)"
+    )
+
+    // With no layout asked for, the pass still runs in the next turn of the run loop.
+    _ = evalJS("globalThis.__nitroSelfSizingInput.setText(''); 'ok'")
+    let shrank = await waitUntil { abs(self.frameInWindow(input.host).height - heightBefore) < 0.5 }
+    record(
+      "textInput.selfSizing.laysOutWithoutADisplayPass",
+      passed: shrank,
+      detail: "height=\(frameInWindow(input.host).height), expected \(heightBefore)"
+    )
+  }
+
+  /// A row of a list is as tall as the input in it, and the row below follows in the same display pass.
+  private func runSelfSizingRowChecks(window: NSWindow, contentView: NSView) async {
+    let found = await waitFor { self.findSelfSizingInput(in: contentView, placeholder: "Self-sizing row") }
+    guard let input = found,
+          let rowBelow = findTextView(in: contentView, prefix: "Row below the self-sizing row") else {
+      record("list.selfSizingRow.found", passed: false, detail: "Missing the self-sizing row or the row below it")
+      return
+    }
+
+    let heightBefore = frameInWindow(input.host).height
+    let rowBelowBefore = frameInWindow(rowBelow).minY
+    input.editor.insertText(Self.fourLines, replacementRange: NSRange(location: NSNotFound, length: 0))
+    layOutLikeADisplayPass(window)
+    let heightAfter = frameInWindow(input.host).height
+    let rowBelowAfter = frameInWindow(rowBelow).minY
+    let growth = heightAfter - heightBefore
+    let shift = rowBelowBefore - rowBelowAfter
+    record(
+      "list.selfSizingRow.rowBelowMovesInTheSamePass",
+      passed: growth > 30 && abs(shift - growth) < 0.5,
+      detail: "inputHeight \(heightBefore)->\(heightAfter), rowBelowMovedBy=\(shift)"
+    )
+
+    input.editor.string = ""
+    input.editor.didChangeText()
+    _ = await waitUntil { abs(self.frameInWindow(input.host).height - heightBefore) < 0.5 }
+  }
+}

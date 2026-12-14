@@ -574,7 +574,7 @@ final class NativeListScrollView: NitroScrollViewBase {
 
     guard !hasScheduledSizeReposition else { return }
     hasScheduledSizeReposition = true
-    DispatchQueue.main.async { [weak self] in
+    let reposition = { [weak self] in
       guard let self else { return }
       self.hasScheduledSizeReposition = false
       self.updateDocumentSize()
@@ -583,6 +583,14 @@ final class NativeListScrollView: NitroScrollViewBase {
       } else {
         self.syncVisibleCells()
       }
+    }
+    if LayoutRequests.shared.isRunning {
+      // A native view resized the cell outside a React update. The rows have to move in the display pass that draws
+      // the cell's new content, so they move as soon as the pass has laid its trees out.
+      LayoutRequests.shared.afterPass(reposition)
+    } else {
+      // The rows move after the React update that resized the cell.
+      DispatchQueue.main.async(execute: reposition)
     }
   }
 

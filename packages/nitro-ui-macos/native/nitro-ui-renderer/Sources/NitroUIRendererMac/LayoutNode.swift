@@ -43,8 +43,14 @@ public struct LayoutNode: ~Copyable {
   /// Discards the measured size, so the next layout pass calls the measure function again.
   ///
   /// Call it when content that changes the size changes. The renderer runs layout at the end of each React update.
+  /// For a change outside a React update, such as typing, call ``View/invalidateLayout()`` on the view instead.
   public func markDirty() {
     NLMarkDirty(ref)
+  }
+
+  /// Lays out the tree that holds this node with the viewport of its last layout pass, if a node in it is dirty.
+  func layoutIfNeeded() {
+    NLLayoutIfNeeded(ref)
   }
 
   /// The padding and border on each edge in points, as of the last layout pass.

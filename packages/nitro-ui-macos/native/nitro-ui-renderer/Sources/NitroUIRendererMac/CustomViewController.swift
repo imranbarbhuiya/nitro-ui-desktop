@@ -55,6 +55,8 @@ final class CustomViewController: NSViewController {
     super.viewDidLayout()
     emitSizeIfChanged(view.bounds.size)
     emitSafeAreaInsetsIfChanged(view.safeAreaInsets)
+    // After the listeners, whose React updates lay the tree out themselves.
+    LayoutRequests.shared.runFromLayout()
   }
 
   override func viewDidAppear() {

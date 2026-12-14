@@ -183,3 +183,5 @@ final class HybridSegments: HybridSegmentsSpec {
 The node keeps the measure function for as long as it lives, so capture the AppKit control in it, not the hybrid view that owns the node. To place content inside the padding, read `layoutNode.contentInsets` in `setFrame`.
 
 The engine keeps a measured size until the node is marked dirty. Call `layoutNode.markDirty()` in each prop setter that changes the content's size; the renderer runs layout at the end of the React update and measures the view again. `nitro-ui-desktop`'s controls measure themselves this way. The same `LayoutNode` API exists on iOS since NitroUI 0.5.0, with `UIEdgeInsets` for `contentInsets`.
+
+Some content changes size without a React update, such as text the user types. There, call `invalidateLayout()` on the view. It marks the node dirty and lays the view's tree out again before the next frame is drawn. Call it only when the content's size changed: a view that calls it every time it receives a frame, such as in `setFrame`, lays its tree out over and over.

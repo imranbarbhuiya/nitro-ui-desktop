@@ -335,7 +335,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `TextInput` | `blur()` | `works` | Resigns first responder |
 | `TextInput` | `addOnTextChangedListener()` | `works` | Emits text changes |
 | `TextInput` | `addOnSelectionChangedListener()` | `works` | Emits selection and marked-text changes |
-| `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits intrinsic content size invalidations |
+| `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits intrinsic content size invalidations. The input also lays its tree out itself before the next frame |
 | `View` | `constructor` | `works` | Flipped layer-backed `NSView` |
 | `View` | `parent` | `works` | Weak parent view reference |
 | `View` | `safeAreaInsets` | `works` | Reports `NSView.safeAreaInsets` |

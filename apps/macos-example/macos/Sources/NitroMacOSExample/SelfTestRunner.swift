@@ -214,6 +214,7 @@ final class SelfTestRunner {
 
     // 5. TextInput screen (single/multiline, filter, IME marked text + controlled setText, Edit menu, Tab order, Undo).
     await runTextInputChecks(window: window, contentView: contentView)
+    await runNativeLayoutRequestChecks(window: window, contentView: contentView)
 
     // 6. Images & Fonts screen.
     await runImagesAndFontsChecks(window: window, contentView: contentView)
