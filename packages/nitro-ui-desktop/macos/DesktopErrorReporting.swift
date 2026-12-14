@@ -179,11 +179,19 @@ public enum DesktopDiagnostics {
     return HybridDesktopTray.invokeButtonActionForTesting(title: title)
   }
 
-  /// The opens of a tray menu since the last call that came right after a simulated click and were closed again,
-  /// and the ones that no simulated click explains. A test that simulates every click expects none of the latter.
+  /// The opens of a tray menu since the last call: the ones simulated clicks made while they ran, the ones that came
+  /// right after a simulated click and were closed again, and the ones that no simulated click explains. A test that
+  /// simulates every click expects none of the last, and at most one of each of the others per click.
   @MainActor
-  public static func takeTrayMenuOpenCounts() -> (secondOpensClosed: Int, unexplainedOpens: Int) {
-    return HybridDesktopTray.takeMenuOpenCountsForTesting()
+  public static func takeTrayMenuOpenCounts() -> (duringClicks: Int, secondOpensClosed: Int, unexplainedOpens: Int) {
+    let counts = HybridDesktopTray.takeMenuOpenCountsForTesting()
+    return (counts.duringClicks, counts.secondOpensClosed, counts.unexplained)
+  }
+
+  /// Presses a tray's button the way assistive technology does, with no test hook in the way.
+  @MainActor
+  public static func pressTrayForAccessibility(title: String) -> Bool {
+    return HybridDesktopTray.pressForAccessibilityForTesting(title: title)
   }
 
   @MainActor
