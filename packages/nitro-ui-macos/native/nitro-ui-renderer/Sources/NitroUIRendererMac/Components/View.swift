@@ -62,6 +62,7 @@ public extension View {
   /// `layout()`. A view that asks for layout again after every pass is put off to the next turn of the run loop, and
   /// Debug builds report it.
   /// In a prop setter ``LayoutNode/markDirty()`` is enough, because the renderer runs layout at the end of the update.
+  /// Main thread only: a call from any other thread stops the app, in Release builds too.
   func invalidateLayout() {
     layoutNode.markDirty()
     LayoutRequests.shared.add(self)
