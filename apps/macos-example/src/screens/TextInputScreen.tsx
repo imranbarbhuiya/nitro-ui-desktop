@@ -19,9 +19,14 @@ type SelfSizingRowTypes = {
   label: { text: string }
 }
 
+/** The self-sizing row at the top of its list: the list does not scroll when that row grows. */
+const selfSizingRowAnchor = { type: 'input', key: 'input', alignment: 0 } as const
+
 interface SelfSizingInputBridge {
   /** Replaces the text of the self-sizing input, outside a React update. */
   setText(text: string): void
+  /** Anchors the list with the self-sizing row to that row's top, or removes the anchor. */
+  setRowAnchored(isAnchored: boolean): void
 }
 
 declare global {
@@ -74,11 +79,13 @@ export function TextInputScreen() {
   // The inputs below take their height from their text and nothing re-renders on an edit, so each one has to lay its
   // tree out itself. `height: undefined` removes the fixed height a multiline TextInput has by default.
   const selfSizingRef = useRef<TextInputRef | null>(null)
+  const [isSelfSizingRowAnchored, setSelfSizingRowAnchored] = useState(false)
   useEffect(() => {
     globalThis.__nitroSelfSizingInput = {
       setText: (text) => {
         selfSizingRef.current?.setText(text)
       },
+      setRowAnchored: setSelfSizingRowAnchored,
     }
     return () => {
       globalThis.__nitroSelfSizingInput = undefined
@@ -201,6 +208,7 @@ export function TextInputScreen() {
           dataSource={selfSizingRows}
           renderers={selfSizingRenderers}
           estimatedItemSize={30}
+          anchorItem={isSelfSizingRowAnchored ? selfSizingRowAnchor : undefined}
           showsVerticalScrollIndicator={false}
           showsHorizontalScrollIndicator={false}
           style={{ background: cardBg, borderColor: fieldBorder }}

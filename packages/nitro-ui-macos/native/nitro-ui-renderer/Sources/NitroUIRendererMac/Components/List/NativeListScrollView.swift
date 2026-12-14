@@ -580,11 +580,12 @@ final class NativeListScrollView: NitroScrollViewBase {
       guard let self else { return }
       self.hasScheduledSizeReposition = false
       self.updateDocumentSize()
-      if self.anchorId != nil {
-        self.alignToAnchorIfNeeded(allowFollowUp: false)
-      } else {
-        self.syncVisibleCells()
-      }
+      // One budget of row renders for both steps.
+      let isOutermostSync = self.beginBindBudget()
+      defer { self.endBindBudget(isOutermostSync) }
+      self.alignToAnchorIfNeeded(allowFollowUp: false)
+      // An anchored list syncs above only if it had to scroll. The rows after the resized one move either way.
+      self.syncVisibleCells()
     }
     if LayoutRequests.shared.isRunning {
       // A native view resized the cell outside a React update. The rows have to move in the display pass that draws

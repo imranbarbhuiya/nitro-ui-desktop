@@ -109,5 +109,28 @@ extension SelfTestRunner {
     input.editor.string = ""
     input.editor.didChangeText()
     _ = await waitUntil { abs(self.frameInWindow(input.host).height - heightBefore) < 0.5 }
+
+    // Anchored to the input's row, at the top: the row grows and the list has no reason to scroll. The row below
+    // moves all the same.
+    _ = evalJS("globalThis.__nitroSelfSizingInput.setRowAnchored(true); 'ok'")
+    await sleepMs(150)
+    let anchoredRowBelowBefore = frameInWindow(rowBelow).minY
+    input.editor.insertText(Self.fourLines, replacementRange: NSRange(location: NSNotFound, length: 0))
+    layOutLikeADisplayPass(window)
+    let anchoredGrowth = frameInWindow(input.host).height - heightBefore
+    let anchoredShift = anchoredRowBelowBefore - frameInWindow(rowBelow).minY
+    await sleepMs(300)
+    let anchoredShiftLater = anchoredRowBelowBefore - frameInWindow(rowBelow).minY
+    record(
+      "list.selfSizingRow.rowBelowMovesInAnAnchoredList",
+      passed: anchoredGrowth > 30 && abs(anchoredShift - anchoredGrowth) < 0.5 && abs(anchoredShiftLater - anchoredGrowth) < 0.5,
+      detail: "inputGrewBy=\(anchoredGrowth) rowBelowMovedBy=\(anchoredShift), later=\(anchoredShiftLater)"
+    )
+
+    input.editor.string = ""
+    input.editor.didChangeText()
+    _ = await waitUntil { abs(self.frameInWindow(input.host).height - heightBefore) < 0.5 }
+    _ = evalJS("globalThis.__nitroSelfSizingInput.setRowAnchored(false); 'ok'")
+    await sleepMs(100)
   }
 }
