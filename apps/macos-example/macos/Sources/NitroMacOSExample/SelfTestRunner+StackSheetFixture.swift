@@ -83,6 +83,11 @@ extension SelfTestRunner {
       previousObserver?(error)
     }
     let ran = stackSheetRun("clearInputAndOpenSheet")
+    // No await before these readings. The handler's React update is committed by the time it returns, the sheet
+    // opens inside that update, and the row shrinks while AppKit presents the sheet. If the row shrank in a later
+    // turn of the run loop instead, the rest of this check would pass without the case it is for.
+    let openedInsideTheUpdate = window.attachedSheet != nil
+    let shrankInsideTheUpdate = input.host.frame.height < 60
     let sheetOpened = await waitUntil { window.attachedSheet != nil }
     // The rows that fit the list now, whole.
     let shrunkHeight = input.host.frame.height
@@ -106,9 +111,10 @@ extension SelfTestRunner {
     }
     record(
       name,
-      passed: ran && isTallEnough && rowsBefore == 0 && sheetOpened && shrunkHeight < 60
-        && reported.isEmpty && missing.isEmpty && misplaced.isEmpty,
+      passed: ran && isTallEnough && rowsBefore == 0 && openedInsideTheUpdate && shrankInsideTheUpdate && sheetOpened
+        && shrunkHeight < 60 && reported.isEmpty && missing.isEmpty && misplaced.isEmpty,
       detail: "ran=\(ran) inputHeight \(tallHeight)->\(shrunkHeight) rowsBefore=\(rowsBefore) sheet=\(sheetOpened) "
+        + "insideTheUpdate(sheet=\(openedInsideTheUpdate) shrunk=\(shrankInsideTheUpdate)) "
         + "expectedRows=\(expectedRows) shown=\(rows.count) missing=\(missing.prefix(6)) misplaced=\(misplaced.prefix(6)) "
         + "errors=\(reported.prefix(2))"
     )
