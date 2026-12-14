@@ -20,8 +20,11 @@ extension SelfTestRunner {
       return self.findText(in: content, prefix: "Reflow sheet") != nil
     }
     // The first screen is under the sheet, in the window.
-    let showsHomeBelow = window.contentView.map { self.findSelfSizingInput(in: $0, placeholder: "Reflow input") != nil } ?? false
-    let closed = stackSheetRun("closeSheet")
+    let showsHomeBelow = await waitUntil {
+      window.contentView.map { self.findSelfSizingInput(in: $0, placeholder: "Reflow input") != nil } ?? false
+    }
+    // The first screen registers the action in an effect.
+    let closed = await waitUntil { self.stackSheetRun("closeSheet") }
     let sheetClosed = await waitUntil { window.attachedSheet == nil }
     record(
       "navFix.stackStartsOnModalRoute",
@@ -34,6 +37,7 @@ extension SelfTestRunner {
     }
   }
 
+  /// Whether the fixture had the action and ran it. A missing action is not a failure of `evalJS`.
   private func stackSheetRun(_ action: String) -> Bool {
     evalJS("globalThis.__nitroStackSheetFixture.run('\(action)')") == "ok"
   }
