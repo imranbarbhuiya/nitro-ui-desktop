@@ -139,9 +139,12 @@ export function installSelfTestProbe(controller: ViewController): void {
       probeState.stack.presentCompletions++
     })
   }
-  probeActions.dismissOverRoot = (animated = 1) => {
+  // With `setTextLines`, the completion also sets that many lines in the Input screen's self-sizing input: at the exit,
+  // a layout pass asked for from the teardown itself.
+  probeActions.dismissOverRoot = (animated = 1, setTextLines = 0) => {
     controller.dismiss(animated !== 0, () => {
       probeState.stack.dismissCompletions++
+      if (setTextLines > 0) probeActions.inputSelfSizingSetText?.(setTextLines)
     })
   }
   // The networking suite against the test server's ports, and work left open for a reload or the exit to cancel.

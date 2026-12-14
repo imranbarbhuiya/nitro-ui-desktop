@@ -18,6 +18,7 @@
 // Prints `SELF_TEST_RESULT:` and a JSON report (also written to NITRO_WINDOWS_SELF_TEST_OUTPUT when set), then exits
 // 0 when every check passed and 2 otherwise. NITRO_WINDOWS_SELF_TEST_SCREENSHOTS=<directory> saves light and dark
 // screenshots rendered in-process.
+#include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include "SheetHost.hpp"
@@ -974,6 +975,7 @@ public:
         {"linkLaunch", [this](Done done) { checkLinkLaunch(std::move(done)); }},
         {"scroll", [this](Done done) { checkScroll(std::move(done)); }},
         {"input", [this](Done done) { checkInput(std::move(done)); }},
+        {"inputSelfSizing", [this](Done done) { checkInputSelfSizing(std::move(done)); }},
         {"keys", [this](Done done) { checkKeys(std::move(done)); }},
         {"gestures", [this](Done done) { checkGestures(std::move(done)); }},
         {"nesting", [this](Done done) { checkNesting(std::move(done)); }},
@@ -12256,6 +12258,189 @@ private:
     return {};
   }
 
+  // ------------------------------------------------------------------------------------------- Self-sizing inputs
+  // The inputs on the Input screen that take their height from their text (src/InputScreen.tsx). Nothing re-renders when
+  // they are edited, so each asks for its own layout pass (WinView::invalidateLayout), which has to run before the next
+  // frame is drawn. The checks run XAML's layout pass themselves (UpdateLayout, what the next frame runs before it draws)
+  // right after the change, before any queued task, and read where XAML placed the views.
+
+  /**
+   Where XAML placed a view in the window, and its height, as the next frame draws it. For a text input, also how much
+   of its text is scrolled out of view: an input too short for its text scrolls it instead of showing it.
+   */
+  struct Placed {
+    double y = std::nan("");
+    double height = std::nan("");
+    double scrolledText = std::nan("");
+  };
+  static winrt::Microsoft::UI::Xaml::Controls::ScrollViewer textScroller(const winrt::Microsoft::UI::Xaml::DependencyObject& parent) {
+    using namespace winrt::Microsoft::UI::Xaml;
+    const int count = Media::VisualTreeHelper::GetChildrenCount(parent);
+    for (int index = 0; index < count; ++index) {
+      const auto child = Media::VisualTreeHelper::GetChild(parent, index);
+      if (auto scroller = child.try_as<Controls::ScrollViewer>(); scroller != nullptr && scroller.Name() == L"ContentElement") {
+        return scroller;
+      }
+      if (auto found = textScroller(child)) {
+        return found;
+      }
+    }
+    return nullptr;
+  }
+  static Placed placedInWindow(const std::shared_ptr<WinView>& view) {
+    auto root = AppHost::rootView();
+    if (view == nullptr || root == nullptr) {
+      return {};
+    }
+    const auto element = view->native().element;
+    const auto point = element.TransformToVisual(root->native().element).TransformPoint({0, 0});
+    const auto scroller = textScroller(element);
+    return {point.Y, element.ActualHeight(), scroller == nullptr ? std::nan("") : scroller.ScrollableHeight()};
+  }
+  /** The layout pass of the next frame, run now. */
+  static void layOutLikeTheNextFrame() {
+    if (auto root = AppHost::rootView()) {
+      root->native().element.UpdateLayout();
+    }
+  }
+  /** Any view, shown or not, list rows included (they are not children of their list). */
+  static std::shared_ptr<WinView> anyView(const std::function<bool(WinView&)>& predicate) {
+    std::shared_ptr<WinView> found;
+    WinContext::forEachView([&](WinView& view) {
+      if (found == nullptr && predicate(view)) {
+        found = view.sharedView();
+      }
+    });
+    return found;
+  }
+  static std::shared_ptr<WinView> anyLabel(const std::string& text) {
+    return anyView([&](WinView& view) { return std::string_view(view.typeName()) == "Label" && view.ownText() == text; });
+  }
+
+  /**
+   Less than one line of the inputs' text (about 19 points at the default size): a self-sizing input grows at least this
+   much per line. More than an input whose measure lags behind its text grows per line (about 11).
+   */
+  static constexpr double kLineAtLeast = 15;
+
+  /**
+   Posts Enter to the focused input and reads where `input` and `below` are at the end of the first layout pass after its
+   TextChanged (the renderer's handler, which asked for the pass, runs first): what the next frame draws. Calls `then`
+   with both (NaN if no Enter arrived).
+   */
+  void enterAndPlace(std::shared_ptr<margelo::nitro::renderer::HybridTextInput> input, std::shared_ptr<WinView> below, const std::string& expected,
+                     std::function<void(Placed, Placed)> then) {
+    auto changed = std::make_shared<bool>(false);
+    auto seen = std::make_shared<std::optional<std::pair<Placed, Placed>>>();
+    std::weak_ptr<margelo::nitro::renderer::HybridTextInput> weakInput = input;
+    std::weak_ptr<WinView> weakBelow = below;
+    auto textRevoker = std::make_shared<winrt::Microsoft::UI::Xaml::Controls::TextBox::TextChanged_revoker>(
+        input->native().textBox.TextChanged(winrt::auto_revoke, [changed, weakInput, expected](auto&&, auto&&) {
+          auto input = weakInput.lock();
+          if (input != nullptr && input->getText() == expected) {
+            *changed = true;
+          }
+        }));
+    auto layoutRevoker = std::make_shared<winrt::Microsoft::UI::Xaml::FrameworkElement::LayoutUpdated_revoker>(
+        AppHost::rootView()->native().element.LayoutUpdated(winrt::auto_revoke, [changed, seen, weakInput, weakBelow](auto&&, auto&&) {
+          auto input = weakInput.lock();
+          auto below = weakBelow.lock();
+          if (!*changed || seen->has_value() || input == nullptr || below == nullptr) {
+            return;
+          }
+          *seen = std::pair{placedInWindow(input), placedInWindow(below)};
+        }));
+    postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_RETURN);
+    waitUntil([seen] { return seen->has_value(); }, [seen, textRevoker, layoutRevoker, then = std::move(then)](bool) {
+      textRevoker->revoke();
+      layoutRevoker->revoke();
+      then(seen->has_value() ? (*seen)->first : Placed{}, seen->has_value() ? (*seen)->second : Placed{});
+    });
+  }
+
+  void checkInputSelfSizing(Done done) {
+    selectTab(
+        L"Input", [] { return inputWithPlaceholder("Self-sizing") != nullptr && placedInWindow(inputWithPlaceholder("Self-sizing")).height > 0; },
+        [this, done](bool met) {
+          auto input = inputWithPlaceholder("Self-sizing");
+          auto below = anyLabel("Below the self-sizing input");
+          if (input == nullptr || below == nullptr) {
+            record("input: the Input screen shows a self-sizing input and the text below it", false, "missing" + waited(met));
+            done();
+            return;
+          }
+          const Placed start = placedInWindow(input);
+          const Placed belowStart = placedInWindow(below);
+          bringToFront();
+          const bool focused = input->focus();
+          const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+          postText(site, L"one");
+          postKey(site, VK_RETURN);
+          postText(site, L"two");
+          postKey(site, VK_RETURN);
+          postText(site, L"three");
+          // Without a pass of its own, the input keeps its height until something else lays the screen out.
+          waitUntil([input, start] { return input->getText() == "one\ntwo\nthree" && placedInWindow(input).height > start.height + 30 && placedInWindow(input).scrolledText < kTolerance; },
+                    [this, done, input, below, start, belowStart, focused](bool met) {
+                      const Placed typed = placedInWindow(input);
+                      const Placed belowTyped = placedInWindow(below);
+                      const double growth = typed.height - start.height;
+                      const double shift = belowTyped.y - belowStart.y;
+                      record("input: typing lines into a self-sizing input grows it, and the text below it moves as far",
+                             focused && input->getText() == "one\ntwo\nthree" && growth > 2 * kLineAtLeast && std::abs(shift - growth) < kTolerance &&
+                                 typed.scrolledText < kTolerance,
+                             format("focus %s, text \"%s\"; height %.2f -> %.2f, the text below moved %.2f, text scrolled out of view %.2f",
+                                    focused ? "taken" : "refused", printable(input->getText()).c_str(), start.height, typed.height, shift,
+                                    typed.scrolledText) +
+                                 waited(met));
+                      enterAndPlace(input, below, "one\ntwo\nthree\n", [this, done, input, below, typed, belowTyped](Placed entered, Placed belowEntered) {
+                        const double growth = entered.height - typed.height;
+                        const double shift = belowEntered.y - belowTyped.y;
+                        record("input: a line typed into a self-sizing input is laid out in the layout pass of the next frame",
+                               growth > kLineAtLeast && std::abs(shift - growth) < kTolerance && entered.scrolledText < kTolerance,
+                               format("at the end of the first layout pass after TextChanged: height %.2f -> %.2f, the text below moved %.2f, text "
+                                      "scrolled out of view %.2f",
+                                      typed.height, entered.height, shift, entered.scrolledText));
+                        checkInputSelfSizingSetText(done, input, below);
+                      });
+                    });
+        });
+  }
+
+  void checkInputSelfSizingSetText(Done done, std::shared_ptr<margelo::nitro::renderer::HybridTextInput> input, std::shared_ptr<WinView> below) {
+    // setText from JS, outside a React update: laid out before the next frame, not at the call (as upstream documents).
+    const Placed before = placedInWindow(input);
+    const Placed belowBefore = placedInWindow(below);
+    const auto error = actInJs("inputSelfSizingSetText", {8});
+    layOutLikeTheNextFrame();
+    const Placed after = placedInWindow(input);
+    const Placed belowAfter = placedInWindow(below);
+    const double growth = after.height - before.height;
+    const double shift = belowAfter.y - belowBefore.y;
+    record("input: setText from JS on a self-sizing input is laid out in the layout pass of the next frame",
+           error.empty() && input->getText() == "1\n2\n3\n4\n5\n6\n7\n8" && growth > 4 * kLineAtLeast && std::abs(shift - growth) < kTolerance &&
+               after.scrolledText < kTolerance,
+           (error.empty() ? std::string() : error + "; ") + format("height %.2f -> %.2f, the text below moved %.2f, text scrolled out of view %.2f",
+                                                                   before.height, after.height, shift, after.scrolledText));
+    // Text set while its screen is hidden: XAML lays no hidden text out, so the input takes its height when it shows.
+    selectTab(
+        L"Gallery", [input] { return hiddenInTree(*input); },
+        [this, done, input](bool) {
+          const double frameBefore = input->frame().height;
+          const auto error = actInJs("inputSelfSizingSetText", {0});
+          selectTab(
+              L"Input", [input] { return !hiddenInTree(*input) && placedInWindow(input).height < 50; },
+              [this, done, input, frameBefore, error](bool met) {
+                const Placed shown = placedInWindow(input);
+                record("input: a self-sizing input whose text was cleared on a hidden screen is one line tall when it shows",
+                       error.empty() && input->getText().empty() && shown.height < 50,
+                       (error.empty() ? std::string() : error + "; ") + format("frame height %.2f before, %.2f shown", frameBefore, shown.height) +
+                           waited(met));
+                done();
+              });
+        });
+  }
+
   void checkInputFocus(Done done) {
     auto* name = textInput(0);
     bringToFront();
@@ -13056,7 +13241,10 @@ private:
     // A reload queued just before the window closes does not run: the host shuts down instead (checkTeardown).
     _reloadsAtExit = AppHost::reloadCount();
     // The controller presented over the root closes as the window does: the teardown checks its dismissal completed.
-    _dismissAtExitError = actInJs("dismissOverRoot", {1});
+    // Its completion sets the self-sizing input's text, asking for a layout pass from the teardown itself, after the
+    // last task on the UI thread's queue: the teardown drops it (checkTeardown).
+    _dismissAtExitError = actInJs("dismissOverRoot", {1, 3});
+    _layoutRequestedAtExit = margelo::nitro::renderer::LayoutRequests::stats().requested;
     _dismissAnimatingAtExit = SheetHost::animatingCount() > 0;
     _reloadAtExitError = actInJs("reload", {});
     // The teardown is checked after the runtime is gone (checkTeardown); the exit code is final there.
@@ -13087,6 +13275,10 @@ private:
     checkNetworkingReleased();
     checkImagesReleased();
     checkListsReleased();
+    const auto layoutRequests = margelo::nitro::renderer::LayoutRequests::stats();
+    record("teardown: a layout pass asked for from the teardown (a dismissal's completion) is dropped with the views",
+           _dismissAtExitError.empty() && layoutRequests.requested > _layoutRequestedAtExit && layoutRequests.pending == 0,
+           format("asked for during the teardown %zu, pending after it %zu", layoutRequests.requested - _layoutRequestedAtExit, layoutRequests.pending));
     report();
     AppHost::setExitCode(failures() == 0 ? 0 : 2);
   }
@@ -13242,6 +13434,7 @@ private:
   std::string _reloadAtExitError;
   std::string _dismissAtExitError;
   bool _dismissAnimatingAtExit = false;
+  size_t _layoutRequestedAtExit = 0;
   std::vector<Result> _skipped;
   /** The latest gesture or mouse step's injection. */
   Injection _injection;

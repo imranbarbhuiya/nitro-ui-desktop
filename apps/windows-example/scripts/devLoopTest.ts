@@ -242,7 +242,7 @@ function checkRun(name: string, run: AppRun): void {
   else if (Number(passed[1]) !== expected) fail(`${name}: ${passed[1]} in-app checks passed where ${expected} were expected${missingText}`)
   else pass(`${name}: ${passed[1]} in-app checks passed, 0 failed, 0 skipped`)
   if (teardown !== 'DEV_TEST_TEARDOWN failed=0') fail(`${name}: ${teardown ?? 'no DEV_TEST_TEARDOWN'}`)
-  if (destroyed === undefined || !/released_off_ui_thread=0 leaked=0 live_views=0/.test(destroyed)) fail(`${name}: ${destroyed ?? 'no NITRO_RUNTIME_DESTROYED'}`)
+  if (destroyed === undefined || !/released_off_ui_thread=0 leaked=0 live_views=0 layout_requests=0$/.test(destroyed)) fail(`${name}: ${destroyed ?? 'no NITRO_RUNTIME_DESTROYED'}`)
   else pass(`${name}: ${destroyed.replace('NITRO_RUNTIME_DESTROYED ', 'teardown ')}`)
   if (run.exitCode !== 0) fail(`${name}: the app exited with ${run.exitCode}`)
 }
@@ -499,7 +499,7 @@ async function exitMode(serverURL: string): Promise<void> {
       !exitCase.devServer || lines.includes('NITRO_DEV_LAUNCHER_AFTER_EXIT 0')
         ? ''
         : (lines.find((line) => line.startsWith('NITRO_DEV_LAUNCHER_AFTER_EXIT')) ?? 'no NITRO_DEV_LAUNCHER_AFTER_EXIT line'),
-      destroyed !== undefined && /released_off_ui_thread=0 leaked=0 live_views=0/.test(destroyed) ? '' : (destroyed ?? 'no NITRO_RUNTIME_DESTROYED'),
+      destroyed !== undefined && /released_off_ui_thread=0 leaked=0 live_views=0 layout_requests=0$/.test(destroyed) ? '' : (destroyed ?? 'no NITRO_RUNTIME_DESTROYED'),
     ].filter(Boolean)
     if (problems.length === 0) pass(`${name}: ${exitCase.passed}, and exited with ${PROBE_EXIT_CODE}; ${destroyed!.replace('NITRO_RUNTIME_DESTROYED ', 'teardown ')}`)
     else fail(`${name}: ${problems.join('; ')}`)

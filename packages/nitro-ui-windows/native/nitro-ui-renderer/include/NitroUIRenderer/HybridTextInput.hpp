@@ -85,11 +85,20 @@ private:
   TextInputChange snapshot();
   void emitText();
   void emitSelection();
-  void invalidateLayout();
+  /** The text or placeholder changed what the input measures: it lays itself out and tells the layout listeners. */
+  void contentSizeChanged();
+  /**
+   Holds a multiline TextBox at its frame's height. A multiline TextBox animates its own height to its text (a dependent
+   animation that outranks any height set on it), so without this it would trail its frame for a few frames with part of
+   its text scrolled out of view. Its minimum and maximum height outrank that animation.
+   */
+  void holdHeightToFrame();
   template <typename T>
   ListenerSubscription addListener(const Listeners<T>& listeners, const T& listener);
 
   bool _multiline;
+  /** The TextBox's own minimum height (its style's), before holdHeightToFrame replaced it. */
+  std::optional<double> _ownMinHeight;
   std::optional<std::string> _placeholder;
   std::optional<BeforeTextChange> _onBeforeTextChange;
   Listeners<ChangeListener> _textListeners = std::make_shared<std::map<int, ChangeListener>>();

@@ -336,7 +336,7 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `TextInput` | `blur()` | `works` | Moves focus to the window's root view, so no input keeps it |
 | `TextInput` | `addOnTextChangedListener()` | `works` | Emits each user edit once, after any filter, and a change of the marked (composition) range alone, before the selection listeners get the same change (as on iOS); a composing keystroke emits once, with its new marked range, and so does a commit that only ends the marked range (Korean); programmatic `setText` does not emit |
 | `TextInput` | `addOnSelectionChangedListener()` | `works` | Emits selection, caret and composition range changes, including ones without an edit (UI Automation selection too); each composing keystroke emits its marked range, after the text listeners got the edit (as on iOS); repeats are dropped |
-| `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits when text or placeholder changes could change the measured size |
+| `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits when text or placeholder changes could change the measured size. The input also lays its tree out itself before the next frame, in XAML's layout pass (`WinView::invalidateLayout()`), and a multiline input measures its text, so a self-sizing input grows and shrinks as the user types and the views after it move in the same frame |
 | `View` | `constructor` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `parent` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `safeAreaInsets` | `no-op by design` | Always zero |

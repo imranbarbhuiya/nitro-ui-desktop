@@ -17,6 +17,7 @@
 //                        `tap` (the first tappable view), `stats`, `exit`.
 //
 // Crashes never show a dialog: CRT reports and aborts go to stderr.
+#include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include <DispatcherQueue.h>
@@ -791,8 +792,8 @@ struct Host {
     }
     reported = true;
     const auto stats = renderer::WinContext::releaseStats();
-    std::printf("NITRO_RUNTIME_DESTROYED released=%zu finalized_off_ui_thread=%zu released_off_ui_thread=%zu leaked=%zu live_views=%zu\n",
-                stats.released, stats.hopped, stats.wrongThread, stats.leaked, renderer::WinContext::liveViewCount());
+    std::printf("NITRO_RUNTIME_DESTROYED released=%zu finalized_off_ui_thread=%zu released_off_ui_thread=%zu leaked=%zu live_views=%zu layout_requests=%zu\n",
+                stats.released, stats.hopped, stats.wrongThread, stats.leaked, renderer::WinContext::liveViewCount(), renderer::LayoutRequests::stats().pending);
     std::fflush(stdout);
     for (auto& hook : tornDownHooks()) {
       hook();
