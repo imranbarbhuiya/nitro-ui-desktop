@@ -1495,10 +1495,12 @@ void HybridListView::moveRowsInLayoutRequest() {
     return;
   }
   // No JS here, so no row is rendered: the pass may run inside a React commit (XAML lays out synchronously when code asks
-  // it to, such as a stack's transition does), where rendering a row is refused. The queued reposition that cellResized
-  // scheduled renders the rows that came into view, and recycles the ones that left it.
+  // it to, such as a stack's transition does, or a TextBox whose line count changes), where rendering a row is refused.
+  // The content keeps its size too: a new size would raise, in this same layout, the ScrollViewer's extent change and,
+  // where the view is clamped to a shorter content, its view change, and both sync the rows (rendering the ones that
+  // come into view) and call onScroll. The queued reposition that cellResized scheduled sizes the content, renders the
+  // rows that came into view and recycles the ones that left it.
   trace("rows moved in a layout pass");
-  updateContentSize();
   for (auto& [index, cell] : _active) {
     if (index < _snapshot->count()) {
       placeCell(*cell, index, rowStart(index), *_snapshot);
