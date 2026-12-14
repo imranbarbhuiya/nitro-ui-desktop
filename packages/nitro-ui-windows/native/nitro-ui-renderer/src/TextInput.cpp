@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 
 namespace margelo::nitro::renderer {
 
@@ -51,6 +52,36 @@ void centerTextParts(const mux::DependencyObject& parent) {
       }
     }
     centerTextParts(child);
+  }
+}
+
+/** The template part of a TextBox with this name, once its template is applied; null before. */
+mux::FrameworkElement templatePart(const mux::DependencyObject& parent, std::wstring_view name) {
+  const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(parent);
+  for (int32_t index = 0; index < count; ++index) {
+    const auto child = mux::Media::VisualTreeHelper::GetChild(parent, index);
+    if (const auto element = child.try_as<mux::FrameworkElement>(); element != nullptr && element.Name() == name) {
+      return element;
+    }
+    if (auto found = templatePart(child, name)) {
+      return found;
+    }
+  }
+  return nullptr;
+}
+
+/**
+ Keeps a multiline input's placeholder on one line, cut with an ellipsis, as iOS draws it (a one-line label over the
+ text view) and measures it (one line). WinUI wraps it with the text, and a wrapped placeholder taller than the empty
+ input would be clipped.
+ */
+void placeholderOnOneLine(const controls::TextBox& box) {
+  const auto part = templatePart(box, L"PlaceholderTextContentPresenter");
+  if (const auto text = part.try_as<controls::TextBlock>()) {
+    text.TextWrapping(mux::TextWrapping::NoWrap);
+    text.TextTrimming(mux::TextTrimming::CharacterEllipsis);
+  } else if (const auto presenter = part.try_as<controls::ContentPresenter>()) {
+    presenter.TextWrapping(mux::TextWrapping::NoWrap);
   }
 }
 
@@ -477,6 +508,7 @@ void HybridTextInput::attachHandlers() {
         input->holdHeightToFrame();
       }
       if (watched->content != nullptr) {
+        placeholderOnOneLine(box);
         const auto askForPass = [self](auto&&, auto&&) {
           if (auto input = self()) {
             input->invalidateLayout();
