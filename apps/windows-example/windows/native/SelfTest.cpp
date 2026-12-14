@@ -13651,8 +13651,8 @@ private:
     // A reload queued just before the window closes does not run: the host shuts down instead (checkTeardown).
     _reloadsAtExit = AppHost::reloadCount();
     // The controller presented over the root closes as the window does: the teardown checks its dismissal completed.
-    // Its completion sets the self-sizing input's text, asking for a layout pass from the teardown itself, after the
-    // last task on the UI thread's queue: the teardown drops it (checkTeardown).
+    // Its completion sets the text of the self-sizing input in it, asking for a layout pass from the teardown itself,
+    // after the last task on the UI thread's queue: the teardown drops it (checkTeardown).
     _dismissAtExitError = actInJs("dismissOverRoot", {1, 3});
     _layoutRequestedAtExit = margelo::nitro::renderer::LayoutRequests::stats().requested;
     _dismissAnimatingAtExit = SheetHost::animatingCount() > 0;

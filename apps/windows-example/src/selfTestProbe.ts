@@ -1,7 +1,7 @@
 import { Linking } from 'nitro-links'
 import { Platform } from 'nitro-ui-core'
 import { createElement } from 'react'
-import { Appearance, Application, Keyboard, renderRoot, Text, ViewController } from 'nitro-ui-renderer'
+import { Appearance, Application, Keyboard, renderRoot, Text, TextInput, View, ViewController, type TextInputRef } from 'nitro-ui-renderer'
 import { dismissFirstStateStack, presentFirstStateStack } from './FirstStateStack'
 import { runNetworkTests, startInFlightNetworking } from './networkTests'
 import { runWindowsNetworkChecks, startFetchLifetimes } from './networkTests/windowsChecks'
@@ -140,19 +140,37 @@ export function installSelfTestProbe(controller: ViewController): void {
   }
   // A view controller presented over the root one, and its dismissal, for the reload and the exit to interrupt: each
   // completion counts in `probeState.stack` (and natively, where the self-test reads it after the runtime is gone).
+  // It has a self-sizing input of its own: whatever screen is shown at the exit, the dismissal's completion can set its
+  // text (dismissOverRoot).
+  let overRootInput: TextInputRef | null = null
   probeActions.presentOverRoot = (animated = 1) => {
     const other = new ViewController()
-    renderRoot(createElement(Text, { fontSize: 16 }, 'Presented over the root'), other)
+    renderRoot(
+      createElement(
+        View,
+        { layout: { flexDirection: 'column', gap: 8, padding: 12 } },
+        createElement(Text, { fontSize: 16 }, 'Presented over the root'),
+        createElement(TextInput, {
+          ref: (input: TextInputRef | null) => {
+            overRootInput = input
+          },
+          multiline: true,
+          placeholder: 'Over the root',
+          layout: { height: undefined, padding: 6, borderWidth: 1 },
+        }),
+      ),
+      other,
+    )
     controller.present(other, animated !== 0, () => {
       probeState.stack.presentCompletions++
     })
   }
-  // With `setTextLines`, the completion also sets that many lines in the Input screen's self-sizing input: at the exit,
-  // a layout pass asked for from the teardown itself.
+  // With `setTextLines`, the completion also sets that many lines in the presented controller's self-sizing input: at
+  // the exit, a layout pass asked for from the teardown itself.
   probeActions.dismissOverRoot = (animated = 1, setTextLines = 0) => {
     controller.dismiss(animated !== 0, () => {
       probeState.stack.dismissCompletions++
-      if (setTextLines > 0) probeActions.inputSelfSizingSetText?.(setTextLines)
+      if (setTextLines > 0) overRootInput?.setText(Array.from({ length: setTextLines }, (_, index) => String(index + 1)).join('\n'))
     })
   }
   // A stack whose first state has its modal screen over the home screen: deep-linked (1) or restored (2).
