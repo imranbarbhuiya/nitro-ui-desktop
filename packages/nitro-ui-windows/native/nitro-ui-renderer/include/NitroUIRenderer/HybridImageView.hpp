@@ -35,6 +35,12 @@ public:
   void setDropShadows(const std::vector<DropShadowOptions>& shadows) override;
   void setTintColor(const std::optional<double>& color) override;
   void afterUpdate() override;
+  /**
+   React deleted the view (the reconciler disposes deleted Image views: it reads `Platform` as iOS on Windows too). It
+   asks its loader for nothing more. One still in the tree, such as on a screen that animates out, keeps its bitmap
+   until it leaves it; any other lets go of it now, on a hidden screen too.
+   */
+  void dispose() override;
 
   const char* typeName() const override {
     return "ImageView";
@@ -97,6 +103,8 @@ private:
   /** The image showing, before tinting. */
   std::shared_ptr<images::Bitmap> _shown;
   bool _needsImageUpdate = false;
+  /** Disposed while in the tree: the bitmap goes when the view leaves it. */
+  bool _releasesWhenUnloaded = false;
   bool _resetImageBeforeLoad = false;
   bool _watchingWindow = false;
   bool _requestQueued = false;

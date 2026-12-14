@@ -5,6 +5,16 @@ import type { ESTree } from 'rolldown/utils'
 /** The desktop platforms a CLI bundles for. Each bundles as `'ios'` and has its own `nitro-ui-<platform>` package. */
 export type DesktopPlatform = 'macos' | 'windows'
 
+/**
+ * Framework modules in which `Platform` reads as `'ios'` in a desktop bundle, because they turn on behaviour for iOS
+ * that the desktop renderers have too. Each desktop CLI passes them to `inlineDesktopPlatform`.
+ *
+ * The reconciler host config disposes an Image view when React deletes it, on iOS only. An image view on a hidden screen
+ * keeps its bitmap on iOS and on both desktop renderers, so without the dispose a view deleted there would keep it until
+ * the garbage collector frees the view.
+ */
+export const rendererIOSModules: readonly RegExp[] = [/[\\/]nitro-ui-renderer[\\/]src[\\/]NitroRendererHostConfig\.ts$/]
+
 const corePlatformModulePattern = /(?:^|[\\/])nitro-ui-core[\\/]src[\\/]Platform\.(?:ts|js|mjs)$/
 
 function runtimePlatformModule(desktop: DesktopPlatform): string {

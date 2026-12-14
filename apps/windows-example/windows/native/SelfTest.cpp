@@ -11314,7 +11314,30 @@ private:
                        hidden && showing && shown->size() >= 10 && keptHidden == shown->size() && kept == shown->size(),
                        format("hidden %s, shown again %s; of %zu images with a bitmap, %zu kept it unasked while hidden, %zu once shown again",
                               hidden ? "yes" : "no", showing ? "yes" : "no", shown->size(), keptHidden, kept));
-                done();
+                checkImageDeletedWhileHidden(done);
+              });
+        });
+  }
+
+  void checkImageDeletedWhileHidden(Done done) {
+    // React deletes an Image object's view on a hidden screen: the reconciler disposes it, and it lets go of its bitmap
+    // then, not when the garbage collector frees the view (held here, so it is not freed).
+    auto view = std::dynamic_pointer_cast<HybridImageView>(taggedImage("img:dispose") == nullptr ? nullptr : taggedImage("img:dispose")->sharedView());
+    const bool shownBefore = view != nullptr && view->hasLoadedImage();
+    selectTab(
+        L"Gallery", [] { return taggedImage("img:tint") != nullptr && hiddenInTree(*taggedImage("img:tint")); },
+        [this, done, view, shownBefore](bool hidden) {
+          const auto error = actInJs("imagesRemoveDisposable", {});
+          waitUntilFor(
+              10000, [view] { return view != nullptr && !view->hasLoadedImage() && taggedImage("img:dispose") == nullptr; },
+              [this, done, view, shownBefore, hidden, error](bool met) {
+                record("images: an Image object's view deleted on a hidden screen lets go of its bitmap at once",
+                       shownBefore && hidden && met && error.empty(),
+                       format("bitmap before %s, hidden %s, deleted %s, bitmap after %s", shownBefore ? "yes" : "no", hidden ? "yes" : "no",
+                              taggedImage("img:dispose") == nullptr ? "yes" : "no", view != nullptr && view->hasLoadedImage() ? "yes" : "no") +
+                           error + waited(met));
+                selectTab(L"Images", [] { return taggedImage("img:tint") != nullptr && !hiddenInTree(*taggedImage("img:tint")); },
+                          [done](bool) { done(); });
               });
         });
   }

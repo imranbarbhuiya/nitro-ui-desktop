@@ -640,8 +640,13 @@ void HybridImageView::watchWindow() {
     // Moving an element unloads and loads it again: let go only if it is still out of the window afterwards.
     windows::enqueueOnUIThread([weak] {
       try {
-        if (auto view = weak.lock(); view != nullptr && view->_loader != nullptr && !view->isAttached()) {
+        if (auto view = weak.lock(); view == nullptr || view->isAttached()) {
+          return;
+        } else if (view->_loader != nullptr) {
           view->_loader->dropImage(view);
+        } else if (view->_releasesWhenUnloaded) {
+          view->_releasesWhenUnloaded = false;
+          view->clearImage();
         }
       } catch (...) {
         report(std::current_exception());
@@ -650,8 +655,30 @@ void HybridImageView::watchWindow() {
   });
 }
 
+void HybridImageView::dispose() {
+  auto self = std::dynamic_pointer_cast<HybridImageView>(shared_from_this());
+  const bool inTree = isAttached();
+  auto loader = std::move(_loader);
+  _loader = nullptr;
+  if (std::dynamic_pointer_cast<HybridImageLoader>(loader) != nullptr) {
+    HybridImageLoader::cancelRequest(*this);
+  } else if (loader != nullptr && !inTree) {
+    loader->dropImage(self);
+  }
+  _image.reset();
+  _needsImageUpdate = false;
+  _resetImageBeforeLoad = false;
+  if (inTree) {
+    _releasesWhenUnloaded = true;
+    watchWindow();
+  } else {
+    clearImage();
+  }
+}
+
 void HybridImageView::updateImage() {
   auto self = std::dynamic_pointer_cast<HybridImageView>(shared_from_this());
+  _releasesWhenUnloaded = false;
   auto previous = std::move(_loader);
   _loader = nullptr;
   if (std::dynamic_pointer_cast<HybridImageLoader>(previous) != nullptr) {
