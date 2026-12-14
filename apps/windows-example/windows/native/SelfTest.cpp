@@ -981,6 +981,7 @@ public:
              checkInputSelfSizingEndClear(0, true, [this, done] { checkInputSelfSizingEndClear(1, true, done); });
            });
          }},
+        {"inputFit", [this](Done done) { checkInputFit(std::move(done)); }},
         {"keys", [this](Done done) { checkKeys(std::move(done)); }},
         {"gestures", [this](Done done) { checkGestures(std::move(done)); }},
         {"nesting", [this](Done done) { checkNesting(std::move(done)); }},
@@ -12880,6 +12881,145 @@ private:
                   });
       });
     });
+  }
+
+  static constexpr const char* kLongPlaceholder = "A placeholder too long for one line at this width";
+
+  /** The template part of a TextBox with this name: null before its template is applied. */
+  static winrt::Microsoft::UI::Xaml::FrameworkElement templatePartNamed(const winrt::Microsoft::UI::Xaml::DependencyObject& parent, std::wstring_view name) {
+    using namespace winrt::Microsoft::UI::Xaml;
+    const int count = Media::VisualTreeHelper::GetChildrenCount(parent);
+    for (int index = 0; index < count; ++index) {
+      const auto child = Media::VisualTreeHelper::GetChild(parent, index);
+      if (auto element = child.try_as<FrameworkElement>(); element != nullptr && element.Name() == name) {
+        return element;
+      }
+      if (auto found = templatePartNamed(child, name)) {
+        return found;
+      }
+    }
+    return nullptr;
+  }
+
+  void checkInputFit(Done done) {
+    selectTab(
+        L"Input",
+        [] {
+          auto widening = inputWithPlaceholder("Widening");
+          auto bordered = inputWithPlaceholder("Bordered");
+          auto placeholder = inputWithPlaceholder(kLongPlaceholder);
+          return widening != nullptr && bordered != nullptr && placeholder != nullptr && placedInWindow(widening).height > 0 && placedInWindow(placeholder).height > 0 &&
+                 textScroller(placeholder->native().element) != nullptr && textScroller(bordered->native().element) != nullptr;
+        },
+        [this, done](bool met) {
+          auto widening = inputWithPlaceholder("Widening");
+          auto bordered = inputWithPlaceholder("Bordered");
+          auto placeholder = inputWithPlaceholder(kLongPlaceholder);
+          if (widening == nullptr || bordered == nullptr || placeholder == nullptr) {
+            record("input: the Input screen shows the widening, bordered and long-placeholder inputs", false, "missing" + waited(met));
+            done();
+            return;
+          }
+          checkInputPlaceholderOneLine(widening, placeholder);
+          checkInputWidened(widening, [this, done, bordered] { checkInputBorderOnly(bordered, done); });
+        });
+  }
+
+  void checkInputPlaceholderOneLine(const std::shared_ptr<margelo::nitro::renderer::HybridTextInput>& oneLine,
+                                    const std::shared_ptr<margelo::nitro::renderer::HybridTextInput>& input) {
+    // As iOS draws a multiline input's placeholder (a one-line label) and counts it (one line): an empty input with a
+    // placeholder too long for its width is as tall as an empty one with a short placeholder, and shows the placeholder
+    // on one line, cut, rather than wrapped and clipped by the input.
+    using namespace winrt::Microsoft::UI::Xaml;
+    const auto part = templatePartNamed(input->native().textBox, L"PlaceholderTextContentPresenter");
+    const auto scroller = textScroller(input->native().element);
+    const double viewport = scroller == nullptr ? std::nan("") : scroller.ViewportHeight();
+    const double partHeight = part == nullptr ? std::nan("") : part.ActualHeight();
+    const auto text = part.try_as<Controls::TextBlock>();
+    const Placed placed = placedInWindow(input);
+    const Placed reference = placedInWindow(oneLine);
+    record("input: a multiline input's placeholder too long for its width is shown on one line, cut, and the input is one line tall, as on iOS",
+           oneLine->getText().empty() && input->getText().empty() && std::abs(placed.height - reference.height) < kTolerance && partHeight <= viewport + kTolerance &&
+               (text == nullptr || text.IsTextTrimmed()),
+           format("height %.2f (an empty input with a short placeholder: %.2f); the placeholder %.2f tall in a text area %.2f tall, %s", placed.height,
+                  reference.height, partHeight, viewport,
+                  text == nullptr ? (part == nullptr ? "no placeholder part" : "not a TextBlock") : text.IsTextTrimmed() ? "cut with an ellipsis" : "NOT cut"));
+  }
+
+  void checkInputWidened(const std::shared_ptr<margelo::nitro::renderer::HybridTextInput>& input, Done done) {
+    // A self-sizing input gets narrower (more lines) and wide again: it is as tall as it was at that width before. A
+    // wider input's text gets shorter, but its scroll area's extent stays at the height held, so only the new width on
+    // screen can ask for the pass that measures it again.
+    const auto setError = actInJs("inputFitSetText", {24});
+    const auto wideError = actInJs("inputFitWidth", {400});
+    waitUntil([input] { return input->getText().size() > 20 && std::abs(input->frame().width - 400) < kTolerance && placedInWindow(input).height > 0; },
+              [this, done, input, setError, wideError](bool wideMet) {
+                // Settled: the same height in two polls in a row, which a pass still to come would change.
+                auto last = std::make_shared<double>(-1);
+                waitUntil(
+                    [input, last] {
+                      const double now = placedInWindow(input).height;
+                      const bool same = std::abs(now - *last) < 0.01;
+                      *last = now;
+                      return same;
+                    },
+                    [this, done, input, setError, wideError, wideMet](bool settled) {
+                      const Placed wide = placedInWindow(input);
+                      const auto narrowError = actInJs("inputFitWidth", {160});
+                      waitUntil([input, wide] { return std::abs(input->frame().width - 160) < kTolerance && placedInWindow(input).height > wide.height + kLineAtLeast; },
+                                [this, done, input, wide, setError, wideError, narrowError, wideMet, settled](bool narrowMet) {
+                                  const Placed narrow = placedInWindow(input);
+                                  const auto againError = actInJs("inputFitWidth", {400});
+                                  waitUntil(
+                                      [input, wide] {
+                                        return std::abs(input->frame().width - 400) < kTolerance && std::abs(placedInWindow(input).height - wide.height) < kTolerance;
+                                      },
+                                      [this, done, input, wide, narrow, setError, wideError, narrowError, againError, wideMet, settled, narrowMet](bool againMet) {
+                                        const Placed again = placedInWindow(input);
+                                        const std::string errors = setError + wideError + narrowError + againError;
+                                        record("input: a self-sizing input made narrower and wide again is as tall as before, in the next passes, not at its next edit",
+                                               errors.empty() && wideMet && settled && narrowMet && againMet && std::abs(again.height - wide.height) < kTolerance &&
+                                                   again.scrolledText < kTolerance,
+                                               (errors.empty() ? std::string() : errors + "; ") +
+                                                   format("height %.2f at 400 points wide, %.2f at 160, %.2f at 400 again (text scrolled out of view %.2f)", wide.height,
+                                                          narrow.height, again.height, again.scrolledText) +
+                                                   waited(wideMet && settled && narrowMet && againMet));
+                                        actInJs("inputFitSetText", {0});
+                                        done();
+                                      });
+                                });
+                    });
+              });
+  }
+
+  void checkInputBorderOnly(const std::shared_ptr<margelo::nitro::renderer::HybridTextInput>& input, Done done) {
+    // A fixed-height input whose border alone gets wider and back (as a focus style does): its frame stays, and its text
+    // box is held to the room inside the new border.
+    const auto inside = [input](double border) {
+      const auto box = input->native().textBox;
+      return std::abs(box.ActualHeight() - (input->frame().height - 2 * border)) < kTolerance;
+    };
+    const auto describe = [input](double border) {
+      return format("border %.0f: frame %.2f tall, text box %.2f (%.2f inside the border)", border, input->frame().height, input->native().textBox.ActualHeight(),
+                    input->frame().height - 2 * border);
+    };
+    const bool before = inside(1);
+    const std::string start = describe(1);
+    const auto thickError = actInJs("inputFitBorder", {4});
+    waitUntil([input, inside] { return input->getBorderWidth().value_or(0) == 4 && inside(4); },
+              [this, done, input, inside, describe, before, start, thickError](bool thickMet) {
+                const std::string thick = describe(4);
+                const bool thickInside = inside(4);
+                const auto thinError = actInJs("inputFitBorder", {1});
+                waitUntil([input, inside] { return input->getBorderWidth().value_or(0) == 1 && inside(1); },
+                          [this, done, inside, describe, before, start, thick, thickInside, thickError, thinError, thickMet](bool thinMet) {
+                            const std::string errors = thickError + thinError;
+                            record("input: a fixed-height input whose border alone changes holds its text box to the room inside the new border",
+                                   errors.empty() && before && thickInside && inside(1),
+                                   (errors.empty() ? std::string() : errors + "; ") + start + "; " + thick + "; " + describe(1) + waited(thickMet && thinMet));
+                            done();
+                          });
+              });
   }
 
   /**

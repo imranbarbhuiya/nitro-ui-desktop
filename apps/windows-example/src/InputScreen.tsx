@@ -41,6 +41,11 @@ function linesOf(lines: number): string {
   return Array.from({ length: lines }, (_, index) => String(index + 1)).join('\n')
 }
 
+/** `words` words, `w1 w2 …`, one line at a wide width and several at a narrow one; empty for 0. */
+function wordsOf(words: number): string {
+  return Array.from({ length: words }, (_, index) => `w${index + 1}`).join(' ')
+}
+
 function useTap(onTap: () => void) {
   return useMemo(() => {
     const gesture = new TapGestureRecognizer()
@@ -96,6 +101,10 @@ export function InputScreen() {
   const selfSizingRef = useRef<TextInputRef | null>(null)
   const rowInputRef = useRef<TextInputRef | null>(null)
   const endRowInputRef = useRef<TextInputRef | null>(null)
+  // A self-sizing input whose width changes, and a fixed-height one whose border width changes (inputFit*).
+  const fitInputRef = useRef<TextInputRef | null>(null)
+  const [fitWidth, setFitWidth] = useState(400)
+  const [fitBorder, setFitBorder] = useState(1)
   // The last row's input cleared from a layout effect (mode 0) or an effect (mode 1) of a commit: its row shrinks while
   // React commits.
   const [endClear, setEndClear] = useState({ count: 0, mode: 0 })
@@ -161,11 +170,17 @@ export function InputScreen() {
     probeActions.inputSelfSizingRowSetText = (lines = 0) => rowInputRef.current?.setText(linesOf(lines))
     probeActions.inputSelfSizingEndSetText = (lines = 0) => endRowInputRef.current?.setText(linesOf(lines))
     probeActions.inputSelfSizingEndClear = (mode = 0) => setEndClear((current) => ({ count: current.count + 1, mode: mode }))
+    probeActions.inputFitSetText = (words = 0) => fitInputRef.current?.setText(wordsOf(words))
+    probeActions.inputFitWidth = (width = 400) => setFitWidth(width)
+    probeActions.inputFitBorder = (width = 1) => setFitBorder(width)
     return () => {
       delete probeActions.inputSelfSizingSetText
       delete probeActions.inputSelfSizingRowSetText
       delete probeActions.inputSelfSizingEndSetText
       delete probeActions.inputSelfSizingEndClear
+      delete probeActions.inputFitSetText
+      delete probeActions.inputFitWidth
+      delete probeActions.inputFitBorder
     }
   }, [])
   // One handler that shrinks the row and presents a sheet, whose presentation is a React update of its own.
@@ -252,6 +267,22 @@ export function InputScreen() {
             Clear the row and open a sheet
           </Text>
         </View>
+      </View>
+      <View layout={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
+        <TextInput
+          ref={fitInputRef}
+          multiline={true}
+          placeholder="Widening"
+          style={{ background: theme.card, borderColor: theme.border }}
+          layout={{ width: fitWidth, height: undefined, padding: 6, borderWidth: 1 }}
+        />
+        <TextInput multiline={true} placeholder="Bordered" style={{ background: theme.card, borderColor: theme.border }} layout={{ width: 120, height: 60, borderWidth: fitBorder }} />
+        <TextInput
+          multiline={true}
+          placeholder="A placeholder too long for one line at this width"
+          style={{ background: theme.card, borderColor: theme.border }}
+          layout={{ width: 160, height: undefined, padding: 6, borderWidth: 1 }}
+        />
       </View>
     </View>
   )
