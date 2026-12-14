@@ -13032,10 +13032,15 @@ private:
     // A self-sizing input gets narrower (more lines) and wide again: it is as tall as it was at that width before. A
     // wider input's text gets shorter, but its scroll area's extent stays at the height held, so only the new width on
     // screen can ask for the pass that measures it again.
+    const double empty = placedInWindow(input).height;
     const auto setError = actInJs("inputFitSetText", {24});
     const auto wideError = actInJs("inputFitWidth", {400});
-    waitUntil([input] { return input->getText().size() > 20 && std::abs(input->frame().width - 400) < kTolerance && placedInWindow(input).height > 0; },
-              [this, done, input, setError, wideError](bool wideMet) {
+    // A line taller than empty first: the text is measured in a later frame, and two polls with no frame between them
+    // would otherwise see the empty height twice and take it as settled.
+    waitUntil([input, empty] {
+                return input->getText().size() > 20 && std::abs(input->frame().width - 400) < kTolerance && placedInWindow(input).height > empty + kLineAtLeast;
+              },
+              [this, done, input, empty, setError, wideError](bool wideMet) {
                 // Settled: the same height in two polls in a row, which a pass still to come would change.
                 auto last = std::make_shared<double>(-1);
                 waitUntil(
@@ -13045,26 +13050,26 @@ private:
                       *last = now;
                       return same;
                     },
-                    [this, done, input, setError, wideError, wideMet](bool settled) {
+                    [this, done, input, empty, setError, wideError, wideMet](bool settled) {
                       const Placed wide = placedInWindow(input);
                       const auto narrowError = actInJs("inputFitWidth", {160});
                       waitUntil([input, wide] { return std::abs(input->frame().width - 160) < kTolerance && placedInWindow(input).height > wide.height + kLineAtLeast; },
-                                [this, done, input, wide, setError, wideError, narrowError, wideMet, settled](bool narrowMet) {
+                                [this, done, input, empty, wide, setError, wideError, narrowError, wideMet, settled](bool narrowMet) {
                                   const Placed narrow = placedInWindow(input);
                                   const auto againError = actInJs("inputFitWidth", {400});
                                   waitUntil(
                                       [input, wide] {
                                         return std::abs(input->frame().width - 400) < kTolerance && std::abs(placedInWindow(input).height - wide.height) < kTolerance;
                                       },
-                                      [this, done, input, wide, narrow, setError, wideError, narrowError, againError, wideMet, settled, narrowMet](bool againMet) {
+                                      [this, done, input, empty, wide, narrow, setError, wideError, narrowError, againError, wideMet, settled, narrowMet](bool againMet) {
                                         const Placed again = placedInWindow(input);
                                         const std::string errors = setError + wideError + narrowError + againError;
                                         record("input: a self-sizing input made narrower and wide again is as tall as before, in the next passes, not at its next edit",
                                                errors.empty() && wideMet && settled && narrowMet && againMet && std::abs(again.height - wide.height) < kTolerance &&
                                                    again.scrolledText < kTolerance,
                                                (errors.empty() ? std::string() : errors + "; ") +
-                                                   format("height %.2f at 400 points wide, %.2f at 160, %.2f at 400 again (text scrolled out of view %.2f)", wide.height,
-                                                          narrow.height, again.height, again.scrolledText) +
+                                                   format("height %.2f empty, %.2f at 400 points wide, %.2f at 160, %.2f at 400 again (text scrolled out of view %.2f)",
+                                                          empty, wide.height, narrow.height, again.height, again.scrolledText) +
                                                    waited(wideMet && settled && narrowMet && againMet));
                                         actInJs("inputFitSetText", {0});
                                         done();
