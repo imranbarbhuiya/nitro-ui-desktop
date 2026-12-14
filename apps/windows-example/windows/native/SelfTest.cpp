@@ -13186,10 +13186,13 @@ private:
               });
               margelo::nitro::renderer::HybridTextInput::setLaysOutOnSetText(forced);
               const auto cleared = actInJs("inputSelfSizingEndClear", {static_cast<double>(mode)});
+              // The clamp too: the queued reposition sets the shorter content, and WinUI clamps the view to it only in
+              // the next frame's layout, so the rows can be right and the list settled a frame before the view moves.
               waitUntil(
-                  [list, clearsBefore, rowsShown] {
+                  [list, clearsBefore, rowsShown, before] {
+                    const auto metrics = list->metrics();
                     return probeNumber("input.endClears") > clearsBefore && list->cellAt(10) != nullptr && list->cellAt(10)->frame().height < 60 &&
-                           listSettled(list.get()) && rowsShown();
+                           listSettled(list.get()) && rowsShown() && metrics.offset + 40 < before.offset && metrics.offset >= metrics.maxOffset - 0.5;
                   },
                   [this, done, name, list, expected, shownEnd, error, tall, end, before, statsBefore, consoleBefore, clearsBefore, cleared, rowsShown,
                    traced](bool met) {
