@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import { join, resolve, win32 } from 'node:path'
+import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { CommandFailedError, run, runLines } from '#tooling/run'
@@ -9,6 +10,7 @@ import { stripAnsi } from '#tooling/toolOutput'
 import type { ResolvedWindowsConfig } from './config'
 import { resolutionRoots } from './packageDirectory'
 import { prepareWindows, STAGE_DIRECTORY } from './prepare'
+import { removeStaged } from './staging'
 import { defaultJobs, findOnPath, findPython } from './toolchain'
 
 export type BuildArch = 'x64'
@@ -163,6 +165,39 @@ export function symbolsProblem(symbols: string, release: boolean | undefined, ou
   return undefined
 }
 
+/** What a build directory was configured with and compiled from, kept in it as nitro-configure.json. */
+export function buildStamp(configure: readonly string[], packages: Readonly<Record<string, string>>): string {
+  return JSON.stringify({ configure: configure, packages: packages })
+}
+
+const recordedStamp = z.object({ packages: z.record(z.string(), z.string()) })
+
+/**
+ Why a build directory's objects cannot be kept, given its stamp (`previous`, undefined when it has none) and the
+ staged packages now; undefined when they can. Ninja rebuilds what is older than its sources, and the files of a
+ package installed since (another NitroUI version) can be older than the objects built from the one before: they would
+ be linked as they are. A stamp from before the packages were recorded counts as changed.
+ */
+export function stalePackages(previous: string | undefined, packages: Readonly<Record<string, string>>): string | undefined {
+  if (previous === undefined) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(previous)
+  } catch {
+    return 'its record of the packages it was built from is unreadable'
+  }
+  const recorded = recordedStamp.safeParse(parsed)
+  if (!recorded.success) return 'it has no record of the packages it was built from'
+  const names = [...new Set([...Object.keys(recorded.data.packages), ...Object.keys(packages)])].sort()
+  const changed = names.filter((name) => recorded.data.packages[name] !== packages[name])
+  if (changed.length === 0) return undefined
+  return `${changed.map((name) => `${name} ${versionOf(recorded.data.packages[name])} -> ${versionOf(packages[name])}`).join(', ')} since it was built`
+}
+
+function versionOf(entry: string | undefined): string {
+  return entry === undefined ? '(none)' : (entry.split(' ')[0] ?? entry)
+}
+
 export async function buildWindows(options: BuildOptions): Promise<BuildResult> {
   const { root, verbose } = options
   const configuration = configurationName(options.release)
@@ -248,11 +283,17 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   })
   if (options.symbols !== undefined) await mkdir(options.symbols, { recursive: true })
   const stampPath = join(buildDirectory, 'nitro-configure.json')
-  const stamp = JSON.stringify(configure)
-  const previous = await readFile(stampPath, 'utf8').catch((error: unknown) => {
+  const stamp = buildStamp(configure, prepared.packages)
+  let previous = await readFile(stampPath, 'utf8').catch((error: unknown) => {
     if (isMissingFile(error)) return undefined
     throw error
   })
+  const stale = stalePackages(previous, prepared.packages)
+  if (stale !== undefined) {
+    console.log(`Building ${lower} from scratch: ${stale}.`)
+    await removeStaged(buildDirectory, prepared.stageRoot)
+    previous = undefined
+  }
   const logs = join(root, STAGE_DIRECTORY, 'logs')
   if (previous !== stamp || (await fileExists(join(buildDirectory, 'CMakeCache.txt'))) === false) {
     const configureStarted = performance.now()
