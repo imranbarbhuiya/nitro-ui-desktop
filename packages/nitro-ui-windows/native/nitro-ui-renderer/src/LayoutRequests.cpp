@@ -97,7 +97,7 @@ void runPending() {
   for (const auto& request : requests) {
     if (auto view = request.lock()) {
       // A React update that ran first left the tree clean, and this does nothing. A measure that throws (a XAML call that
-      // failed) costs that tree its pass, not the others, and leaves the requests running again.
+      // failed) costs that tree its pass, not the other trees.
       try {
         NLLayoutIfNeeded(view->node());
       } catch (...) {
@@ -105,16 +105,20 @@ void runPending() {
       }
     }
   }
-  current.running = false;
-  auto work = std::move(current.followUps);
-  current.followUps.clear();
-  for (auto& item : work) {
-    try {
-      item();
-    } catch (...) {
-      reportCurrent();
+  // The follow-ups are part of the pass: they can run inside a React commit too. One that asks for another follow-up
+  // (a row it moved resized again) gets it in this pass, up to the limit; the rest wait for the next pass.
+  for (int round = 0; round < kLayoutPassLimit && !current.followUps.empty(); ++round) {
+    auto work = std::move(current.followUps);
+    current.followUps.clear();
+    for (auto& item : work) {
+      try {
+        item();
+      } catch (...) {
+        reportCurrent();
+      }
     }
   }
+  current.running = false;
 }
 
 void queueFlush() {

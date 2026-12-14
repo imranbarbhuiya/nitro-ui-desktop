@@ -1,4 +1,5 @@
 #include "Gestures.hpp"
+#include "LayoutRequests.hpp"
 #include "ListModel.hpp"
 #include "NativeElement.hpp"
 #include "ScrollFollow.hpp"
@@ -1449,11 +1450,22 @@ void HybridListView::cellResized(ListCellView& view, double previousWidth, doubl
   compensate(index, extent - _extents->extent(index));
   _extents->set(index, extent);
   _lastRange.reset();
+  std::weak_ptr<WinView> weak = sharedView();
+  if (LayoutRequests::isRunning() && !_rowsMoveInPass) {
+    // A native view resized the row outside a React update, such as an input the user typed into. The rows after it move
+    // in the layout pass that draws the row's new content, once the pass has laid its trees out.
+    _rowsMoveInPass = true;
+    LayoutRequests::afterPass([weak] {
+      if (auto self = listOf(weak)) {
+        self->_rowsMoveInPass = false;
+        self->moveRowsInLayoutRequest();
+      }
+    });
+  }
   if (_sizeRepositionScheduled) {
     return;
   }
   _sizeRepositionScheduled = true;
-  std::weak_ptr<WinView> weak = sharedView();
   winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue([weak] {
     auto self = listOf(weak);
     if (self == nullptr) {
@@ -1472,6 +1484,22 @@ void HybridListView::cellResized(ListCellView& view, double previousWidth, doubl
       reportError();
     }
   });
+}
+
+void HybridListView::moveRowsInLayoutRequest() {
+  if (_snapshot == nullptr || _snapshot->empty() || _syncing) {
+    return;
+  }
+  // No JS here, so no row is rendered: the pass may run inside a React commit (XAML lays out synchronously when code asks
+  // it to, such as a stack's transition does), where rendering a row is refused. The queued reposition that cellResized
+  // scheduled renders the rows that came into view, and recycles the ones that left it.
+  updateContentSize();
+  for (auto& [index, cell] : _active) {
+    if (index < _snapshot->count()) {
+      placeCell(*cell, index, rowStart(index), *_snapshot);
+    }
+  }
+  ++listStats.rowsMovedInLayoutRequests;
 }
 
 // ------------------------------------------------------------------------------------------- Scrolling
@@ -2142,6 +2170,9 @@ bool HybridListView::bindUntilViewportFilled(const std::shared_ptr<list::Snapsho
 
 // ------------------------------------------------------------------------------------------- Cells
 double HybridListView::bind(Cell& cell, size_t index, const std::shared_ptr<list::Snapshot>& held) {
+  if (LayoutRequests::isRunning()) {
+    ++listStats.bindsInLayoutRequests;
+  }
   _binding = &cell;
   struct Reset {
     Cell*& binding;

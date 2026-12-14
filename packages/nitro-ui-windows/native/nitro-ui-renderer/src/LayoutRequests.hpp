@@ -31,12 +31,13 @@ void add(WinView& view);
  */
 void runFromLayout();
 
-/** Whether a pass is laying out a tree right now. */
+/** Whether a pass is running right now: laying out a tree, or running the work it left for after (`afterPass`). */
 bool isRunning();
 
 /**
  Runs `work` once the pass that is running has laid its trees out, in the same layout pass. For a view that has to
- follow a frame the pass applied, such as a list whose row changed size. Call it only while `isRunning()` is true.
+ follow a frame the pass applied, such as a list whose row changed size. Call it only while `isRunning()` is true. Like
+ the pass, `work` must not call into JS.
  */
 void afterPass(std::function<void()> work);
 

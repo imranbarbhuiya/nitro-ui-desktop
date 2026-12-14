@@ -1,5 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Keyboard, TapGestureRecognizer, Text, TextInput, View, type TextInputEdit, type TextInputRef } from 'nitro-ui-renderer'
+import {
+  Keyboard,
+  List,
+  ListDataSource,
+  renderRoot,
+  TapGestureRecognizer,
+  Text,
+  TextInput,
+  useRootContext,
+  View,
+  ViewController,
+  type ListRenderers,
+  type TextInputEdit,
+  type TextInputRef,
+} from 'nitro-ui-renderer'
 import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
 
@@ -14,18 +28,58 @@ export function codeFilter(edit: TextInputEdit): string {
   return edit.proposedText.replace(/[^a-z]/gi, '').toUpperCase().slice(0, 6)
 }
 
+type SelfSizingRowTypes = {
+  /** A row as tall as the text of the input in it. */
+  input: { placeholder: string }
+  label: { text: string }
+}
+
 /** `lines` lines of text, `1` to `lines`; empty for 0. */
 function linesOf(lines: number): string {
   return Array.from({ length: lines }, (_, index) => String(index + 1)).join('\n')
 }
 
+function useTap(onTap: () => void) {
+  return useMemo(() => {
+    const gesture = new TapGestureRecognizer()
+    gesture.onTap = onTap
+    return [gesture]
+  }, [onTap])
+}
+
+/** A sheet the "Clear the row and open a sheet" button presents. */
+function SelfSizingSheet({ controller }: { controller: ViewController }) {
+  const theme = useExampleTheme()
+  const close = useMemo(
+    () => () =>
+      controller.dismiss(true, () => {
+        probeState.input.sheetsClosed++
+      }),
+    [controller],
+  )
+  const closeTap = useTap(close)
+  return (
+    <View style={{ background: theme.card }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12, alignItems: 'flex-start' }}>
+      <Text fontSize={16} color={theme.textStrong}>
+        Self-sizing sheet
+      </Text>
+      <View style={{ background: theme.chip, cornerRadius: 10 }} layout={{ paddingVertical: 8, paddingHorizontal: 16 }} gestureRecognizers={closeTap}>
+        <Text fontSize={14} color={theme.textStrong}>
+          Close self-sizing sheet
+        </Text>
+      </View>
+    </View>
+  )
+}
+
 /**
  A single-line field with a greeting, a filtered code field, a multiline field and a button that dismisses the keyboard.
- Below them, an input that takes its height from its text: nothing re-renders when it is edited, so it lays its tree out
- itself.
+ Below them, inputs that take their height from their text, alone and in a list row: nothing re-renders when they are
+ edited, so each lays its tree out itself.
  */
 export function InputScreen() {
   const theme = useExampleTheme()
+  const root = useRootContext()
   const [name, setName] = useState('')
   const dismissTap = useMemo(() => {
     const gesture = new TapGestureRecognizer()
@@ -38,12 +92,66 @@ export function InputScreen() {
   }, [])
 
   const selfSizingRef = useRef<TextInputRef | null>(null)
+  const rowInputRef = useRef<TextInputRef | null>(null)
+  const selfSizingRows = useMemo(() => {
+    const source = new ListDataSource<SelfSizingRowTypes>()
+    source.replaceData(
+      [
+        { key: 'input', type: 'input', data: { placeholder: 'Self-sizing row' } },
+        { key: 'below', type: 'label', data: { text: 'Row below the self-sizing row' } },
+        ...Array.from({ length: 8 }, (_, index) => ({ key: `row${index + 3}`, type: 'label' as const, data: { text: `Self-sizing list row ${index + 3}` } })),
+      ],
+      false,
+    )
+    return source
+  }, [])
+  const selfSizingRenderers: ListRenderers<SelfSizingRowTypes> = useMemo(
+    () => ({
+      input: ({ item }) => (
+        <TextInput
+          ref={rowInputRef}
+          multiline={true}
+          placeholder={item.data.placeholder}
+          style={{ background: theme.card, borderColor: theme.border }}
+          layout={{ height: undefined, padding: 6, borderWidth: 1 }}
+        />
+      ),
+      label: ({ item }) => (
+        <View layout={{ padding: 6 }}>
+          <Text fontSize={12} color={theme.textStrong}>
+            {item.data.text}
+          </Text>
+        </View>
+      ),
+    }),
+    [theme],
+  )
   useEffect(() => {
     probeActions.inputSelfSizingSetText = (lines = 0) => selfSizingRef.current?.setText(linesOf(lines))
+    probeActions.inputSelfSizingRowSetText = (lines = 0) => rowInputRef.current?.setText(linesOf(lines))
     return () => {
       delete probeActions.inputSelfSizingSetText
+      delete probeActions.inputSelfSizingRowSetText
     }
   }, [])
+  // One handler that shrinks the row and presents a sheet, whose presentation is a React update of its own.
+  const clearAndPresent = useMemo(
+    () => () => {
+      probeState.input.clearAndPresent++
+      try {
+        rowInputRef.current?.setText('')
+        const sheet = new ViewController()
+        renderRoot(<SelfSizingSheet controller={sheet} />, sheet)
+        root.present(sheet, true, () => {
+          probeState.input.sheetsShown++
+        })
+      } catch (error) {
+        probeState.input.clearAndPresentError = String(error)
+      }
+    },
+    [root],
+  )
+  const clearAndPresentTap = useTap(clearAndPresent)
 
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', padding: 24, gap: 12 }}>
@@ -94,6 +202,20 @@ export function InputScreen() {
           />
           <Text fontSize={12} color={theme.textStrong}>
             Below the self-sizing input
+          </Text>
+        </View>
+        <List
+          dataSource={selfSizingRows}
+          renderers={selfSizingRenderers}
+          estimatedItemSize={30}
+          showsVerticalScrollIndicator={false}
+          showsHorizontalScrollIndicator={false}
+          style={{ background: theme.card, borderColor: theme.border }}
+          layout={{ width: 260, height: 170, borderWidth: 1 }}
+        />
+        <View style={{ background: theme.chip, cornerRadius: 10 }} layout={{ paddingVertical: 8, paddingHorizontal: 16 }} gestureRecognizers={clearAndPresentTap}>
+          <Text fontSize={14} color={theme.textStrong}>
+            Clear the row and open a sheet
           </Text>
         </View>
       </View>

@@ -44,6 +44,13 @@ interface ProbeGlobal {
  * native self-test. Costs one listener and one frame callback, so it is installed in every build.
  */
 export function installSelfTestProbe(controller: ViewController): void {
+  // Counted and passed on: React reports an update it refused (one asked for during a commit) here, not by throwing.
+  const consoleError = console.error.bind(console)
+  console.error = (...args: unknown[]) => {
+    probeState.console.errors++
+    probeState.console.lastError = args.map((arg) => (arg instanceof Error ? arg.message : String(arg))).join(' ')
+    consoleError(...args)
+  }
   const appearanceEvents: string[] = []
   let animationFrames = 0
   let timerFired = false

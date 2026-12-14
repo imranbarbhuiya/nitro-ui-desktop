@@ -27,6 +27,19 @@ export const probeState = {
     /** Keyboard.dismiss() calls that resolved, and the error of the last one that rejected. */
     dismissed: 0,
     dismissError: '',
+    /**
+     The "Clear the row and open a sheet" handler: how often it ran, the sheets it presented that finished presenting
+     and that were dismissed, and the error it threw, if any.
+     */
+    clearAndPresent: 0,
+    sheetsShown: 0,
+    sheetsClosed: 0,
+    clearAndPresentError: '',
+  },
+  /** console.error calls since the app started (React reports a refused update there), and the last message. */
+  console: {
+    errors: 0,
+    lastError: '',
   },
   gestures: {
     /** The states each recognizer reported, comma-separated (`began,changed,ended`). */

@@ -12436,9 +12436,151 @@ private:
                        error.empty() && input->getText().empty() && shown.height < 50,
                        (error.empty() ? std::string() : error + "; ") + format("frame height %.2f before, %.2f shown", frameBefore, shown.height) +
                            waited(met));
-                done();
+                checkInputSelfSizingRow(done);
               });
         });
+  }
+
+  void checkInputSelfSizingRow(Done done) {
+    // A list row as tall as the input in it: the row after it moves in the same layout pass, not a turn later.
+    selectTab(
+        L"Input", [] { return inputWithPlaceholder("Self-sizing row") != nullptr && placedInWindow(inputWithPlaceholder("Self-sizing row")).height > 0; },
+        [this, done](bool met) {
+          auto input = inputWithPlaceholder("Self-sizing row");
+          auto below = anyLabel("Row below the self-sizing row");
+          if (input == nullptr || below == nullptr) {
+            record("list: the Input screen's list shows a self-sizing row and the row below it", false, "missing" + waited(met));
+            done();
+            return;
+          }
+          bringToFront();
+          const bool focused = input->focus();
+          const HWND site = inputSite(AppHost::rootWindow()->native().hwnd);
+          postText(site, L"a");
+          postKey(site, VK_RETURN);
+          postText(site, L"b");
+          waitUntil([input] { return input->getText() == "a\nb"; }, [this, done, input, below, focused](bool met) {
+            const Placed before = placedInWindow(input);
+            const Placed belowBefore = placedInWindow(below);
+            enterAndPlace(input, below, "a\nb\n", [this, done, input, below, before, belowBefore, focused, met](Placed entered, Placed belowEntered) {
+              const double growth = entered.height - before.height;
+              const double shift = belowEntered.y - belowBefore.y;
+              record("list: a line typed into a self-sizing row moves the row below it in the same layout pass",
+                     focused && growth > kLineAtLeast && std::abs(shift - growth) < kTolerance && entered.scrolledText < kTolerance,
+                     format("focus %s; at the end of the first layout pass after TextChanged: row input height %.2f -> %.2f, the row below moved %.2f, "
+                            "text scrolled out of view %.2f",
+                            focused ? "taken" : "refused", before.height, entered.height, shift, entered.scrolledText) +
+                         waited(met));
+              // setText from JS, laid out by XAML's layout pass before any queued task ran: the rows after it move in that
+              // pass, and none is rendered there.
+              using margelo::nitro::renderer::HybridListView;
+              const auto statsBefore = HybridListView::stats();
+              const Placed set = placedInWindow(input);
+              const Placed belowSet = placedInWindow(below);
+              const auto error = actInJs("inputSelfSizingRowSetText", {6});
+              layOutLikeTheNextFrame();
+              const Placed laidOut = placedInWindow(input);
+              const Placed belowLaidOut = placedInWindow(below);
+              const auto stats = HybridListView::stats();
+              const double setGrowth = laidOut.height - set.height;
+              const double setShift = belowLaidOut.y - belowSet.y;
+              record("list: setText from JS on a self-sizing row moves the row below it in the layout pass of the next frame, rendering no row there",
+                     error.empty() && setGrowth > 2 * kLineAtLeast && std::abs(setShift - setGrowth) < kTolerance && laidOut.scrolledText < kTolerance &&
+                         stats.rowsMovedInLayoutRequests > statsBefore.rowsMovedInLayoutRequests &&
+                         stats.bindsInLayoutRequests == statsBefore.bindsInLayoutRequests,
+                     (error.empty() ? std::string() : error + "; ") +
+                         format("row input height %.2f -> %.2f, the row below moved %.2f, text scrolled out of view %.2f; rows moved in a pass %zu "
+                                "times, %zu rows rendered from a pass",
+                                set.height, laidOut.height, setShift, laidOut.scrolledText,
+                                stats.rowsMovedInLayoutRequests - statsBefore.rowsMovedInLayoutRequests,
+                                stats.bindsInLayoutRequests - statsBefore.bindsInLayoutRequests));
+              actInJs("inputSelfSizingRowSetText", {0});
+              checkInputSelfSizingCommit(done);
+            });
+          });
+        });
+  }
+
+  /** The text of the label in row `index` of `list`, or "(no cell)". */
+  static std::string rowText(margelo::nitro::renderer::HybridListView& list, size_t index) {
+    auto cell = list.cellAt(index);
+    if (cell == nullptr) {
+      return "(no cell)";
+    }
+    std::string text;
+    visit(*cell, [&](WinView& view, double, double) {
+      if (text.empty() && !view.ownText().empty()) {
+        text = view.ownText();
+      }
+    });
+    return text;
+  }
+
+  void checkInputSelfSizingCommit(Done done) {
+    // One handler shrinks the tall row (a pending pass) and presents a sheet (a React update). Rows that come into view
+    // are rendered, with their own content, and no row is rendered from the pass, which can run inside a commit.
+    using margelo::nitro::renderer::HybridListView;
+    auto list = std::dynamic_pointer_cast<HybridListView>(anyView([](WinView& view) {
+      auto* list = dynamic_cast<HybridListView*>(&view);
+      return list != nullptr && rowText(*list, 1) == "Row below the self-sizing row";
+    }));
+    if (list == nullptr) {
+      record("list: a handler that shrinks a self-sizing row and opens a sheet renders the rows that come into view", false, "no list");
+      done();
+      return;
+    }
+    const auto error = actInJs("inputSelfSizingRowSetText", {60});
+    waitUntil([list] { return list->cellAt(0) != nullptr && list->cellAt(0)->frame().height > 300; }, [this, done, list, error](bool tall) {
+      const auto statsBefore = HybridListView::stats();
+      const double errorsBefore = probeNumber("console.errors");
+      const double shownBefore = probeNumber("input.sheetsShown");
+      // The rows the shrink brings into view: none of them has a cell yet.
+      std::vector<size_t> entering;
+      for (size_t index = 1; index <= 9; ++index) {
+        if (list->cellAt(index) == nullptr) {
+          entering.push_back(index);
+        }
+      }
+      const bool hiddenBelow = !entering.empty();
+      press(L"Clear the row and open a sheet", [this, done, list, error, tall, statsBefore, errorsBefore, shownBefore, hiddenBelow, entering](bool pressed) {
+        // Every row up to the first that enters has a cell, and every row with a cell shows its own content.
+        const auto rowsShown = [list, entering] {
+          for (size_t index = 1; index <= 9; ++index) {
+            const std::string expected = index == 1 ? "Row below the self-sizing row" : format("Self-sizing list row %zu", index + 1);
+            const bool required = !entering.empty() && index <= entering.front();
+            if ((required || list->cellAt(index) != nullptr) && rowText(*list, index) != expected) {
+              return false;
+            }
+          }
+          return true;
+        };
+        waitUntil([list, shownBefore, rowsShown] { return probeNumber("input.sheetsShown") > shownBefore && list->cellAt(0) != nullptr && list->cellAt(0)->frame().height < 100 && rowsShown(); },
+                  [this, done, list, error, tall, statsBefore, errorsBefore, hiddenBelow, entering, pressed, rowsShown](bool met) {
+                    const auto stats = HybridListView::stats();
+                    const double errors = probeNumber("console.errors") - errorsBefore;
+                    const std::string thrown = probeString("input.clearAndPresentError");
+                    std::string rows;
+                    for (size_t index = 1; index <= 9; ++index) {
+                      rows += (index == 1 ? "" : ", ") + rowText(*list, index);
+                    }
+                    record("list: a handler that shrinks a self-sizing row and opens a sheet renders the rows that come into view, and nothing from the pass",
+                           error.empty() && tall && hiddenBelow && pressed && rowsShown() && errors == 0 && thrown.empty() &&
+                               stats.bindsInLayoutRequests == statsBefore.bindsInLayoutRequests,
+                           format("tall row %s, rows from %s out of view before, pressed %s; rows 1-9: %s; %.0f console errors%s; %zu rows rendered from a pass, "
+                                  "rows moved in a pass %zu times",
+                                  tall ? "yes" : "no", entering.empty() ? "none" : std::to_string(entering.front()).c_str(), pressed ? "yes" : "no", rows.c_str(), errors,
+                                  errors == 0 ? "" : (" (" + probeString("console.lastError") + ")").c_str(),
+                                  stats.bindsInLayoutRequests - statsBefore.bindsInLayoutRequests,
+                                  stats.rowsMovedInLayoutRequests - statsBefore.rowsMovedInLayoutRequests) +
+                               (thrown.empty() ? "" : "; the handler threw " + thrown) + waited(met));
+                    const double closedBefore = probeNumber("input.sheetsClosed");
+                    press(L"Close self-sizing sheet", [this, done, closedBefore](bool) {
+                      waitUntil([closedBefore] { return probeNumber("input.sheetsClosed") > closedBefore && SheetHost::openCount() == 0; },
+                                [done](bool) { done(); });
+                    });
+                  });
+      });
+    });
   }
 
   void checkInputFocus(Done done) {

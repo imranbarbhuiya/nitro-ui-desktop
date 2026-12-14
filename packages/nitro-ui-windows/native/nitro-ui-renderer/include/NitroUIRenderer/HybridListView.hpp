@@ -192,6 +192,13 @@ public:
     size_t cellsCreated = 0;
     size_t cellsLive = 0;
     size_t binds = 0;
+    /**
+     Rows rendered while a pass that a native view asked for (WinView::invalidateLayout) was running: none may be, since
+     such a pass can run inside a React commit, from a synchronous XAML layout.
+     */
+    size_t bindsInLayoutRequests = 0;
+    /** Times a row resized by such a pass moved the rows after it in the same pass. */
+    size_t rowsMovedInLayoutRequests = 0;
     size_t syncs = 0;
     double syncMicroseconds = 0;
     double longestSyncMicroseconds = 0;
@@ -308,6 +315,11 @@ private:
   void snapshotApplied(int generation);
   void disposeCells();
   void updateContentSize();
+  /**
+   In a pass a native view asked for, after a row it resized: the content's size and the rows that have cells follow at
+   once. Rows that come into view are rendered in a queued task, as a pass must not call into JS.
+   */
+  void moveRowsInLayoutRequest();
   list::Extents makeExtents() const;
   std::optional<Range> desiredRange() const;
   /** The rows in the viewport at `offset` along the scroll axis. */
@@ -418,6 +430,8 @@ private:
   bool _turnArmed = false;
   size_t _bindsThisTurn = 0;
   bool _sizeRepositionScheduled = false;
+  /** A move of the rows after the pass that resized a row is queued (LayoutRequests::afterPass). */
+  bool _rowsMoveInPass = false;
   double _lastSyncOffset = 0;
   std::optional<Range> _lastRange;
   /** How many cells were active when `_lastRange` was synced. */
