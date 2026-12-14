@@ -9909,6 +9909,17 @@ private:
     return most;
   }
 
+  /** The farthest the content marker moved down in a traced frame (the pull as the compositor drew it); 0 with none found. */
+  static double mostPull(const PullMarkers& markers) {
+    double most = 0;
+    for (const auto& frame : markers.frames) {
+      if (!std::isnan(frame.pull)) {
+        most = std::max(most, frame.pull);
+      }
+    }
+    return most;
+  }
+
   /**
    The traced frames, one NITRO_PULL_FRAME line each when traced, with the time from the press and where the touch was
    then (`injection`'s frames: the press, `moveFrames` moves, `restFrames` still, the lift); the markers go.
@@ -9963,8 +9974,10 @@ private:
     // half a pixel off; the rest is reading the marker. On screen, blended over two pixel rows, that is a shift of 0 or 1
     // px for the column comparison. Without the overpan held too, the rows were a whole pixel or more off (2 px seen).
     // That WinUI did ask (a request the list ignored) shows the drag went past the threshold, so the check cannot pass
-    // on a drag too short to get there. NITRO_WINDOWS_SELF_TEST_PULL=<points> sets the drag's length, to compare lengths:
-    // the threshold is then reported, not required.
+    // on a drag too short to get there. The content marker must also have moved down at least kPulledAtLeast in some
+    // frame: the pull reached the content and was held, not missing (a drag WinUI never took over, or rows that held
+    // still because nothing pulled them). NITRO_WINDOWS_SELF_TEST_PULL=<points> sets the drag's length, to compare
+    // lengths: the threshold and the content's move are then reported, not required.
     const std::string name =
         points > 0 ? "list: without refreshControl, a shorter touch drag down at the top, below the pull's full height, does not move the rows either"
                    : "list: without refreshControl, a touch drag down at the top past WinUI's pull threshold calls no onRefresh, shows no indicator and does not move the rows";
@@ -10037,7 +10050,7 @@ private:
             printPullFrames(markers, "", {}, 0, 0);
             done();
           },
-          [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, lengthGiven, markers, drag](Done next) {
+          [this, name, top, metrics, stats, refreshes, seen, sample, before, upper, lower, most, length, lengthGiven, markers, drag, points](Done next) {
             // The rows where they were before the drag, the list still, and WinUI's request in (it comes as the
             // tracker leaves the interaction, after the lift).
             auto back = std::make_shared<int>(-1);
@@ -10046,11 +10059,15 @@ private:
               auto* list = bigList();
               return *back == 0 && list != nullptr && listSettled(list) && !list->metrics().moving;
             };
-            auto finish = [this, name, top, metrics, stats, refreshes, seen, sample, back, next, length, lengthGiven, markers, drag](bool still) {
+            auto finish = [this, name, top, metrics, stats, refreshes, seen, sample, back, next, length, lengthGiven, markers, drag, points](bool still) {
               seen->sampling = false;
               // Where the rows' window Canvas was, to a fraction of a pixel: half a pixel of the compositor's rounding,
               // and up to 0.2 px more where the markers are read (a constant 0.16 px seen at the pull's full height).
               const double held = markers == nullptr ? std::numeric_limits<double>::infinity() : mostNet(*markers);
+              // About half the visualizer's height: the 300-point drag pulls the content about 85 px at 100% scale.
+              constexpr double kPulledAtLeast = 40;
+              const double pulled = markers == nullptr ? 0 : mostPull(*markers);
+              const bool pulledFar = pulled >= pixels(kPulledAtLeast) || (lengthGiven && points == 0);
               printPullFrames(markers, lengthGiven ? "withoutGiven" : "without", _injection, 40, 30);
               auto* list = bigList();
               const auto now = list == nullptr ? ListView::Metrics{} : list->metrics();
@@ -10062,12 +10079,12 @@ private:
               const bool shown = seen->indicator || now.refreshShown;
               record(name,
                      top && still && list != nullptr && metrics.rowsHeldAgainstPull && (crossed || lengthGiven) && calls == 0 && jsCalls == 0 && !shown &&
-                         !seen->wrapped && held <= 0.75 && seen->motion.most <= 1 && seen->motion.unmatched == 0 && *back == 0 && now.offset <= 0.5,
+                         !seen->wrapped && pulledFar && held <= 0.75 && seen->motion.most <= 1 && seen->motion.unmatched == 0 && *back == 0 && now.offset <= 0.5,
                      format("a %ld px drag (%s; WinUI's threshold is %ld px, 0.8 of its visualizer's %.0f points): WinUI asked for %llu refreshes, "
-                            "onRefresh called %llu times natively and %.0f in JS; the rows' Canvas moved by up to %.2f px (markers), the rows on screen by up to %d px (%d samples, %d matching no shift) and are "
+                            "onRefresh called %llu times natively and %.0f in JS; the content moved down by up to %.1f px (at least %.0f wanted) and the rows' Canvas by up to %.2f px (markers), the rows on screen by up to %d px (%d samples, %d matching no shift) and are "
                             "%d px from their place after it (-1: no match); rows %s against the pull; indicator %s; ",
                             static_cast<long>(length), drag.c_str(), static_cast<long>(pixels(metrics.pullSize * 0.8)),
-                            metrics.pullSize, static_cast<unsigned long long>(requests), static_cast<unsigned long long>(calls), jsCalls, held, seen->motion.most,
+                            metrics.pullSize, static_cast<unsigned long long>(requests), static_cast<unsigned long long>(calls), jsCalls, pulled, static_cast<double>(pixels(kPulledAtLeast)), held, seen->motion.most,
                             seen->samples, seen->motion.unmatched, *back, metrics.rowsHeldAgainstPull ? "held" : "NOT held", shown ? "shown" : "not shown") +
                          (crossed || lengthGiven ? std::string() : std::string("the drag never got past WinUI's threshold; ")) + listState(list) +
                          waited(top && still));
