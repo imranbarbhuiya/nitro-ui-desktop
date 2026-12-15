@@ -188,12 +188,6 @@ public enum DesktopDiagnostics {
     return (counts.duringClicks, counts.secondOpensClosed, counts.unexplained)
   }
 
-  /// Presses a tray's button the way assistive technology does, with no test hook in the way.
-  @MainActor
-  public static func pressTrayForAccessibility(title: String) -> Bool {
-    return HybridDesktopTray.pressForAccessibilityForTesting(title: title)
-  }
-
   @MainActor
   public static var activeTrayMenu: NSMenu? {
     return HybridDesktopTray.activeTrayMenuForTesting

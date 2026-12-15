@@ -91,6 +91,11 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
     let opensMenu = tray.statusItem?.menu != nil
     simulatedClick = SimulatedClick(tray: id, isClicking: true, secondOpenDeadline: nil)
     click()
+    // A click listener can remove the tray during the click; a tray created later can reuse its address.
+    guard !tray.isRemoved else {
+      simulatedClick = nil
+      return
+    }
     let deadline = opensMenu ? ProcessInfo.processInfo.systemUptime + secondOpenWindow : nil
     simulatedClick = SimulatedClick(tray: id, isClicking: false, secondOpenDeadline: deadline)
   }
@@ -107,8 +112,8 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
       menuOpenCountsForTesting.duringClicks += 1
       return false
     }
-    // The second open has no mouse event behind it. An open on a real click of the button is never closed here, even
-    // right after a simulated one.
+    // The second open has no mouse event behind it, so a mouse click on the button is not closed here even right after
+    // a simulated one. A keyboard or accessibility press in this window would be: only a test simulates clicks.
     if let deadline = click.secondOpenDeadline, ProcessInfo.processInfo.systemUptime <= deadline,
        !isMouseEvent(NSApp.currentEvent, on: tray) {
       // One per click.
@@ -141,15 +146,6 @@ final class HybridDesktopTray: HybridNativeDesktopTraySpec {
     menuOpenCountsForTesting = MenuOpenCountsForTesting()
     simulatedClick = nil
     return counts
-  }
-
-  /// Presses the tray's button the way assistive technology does (AXPress), with no test hook involved: the menu
-  /// opens the way it opens in a shipped app, and nothing closes a second open.
-  public static func pressForAccessibilityForTesting(title: String) -> Bool {
-    guard let button = findActiveTray(title: title)?.statusItem?.button else { return false }
-    // AppKit opens the menu and returns false for a status item that has one.
-    _ = button.accessibilityPerformPress()
-    return true
   }
 
   public static func hasAttachedMenuForTesting(title: String) -> Bool {

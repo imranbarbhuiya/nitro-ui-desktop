@@ -1959,7 +1959,7 @@ final class SelfTestRunner {
     )
 
     // 3. Tray (create, simulate click opens menu AND reports click, remove -> 0 leftover status items).
-    _ = takeTrayMenuOpenReport(clicks: 0)
+    _ = takeTrayMenuOpenReport(menuClicks: 0)
     _ = evalJS("globalThis.__nitroDesktopBridge.createTestTray()")
     await sleepMs(40)
     let trayCountWhileActive = DesktopDiagnostics.activeTrayCount
@@ -1990,7 +1990,7 @@ final class SelfTestRunner {
     let trayStateAfterRemove = decodeJSONDict(evalJS("globalThis.__nitroDesktopBridge.removeTestTray()"))
     let trayRemovedFlag = (trayStateAfterRemove["isRemoved"] as? Bool) ?? false
     let trayCountAfterRemove = DesktopDiagnostics.activeTrayCount
-    let trayOpens = takeTrayMenuOpenReport(clicks: 1)
+    let trayOpens = takeTrayMenuOpenReport(menuClicks: 1)
     record(
       "desktop.tray.createClickRemove",
       passed: trayCountWhileActive == 1 && simulatedClick && trayMenuObserved && trayDisabledRespected
