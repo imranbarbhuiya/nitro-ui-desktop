@@ -10,12 +10,11 @@ export function Benchmark() {
 			<div className="head">
 				<div>
 					<p className="eyebrow">Benchmark</p>
-					<h2 id="perf-title">Performance on macOS</h2>
+					<h2 id="perf-title">100,000 rows on macOS</h2>
 				</div>
 				<p>
-					A separate benchmark builds the same 100,000-row list app with NitroUI, AppKit, SwiftUI, GPUI, Rune, Electron,
-					Tauri and Electrobun in Release mode, and measures each with the same external runner. NitroUI isn’t first at
-					everything, and the tabs say where.
+					Compare app size, startup, memory and scrolling across eight frameworks. Each runs the same list in a Release
+					build on the same machine.
 				</p>
 			</div>
 			{benchEntries ? (

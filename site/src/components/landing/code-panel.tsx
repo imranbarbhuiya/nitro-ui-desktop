@@ -1,9 +1,14 @@
-import { hues, layersByKey, platforms, targets, views } from './data';
+import { Link } from '@tanstack/react-router';
+import { ChevronDown, ChevronLeft, ChevronRight, CodeXml, ArrowUpRight } from 'lucide-react';
+
+import { layers, layersByKey, platforms, targets, views } from './data';
+import { Code } from './highlight';
+import { Inline } from './inline';
 import { captureFrames } from './skylog';
 
 import type { LayerKey, TargetKey } from './data';
-import type { Desktop } from './explorer';
 import type { SkylogState } from './skylog';
+import type { Device } from '@/lib/devices';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 
 const order = Object.keys(targets) as TargetKey[];
@@ -17,8 +22,9 @@ interface CodePanelProps {
 	readonly onPin: (key: LayerKey) => void;
 	/** The part whose native views the panel names, if any. */
 	readonly shown?: LayerKey;
-	/** The desktop on the stage: its row is the one that matches the picture. */
-	readonly desktop: Desktop;
+	readonly device: Device;
+	readonly snippet?: LayerKey;
+	readonly onSource: (key?: LayerKey) => void;
 }
 
 function Tag({ name, own, close }: { readonly name: string; readonly own?: boolean; readonly close?: boolean }) {
@@ -72,7 +78,8 @@ function Live({
  * Skylog's screen as JSX, with the props it is rendering right now. Pointing at a line lights up the view it becomes
  * on the stage and names it for each platform; the live values can be clicked to change the app.
  */
-export function CodePanel({ app, onApp, onPreview, onPin, shown, desktop }: CodePanelProps) {
+export function CodePanel({ app, onApp, onPreview, onPin, shown, device, snippet, onSource }: CodePanelProps) {
+	const isMac = device === 'mac';
 	const target = targets[app.target];
 	const nextTarget = () =>
 		onApp((state) => ({ ...state, target: order[(order.indexOf(state.target) + 1) % order.length] }));
@@ -131,7 +138,17 @@ export function CodePanel({ app, onApp, onPreview, onPin, shown, desktop }: Code
 			depth: 2,
 			code: (
 				<>
-					<span className="at">subtitle</span>={str(subtitle)} /&gt;
+					<span className="at">subtitle</span>={str(subtitle)}
+				</>
+			),
+		},
+		{
+			key: 'toolbar',
+			depth: 2,
+			code: (
+				<>
+					{' '}
+					<span className="at">items</span>={expr('toolbarItems')} /&gt;
 				</>
 			),
 		},
@@ -179,7 +196,17 @@ export function CodePanel({ app, onApp, onPreview, onPin, shown, desktop }: Code
 			code: (
 				<>
 					<Tag name="List" />
-					<Attr name="dataSource">{expr('tonight')}</Attr> /&gt;
+					<Attr name="dataSource">{expr('tonight')}</Attr>
+				</>
+			),
+		},
+		{
+			key: 'list',
+			depth: 3,
+			code: (
+				<>
+					{' '}
+					<span className="at">renderers</span>={expr('rows')} /&gt;
 				</>
 			),
 		},
@@ -198,7 +225,7 @@ export function CodePanel({ app, onApp, onPreview, onPin, shown, desktop }: Code
 			depth: 1,
 			code: (
 				<>
-					<Tag name="SegmentedControl" />
+					<Tag name={isMac ? 'SegmentedControl' : 'Pills'} own={!isMac} />
 					<Attr name="segments">{expr('views')}</Attr>
 				</>
 			),
@@ -254,47 +281,110 @@ export function CodePanel({ app, onApp, onPreview, onPin, shown, desktop }: Code
 		},
 	];
 
-	const layer = shown ? layersByKey[shown] : undefined;
+	const layer = layersByKey[shown ?? 'list'];
+	const platform = platforms.find((entry) => entry.key === device);
+	const index = layers.findIndex((item) => item.key === snippet);
+	const title = snippet ? layersByKey[snippet].name : 'Skylog.tsx';
+	const liveLines = lines.filter((line) => layersByKey[line.key][device].kind !== 'none');
+	function step(by: number) {
+		const next = (index + 1 + by + layers.length + 1) % (layers.length + 1);
+		onSource(next === 0 ? undefined : layers[next - 1].key);
+	}
+
 	return (
-		<div className="code-panel" style={shown ? { '--hue': hues[shown] } : undefined}>
+		<div className="code-panel">
 			<div className="code-head">
-				<span className="file-name">Skylog.tsx</span>
-				<span className="code-tip">
-					<i aria-hidden="true" /> live values: click to change the app
-				</span>
+				<label className="code-menu">
+					<CodeXml aria-hidden="true" size={18} />
+					<span>{title}</span>
+					<ChevronDown aria-hidden="true" size={15} />
+					<select
+						aria-label="Explore Skylog source"
+						onChange={(event) => onSource(layers.find((item) => item.key === event.currentTarget.value)?.key)}
+						value={snippet ?? 'live'}
+					>
+						<option value="live">Skylog.tsx · Live code</option>
+						<optgroup label="Components">
+							{layers.map((item) => (
+								<option key={item.key} value={item.key}>
+									{item.name}
+								</option>
+							))}
+						</optgroup>
+					</select>
+				</label>
+				<button aria-label="Previous example" onClick={() => step(-1)} type="button">
+					<ChevronLeft size={17} />
+				</button>
+				<button aria-label="Next example" onClick={() => step(1)} type="button">
+					<ChevronRight size={17} />
+				</button>
 			</div>
-			<pre onMouseLeave={() => onPreview(undefined)}>
-				<code>
-					{lines.map((line, index) => (
-						// A line is a pointer target only: the same parts are reachable by keyboard as tags and steps.
-						<span
-							className={line.key === shown ? 'line on' : 'line'}
-							key={index}
-							onClick={() => onPin(line.key)}
-							onFocus={() => onPreview(line.key)}
-							onMouseEnter={() => onPreview(line.key)}
-							style={{ '--hue': hues[line.key], paddingLeft: `${line.depth * 2}ch` }}
-						>
-							{line.code}
-						</span>
-					))}
-				</code>
-			</pre>
-			{/* The rows keep their height with nothing picked, so the panel doesn't jump when a line is pointed at. */}
-			<div aria-live="polite" className={layer ? 'per-box' : 'per-box empty'}>
-				<dl className="per">
-					{platforms.map((platform) => {
-						const becomes = layer?.[platform.key];
-						const onStage = platform.key === 'ios' || platform.key === desktop;
+			{snippet ? (
+				<div className="source-detail" key={snippet}>
+					<div className="source-origin">
+						<Inline text={layer.from} />
+					</div>
+					<pre>
+						<Code own={layer.own} source={layer.code} />
+					</pre>
+					<p>
+						<Inline text={layer.note} />
+					</p>
+					<div className="source-links">
+						<button onClick={() => onSource()} type="button">
+							← Live code
+						</button>
+						<Link to={layer.href}>
+							Read guide <ArrowUpRight size={14} />
+						</Link>
+					</div>
+				</div>
+			) : (
+				<>
+					<div className="source-tip">
+						<strong>{platform?.name}</strong> · Click a highlighted value to change the app
+					</div>
+					<pre onBlur={() => onPreview(undefined)} onMouseLeave={() => onPreview(undefined)}>
+						<code>
+							{liveLines.map((line, i) => (
+								<span
+									className={line.key === shown ? 'line on' : 'line'}
+									key={i}
+									onClick={() => onPin(line.key)}
+									onFocus={() => onPreview(line.key)}
+									onPointerEnter={(event) => {
+										if (event.pointerType === 'mouse') onPreview(line.key);
+									}}
+									style={{ paddingLeft: `${line.depth * 2}ch` }}
+								>
+									{line.code}
+								</span>
+							))}
+						</code>
+					</pre>
+				</>
+			)}
+			<div className="per-box">
+				<div className="per-title">
+					<span>Native views</span>
+					{snippet ? null : (
+						<button onClick={() => onSource(layer.key)} type="button">
+							{layer.name} <ArrowUpRight size={14} />
+						</button>
+					)}
+				</div>
+				<dl aria-live="polite" className="per">
+					{platforms.map((item) => {
+						const becomes = layer[item.key];
 						return (
-							<div className={onStage ? undefined : 'off-stage'} key={platform.key}>
-								<dt>{platform.name}</dt>
-								<dd className={becomes?.kind}>{becomes?.text ?? '\u00A0'}</dd>
+							<div key={item.key}>
+								<dt>{item.name}</dt>
+								<dd className={becomes.kind}>{becomes.text}</dd>
 							</div>
 						);
 					})}
 				</dl>
-				{layer ? null : <p className="per-hint">Point at a line to see the native view it becomes.</p>}
 			</div>
 		</div>
 	);

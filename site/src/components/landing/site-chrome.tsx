@@ -62,6 +62,9 @@ export function SiteHeader({ sections = false }: { readonly sections?: boolean }
 							<a className="section-link" href="#how">
 								How it works
 							</a>
+							<a className="section-link" href="#start">
+								Get started
+							</a>
 							<a className="section-link" href="#apis">
 								Desktop APIs
 							</a>

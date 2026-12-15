@@ -2,6 +2,8 @@
  * The right-hand art of the social images: the home page's Mac and Windows previews, a drawn AppKit control for each control
  * guide, and the layer stack for every other page. Plain boxes, so Takumi lays them out like the page.
  */
+import { deviceArt } from './devices';
+
 import type { ParityStatus } from './parity';
 import type { CSSProperties, ReactNode } from 'react';
 
@@ -718,51 +720,16 @@ export function controlArt(slug: string) {
 
 export function homeArt() {
 	return (
-		<div style={{ display: 'flex', position: 'relative', width: 470, height: 360 }}>
-			{['macOS', 'Windows'].map((name, index) => (
-				<div
-					key={name}
-					style={{
-						display: 'flex',
-						flexDirection: 'column',
-						position: 'absolute',
-						left: index * 135,
-						top: index * 126,
-						width: 330,
-						height: 220,
-						padding: 20,
-						gap: 12,
-						backgroundColor: index ? '#162139' : '#ecf4ff',
-						color: index ? '#ffffff' : '#101f36',
-						borderRadius: index ? 8 : 18,
-						border: '1px solid #526687',
-					}}
-				>
-					<div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 16 }}>
-						{index ? null : <Lights />}
-						{name}
-						{index ? (
-							<div style={{ display: 'flex', gap: 17, alignItems: 'center' }}>
-								<span>−</span>
-								<div style={{ width: 10, height: 10, border: '1px solid white' }} />
-								<span>×</span>
-							</div>
-						) : null}
-					</div>
-					<span style={{ fontSize: 24, fontWeight: 600 }}>Release checklist</span>
-					{['Build the interface', 'Connect shared state', 'Test on both desktops'].map((task, i) => (
-						<div key={task} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 17 }}>
-							<div
-								style={{
-									width: 16,
-									height: 16,
-									borderRadius: index ? 3 : 8,
-									backgroundColor: i === 2 ? 'transparent' : index ? '#67d4ff' : '#126ee5',
-									border: '1px solid #7894b4',
-								}}
-							/>
-							{task}
-						</div>
+		<div style={{ display: 'flex', flexDirection: 'column', width: 440 }}>
+			{(
+				[
+					['ios', 'android'],
+					['mac', 'win'],
+				] as const
+			).map((pair) => (
+				<div key={pair[0]} style={{ display: 'flex' }}>
+					{pair.map((device) => (
+						<img alt="" height={210} key={device} src={deviceArt(device)} width={210} />
 					))}
 				</div>
 			))}

@@ -1,8 +1,10 @@
+import { Inbox, SlidersHorizontal, Layers, PanelsTopLeft, PenLine, Monitor } from 'lucide-react';
 import { useState } from 'react';
 
 import poster from '@/assets/desktop-lab-poster-720.webp';
 import posterLarge from '@/assets/desktop-lab-poster-1440.webp';
 import video from '@/assets/desktop-lab.mp4';
+import { repositoryUrl } from '@/lib/guides';
 
 import { MediaDialog } from './media-dialog';
 
@@ -42,14 +44,30 @@ function sources(name: string) {
 }
 
 /** The demo app's screens in the order the page shows them, with what each one proves. */
-const screens: { key: string; name: string; what: string }[] = [
-	{ key: 'inbox', name: 'Inbox', what: 'A 100,000-row list with live search from the toolbar.' },
-	{ key: 'controls', name: 'Controls', what: 'Every native control in nitro-ui-desktop, in one window.' },
-	{ key: 'liquid-glass', name: 'Liquid Glass', what: 'Liquid Glass lenses that morph and merge over moving colour.' },
-	{ key: 'overview', name: 'Overview', what: 'A split view with a source list, a unified toolbar and an inspector.' },
-	{ key: 'composer', name: 'Composer', what: 'Native text editing with IME input, undo and redo.' },
+const screens: { icon: typeof Inbox; key: string; name: string; what: string }[] = [
+	{ key: 'inbox', icon: Inbox, name: 'Inbox', what: 'A 100,000-row list with live search from the toolbar.' },
+	{
+		key: 'controls',
+		icon: SlidersHorizontal,
+		name: 'Controls',
+		what: 'Every native control in nitro-ui-desktop, in one window.',
+	},
+	{
+		key: 'liquid-glass',
+		icon: Layers,
+		name: 'Liquid Glass',
+		what: 'Liquid Glass lenses that morph and merge over moving colour.',
+	},
+	{
+		key: 'overview',
+		icon: PanelsTopLeft,
+		name: 'Overview',
+		what: 'A split view with a source list, a unified toolbar and an inspector.',
+	},
+	{ key: 'composer', icon: PenLine, name: 'Composer', what: 'Native text editing with IME input, undo and redo.' },
 	{
 		key: 'desktop',
+		icon: Monitor,
 		name: 'Desktop',
 		what: 'Windows, menus, sheets, the tray and the Dock badge, from the desktop APIs.',
 	},
@@ -76,7 +94,7 @@ export function RealApp() {
 	const shown = shots.find((shot) => shot.key === key) ?? shots.at(0);
 
 	const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
-		const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+		const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 1, ArrowUp: -1 }[event.key];
 		if (step === undefined || !shown) return;
 		event.preventDefault();
 		const next = (shots.indexOf(shown) + step + shots.length) % shots.length;
@@ -88,13 +106,14 @@ export function RealApp() {
 		<section aria-labelledby="real-title" className="wrap block" id="real">
 			<div className="head">
 				<div>
-					<p className="eyebrow">The real thing</p>
-					<h2 id="real-title">Not drawn. Captured.</h2>
+					<p className="eyebrow">Demo app</p>
+					<h2 id="real-title">Desktop Lab on macOS</h2>
 				</div>
 				<p>
-					Skylog above is a drawing, so you can take it apart. This is Desktop Lab, the demo app in the repository,
-					{manifest ? ' captured by the app itself while it runs' : ' recorded while it runs'}: every control on screen
-					is the AppKit one.
+					Browse AppKit controls in a running NitroUI app, captured in light and dark mode.{' '}
+					<a className="textlink" href={repositoryUrl + '/tree/main/apps/macos-demo'}>
+						View source ↗
+					</a>
 				</p>
 			</div>
 			{manifest && shown ? (
@@ -112,6 +131,7 @@ export function RealApp() {
 								tabIndex={shot.key === shown.key ? 0 : -1}
 								type="button"
 							>
+								<shot.icon aria-hidden="true" size={17} />
 								{shot.name}
 							</button>
 						))}
@@ -121,13 +141,13 @@ export function RealApp() {
 						<div className="real-shot" key={shown.key}>
 							{(['light', 'dark'] as const).map((theme) => (
 								<img
-									alt={theme === 'dark' ? `Desktop Lab on macOS, the ${shown.name} screen. ${shown.what}` : ''}
+									alt={`Desktop Lab on macOS, the ${shown.name} screen`}
 									className={`real-${theme}`}
 									decoding="async"
 									height={shown.capture.height}
 									key={theme}
 									loading="lazy"
-									sizes="(max-width: 1340px) calc(100vw - 80px), 1160px"
+									sizes="(max-width: 900px) 95vw, 900px"
 									{...sources(shown.capture[theme])}
 									width={shown.capture.width}
 								/>

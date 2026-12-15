@@ -59,13 +59,12 @@ export function DesktopApis() {
 		<section aria-labelledby="apis-title" className="wrap block" id="apis">
 			<div className="head">
 				<div>
-					<p className="eyebrow">Desktop APIs</p>
-					<h2 id="apis-title">Desktop APIs on macOS</h2>
+					<p className="eyebrow">macOS only</p>
+					<h2 id="apis-title">Explore desktop APIs</h2>
 				</div>
 				<p>
-					Window management, menus, the tray, dialogs and global shortcuts are macOS-only. <code>nitro-ui-desktop</code>{' '}
-					is safe to import in shared code: guard calls with <code>isDesktopSupported()</code> and they never run on iOS
-					or Android.
+					Choose an API and try it in the demo. Import <code>nitro-ui-desktop</code> in shared code and guard macOS
+					calls with <code>isDesktopSupported()</code>.
 				</p>
 			</div>
 			<div className="api">
@@ -82,25 +81,20 @@ export function DesktopApis() {
 					)}
 				</div>
 				<div className="api-side">
-					<div className="api-pick">
-						{apiGroups.map((group) => (
-							<div aria-label={group.group} key={group.group} role="group">
-								<p>{group.group}</p>
-								<div>
+					<label className="api-pick">
+						Desktop API
+						<select onChange={(event) => show(event.currentTarget.value)} value={picked}>
+							{apiGroups.map((group) => (
+								<optgroup key={group.group} label={group.group}>
 									{group.items.map((entry) => (
-										<button
-											aria-pressed={entry.href === picked}
-											key={entry.href}
-											onClick={() => show(entry.href)}
-											type="button"
-										>
+										<option key={entry.href} value={entry.href}>
 											{entry.name}
-										</button>
+										</option>
 									))}
-								</div>
-							</div>
-						))}
-					</div>
+								</optgroup>
+							))}
+						</select>
+					</label>
 					<div aria-live="polite" className="api-detail">
 						<div className="api-title">
 							<h3>{item.name}</h3>

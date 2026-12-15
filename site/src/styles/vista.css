@@ -50,7 +50,8 @@
 	.vista-actions {
 		display: flex;
 		gap: 12px;
-		margin-top: 30px;
+		justify-content: center;
+		margin-top: 22px;
 	}
 	.vista-actions a {
 		font-size: 16px;
@@ -67,7 +68,6 @@
 
 	.summit {
 		text-align: center;
-		padding: clamp(36px, 5vh, 72px) 0 44px;
 	}
 	.summit h1 {
 		font-size: clamp(44px, 6.2vw, 92px);
@@ -84,276 +84,206 @@
 		line-height: 1.4;
 		text-wrap: balance;
 	}
-	.vista-actions {
-		justify-content: center;
-		margin-top: 22px;
-	}
-	.twin-apps {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: clamp(42px, 12vw, 200px);
-		max-width: 1020px;
-		margin: 40px auto 22px;
-		padding: 0 16px;
-	}
-	.twin-apps h2 {
+
+	.vista {
+		min-height: clamp(626px, 86svh, 900px);
 		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 10px;
-		font-size: 22px;
-		margin-bottom: 12px;
-	}
-	.twin-apps h2 span {
-		font: 600 12px var(--font);
-		letter-spacing: 0;
-		padding: 4px 10px;
-		border-radius: 16px;
-		background: var(--button);
-		color: var(--label);
-	}
-	.launch-win h2 span {
-		color: var(--button);
-		background: var(--glass);
-		border: 1px solid currentColor;
-	}
-	.launch-window {
-		--tint: #0074ed;
-		text-align: left;
-		color: #182030;
-		background: #f9fbfff0;
-		backdrop-filter: blur(22px);
-		border-radius: 19px;
-		overflow: hidden;
-		box-shadow:
-			0 24px 48px -10px #06153570,
-			0 3px 8px #07133633,
-			inset 0 0 0 1px #ffffff66;
-		font: 500 15px/1.3 var(--sys);
-		color-scheme: light;
-	}
-	.launch-win .launch-window {
-		--tint: #69ccff;
-		background: #161f31f2;
-		color: #f5f8ff;
-		border-radius: 9px;
-		font-family: 'Segoe UI', var(--font);
-	}
-	.launch-bar {
-		height: 43px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		position: relative;
-		font-size: 13px;
-		font-weight: 600;
-		background: #12245108;
-	}
-	.launch-bar i {
-		position: absolute;
-		left: 16px;
-		width: 12px;
-		height: 12px;
-		border-radius: 50%;
-		background: #ff5f57;
-		box-shadow:
-			19px 0 #ffbd2e,
-			38px 0 #28c840;
-	}
-	.launch-win .launch-bar {
-		justify-content: start;
-		padding: 0 15px;
-		gap: 9px;
-		font-weight: 400;
-	}
-	.launch-bar span {
-		margin-left: auto;
-		display: flex;
-		gap: 28px;
-	}
-	.launch-bar span svg {
-		width: 13px;
-	}
-	.launch-body {
-		padding: 15px 22px 18px;
-	}
-	.launch-progress {
-		display: flex;
+		flex-direction: column;
 		justify-content: space-between;
-		align-items: center;
-		font-size: 21px;
-		letter-spacing: -0.03em;
-	}
-	.launch-progress output {
-		font-size: 14px;
-		font-variant-numeric: tabular-nums;
-		color: var(--tint);
-	}
-	.launch-window progress {
-		display: block;
-		width: 100%;
-		height: 5px;
-		margin: 10px 0 13px;
-		accent-color: var(--tint);
-		border: none;
-		background: #8d99ac40;
-		border-radius: 4px;
 		overflow: hidden;
 	}
-	.launch-window progress::-webkit-progress-bar {
-		background: transparent;
+	.summit {
+		padding: clamp(40px, 6vh, 90px) 0 0;
 	}
-	.launch-window progress::-webkit-progress-value {
-		background: var(--tint);
-		transition: width 0.22s ease;
+	.device-chain {
+		width: min(1100px, 96%);
+		margin: 42px auto 0;
+		display: grid;
+		grid-template-columns: 1.2fr 1fr 1fr 1.2fr;
+		gap: 2%;
+		padding-bottom: clamp(66px, 9vh, 94px);
 	}
-	.launch-window label {
+	.isle {
 		display: flex;
 		align-items: center;
+		flex-direction: column;
+		text-decoration: none;
+		justify-content: flex-end;
 		position: relative;
-		gap: 12px;
-		height: 41px;
-		cursor: pointer;
-		border-bottom: 1px solid #8695ae35;
 	}
-	.launch-window label:last-child {
-		border: 0;
+	.isle-ios {
+		right: 12%;
 	}
-	.launch-window input {
-		appearance: none;
-		cursor: pointer;
-		width: 20px;
-		height: 20px;
-		border: 1.5px solid #8995a8;
-		border-radius: 50%;
+	.isle-android {
+		left: 12%;
 	}
-	.launch-window input:checked {
-		background: var(--tint);
-		border-color: var(--tint);
+	.isle-mac,
+	.isle-win {
+		bottom: 24px;
 	}
-	.launch-window label:hover input {
-		border-color: var(--tint);
+	.isle img {
+		width: min(16vw, 192px);
+		height: auto;
+		image-rendering: pixelated;
+		filter: drop-shadow(0 10px 8px #15215635);
+		transition: transform 0.24s var(--ease-out);
 	}
-	.launch-window input + svg {
-		position: absolute;
-		left: 2px;
-		pointer-events: none;
+	.isle span {
+		display: flex;
+		gap: 8px;
+		align-items: center;
+		padding: 6px 13px;
+		background: #091738de;
+		backdrop-filter: blur(14px);
+		border: 1px solid #ffffff42;
 		color: white;
-		stroke-width: 3;
-		opacity: 0;
+		border-radius: 24px;
+		font: 550 16px/1.4 var(--font);
+		transition: background 0.2s;
 	}
-	.launch-window input:checked + svg {
-		opacity: 1;
+	.isle small {
+		font-size: 12px;
+		border-radius: 14px;
+		background: #e5f0ff;
+		color: #0e2146;
+		padding: 1px 7px;
 	}
-	.launch-window input:checked ~ span {
-		text-decoration: line-through;
-		opacity: 0.68;
+	.isle-win small {
+		background: #53699a55;
+		color: #d6e8ff;
+		border: 1px solid #a9c5ff;
 	}
-	.launch-win input {
-		border-radius: 4px;
+	.isle:is(:hover, :focus-visible) img {
+		transform: translateY(-9px);
 	}
-	.launch-win input + svg {
-		color: #102037;
+	.isle:is(:hover, :focus-visible) span {
+		background: #244eae;
 	}
-	.launch-win label {
-		background: #ffffff0b;
-		border-radius: 5px;
-		margin: 3px 0;
-		padding-inline: 10px;
-		border: 0;
-		height: 38px;
+	.isle:active img {
+		transform: translateY(0);
 	}
-	.launch-win input + svg {
-		left: 12px;
-	}
-	.demo-note,
 	.sky-picker {
 		display: flex;
-		align-items: center;
-		background: #0b1838d9;
-		backdrop-filter: blur(12px);
-		border-radius: 24px;
-		color: white;
-		width: fit-content;
-		margin: auto;
-		padding: 3px 6px 3px 16px;
-		gap: 4px;
-		font-size: 14px;
-	}
-	.vista button {
-		cursor: pointer;
-		padding: 9px;
-		border-radius: 20px;
-	}
-	.vista button:hover {
-		background: #ffffff26;
-	}
-	.sky-picker {
 		position: absolute;
-		bottom: 44px;
-		right: 4%;
-		padding: 4px;
+		bottom: 14px;
+		left: 50%;
+		transform: translateX(-50%);
+		background: #0b1838bd;
+		border: 1px solid #ffffff55;
+		color: white;
+		backdrop-filter: blur(12px);
+		border-radius: 30px;
+		padding: 3px;
+	}
+	.sky-picker button {
+		padding: 8px 12px;
+		border-radius: 22px;
+		cursor: pointer;
+	}
+	.sky-picker button:hover {
+		background: #ffffff26;
 	}
 	.sky-picker button[aria-pressed='true'] {
 		background: white;
 		color: #102346;
 	}
-	@media (max-width: 800px) {
-		.twin-apps {
-			gap: 16px;
-			padding: 0;
+	.vista-actions a:hover,
+	.release-note:hover {
+		box-shadow: 0 5px 18px #10204033;
+	}
+	@media (min-width: 621px) and (max-height: 780px) {
+		.summit {
+			padding-top: 32px;
 		}
-		.launch-body {
-			padding: 12px;
+		.device-chain {
+			margin-top: 40px;
 		}
-		.launch-progress {
-			font-size: 17px;
+		.isle img {
+			width: min(18vw, 24vh, 182px);
 		}
-		.launch-window label {
-			font-size: 13px;
-			gap: 7px;
+	}
+	@media (max-width: 850px) {
+		.device-chain {
+			gap: 0;
+			width: 100%;
 		}
-		.sky-picker {
-			position: static;
-			margin-top: 12px;
+		.isle-ios {
+			right: 6%;
+		}
+		.isle-android {
+			left: 6%;
+		}
+		.isle span {
+			font-size: 14px;
+			gap: 4px;
+			padding: 5px 9px;
+		}
+		.isle img {
+			width: 21vw;
 		}
 		.summit > p {
 			max-width: 44ch;
 		}
+		.summit h1 {
+			font-size: clamp(42px, 8vw, 62px);
+		}
 	}
-	@media (max-width: 580px) {
-		.twin-apps {
-			grid-template-columns: 1fr;
-			max-width: 375px;
-			gap: 22px;
-			margin-top: 28px;
+	@media (max-width: 620px) {
+		.vista {
+			min-height: 0;
+		}
+		.summit {
+			padding: 32px 0 0;
 		}
 		.summit h1 {
-			font-size: clamp(38px, 11vw, 58px);
+			font-size: clamp(38px, 11.4vw, 60px);
+		}
+		.summit > p {
+			font-size: 16px;
+			max-width: 36ch;
 		}
 		.vista-actions a {
 			font-size: 14px;
 			padding: 11px 14px;
 		}
-		.launch-body {
-			padding: 10px 18px;
+		.device-chain {
+			grid-template-columns: repeat(2, 1fr);
+			gap: 12px 0;
+			margin: 32px auto 0;
+			padding-bottom: 70px;
 		}
-		.launch-window label {
-			font-size: 14px;
-			height: 35px;
+		.isle {
+			inset: auto;
 		}
-		.launch-win label {
-			height: 32px;
+		.isle img {
+			width: clamp(110px, 30vw, 136px);
 		}
-		.launch-win h2 {
-			background: var(--glass);
-			width: fit-content;
-			margin-inline: auto;
-			padding: 3px 14px;
-			border-radius: 20px;
+
+		.isle small {
+			font-size: 11px;
 		}
-		.demo-note {
-			font-size: 12px;
+		.isle span {
+			font-size: 13px;
+		}
+	}
+	.vista.final {
+		margin-top: 88px;
+		min-height: 350px;
+		justify-content: flex-start;
+		align-items: center;
+		padding: 62px 12px 120px;
+		text-align: center;
+		background: #0d193b;
+	}
+	.final h2 {
+		font-size: clamp(30px, 4vw, 52px);
+		line-height: 1.1;
+		text-wrap: balance;
+		text-shadow: 0 2px 14px #111a49;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.isle img {
+			transition: none;
 		}
 	}
 }
