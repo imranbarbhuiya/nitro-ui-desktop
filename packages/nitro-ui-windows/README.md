@@ -46,13 +46,14 @@ bunx nitro-ui-windows init
 bun run windows:start           # dev server: press d to build and launch the app
 ```
 
-`init` adds `windows/config.json`, `windows/app.manifest` and the `windows`, `windows:start` and `windows:build` scripts. The `d` key needs `start` to run in an interactive terminal; from an IDE task, CI or any piped input, keep `start` running and launch the app with `bun run windows` instead. The first build compiles Hermes and takes several minutes; later builds are incremental.
+`init` adds `windows/config.json`, `windows/app.manifest`, the `windows`, `windows:start` and `windows:build` scripts and the Windows build directories to `.gitignore`. The `d` key works only when `start`'s input is a terminal; with piped input, in CI or in a task runner without one, keep `start` running and launch the app with `bun run windows` instead (add `--server http://127.0.0.1:<port>` if `start` runs on another `--port`). The first build compiles Hermes and takes several minutes; later builds are incremental.
 
 ## Commands
 
 ```sh
 bunx nitro-ui-windows doctor     # check the toolchain and the Windows App Runtime
-bunx nitro-ui-windows init       # add windows/config.json and windows/app.manifest
+bunx nitro-ui-windows init       # add windows/config.json, windows/app.manifest, the package.json scripts and .gitignore entries
+bunx nitro-ui-windows start      # dev server; press d in its terminal to build and launch the app
 bunx nitro-ui-windows prepare    # run the Windows nitrogen pass and stage .nitro/windows
 bunx nitro-ui-windows build      # build windows/build/Debug/<Name>.exe (--release for Release)
 bunx nitro-ui-windows run        # build and launch, replacing a running instance (--attach to stream its log)
