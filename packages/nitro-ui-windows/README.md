@@ -41,18 +41,19 @@ In a NitroUI 0.6.1 app, on Windows:
 
 ```sh
 bun add nitro-ui-windows
-bunx nitro-ui-windows doctor   # check the toolchain below
+bunx nitro-ui-windows doctor   # check the toolchain in Requirements above
 bunx nitro-ui-windows init
 bun run windows:start           # dev server: press d to build and launch the app
 ```
 
-`init` adds `windows/config.json`, `windows/app.manifest` and the `windows`, `windows:start` and `windows:build` scripts. The first build compiles Hermes and takes several minutes; later builds are incremental.
+`init` adds `windows/config.json`, `windows/app.manifest`, the `windows`, `windows:start` and `windows:build` scripts and the Windows build directories to `.gitignore`. The `d` key works only when `start`'s input is a terminal; with piped input, in CI or in a task runner without one, keep `start` running and launch the app with `bun run windows` instead (add `--server http://127.0.0.1:<port>` if `start` runs on another `--port`). The first build compiles Hermes and takes several minutes; later builds are incremental.
 
 ## Commands
 
 ```sh
 bunx nitro-ui-windows doctor     # check the toolchain and the Windows App Runtime
-bunx nitro-ui-windows init       # add windows/config.json and windows/app.manifest
+bunx nitro-ui-windows init       # add windows/config.json, windows/app.manifest, the package.json scripts and .gitignore entries
+bunx nitro-ui-windows start      # dev server; press d in its terminal to build and launch the app
 bunx nitro-ui-windows prepare    # run the Windows nitrogen pass and stage .nitro/windows
 bunx nitro-ui-windows build      # build windows/build/Debug/<Name>.exe (--release for Release)
 bunx nitro-ui-windows run        # build and launch, replacing a running instance (--attach to stream its log)
@@ -64,7 +65,7 @@ The executable's output (`.nitro/windows/logs/<config>.log` with `run`) has mach
 
 ## Native code in the app
 
-C++ files in the app's `windows/native/` are compiled into its executable. They can include the WinUI and renderer headers and use `NitroWindows/AppHost.hpp`, the host's API for app code: a launch hook, the root window and view, the JS runtime, timers, in-process screenshots and a teardown hook. [`apps/windows-example`](../../apps/windows-example) uses it for its self-test.
+C++ files in the app's `windows/native/` are compiled into its executable. They can include the WinUI and renderer headers and use `NitroWindows/AppHost.hpp`, the host's API for app code: a launch hook, the root window and view, the JS runtime, timers, in-process screenshots and a teardown hook. [`apps/windows-example`](https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/apps/windows-example) uses it for its self-test.
 
 ## How it builds
 

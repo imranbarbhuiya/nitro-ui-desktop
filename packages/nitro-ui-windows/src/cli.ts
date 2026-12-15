@@ -18,7 +18,8 @@ Commands:
   doctor
       Check this machine's Windows build toolchain. Exits 1 when a required check fails.
   init [--name <Name>] [--app-id <id>] [--publisher <CN=...>]
-      Add windows/config.json and windows/app.manifest to an existing NitroUI app (never overwrites existing files).
+      Add windows/config.json, windows/app.manifest, the windows package.json scripts and .gitignore entries to an
+      existing NitroUI app (never overwrites existing files or scripts).
   prepare [--clean]
       Verify NitroUI/nitro-core versions, run the Windows nitrogen pass, and stage .nitro/windows (CMake project,
       stubs, Windows App SDK, C++/WinRT projection).
