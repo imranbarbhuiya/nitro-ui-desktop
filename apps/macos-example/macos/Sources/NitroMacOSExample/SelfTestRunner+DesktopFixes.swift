@@ -77,7 +77,18 @@ extension SelfTestRunner {
       record("desktop.menusScreen.togglesAndActions", passed: false, detail: "Could not switch to Tab:Menus")
       return
     }
-    await sleepMs(60)
+    // React re-renders the screen some time after a click or a menu action, so each step waits for what it expects
+    // to show.
+    func rendersButton(_ title: String) async -> Bool {
+      await waitUntil { self.findViewContainingText(in: contentView, exact: title) != nil }
+    }
+    func rendersText(_ prefix: String) async -> Bool {
+      await waitUntil { self.findText(in: contentView, prefix: prefix) != nil }
+    }
+    func rendersTrayClicks(_ count: Int) async -> Bool {
+      await waitUntil { self.findText(in: contentView, prefix: "App Menu:")?.contains("clicks: \(count)") ?? false }
+    }
+    _ = await rendersButton("Install App Menu")
     let defaultMainMenu = NSApp.mainMenu
 
     // 1. App Menu toggle: Install -> verify items & fire actions -> Restore default.
@@ -92,9 +103,8 @@ extension SelfTestRunner {
 
     if let installBtn = findViewContainingText(in: contentView, exact: "Install App Menu") {
       sendClick(in: window, view: installBtn)
-      await sleepMs(80)
-      appMenuInstalledLabelOk = findViewContainingText(in: contentView, exact: "Restore Default App Menu") != nil
-      appMenuEventOk = findText(in: contentView, prefix: "Last Event: Installed App Menu") != nil
+      appMenuInstalledLabelOk = await rendersButton("Restore Default App Menu")
+      appMenuEventOk = await rendersText("Last Event: Installed App Menu")
 
       let currentMenu = NSApp.mainMenu
       let hasEdit = currentMenu?.items.contains { $0.submenu?.title == "Edit" } ?? false
@@ -107,13 +117,11 @@ extension SelfTestRunner {
 
       if let actionsSub {
         actionsSub.performActionForItem(at: 0)
-        await sleepMs(60)
-        appMenuPingFiredOk = findText(in: contentView, prefix: "Last Event: Menu item: actions.ping clicked") != nil
+        appMenuPingFiredOk = await rendersText("Last Event: Menu item: actions.ping clicked")
 
         actionsSub.performActionForItem(at: 1)
-        await sleepMs(60)
-        appMenuToggleFiredOk = toggleItem?.state == .on
-          && findText(in: contentView, prefix: "Last Event: Toggled check -> true") != nil
+        let toggleShown = await rendersText("Last Event: Toggled check -> true")
+        appMenuToggleFiredOk = toggleItem?.state == .on && toggleShown
       }
     }
 
@@ -126,15 +134,13 @@ extension SelfTestRunner {
 
     if let dockBtn = findViewContainingText(in: contentView, exact: "Set Dock Menu") {
       sendClick(in: window, view: dockBtn)
-      await sleepMs(80)
-      dockSetLabelOk = findViewContainingText(in: contentView, exact: "Clear Dock Menu") != nil
-      dockSetEventOk = findText(in: contentView, prefix: "Last Event: Dock menu installed") != nil
+      dockSetLabelOk = await rendersButton("Clear Dock Menu")
+      dockSetEventOk = await rendersText("Last Event: Dock menu installed")
 
       if let dockMenu = delegate.applicationDockMenu(NSApp),
          dockMenu.items.first?.title == "Say Hello from Dock" {
         dockMenu.performActionForItem(at: 0)
-        await sleepMs(60)
-        dockItemFiredOk = findText(in: contentView, prefix: "Last Event: Dock menu item clicked") != nil
+        dockItemFiredOk = await rendersText("Last Event: Dock menu item clicked")
       }
     }
 
@@ -143,23 +149,21 @@ extension SelfTestRunner {
 
     if let restoreBtn = findViewContainingText(in: contentView, exact: "Restore Default App Menu") {
       sendClick(in: window, view: restoreBtn)
-      await sleepMs(80)
-      appMenuRestoredLabelOk = findViewContainingText(in: contentView, exact: "Install App Menu") != nil
+      appMenuRestoredLabelOk = await rendersButton("Install App Menu")
+      let restoredShown = await rendersText("Last Event: Restored default App Menu")
       let restoredMenu = NSApp.mainMenu
       let actionsGone = !(restoredMenu?.items.contains { $0.submenu?.title == "Actions" } ?? true)
       let windowSub = restoredMenu?.items.first { $0.submenu?.title == "Window" }?.submenu
       let hasShowWindow = windowSub?.items.contains { $0.title == "Show Window" } ?? false
-      appMenuRestoredNativeOk = restoredMenu === defaultMainMenu && actionsGone && hasShowWindow
-        && findText(in: contentView, prefix: "Last Event: Restored default App Menu") != nil
+      appMenuRestoredNativeOk = restoredMenu === defaultMainMenu && actionsGone && hasShowWindow && restoredShown
       appMenuUpdateAfterResetRejected = evalJS("globalThis.__nitroDesktopBridge.tryUpdateMenuItem('actions.toggle')") == "false"
     }
 
     if let clearDockBtn = findViewContainingText(in: contentView, exact: "Clear Dock Menu") {
       sendClick(in: window, view: clearDockBtn)
-      await sleepMs(80)
-      dockClearedLabelOk = findViewContainingText(in: contentView, exact: "Set Dock Menu") != nil
-      dockClearedNativeOk = delegate.applicationDockMenu(NSApp) == nil
-        && findText(in: contentView, prefix: "Last Event: Cleared Dock menu") != nil
+      dockClearedLabelOk = await rendersButton("Set Dock Menu")
+      let clearedShown = await rendersText("Last Event: Cleared Dock menu")
+      dockClearedNativeOk = delegate.applicationDockMenu(NSApp) == nil && clearedShown
     }
 
     record(
@@ -186,59 +190,73 @@ extension SelfTestRunner {
     var buttonActionPathOk = false
     var traySurvivedShortcutToggle = false
     var trayRemovedOk = false
+    // What the screen showed after each step, for the report.
+    var trayTrace: [String] = []
+    func traceTray(_ step: String) {
+      let event = findText(in: contentView, prefix: "Last Event:") ?? "<missing>"
+      let clicks = findText(in: contentView, prefix: "App Menu:")?.components(separatedBy: "(clicks: ").last?
+        .prefix { $0 != ")" } ?? "?"
+      trayTrace.append("\(step): '\(event)' clicks=\(clicks)")
+    }
 
     if let createTrayBtn = findViewContainingText(in: contentView, exact: "Create Tray Item") {
       sendClick(in: window, view: createTrayBtn)
-      await sleepMs(80)
-      trayCreatedOk = DesktopDiagnostics.activeTrayCount == 1
-        && findViewContainingText(in: contentView, exact: "Remove Tray Item") != nil
+      let removeButtonShown = await rendersButton("Remove Tray Item")
+      trayCreatedOk = DesktopDiagnostics.activeTrayCount == 1 && removeButtonShown
       trayHasMenuAttached = DesktopDiagnostics.trayHasAttachedMenu(title: "Nitro")
 
       // Left-click opens menu ("Tray Ping") AND updates Last Event + click count.
       let leftRes = driveTrayClickAndObserveMenu(trigger: {
         DesktopDiagnostics.simulateTrayLeftClick(title: "Nitro")
       })
-      await sleepMs(80)
       leftClickMenuOk = leftRes.triggered && leftRes.menuObserved && leftRes.titles == ["Tray Ping"]
-      leftClickEventOk = findText(in: contentView, prefix: "Last Event: Tray clicked (left)") != nil
-        && (findText(in: contentView, prefix: "App Menu:")?.contains("clicks: 1") ?? false)
+      let leftEventShown = await rendersText("Last Event: Tray clicked (left)")
+      let leftCounted = await rendersTrayClicks(1)
+      leftClickEventOk = leftEventShown && leftCounted
+      traceTray("left")
 
       // Right-click also opens menu AND reports 'right'.
       let rightRes = driveTrayClickAndObserveMenu(trigger: {
         DesktopDiagnostics.simulateTrayRightClick(title: "Nitro")
       })
-      await sleepMs(80)
       rightClickMenuOk = rightRes.triggered && rightRes.menuObserved && rightRes.titles == ["Tray Ping"]
-      rightClickEventOk = findText(in: contentView, prefix: "Last Event: Tray clicked (right)") != nil
-        && (findText(in: contentView, prefix: "App Menu:")?.contains("clicks: 2") ?? false)
+      let rightEventShown = await rendersText("Last Event: Tray clicked (right)")
+      let rightCounted = await rendersTrayClicks(2)
+      rightClickEventOk = rightEventShown && rightCounted
+      traceTray("right")
 
       // Directly invoking button.action on button.target also opens the menu and fires "Tray Ping".
       let actionRes = driveTrayClickAndObserveMenu(
         trigger: { DesktopDiagnostics.invokeTrayButtonAction(title: "Nitro") },
         performItemAt: 0
       )
-      await sleepMs(80)
       buttonActionPathOk = actionRes.triggered && actionRes.menuObserved && actionRes.titles == ["Tray Ping"]
-      trayItemActionOk = findText(in: contentView, prefix: "Last Event: Tray menu ping clicked") != nil
-        && (findText(in: contentView, prefix: "App Menu:")?.contains("clicks: 3") ?? false)
+      let pingShown = await rendersText("Last Event: Tray menu ping clicked")
+      let actionCounted = await rendersTrayClicks(3)
+      trayItemActionOk = pingShown && actionCounted
+      traceTray("action")
 
       // Registering/unregistering the global shortcut must not drop the active tray item.
       if let regBtn = findViewContainingText(in: contentView, exact: "Register Global Shortcut") {
         sendClick(in: window, view: regBtn)
-        await sleepMs(60)
+        let registered = await rendersButton("Unregister Global Shortcut")
         let duringShortcut = DesktopDiagnostics.activeTrayCount == 1
+        var unregistered = false
         if let unregBtn = findViewContainingText(in: contentView, exact: "Unregister Global Shortcut") {
           sendClick(in: window, view: unregBtn)
-          await sleepMs(60)
+          unregistered = await rendersButton("Register Global Shortcut")
         }
-        traySurvivedShortcutToggle = duringShortcut && DesktopDiagnostics.activeTrayCount == 1
+        // None of the clicks since the last tray click were on the tray: a tray click delivered a second time shows
+        // as a fourth here.
+        let clicksUnchanged = findText(in: contentView, prefix: "App Menu:")?.contains("clicks: 3") ?? false
+        traySurvivedShortcutToggle =
+          registered && unregistered && duringShortcut && DesktopDiagnostics.activeTrayCount == 1 && clicksUnchanged
       }
 
       if let removeTrayBtn = findViewContainingText(in: contentView, exact: "Remove Tray Item") {
         sendClick(in: window, view: removeTrayBtn)
-        await sleepMs(80)
-        trayRemovedOk = DesktopDiagnostics.activeTrayCount == 0
-          && findViewContainingText(in: contentView, exact: "Create Tray Item") != nil
+        let createButtonShown = await rendersButton("Create Tray Item")
+        trayRemovedOk = DesktopDiagnostics.activeTrayCount == 0 && createButtonShown
       }
     }
 
@@ -249,7 +267,7 @@ extension SelfTestRunner {
       passed: trayCreatedOk && trayHasMenuAttached && leftClickMenuOk && leftClickEventOk
         && rightClickMenuOk && rightClickEventOk && buttonActionPathOk && trayItemActionOk
         && traySurvivedShortcutToggle && trayRemovedOk,
-      detail: "created=\(trayCreatedOk), attached=\(trayHasMenuAttached), left=\(leftClickMenuOk)/\(leftClickEventOk), right=\(rightClickMenuOk)/\(rightClickEventOk), btnAction=\(buttonActionPathOk), itemHit=\(trayItemActionOk), survivedShortcut=\(traySurvivedShortcutToggle), removed=\(trayRemovedOk)"
+      detail: "created=\(trayCreatedOk), attached=\(trayHasMenuAttached), left=\(leftClickMenuOk)/\(leftClickEventOk), right=\(rightClickMenuOk)/\(rightClickEventOk), btnAction=\(buttonActionPathOk), itemHit=\(trayItemActionOk), survivedShortcut=\(traySurvivedShortcutToggle), removed=\(trayRemovedOk), trace=\(trayTrace)"
     )
   }
 
@@ -296,7 +314,14 @@ extension SelfTestRunner {
       record("desktop.systemScreen.dockBadgeToggle", passed: false, detail: "Could not switch to Tab:System")
       return
     }
-    await sleepMs(80)
+    // React re-renders the screen some time after each click, so each step waits for what it expects to show.
+    func rendersButton(_ title: String) async -> Bool {
+      await waitUntil { self.findViewContainingText(in: contentView, exact: title) != nil }
+    }
+    func rendersText(_ prefix: String) async -> Bool {
+      await waitUntil { self.findText(in: contentView, prefix: prefix) != nil }
+    }
+    _ = await rendersText("Status:")
     let previousBadge = NSApp.dockTile.badgeLabel
     NSApp.dockTile.badgeLabel = nil
 
@@ -314,41 +339,37 @@ extension SelfTestRunner {
     let statusBefore = findText(in: contentView, prefix: "Status:") ?? "<missing>"
     if let setBtn = findViewContainingText(in: contentView, exact: "Set Dock Badge") {
       sendClick(in: window, view: setBtn)
-      await sleepMs(100)
-      setLabelFlipped = findViewContainingText(in: contentView, exact: "Clear Dock Badge") != nil
+      setLabelFlipped = await rendersButton("Clear Dock Badge")
       setNativeBadgeOk = NSApp.dockTile.badgeLabel == "3"
       setJsBadgeOk = evalJS("globalThis.__nitroDesktopBridge.getDockBadge()") == "3"
-      setStatusOk = findText(in: contentView, prefix: "Status: Set Dock badge to '3'") != nil
+      setStatusOk = await rendersText("Status: Set Dock badge to '3'")
       saveDesktopCapture(of: contentView, to: "\(captureDir)/system-badge-set.png")
 
       // Immediate second click clears without leaving the tab, then third click sets again.
       if let clearImmediateBtn = findViewContainingText(in: contentView, exact: "Clear Dock Badge") {
         sendClick(in: window, view: clearImmediateBtn)
-        await sleepMs(80)
+        let setButtonShown = await rendersButton("Set Dock Badge")
+        let clearedShown = await rendersText("Status: Cleared Dock badge")
         immediateClearOk = (NSApp.dockTile.badgeLabel == nil || NSApp.dockTile.badgeLabel == "")
-          && findViewContainingText(in: contentView, exact: "Set Dock Badge") != nil
-          && findText(in: contentView, prefix: "Status: Cleared Dock badge") != nil
+          && setButtonShown && clearedShown
       }
       if let reSetBtn = findViewContainingText(in: contentView, exact: "Set Dock Badge") {
         sendClick(in: window, view: reSetBtn)
-        await sleepMs(80)
-        reSetOk = NSApp.dockTile.badgeLabel == "3"
-          && findViewContainingText(in: contentView, exact: "Clear Dock Badge") != nil
+        let clearButtonShown = await rendersButton("Clear Dock Badge")
+        reSetOk = NSApp.dockTile.badgeLabel == "3" && clearButtonShown
       }
 
       // Switch away and back to confirm the button initializes from the live Dock badge state.
       if await clickTab("Tab:Counter", in: window, contentView: contentView),
          await clickTab("Tab:System", in: window, contentView: contentView) {
-        await sleepMs(80)
-        survivedTabSwitch = findViewContainingText(in: contentView, exact: "Clear Dock Badge") != nil
+        survivedTabSwitch = await rendersButton("Clear Dock Badge")
       }
 
       if let clearBtn = findViewContainingText(in: contentView, exact: "Clear Dock Badge") {
         sendClick(in: window, view: clearBtn)
-        await sleepMs(100)
-        clearLabelFlipped = findViewContainingText(in: contentView, exact: "Set Dock Badge") != nil
+        clearLabelFlipped = await rendersButton("Set Dock Badge")
         clearNativeBadgeOk = NSApp.dockTile.badgeLabel == nil || NSApp.dockTile.badgeLabel == ""
-        clearStatusOk = findText(in: contentView, prefix: "Status: Cleared Dock badge") != nil
+        clearStatusOk = await rendersText("Status: Cleared Dock badge")
       }
     }
     let statusAfter = findText(in: contentView, prefix: "Status:") ?? "<missing>"
@@ -376,10 +397,11 @@ extension SelfTestRunner {
       && info.willPresentOptionsRaw == expectedOptions.rawValue
 
     DesktopDiagnostics.dispatchNotificationClick(id: "selftest-notif-1", actionId: "default")
-    await sleepMs(60)
-    let clickJson = evalJS("globalThis.__nitroDesktopBridge.getNotificationClickEvents()") ?? "[]"
-    let clickDelivered = clickJson.contains("selftest-notif-1") && clickJson.contains("default")
-    let screenStatusSawClick = findText(in: contentView, prefix: "Status: Notification clicked") != nil
+    let clickDelivered = await waitUntil {
+      let clickJson = self.evalJS("globalThis.__nitroDesktopBridge.getNotificationClickEvents()") ?? "[]"
+      return clickJson.contains("selftest-notif-1") && clickJson.contains("default")
+    }
+    let screenStatusSawClick = await rendersText("Status: Notification clicked")
     _ = evalJS("globalThis.__nitroDesktopBridge.cleanupNotificationClickProbe()")
 
     var settingsSummary = "unavailable"

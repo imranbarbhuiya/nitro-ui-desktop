@@ -1,4 +1,5 @@
 #include "Gestures.hpp"
+#include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
@@ -271,6 +272,11 @@ void WinView::applyLayoutFrame(double x, double y, double width, double height) 
   }
   invalidateParentLayout();
   frameChanged();
+}
+
+void WinView::invalidateLayout() {
+  NLMarkDirty(_node);
+  LayoutRequests::add(*this);
 }
 
 void WinView::invalidateParentLayout() {

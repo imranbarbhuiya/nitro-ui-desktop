@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildErrors, configureCommand, executablePath, parseArch, parseJobs } from '../src/build'
+import { buildErrors, buildStamp, configureCommand, executablePath, parseArch, parseJobs, stalePackages, symbolsProblem } from '../src/build'
 import { windowsConfigSchema } from '../src/config'
 import { NATIVE_IMPLEMENTATION_DIRECTORIES, UPSTREAM_IMPLEMENTATIONS, WINDOWS_IMPLEMENTATIONS } from '../src/implementations'
 import { APP_MANIFEST_PATH, initWindows } from '../src/init'
@@ -20,9 +20,51 @@ describe('build options', () => {
     expect(() => parseJobs('two')).toThrow(/--jobs/)
   })
 
+  test('a build directory is rebuilt from scratch when the packages it was built from changed', () => {
+    const before = { 'nitro-hermes': '0.5.0 C:\\app\\node_modules\\nitro-hermes', 'nitro-ui-layout': '0.5.0 C:\\app\\node_modules\\nitro-ui-layout' }
+    const configure = ['cmake.exe', '-S', 'stage', '-B', 'build']
+    expect(stalePackages(undefined, before)).toBeUndefined()
+    expect(stalePackages(buildStamp(configure, before), before)).toBeUndefined()
+    // The same directories (npm installs in place) with new versions, whose files can be older than the objects.
+    const after = { 'nitro-hermes': '0.6.1 C:\\app\\node_modules\\nitro-hermes', 'nitro-ui-layout': '0.6.1 C:\\app\\node_modules\\nitro-ui-layout' }
+    expect(stalePackages(buildStamp(configure, before), after)).toBe('nitro-hermes 0.5.0 -> 0.6.1, nitro-ui-layout 0.5.0 -> 0.6.1 since it was built')
+    // The same version from another directory (another store entry), and a package staged or no longer staged.
+    expect(stalePackages(buildStamp(configure, before), { ...before, 'nitro-hermes': '0.5.0 D:\\store\\nitro-hermes' })).toBe(
+      'nitro-hermes 0.5.0 -> 0.5.0 since it was built',
+    )
+    expect(stalePackages(buildStamp(configure, before), { ...before, 'layout-provider': '0.6.1 C:\\p' })).toBe('layout-provider (none) -> 0.6.1 since it was built')
+    // A stamp written before the packages were recorded (the configure command alone), or one that is not JSON.
+    expect(stalePackages(JSON.stringify(configure), before)).toBe('it has no record of the packages it was built from')
+    expect(stalePackages('{', before)).toBe('its record of the packages it was built from is unreadable')
+    // A configure command that changed alone reconfigures (the stamp differs) but keeps the objects.
+    expect(stalePackages(buildStamp([...configure, '-DX=1'], before), before)).toBeUndefined()
+  })
+
+  test('a build directory with files but no stamp is rebuilt from scratch', () => {
+    const packages = { 'nitro-hermes': '0.6.1 C:\\app\\node_modules\\nitro-hermes' }
+    // A removal that failed partway (a file in use) can delete the stamp and leave the objects.
+    expect(stalePackages(undefined, packages, { hasFiles: true })).toBe('it has build files but no record of the packages they were built from')
+    // A new or empty build directory has nothing to keep.
+    expect(stalePackages(undefined, packages, { hasFiles: false })).toBeUndefined()
+  })
+
+  test('package directories are compared case-insensitively on Windows only', () => {
+    const before = { 'nitro-hermes': '0.6.1 C:\\App\\node_modules\\nitro-hermes' }
+    const respelled = { 'nitro-hermes': '0.6.1 c:/app/node_modules/nitro-hermes/' }
+    expect(stalePackages(buildStamp([], before), respelled, { platform: 'win32' })).toBeUndefined()
+    expect(stalePackages(buildStamp([], before), respelled, { platform: 'linux' })).toBe('nitro-hermes 0.6.1 -> 0.6.1 since it was built')
+    // The version still counts as it is spelled, and another directory is still another directory.
+    expect(stalePackages(buildStamp([], before), { 'nitro-hermes': '0.6.1-RC.1 C:\\App\\node_modules\\nitro-hermes' }, { platform: 'win32' })).toBe(
+      'nitro-hermes 0.6.1 -> 0.6.1-RC.1 since it was built',
+    )
+    expect(stalePackages(buildStamp([], before), { 'nitro-hermes': '0.6.1 D:\\App\\node_modules\\nitro-hermes' }, { platform: 'win32' })).toBe(
+      'nitro-hermes 0.6.1 -> 0.6.1 since it was built',
+    )
+  })
+
   test('configure Ninja with the generated toolchain, paths with spaces as single arguments', () => {
     const stageRoot = join('C:', 'My App', '.nitro', 'windows')
-    const command = configureCommand({
+    const options = {
       cmake: 'cmake.exe',
       stageRoot: stageRoot,
       buildDirectory: join(stageRoot, 'build', 'debug'),
@@ -31,12 +73,41 @@ describe('build options', () => {
       python: 'C:\\Program Files\\Python314\\python.exe',
       outputDirectory: join('C:', 'My App', 'windows', 'build', 'Debug'),
       bundleFile: join(stageRoot, 'bundle', 'main.js'),
-    })
+    } as const
+    const command = configureCommand(options)
     expect(command.slice(0, 7)).toEqual(['cmake.exe', '-S', stageRoot, '-B', join(stageRoot, 'build', 'debug'), '-G', 'Ninja'])
     expect(command).toContain(`-DCMAKE_TOOLCHAIN_FILE=${join(stageRoot, 'toolchain-clang.cmake')}`)
     expect(command).toContain('-DPython_EXECUTABLE=C:\\Program Files\\Python314\\python.exe')
     expect(command).toContain('-DNITRO_FRAMEWORK_SOURCE=')
+    expect(command).toContain('-DNITRO_SYMBOLS_DIRECTORY=')
+    // A Release build's PDB elsewhere (build --symbols), passed as one argument.
+    const symbols = join('C:', 'My Symbols')
+    expect(configureCommand({ ...options, symbolsDirectory: symbols })).toContain(`-DNITRO_SYMBOLS_DIRECTORY=${symbols}`)
     expect(executablePath(join('C:', 'My App'), { name: 'My App' }, 'Release')).toBe(join('C:', 'My App', 'windows', 'build', 'Release', 'My App.exe'))
+  })
+
+  test('--symbols takes a Release build only, and a directory outside the output directory', () => {
+    const output = 'C:\\My App\\windows\\build\\Release'
+    expect(symbolsProblem('C:\\symbols', true, output)).toBeUndefined()
+    expect(symbolsProblem('C:\\My App\\windows\\build\\Release-symbols', true, output)).toBeUndefined()
+    expect(symbolsProblem('C:\\My App\\windows\\build', true, output)).toBeUndefined()
+    // A Debug build, and a caller that leaves `release` out.
+    expect(symbolsProblem('C:\\symbols', false, output)).toContain('for --release builds')
+    expect(symbolsProblem('C:\\symbols', undefined, output)).toContain('for --release builds')
+    // The output directory itself, a directory in it, and either in another case: its files ship with the app.
+    // `..` only as a whole segment leaves it: `..pdb` is a directory inside it, `..\Release\x` comes back into it.
+    expect(symbolsProblem(`${output}\\..\\Release-symbols`, true, output)).toBeUndefined()
+    for (const inside of [
+      output,
+      `${output}\\pdb`,
+      'c:\\my app\\WINDOWS\\build\\release\\symbols',
+      `${output}\\pdb\\..`,
+      `${output}\\..pdb`,
+      `${output}\\...`,
+      `${output}\\..\\Release\\pdb`,
+    ]) {
+      expect(symbolsProblem(inside, true, output)).toContain('ship with the app')
+    }
   })
 
   test('pick the errors out of a Ninja log', () => {
@@ -122,12 +193,51 @@ describe('cli', () => {
     return { exitCode: exitCode, output: `${stdout}${stderr}` }
   }
 
-  test('says create and start are coming later', async () => {
-    for (const command of ['create', 'start']) {
-      const result = await cli(command)
+  test('says create is coming later', async () => {
+    const result = await cli('create')
+    expect(result.exitCode).toBe(1)
+    expect(result.output).toContain('nitro-ui-windows create is coming in a later preview')
+  })
+
+  test('start takes a port and the root only', async () => {
+    const port = await cli('start', '--port', 'eighty')
+    expect(port.exitCode).toBe(1)
+    expect(port.output).toContain('--port')
+    // Number() reads these as 80, 1000, 80 and 8081.
+    for (const notDecimal of ['0x50', '1e3', '80.0', ' 8081']) {
+      const result = await cli('start', '--port', notDecimal)
       expect(result.exitCode).toBe(1)
-      expect(result.output).toContain(`nitro-ui-windows ${command} is coming in a later preview`)
+      expect(result.output).toContain(`Invalid --port "${notDecimal}"`)
     }
+    const release = await cli('start', '--release')
+    expect(release.exitCode).toBe(1)
+    expect(release.output).toContain("start doesn't take --release")
+  })
+
+  test('run takes --server only for a Debug run that launches the app', async () => {
+    const server = ['--server', 'http://127.0.0.1:9000']
+    for (const [option, reason] of [
+      ['--release', 'not with --release'],
+      ['--no-dev-server', 'not with --no-dev-server'],
+      ['--build-only', 'not with --build-only'],
+    ] as const) {
+      const result = await cli('run', option, ...server)
+      expect(result.exitCode).toBe(1)
+      expect(result.output).toContain(`--server goes with a Debug run that launches the app, ${reason}`)
+    }
+  })
+
+  test('the help names NITRO_DEV_SERVER_URL for run and start', async () => {
+    const result = await cli('--help')
+    expect(result.output.match(/NITRO_DEV_SERVER_URL/g)).toHaveLength(2)
+  })
+
+  test('prints an unexpected argument without its user name and password', async () => {
+    const result = await cli('run', 'http://admin:Kq7zXv9w@127.0.0.1:7000', 'extra')
+    expect(result.exitCode).toBe(1)
+    expect(result.output).toContain('Unexpected argument for run: http://***@127.0.0.1:7000 extra')
+    expect(result.output).not.toContain('Kq7zXv9w')
+    expect(result.output).not.toContain('admin')
   })
 
   test('rejects options a command does not take', async () => {

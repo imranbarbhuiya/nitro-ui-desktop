@@ -15,6 +15,8 @@ import { NativeDesktopWindow } from './specs/NativeDesktopWindow.nitro'
 
 interface RootUnmountChannel {
   setMounted: ((mounted: boolean) => void) | undefined
+  /** Set when the window closes, which can be before React has mounted the root. */
+  closed: boolean
 }
 
 function DesktopWindowRootHost({
@@ -24,9 +26,14 @@ function DesktopWindowRootHost({
   channel: RootUnmountChannel
   content: ReactElement
 }) {
-  const [mounted, setMounted] = useState(true)
+  const [mounted, setMounted] = useState(() => !channel.closed)
 
   useEffect(() => {
+    // The window closed between this root's first render and this effect.
+    if (channel.closed) {
+      setMounted(false)
+      return
+    }
     channel.setMounted = setMounted
     return () => {
       channel.setMounted = undefined
@@ -229,6 +236,7 @@ export class DesktopWindow {
   private handleNativeClose(): void {
     if (this.isClosed) return
     this.isClosed = true
+    this.unmountChannel.closed = true
     const triggerUnmount = this.unmountChannel.setMounted
     this.unmountChannel.setMounted = undefined
     if (triggerUnmount !== undefined) {
@@ -254,7 +262,7 @@ export function createDesktopWindow(
   } else {
     controller.view.setBackgroundColor(undefined)
   }
-  const channel: RootUnmountChannel = { setMounted: undefined }
+  const channel: RootUnmountChannel = { setMounted: undefined, closed: false }
   const nativeWindow = new NativeDesktopWindow(controller, options)
   const desktopWindow = new DesktopWindow(nativeWindow, channel)
   const content = render(desktopWindow)

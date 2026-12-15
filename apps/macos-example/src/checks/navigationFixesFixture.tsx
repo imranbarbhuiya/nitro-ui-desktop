@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   createBottomTabNavigator,
   createSplitNavigator,
@@ -7,7 +7,8 @@ import {
   type StackNavigationProp,
   type TabNavigationProp,
 } from 'nitro-ui-navigation'
-import { Text, TextInput, useRootContext, View, ViewController } from 'nitro-ui-renderer'
+import { Image, Text, TextInput, useRootContext, View, ViewController } from 'nitro-ui-renderer'
+import { ImageFactory, ImageLoader } from 'nitro-ui-renderer/hybrids'
 
 type FirstParams = { FirstHome: undefined; FirstDetail: undefined; FirstSheet: undefined }
 type SecondParams = { SecondHome: undefined; SecondDetail: undefined }
@@ -26,6 +27,8 @@ const Split = createSplitNavigator<SplitParams>()
 /** Key presses each screen's listener received, by screen. */
 const keyPresses: Record<string, number> = {}
 const actions: Record<string, () => void> = {}
+/** Times the image on the second tab asked its loader for the image. */
+let imageRequests = 0
 
 interface StackState {
   getState: () => { routes: readonly { name: string }[] }
@@ -54,7 +57,7 @@ globalThis.__nitroNavigationFixesBridge = {
     for (const [name, stack] of Object.entries(stacks)) {
       routes[name] = stack.getState().routes.map((route) => route.name)
     }
-    return JSON.stringify({ keyPresses, routes })
+    return JSON.stringify({ keyPresses, routes, imageRequests })
   },
 }
 
@@ -77,6 +80,35 @@ function Screen({ label }: { label: string }) {
       <Text fontSize={14}>{label}</Text>
     </View>
   )
+}
+
+/**
+ * An image from a loader that does not cache, so each request from the view is counted. A screen that is hidden keeps
+ * the bitmap and does not ask again when it returns.
+ */
+function CountedImage() {
+  const [isShown, setIsShown] = useState(true)
+  const loader = useMemo(() => {
+    const size = 8
+    const image = ImageFactory.loadFromRawPixelData({
+      buffer: new Uint8Array(size * size * 4).fill(255).buffer,
+      width: size,
+      height: size,
+      pixelFormat: 'BGRA',
+    })
+    return new ImageLoader(
+      async () => {
+        imageRequests++
+        return image
+      },
+      { allowCaching: false },
+    )
+  }, [])
+  useEffect(() => {
+    actions.secondRemoveImage = () => setIsShown(false)
+  }, [])
+  if (isShown === false) return null
+  return <Image image={loader} layout={{ width: 64, height: 64 }} />
 }
 
 function FirstHome({ navigation }: { navigation: StackNavigationProp<FirstParams, 'FirstHome'> }) {
@@ -138,7 +170,12 @@ function SecondHome({ navigation }: { navigation: StackNavigationProp<SecondPara
     actions.secondPush = () => navigation.push('SecondDetail')
     actions.secondPopToTop = () => navigation.popToTop()
   }, [navigation])
-  return <Screen label="NavFix Second Home" />
+  return (
+    <View layout={{ flex: 1 }}>
+      <Screen label="NavFix Second Home" />
+      <CountedImage />
+    </View>
+  )
 }
 
 function InnerHome({ navigation }: { navigation: StackNavigationProp<InnerParams, 'InnerHome'> }) {

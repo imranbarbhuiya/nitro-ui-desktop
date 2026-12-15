@@ -57,7 +57,7 @@ describe('prepare staging', () => {
     const installed = packageDirectory('nitro-links', [packageRoot()])
     await mkdir(join(root, 'node_modules'), { recursive: true })
     await symlink(installed, join(root, 'node_modules/nitro-links'))
-    await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'staging-app', dependencies: { 'nitro-links': '0.5.0' } }))
+    await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'staging-app', dependencies: { 'nitro-links': '0.6.1' } }))
     try {
       const result = await prepareMacOS(root, { quiet: true })
       expect(result.includedModules.map((module) => module.packageName)).toEqual(['nitro-links'])

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { displayPath, isMissingFile } from '#tooling/files'
+import { harnessConfigSchema, type HarnessServer } from '#tooling/harness'
 
 export function escapeSwiftString(value: string): string {
   return value
@@ -176,6 +177,8 @@ export interface ResolvedMacOSConfig extends MacOSConfig {
   modules: string[]
   iosProject: string
   iosScheme: string
+  /** app.json's `harness.servers`, which `test` starts for the run. */
+  harnessServers: HarnessServer[]
 }
 
 const optionalAppConfigSchema = z.object({
@@ -191,6 +194,7 @@ const optionalAppConfigSchema = z.object({
     project: z.string().min(1).default('ios/NitroUI.xcodeproj'),
     scheme: z.string().min(1).default('NitroUI'),
   }).prefault({}),
+  harness: harnessConfigSchema,
 })
 
 type OptionalAppConfig = z.infer<typeof optionalAppConfigSchema>
@@ -260,5 +264,6 @@ export async function readMacOSConfig(root: string): Promise<ResolvedMacOSConfig
     nativeModules: macConfig.nativeModules,
     iosProject: appConfig.ios.project,
     iosScheme: appConfig.ios.scheme,
+    harnessServers: appConfig.harness.servers,
   }
 }

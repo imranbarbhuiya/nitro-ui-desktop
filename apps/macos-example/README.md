@@ -31,6 +31,11 @@ Run from this directory (`apps/macos-example`) or with `bun run --cwd apps/macos
   bun run self-test:release
   ```
 
+- **Run upstream NitroUI's harness tests** in the Debug app (fetches the suite for the pinned NitroUI version into `upstream/`, which is gitignored; the app runs in the background):
+  ```sh
+  bun run test:upstream
+  ```
+
 Optional environment variables for `self-test`:
 
 - `NITRO_MACOS_SELF_TEST_OUTPUT`: write the structured JSON self-test report to this path.

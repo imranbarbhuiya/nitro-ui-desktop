@@ -198,6 +198,16 @@ async function launchAttached(args: string[], root: string, executablePath: stri
   }
 }
 
+/** The last build of the app, for commands that launch without building. Throws when there is none. */
+export async function lastBuild(root: string, release: boolean): Promise<{ config: ResolvedMacOSConfig; executablePath: string }> {
+  const config = await readMacOSConfig(root)
+  const executablePath = appExecutablePath(root, config, release)
+  if ((await fileExists(executablePath)) === false) {
+    throw new Error(`No build at ${executablePath}. Build the app first with \`nitro-ui-macos build${release ? ' --release' : ''}\`.`)
+  }
+  return { config: config, executablePath: executablePath }
+}
+
 export async function runMacOS(options: RunAppOptions): Promise<void> {
   const { root, release, arch, jobs, scratchPath, skipBuild, buildOnly, serverURL, noDevServer, verbose } = options
   const buildOptions = { root: root, release: release, arch: arch, jobs: jobs, scratchPath: scratchPath, verbose: verbose }
@@ -219,19 +229,7 @@ export async function runMacOS(options: RunAppOptions): Promise<void> {
     }
   }
 
-  let config: ResolvedMacOSConfig
-  let executablePath: string
-  if (skipBuild === true) {
-    config = await readMacOSConfig(root)
-    executablePath = appExecutablePath(root, config, release)
-    if ((await fileExists(executablePath)) === false) {
-      throw new Error(`No build at ${executablePath}. Build the app first with \`nitro-ui-macos build${release ? ' --release' : ''}\`.`)
-    }
-  } else {
-    const built = await buildMacOS(buildOptions)
-    config = built.config
-    executablePath = built.executablePath
-  }
+  const { config, executablePath } = skipBuild === true ? await lastBuild(root, release) : await buildMacOS(buildOptions)
 
   const args = buildLaunchArgs({
     executablePath: executablePath,

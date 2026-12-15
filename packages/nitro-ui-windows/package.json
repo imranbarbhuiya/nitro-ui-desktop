@@ -1,7 +1,7 @@
 {
   "name": "nitro-ui-windows",
-  "version": "0.0.7",
-  "description": "Windows target, bundler platform plugin, and CLI for NitroUI. Preview: not released yet.",
+  "version": "0.0.9",
+  "description": "Windows target, bundler platform plugin, and CLI for NitroUI. Preview.",
   "license": "MIT",
   "homepage": "https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-windows#readme",
   "bugs": "https://github.com/imranbarbhuiya/nitro-ui-desktop/issues",
@@ -32,7 +32,8 @@
     "src",
     "native",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "PARITY.md"
   ],
   "engines": {
     "bun": ">=1.4.4"
@@ -45,16 +46,16 @@
   "dependencies": {
     "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
     "nitrogen": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
-    "nitro-hermes": "0.5.0",
-    "nitro-networking": "0.5.0",
-    "nitro-ui-bundler": "0.5.0",
-    "nitro-ui-core": "0.5.0",
-    "nitro-ui-dev": "0.5.0",
-    "nitro-ui-layout": "0.5.0",
-    "nitro-ui-layout-starlight": "0.5.0",
-    "nitro-ui-navigation": "0.5.0",
-    "nitro-ui-renderer": "0.5.0",
-    "nitro-ui-runtime": "0.5.0",
+    "nitro-hermes": "0.6.1",
+    "nitro-networking": "0.6.1",
+    "nitro-ui-bundler": "0.6.1",
+    "nitro-ui-core": "0.6.1",
+    "nitro-ui-dev": "0.6.1",
+    "nitro-ui-layout": "0.6.1",
+    "nitro-ui-layout-starlight": "0.6.1",
+    "nitro-ui-navigation": "0.6.1",
+    "nitro-ui-renderer": "0.6.1",
+    "nitro-ui-runtime": "0.6.1",
     "oxc-walker": "1.1.1",
     "rolldown": "1.3.4",
     "zod": "4.6.7"
@@ -62,8 +63,8 @@
   "devDependencies": {
     "@nitro-ui-desktop/tooling": "workspace:*",
     "@types/bun": "^1.4.2",
-    "nitro-links": "0.5.0",
-    "nitro-ui-glass": "0.5.0",
+    "nitro-links": "0.6.1",
+    "nitro-ui-glass": "0.6.1",
     "typescript": "7.0.2"
   }
 }

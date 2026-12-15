@@ -1,3 +1,4 @@
+import { constants } from 'node:os'
 import { showAll, type SuccessOutputFilter } from './toolOutput'
 
 interface RunOptions {
@@ -38,6 +39,21 @@ export function forwardSignals(child: { kill(signal: NodeJS.Signals): void }): (
         // The child already exited.
       }
     }
+    process.on(signal, handler)
+    return { signal: signal, handler: handler }
+  })
+  return () => {
+    for (const { signal, handler } of handlers) process.off(signal, handler)
+  }
+}
+
+/**
+ * Makes the signals that would kill the CLI end it through `process.exit` instead, so its `exit` listeners run:
+ * a signal's default action ends the process without them. Returns a function that undoes it.
+ */
+export function exitOnSignals(): () => void {
+  const handlers = FORWARDED_SIGNALS.map((signal) => {
+    const handler = (): void => process.exit(128 + (constants.signals[signal] ?? 0))
     process.on(signal, handler)
     return { signal: signal, handler: handler }
   })

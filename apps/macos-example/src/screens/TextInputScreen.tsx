@@ -1,14 +1,39 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  List,
+  ListDataSource,
   TapGestureRecognizer,
   Text,
   TextInput,
   useColorScheme,
   View,
+  type ListRenderers,
   type TextInputChange,
   type TextInputEdit,
   type TextInputRef,
 } from 'nitro-ui-renderer'
+
+type SelfSizingRowTypes = {
+  /** A row that is as tall as the text of the input in it. */
+  input: { placeholder: string }
+  label: { text: string }
+}
+
+/** The self-sizing row at the top of its list: the list does not scroll when that row grows. */
+const selfSizingRowAnchor = { type: 'input', key: 'input', alignment: 0 } as const
+
+interface SelfSizingInputBridge {
+  /** Replaces the text of the self-sizing input, outside a React update. */
+  setText(text: string): void
+  /** Anchors the list with the self-sizing row to that row's top, or removes the anchor. */
+  setRowAnchored(isAnchored: boolean): void
+  /** Whether the update that anchors the list has been committed. */
+  isRowAnchored(): boolean
+}
+
+declare global {
+  var __nitroSelfSizingInput: SelfSizingInputBridge | undefined
+}
 
 export function TextInputScreen() {
   const colorScheme = useColorScheme()
@@ -52,6 +77,59 @@ export function TextInputScreen() {
     }
     return edit.proposedText
   }, [])
+
+  // The inputs below take their height from their text and nothing re-renders on an edit, so each one has to lay its
+  // tree out itself. `height: undefined` removes the fixed height a multiline TextInput has by default.
+  const selfSizingRef = useRef<TextInputRef | null>(null)
+  const [isSelfSizingRowAnchored, setSelfSizingRowAnchored] = useState(false)
+  // Set in an effect: by then the list has the anchor of this render.
+  const committedRowAnchor = useRef(false)
+  useEffect(() => {
+    committedRowAnchor.current = isSelfSizingRowAnchored
+  }, [isSelfSizingRowAnchored])
+  useEffect(() => {
+    globalThis.__nitroSelfSizingInput = {
+      setText: (text) => {
+        selfSizingRef.current?.setText(text)
+      },
+      setRowAnchored: setSelfSizingRowAnchored,
+      isRowAnchored: () => committedRowAnchor.current,
+    }
+    return () => {
+      globalThis.__nitroSelfSizingInput = undefined
+    }
+  }, [])
+  const selfSizingRows = useMemo(() => {
+    const source = new ListDataSource<SelfSizingRowTypes>()
+    source.replaceData(
+      [
+        { key: 'input', type: 'input', data: { placeholder: 'Self-sizing row' } },
+        { key: 'below', type: 'label', data: { text: 'Row below the self-sizing row' } },
+      ],
+      false,
+    )
+    return source
+  }, [])
+  const selfSizingRenderers: ListRenderers<SelfSizingRowTypes> = useMemo(
+    () => ({
+      input: ({ item }) => (
+        <TextInput
+          multiline={true}
+          placeholder={item.data.placeholder}
+          style={{ background: fieldBg, borderColor: fieldBorder }}
+          layout={{ height: undefined, padding: 6, borderWidth: 1 }}
+        />
+      ),
+      label: ({ item }) => (
+        <View layout={{ padding: 6 }}>
+          <Text fontSize={12} color={labelColor}>
+            {item.data.text}
+          </Text>
+        </View>
+      ),
+    }),
+    [fieldBg, fieldBorder, labelColor],
+  )
 
   const controlledSetTap = useMemo(() => {
     const gesture = new TapGestureRecognizer()
@@ -119,6 +197,30 @@ export function TextInputScreen() {
           }}
           style={{ background: fieldBg, cornerRadius: 8, borderColor: fieldBorder }}
           layout={{ height: 96, padding: 10, borderWidth: 1 }}
+        />
+      </View>
+      <View layout={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
+        <View layout={{ width: 260, gap: 4 }}>
+          <TextInput
+            ref={selfSizingRef}
+            multiline={true}
+            placeholder="Self-sizing"
+            style={{ background: fieldBg, borderColor: fieldBorder }}
+            layout={{ height: undefined, padding: 6, borderWidth: 1 }}
+          />
+          <Text fontSize={12} color={labelColor}>
+            Below the self-sizing input
+          </Text>
+        </View>
+        <List
+          dataSource={selfSizingRows}
+          renderers={selfSizingRenderers}
+          estimatedItemSize={30}
+          anchorItem={isSelfSizingRowAnchored ? selfSizingRowAnchor : undefined}
+          showsVerticalScrollIndicator={false}
+          showsHorizontalScrollIndicator={false}
+          style={{ background: cardBg, borderColor: fieldBorder }}
+          layout={{ width: 260, height: 170, borderWidth: 1 }}
         />
       </View>
     </View>

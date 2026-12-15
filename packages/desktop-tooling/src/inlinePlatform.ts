@@ -5,6 +5,16 @@ import type { ESTree } from 'rolldown/utils'
 /** The desktop platforms a CLI bundles for. Each bundles as `'ios'` and has its own `nitro-ui-<platform>` package. */
 export type DesktopPlatform = 'macos' | 'windows'
 
+/**
+ * Framework modules in which `Platform` reads as `'ios'` in a desktop bundle, because they turn on behaviour for iOS
+ * that the desktop renderers have too. Each desktop CLI passes them to `inlineDesktopPlatform`.
+ *
+ * The reconciler host config disposes an Image view when React deletes it, on iOS only. An image view on a hidden screen
+ * keeps its bitmap on iOS and on both desktop renderers, so without the dispose a view deleted there would keep it until
+ * the garbage collector frees the view.
+ */
+export const rendererIOSModules: readonly RegExp[] = [/[\\/]nitro-ui-renderer[\\/]src[\\/]NitroRendererHostConfig\.ts$/]
+
 const corePlatformModulePattern = /(?:^|[\\/])nitro-ui-core[\\/]src[\\/]Platform\.(?:ts|js|mjs)$/
 
 function runtimePlatformModule(desktop: DesktopPlatform): string {
@@ -28,10 +38,15 @@ const statementLists = new Set(['Program', 'BlockStatement', 'StaticBlock', 'Swi
  *
  * Desktop CLIs bundle with the unmodified bundler's `'ios'` platform, so `'ios'` (and `desktop`) bundles are redirected to
  * `desktop` while `'android'` stays unchanged.
+ *
+ * In a module whose path matches one of `iosModules`, the inlined `Platform` reads as `'ios'` in a desktop bundle. That
+ * is for a framework module that turns behaviour on with `Platform.OS === 'ios'` when the desktop renderer has the same
+ * behaviour and needs it on too.
  */
 export function inlineDesktopPlatform<Desktop extends DesktopPlatform>(
   desktop: Desktop,
   platform: 'ios' | 'android' | NoInfer<Desktop>,
+  iosModules: readonly RegExp[] = [],
 ): Plugin {
   const effectivePlatform: DesktopPlatform | 'android' = platform === 'android' ? 'android' : desktop
   const isDesktop = effectivePlatform === desktop
@@ -50,7 +65,7 @@ export function inlineDesktopPlatform<Desktop extends DesktopPlatform>(
     },
     transform: {
       filter: { code: platformImportCode, moduleType: ['js', 'jsx', 'ts', 'tsx'] },
-      handler(code, _id, meta) {
+      handler(code, id, meta) {
         const lang = meta.moduleType
         if (lang !== 'js' && lang !== 'jsx' && lang !== 'ts' && lang !== 'tsx') return null
         let program: ESTree.Program
@@ -79,6 +94,9 @@ export function inlineDesktopPlatform<Desktop extends DesktopPlatform>(
         }
         if (names.size === 0) return null
 
+        const readsAsIOS = isDesktop && iosModules.some((pattern) => pattern.test(id))
+        const modulePlatform = readsAsIOS ? 'ios' : effectivePlatform
+
         const context = this
         const output = new RolldownMagicString(code)
         const scopes = new ScopeTracker({ preserveExitedScopes: true })
@@ -106,7 +124,7 @@ export function inlineDesktopPlatform<Desktop extends DesktopPlatform>(
               if (selectDepth > 0) {
                 context.error("Platform.OS can't be used inside Platform.select. Use the value for each platform instead.", node.start)
               }
-              output.overwrite(node.start, node.end, JSON.stringify(effectivePlatform))
+              output.overwrite(node.start, node.end, JSON.stringify(modulePlatform))
             } else if (node.type === 'CallExpression' && isSelectCall(node, isPlatform)) {
               if (selectDepth > 0) {
                 context.error("Platform.select calls can't be nested. Use a single Platform.select instead.", node.start)
@@ -123,7 +141,7 @@ export function inlineDesktopPlatform<Desktop extends DesktopPlatform>(
               if (property.type !== 'Property' || property.computed || property.kind !== 'init' || property.method) return
             }
             let match = values.properties.find(
-              (property) => property.type === 'Property' && propertyName(property.key) === effectivePlatform,
+              (property) => property.type === 'Property' && propertyName(property.key) === modulePlatform,
             )
             if (match === undefined && isDesktop) {
               match = values.properties.find(

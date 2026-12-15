@@ -26,6 +26,20 @@ function delay(ms: number): Promise<void> {
   })
 }
 
+/**
+ * Polls every 10 ms until `condition` holds, for about two seconds. Use it for anything that follows a call some
+ * time later, such as React mounting or unmounting a window's content.
+ */
+async function waitUntil(condition: () => boolean): Promise<boolean> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (condition()) {
+      return true
+    }
+    await delay(10)
+  }
+  return condition()
+}
+
 function ChildProbe({
   label,
   onMount,
@@ -174,7 +188,8 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
         closedCount += 1
       })
 
-      await delay(50)
+      // React mounts the content some time after the window opens.
+      await waitUntil(() => childMounted === 1)
       win.title = 'SelfTest Updated'
       const titleOk = win.title === 'SelfTest Updated'
 
@@ -183,7 +198,7 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       const frame0 = win.getFrame()
       win.setSize(410, 260)
       win.setPosition(frame0.x + 35, frame0.y + 25)
-      await delay(40)
+      await waitUntil(() => moved && resized)
       const frame1 = win.getFrame()
       const sizeOk = Math.abs(frame1.width - 410) <= 2 && Math.abs(frame1.height - 260) <= 2
 
@@ -227,11 +242,13 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       await delay(40)
       const blockedCloseOk = closedCount === 0 && childUnmounted === 0
 
-      // Allowing close unmounts React root & fires onClose.
+      // Allowing close fires onClose, then React unmounts the root over its next few tasks.
       blockClose = false
       win.close()
-      await delay(60)
-      const closedOk = closedCount === 1 && childMounted === 1 && childUnmounted === 1
+      await waitUntil(() => closedCount === 1 && childUnmounted === 1)
+      // The counts as the check read them, for the detail: they can still change before the report is built.
+      const atClose = { closed: closedCount, mounted: childMounted, unmounted: childUnmounted }
+      const closedOk = atClose.closed === 1 && atClose.mounted === 1 && atClose.unmounted === 1
 
       subMove.remove()
       subResize.remove()
@@ -253,11 +270,15 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
             onUnmount: () => {},
           }),
       )
-      await delay(40)
+      const restoredFrame = () => {
+        const frame = win2.getFrame()
+        return (
+          Math.abs(frame.width - frameBeforeClose.width) <= 4 &&
+          Math.abs(frame.height - frameBeforeClose.height) <= 4
+        )
+      }
+      const autosaveRestoredOk = await waitUntil(restoredFrame)
       const frame2 = win2.getFrame()
-      const autosaveRestoredOk =
-        Math.abs(frame2.width - frameBeforeClose.width) <= 4 &&
-        Math.abs(frame2.height - frameBeforeClose.height) <= 4
       win2.destroy()
       await delay(40)
 
@@ -285,11 +306,79 @@ export function installDesktopTestBridge(sampleImageLoader: ImageLoader): void {
       outcomes.push({
         name: 'desktop.window.lifecycleAndProps',
         passed: passed,
-        detail: `title=${titleOk} size=${sizeOk} moved=${moved} resized=${resized} onTop=${alwaysOnTopOk} styleFlags=${resizableOk && minimizableOk && closableOk} titleBar=${titleBarHiddenInsetOk && titleBarTransparentOk && titleBarHiddenOk} vib=${vibrancySidebarOk && vibrancyHudOk && vibrancyNoneOk} vis=${hiddenOk && shownOk} blockClose=${blockedCloseOk} closed=${closedOk}(m=${childMounted},u=${childUnmounted}) autosave=${autosaveRestoredOk}(${Math.round(frameBeforeClose.width)}x${Math.round(frameBeforeClose.height)}->${Math.round(frame2.width)}x${Math.round(frame2.height)})`,
+        detail: `title=${titleOk} size=${sizeOk} moved=${moved} resized=${resized} onTop=${alwaysOnTopOk} styleFlags=${resizableOk && minimizableOk && closableOk} titleBar=${titleBarHiddenInsetOk && titleBarTransparentOk && titleBarHiddenOk} vib=${vibrancySidebarOk && vibrancyHudOk && vibrancyNoneOk} vis=${hiddenOk && shownOk} blockClose=${blockedCloseOk} closed=${closedOk}(events=${atClose.closed},m=${atClose.mounted},u=${atClose.unmounted}) autosave=${autosaveRestoredOk}(${Math.round(frameBeforeClose.width)}x${Math.round(frameBeforeClose.height)}->${Math.round(frame2.width)}x${Math.round(frame2.height)})`,
       })
     } catch (error) {
       outcomes.push({
         name: 'desktop.window.lifecycleAndProps',
+        passed: false,
+        detail: String(error),
+      })
+    }
+
+    // A window closed before React mounted its content never shows that content: what mounts is unmounted again.
+    try {
+      let earlyMounted = 0
+      let earlyUnmounted = 0
+      let laterMounted = 0
+      const early = createDesktopWindow(
+        { title: 'SelfTest Closed Early', width: 240, height: 160, show: false },
+        () =>
+          createElement(ChildProbe, {
+            label: 'Closed Early',
+            onMount: () => {
+              earlyMounted += 1
+            },
+            onUnmount: () => {
+              earlyUnmounted += 1
+            },
+          }),
+      )
+      early.destroy()
+      // A window opened afterwards mounts later, so once it has, React has dealt with the closed one.
+      const later = createDesktopWindow(
+        { title: 'SelfTest Opened Later', width: 240, height: 160, show: false },
+        () =>
+          createElement(ChildProbe, {
+            label: 'Opened Later',
+            onMount: () => {
+              laterMounted += 1
+            },
+            onUnmount: () => {},
+          }),
+      )
+      const laterMountedOk = await waitUntil(() => laterMounted === 1)
+      const settled = await waitUntil(() => earlyMounted === earlyUnmounted)
+      later.destroy()
+
+      // The other order: the content destroys its own window from a mount effect, which runs after the first render
+      // and before the window's own effect. It mounted once, so it must unmount once.
+      let selfMounted = 0
+      let selfUnmounted = 0
+      const closesItself: { window?: DesktopWindow } = {}
+      function ClosesItself() {
+        useEffect(() => {
+          selfMounted += 1
+          closesItself.window?.destroy()
+          return () => {
+            selfUnmounted += 1
+          }
+        }, [])
+        return null
+      }
+      closesItself.window = createDesktopWindow({ title: 'SelfTest Closes Itself', width: 240, height: 160, show: false }, () =>
+        createElement(ClosesItself),
+      )
+      const selfSettled = await waitUntil(() => selfMounted === 1 && selfUnmounted === 1)
+
+      outcomes.push({
+        name: 'desktop.window.closedBeforeMountLeavesNothingMounted',
+        passed: laterMountedOk && settled && selfSettled,
+        detail: `laterMounted=${laterMounted} earlyMounted=${earlyMounted} earlyUnmounted=${earlyUnmounted} closesItself=${selfMounted}/${selfUnmounted}`,
+      })
+    } catch (error) {
+      outcomes.push({
+        name: 'desktop.window.closedBeforeMountLeavesNothingMounted',
         passed: false,
         detail: String(error),
       })

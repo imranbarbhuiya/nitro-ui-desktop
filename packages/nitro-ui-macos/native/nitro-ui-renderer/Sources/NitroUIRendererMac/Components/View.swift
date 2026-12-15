@@ -51,6 +51,23 @@ public extension View {
     return parentReference
   }
 
+  /// Discards the measured size and lays the view's tree out again before the next frame is drawn, so the new frames
+  /// reach the screen with the content that caused them.
+  ///
+  /// Call it on the main thread when the content's size changes outside a React update, such as when the user types.
+  /// The pass runs in the next turn of the run loop, or in the layout phase of the display pass that draws the frame
+  /// if that comes first. A request made during that layout phase, such as from `layout()`, is laid out in the same
+  /// display pass.
+  /// Call it only when the content's size changed, not every time the view receives a frame in `setFrame` or
+  /// `layout()`. A view that asks for layout again after every pass is put off to the next turn of the run loop, and
+  /// Debug builds report it.
+  /// In a prop setter ``LayoutNode/markDirty()`` is enough, because the renderer runs layout at the end of the update.
+  /// Main thread only: a call from any other thread stops the app, in Release builds too.
+  func invalidateLayout() {
+    layoutNode.markDirty()
+    LayoutRequests.shared.add(self)
+  }
+
   var backgroundColor: Double? {
     if let flipped = view as? FlippedView {
       guard let rgba = flipped.nitroBackgroundColor?.rgba else { return nil }

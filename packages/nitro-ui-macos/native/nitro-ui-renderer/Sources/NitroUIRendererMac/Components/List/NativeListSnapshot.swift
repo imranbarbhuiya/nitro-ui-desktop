@@ -16,7 +16,12 @@ final class NativeListSnapshot {
   let hasUniformHeight: Bool
   let uniformHeight: Double?
   private let heights: [Double]?
+  /// Whether any row has an explicit width or height of 0.
+  private let hasZeroWidth: Bool
+  private let hasZeroHeight: Bool
   private var cachedIndices: [String: Int]?
+  /// For each index, how many rows before it are not collapsed along `isHorizontal`'s axis.
+  private var cachedShownRowCounts: (isHorizontal: Bool, counts: [Int32])?
 
   init(items: [ListItemDescriptor]) {
     let n = items.count
@@ -33,6 +38,8 @@ final class NativeListSnapshot {
       self.hasUniformHeight = true
       self.uniformHeight = nil
       self.heights = nil
+      self.hasZeroWidth = false
+      self.hasZeroHeight = false
       return
     }
 
@@ -49,6 +56,8 @@ final class NativeListSnapshot {
     var allSameType = true
     var allSameWidth = true
     var allSameHeight = true
+    var hasZeroWidth = false
+    var hasZeroHeight = false
 
     for i in 0 ..< n {
       let item = items[i]
@@ -63,10 +72,18 @@ final class NativeListSnapshot {
       if allSameHeight && item.height != firstHeight {
         allSameHeight = false
       }
+      if let width = item.width, width <= 0 {
+        hasZeroWidth = true
+      }
+      if let height = item.height, height <= 0 {
+        hasZeroHeight = true
+      }
     }
 
     self.ids = ids
     self.versions = versions
+    self.hasZeroWidth = hasZeroWidth
+    self.hasZeroHeight = hasZeroHeight
 
     if allSameType {
       self.types = [firstType]
@@ -171,6 +188,43 @@ final class NativeListSnapshot {
   @inline(__always)
   func explicitMainExtent(at index: Int, isHorizontal: Bool) -> Double? {
     isHorizontal ? width(at: index) : height(at: index)
+  }
+
+  /// Whether the row has an explicit extent of 0 along the scroll axis. It shows nothing, so the
+  /// list gives it no cell.
+  @inline(__always)
+  func collapsed(at index: Int, isHorizontal: Bool) -> Bool {
+    guard isHorizontal ? hasZeroWidth : hasZeroHeight,
+          let extent = explicitMainExtent(at: index, isHorizontal: isHorizontal) else {
+      return false
+    }
+    return extent <= 0
+  }
+
+  /// Whether any row is collapsed along the scroll axis.
+  func hasCollapsedRows(isHorizontal: Bool) -> Bool {
+    isHorizontal ? hasZeroWidth : hasZeroHeight
+  }
+
+  /// How many of the rows before `index` are not collapsed. Built on first use, which only
+  /// accessibility has.
+  func shownRowCount(before index: Int, isHorizontal: Bool) -> Int {
+    let clamped = min(max(0, index), count)
+    guard hasCollapsedRows(isHorizontal: isHorizontal) else { return clamped }
+    if let cached = cachedShownRowCounts, cached.isHorizontal == isHorizontal {
+      return Int(cached.counts[clamped])
+    }
+    var counts = [Int32](repeating: 0, count: count + 1)
+    var shown: Int32 = 0
+    for row in 0 ..< count {
+      counts[row] = shown
+      if !collapsed(at: row, isHorizontal: isHorizontal) {
+        shown += 1
+      }
+    }
+    counts[count] = shown
+    cachedShownRowCounts = (isHorizontal, counts)
+    return Int(counts[clamped])
   }
 
   func uniformMainExtent(isHorizontal: Bool) -> (isUniform: Bool, value: Double?) {

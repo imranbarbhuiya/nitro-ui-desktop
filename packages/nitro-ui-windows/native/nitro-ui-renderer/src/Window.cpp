@@ -1,6 +1,8 @@
 #include "Gestures.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
+#include "OverlayLayers.hpp"
+#include "SheetHost.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridScreenStub.hpp>
@@ -178,6 +180,39 @@ std::optional<bool> HybridWindow::themeOverride() {
   return currentThemeOverride;
 }
 
+namespace {
+std::vector<winrt::weak_ref<mux::UIElement>>& overlayLayers() {
+  static std::vector<winrt::weak_ref<mux::UIElement>> layers;
+  return layers;
+}
+} // namespace
+
+void setOverlayLayer(const mux::UIElement& layer, bool overlay) {
+  auto& layers = overlayLayers();
+  std::erase_if(layers, [&](const auto& weak) {
+    const auto element = weak.get();
+    return element == nullptr || element == layer;
+  });
+  if (overlay && layer != nullptr) {
+    layers.push_back(winrt::make_weak(layer));
+  }
+}
+
+bool inOverlayLayer(const mux::DependencyObject& element) {
+  const auto& layers = overlayLayers();
+  if (layers.empty()) {
+    return false;
+  }
+  for (mux::DependencyObject node = element; node != nullptr; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    for (const auto& weak : layers) {
+      if (const auto layer = weak.get(); layer != nullptr && layer == node) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 void HybridWindow::setThemeOverride(std::optional<bool> dark) {
   currentThemeOverride = dark;
   if (openWindows().empty()) {
@@ -212,10 +247,10 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
   openWindows().push_back(_native.get());
 
   // Handlers reach the window through `owner`, which the destructor clears before the XAML is released.
-  _native->owner = this;
+  _native->owner.set(this);
   auto* native = _native.get();
   _native->sizeChanged = host.SizeChanged(winrt::auto_revoke, [native](auto&&, auto&&) {
-    auto* self = native->owner.load();
+    auto self = native->owner.lock();
     if (self == nullptr) {
       return;
     }
@@ -223,11 +258,11 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
   });
   _native->loaded = host.Loaded(winrt::auto_revoke, [native](auto&&, auto&&) {
     native->xamlRootChanged = native->host.XamlRoot().Changed(winrt::auto_revoke, [native](auto&&, auto&&) {
-      if (auto* self = native->owner.load()) {
+      if (auto self = native->owner.lock()) {
         self->updateScale();
       }
     });
-    if (auto* self = native->owner.load()) {
+    if (auto self = native->owner.lock()) {
       self->updateScale();
     }
   });
@@ -241,11 +276,15 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
   // Key listeners see a key before the focused control does (a tunneling event), and a match takes it. While a text
   // input has focus, only shortcuts with Ctrl or Alt reach them, so typing stays typing.
   _native->previewKeyDown = host.PreviewKeyDown(winrt::auto_revoke, [native](auto&&, const mux::Input::KeyRoutedEventArgs& args) {
-    auto* self = native->owner.load();
+    auto self = native->owner.lock();
     if (self == nullptr || args.Handled()) {
       return;
     }
     try {
+      // The focus is in a layer over the app (the dev tools): its keys are not the app's.
+      if (const auto source = args.OriginalSource().try_as<mux::DependencyObject>(); source != nullptr && inOverlayLayer(source)) {
+        return;
+      }
       const auto name = keyName(args.Key());
       const uint8_t modifiers = keyModifiers();
       if (name.empty()) {
@@ -255,10 +294,18 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
       const bool typing = focused != nullptr && (focused.try_as<mux::Controls::TextBox>() != nullptr ||
                                                  focused.try_as<mux::Controls::PasswordBox>() != nullptr ||
                                                  focused.try_as<mux::Controls::RichEditBox>() != nullptr);
+      // A held Escape closes one sheet, not one per key repeat.
+      const bool escape = args.Key() == winrt::Windows::System::VirtualKey::Escape && modifiers == 0 && !args.KeyStatus().WasKeyDown;
       if (typing && (modifiers & (HybridViewController::kControl | HybridViewController::kAlt)) == 0) {
+        // Escape still closes a sheet while its text field is being edited, as it closes a dialog.
+        if (escape && SheetHost::requestDismissTopmost(native->host)) {
+          args.Handled(true);
+        }
         return;
       }
       if (HybridViewController::dispatchKey(*self, name, modifiers)) {
+        args.Handled(true);
+      } else if (escape && SheetHost::requestDismissTopmost(native->host)) {
         args.Handled(true);
       }
     } catch (...) {
@@ -298,7 +345,7 @@ void HybridWindow::hostSizeChanged() {
 }
 
 HybridWindow::~HybridWindow() {
-  _native->owner = nullptr;
+  _native->owner.clear();
   auto release = [native = std::shared_ptr<NativeWindow>(std::move(_native))]() mutable {
     std::erase(openWindows(), native.get());
     if (native->settings != nullptr) {
@@ -377,7 +424,10 @@ void HybridWindow::updateScale() {
     return;
   }
   WinContext::setScale(scale);
-  WinContext::forEachView([scale](WinView& view) { NLSetScale(view.node(), static_cast<float>(scale)); });
+  WinContext::forEachView([scale](WinView& view) {
+    NLSetScale(view.node(), static_cast<float>(scale));
+    view.scaleChanged();
+  });
   // Starlight snaps frames to the new pixel grid on the next layout pass.
   _controller->notifySizeChanged();
 }

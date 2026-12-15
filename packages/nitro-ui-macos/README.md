@@ -1,12 +1,12 @@
 # nitro-ui-macos
 
-Out-of-tree native macOS (AppKit) target, bundler platform plugin, and CLI for NitroUI applications. Add it to an existing NitroUI `0.5.0` app without modifying upstream packages or touching your iOS and Android builds.
+Out-of-tree native macOS (AppKit) target, bundler platform plugin, and CLI for NitroUI applications. Add it to an existing NitroUI `0.6.1` app without modifying upstream packages or touching your iOS and Android builds.
 
 For desktop-specific APIs (multiple windows, menus, tray icons, file dialogs, clipboard, notifications, shell actions, global shortcuts, drag and drop, and native AppKit controls), install [`nitro-ui-desktop`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/README.md) alongside this package.
 
 ## Requirements
 
-- **NitroUI**: `0.5.0` (exact; see `dependencies` in `package.json`)
+- **NitroUI**: `0.6.1` (exact; see `dependencies` in `package.json`)
 - **nitro-core / nitrogen**: `1.0.0-alpha.nightly.137.gd4793c40b8b8` (exact)
 - **Host toolchain**: macOS with Xcode 27+ and Swift 6.4+
 - **Deployment target**: macOS 13.0+ (configurable via `minimumMacOS` in `macos/config.json`)
@@ -56,6 +56,7 @@ Shipped in `docs/` inside this package (`node_modules/nitro-ui-macos/docs/`):
 | `nitro-ui-macos start [--port <port>]` | Verifies the port is free, starts `nitro-ui-bundler` with the macOS platform plugin preloaded, and prints the Debug app's JS logs and output. `d` builds and launches the app, `shift+d` launches the last build. |
 | `nitro-ui-macos build [--release] [--arch arm64\|x86_64] [--jobs <n>] [--scratch-path <dir>] [--clean]` | Prepares, bundles JS/assets (and Static Hermes in Release), compiles via `swift build`, stamps SDK version, compiles asset catalogs, and signs the `.app`. |
 | `nitro-ui-macos run [--release] [--attach] [--build-only] [--skip-build] [--arch arm64\|x86_64] [--jobs <n>] [--scratch-path <dir>] [--server <url>] [--no-dev-server] [-- <args...>]` | Checks dev server reachability (in Debug unless `--no-dev-server`), builds (unless `--skip-build`), replaces a running instance, launches `macos/build/<config>/<Name>.app`, and returns like `nitro-ui ios` (alias `macos`). `--attach` streams the app's output and JS logs until it quits. |
+| `nitro-ui-macos test [file patterns...] [--skip-build] [-t <regex>] [--test-timeout <ms>] [--launch-timeout <ms>] [--reuse-servers]` | Builds the Debug app and runs the app's `*.harness.ts(x)` files inside it with `nitro-ui-harness`, in the background, with the test servers from `app.json`. Exits `1` when a test fails. |
 | `nitro-ui-macos package [--arch arm64\|x86_64] [--jobs <n>] [--scratch-path <dir>] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]` | Builds a Release `.app` and creates a `.dmg` via `hdiutil`, with optional Developer ID signing and notarization. |
 
 Global options: `--root <directory>`, `--verbose`, `--version` / `-v`, `--help` / `-h`. See the [CLI reference](docs/cli.md) for every flag.

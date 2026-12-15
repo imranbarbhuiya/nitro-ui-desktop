@@ -24,8 +24,37 @@ export const probeState = {
     codeEdits: 0,
     code: '',
     notes: '',
-    /** Keyboard.dismiss() calls that resolved. */
+    /** Keyboard.dismiss() calls that resolved, and the error of the last one that rejected. */
     dismissed: 0,
+    dismissError: '',
+    /**
+     The "Clear the row and open a sheet" handler: how often it ran, the sheets it presented that finished presenting
+     and that were dismissed, and the error it threw, if any.
+     */
+    clearAndPresent: 0,
+    sheetsShown: 0,
+    sheetsClosed: 0,
+    clearAndPresentError: '',
+    /** The last row's input cleared from an effect (inputSelfSizingEndClear): how often, and the error it threw, if any. */
+    endClears: 0,
+    endClearError: '',
+    /** Whether that effect's setText is on the stack (the native side reads it from what the clear makes it do). */
+    endClearing: false,
+  },
+  /**
+   The stack presented with a first state that has a modal screen (FirstStateStack): its routes, whether it was
+   restored from a saved state, and the presentations and dismissals that completed.
+   */
+  firstState: {
+    routes: '',
+    restored: 0,
+    presented: 0,
+    dismissed: 0,
+  },
+  /** console.error calls since the app started (React reports a refused update there), and the last message. */
+  console: {
+    errors: 0,
+    lastError: '',
   },
   gestures: {
     /** The states each recognizer reported, comma-separated (`began,changed,ended`). */
@@ -89,6 +118,94 @@ export const probeState = {
     invalid: '',
     /** What `Text.font` said to a name too long for a path. */
     longName: '',
+  },
+  network: {
+    /** The networking suite (src/networkTests): whether it runs or ran, its test count and the tests finished so far. */
+    running: false,
+    done: false,
+    total: 0,
+    completed: 0,
+    /** One line per finished test: `PASS` or `FAIL`, milliseconds, name and failure, separated by tabs. */
+    results: '',
+    /** The request, stream and socket `startInFlightNetworking` left open: `fetch:pending,stream:reading,socket:open`. */
+    inFlight: '',
+    /** The Windows checks (src/networkTests/windowsChecks.ts): result lines as in `results`, their count, and whether all ran. */
+    windows: '',
+    windowsTotal: 0,
+    windowsDone: false,
+    /** `startFetchLifetimes`: `running`, then `ready` or why not. */
+    lifetimes: '',
+  },
+  stack: {
+    /** The routes on the Stack tab's stack, bottom first: `StackHome,Detail 1,Sheet`. */
+    routes: '',
+    /** The home screen's tap count (its state, kept while screens are pushed over it). */
+    homeTaps: 0,
+    /** ViewController.present and dismiss completions, and the error of the latest present that threw. */
+    presentCompletions: 0,
+    dismissCompletions: 0,
+    presentError: '',
+    /** Errors thrown by the presents and dismissals of `stackPresentReentrant` (its completions included), joined. */
+    reentrantErrors: '',
+    /** J presses heard by the home screen's controller and by presented controllers. */
+    screenJ: 0,
+    presentedJ: 0,
+    /** The routes on the stack inside the Nested screen, bottom first: `InnerHome,InnerDetail`. */
+    innerRoutes: '',
+  },
+  split: {
+    /** The routes on the Split tab's split navigator, the sidebar first: `Library,Item 1`. */
+    routes: '',
+    /** What `useSplitView` last told its screens. */
+    collapsed: false,
+    displayMode: '',
+    inspector: false,
+    /** Every display mode `onDisplayModeChange` reported, each followed by a comma. */
+    displayModeEvents: '',
+  },
+  list: {
+    /** onScroll calls of the List tab's harness scene since it was last set up, and the offsets it reported. */
+    offsets: 0,
+    x: 0,
+    y: 0,
+    minX: 0,
+    minY: 0,
+    /** The long list's rows, its onRefresh calls, and whether JS says it is refreshing. */
+    count: 0,
+    refreshes: 0,
+    refreshing: false,
+    /** Taps on the long list's rows, and the row of the latest one. */
+    taps: 0,
+    tapped: -1,
+    /** What the text fields in the long list's rows reported, as `row:text;` entries. */
+    typed: '',
+    /** Whether the scene list a row render hid is gone. */
+    sceneHidden: false,
+    /** onRefresh calls of the scene list, given a refresh control by listSceneRefresh. */
+    sceneRefreshes: 0,
+    /** Whether JS gives the long list an anchor, as committed. */
+    bigAnchored: false,
+    /** The states the pan around the long list reported, comma-separated. */
+    pan: '',
+  },
+  images: {
+    /** Whether the Images screen shows the test server's images. */
+    shown: false,
+    /** The image checks (src/imageTests.ts): result lines as in `network.results`, their count, and whether all ran. */
+    results: '',
+    total: 0,
+    done: false,
+    /**
+     The temporary folder link checks (`imagesLinkedPrepare`, `imagesLinkedProbe`): `ready` once the folder is known,
+     then what reading and saving through the folder gave.
+     */
+    linked: '',
+    /**
+     `imagesAheadQueue`: `ready` once large decodes are queued and the images to decode ahead are fetched; then
+     `imagesAheadDecode`: `decoding`, then how long a synchronous and a small decode took with the large ones queued,
+     or the error.
+     */
+    ahead: '',
   },
 }
 

@@ -21,10 +21,13 @@ export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>
     'HybridAppearance',
     'HybridApplication',
     'HybridFonts',
+    'HybridImage',
+    'HybridImageFactory',
     'HybridImageLoader',
     'HybridImageView',
     'HybridKeyboard',
     'HybridLabel',
+    'HybridListView',
     'HybridLongPressGestureRecognizer',
     'HybridMaskedView',
     'HybridPanGestureRecognizer',
@@ -34,9 +37,12 @@ export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>
     'HybridViewController',
     'HybridWindow',
   ],
-  NitroUINavigation: ['HybridNavigationScreen', 'HybridNavigationTabs'],
+  NitroUINavigation: ['HybridNavigationScreen', 'HybridNavigationSharedElement', 'HybridNavigationSplit', 'HybridNavigationStack', 'HybridNavigationTabs'],
   NitroGlass: ['HybridLiquidGlass', 'HybridNativeLiquidGlassContainerView', 'HybridNativeLiquidGlassView'],
   NitroLinks: ['HybridLinking'],
+  NitroUINetworking: ['HybridFetchCancellation', 'HybridNetworking', 'HybridResponse', 'HybridWebSocket'],
+  // Debug builds only (see DEBUG_MODULES).
+  NitroUIDev: ['HybridDevBundles', 'HybridDevErrors', 'HybridDevLoadingView', 'HybridDevMenu', 'HybridDevToast'],
 }
 
 /** The headers of the classes above that live in this package's native/ directory, by library. */
@@ -46,6 +52,8 @@ export const NATIVE_IMPLEMENTATION_DIRECTORIES: Readonly<Record<string, string>>
   NitroUINavigation: 'nitro-ui-navigation/include/NitroUINavigation',
   NitroGlass: 'nitro-ui-glass/include/NitroGlass',
   NitroLinks: 'nitro-links/include/NitroLinks',
+  NitroUINetworking: 'nitro-networking/include/NitroUINetworking',
+  NitroUIDev: 'nitro-ui-dev/include/NitroUIDev',
 }
 
 /** Implementations that come from the upstream package instead of native/. */
@@ -53,9 +61,10 @@ export const UPSTREAM_IMPLEMENTATIONS = new Set(['HybridNativeURL', 'HybridNativ
 
 /**
  * The WinUI 3 sources of each library with Windows implementations besides NitroUICore, relative to native/. The
- * generated CMakeLists compiles the ones of the app's modules into one library with a precompiled WinUI header.
+ * generated CMakeLists compiles the ones of the app's modules into one library with a precompiled WinUI header, linked
+ * with the system libraries they need (`libraries`).
  */
-export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources: readonly string[] }>> = {
+export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources: readonly string[]; libraries?: readonly string[] }>> = {
   NitroUIRenderer: {
     directory: 'nitro-ui-renderer',
     sources: [
@@ -66,19 +75,34 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
       'Fonts.cpp',
       'Gestures.cpp',
       'Image.cpp',
+      'ImageObject.cpp',
+      'ImagePixels.cpp',
       'Label.cpp',
+      'LayoutRequests.cpp',
+      'ListView.cpp',
       'MaskedView.cpp',
       'NitroPanel.cpp',
       'ScrollView.cpp',
+      'Sheet.cpp',
       'TextInput.cpp',
       'ViewController.cpp',
       'Window.cpp',
       'WinView.cpp',
     ],
+    // WIC and Direct2D for decoding, encoding and transforming images; shlwapi for in-memory streams.
+    libraries: ['windowscodecs', 'd2d1', 'shlwapi'],
   },
-  NitroUINavigation: { directory: 'nitro-ui-navigation', sources: ['Navigation.cpp'] },
+  NitroUINavigation: { directory: 'nitro-ui-navigation', sources: ['Navigation.cpp', 'Split.cpp', 'Stack.cpp'] },
   NitroGlass: { directory: 'nitro-ui-glass', sources: [] },
   NitroLinks: { directory: 'nitro-links', sources: ['HybridLinking.cpp'] },
+  // WinHTTP for fetch and WebSocket; shlwapi for file: URLs in FormData.
+  NitroUINetworking: { directory: 'nitro-networking', sources: ['Networking.cpp', 'WebSocket.cpp', 'WinHttp.cpp'], libraries: ['winhttp', 'shlwapi'] },
+  // Debug builds only: the dev loader, launcher, loading indicator, toast, dev menu and error sheet.
+  NitroUIDev: {
+    directory: 'nitro-ui-dev',
+    sources: ['DevErrors.cpp', 'DevHttp.cpp', 'DevSession.cpp', 'DevUI.cpp', 'HybridDev.cpp'],
+    libraries: ['winhttp'],
+  },
 }
 
 export function handWrittenClasses(lib: string): Set<string> {

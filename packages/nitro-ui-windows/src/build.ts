@@ -1,13 +1,17 @@
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, win32 } from 'node:path'
+import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { CommandFailedError, run, runLines } from '#tooling/run'
 import { stripAnsi } from '#tooling/toolOutput'
 import type { ResolvedWindowsConfig } from './config'
 import { resolutionRoots } from './packageDirectory'
+import { sameWindowsPath } from './paths'
 import { prepareWindows, STAGE_DIRECTORY } from './prepare'
+import { removeStaged } from './staging'
 import { defaultJobs, findOnPath, findPython } from './toolchain'
 
 export type BuildArch = 'x64'
@@ -19,6 +23,8 @@ export interface BuildOptions {
   arch?: BuildArch
   jobs?: number
   clean?: boolean
+  /** Release only: where the linker writes the executable's PDB (line tables), kept out of the output directory. */
+  symbols?: string
   verbose?: boolean
   /** Runs once the JS bundle is built and before the native build, which overwrites the exe and the bundle next to it. */
   beforeNativeBuild?: (executablePath: string) => Promise<void>
@@ -64,6 +70,7 @@ export function configureCommand(options: {
   outputDirectory: string
   bundleFile: string
   frameworkSource?: string
+  symbolsDirectory?: string
 }): string[] {
   return [
     options.cmake,
@@ -80,6 +87,7 @@ export function configureCommand(options: {
     `-DNITRO_APP_OUTPUT_DIRECTORY=${options.outputDirectory}`,
     `-DNITRO_BUNDLE_FILE=${options.bundleFile}`,
     `-DNITRO_FRAMEWORK_SOURCE=${options.frameworkSource ?? ''}`,
+    `-DNITRO_SYMBOLS_DIRECTORY=${options.symbolsDirectory ?? ''}`,
   ]
 }
 
@@ -142,11 +150,97 @@ async function copyAssets(from: string, to: string): Promise<void> {
   if (await directoryExists(from)) await cp(from, to, { recursive: true })
 }
 
+/**
+ Why `symbols` cannot take a build's PDB, or undefined: it is for Release builds only (`release` must be true, not just
+ left out), and not in the output directory, or under it, whose files ship with the app.
+ */
+export function symbolsProblem(symbols: string, release: boolean | undefined, outputDirectory: string): string | undefined {
+  if (release !== true) return '--symbols is for --release builds: a Debug build has its PDB next to the exe.'
+  // Windows paths, compared without case as the file system does.
+  const fromOutput = win32.relative(win32.resolve(outputDirectory).toLowerCase(), win32.resolve(symbols).toLowerCase())
+  // Outside only through `..` as a whole segment: `..pdb` is a directory inside it.
+  const outside = fromOutput === '..' || fromOutput.startsWith('..\\') || win32.isAbsolute(fromOutput)
+  if (!outside) {
+    return `--symbols ${symbols} is in the build's output directory ${outputDirectory}, whose files ship with the app: name a directory outside it.`
+  }
+  return undefined
+}
+
+/** What a build directory was configured with and compiled from, kept in it as nitro-configure.json. */
+export function buildStamp(configure: readonly string[], packages: Readonly<Record<string, string>>): string {
+  return JSON.stringify({ configure: configure, packages: packages })
+}
+
+const recordedStamp = z.object({ packages: z.record(z.string(), z.string()) })
+
+/**
+ Why a build directory's objects cannot be kept, given its stamp (`previous`, undefined when it has none) and the
+ staged packages now; undefined when they can. Ninja rebuilds what is older than its sources, and the files of a
+ package installed since (another NitroUI version) can be older than the objects built from the one before: they would
+ be linked as they are. A stamp from before the packages were recorded counts as changed, and so does no stamp in a
+ directory that has files (`hasFiles`): a removal that failed partway can delete the stamp and leave objects behind.
+ Package directories are compared case-insensitively on Windows (`platform`), where the same one can come back as
+ `C:\` or `c:\`.
+ */
+export function stalePackages(
+  previous: string | undefined,
+  packages: Readonly<Record<string, string>>,
+  { hasFiles = false, platform = process.platform }: { hasFiles?: boolean; platform?: NodeJS.Platform } = {},
+): string | undefined {
+  if (previous === undefined) return hasFiles ? 'it has build files but no record of the packages they were built from' : undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(previous)
+  } catch {
+    return 'its record of the packages it was built from is unreadable'
+  }
+  const recorded = recordedStamp.safeParse(parsed)
+  if (!recorded.success) return 'it has no record of the packages it was built from'
+  const names = [...new Set([...Object.keys(recorded.data.packages), ...Object.keys(packages)])].sort()
+  const changed = names.filter((name) => !samePackageEntry(recorded.data.packages[name], packages[name], platform))
+  if (changed.length === 0) return undefined
+  return `${changed.map((name) => `${name} ${versionOf(recorded.data.packages[name])} -> ${versionOf(packages[name])}`).join(', ')} since it was built`
+}
+
+/** Whether two `<version> <directory>` entries name the same version in the same directory. */
+function samePackageEntry(a: string | undefined, b: string | undefined, platform: NodeJS.Platform): boolean {
+  if (a === undefined || b === undefined) return a === b
+  if (platform !== 'win32') return a === b
+  const [versionA, directoryA] = splitEntry(a)
+  const [versionB, directoryB] = splitEntry(b)
+  if (versionA !== versionB) return false
+  if (directoryA === '' || directoryB === '') return directoryA === directoryB
+  return sameWindowsPath(directoryA, directoryB)
+}
+
+function splitEntry(entry: string): [string, string] {
+  const space = entry.indexOf(' ')
+  return space === -1 ? [entry, ''] : [entry.slice(0, space), entry.slice(space + 1)]
+}
+
+async function hasEntries(directory: string): Promise<boolean> {
+  try {
+    return (await readdir(directory)).length > 0
+  } catch (error) {
+    if (isMissingFile(error)) return false
+    throw error
+  }
+}
+
+function versionOf(entry: string | undefined): string {
+  return entry === undefined ? '(none)' : (entry.split(' ')[0] ?? entry)
+}
+
 export async function buildWindows(options: BuildOptions): Promise<BuildResult> {
   const { root, verbose } = options
   const configuration = configurationName(options.release)
   const lower = configuration.toLowerCase()
   const started = performance.now()
+  const outputDirectory = join(root, 'windows', 'build', configuration)
+  if (options.symbols !== undefined) {
+    const problem = symbolsProblem(options.symbols, options.release, outputDirectory)
+    if (problem !== undefined) throw new Error(problem)
+  }
 
   const prepared = await prepareWindows(root, { clean: options.clean, verbose: verbose })
   if (prepared.toolchain === undefined) {
@@ -167,6 +261,9 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   const bundlerDirectory = packageDirectory('nitro-ui-bundler', resolutionRoots(root))
   const bundleFile = join(bundleDirectory, options.release ? 'main.hbc' : 'main.js')
   const frameworkSource = options.release ? join(bundleDirectory, 'NitroUIFramework.c') : undefined
+  // The long spelling of the app folder: a module reached through a link resolves to it, and the bundler tells modules
+  // apart by path, so an 8.3 short spelling (a project under a temp folder, say) would bundle such a module twice.
+  const appRoot = realpathSync.native(resolve(root))
   const workerArgs = [
     process.execPath,
     '--preload',
@@ -177,7 +274,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     '--mode',
     lower,
     '--entry',
-    resolve(root, config.entry),
+    resolve(appRoot, config.entry),
     '--output',
     bundleFile,
     '--asset-catalog',
@@ -185,7 +282,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     '--react-compiler',
     String(config.reactCompiler),
     '--root',
-    resolve(root),
+    appRoot,
     '--plugins',
     JSON.stringify(config.bundlerPlugins),
   ]
@@ -199,7 +296,6 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     env: { ...process.env, NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts') },
   })
   console.log(`Bundled JS (${lower}) in ${((performance.now() - bundleStarted) / 1000).toFixed(1)}s`)
-  const outputDirectory = join(root, 'windows', 'build', configuration)
   await copyAssets(join(bundleDirectory, 'assets'), join(outputDirectory, 'assets'))
 
   await options.beforeNativeBuild?.(executablePath(root, config, configuration))
@@ -216,13 +312,21 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     outputDirectory: outputDirectory,
     bundleFile: bundleFile,
     frameworkSource: frameworkSource,
+    symbolsDirectory: options.symbols,
   })
+  if (options.symbols !== undefined) await mkdir(options.symbols, { recursive: true })
   const stampPath = join(buildDirectory, 'nitro-configure.json')
-  const stamp = JSON.stringify(configure)
-  const previous = await readFile(stampPath, 'utf8').catch((error: unknown) => {
+  const stamp = buildStamp(configure, prepared.packages)
+  let previous = await readFile(stampPath, 'utf8').catch((error: unknown) => {
     if (isMissingFile(error)) return undefined
     throw error
   })
+  const stale = stalePackages(previous, prepared.packages, { hasFiles: await hasEntries(buildDirectory) })
+  if (stale !== undefined) {
+    console.log(`Building ${lower} from scratch: ${stale}.`)
+    await removeStaged(buildDirectory, prepared.stageRoot)
+    previous = undefined
+  }
   const logs = join(root, STAGE_DIRECTORY, 'logs')
   if (previous !== stamp || (await fileExists(join(buildDirectory, 'CMakeCache.txt'))) === false) {
     const configureStarted = performance.now()

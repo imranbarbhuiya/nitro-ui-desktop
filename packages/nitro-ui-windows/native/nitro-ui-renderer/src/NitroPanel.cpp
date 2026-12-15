@@ -1,4 +1,6 @@
+#include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
+#include "SheetHost.hpp"
 #include <NitroUIRenderer/WinView.hpp>
 #include <algorithm>
 #include <cmath>
@@ -14,31 +16,39 @@ namespace {
  The UIA peer of a container. A tappable one is a Button with the Invoke pattern, named after the text inside it; any
  other is a group that is neither a control nor content, so the control view skips it and shows its children. It asks
  the view every time, so it follows tappability changes (NitroPanel::tappabilityChanged tells UIA clients about them).
+ Under an open sheet (SheetHost.hpp) a view is out of reach, as a dialog's owner is: its children leave the UIA tree, and
+ an Invoke through a reference a client kept fails as on a disabled element.
  */
 struct NitroAutomationPeer : peers::FrameworkElementAutomationPeerT<NitroAutomationPeer, provider::IInvokeProvider> {
   using Base = peers::FrameworkElementAutomationPeerT<NitroAutomationPeer, provider::IInvokeProvider>;
   explicit NitroAutomationPeer(winrt::NitroWin::NitroPanel const& panel) : Base(panel), _panel(panel) {}
 
   peers::AutomationControlType GetAutomationControlTypeCore() const {
+    if (listItem()) {
+      return peers::AutomationControlType::ListItem;
+    }
     return tappable() ? peers::AutomationControlType::Button : peers::AutomationControlType::Group;
   }
   winrt::hstring GetClassNameCore() const {
     return L"NitroUI.View";
   }
   winrt::hstring GetLocalizedControlTypeCore() const {
+    if (listItem()) {
+      return L"list item";
+    }
     return tappable() ? L"button" : L"group";
   }
   winrt::hstring GetNameCore() const {
-    if (auto* view = owner(); view != nullptr && view->isTappable()) {
+    if (auto* view = owner(); view != nullptr && (view->isTappable() || listItem())) {
       return winrt::to_hstring(view->accessibleText());
     }
     return {};
   }
   bool IsControlElementCore() const {
-    return tappable();
+    return tappable() || listItem();
   }
   bool IsContentElementCore() const {
-    return tappable();
+    return tappable() || listItem();
   }
   winrt::Windows::Foundation::IInspectable GetPatternCore(peers::PatternInterface const& pattern) {
     if (pattern == peers::PatternInterface::Invoke && tappable()) {
@@ -48,18 +58,31 @@ struct NitroAutomationPeer : peers::FrameworkElementAutomationPeerT<NitroAutomat
   }
   winrt::Windows::Foundation::Collections::IVector<peers::AutomationPeer> GetChildrenCore() {
     auto panel = _panel.get();
-    if (panel != nullptr && winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(panel)->hidesChildrenFromAutomation) {
+    if (panel != nullptr && (winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(panel)->hidesChildrenFromAutomation ||
+                             margelo::nitro::renderer::SheetHost::covered(panel))) {
       return winrt::single_threaded_vector<peers::AutomationPeer>();
     }
     return Base::GetChildrenCore();
   }
+  bool IsEnabledCore() const {
+    auto panel = _panel.get();
+    return panel == nullptr || !margelo::nitro::renderer::SheetHost::covered(panel);
+  }
   void Invoke() {
+    if (auto panel = _panel.get(); panel != nullptr && margelo::nitro::renderer::SheetHost::covered(panel)) {
+      // UIA_E_ELEMENTNOTENABLED
+      throw winrt::hresult_error(static_cast<winrt::hresult>(0x80040200), L"The view is under an open sheet.");
+    }
     if (auto* view = owner(); view != nullptr && view->isTappable()) {
       view->fireTap();
     }
   }
 
 private:
+  bool listItem() const {
+    auto panel = _panel.get();
+    return panel != nullptr && winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(panel)->listItem;
+  }
   bool tappable() const {
     auto* view = owner();
     return view != nullptr && view->isTappable();
@@ -80,16 +103,24 @@ float finiteOr(float value, float fallback) {
 namespace winrt::NitroWin::implementation {
 
 Size NitroPanel::MeasureOverride(Size const& availableSize) {
+  // The passes native views asked for (WinView::invalidateLayout) run here, before this frame's layout reads the frames
+  // they apply. Nothing to do when none did.
+  margelo::nitro::renderer::LayoutRequests::runFromLayout();
   auto* view = owner.load();
   if (view == nullptr) {
     return {0, 0};
   }
+  const winrt::NitroWin::NitroPanel self = *this;
   const auto& children = view->children();
   for (size_t index = 0; index < children.size(); ++index) {
     if (!arrangesChild(index)) {
       continue;
     }
     const auto& child = children[index];
+    // A child shown elsewhere (a stack's modal screen, in its sheet) is not this panel's to lay out.
+    if (child->native().element.Parent() != self) {
+      continue;
+    }
     const auto& frame = child->frame();
     child->native().element.Measure(Size{static_cast<float>(frame.width), static_cast<float>(frame.height)});
   }
@@ -116,12 +147,16 @@ Size NitroPanel::ArrangeOverride(Size const& finalSize) {
   if (view == nullptr) {
     return finalSize;
   }
+  const winrt::NitroWin::NitroPanel self = *this;
   const auto& children = view->children();
   for (size_t index = 0; index < children.size(); ++index) {
     if (!arrangesChild(index)) {
       continue;
     }
     const auto& child = children[index];
+    if (child->native().element.Parent() != self) {
+      continue;
+    }
     const auto& frame = child->frame();
     child->native().element.Arrange(
         Rect{static_cast<float>(frame.x), static_cast<float>(frame.y), static_cast<float>(frame.width), static_cast<float>(frame.height)});

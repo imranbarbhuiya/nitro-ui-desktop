@@ -7,7 +7,7 @@ const modules = [
   { lib: 'NitroGlass', namespace: 'glass' },
 ]
 
-const project = cmakeLists({ executableName: 'My App', coreVersion: '0.5.0', modules: modules })
+const project = cmakeLists({ executableName: 'My App', coreVersion: '0.6.1', modules: modules })
 
 /** The lines of `text` from the one starting with `start` up to the next blank line. */
 function block(text: string, start: string): string {
@@ -50,7 +50,7 @@ describe('cmakeLists', () => {
     expect(project.indexOf('NitroUIRenderer')).toBeGreaterThan(project.indexOf('NitroUICore'))
     expect(project).toContain('nitro_windows_module(NitroUIRenderer')
     expect(project).toContain('nitro_windows_module(NitroGlass')
-    expect(() => cmakeLists({ executableName: 'App', coreVersion: '0.5.0', modules: modules.slice(1) })).toThrow(/NitroUICore/)
+    expect(() => cmakeLists({ executableName: 'App', coreVersion: '0.6.1', modules: modules.slice(1) })).toThrow(/NitroUICore/)
   })
 
   test('turns off C++20 module scanning', () => {
@@ -58,7 +58,7 @@ describe('cmakeLists', () => {
   })
 
   test('needs nitro-ui-renderer, whose WinUI views the host shows', () => {
-    expect(() => cmakeLists({ executableName: 'App', coreVersion: '0.5.0', modules: modules.slice(0, 1) })).toThrow(/nitro-ui-renderer/)
+    expect(() => cmakeLists({ executableName: 'App', coreVersion: '0.6.1', modules: modules.slice(0, 1) })).toThrow(/nitro-ui-renderer/)
   })
 
   test("compiles the WinUI sources of the app's modules only", () => {
@@ -98,6 +98,46 @@ describe('cmakeLists', () => {
     expect(project).toContain('DEPENDS "${NITRO_BUNDLE_FILE}"')
     expect(project).toContain('add_dependencies(NitroWindowsApp NitroWindowsBundle)')
     expect(project).not.toContain('add_custom_command(TARGET NitroWindowsApp POST_BUILD')
+  })
+})
+
+describe('the Debug-only dev tools', () => {
+  const withDevTools = [...modules, { lib: 'NitroUIDev', namespace: 'dev', debugOnly: true }]
+  const debugProject = cmakeLists({ executableName: 'My App', coreVersion: '0.6.1', modules: withDevTools })
+  const section = block(debugProject, '# ---------------------------------------------------------------------------- Debug only')
+
+  test('are built, linked and announced to the app in one Debug section', () => {
+    expect(section).toMatchSnapshot()
+  })
+
+  test('turn on for any spelling of Debug, as $<CONFIG:Debug> does', () => {
+    expect(section).toContain('string(TOLOWER "${CMAKE_BUILD_TYPE}" NITRO_BUILD_TYPE)\nif(NITRO_BUILD_TYPE STREQUAL "debug")\n')
+  })
+
+  test('define NITRO_WINDOWS_DEV_TOOLS for the app exactly where they are built', () => {
+    const define = 'target_compile_definitions(NitroWindowsApp PRIVATE NITRO_WINDOWS_DEV_TOOLS)'
+    expect(section).toContain(define)
+    expect(section.indexOf(define)).toBeLessThan(section.indexOf('endif()'))
+    expect(debugProject.split(define)).toHaveLength(2)
+    // The dev module is built and linked inside the section only.
+    expect(section).toContain('nitro_windows_module(NitroUIDev "NitroUIDev")')
+    expect(debugProject.split('nitro_windows_module(NitroUIDev')).toHaveLength(2)
+    expect(debugProject.split('\n').filter((line) => line.includes('target_link_libraries(NitroWindowsApp') && line.includes('NitroUIDev'))).toEqual([
+      '  target_link_libraries(NitroWindowsApp PRIVATE NitroUIDev NitroWindowsDevUI)',
+    ])
+  })
+
+  test('leave the project without a Debug section when there are none', () => {
+    expect(project).not.toContain('Debug only')
+    expect(project).not.toContain('NITRO_WINDOWS_DEV_TOOLS')
+  })
+
+  test('are registered under the same definition', () => {
+    const source = modulesSource(withDevTools, { displayName: 'App', windowsAppSdk: '2.7.2' })
+    expect(source).toContain('#if defined(NITRO_WINDOWS_DEV_TOOLS)\n#include <NitroUIDev/private/NitroUIDevOnLoad.hpp>\n#endif\n')
+    expect(source).toContain('#if defined(NITRO_WINDOWS_DEV_TOOLS)\n    margelo::nitro::dev::registerAllNatives();\n#endif\n')
+    expect(source).toContain('#include <NitroGlass/private/NitroGlassOnLoad.hpp>\n#if defined(NITRO_WINDOWS_DEV_TOOLS)')
+    expect(source).not.toContain('defined(DEBUG)')
   })
 })
 

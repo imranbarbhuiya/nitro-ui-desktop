@@ -36,6 +36,8 @@ export interface PrepareResult {
   stubs: StubReport[]
   /** Only on Windows: the developer environment and Windows SDK the build uses. */
   toolchain?: { dev: DevEnvironment; sdkVersion: string }
+  /** Each staged package (STAGED_PACKAGES) as `<version> <directory>`: what the native build compiles from. */
+  packages: Record<string, string>
 }
 
 /** The installed packages staged as junctions in `.nitro/windows/packages/`, which the generated CMakeLists builds from. */
@@ -63,6 +65,12 @@ async function readTextFiles(directory: string, pattern: RegExp): Promise<Map<st
     files.set(name, await readFile(join(directory, name), 'utf8'))
   }
   return files
+}
+
+/** The version in `directory`'s package.json, or `unknown`. */
+async function packageVersion(directory: string): Promise<string> {
+  const manifest = z.object({ version: z.string() }).safeParse(await readPackageManifest(join(directory, 'package.json')).catch(() => undefined))
+  return manifest.success ? manifest.data.version : 'unknown'
 }
 
 /** nitrogen from this package's own dependencies, at the pinned version. */
@@ -178,6 +186,7 @@ export async function prepareWindows(
     'nitro-ui-runtime': directoryOf('nitro-ui-runtime'),
     'nitro-ui-windows': packageRoot(),
   }
+  const packages: Record<string, string> = {}
   for (const [name, target] of Object.entries(staged)) {
     if (target === undefined) {
       if (process.platform === 'win32') {
@@ -189,6 +198,7 @@ export async function prepareWindows(
       continue
     }
     await linkDirectory(join(packagesDirectory, name), target, stageRoot)
+    packages[name] = `${await packageVersion(target)} ${target}`
   }
   await pruneEntries(packagesDirectory, new Set(Object.keys(staged)), stageRoot)
 
@@ -227,7 +237,7 @@ export async function prepareWindows(
 
   // Sources and the CMake project.
   const generated = join(stageRoot, 'generated')
-  const cmakeModules = discovery.modules.map((module) => ({ lib: module.lib, namespace: module.namespace }))
+  const cmakeModules = discovery.modules.map((module) => ({ lib: module.lib, namespace: module.namespace, debugOnly: module.debugOnly }))
   await writeChanged(
     join(generated, 'NitroWindowsModules.cpp'),
     modulesSource(cmakeModules, { displayName: config.displayName, windowsAppSdk: WINDOWS_APP_SDK_VERSION }),
@@ -263,5 +273,5 @@ export async function prepareWindows(
   }
 
   if (options.quiet !== true) console.log(prepareSummary(config, discovery.modules, stubs))
-  return { config: config, stageRoot: stageRoot, modules: discovery.modules, stubs: stubs, toolchain: toolchain }
+  return { config: config, stageRoot: stageRoot, modules: discovery.modules, stubs: stubs, toolchain: toolchain, packages: packages }
 }

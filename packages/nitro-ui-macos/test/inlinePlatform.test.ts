@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { rolldown } from 'rolldown'
 import { packageDirectory } from '#tooling/packageDirectory'
 import { runCapture } from '#tooling/run'
-import { inlinePlatform } from '../src/inlinePlatform'
+import { inlinePlatform, iosModules } from '../src/inlinePlatform'
 import { packageRoot } from '../src/packageDirectory'
 
 async function bundleAndEval(options: {
@@ -75,6 +75,30 @@ export const Platform = {
 }
 
 describe('inlinePlatform (macOS)', () => {
+  // `Platform` reads as iOS in the whole module, so a new read there has to be checked against the macOS renderer.
+  test('the reconciler host config reads Platform only to dispose deleted Image views', async () => {
+    const path = join(packageDirectory('nitro-ui-renderer', [packageRoot()]), 'src/NitroRendererHostConfig.ts')
+    expect(iosModules.some((pattern) => pattern.test(path))).toBe(true)
+
+    const lines = (await readFile(path, 'utf8')).split('\n').map((line) => line.trim())
+    const matching = (pattern: RegExp) => lines.filter((line) => pattern.test(line))
+
+    // `Platform` is imported under its own name and nothing else comes from nitro-ui-core: an alias or a namespace
+    // import would read it without the name showing up below.
+    expect(matching(/nitro-ui-core/)).toEqual(['import { Platform } from "nitro-ui-core";'])
+    // The import and one read. A second read, a destructuring or a copy of `Platform` adds a line.
+    expect(matching(/\bPlatform\b/)).toEqual([
+      'import { Platform } from "nitro-ui-core";',
+      'const disposesImageViews = Platform.OS === "ios";',
+    ])
+    // What the read turns on: tracking Image views, and disposing them when React deletes them.
+    expect(matching(/\bdisposesImageViews\b/)).toEqual([
+      'const disposesImageViews = Platform.OS === "ios";',
+      'if (disposesImageViews && type === "Image") {',
+      'if (disposesImageViews && disposedViews.has(instance)) return;',
+    ])
+  })
+
   test('inlines Platform.OS and Platform.select with macOS preference and iOS fallback', async () => {
     const { code, value } = await bundleAndEval({
       platform: 'ios',

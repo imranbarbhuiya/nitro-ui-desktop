@@ -1,6 +1,6 @@
-# NitroUI 0.5.0 macOS Feature Parity
+# NitroUI 0.6.1 macOS Feature Parity
 
-This matrix tracks every member of every Nitrogen spec in NitroUI `0.5.0` (`nitro-ui-core`, `nitro-links`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`) and compares `nitro-ui-macos` against iOS.
+This matrix tracks every member of every Nitrogen spec in NitroUI `0.6.1` (`nitro-ui-core`, `nitro-links`, `nitro-ui-runtime`, `nitro-networking`, `nitro-ui-dev`, `nitro-ui-glass`, `nitro-ui-navigation`, and `nitro-ui-renderer`) and compares `nitro-ui-macos` against iOS.
 
 `test/parity.test.ts` parses every `.nitro.ts` spec in these packages and fails if any spec member is missing from or drifts out of this document.
 
@@ -50,7 +50,7 @@ Status legend:
 | `Performance` | `constructor` | `works` | Shared Apple monotonic clock |
 | `Performance` | `timeOrigin` | `works` | Shared Apple monotonic clock |
 | `Performance` | `now()` | `works` | Shared Apple monotonic clock |
-| `Platform` | `static OS` | `Mac equivalent` | Native spec returns `.ios` for unmodified 0.5.0 dev server protocol; JS bundler plugin replaces static and runtime `Platform.OS` with `'macos'` |
+| `Platform` | `static OS` | `Mac equivalent` | Native spec returns `.ios` for unmodified 0.6.1 dev server protocol; JS bundler plugin replaces static and runtime `Platform.OS` with `'macos'` |
 | `Timers` | `constructor` | `works` | Shared Apple dispatch timers |
 | `Timers` | `setTimeout()` | `works` | Shared Apple dispatch timers |
 | `Timers` | `clearTimeout()` | `works` | Shared Apple dispatch timers |
@@ -71,7 +71,7 @@ Status legend:
 
 | Component | Status | Notes |
 | --- | --- | --- |
-| `JSRuntime` / `PreparedJavaScript` / `NitroUIRuntimeCxx` | `works` | Linked directly from upstream `nitro-ui-runtime@0.5.0` |
+| `JSRuntime` / `PreparedJavaScript` / `NitroUIRuntimeCxx` | `works` | Linked directly from upstream `nitro-ui-runtime@0.6.1` |
 | `NitroUIAppDelegate` | `Mac equivalent` | AppKit `NSApplicationDelegate` lifecycle, standard main menu (About, Services, Hide, Zoom, Full Screen, Bring All to Front), reopen, opened URLs kept until a handler is set, memory pressure, runtime reload that keeps the window frame, and Debug `DevLoader` hook |
 | JS globals (`console`, `URL`, `fetch`, `WebSocket`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed identically via upstream `nitro-ui-runtime` JS entry |
 
@@ -300,16 +300,16 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `Label` | `ellipsizeMode` | `works` | Supports `tail` and `clip` |
 | `Label` | `iosRenderer` | `Mac equivalent` | Returns the renderer passed to the constructor (`label` by default). `LabelView` already draws a one-line label as a single Core Text line, so both values draw the same on macOS; `core-text` with a `numberOfLines` other than 1 throws on the next update, as on iOS |
 | `Label` | `lineCount` | `works` | Lines the text takes inside the label's padding at its current width, up to `numberOfLines`; the label's height does not cut the count short, as on Android; from Core Text for one line and TextKit otherwise; `0` for empty text or before the label has a width. Unlike iOS, Release builds report it too and the count accounts for padding |
-| `ListView` | `constructor` | `works` | Virtualized Fenwick-tree AppKit list with `.list` and `.row` accessibility roles; the list reports its total row count and each row its index; scrollers always overlay the content |
+| `ListView` | `constructor` | `works` | Virtualized Fenwick-tree AppKit list with `.list` and `.row` accessibility roles; the list reports its row count and each row its position; scrollers always overlay the content. A row with an explicit extent of 0 along the scroll axis gets no cell until it has an extent again, and accessibility leaves it out of the row count and of the positions of the rows after it. One sync (a snapshot being applied, or the pass after a scroll or a layout change) renders at most 256 rows, starting with the rows around an anchored row or else the rows in view, and the rest follow on the next turns of the main run loop, which runs timers and can handle events in between; several syncs in one turn, such as two scrolls, each render up to 256. That is the only limit on rows in view: thousands of rows a fraction of a point tall each still get a cell, as does a self-sizing row whose content measures 0 |
 | `ListView` | `setHorizontal()` | `works` | Switches between vertical and horizontal scrolling; horizontal rows lay out left to right in every layout direction |
 | `ListView` | `setRefreshControl()` | `Mac equivalent` | Supports macOS trackpad overscroll pull-to-refresh firing `onRefresh` and displays a native `NSProgressIndicator` pill tinted with `tintColor`; a mouse wheel never refreshes; a list whose rows fit takes only a pull down from the top, and other swipes go to the enclosing scroll view |
 | `ListView` | `clearRefreshControl()` | `works` | Removes pull-to-refresh handler and indicator |
-| `ListView` | `setEstimatedItemSize()` | `works` | Sets estimated extent for unmeasured rows; rows shorter than the estimate still fill the viewport |
+| `ListView` | `setEstimatedItemSize()` | `works` | Sets estimated extent for unmeasured rows; rows shorter than the estimate still fill the viewport; throws `List estimatedItemSize must be a positive, finite number.`, as the JS `List` does, unless the size is finite and above 0 |
 | `ListView` | `setAnchorItemId()` | `works` | Keeps scroll position anchored to a specific item ID until the user scrolls; resting fingers on the trackpad without moving keep it |
 | `ListView` | `setContentPadding()` | `works` | Applies edge padding around list content |
 | `ListView` | `showsVerticalScrollIndicator` | `works` | Toggles vertical scroller |
 | `ListView` | `showsHorizontalScrollIndicator` | `works` | Toggles horizontal scroller |
-| `ListView` | `applySnapshot()` | `works` | Diffs items, recycles cells, and animates updates |
+| `ListView` | `applySnapshot()` | `works` | Diffs items, recycles cells, and animates updates; in an animated snapshot a row whose explicit extent goes from 0 to more fades in like an inserted row, and one whose extent goes to 0 fades out like a deleted row |
 | `ListView` | `clearDataSource()` | `works` | Clears all items and disconnects cell renderer |
 | `ListView` | `setOnScroll()` | `works` | Calls back synchronously with the clip view's origin as `contentOffset` each time it moves, like `scrollViewDidScroll` on iOS: wheel, trackpad, scroller drags, anchored jumps and programmatic scrolls; `undefined` removes the callback |
 | `MaskedView` | `constructor` | `works` | Masks child view layer with mask child's alpha channel; text and layout changes inside the mask redraw it once per layout pass |
@@ -335,7 +335,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `TextInput` | `blur()` | `works` | Resigns first responder |
 | `TextInput` | `addOnTextChangedListener()` | `works` | Emits text changes |
 | `TextInput` | `addOnSelectionChangedListener()` | `works` | Emits selection and marked-text changes |
-| `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits intrinsic content size invalidations |
+| `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits intrinsic content size invalidations. The input also lays its tree out itself before the next frame |
 | `View` | `constructor` | `works` | Flipped layer-backed `NSView` |
 | `View` | `parent` | `works` | Weak parent view reference |
 | `View` | `safeAreaInsets` | `works` | Reports `NSView.safeAreaInsets` |

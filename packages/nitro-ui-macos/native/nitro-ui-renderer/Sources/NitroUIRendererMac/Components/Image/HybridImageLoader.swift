@@ -212,6 +212,8 @@ final class HybridImageLoader: HybridImageLoaderSpec {
         imageView?.image = loaded.nsImage
       } catch {
         guard isCurrent() else { return }
+        // A view that keeps its bitmap on a hidden screen asks again when it returns.
+        imageView?.invalidateKeptContent()
         UIErrorHandler.report(error)
       }
     }

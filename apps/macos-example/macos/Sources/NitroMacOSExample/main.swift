@@ -29,7 +29,7 @@ final class ExampleAppDelegate: NitroUIAppDelegate {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
         runner.start()
       }
-    } else {
+    } else if Self.isTestRun == false {
       NSApp.activate(ignoringOtherApps: true)
     }
   }
@@ -41,7 +41,7 @@ struct NitroMacOSExampleMain {
   static func main() {
     let app = NSApplication.shared
     let isSelfTest = ProcessInfo.processInfo.environment["NITRO_MACOS_SELF_TEST"] == "1"
-    app.setActivationPolicy(isSelfTest ? .accessory : .regular)
+    app.setActivationPolicy(isSelfTest || NitroUIAppDelegate.isTestRun ? .accessory : .regular)
     let delegate = ExampleAppDelegate()
     app.delegate = delegate
     withExtendedLifetime(delegate) {

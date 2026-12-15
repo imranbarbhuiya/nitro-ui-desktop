@@ -19,20 +19,23 @@ extension SelfTestRunner {
     await runListScrollEventChecks(contentView: contentView)
 
     await resetListFixture(contentView: contentView)
+    // Last: its thin rows leave hundreds of cells in the list's pools.
+    await runListCollapsedRowChecks(window: window, contentView: contentView)
+    await resetListFixture(contentView: contentView)
   }
 
-  private func listMetrics(in contentView: NSView) -> NitroListMetrics? {
+  func listMetrics(in contentView: NSView) -> NitroListMetrics? {
     contentView.layoutSubtreeIfNeeded()
     return NitroListDiagnostics.inspect(in: contentView).first
   }
 
   /// The first list's bound rows, through the list's accessibility rows.
-  private func listRowViews(in contentView: NSView) -> [NSView] {
+  func listRowViews(in contentView: NSView) -> [NSView] {
     let list = allSubviews(in: contentView).first { $0.accessibilityRole() == .list }
     return (list?.accessibilityRows() ?? []).compactMap { $0 as? NSView }
   }
 
-  private func resetListFixture(contentView: NSView) async {
+  func resetListFixture(contentView: NSView) async {
     _ = evalJS("globalThis.__nitroListBridge.setAnchor(undefined, undefined); 'ok'")
     _ = evalJS("globalThis.__nitroListBridge.setEstimatedItemSize(56); 'ok'")
     _ = evalJS("globalThis.__nitroListBridge.loadBulk(60); 'ok'")
@@ -42,7 +45,7 @@ extension SelfTestRunner {
   }
 
   /// Every cell view in the document view is active, pooled, or fading out; anything else leaked.
-  private func cellAccounting(_ metrics: NitroListMetrics?) -> (balanced: Bool, detail: String) {
+  func cellAccounting(_ metrics: NitroListMetrics?) -> (balanced: Bool, detail: String) {
     guard let metrics else { return (false, "no list") }
     let tracked = metrics.activeCellCount + metrics.pooledCellCount + metrics.outgoingCellCount
     return (

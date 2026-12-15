@@ -35,6 +35,13 @@ set(HERMES_SLOW_DEBUG OFF CACHE BOOL "" FORCE)
 set(NITRO_HERMESC "\${NITRO_HERMES_COMPILERS}/hermesc.exe")
 set(NITRO_SHERMES "\${NITRO_HERMES_COMPILERS}/shermes.exe")
 set(IMPORT_HOST_COMPILERS "\${NITRO_WINDOWS}/cmake/ImportHostCompilers.cmake" CACHE FILEPATH "" FORCE)
+# Release with build --symbols <directory>: line tables for everything (no change to the code generated), for the
+# PDB the executable's link writes there.
+set(NITRO_SYMBOLS_DIRECTORY "" CACHE PATH "Release: where the executable's PDB goes, outside the output directory")
+if(NITRO_SYMBOLS_DIRECTORY AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+  string(APPEND CMAKE_C_FLAGS_RELEASE " -gline-tables-only -gcodeview")
+  string(APPEND CMAKE_CXX_FLAGS_RELEASE " -gline-tables-only -gcodeview")
+endif()
 # Hermes is compiled -O3 -DNDEBUG even in Debug builds, as on Android: a -O0 VM is too slow to develop with.
 set(NITRO_C_FLAGS_DEBUG "\${CMAKE_C_FLAGS_DEBUG}")
 set(NITRO_CXX_FLAGS_DEBUG "\${CMAKE_CXX_FLAGS_DEBUG}")
@@ -100,4 +107,30 @@ BEGIN
   END
 END
 "
+`;
+
+exports[`the Debug-only dev tools are built, linked and announced to the app in one Debug section 1`] = `
+"# ---------------------------------------------------------------------------- Debug only
+# NitroUI's dev tools (the dev bundle loader, error sheet and dev menu): built, linked and registered in Debug only, so
+# no Release build contains them. The build type is compared the way $<CONFIG:Debug> compares it, ignoring case, and
+# the app's sources see NITRO_WINDOWS_DEV_TOOLS exactly when this section is on, so what they include is always built.
+string(TOLOWER "\${CMAKE_BUILD_TYPE}" NITRO_BUILD_TYPE)
+if(NITRO_BUILD_TYPE STREQUAL "debug")
+  target_compile_definitions(NitroWindowsApp PRIVATE NITRO_WINDOWS_DEV_TOOLS)
+  nitro_windows_module(NitroUIDev "NitroUIDev")
+  target_include_directories(NitroUIDev PUBLIC "\${NITRO_WINDOWS}/nitro-ui-dev/include")
+  add_library(NitroWindowsDevUI STATIC
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevErrors.cpp"
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevHttp.cpp"
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevSession.cpp"
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/DevUI.cpp"
+    "\${NITRO_WINDOWS}/nitro-ui-dev/src/HybridDev.cpp")
+  add_dependencies(NitroWindowsDevUI NitroWinComponent)
+  target_include_directories(NitroWindowsDevUI PUBLIC "\${NITRO_WINDOWS}/nitro-ui-dev/src")
+  # The dev loader downloads bundles through the WinHTTP session and request policy fetch uses.
+  target_include_directories(NitroWindowsDevUI PRIVATE "\${NITRO_WINDOWS}/nitro-networking/src")
+  target_precompile_headers(NitroWindowsDevUI PRIVATE "\${NITRO_WINDOWS}/nitro-ui-renderer/src/WinUI.hpp")
+  target_link_libraries(NitroWindowsDevUI PUBLIC NitroWindowsUI NitroUIDev winhttp)
+  target_link_libraries(NitroWindowsApp PRIVATE NitroUIDev NitroWindowsDevUI)
+endif()"
 `;

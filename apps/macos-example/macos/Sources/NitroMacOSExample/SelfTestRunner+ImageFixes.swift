@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import ImageIO
 import NitroUIRenderer
@@ -259,10 +260,19 @@ extension SelfTestRunner {
 
   // MARK: - Decode timing
 
-  /// Shows a 6000x4500 JPEG through an `ImageLoader` and measures how long the main thread stays blocked until it
-  /// appears, view-sized and original-size; decoding it on the main thread costs well over 100 ms. Then checks that
-  /// with `decodeOnLoad` a full-size `loadImage()` decodes before it resolves, without blocking the main thread, both
-  /// for encoded bytes and for an `Image` loaded from a file.
+  /// Shows a 6000x4500 JPEG through an `ImageLoader`, view-sized and original-size, and checks that the main thread
+  /// stays free while it decodes; decoding it on the main thread blocks for well over 100 ms. Then checks that with
+  /// `decodeOnLoad` a full-size `loadImage()` decodes before it resolves, off the main thread, both for encoded bytes
+  /// and for an `Image` loaded from a file.
+  ///
+  /// Nothing here compares wall-clock durations: a busy machine, or a main thread held up by something else,
+  /// stretches those at random. The checks count what got done meanwhile instead, which such delays only shrink:
+  /// - how many other blocks the main queue ran while the image decoded, against how many it runs when idle in
+  ///   the same conditions: a few percent when the decode holds the main thread, about as many when it does not,
+  /// - how many loads without `decodeOnLoad` finished while two with it ran back to back: about two when nothing
+  ///   is decoded up front, dozens or hundreds when it is,
+  /// and they bound the main thread's CPU time, which stands still while the thread waits or another process has
+  /// the core.
   private func runImageDecodeTimingChecks(window: NSWindow, contentView: NSView) async {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent("nitro-decode-timing.jpg").path
     guard writeNoiseJPEG(width: 6000, height: 4500, to: path) else {
@@ -270,124 +280,205 @@ extension SelfTestRunner {
       return
     }
     defer { try? FileManager.default.removeItem(atPath: path) }
-    // Core Animation copies an original-size bitmap on the main thread when it commits the layer, decoded or not,
-    // so the display stall cannot show `decodeOnLoad`. The load itself can: it pays for the decode, off main.
-    let decodesUpFront = { (timing: (decodeOnLoadMs: Int, lazyMs: Int, longestStallMs: Double)) -> Bool in
-      timing.lazyMs >= 0 && timing.decodeOnLoadMs - timing.lazyMs > 30 && timing.longestStallMs < 40
-    }
-    // Timings are wall-clock on a possibly busy machine: each measurement gets up to three attempts. Load from other
-    // processes varies between attempts, while decoding on the main thread adds over 100 ms to every one.
+    // Each measurement gets up to three attempts. Work left over from earlier checks can land in one of them, and
+    // a main thread held up for most of a decode leaves little room for anything else; a decode on the main thread,
+    // or none before the load resolves, shows in every attempt.
     let attempts = 3
     let prepared = evalJS("globalThis.__nitroImageBridge.prepare('\(path)')") ?? "nil"
-    var loads = await timeFullSizeLoads(imagePath: nil)
-    for _ in 1 ..< attempts where !decodesUpFront(loads) {
-      loads = await timeFullSizeLoads(imagePath: nil)
+    var loads = await raceFullSizeLoads(imagePath: nil)
+    for _ in 1 ..< attempts where !loads.decodesUpFront {
+      loads = await raceFullSizeLoads(imagePath: nil)
     }
-    var imageLoads = await timeFullSizeLoads(imagePath: path)
-    for _ in 1 ..< attempts where !decodesUpFront(imageLoads) {
-      imageLoads = await timeFullSizeLoads(imagePath: path)
+    var imageLoads = await raceFullSizeLoads(imagePath: path)
+    for _ in 1 ..< attempts where !imageLoads.decodesUpFront {
+      imageLoads = await raceFullSizeLoads(imagePath: path)
     }
     var lines: [String] = ["prepare=\(prepared)"]
-    var stalls: [String: Double] = [:]
+    var viewDecodesOffMain = false
     var shown: [String: Bool] = [:]
     for (name, decodeSize) in [("view", "view"), ("original", "original")] {
       for attempt in 1 ... (name == "view" ? attempts : 1) {
         _ = evalJS("globalThis.__nitroImageBridge.hide(); 'ok'")
-        await sleepMs(200)
-        // The first gap includes `show()` itself; later gaps exclude the view lookup below.
+        let hidden = await waitUntil { self.imageView(captioned: "timed JPEG", in: contentView) == nil }
+        let mainQueue = MainQueueTurnCounter()
+        // The first stretch includes `show()` itself; later ones exclude the view lookup below.
         let start = CACurrentMediaTime()
-        var before = start
+        var before = Self.mainThreadCPUSeconds()
         _ = evalJS("globalThis.__nitroImageBridge.show('\(decodeSize)', true); 'ok'")
-        var longestStall = 0.0
+        var longestBurst = 0.0
+        var requested: (at: Double, turns: Int)?
+        var loaded: (seconds: Double, turns: Int)?
+        var turnsWhenShown = 0
         var shownAt: Double?
         var settleUntil = start + 8
         while CACurrentMediaTime() < settleUntil {
           await sleepMs(1)
-          longestStall = max(longestStall, CACurrentMediaTime() - before - 0.001)
-          defer { before = CACurrentMediaTime() }
-          if shownAt == nil,
-             let view = imageView(captioned: "timed JPEG", in: contentView),
-             collectLayers(view.layer).contains(where: { $0.contents != nil }) {
+          longestBurst = max(longestBurst, Self.mainThreadCPUSeconds() - before)
+          defer { before = Self.mainThreadCPUSeconds() }
+          guard shownAt == nil, let view = imageView(captioned: "timed JPEG", in: contentView) else { continue }
+          // The view asks its loader for the image once it has a size.
+          if requested == nil, view.bounds.width > 0, view.bounds.height > 0 {
+            requested = (CACurrentMediaTime(), mainQueue.turns)
+          }
+          if collectLayers(view.layer).contains(where: { $0.contents != nil }) {
             shownAt = CACurrentMediaTime()
+            turnsWhenShown = mainQueue.turns
+            loaded = requested.map { (CACurrentMediaTime() - $0.at, mainQueue.turns - $0.turns) }
             // Keep sampling: Core Animation decodes lazy images when it commits the frame.
             settleUntil = CACurrentMediaTime() + 0.5
           }
         }
-        stalls[name] = longestStall * 1000
-        shown[name] = shownAt != nil
+        mainQueue.stop()
+        // The pace the main queue kept once the image was up and nothing else was going on, which a busy machine
+        // or a held-up main thread slows as much as it slowed the queue during the load.
+        var share = 0.0
+        if let loaded, loaded.seconds > 0, let shownAt, mainQueue.turns > turnsWhenShown {
+          let idlePace = Double(mainQueue.turns - turnsWhenShown) / (CACurrentMediaTime() - shownAt)
+          share = Double(loaded.turns) / (idlePace * loaded.seconds)
+        }
+        let burstMs = longestBurst * 1000
+        shown[name] = hidden && shownAt != nil
         let shownMs = shownAt.map { String(format: "%.0f", ($0 - start) * 1000) } ?? "never"
         lines.append(String(
-          format: "%@ (attempt %d): shown after %@ ms, longest main-thread stall %.1f ms",
-          name, attempt, shownMs, longestStall * 1000
+          format: "%@ (attempt %d): shown after %@ ms, main queue ran %d other blocks while it loaded (%.2f of its idle pace), longest main-thread burst %.1f ms CPU%@",
+          name, attempt, shownMs, loaded?.turns ?? 0, share, burstMs, hidden ? "" : ", previous image never left"
         ))
-        if shownAt != nil && longestStall * 1000 < 40 { break }
+        // Core Animation copies an original-size bitmap on the main thread when it commits the layer, decoded or
+        // not, so only the view-sized image has to leave the main thread alone.
+        guard name == "view" else { continue }
+        viewDecodesOffMain = shown[name] == true && share >= Self.minimumMainQueueShare && burstMs < 40
+        if viewDecodesOffMain { break }
       }
     }
     _ = evalJS("globalThis.__nitroImageBridge.hide(); 'ok'")
-    for (name, timing) in [("bytes", loads), ("Image", imageLoads)] {
+    for (name, race) in [("bytes", loads), ("Image", imageLoads)] {
       lines.append(String(
-        format: "full-size loadImage of %@: decodeOnLoad=%d ms, without=%d ms, longest main-thread stall %.1f ms",
-        name, timing.decodeOnLoadMs, timing.lazyMs, timing.longestStallMs
+        format: "full-size loadImage of %@: %d of %d loads without decodeOnLoad finished while 2 with it ran (%@ ms), longest main-thread burst %.1f ms CPU",
+        name, race.lazyLoadsFinished, FullSizeLoadRace.minimumLazyLoads,
+        race.decodeOnLoadWallMs.map(String.init).joined(separator: ", "), race.longestMainBurstMs
       ))
     }
     let detail = lines.joined(separator: "; ")
     print("NITRO_IMAGE_DECODE_TIMING: \(detail)")
-    record(
-      "imageFixes.decodeTiming.viewSized",
-      passed: shown["view"] == true && (stalls["view"] ?? .infinity) < 40,
-      detail: detail
-    )
+    record("imageFixes.decodeTiming.viewSized", passed: viewDecodesOffMain, detail: detail)
     record(
       "imageFixes.decodeTiming.originalDecodeOnLoad",
-      passed: shown["original"] == true && decodesUpFront(loads),
+      passed: shown["original"] == true && loads.decodesUpFront,
       detail: detail
     )
-    record(
-      "imageFixes.decodeTiming.imageSourceDecodeOnLoad",
-      passed: decodesUpFront(imageLoads),
-      detail: detail
-    )
+    record("imageFixes.decodeTiming.imageSourceDecodeOnLoad", passed: imageLoads.decodesUpFront, detail: detail)
   }
 
-  /// How long a full-size `loadImage()` takes with and without `decodeOnLoad`, and the longest main-thread stall
-  /// while both run. Loads the prepared bytes, or an `Image` loaded from `imagePath` before timing starts.
-  private func timeFullSizeLoads(imagePath: String?) async -> (decodeOnLoadMs: Int, lazyMs: Int, longestStallMs: Double) {
+  /// How much of its idle pace the main queue must keep between an image view asking for its image and showing
+  /// it. A decode that holds the main thread, working or waiting, leaves the queue a few milliseconds before it
+  /// starts, a few percent of the pace; a decode elsewhere leaves it about all of it.
+  private static let minimumMainQueueShare = 0.2
+
+  /// Counts blocks the main queue runs, by re-enqueueing one as fast as the queue takes it. The count only grows
+  /// while the main thread is free, however long it is held up in between.
+  @MainActor
+  private final class MainQueueTurnCounter {
+    private(set) var turns = 0
+    private var running = true
+
+    init() {
+      turn()
+    }
+
+    func stop() {
+      running = false
+    }
+
+    private func turn() {
+      guard running else { return }
+      turns += 1
+      DispatchQueue.main.async { self.turn() }
+    }
+  }
+
+  /// Two full-size `loadImage()` calls with `decodeOnLoad`, one after the other, raced against loads without it.
+  private struct FullSizeLoadRace {
+    /// Both loads with `decodeOnLoad` resolved.
+    var completed = false
+    /// Loads without `decodeOnLoad` that resolved before the second load with it did, up to `minimumLazyLoads`.
+    var lazyLoadsFinished = 0
+    /// What JS measured for the loads with `decodeOnLoad` using `Date.now()`, for the report only.
+    var decodeOnLoadWallMs: [Int] = []
+    /// The longest stretch of CPU time the main thread spent between two turns of its queue during the race.
+    var longestMainBurstMs = 0.0
+
+    /// Without a decode up front both kinds of load do the same work, so about two of one finish during two of
+    /// the other, and a decode on the main thread keeps the others from finishing as well. Decoded elsewhere, it
+    /// leaves time for hundreds, and still for dozens when the main thread is held up most of the time. The race
+    /// stops counting here: every load holds a copy of the image file, and hundreds of them use up the JS heap.
+    static let minimumLazyLoads = 5
+
+    var decodesUpFront: Bool {
+      completed && lazyLoadsFinished >= Self.minimumLazyLoads && longestMainBurstMs < 40
+    }
+  }
+
+  /// CPU time the calling thread has used. It stands still while the thread sleeps, waits or is preempted.
+  private static func mainThreadCPUSeconds() -> Double {
+    Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000_000
+  }
+
+  /// Runs two full-size `loadImage()` calls with `decodeOnLoad` back to back and counts the loads without it that
+  /// finish meanwhile, up to `minimumLazyLoads`. Loads the prepared bytes, or an `Image` loaded from `imagePath`
+  /// before the race starts.
+  private func raceFullSizeLoads(imagePath: String?) async -> FullSizeLoadRace {
     if let imagePath {
       _ = evalJS("globalThis.__nitroImageBridge.prepareImages('\(imagePath)'); 'ok'")
     }
     let fromImage = imagePath != nil
-    var before = CACurrentMediaTime()
+    var race = FullSizeLoadRace()
+    var before = Self.mainThreadCPUSeconds()
+    // `timeLoad` reports -1 when nothing was prepared to load.
     let started = evalJS(
       """
       (() => {
         const bridge = globalThis.__nitroImageBridge
-        const state = {}
-        globalThis.__nitroLoadTimes = state
-        bridge.timeLoad(true, \(fromImage))
-          .then((prepared) => { state.prepared = prepared; return bridge.timeLoad(false, \(fromImage)) })
-          .then((lazy) => { state.lazy = lazy }, (error) => { state.error = String(error) })
+        const state = { decodeOnLoad: [], lazy: 0, racing: true, lazyStopped: false }
+        globalThis.__nitroLoadRace = state
+        const load = async (decodeOnLoad) => {
+          const ms = await bridge.timeLoad(decodeOnLoad, \(fromImage))
+          if (ms < 0) throw new Error('nothing prepared to load')
+          return ms
+        }
+        const failed = (error) => { state.error = String(error); state.racing = false }
+        const decoding = async () => {
+          for (let i = 0; i < 2; i += 1) state.decodeOnLoad.push(await load(true))
+          state.racing = false
+        }
+        const lazy = async () => {
+          while (state.racing && state.lazy < \(FullSizeLoadRace.minimumLazyLoads)) {
+            await load(false)
+            if (state.racing) state.lazy += 1
+          }
+        }
+        decoding().catch(failed)
+        lazy().catch(failed).then(() => { state.lazyStopped = true })
         return 'ok'
       })()
       """
     )
-    var times: [String: Int] = [:]
-    var longestStall = 0.0
+    defer { _ = evalJS("globalThis.__nitroLoadRace = undefined; 'ok'") }
     let deadline = CACurrentMediaTime() + 10
     while started == "ok", CACurrentMediaTime() < deadline {
       await sleepMs(1)
-      longestStall = max(longestStall, CACurrentMediaTime() - before - 0.001)
-      defer { before = CACurrentMediaTime() }
-      guard let raw = evalJS("JSON.stringify(globalThis.__nitroLoadTimes)"),
+      race.longestMainBurstMs = max(race.longestMainBurstMs, (Self.mainThreadCPUSeconds() - before) * 1000)
+      defer { before = Self.mainThreadCPUSeconds() }
+      guard let raw = evalJS("JSON.stringify(globalThis.__nitroLoadRace)"),
             let data = raw.data(using: .utf8),
             let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-      if parsed["error"] != nil { break }
-      if let prepared = parsed["prepared"] as? Int, let lazy = parsed["lazy"] as? Int {
-        times = ["prepared": prepared, "lazy": lazy]
-        break
-      }
+      // Wait for the last load without `decodeOnLoad` too, so it does not run into the next measurement.
+      guard parsed["racing"] as? Bool == false, parsed["lazyStopped"] as? Bool == true else { continue }
+      race.decodeOnLoadWallMs = parsed["decodeOnLoad"] as? [Int] ?? []
+      race.lazyLoadsFinished = parsed["lazy"] as? Int ?? 0
+      race.completed = parsed["error"] == nil && race.decodeOnLoadWallMs.count == 2
+      break
     }
-    _ = evalJS("globalThis.__nitroLoadTimes = undefined; 'ok'")
-    return (times["prepared"] ?? -1, times["lazy"] ?? -1, longestStall * 1000)
+    return race
   }
 
   // MARK: - Liquid Glass

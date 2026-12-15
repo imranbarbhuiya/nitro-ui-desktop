@@ -25,6 +25,16 @@ const UPSTREAM_PACKAGES = [
   'nitro-hermes',
   'nitro-ui-layout',
   'nitro-ui-layout-starlight',
+  'nitro-ui-harness',
+] as const
+
+/** What `nitro-ui-macos test` calls or relies on: the host's options, how it finds files, and how the app side launches and reloads. */
+const HARNESS_FILES = [
+  'src/host/index.ts',
+  'src/host/runHarness.ts',
+  'src/host/findTestFiles.ts',
+  'src/host/server.ts',
+  'src/runner.ts',
 ] as const
 
 const OVERRIDDEN_BUNDLER_FILES = [
@@ -443,6 +453,7 @@ async function main(): Promise<void> {
     const iosCounterpartChanges: string[] = []
     const packageSwiftChanges: string[] = []
     const bundlerOverrideChanges: string[] = []
+    const harnessChanges: string[] = []
 
     for (let i = 0; i < UPSTREAM_PACKAGES.length; i += 1) {
       const pkgName = UPSTREAM_PACKAGES[i]
@@ -521,6 +532,13 @@ async function main(): Promise<void> {
         )
         bundlerOverrideChanges.push(...formatDiff(pkgName, bundlerDiff))
       }
+
+      // 7. Harness files the test command depends on
+      if (pkgName === 'nitro-ui-harness') {
+        const harnessSet = new Set<string>(HARNESS_FILES)
+        const harnessDiff = await diffFilteredFiles(basePkg.directory, targetPkg.directory, (file) => harnessSet.has(file))
+        harnessChanges.push(...formatDiff(pkgName, harnessDiff))
+      }
     }
 
     const printSection = (title: string, items: string[]): void => {
@@ -541,6 +559,7 @@ async function main(): Promise<void> {
     printSection('Upstream iOS Swift changes (with Mac counterparts)', iosCounterpartChanges)
     printSection('Package.swift manifest changes', packageSwiftChanges)
     printSection('Overridden bundler file changes (inlinePlatform.ts, dev.ts, release.ts)', bundlerOverrideChanges)
+    printSection('Harness file changes (host and runner used by `nitro-ui-macos test`)', harnessChanges)
 
     const totalChanges =
       packageChanges.length +
@@ -549,7 +568,8 @@ async function main(): Promise<void> {
       sharedNativeChanges.length +
       iosCounterpartChanges.length +
       packageSwiftChanges.length +
-      bundlerOverrideChanges.length
+      bundlerOverrideChanges.length +
+      harnessChanges.length
 
     console.log(`\nSummary: ${totalChanges} relevant upstream change(s) between ${baseVersion} and ${targetVersion}.`)
     if (totalChanges > 0) {

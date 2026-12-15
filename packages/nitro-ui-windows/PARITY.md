@@ -1,6 +1,6 @@
-# NitroUI 0.5.0 Windows Feature Parity (preview)
+# NitroUI 0.6.1 Windows Feature Parity (preview)
 
-A starter matrix: every member of every Nitrogen spec in NitroUI `0.5.0` (the same list as the [macOS matrix](../nitro-ui-macos/PARITY.md)) and what `nitro-ui-windows` does with it. Classes without a Windows implementation are generated stubs whose members throw `<Class>.<member> is not implemented on Windows yet`.
+A starter matrix: every member of every Nitrogen spec in NitroUI `0.6.1` (the same list as the [macOS matrix](../nitro-ui-macos/PARITY.md)) and what `nitro-ui-windows` does with it. Classes without a Windows implementation are generated stubs whose members throw `<Class>.<member> is not implemented on Windows yet`.
 
 Status legend:
 - `works`: matches iOS behavior on Windows
@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 159 `works`, 8 `Windows equivalent`, 120 `missing`, 22 `partial`, 16 `no-op by design`.
+Totals: 262 `works`, 31 `Windows equivalent`, 0 `missing`, 14 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -74,65 +74,65 @@ Totals: 159 `works`, 8 `Windows equivalent`, 120 `missing`, 22 `partial`, 16 `no
 | --- | --- | --- |
 | `JSRuntime` | `Windows equivalent` | `native/nitro-ui-runtime`: Hermes (static VM, no Intl) with the Static Hermes framework unit compiled into Release executables |
 | App host | `Windows equivalent` | `native/host/main.cpp`: an unpackaged WinUI 3 app (Windows App SDK bootstrapper, `Application` and `Window` in code, `XamlControlsResources`, no `resources.pri`) that tears the runtime down on the UI thread |
-| JS globals (`console`, `URL`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed by the upstream `nitro-ui-runtime` JS entry; `fetch` and `WebSocket` need `nitro-networking`, which is stubbed |
+| JS globals (`console`, `URL`, timers, `requestAnimationFrame`, `performance`, microtasks) | `works` | Installed by the upstream `nitro-ui-runtime` JS entry; `fetch`, `Headers`, `AbortController` and `ReadableStream` come from `nitro-networking` (below) |
 
 ## nitro-networking
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `FetchCancellation` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `FetchCancellation` | `cancelled` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `FetchCancellation` | `cancel()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Networking` | `static fetch()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `headers` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `headerEntries` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `status` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `ok` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `statusText` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `url` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `redirected` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `type` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `bodyUsed` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `arrayBuffer()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `json()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `text()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `readBodyChunk()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Response` | `cancelBody()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `send()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `close()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `addOnOpenedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `addOnMessageReceivedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `addOnClosedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `WebSocket` | `addOnErrorListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `FetchCancellation` | `constructor` | `works` | A token passed to `Networking.fetch`; JS's `AbortController` uses it |
+| `FetchCancellation` | `cancelled` | `works` | True once `cancel()` ran |
+| `FetchCancellation` | `cancel()` | `works` | Closes the WinHTTP request at once (the server sees the connection go), rejects a pending fetch with the cancellation error and ends its body; later fetches with the token reject at once |
+| `Networking` | `static fetch()` | `works` | WinHTTP on a worker thread: the system proxy settings (automatic proxy), the Windows certificate store, TLS 1.2 and 1.3 only (whatever older versions the system allows), HTTP/2 where the server offers it, gzip and deflate decoded by WinHTTP (which takes `Content-Encoding` and `Content-Length` out of the headers; iOS keeps them), 60 s timeouts as URLSession's default. WinHTTP never answers an authentication challenge: the user's Windows credentials (NTLM, Negotiate) go to no server, and a 401 reaches JS; an authenticating proxy answers 407, which reaches JS as well, so a proxy that needs a logon cannot be used yet. Redirects are followed by the implementation, with fetch's method and body rules (301/302 POST and 303 become GET), credentials dropped across origins (below), and a redirect from https to http refused (upstream follows it). WinHTTP keeps and sends cookies unless `handleCookies` is false. URLs are checked and percent-encoded before WinHTTP sees them; a URL with credentials (`user:password@`) rejects, as the fetch standard says (upstream hands them to URLSession and Cronet for HTTP authentication). `Content-Length`, `Transfer-Encoding` and `Host` from JS are dropped: WinHTTP writes them, as URLSession and Cronet do. A header name that is not an HTTP token (a space, a tab, a separator) and a header WinHTTP refuses (such as a 70,000-character value) reject the fetch with its name; non-ASCII values go out in the app's code page, UTF-8 in Nitro UI apps, as Cronet sends them. A body read whole is at most 2 GiB (upstream's Android limit): a bigger one rejects with "Response body too large."; a FormData body is held to the same limit, its files together, and rejects with "FormData file too large: <uri>". FormData files come from http(s) URLs, `file:` URLs and full paths on a local drive, and must be disk files; UNC and device paths (`\\server\share`, `\\.\`, `\\?\`) and device names (`C:\COM1`) are refused, where upstream reads any absolute path or file URL. `Authorization`, `Proxy-Authorization` and `Cookie` are dropped on a redirect to another origin. Errors carry URLSession's messages for the common cases (with WinHTTP's code for TLS failures), otherwise WinHTTP's message and code. The reload and the exit cancel requests still running, every promise settles once, and a request started while a runtime is being torn down rejects at once. Known limit: one thread per request, with no cap on how many run at once |
+| `Response` | `headers` | `works` | Names lowercased; a field sent more than once is joined with `, ` |
+| `Response` | `headerEntries` | `works` | Every header line in arrival order, each Set-Cookie line on its own |
+| `Response` | `status` | `works` | From WinHTTP's status line |
+| `Response` | `ok` | `works` | Status 200-299 |
+| `Response` | `statusText` | `works` | Empty, as on iOS and Android |
+| `Response` | `url` | `works` | The final URL after redirects, with the request's fragment (kept across a redirect whose `Location` has none), as Cronet and the fetch standard keep it |
+| `Response` | `redirected` | `works` | Whether a redirect was followed |
+| `Response` | `type` | `works` | `basic`, as upstream |
+| `Response` | `bodyUsed` | `works` | Set by the first read. Upstream's JS `Response` rejects a second read; the native one resolves every whole read with the same bytes, as upstream's does (its `clone()` relies on it) |
+| `Response` | `arrayBuffer()` | `works` | The whole body, byte-exact |
+| `Response` | `json()` | `works` | The body as UTF-8 (a leading BOM skipped), parsed when it reaches JS |
+| `Response` | `text()` | `works` | Decoded in the Content-Type's charset when Windows has a code page for it, otherwise UTF-8; invalid UTF-8 becomes U+FFFD |
+| `Response` | `readBodyChunk()` | `works` | Chunks as they arrive; the worker stops reading while 1 MiB is unread (backpressure), as Android does. A connection that drops before a chunked body ends rejects the read, as Android does (iOS ends the stream) |
+| `Response` | `cancelBody()` | `works` | Closes the request at once and drops what is unread |
+| `WebSocket` | `constructor` | `works` | WinHTTP's WebSocket client (`WinHttpWebSocketCompleteUpgrade`), `ws:` and `wss:` (IPv6 literals included) through the system proxy and certificate store, with fetch's TLS versions and without automatic authentication; any other URL, or one with credentials, throws. The handshake does not follow redirects: a 3xx fails it with its status. Timeouts apply to the handshake only: an open socket may stay idle for as long as both ends want. State as upstream's Android `WebSocketState`; one worker connects and receives, a second sends (two threads per socket, no cap). The reload and the exit close sockets still open |
+| `WebSocket` | `send()` | `works` | Text or binary frames, in order, from a send worker; sends made while connecting wait for the open; rejects once the socket closed |
+| `WebSocket` | `close()` | `works` | Sends a close frame with status 1000 and drops the connection if the close has not finished 2 s later, also while a send is blocked on a peer that stopped reading; pending sends reject and the listeners are released |
+| `WebSocket` | `addOnOpenedListener()` | `works` | Called on the UI (JS) thread; a listener added late hears about a socket that already opened, as on Android |
+| `WebSocket` | `addOnMessageReceivedListener()` | `works` | Text as strings, binary as ArrayBuffers; messages that arrive before a listener exists are kept (up to 64 messages or 1 MiB, as upstream) and delivered to the first one; a message over the limit closes the socket with 1009. A message is at most 16 MiB: a bigger one closes the socket with 1009 and an error (iOS's `URLSessionWebSocketTask` allows 1 MiB by default) |
+| `WebSocket` | `addOnClosedListener()` | `works` | Called once when the socket is done (closed by either side, or failed), after any error listener |
+| `WebSocket` | `addOnErrorListener()` | `works` | Called once, before the closed listeners, for a failed handshake, a dropped connection, a receive buffer overflow or a message over 16 MiB; WinHTTP errors are mapped as for fetch |
 
 ## nitro-ui-dev
 
-No dev tools on Windows yet: Debug builds load `main.js` from next to the executable and have no dev server, dev menu or error overlay.
+Debug builds load the dev client and the app from the dev server `nitro-ui-windows start` runs (on 127.0.0.1 only); Release builds have none of this (`check:release` verifies it). Ctrl+R reloads, Ctrl+D opens the dev menu and Ctrl+Shift+D changes the server, where macOS uses Cmd.
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `DevBundles` | `static getServerURL()` | `missing` | Not on Windows yet |
-| `DevBundles` | `static isSavedBundle()` | `missing` | Not on Windows yet |
-| `DevBundles` | `static hasAppBundle()` | `missing` | Not on Windows yet |
-| `DevBundles` | `static showLauncher()` | `missing` | Not on Windows yet |
-| `DevBundles` | `static openAfterRestart()` | `missing` | Not on Windows yet |
-| `DevBundles` | `static hideLauncher()` | `missing` | Not on Windows yet |
-| `DevErrors` | `static setOnReload()` | `missing` | Not on Windows yet |
-| `DevErrors` | `static configure()` | `missing` | Not on Windows yet |
-| `DevErrors` | `static show()` | `missing` | Not on Windows yet |
-| `DevErrors` | `static hide()` | `missing` | Not on Windows yet |
-| `DevErrors` | `static showBuildError()` | `missing` | Not on Windows yet |
-| `DevErrors` | `static hideBuildError()` | `missing` | Not on Windows yet |
-| `DevLoadingView` | `static showReload()` | `missing` | Not on Windows yet |
-| `DevLoadingView` | `static showRefresh()` | `missing` | Not on Windows yet |
-| `DevLoadingView` | `static hide()` | `missing` | Not on Windows yet |
-| `DevMenu` | `static setOnSwitchServer()` | `missing` | Not on Windows yet |
-| `DevMenu` | `static setConnected()` | `missing` | Not on Windows yet |
-| `DevMenu` | `static toggle()` | `missing` | Not on Windows yet |
-| `DevMenu` | `static hide()` | `missing` | Not on Windows yet |
-| `DevToast` | `static show()` | `missing` | Not on Windows yet |
-| `DevToast` | `static hide()` | `missing` | Not on Windows yet |
+| `DevBundles` | `static getServerURL()` | `Windows equivalent` | The server this launch loads from: `-NitroUIDevServerURL <url>` or `NITRO_DEV_SERVER_URL`, else the last server an app ran from, else `http://127.0.0.1:8081`, or the one picked in the launcher. A server is remembered once the app it served ran: not one that answered with a build error or whose bundle failed to run, not when a saved bundle was picked (that leaves the remembered server as it was), and not in a test run (`-NitroUITestRun YES`). No network discovery (macOS browses Bonjour): the launcher takes an address |
+| `DevBundles` | `static isSavedBundle()` | `works` | Whether the running bundle is the one saved for that server (`%LOCALAPPDATA%\NitroUI\<app>\Dev`), opened while the server could not be reached |
+| `DevBundles` | `static hasAppBundle()` | `works` | Whether `app.js` ran in this session: false while the server reports a build error |
+| `DevBundles` | `static showLauncher()` | `Windows equivalent` | A WinUI window: an address box with Connect, the saved bundles with their server, date and size, and Close; closing it while no app is loaded quits |
+| `DevBundles` | `static openAfterRestart()` | `works` | The next reload loads from that server (or its saved bundle); throws for anything but an http or https URL |
+| `DevBundles` | `static hideLauncher()` | `works` | Closes the launcher window |
+| `DevErrors` | `static setOnReload()` | `works` | Called by Ctrl+R and the error sheet's Reload |
+| `DevErrors` | `static configure()` | `works` | The server `/symbolicate` and `/open-in-editor` go to; throws for anything but an http or https URL |
+| `DevErrors` | `static show()` | `Windows equivalent` | A sheet over the window: the symbolicated message, the source excerpt highlighted as the dev server sends it, the call stack (internal frames behind a toggle), Open in editor through the server, Copy, Dismiss, and paging between errors; warnings and dismissed errors wait in a banner at the bottom. Escape dismisses it |
+| `DevErrors` | `static hide()` | `works` | Removes the sheet and the banner |
+| `DevErrors` | `static showBuildError()` | `Windows equivalent` | A blocking sheet with the compiler's message, the excerpt and Reload, until the bundler recovers |
+| `DevErrors` | `static hideBuildError()` | `works` | Removes the blocking sheet |
+| `DevLoadingView` | `static showReload()` | `Windows equivalent` | A pill at the top of the window with a progress ring, "Loading bundle…" |
+| `DevLoadingView` | `static showRefresh()` | `Windows equivalent` | The same pill, "Refreshing…", during Fast Refresh |
+| `DevLoadingView` | `static hide()` | `works` | Removes the pill |
+| `DevMenu` | `static setOnSwitchServer()` | `works` | Called by Change dev server and Ctrl+Shift+D |
+| `DevMenu` | `static setConnected()` | `works` | The menu's connection line |
+| `DevMenu` | `static toggle()` | `Windows equivalent` | A card over the window (Ctrl+D): the connection, the server, Reload, Change dev server, Copy server URL and Close; the keyboard focus goes into it, and Escape closes it |
+| `DevMenu` | `static hide()` | `works` | Closes the menu |
+| `DevToast` | `static show()` | `Windows equivalent` | A pill at the top of the window, a button when `onPress` is given; the SF Symbol names the dev client uses map to Segoe Fluent Icons, any other to a generic one |
+| `DevToast` | `static hide()` | `works` | Removes the pill |
 
 ## nitro-ui-glass
 
@@ -154,49 +154,49 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
 | `NavigationScreen` | `constructor` | `works` | Owns a `HybridViewController` and paints the Windows window background for the theme |
-| `NavigationScreen` | `viewController` | `works` | Sized by the tab content area |
-| `NavigationScreen` | `headerShown` | `partial` | Stored: no stack header on Windows yet |
-| `NavigationScreen` | `presentation` | `partial` | Stored: no stack or modal presentation on Windows yet |
+| `NavigationScreen` | `viewController` | `works` | Sized by the tab or stack content area, or by the sheet of a modal screen; shown as the screen, so its key listeners hear keys while the screen shows and it can `present()` |
+| `NavigationScreen` | `headerShown` | `works` | Shows or hides the stack's navigation bar for the top screen, and a modal screen's sheet header (title and Close button) |
+| `NavigationScreen` | `presentation` | `Windows equivalent` | `card` pushes the screen on the stack; `modal` shows it in a sheet over the window (see `ViewController.present()`), each modal over the one before |
 | `NavigationScreen` | `onAndroidBackPress` | `no-op by design` | Android-only |
 | `NavigationScreen` | `androidBackTransition` | `no-op by design` | Android-only |
-| `NavigationScreen` | `title` | `works` | The tab title |
-| `NavigationScreen` | `headerTintColor` | `partial` | Stored: no stack header on Windows yet |
-| `NavigationScreen` | `sharedElementId` | `partial` | Stored: no shared element transitions on Windows yet |
+| `NavigationScreen` | `title` | `works` | The tab title, the stack's navigation bar title, and a sheet's header title and UI Automation name |
+| `NavigationScreen` | `headerTintColor` | `works` | The navigation bar's title and Back button color, and a sheet header's; unset, the theme's |
+| `NavigationScreen` | `sharedElementId` | `works` | On a stack, pushing or popping this screen moves the `SharedElement` with this ID from where it is on one screen to where it is on the other (Translation and Scale, 0.24 s), and the screens change at once as on macOS; without animation effects nothing moves. Known limit: to find where the element lands, a push or a pop lays the screen that comes in out at once (XAML's `UpdateLayout`); one started inside a React commit (from an effect) runs that layout inside the commit, and a list on that screen whose own size changes in it binds rows and calls `onScroll` there, where React refuses to render: a row it refused is blank or shows its old content until the list binds it again, on a later turn |
 | `NavigationScreen` | `tabBarImage` | `partial` | Stored; the tab bar shows titles only |
 | `NavigationScreen` | `tabBarSFSymbol` | `no-op by design` | iOS-only |
 | `NavigationScreen` | `tabBarBadge` | `Windows equivalent` | Shown after the tab title, as `Title (badge)` |
-| `NavigationScreen` | `sheetAllowedDetents` | `partial` | Stored: no sheets on Windows yet |
-| `NavigationScreen` | `sheetInitialDetentIndex` | `partial` | Stored: no sheets on Windows yet |
-| `NavigationScreen` | `sheetGrabberVisible` | `partial` | Stored: no sheets on Windows yet |
-| `NavigationScreen` | `sheetCornerRadius` | `partial` | Stored: no sheets on Windows yet |
-| `NavigationSharedElement` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSharedElement` | `sharedElementId` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `attachTo()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `removeFromParent()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `isCollapsed` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `addOnCollapsedChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `addOnPopListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `restoreScreens()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `prefersCollapsed` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `preferredDisplayMode` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `displayMode` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `addOnDisplayModeChangedListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `showSidebar()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `hideSidebar()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `preferredSplitBehavior` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `showsSidebarToggle` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `preferredSidebarWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `minimumSidebarWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `maximumSidebarWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `inspectorVisible` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `addOnInspectorHiddenListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `preferredInspectorWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationSplit` | `minimumDetailWidth` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationStack` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationStack` | `attachTo()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationStack` | `removeFromParent()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `NavigationStack` | `addOnPopListener()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `NavigationScreen` | `sheetAllowedDetents` | `partial` | The sheet opens at the initial detent's height (a fraction of the window's, at most the window's less 24 points) and follows the window's size; it cannot be dragged to another detent |
+| `NavigationScreen` | `sheetInitialDetentIndex` | `works` | The detent the sheet opens at; `-1` (`'last'`) is the highest, and an index out of range the lowest, as macOS falls back |
+| `NavigationScreen` | `sheetGrabberVisible` | `Windows equivalent` | Shows a grabber at the sheet's top edge; it shows the sheet can be dismissed but does not drag (the sheet has no detents to drag between) |
+| `NavigationScreen` | `sheetCornerRadius` | `works` | The sheet's top corners' radius; unset, the system's overlay corner radius |
+| `NavigationSharedElement` | `constructor` | `works` | A container around the view that moves; a hidden one does not take part |
+| `NavigationSharedElement` | `sharedElementId` | `works` | Matched against the pushed or popped screen's `sharedElementId` |
+| `NavigationSplit` | `constructor` | `works` | A sidebar column, the detail (with a bar: sidebar toggle, Back and title) and an inspector column, as UI Automation landmarks named Sidebar, Detail and Inspector |
+| `NavigationSplit` | `attachTo()` | `works` | As other views |
+| `NavigationSplit` | `removeFromParent()` | `works` | As other views |
+| `NavigationSplit` | `isCollapsed` | `works` | Collapsed when `prefersCollapsed`, or when the split is narrower than the minimum sidebar and detail widths: one column with the sidebar screen at the bottom of its stack. Keyboard focus in the sidebar stays on the same element across collapsing and expanding, unless the user moved it elsewhere while the split was collapsed (then it stays where the user put it), and the sidebar keeps its scroll position |
+| `NavigationSplit` | `addOnCollapsedChangedListener()` | `works` | Called when the split collapses or expands, also on resize |
+| `NavigationSplit` | `addOnPopListener()` | `works` | Called with the count after the Back button, Alt+Left, the Back key or the mouse's back button pops the top detail screen; the keys and the mouse button also pop a screen without a header, and nothing pops while a sheet covers the split |
+| `NavigationSplit` | `restoreScreens()` | `works` | Shows the screens popped natively again when JS keeps them |
+| `NavigationSplit` | `prefersCollapsed` | `works` | One column at any width |
+| `NavigationSplit` | `preferredDisplayMode` | `partial` | `detailOnly` hides the sidebar, `sidebarBesideDetail` and `automatic` show it beside the detail; `sidebarOverDetail` shows it beside the detail too (no overlay sidebar on Windows yet) |
+| `NavigationSplit` | `displayMode` | `works` | `detailOnly` or `sidebarBesideDetail`; not changed while collapsed |
+| `NavigationSplit` | `addOnDisplayModeChangedListener()` | `works` | Called when the sidebar is shown or hidden, by the toggle or `showSidebar()`/`hideSidebar()`, and on expanding |
+| `NavigationSplit` | `showSidebar()` | `works` | No effect while collapsed |
+| `NavigationSplit` | `hideSidebar()` | `works` | No effect while collapsed |
+| `NavigationSplit` | `preferredSplitBehavior` | `partial` | Stored: the sidebar is always beside the detail, never over it |
+| `NavigationSplit` | `showsSidebarToggle` | `works` | The toggle button in the detail's bar, named Hide sidebar or Show sidebar for UI Automation |
+| `NavigationSplit` | `preferredSidebarWidth` | `works` | The sidebar column's width within the minimum and maximum; the column cannot be dragged |
+| `NavigationSplit` | `minimumSidebarWidth` | `works` | Also sets the width the split collapses below, with `minimumDetailWidth` |
+| `NavigationSplit` | `maximumSidebarWidth` | `works` | Caps the sidebar column's width |
+| `NavigationSplit` | `inspectorVisible` | `works` | An inspector column at the trailing edge when the detail keeps its minimum width beside it; otherwise (also while collapsed) a sheet over the window that light dismiss and Escape close |
+| `NavigationSplit` | `addOnInspectorHiddenListener()` | `works` | Called when the user closes the inspector's sheet |
+| `NavigationSplit` | `preferredInspectorWidth` | `works` | The inspector column's width, at least 180 |
+| `NavigationSplit` | `minimumDetailWidth` | `works` | With the minimum sidebar width, the width the split collapses below; it also decides whether the inspector is a column (the detail keeps this width beside it) or a sheet |
+| `NavigationStack` | `constructor` | `Windows equivalent` | A navigation bar (Back button and the top screen's title) above the card screens: the top one shown, the ones below kept with their state. A pushed screen slides in from the trailing edge and a popped one slides out (250 ms), at once when Windows' animation effects are off. Back: the Back button (also UI Automation's Invoke), Alt+Left or the Back key while focus is in the stack, and the mouse's back button over it; one press pops one screen, also with stacks nested in each other, and a back during a transition pops the screen arriving. Keyboard focus goes to the Back button after a push and back to where it was on a screen after the pop. Modal screens show in sheets: Escape, a click outside the sheet or its Close button dismiss them; while one is open, nothing below it pops |
+| `NavigationStack` | `attachTo()` | `no-op by design` | The stack is already in the parent controller's view tree; its modal sheets open once it is in a window |
+| `NavigationStack` | `removeFromParent()` | `works` | Closes the stack's sheets at once |
+| `NavigationStack` | `addOnPopListener()` | `works` | Emits how many screens the user took off the stack: 1 for a back action (the stack pops natively first, as iOS does), and for a dismissed sheet the modal screen and every screen above it |
 | `NavigationTabs` | `constructor` | `Windows equivalent` | A WinUI `SelectorBar` above the selected screen |
 | `NavigationTabs` | `attachTo()` | `no-op by design` | The tabs are already in the parent controller's view tree |
 | `NavigationTabs` | `removeFromParent()` | `no-op by design` | Removing the view from its parent detaches it |
@@ -245,50 +245,50 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `TapGestureRecognizer` | `numberOfTouchesRequired` | `works` | Fires only when that many fingers were down together; a mouse or pen tap is a one-touch tap |
 | `TapGestureRecognizer` | `gestureRecognizerShouldBegin` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
 | `TapGestureRecognizer` | `onTap` | `works` | Fires on a primary press (left button, touch or pen) and release inside the view, or a UI Automation Invoke |
-| `Image` | `width` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `height` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `toRawPixelData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `toRawPixelDataAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `toEncodedImageData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `toEncodedImageDataAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `toBase64Async()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `resize()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `resizeAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `rotate()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `rotateAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `crop()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `cropAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `mirrorHorizontally()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `mirrorHorizontallyAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `saveToFileAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `saveToTemporaryFileAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `renderInto()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `Image` | `renderIntoAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static createBlankImage()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static createBlankImageAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromFile()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromFileAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromResources()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromResourcesAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static hasResource()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromSymbol()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromRawPixelData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromRawPixelDataAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromEncodedImageData()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageFactory` | `static loadFromEncodedImageDataAsync()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ImageLoader` | `constructor` | `works` | Caches loaded images per source |
-| `ImageLoader` | `loadImage()` | `missing` | Throws |
-| `ImageLoader` | `requestImage()` | `works` | Loads bundled assets from the `assets` folder next to the executable (SVG through `SvgImageSource`, bitmaps through `BitmapImage`) |
-| `ImageLoader` | `dropImage()` | `works` | Releases the cached image |
-| `ImageView` | `constructor` | `works` | WinUI `Image` |
-| `ImageView` | `setDropShadows()` | `partial` | An empty list works; shadows throw |
-| `ImageView` | `setTintColor()` | `partial` | `undefined` works; a color throws |
-| `ImageView` | `image` | `partial` | Bundled image assets (SVG, PNG, JPEG) through `ImageLoader`; an `Image` object throws |
-| `ImageView` | `resizeMode` | `works` | WinUI `Image` |
-| `ImageView` | `decodeSize` | `works` | WinUI `Image` |
-| `ImageView` | `recyclingKey` | `works` | WinUI `Image` |
+| `Image` | `width` | `works` | In points: pixels divided by the image's density (2 for a bundled `@2x` variant, 1 for decoded data) |
+| `Image` | `height` | `works` | In points, as `width` |
+| `Image` | `toRawPixelData()` | `works` | A copy of the pixels as `BGRA` with premultiplied alpha; `allowGpu` has no effect |
+| `Image` | `toRawPixelDataAsync()` | `works` | As `toRawPixelData()`, on the thread pool |
+| `Image` | `toEncodedImageData()` | `Windows equivalent` | PNG and JPEG (quality 0 to 100) through WIC; HEIC only where the HEIF and HEVC Video Extensions from the Microsoft Store are installed, otherwise it throws saying so |
+| `Image` | `toEncodedImageDataAsync()` | `Windows equivalent` | As `toEncodedImageData()`, on the thread pool |
+| `Image` | `toBase64Async()` | `Windows equivalent` | The encoded data as base64, as `toEncodedImageData()` |
+| `Image` | `resize()` | `works` | A new image of that many pixels, at density 1, as on iOS; at most 32768 pixels a side and 64 Mi pixels |
+| `Image` | `resizeAsync()` | `works` | As `resize()`, on the thread pool |
+| `Image` | `rotate()` | `works` | Rotates the pixels (Direct2D) into a bounding box; `allowFastFlagRotation` is ignored, as a flag would be lost by every consumer of the pixels |
+| `Image` | `rotateAsync()` | `works` | As `rotate()`, on the thread pool |
+| `Image` | `crop()` | `works` | In points (times the image's density), clamped to the image; an empty size throws with iOS's message, a rectangle outside the image throws |
+| `Image` | `cropAsync()` | `works` | As `crop()`, on the thread pool |
+| `Image` | `mirrorHorizontally()` | `works` | Mirrors the pixels |
+| `Image` | `mirrorHorizontallyAsync()` | `works` | As `mirrorHorizontally()`, on the thread pool |
+| `Image` | `saveToFileAsync()` | `Windows equivalent` | Saves only inside the app's temporary folder (`NitroUI\<executable name>-<hash of its path>\images` in the user's temporary folder, from `GetTempPath2W`), making sub folders; iOS and Android save wherever the app may write. Device, UNC, `file:`, drive-relative and alternate-stream paths, device names, `..` out of the folder, and links or junctions out of it are refused, and so is the whole folder while a link or junction stands at any of its three folders (one another process of the user could plant). The folder's name follows the executable's full path as written: an app installed in a versioned folder gets a new temporary folder with each version, and the old one stays. Nothing cleans the folder: files stay until the app deletes them (or Windows' Storage Sense clears the temporary folder), where iOS purges its temporary directory. The final-path check needs the volume's DOS name (`VOLUME_NAME_DOS`), so where the temporary folder is on a volume the mount manager does not know (some RAM disks), saving there and reading from there throw |
+| `Image` | `saveToTemporaryFileAsync()` | `works` | A new file with a random name in the app's temporary folder; returns its path |
+| `Image` | `renderInto()` | `works` | Draws the other image (Direct2D) into a copy of this one at the rectangle, in points |
+| `Image` | `renderIntoAsync()` | `works` | As `renderInto()`, on the thread pool |
+| `ImageFactory` | `static createBlankImage()` | `works` | Transparent, or black without alpha, or the fill color; at most 32768 pixels a side and 64 Mi pixels |
+| `ImageFactory` | `static createBlankImageAsync()` | `works` | As `createBlankImage()`, on the thread pool |
+| `ImageFactory` | `static loadFromFile()` | `Windows equivalent` | Reads only inside the app's folder (relative paths start there) or its temporary folder, by final path, so a link or junction out of them is refused; iOS and Android read any path the app may read. The same paths as `saveToFileAsync()` are refused, and so is anything that is not a file on a disk (a pipe or a device) or is over 256 MiB; it decodes as `loadFromEncodedImageData()` (no SVG) and is bounded (see **Images** in the README) |
+| `ImageFactory` | `static loadFromFileAsync()` | `Windows equivalent` | As `loadFromFile()`, on the thread pool |
+| `ImageFactory` | `static loadFromResources()` | `works` | A bundled image by name, from the `assets` folder next to the executable: the bundler's `<name>.imageset` (SVG, rendered with Direct2D, or the `@1x`, `@2x`, `@3x` PNG or JPEG nearest the display's scale, picked as iOS does) and `<name>_<n>x.dataset` WebP variants; a name that is a path is refused. Bundled images are the only SVG and WebP that decode; WebP needs the WebP Image Extension (from the Microsoft Store, preinstalled on Windows 10 1809 and later and Windows 11, absent on Windows Server and LTSC), and without it a WebP variant fails to load |
+| `ImageFactory` | `static loadFromResourcesAsync()` | `works` | As `loadFromResources()`, on the thread pool |
+| `ImageFactory` | `static hasResource()` | `works` | Whether a bundled image has that name |
+| `ImageFactory` | `static loadFromSymbol()` | `no-op by design` | SF Symbols are Apple's: throws "SF Symbols are only available on iOS and macOS.", as on Android |
+| `ImageFactory` | `static loadFromRawPixelData()` | `works` | Any of the ten pixel formats, converted to premultiplied `BGRA`; a buffer shorter than width by height by the format's bytes a pixel (4, or 3 for `RGB` and `BGR`) throws before anything is allocated |
+| `ImageFactory` | `static loadFromRawPixelDataAsync()` | `works` | As `loadFromRawPixelData()`; the bytes are copied on the JS thread, then converted on the thread pool |
+| `ImageFactory` | `static loadFromEncodedImageData()` | `Windows equivalent` | PNG, JPEG, GIF, BMP, TIFF and ICO with Windows' own WIC decoders, picked by the data's first bytes, so no other codec installed on the PC is reached (Store extensions such as WebP, HEIF and AVIF, camera raw codecs, third-party packs): WebP data is refused (iOS and Android decode it), and HEIC from `toEncodedImageData()` does not decode back. A GIF gives its first frame as stored (not composed onto its logical screen), an ICO its first image (not the largest), refused when that image is a PNG or bitmap over 256 a side (larger than an icon can be), read from its own header before WIC decodes it; embedded color profiles are ignored (pixels as stored); a JPEG's or TIFF's EXIF orientation is applied, read from its bytes (not through WIC's metadata readers), so a PNG's or WebP's is not. SVG data is refused, as upstream decodes only bitmaps from data (SVG renders only from bundled images). A decode waiting for memory others hold (see **Images** in the README) holds its thread: a synchronous call holds the UI thread (it goes ahead of the large decodes waiting their turn as soon as it fits, as a decode needing at most 16 MiB does), and up to ten waiting asynchronous decodes hold all of Nitro's pool threads, delaying other `Promise.async` work until they get their turn. A truncated or corrupt PNG decodes what WIC can read of it, as ImageIO and BitmapFactory decode partial images; decoding is bounded (see **Images** in the README) |
+| `ImageFactory` | `static loadFromEncodedImageDataAsync()` | `Windows equivalent` | As `loadFromEncodedImageData()`; the bytes are copied on the JS thread, then decoded on the thread pool |
+| `ImageLoader` | `constructor` | `works` | A source function (called on the JS thread) or an `Image`; as on iOS, the source is loaded once and kept while `allowCaching` is true, with one decoded copy for the last view size and density. `decodeOnLoad` has no effect: views decode at their own size |
+| `ImageLoader` | `loadImage()` | `works` | The source image at full size; decoding is bounded (see **Images** in the README). A decode still running at a reload or the exit is abandoned: its result is dropped and its promise released on the UI thread |
+| `ImageLoader` | `requestImage()` | `works` | Decodes on the thread pool at the view's size in pixels (unless `decodeSize` is `original` or the resize mode is `center`), as iOS does with ImageIO thumbnails; a failed load is reported to the error handler and leaves the view empty, and so is a view that fails to show the image, without keeping it from other views waiting on the same decode. Remote images and data URIs are loaded in JS (with `fetch`, which goes through WinHTTP with its TLS, credential and size rules), as upstream has no URL source |
+| `ImageLoader` | `dropImage()` | `works` | Cancels the view's request and clears it |
+| `ImageView` | `constructor` | `works` | WinUI `Image` showing a `WriteableBitmap` (each view its own copy of the pixels); an image over 16384 pixels a side, Direct3D's largest texture, is shown scaled down to it, at its own size in points; requests its image when it enters a window and on size or density changes, and drops it when it leaves the window. A tab hidden by the tab bar keeps its images (WinUI collapses it rather than removing it) |
+| `ImageView` | `setDropShadows()` | `Windows equivalent` | One Composition `DropShadow` per entry, masked by the image's alpha, drawn behind the image (iOS chains them, each shadowing the one before); `standardDeviation` becomes a blur radius of twice its value |
+| `ImageView` | `setTintColor()` | `works` | Template rendering, as on iOS: every pixel takes the tint color at its own alpha; large images are tinted on the thread pool |
+| `ImageView` | `image` | `works` | An `ImageLoader` or an `Image`; the same one again changes nothing |
+| `ImageView` | `resizeMode` | `works` | `cover`, `contain`, `stretch` (`UniformToFill`, `Uniform`, `Fill`), and `center` at the image's own size in points |
+| `ImageView` | `decodeSize` | `works` | `original` decodes at full size; otherwise at the view's size |
+| `ImageView` | `recyclingKey` | `works` | A new key clears the shown image until the next one loads, as on iOS |
 | `ImageView` | `androidEnableHardwareBitmap` | `no-op by design` | Android-only |
-| `Keyboard` | `static dismiss()` | `Windows equivalent` | Moves keyboard focus out of the focused input when `keepFocus` is false, which also hides the touch keyboard; resolves without changes when `keepFocus` is true (hardware keyboard) |
+| `Keyboard` | `static dismiss()` | `Windows equivalent` | Moves keyboard focus out of the focused input when `keepFocus` is false, which also hides the touch keyboard; resolves without changes when `keepFocus` is true (hardware keyboard). Finds the input from XAML's focus state in every window, so it also ends editing in a window that is not active (where the input stays focused and gets the keyboard back on activation); iOS acts only on the key window of the active scene. Rejects if an input keeps focus. Moving focus in an inactive window of the foreground app activates that window (XAML moves Win32 focus with it) |
 | `Label` | `constructor` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `text` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `color` | `works` | WinUI `TextBlock`, measured for Starlight |
@@ -301,34 +301,34 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `Label` | `ellipsizeMode` | `works` | WinUI `TextBlock`, measured for Starlight |
 | `Label` | `iosRenderer` | `no-op by design` | iOS-only |
 | `Label` | `lineCount` | `works` | Lines of the last layout, counted from where the `TextBlock` laid out its characters, up to `numberOfLines`; 0 for empty text. Release builds count too |
-| `ListView` | `constructor` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `setHorizontal()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `setRefreshControl()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `clearRefreshControl()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `setEstimatedItemSize()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `setAnchorItemId()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `setContentPadding()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `showsVerticalScrollIndicator` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `showsHorizontalScrollIndicator` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `applySnapshot()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `clearDataSource()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
-| `ListView` | `setOnScroll()` | `missing` | Generated stub: throws `not implemented on Windows yet` |
+| `ListView` | `constructor` | `works` | A ScrollViewer over a Canvas in which only the rows in and near view have cells, recycled by row type (pools are not trimmed); updates are coalesced into one microtask as on iOS. A row with an explicit extent of 0 along the scroll axis gets no cell. A list renders at most 256 rows in one turn of the UI thread, whatever runs them (scrolling, a snapshot, every row again after the list's width changed: a row past the budget shows what it showed until its turn), the rows in view first, then rows around the view with what is left of the budget; the rest follow on the next turns, at low priority so input goes between them, or at normal priority while a row in view has no cell or shows its row as it was (low-priority work waits for as long as other work keeps coming; a turn queued at low priority moves up when such a row comes, and input waits for the normal-priority turns, which bind only those rows). A list has at most 512 cells at once: past that (a viewport of thousands of rows thinner than a point, or of rows that measured themselves to 0 after binding) the 512 rows in view nearest its start have cells, taking them from rows around the view or from rows in view farther from its start, and the rest show nothing. Rows meet edge to edge millions of points down (the cells sit in a Canvas placed in 16,384-point steps); content longer than 16,777,216 points, past which WinUI's 32-bit float positions no longer hold every point, is reported as an error once per data source. A cell that goes back to its pool stops its fades and slides, ends a press under way without a tap, and hands keyboard focus inside it to the list. Touch drags along the axis with nothing to scroll go to the pan recognizers around the list, as for `ScrollView`. A List control for UI Automation, its rows list items named after their text with their position in the list (collapsed rows, which have no cell, count in that position and in the size of the set); only rows that have cells are in the tree. Horizontal lists run left to right also in a right-to-left layout: there is no right-to-left handling yet. Known limit: a row that resizes itself (a self-sizing input in it) moves the rows after it in the layout pass that draws it, and the content takes its new length only on the UI thread's next turn, with the view clamped to it in the frame after; a row at the end of the list that got shorter can leave a gap below it for a frame |
+| `ListView` | `setHorizontal()` | `works` | Rows lay out left to right; only the scroll axis scrolls |
+| `ListView` | `setRefreshControl()` | `Windows equivalent` | F5 with focus in the list, and a pull on touch (WinUI's RefreshContainer), call `onRefresh`; a ProgressRing at the top (moved down by `offset`, tinted) shows while `refreshing`. Ignored on horizontal lists, as on macOS. Adding or removing it keeps the list's offset and keyboard focus. Known issue: once the mouse wheel scrolled a list with a RefreshContainer, touch drags move it only a few points (seen with WinUI's RefreshContainer; lists without `refreshControl` are not affected) |
+| `ListView` | `clearRefreshControl()` | `Windows equivalent` | Removes the refresh and the indicator. WinUI's RefreshContainer stays attached to the list for a refresh control given back (a new one around the same list can end the app), and it still follows a touch drag down at the very top and asks for a refresh past its threshold. The list holds the rows in place against that pull, and against the overpan past the top that the ScrollViewer adds before WinUI takes the touch over (a pixel or a few), shows no indicator and does not call `onRefresh`. Below the pull's full height the rows can be up to half a pixel off during the pull: the compositor draws the pulled content at whole pixels |
+| `ListView` | `setEstimatedItemSize()` | `works` | The extent of rows not measured yet (44 by default); measured extents are kept by row id. Throws for a size that is not finite and positive, as `List` checks in JS |
+| `ListView` | `setAnchorItemId()` | `works` | Keeps the row at the alignment in the padded viewport until the user scrolls (wheel, touch, keys, a scroll bar or UI Automation's Scroll pattern); upstream's `list-scroll-offset` harness tests pass in the self-test |
+| `ListView` | `setContentPadding()` | `works` | Space inside the scrolled content; rows fill the cross axis inside it |
+| `ListView` | `showsVerticalScrollIndicator` | `works` | Hidden keeps the list scrollable without its indicator |
+| `ListView` | `showsHorizontalScrollIndicator` | `works` | As `showsVerticalScrollIndicator`, for horizontal lists |
+| `ListView` | `applySnapshot()` | `works` | Diffs by row id: kept rows bind again when their version, index or size changed. Animated snapshots fade inserted and deleted rows and slide moved ones from where they were on screen (0.2 s, following Windows' animation effects): when the anchor or a clamp to a shorter content moves the view, kept rows slide by that much too; a row the view moved with (a moved start folded) does not slide; `onApplied` runs once after. Throws, before anything changes, for a row width or height that is not finite or is negative. Known limit: an unanchored list at its end whose rows grow during a motion (a wheel down at the end) stays where it is, short of the new end; an anchored list follows its end as before |
+| `ListView` | `clearDataSource()` | `works` | Disconnects the renderer at once and releases the cells on the next apply, also when a row's render clears it |
+| `ListView` | `setOnScroll()` | `works` | The ScrollViewer's offset on every change, on the UI thread, never below zero. Rows above the view that measure differently from their estimate move the content's start rather than the rows in view (macOS moves the offset instead); it goes back (the view and the rows moving together, nothing moving on screen) once the view rests within two viewports and the moved distance of the start, or with a snapshot, except a snapshot during a motion that keeps every row down to the first one in view as it was, which keeps the start moved; until then the offset differs from the rows' extents above by that much. A scroll from the app moves it back first and then goes to the offset asked for in the content without it, so the rows can move on screen by it. A motion lasts from the user's input (wheel, keys, touch, a scroll bar) to its final ViewChanged, a final ViewChanged from a motion before that input not counting, or, when no final ViewChanged comes (an input that moves nothing, a ScrollViewer gone mid-motion), until the view has stayed still for at least 600 ms after the last input (up to 750 ms: the check runs every 150 ms); a snapshot during a motion that comes with a change of the list's width or padding moves the start back too. Known issue: a snapshot during a motion that changes a row above the view (inserted, resized or of another type) moves it back with a scroll of the list's own, which cuts the motion short (a wheel notch moves the rows by less than a notch). With the view at the content's start, a start moved by a snapshot, a row that sized itself or rows bound later goes at once, at rest too: no gap shows above the first row. The view never reaches the content's start with the start moved: a motion that gets there (a fling, held Page Up, back-to-back wheel notches) ends at the first row if the rows above measured shorter (the first row is held at the view's top while the motion lasts, and the rest of the moved start goes once it rests), or, if they measured taller, stays on the rows it shows with the content grown above them, and scrolling goes on (at the latest 150 ms after the view stopped at the content's start, also while the wheel or a key goes on there toward the start; after an input the other way, a wheel down there, once that input's motion is over); Home and a scroll bar taken to the start go to the first row. End, a scroll bar taken to the end and a scroll from the app to the end (or past it) go on to the end that rows bound on the way moved (the last rows measuring taller than their estimate), unless the user's input comes first; a view clamped to a shorter content, or sent to the start, stays where it lands even when the rows it then binds measure taller and the content grows past it |
 | `MaskedView` | `constructor` | `works` | The first child is an alpha mask for the rest and the view's own background: a Composition mask brush over visual surfaces of both. The content stays in the XAML tree for input and UI Automation; the mask element takes no input and is not exposed to UI Automation |
 | `Screen` | `size` | `works` | The window's monitor size in points |
 | `Screen` | `displayScale` | `works` | The window's `RasterizationScale` |
 | `Screen` | `brightness` | `no-op by design` | Returns `1` |
-| `ScrollView` | `constructor` | `works` | WinUI `ScrollViewer` covering the whole frame (a border does not shrink the viewport, as on iOS), an axis enabled while the content is larger than the view along it, zoom off; a touch drag along an axis with nothing to scroll is not the scroll view's (its content's manipulation along that axis is the app's), so a pan recognizer around it gets a sideways drag in a vertical list, as on iOS; mouse wheel, precision touchpad and touch through DirectManipulation; Page Up/Down, Home/End and arrow keys when focused (clicking the content focuses it); the Scroll pattern for UI Automation; nested scroll views chain to their parent at the edge. Nested on the other axis (a horizontal carousel in a vertical feed, a vertical list in a horizontal pager), a touch drag along the outer axis scrolls the outer view: the inner view leaves that axis to the app only while no enclosing scroll view can scroll along it, re-checked when it loads and when an enclosing view's content size changes |
+| `ScrollView` | `constructor` | `works` | WinUI `ScrollViewer` covering the whole frame (a border does not shrink the viewport, as on iOS), an axis enabled while the content is larger than the view along it, zoom off; a touch drag along an axis with nothing to scroll is not the scroll view's (its content's manipulation along that axis is the app's), so a pan recognizer around it gets a sideways drag in a vertical list, as on iOS; mouse wheel, precision touchpad and touch through DirectManipulation (a vertical wheel turn over a scroll view that only scrolls sideways scrolls it sideways, WinUI's behaviour, also inside a vertical scroll view, where macOS scrolls the outer one instead; the horizontal wheel scrolls it too); Page Up/Down, Home/End and arrow keys when focused (clicking the content focuses it); the Scroll pattern for UI Automation; nested scroll views chain to their parent at the edge. Nested on the other axis (a horizontal carousel in a vertical feed, a vertical list in a horizontal pager), a touch drag along the outer axis scrolls the outer view: the inner view leaves that axis to the app only while no enclosing scroll view can scroll along it, re-checked when it loads and when an enclosing view's content size changes |
 | `ScrollView` | `showsVerticalScrollIndicator` | `works` | Vertical scroll bar `Auto` (an overlay indicator while scrolling, expanding on hover) or `Hidden`; scrolling still works when hidden |
 | `ScrollView` | `showsHorizontalScrollIndicator` | `works` | Horizontal scroll bar `Auto` or `Hidden`; scrolling still works when hidden |
 | `ScrollView` | `contentInsetAdjustmentBehavior` | `no-op by design` | Stored; a Windows window has no safe area to inset for, so every value scrolls the content from zero |
 | `ScrollView` | `isNestedScrollingEnabled` | `no-op by design` | Android-only nested scroll flag (same as iOS) |
-| `ScrollView` | `setOnScroll()` | `works` | Calls back synchronously on the UI thread with the offset as `contentOffset` each time the `ScrollViewer`'s view changes (every frame of a drag, an inertia glide or an animated page), like `scrollViewDidScroll` on iOS; repeated offsets are dropped; a throwing callback is reported, not rethrown into XAML; `undefined` removes the callback. WinUI has no overscroll bounce, so offsets stay within the scrollable range |
-| `ScrollViewContent` | `constructor` | `works` | The `ScrollViewer`'s content panel; the scroll range runs from zero to the content's far edge, as on iOS. Starlight (0.5.0) fits an auto height to the content but caps an auto width at the scroll view's, so a horizontal row needs an explicit width, as on every platform |
+| `ScrollView` | `setOnScroll()` | `works` | Calls back synchronously on the UI thread with the offset as `contentOffset` each time the `ScrollViewer`'s view changes (every frame of a drag, an inertia glide or an animated page), like `scrollViewDidScroll` on iOS; repeated offsets are dropped; a throwing callback is reported, not rethrown into XAML; `undefined` removes the callback. WinUI has no overscroll bounce, so offsets stay within the scrollable range: content that shrinks to fit while scrolled goes back to 0, and the callback reports 0 |
+| `ScrollViewContent` | `constructor` | `works` | The `ScrollViewer`'s content panel; the scroll range runs from zero to the content's far edge, as on iOS. Starlight (0.6.1) fits an auto height to the content but caps an auto width at the scroll view's, so a horizontal row needs an explicit width, as on every platform |
 | `TextInput` | `multiline` | `works` | Single-line `TextBox` (text centered vertically) or multiline with `AcceptsReturn`, wrapping and a vertical scroll bar; fixed at construction |
 | `TextInput` | `text` | `works` | Current text with `\n` line breaks (the `TextBox` stores `\r`), including provisional IME text |
 | `TextInput` | `selectedTextRange` | `works` | UTF-16 selection or caret from `SelectionStart` and `SelectionLength` |
 | `TextInput` | `markedTextRange` | `works` | Active IME composition range, from the `TextBox` composition events. The emitted values do not depend on whether XAML raises TextChanged or TextCompositionChanged first for a keystroke: the self-test calls the handlers in both orders and gets the same events. The order XAML really uses is not proven: no IME is installed on the test machine, and plain typing and paste raise TextChanged only |
-| `TextInput` | `placeholder` | `works` | `PlaceholderText`, which UI Automation also reads as the field's name |
+| `TextInput` | `placeholder` | `works` | `PlaceholderText`, which UI Automation also reads as the field's name. A multiline input shows it on one line, cut with an ellipsis, and counts one line of it in its height, as iOS does (a one-line label); 0.5.0 wrapped it and grew the input to fit it |
 | `TextInput` | `isFocused` | `works` | Whether the `TextBox` has keyboard focus |
 | `TextInput` | `setText()` | `works` | Replaces the text without a change event and keeps the selection within the new bounds. A value equal to the text shown (provisional IME text included) changes nothing and drops a value queued earlier in the composition; any other value during an IME composition is applied once it ends |
 | `TextInput` | `setOnBeforeTextChange()` | `works` | Synchronous filter from `BeforeTextChanging`: accept, reject (cancels the edit) or transform (applied with the caret moved to match); a composition is filtered once confirmed; programmatic `setText` bypasses it; a throwing filter rejects the edit and is reported |
@@ -336,7 +336,7 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `TextInput` | `blur()` | `works` | Moves focus to the window's root view, so no input keeps it |
 | `TextInput` | `addOnTextChangedListener()` | `works` | Emits each user edit once, after any filter, and a change of the marked (composition) range alone, before the selection listeners get the same change (as on iOS); a composing keystroke emits once, with its new marked range, and so does a commit that only ends the marked range (Korean); programmatic `setText` does not emit |
 | `TextInput` | `addOnSelectionChangedListener()` | `works` | Emits selection, caret and composition range changes, including ones without an edit (UI Automation selection too); each composing keystroke emits its marked range, after the text listeners got the edit (as on iOS); repeats are dropped |
-| `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits when text or placeholder changes could change the measured size |
+| `TextInput` | `addOnLayoutInvalidatedListener()` | `works` | Emits when text or placeholder changes could change the measured size. The input also lays its tree out itself before the next frame, in XAML's layout pass (`WinView::invalidateLayout()`), and a multiline input measures its text, so a self-sizing input grows and shrinks as the user types and the views after it move in the same frame, or a frame later when more views ask for layout in one frame than its 8 passes serve |
 | `View` | `constructor` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `parent` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `safeAreaInsets` | `no-op by design` | Always zero |
@@ -375,9 +375,9 @@ No dev tools on Windows yet: Debug builds load `main.js` from next to the execut
 | `ViewController` | `addOnKeyboardInsetChangedListener()` | `no-op by design` | Never emits |
 | `ViewController` | `addOnSafeAreaInsetsChangedListener()` | `no-op by design` | Never emits: a WinUI window has no safe area insets |
 | `ViewController` | `addOnSizeChangedListener()` | `works` | Emits the window content size in points (DIPs) on resize and display scale changes |
-| `ViewController` | `present()` | `missing` | Throws (generated stub member) |
-| `ViewController` | `dismiss()` | `missing` | Throws (generated stub member) |
-| `ViewController` | `addOnKeyPressedListener()` | `Windows equivalent` | Keys pressed while the controller is shown, deepest controller first. `command` and `control` both mean Ctrl; while a text input has focus only Ctrl and Alt shortcuts arrive. AltGr (right Alt, which Windows reports with left Ctrl) is no modifier on layouts that have it, so AltGr+K is K; on layouts without it (US English) left Ctrl with right Alt is Ctrl+Alt |
+| `ViewController` | `present()` | `Windows equivalent` | Shows the controller in a sheet over the window's content, above anything this controller presents already: an in-window overlay with a dimmed layer and a panel rising from the bottom (up to 720 points wide, the window's height less 24). UI Automation sees a dialog; keyboard focus moves into it (unless it is in the sheet already), Tab stays in it, nothing under it can take focus, a click lands on the dimmed layer, and focus goes back where it was on dismissal. Through UI Automation, hit-testing (`ElementFromPoint`) finds the sheet's elements at a point under the sheet and the window's unnamed root pane over the dimmed layer alone, never a covered element; the containers under it (views, tappable views) report not enabled and refuse Invoke; clients hear the change (IsEnabled and children-invalidated events on the root view and on each sheet whose reach changed; none on the element above them, which belongs to the XAML island); a tab or the split's sidebar toggle selected or invoked under it does nothing (the tab selection goes back), and Back reports enabled but does not go back. A text field or scroll view under it whose UI Automation element a client took before the sheet opened still takes a value (and its JS events) or scrolls through that reference: those are XAML's own controls, whose peers this port does not replace. While it is open only controllers in it hear keys (a sheet on macOS is its own key window). Escape (also while typing, as in a WinUI dialog), a click on the dimmed layer or the Close button dismiss it, as a swipe down does on iOS. The completion runs once the opening animation ends (at once with animation effects off), exactly once, also when a reload or the exit interrupts it. Throws for itself, a controller already presented or shown as a screen, or when the presenter is in no window, which includes a presenter whose own sheet is closing (that close finishes first, taking it out of the window, so no sheet is left open from a controller that has gone) |
+| `ViewController` | `dismiss()` | `works` | Closes what this controller presents and everything above it (the bottom sheet animates, the rest go at once), or, when it presents nothing, the sheet it is shown in; with nothing to close the completion runs at once. Exactly once, as for `present()` |
+| `ViewController` | `addOnKeyPressedListener()` | `Windows equivalent` | Keys pressed while the controller is shown, deepest controller first; while a sheet is open, only the controllers in the topmost sheet. `command` and `control` both mean Ctrl; while a text input has focus only Ctrl and Alt shortcuts arrive. AltGr (right Alt, which Windows reports with left Ctrl) is no modifier on layouts that have it, so AltGr+K is K; on layouts without it (US English) left Ctrl with right Alt is Ctrl+Alt |
 | `Window` | `constructor` | `works` | A WinUI 3 `Window` whose content is the controller's view; the default size is 800 × 600 points |
 | `Window` | `screen` | `works` | The window's monitor |
 | `Window` | `makeKeyAndVisible()` | `works` | Calls `Window.Activate()`; a window replacing a minimized one at a runtime reload is shown minimized instead, without activation |

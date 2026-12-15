@@ -21,4 +21,14 @@ uint32_t uiThreadId() noexcept;
 /** Posts `task` to the UI thread. Returns false if no UI thread is registered or its queue is shutting down. */
 bool enqueueOnUIThread(std::function<void()>&& task);
 
+/**
+ Registers `hook` to run on the UI thread each time the host is about to destroy a JS runtime (a reload or the exit),
+ while that runtime still exists: native work started for it (requests, sockets) is cancelled and its callbacks settled
+ there. Hooks run in registration order and stay registered. Any thread.
+ */
+void addRuntimeTeardownHook(std::function<void()> hook);
+
+/** The host: runs every hook from `addRuntimeTeardownHook`. Reports and swallows their exceptions. UI thread. */
+void runRuntimeTeardownHooks();
+
 } // namespace margelo::nitro::windows

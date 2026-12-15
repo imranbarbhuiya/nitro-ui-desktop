@@ -188,7 +188,10 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
     while presentedModals.count > kept {
       close(presentedModals.removeLast())
     }
-    guard view.window != nil else { return }
+    // AppKit throws when the view of the presenting view controller is not in a window. A stack whose first state
+    // already holds a modal route is in a window before it is attached to its parent, which is when the stack
+    // controller's view joins it. The sheet opens then.
+    guard stackController.view.window != nil else { return }
     for screen in modals.dropFirst(kept) {
       let host = SheetHostController()
       configure(host, for: screen)

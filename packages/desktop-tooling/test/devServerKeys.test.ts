@@ -20,7 +20,7 @@ function key(name: string, modifiers: { ctrl?: boolean; meta?: boolean; shift?: 
   return { sequence: name, name: name.toLowerCase(), ctrl: false, meta: false, shift: false, ...modifiers }
 }
 
-// The dev server's key list at NitroUI 0.5.0, without the logo above it.
+// The dev server's key list at NitroUI 0.6.1, without the logo above it.
 const help = `
   › NitroUI waiting on http://localhost:8081
 
@@ -295,6 +295,36 @@ describe('startKeyCommand', () => {
 
   test.skipIf(process.platform === 'win32')('settles when the command exits on its own', async () => {
     const command = startKeyCommand(['/usr/bin/true'], { cwd: import.meta.dir, env: process.env })
+    await command.exited
+    command.stop()
+  })
+
+  test.skipIf(process.platform !== 'win32')('stop ends the command and the processes it started on Windows', async () => {
+    const pidFile = join(tmpdir(), `nitro-key-command-${process.pid}.pid`)
+    // The command starts a child of its own, like `run` starts a compiler, and waits for it.
+    const child = `const c = Bun.spawn([process.execPath, '-e', 'await Bun.sleep(30000)']); await Bun.write(${JSON.stringify(pidFile)}, String(c.pid)); await c.exited`
+    const command = startKeyCommand([process.execPath, '-e', child], { cwd: import.meta.dir, env: process.env })
+    try {
+      let grandchild = 0
+      for (let attempt = 0; attempt < 250 && grandchild === 0; attempt += 1) {
+        await Bun.sleep(20)
+        grandchild = Number(await Bun.file(pidFile).text().catch(() => ''))
+      }
+      expect(grandchild).toBeGreaterThan(0)
+      expect(isRunning(grandchild)).toBe(true)
+
+      command.stop()
+      await command.exited
+      for (let attempt = 0; attempt < 250 && isRunning(grandchild); attempt += 1) await Bun.sleep(20)
+      expect(isRunning(grandchild)).toBe(false)
+      command.stop()
+    } finally {
+      await rm(pidFile, { force: true })
+    }
+  })
+
+  test.skipIf(process.platform !== 'win32')('settles when the command exits on its own on Windows', async () => {
+    const command = startKeyCommand([process.execPath, '-e', '0'], { cwd: import.meta.dir, env: process.env })
     await command.exited
     command.stop()
   })

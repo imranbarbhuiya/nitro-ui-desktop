@@ -27,6 +27,8 @@ struct NitroPanel : NitroPanelT<NitroPanel> {
   Children arranges = Children::All;
   /** A masked view's mask: drawn only as a mask, so its contents are not UI Automation content either. */
   bool hidesChildrenFromAutomation = false;
+  /** A list row: a UI Automation list item named after the text in it, with its position (AutomationProperties). */
+  bool listItem = false;
   bool arrangesChild(size_t index) const {
     return arranges == Children::All || (arranges == Children::FirstOnly) == (index == 0);
   }

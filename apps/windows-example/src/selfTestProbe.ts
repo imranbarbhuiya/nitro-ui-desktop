@@ -1,6 +1,10 @@
 import { Linking } from 'nitro-links'
 import { Platform } from 'nitro-ui-core'
-import { Appearance, Application, type ViewController } from 'nitro-ui-renderer'
+import { createElement } from 'react'
+import { Appearance, Application, Keyboard, renderRoot, Text, TextInput, View, ViewController, type TextInputRef } from 'nitro-ui-renderer'
+import { dismissFirstStateStack, presentFirstStateStack } from './FirstStateStack'
+import { runNetworkTests, startInFlightNetworking } from './networkTests'
+import { runWindowsNetworkChecks, startFetchLifetimes } from './networkTests/windowsChecks'
 import { probeActions, probeState } from './probeState'
 
 /** One JS-side check, read by the native self-test (windows/native/SelfTest.cpp) through `globalThis.nitroWindowsExample`. */
@@ -41,6 +45,13 @@ interface ProbeGlobal {
  * native self-test. Costs one listener and one frame callback, so it is installed in every build.
  */
 export function installSelfTestProbe(controller: ViewController): void {
+  // Counted and passed on: React reports an update it refused (one asked for during a commit) here, not by throwing.
+  const consoleError = console.error.bind(console)
+  console.error = (...args: unknown[]) => {
+    probeState.console.errors++
+    probeState.console.lastError = args.map((arg) => (arg instanceof Error ? arg.message : String(arg))).join(' ')
+    consoleError(...args)
+  }
   const appearanceEvents: string[] = []
   let animationFrames = 0
   let timerFired = false
@@ -115,6 +126,72 @@ export function installSelfTestProbe(controller: ViewController): void {
   probeActions.reloadTwice = () => {
     Application.reloadRuntime()
     Application.reloadRuntime()
+  }
+  // Keyboard.dismiss() from JS with no input event behind it (as a timer or a network callback would call it).
+  probeActions.dismissKeyboard = () => {
+    Keyboard.dismiss().then(
+      () => {
+        probeState.input.dismissed++
+      },
+      (error: unknown) => {
+        probeState.input.dismissError = String(error)
+      },
+    )
+  }
+  // A view controller presented over the root one, and its dismissal, for the reload and the exit to interrupt: each
+  // completion counts in `probeState.stack` (and natively, where the self-test reads it after the runtime is gone).
+  // It has a self-sizing input of its own: whatever screen is shown at the exit, the dismissal's completion can set its
+  // text (dismissOverRoot).
+  let overRootInput: TextInputRef | null = null
+  probeActions.presentOverRoot = (animated = 1) => {
+    const other = new ViewController()
+    renderRoot(
+      createElement(
+        View,
+        { layout: { flexDirection: 'column', gap: 8, padding: 12 } },
+        createElement(Text, { fontSize: 16 }, 'Presented over the root'),
+        createElement(TextInput, {
+          ref: (input: TextInputRef | null) => {
+            overRootInput = input
+          },
+          multiline: true,
+          placeholder: 'Over the root',
+          layout: { height: undefined, padding: 6, borderWidth: 1 },
+        }),
+      ),
+      other,
+    )
+    controller.present(other, animated !== 0, () => {
+      probeState.stack.presentCompletions++
+    })
+  }
+  // With `setTextLines`, the completion also sets that many lines in the presented controller's self-sizing input: at
+  // the exit, a layout pass asked for from the teardown itself.
+  probeActions.dismissOverRoot = (animated = 1, setTextLines = 0) => {
+    controller.dismiss(animated !== 0, () => {
+      probeState.stack.dismissCompletions++
+      if (setTextLines > 0) overRootInput?.setText(Array.from({ length: setTextLines }, (_, index) => String(index + 1)).join('\n'))
+    })
+  }
+  // A stack whose first state has its modal screen over the home screen: deep-linked (1) or restored (2).
+  probeActions.stackFirstState = (mode = 1) => {
+    presentFirstStateStack(controller, mode)
+  }
+  probeActions.stackFirstStateClose = () => {
+    dismissFirstStateStack()
+  }
+  // The networking suite against the test server's ports, and work left open for a reload or the exit to cancel.
+  probeActions.networkTests = (port = 0, rawHeadersPort = 0) => {
+    runNetworkTests(port, rawHeadersPort)
+  }
+  probeActions.networkInFlight = (port = 0, rawHeadersPort = 0, tag = 0) => {
+    startInFlightNetworking(port, rawHeadersPort, tag)
+  }
+  probeActions.networkWindowsChecks = (port = 0, rawHeadersPort = 0) => {
+    runWindowsNetworkChecks(port, rawHeadersPort)
+  }
+  probeActions.networkLifetimes = (port = 0, rawHeadersPort = 0) => {
+    startFetchLifetimes(port, rawHeadersPort, 'lifetime-endless')
   }
   const act = (name: string, ...args: number[]): void => {
     const action = probeActions[name]

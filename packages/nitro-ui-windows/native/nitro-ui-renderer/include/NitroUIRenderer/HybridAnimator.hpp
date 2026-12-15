@@ -63,6 +63,8 @@ public:
   static Stats stats();
   /** Replaces Windows' "Animation effects" setting in tests; nullopt reads the setting again. */
   static void overrideAnimationsEnabled(std::optional<bool> enabled);
+  /** Whether animations run: Windows' "Animation effects" setting, or the test override. UI thread. */
+  static bool animationsEnabled();
 
 private:
   friend struct AnimationRegistry;

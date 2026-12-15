@@ -10,7 +10,7 @@ Create a NitroUI app with a native macOS target, or add macOS to an app you alre
 | --- | --- |
 | macOS with Xcode | Xcode 27 or newer, which includes Swift 6.4 |
 | [Bun](https://bun.com/docs/installation) | 1.4.4 or newer, on your `PATH`. The CLI itself runs with `bun`, even when your app uses `npm` or `pnpm`. |
-| NitroUI | The exact version `nitro-ui-macos` supports. This release supports NitroUI 0.5.0. New to NitroUI? Start with [its docs](https://nitro-ui.com/docs). |
+| NitroUI | The exact version `nitro-ui-macos` supports. This release supports NitroUI 0.6.1. New to NitroUI? Start with [its docs](https://nitro-ui.com/docs). |
 | Deployment target | macOS 13.0 or newer. Set it with [`minimumMacOS`](configuration.md#minimummacos). |
 
 Check what you have before you start:
@@ -61,7 +61,7 @@ The app name must start with a letter and contain only ASCII letters and digits.
 
 `create` runs these steps:
 
-1. `bunx create-nitro-ui@0.5.0 <dir> --no-install` to scaffold the NitroUI app.
+1. `bunx create-nitro-ui@0.6.1 <dir> --no-install` to scaffold the NitroUI app.
 2. Adds `nitro-ui-macos` to `dependencies` in the new `package.json`.
 3. Runs [`init`](#what-init-creates).
 4. Runs `bun install` and [`prepare`](cli.md#prepare), unless you pass `--no-install`.
@@ -193,6 +193,10 @@ JavaScript `console` output is logged at the info and debug levels, which `log s
 ```sh
 log stream --level debug --predicate 'subsystem == "com.example.myapp"'
 ```
+
+### Tests
+
+`bunx nitro-ui-macos test` runs `*.harness.ts(x)` files written with `nitro-ui-harness` inside the Debug app, in the background. See [`test`](cli.md#test).
 
 ### Debug tools
 
