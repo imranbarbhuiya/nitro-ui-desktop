@@ -1,0 +1,275 @@
+/*
+	The benchmark chart, on the landing page and on the docs page. It reads the landing page's colours where they
+	exist and the docs' otherwise, so one component looks at home in both.
+*/
+.bench-chart {
+	--bc-ink: var(--ink, var(--color-fd-foreground));
+	--bc-muted: var(--muted, var(--color-fd-muted-foreground));
+	--bc-line: var(--line, var(--color-fd-border));
+	--bc-surface: var(--raised, var(--color-fd-card));
+	--bc-sunk: var(--sunk, var(--color-fd-muted));
+	--bc-accent: var(--accent, var(--color-fd-primary));
+	/* Bar fills, checked for separation and for 3:1 against the card in each theme. */
+	--bc-bar: #858b97;
+	--bc-bar-ours: #3350c8;
+
+	border: 1px solid var(--bc-line);
+	border-radius: var(--radius-lg);
+	background: var(--bc-surface);
+	color: var(--bc-ink);
+	font-family: var(--font-sans);
+	overflow: hidden;
+}
+.dark .bench-chart {
+	--bc-bar: #6b7385;
+	--bc-bar-ours: #7d99f0;
+}
+
+.bc-tabs {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	border-bottom: 1px solid var(--bc-line);
+}
+.bc-tabs button {
+	all: unset;
+	box-sizing: border-box;
+	display: grid;
+	gap: 3px;
+	padding: 14px 14px 13px;
+	cursor: pointer;
+	border-bottom: 2px solid transparent;
+	transition: background-color var(--dur-fast);
+}
+.bc-tabs button + button {
+	border-left: 1px solid var(--bc-line);
+}
+.bc-tabs button:hover {
+	background: color-mix(in srgb, var(--bc-ink) 4%, transparent);
+}
+.bc-tabs button[aria-selected='true'] {
+	background: color-mix(in srgb, var(--bc-accent) 9%, transparent);
+	border-bottom-color: var(--bc-accent);
+}
+.bc-tabs button:focus-visible {
+	outline: 2px solid var(--bc-accent);
+	outline-offset: -2px;
+}
+.bc-tabs span {
+	font-size: var(--text-xs);
+	color: var(--bc-muted);
+	white-space: nowrap;
+}
+.bc-tabs b {
+	font: 600 var(--text-md) / 1.2 var(--font-display);
+	letter-spacing: -0.01em;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.bc-tabs small {
+	font: 500 var(--text-2xs) / 1.2 var(--font-mono);
+	color: var(--bc-muted);
+}
+
+.bc-panel {
+	padding: 16px 18px 8px;
+}
+.bc-what {
+	margin: 0 0 12px;
+	font-size: var(--text-sm);
+	line-height: 1.5;
+	color: var(--bc-muted);
+}
+.bc-rows {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.bc-rows li {
+	position: relative;
+	display: grid;
+	grid-template-columns: minmax(0, 176px) minmax(0, 1fr);
+	align-items: center;
+	gap: 14px;
+	min-height: 32px;
+	padding: 0 8px;
+	margin: 0 -8px;
+	border-radius: var(--radius-sm);
+}
+.bc-rows li:hover {
+	background: color-mix(in srgb, var(--bc-ink) 5%, transparent);
+}
+.bc-rows li.ours {
+	background: color-mix(in srgb, var(--bc-accent) 10%, transparent);
+}
+.bc-name {
+	display: flex;
+	align-items: baseline;
+	justify-content: flex-end;
+	gap: 8px;
+	font-size: var(--text-sm);
+	text-align: right;
+	white-space: nowrap;
+}
+.bc-name small {
+	order: -1;
+	font-size: var(--text-2xs);
+	color: var(--bc-muted);
+}
+.ours .bc-name {
+	font-weight: 600;
+}
+.bc-track {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+/* A bar: thin, square at the baseline, rounded at the end that carries the value. */
+.bc-track i {
+	flex: none;
+	/* Leaves the value's width free at the longest bar. */
+	width: max(2px, calc((100% - 92px) * var(--share)));
+	height: 14px;
+	border-radius: 0 4px 4px 0;
+	background: var(--bc-bar);
+	transform-origin: left;
+}
+.ours .bc-track i {
+	background: var(--bc-bar-ours);
+}
+.bc-rows li:hover .bc-track i {
+	filter: brightness(1.12);
+}
+.bc-track b {
+	font: 500 var(--text-xs) / 1 var(--font-mono);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.ours .bc-track b {
+	font-weight: 600;
+}
+.bc-tip {
+	position: absolute;
+	z-index: 2;
+	right: 8px;
+	bottom: calc(100% - 2px);
+	max-width: min(360px, 90%);
+	padding: 8px 10px;
+	border: 1px solid var(--bc-line);
+	border-radius: var(--radius-sm);
+	background: var(--bc-sunk);
+	box-shadow: 0 10px 26px -14px rgba(0, 0, 0, 0.55);
+	font-size: var(--text-xs);
+	line-height: 1.45;
+	color: var(--bc-muted);
+	pointer-events: none;
+	opacity: 0;
+	translate: 0 4px;
+	transition:
+		opacity var(--dur-fast),
+		translate var(--dur-fast);
+}
+.bc-tip b {
+	color: var(--bc-ink);
+	font-family: var(--font-mono);
+	font-weight: 600;
+}
+.bc-rows li:hover .bc-tip {
+	opacity: 1;
+	translate: none;
+}
+.bc-rows li:first-child .bc-tip {
+	bottom: auto;
+	top: calc(100% - 2px);
+}
+.bc-foot {
+	margin: 0;
+	padding: 12px 18px 14px;
+	border-top: 1px solid var(--bc-line);
+	font-size: var(--text-xs);
+	line-height: 1.5;
+	color: var(--bc-muted);
+}
+.bc-foot a {
+	color: var(--bc-accent);
+	font-weight: 600;
+	text-decoration: none;
+}
+.bc-foot a:hover {
+	text-decoration: underline;
+}
+
+/*
+	Every bar grows at the same speed, so a shorter one finishes first: for a time it is a race at the measured
+	ratios. The values appear as each bar arrives.
+*/
+@media (prefers-reduced-motion: no-preference) {
+	.bc-rows .bc-track i {
+		transform: scaleX(0);
+	}
+	.bc-rows .bc-track b {
+		opacity: 0;
+	}
+	.bc-rows.in .bc-track i {
+		animation: bc-grow calc(0.25s + var(--share) * 1.3s) linear both;
+	}
+	.bc-rows.in .bc-track b {
+		animation: bc-show 0.2s ease-out calc(0.2s + var(--share) * 1.3s) both;
+	}
+}
+@keyframes bc-grow {
+	to {
+		transform: none;
+	}
+}
+@keyframes bc-show {
+	to {
+		opacity: 1;
+	}
+}
+
+@media (max-width: 900px) {
+	.bc-tabs {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	.bc-tabs button:nth-child(4) {
+		border-left: 0;
+	}
+	.bc-tabs button:nth-child(n + 4) {
+		border-top: 1px solid var(--bc-line);
+	}
+}
+@media (max-width: 560px) {
+	.bc-tabs {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.bc-tabs button:nth-child(4) {
+		border-left: 1px solid var(--bc-line);
+	}
+	.bc-tabs button:nth-child(odd) {
+		border-left: 0;
+	}
+	.bc-tabs button:nth-child(n + 3) {
+		border-top: 1px solid var(--bc-line);
+	}
+	.bc-tabs button {
+		padding: 11px 12px 10px;
+	}
+	.bc-panel {
+		padding-inline: 14px;
+	}
+	.bc-rows li {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 3px;
+		padding-block: 6px;
+	}
+	.bc-name {
+		justify-content: flex-start;
+	}
+	.bc-name small {
+		order: 0;
+	}
+	.bc-tip {
+		display: none;
+	}
+}

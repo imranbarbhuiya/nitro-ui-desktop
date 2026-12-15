@@ -1,9 +1,10 @@
 import { targets, views } from './data';
+import { StarChart } from './star-chart';
 
 import type { LayerKey, TargetKey } from './data';
 import type { CSSProperties, ReactNode } from 'react';
 
-/** Skylog's state, shared by both devices: the same component tree drives the Mac and the phone. */
+/** Skylog's state, shared by both devices: the same component tree drives the desktop and the phone. */
 export interface SkylogState {
 	view: number;
 	target: TargetKey;
@@ -18,8 +19,9 @@ export const captureFrames = 24;
 
 interface DeviceProps {
 	readonly app: SkylogState;
-	readonly selected: LayerKey;
-	/** Whether this device's controls take keyboard focus. Only the Mac's do, so each control is in the tab order once. */
+	/** The parts to light up: one while the reader points at a line of code, several for a step of the story. */
+	readonly active: readonly LayerKey[];
+	/** Whether this device's controls take keyboard focus. Only one device is in the tab order at a time. */
 	readonly focusable?: boolean;
 }
 
@@ -27,21 +29,21 @@ function cx(...names: (string | false | undefined)[]) {
 	return names.filter(Boolean).join(' ');
 }
 
-/** A plane of the layer stack. It lifts when it, or a part inside it, is selected. */
+/** A plane of the layer stack. It lifts when it, or a part inside it, is active. */
 function Plane({
 	className,
 	layer,
 	contains = [],
-	selected,
+	active,
 	children,
 }: {
 	readonly className: string;
 	readonly layer?: LayerKey;
 	readonly contains?: LayerKey[];
-	readonly selected: LayerKey;
+	readonly active: readonly LayerKey[];
 	readonly children?: ReactNode;
 }) {
-	const lifted = selected === layer || contains.includes(selected);
+	const lifted = (layer !== undefined && active.includes(layer)) || contains.some((key) => active.includes(key));
 	return (
 		<div className={cx('plane', className, lifted && 'lift')} data-key={layer}>
 			{children}
@@ -65,17 +67,13 @@ function control(focusable: boolean | undefined, state: { pressed?: boolean; che
 	};
 }
 
-/** A selectable part inside a plane, outlined when selected. */
-function part(key: LayerKey, selected: LayerKey, hue: string, className?: string) {
+/** A selectable part inside a plane, outlined when active. */
+function part(key: LayerKey, active: readonly LayerKey[], hue: string, className?: string) {
 	return {
 		'data-key': key,
-		className: cx(className, selected === key && 'pick'),
+		className: cx(className, active.includes(key) && 'pick'),
 		style: { '--hue': hue } as CSSProperties,
 	};
-}
-
-function Anchor({ name, left, top }: { readonly name: string; readonly left: string; readonly top: string }) {
-	return <span className="anchor" data-anchor={name} style={{ left, top }} />;
 }
 
 const icons: Record<string, ReactNode> = {
@@ -139,6 +137,9 @@ function SkyView({ short }: { readonly short?: boolean }) {
 			<svg className="sky" preserveAspectRatio="xMidYMid slice" viewBox="0 0 480 200">
 				<use href="#sky" />
 			</svg>
+			<svg className="sky" viewBox="0 0 480 200">
+				<use href="#sky-subject" />
+			</svg>
 			<div className="photos">
 				{Array.from({ length: 8 }, (_, index) => (
 					<i key={index} />
@@ -161,19 +162,19 @@ function captureText(app: SkylogState) {
 	return `Capturing frame ${app.frame} of ${captureFrames}`;
 }
 
-function TargetTitle({ app, selected }: DeviceProps) {
+function TargetTitle({ app, active }: DeviceProps) {
 	const target = targets[app.target];
 	return (
-		<div {...part('title', selected, 'var(--l-scroll)', 'm-title')}>
+		<div {...part('title', active, 'var(--l-scroll)', 'm-title')}>
 			<b>{target.name}</b>
 			<span className={cx(app.capturing && 'live')}>{app.capturing ? captureText(app) : target.detail}</span>
 		</div>
 	);
 }
 
-function TonightList({ app, selected, compact, focusable }: DeviceProps & { readonly compact?: boolean }) {
+function TonightList({ app, active, compact, focusable }: DeviceProps & { readonly compact?: boolean }) {
 	return (
-		<div {...part('list', selected, 'var(--l-scroll)', 'm-list')}>
+		<div {...part('list', active, 'var(--l-scroll)', 'm-list')}>
 			{tonight.map((row) => (
 				<div
 					className={cx('row', app.target === row.target && 'sel')}
@@ -203,18 +204,14 @@ function Segments({ app, focusable }: { readonly app: SkylogState; readonly focu
 	));
 }
 
-export function SkylogMac({ app, selected }: DeviceProps) {
+export function SkylogMac({ app, active }: DeviceProps) {
 	return (
 		<div aria-label="Skylog on a Mac" className="dev mac" role="group">
-			<Plane className="p-window" layer="window" selected={selected}>
-				<Anchor left="0" name="window" top="100%" />
-				<Anchor left="50%" name="dev-mac" top="100%" />
-			</Plane>
-			<Plane className="p-shell" layer="shell" selected={selected}>
+			<Plane active={active} className="p-window" layer="window"></Plane>
+			<Plane active={active} className="p-shell" layer="shell">
 				<div className="divider" />
-				<Anchor left="0" name="shell" top="100%" />
 			</Plane>
-			<Plane className="p-sidebar" layer="sidebar" selected={selected}>
+			<Plane active={active} className="p-sidebar" layer="sidebar">
 				<div className="sl-section">Tonight</div>
 				{sidebarRows.map((row) => (
 					<div
@@ -235,15 +232,13 @@ export function SkylogMac({ app, selected }: DeviceProps) {
 						{session}
 					</div>
 				))}
-				<Anchor left="0" name="sidebar" top="100%" />
 			</Plane>
-			<Plane className="p-scroll" contains={['title', 'list']} layer="scroll" selected={selected}>
-				<TargetTitle app={app} selected={selected} />
+			<Plane active={active} className="p-scroll" contains={['title', 'list']} layer="scroll">
+				<TargetTitle active={active} app={app} />
 				<SkyView />
-				<TonightList app={app} focusable selected={selected} />
-				<Anchor left="0" name="scroll" top="100%" />
+				<TonightList active={active} app={app} focusable />
 			</Plane>
-			<Plane className="p-toolbar" layer="toolbar" selected={selected}>
+			<Plane active={active} className="p-toolbar" layer="toolbar">
 				<div className="lights">
 					<i />
 					<i />
@@ -271,31 +266,27 @@ export function SkylogMac({ app, selected }: DeviceProps) {
 						<path d="M9 3.5v11M3.5 9h11" />
 					</svg>
 				</div>
-				<Anchor left="46%" name="toolbar" top="0" />
 			</Plane>
-			<Plane className="p-controls" contains={['seg', 'switch', 'button']} selected={selected}>
-				<div {...part('seg', selected, 'var(--l-control)', 'ctl')}>
+			<Plane active={active} className="p-controls" contains={['seg', 'switch', 'button']}>
+				<div {...part('seg', active, 'var(--l-control)', 'ctl')}>
 					<div aria-label="View" className="seg" data-seg="" role="group">
 						<Segments app={app} focusable />
 					</div>
-					<Anchor left="50%" name="seg" top="0" />
 				</div>
-				<div {...part('switch', selected, 'var(--l-control)', 'ctl')}>
+				<div {...part('switch', active, 'var(--l-control)', 'ctl')}>
 					<span className="dim-t">Track</span>
 					<div
 						className={cx('switch', !app.tracking && 'off')}
 						data-switch=""
 						{...control(true, { checked: app.tracking, label: 'Track' })}
 					/>
-					<Anchor left="50%" name="switch" top="100%" />
 				</div>
 				<div
-					{...part('button', selected, 'var(--l-control)', cx('ctl pushbtn', app.capturing && 'stop'))}
+					{...part('button', active, 'var(--l-control)', cx('ctl pushbtn', app.capturing && 'stop'))}
 					data-capture=""
 					{...control(true, {})}
 				>
 					{app.capturing ? 'Stop capture' : 'Start capture'}
-					<Anchor left="50%" name="button" top="0" />
 				</div>
 			</Plane>
 			<div className="sheen" />
@@ -303,11 +294,16 @@ export function SkylogMac({ app, selected }: DeviceProps) {
 	);
 }
 
-/** The phone mirrors the Mac for pointer users; keyboard and screen reader users operate the Mac's copy. */
-export function SkylogPhone({ app, selected }: DeviceProps) {
+/** In split view the phone mirrors the desktop, so only the desktop needs to expose controls to screen readers. */
+export function SkylogPhone({ app, active, android, focusable }: DeviceProps & { readonly android: boolean }) {
 	return (
-		<div aria-hidden="true" className="dev phone">
-			<Plane className="p-window" layer="window" selected={selected}>
+		<div
+			aria-hidden={!focusable}
+			aria-label={android ? 'Skylog on Android' : 'Skylog on iOS'}
+			className={android ? 'dev phone android' : 'dev phone'}
+			role="group"
+		>
+			<Plane active={active} className="p-window" layer="window">
 				<div className="island" />
 				<div className="status">
 					<span>9:41</span>
@@ -319,9 +315,8 @@ export function SkylogPhone({ app, selected }: DeviceProps) {
 						<rect height="5" rx="1" width="6" x="17.5" y="2.5" />
 					</svg>
 				</div>
-				<Anchor left="50%" name="dev-phone" top="100%" />
 			</Plane>
-			<Plane className="p-shell" layer="shell" selected={selected}>
+			<Plane active={active} className="p-shell" layer="shell">
 				<span className="on">
 					<svg viewBox="0 0 16 16">{icons.m42}</svg>
 					Tonight
@@ -338,16 +333,62 @@ export function SkylogPhone({ app, selected }: DeviceProps) {
 					Settings
 				</span>
 			</Plane>
-			<Plane className="p-scroll" contains={['title', 'seg', 'list']} layer="scroll" selected={selected}>
-				<TargetTitle app={app} selected={selected} />
-				<div {...part('seg', selected, 'var(--l-control)', 'pills')} data-seg="">
-					<Segments app={app} />
+			<Plane active={active} className="p-scroll" contains={['title', 'seg', 'list']} layer="scroll">
+				<TargetTitle active={active} app={app} />
+				<div {...part('seg', active, 'var(--l-control)', 'pills')} data-seg="">
+					<Segments app={app} focusable={focusable} />
 				</div>
 				<SkyView short />
-				<TonightList app={app} compact selected={selected} />
+				<TonightList active={active} app={app} compact focusable={focusable} />
 			</Plane>
-			<Plane className="p-controls" contains={['button']} selected={selected}>
-				<div {...part('button', selected, 'var(--l-control)', cx('capsule', app.capturing && 'stop'))} data-capture="">
+			<Plane active={active} className="p-controls" contains={['button']}>
+				<div
+					{...part('button', active, 'var(--l-control)', cx('capsule', app.capturing && 'stop'))}
+					data-capture=""
+					{...control(focusable, {})}
+				>
+					{app.capturing ? 'Stop capture' : 'Start capture'}
+				</div>
+			</Plane>
+		</div>
+	);
+}
+
+export function SkylogWindows({ app, active }: DeviceProps) {
+	return (
+		<div aria-label="Skylog in the Windows preview" className="dev winui" role="group">
+			<Plane active={active} className="p-window" layer="window">
+				<div className="w-caption">
+					<svg aria-hidden="true" viewBox="0 0 16 16">
+						{icons.m42}
+					</svg>
+					<span>Skylog</span>
+					<svg aria-hidden="true" className="w-buttons" fill="none" stroke="currentColor" viewBox="0 0 138 12">
+						<path d="M17 6h10" />
+						<rect height="9" width="9" x="64.5" y="1.5" />
+						<path d="m111 1 10 10m0-10-10 10" />
+					</svg>
+				</div>
+			</Plane>
+			<Plane active={active} className="p-shell" layer="shell">
+				<span className="on">Tonight</span>
+				<span>Sessions</span>
+				<span>Settings</span>
+			</Plane>
+			<Plane active={active} className="p-scroll" contains={['title', 'seg', 'list']} layer="scroll">
+				<TargetTitle active={active} app={app} />
+				<div {...part('seg', active, 'var(--l-control)', 'pills')} data-seg="">
+					<Segments app={app} focusable />
+				</div>
+				<SkyView short />
+				<TonightList active={active} app={app} focusable />
+			</Plane>
+			<Plane active={active} className="p-controls" contains={['button']}>
+				<div
+					{...part('button', active, 'var(--l-control)', cx('capsule', app.capturing && 'stop'))}
+					data-capture=""
+					{...control(true, {})}
+				>
 					{app.capturing ? 'Stop capture' : 'Start capture'}
 				</div>
 			</Plane>
@@ -367,8 +408,8 @@ function stars() {
 	}));
 }
 
-/** The sky chart, drawn once and used by both devices. */
-export function SkyDefs() {
+/** The stars fill each window while the selected subject fits even the wide Windows chart. */
+export function SkyDefs({ target }: { readonly target: TargetKey }) {
 	return (
 		<svg aria-hidden="true" height="0" style={{ position: 'absolute' }} width="0">
 			<defs>
@@ -384,27 +425,9 @@ export function SkyDefs() {
 							/>
 						))}
 					</g>
-					<g fill="none" stroke="#8ea6ff" strokeOpacity=".38" strokeWidth="1.2">
-						<path d="M196 30 L222 92 L244 150 L292 162 L308 108 L288 46 Z" />
-						<path d="M222 92 L258 98 L292 100" />
-						<path d="M258 98 L262 128 L264 156" />
-					</g>
-					<g fill="#fff">
-						<circle cx="196" cy="30" r="3" />
-						<circle cx="288" cy="46" r="2.6" />
-						<circle cx="222" cy="92" r="2.3" />
-						<circle cx="258" cy="98" r="2.3" />
-						<circle cx="292" cy="100" r="2.3" />
-						<circle cx="244" cy="150" r="2.6" />
-						<circle cx="308" cy="108" r="2" />
-						<circle cx="292" cy="162" fill="#cfe0ff" r="3.2" />
-					</g>
-					<g transform="translate(262 128)">
-						<circle fill="none" r="22" stroke="#ffd38a" strokeDasharray="4 4" strokeWidth="1.4" />
-						<path d="M-30 0h-9M30 0h9M0 -30v-9M0 30v9" stroke="#ffd38a" strokeWidth="1.4" />
-						<circle fill="#f6a7d1" fillOpacity=".5" r="7" />
-					</g>
-					<path d="M0 182 Q240 160 480 182 L480 200 L0 200 Z" fill="#05091a" fillOpacity=".7" />
+				</g>
+				<g id="sky-subject">
+					<StarChart target={target} />
 				</g>
 			</defs>
 		</svg>

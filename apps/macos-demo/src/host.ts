@@ -5,6 +5,7 @@ interface DemoHostClass {
   getListMetrics(): number[]
   getWindowSize(): number[]
   showAboutPanel(): void
+  isCaptureRun(): boolean
 }
 
 export interface NativeListMetrics {
@@ -56,4 +57,9 @@ export function getNativeWindowSize(): NativeWindowSize {
 
 export function showNativeAboutPanel(): void {
   getHost().showAboutPanel()
+}
+
+/** Whether the app was launched to save captures (`NITRO_DEMO_CAPTURE_DIR` with the autopilot). */
+export function isCaptureRun(): boolean {
+  return getHost().isCaptureRun()
 }

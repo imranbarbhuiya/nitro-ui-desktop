@@ -5,6 +5,7 @@ import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/react-r
 import { RootProvider } from 'fumadocs-ui/provider/tanstack';
 import { lazy } from 'react';
 
+import { RoutePending } from '@/components/route-pending';
 import { ogMeta, site } from '@/lib/site';
 import appCss from '@/styles/app.css?url';
 
@@ -21,13 +22,20 @@ const fonts = [funnelSans, funnelDisplay, geistMono].map((href) => ({
 }));
 
 export const Route = createRootRoute({
-	head: () => ({
+	head: ({ matches }) => ({
 		meta: [
-			{ charSet: 'utf8' },
+			// oxlint-disable-next-line unicorn/text-encoding-identifier-case -- An HTML charset label, which the standard spells "utf-8"; the rule is about encoding names passed to JavaScript APIs.
+			{ charSet: 'utf-8' },
 			{ name: 'viewport', content: 'width=device-width, initial-scale=1' },
 			{ title: `${site.name}: ${site.tagline}` },
 			{ name: 'description', content: site.description },
-			...ogMeta({ title: `${site.name}: ${site.tagline}`, description: site.description, image: '/og.png' }),
+			...ogMeta({
+				title: `${site.name}: ${site.tagline}`,
+				description: site.description,
+				image: '/og.png',
+				// The last match is the page being shown.
+				url: matches.at(-1)?.pathname,
+			}),
 		],
 		links: [
 			{ rel: 'stylesheet', href: appCss },
@@ -35,6 +43,7 @@ export const Route = createRootRoute({
 			{ rel: 'icon', href: '/favicon.ico', sizes: '32x32' },
 			{ rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
 			{ rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
+			{ rel: 'manifest', href: '/site.webmanifest' },
 			{ rel: 'alternate', type: 'text/plain', href: '/llms.txt', title: 'Docs for language models' },
 		],
 	}),
@@ -48,9 +57,10 @@ function RootComponent() {
 				<HeadContent />
 				{/* Here rather than in `meta`, which keeps only one tag per name. */}
 				<meta content="#1d2027" media="(prefers-color-scheme: dark)" name="theme-color" />
-				<meta content="#e4e5e0" media="(prefers-color-scheme: light)" name="theme-color" />
+				<meta content="#f5f4ef" media="(prefers-color-scheme: light)" name="theme-color" />
 			</head>
 			<body className="flex min-h-screen flex-col">
+				<RoutePending />
 				<RootProvider search={{ SearchDialog, preload: false }}>
 					<Outlet />
 				</RootProvider>

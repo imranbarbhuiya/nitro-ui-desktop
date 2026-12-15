@@ -136,7 +136,10 @@ The image is written to `macos/build/release/<Name>-<version>.dmg`.
 
 ## Code signing and notarization
 
-Without `--sign`, `package` signs the app ad hoc. That runs on your Mac, but Gatekeeper blocks it on other Macs. To distribute the app, you need a Developer ID Application certificate in your keychain and a `notarytool` keychain profile.
+> [!IMPORTANT]
+> Without `--sign`, `package` signs the app ad hoc. That runs on your Mac, but Gatekeeper blocks it on other Macs.
+
+To distribute the app, you need a Developer ID Application certificate in your keychain and a `notarytool` keychain profile.
 
 ### 1. Store notarization credentials
 
@@ -163,18 +166,28 @@ bunx nitro-ui-macos package \
   --notarize "my-notary-profile"
 ```
 
-With `--sign` and `--notarize`, `package` runs:
+With `--sign` and `--notarize`, `package` runs four steps, first on the app and then on the disk image:
 
-1. `codesign --force --deep --options runtime --timestamp --sign <identity>` on the app, with `--entitlements` when an entitlements file exists, then `codesign --verify --deep --strict`.
-2. `ditto -c -k --keepParent` to zip the signed app, `xcrun notarytool submit <zip> --keychain-profile <profile> --wait`, then `xcrun stapler staple` on the `.app`.
-3. `hdiutil create` to make the `.dmg` from the stapled app, then `codesign --force --timestamp --sign <identity>` on it.
-4. `xcrun notarytool submit <dmg> --keychain-profile <profile> --wait`, then `xcrun stapler staple` on the `.dmg`.
+| Step | Runs |
+| --- | --- |
+| 1. Sign the app | `codesign --force --deep --options runtime --timestamp --sign <identity>` on the app, with `--entitlements` when an entitlements file exists |
+| | `codesign --verify --deep --strict` |
+| 2. Notarize the app | `ditto -c -k --keepParent` to zip the signed app |
+| | `xcrun notarytool submit <zip> --keychain-profile <profile> --wait` |
+| | `xcrun stapler staple` on the `.app` |
+| 3. Make and sign the image | `hdiutil create` to make the `.dmg` from the stapled app |
+| | `codesign --force --timestamp --sign <identity>` on the `.dmg` |
+| 4. Notarize the image | `xcrun notarytool submit <dmg> --keychain-profile <profile> --wait` |
+| | `xcrun stapler staple` on the `.dmg` |
 
 The app carries its own ticket, so Gatekeeper accepts it offline even after users copy it out of the disk image. With `--no-dmg`, `package` stops after step 2.
 
-`--output` together with `--no-dmg` stops before building with `--output names the .dmg, so it can't be used with --no-dmg.`
+Two flag combinations stop before building:
 
-`--notarize` without `--sign` stops before building with `--notarize requires --sign <Developer ID Application identity>.`
+| Flags | Message |
+| --- | --- |
+| `--output` together with `--no-dmg` | `--output names the .dmg, so it can't be used with --no-dmg.` |
+| `--notarize` without `--sign` | `--notarize requires --sign <Developer ID Application identity>.` |
 
 ### Check the result
 

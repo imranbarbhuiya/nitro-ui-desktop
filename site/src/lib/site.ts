@@ -2,9 +2,10 @@ export const site = {
 	name: 'NitroUI Desktop',
 	url: 'https://nitrodesktop.com',
 	description:
-		'NitroUI Desktop renders NitroUI components as native desktop views. AppKit on macOS today, Windows planned. Your iOS and Android builds stay unchanged.',
-	tagline: 'NitroUI apps, native on the desktop',
+		'Share React components across iOS, Android, macOS and Windows. NitroUI Desktop adds native AppKit views on macOS and WinUI 3 views on Windows (preview).',
+	tagline: 'One codebase. Four platforms',
 	npm: {
+		windows: 'https://www.npmjs.com/package/nitro-ui-windows',
 		macos: 'https://www.npmjs.com/package/nitro-ui-macos',
 		desktop: 'https://www.npmjs.com/package/nitro-ui-desktop',
 	},
@@ -19,19 +20,24 @@ export function ogMeta({
 	description,
 	image,
 	type = 'website',
+	url,
 }: {
 	title: string;
 	description?: string;
 	image: string;
 	/** `article` for a docs page. */
 	type?: 'website' | 'article';
+	/** The page's path, for `og:url`. The root route gives it for every page, so a page's own tags leave it out. */
+	url?: string;
 }) {
 	const imageUrl = new URL(image, site.url).href;
 	return [
 		{ property: 'og:title', content: title },
 		...(description ? [{ property: 'og:description', content: description }] : []),
 		{ property: 'og:type', content: type },
+		...(url ? [{ property: 'og:url', content: canonical(url).href }] : []),
 		{ property: 'og:site_name', content: site.name },
+		{ property: 'og:locale', content: 'en_US' },
 		{ property: 'og:image', content: imageUrl },
 		{ property: 'og:image:width', content: '1200' },
 		{ property: 'og:image:height', content: '630' },

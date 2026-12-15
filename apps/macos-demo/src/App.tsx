@@ -22,6 +22,8 @@ import {
   View,
   type ColorSchemeOverride,
 } from 'nitro-ui-renderer'
+import { isCaptureRun } from './host'
+import { CaptureStageScreen } from './screens/CaptureStageScreen'
 import { ControlsScreen } from './screens/ControlsScreen'
 import { DesktopScreen } from './screens/DesktopScreen'
 import { HomeScreen } from './screens/HomeScreen'
@@ -30,7 +32,8 @@ import { LiquidGlassScreen } from './screens/LiquidGlassScreen'
 import { ListScreen } from './screens/ListScreen'
 import { getDemoTheme, type DemoTheme } from './theme'
 
-type ScreenId = 'home' | 'list' | 'controls' | 'glass' | 'input' | 'desktop'
+/** `'captures'` is the capture run's control stage. It has no sidebar item, menu item or shortcut in a normal run. */
+type ScreenId = 'home' | 'list' | 'controls' | 'glass' | 'input' | 'desktop' | 'captures'
 
 type LabSplitParams = {
   Sidebar: undefined
@@ -46,6 +49,7 @@ const screenTitles: Record<ScreenId, string> = {
   glass: 'Liquid Glass',
   input: 'Composer',
   desktop: 'Desktop',
+  captures: 'Controls',
 }
 
 const screenOrder: readonly { id: ScreenId; key: string }[] = [
@@ -240,6 +244,7 @@ function DetailHost({
         <LiquidGlassScreen theme={theme} reducedMotion={reducedMotion} />
       ) : null}
       {screen === 'input' ? <InputScreen theme={theme} /> : null}
+      {screen === 'captures' ? <CaptureStageScreen /> : null}
       {screen === 'desktop' ? (
         <DesktopScreen
           theme={theme}
@@ -389,6 +394,14 @@ export function App() {
         selectScreen(entry.id)
       }),
     )
+    if (isCaptureRun()) {
+      // The capture run (`DemoAutopilot`) sends Cmd+0 to show the control stage.
+      subscriptions.push(
+        controller.addOnKeyPressedListener('0', ['command'], () => {
+          selectScreen('captures')
+        }),
+      )
+    }
     return () => {
       for (const sub of subscriptions) {
         sub.remove()

@@ -4,12 +4,15 @@ import lastModified from 'virtual:last-modified';
 import { site } from '@/lib/site';
 import { source } from '@/lib/source.server';
 
+/** The home page's route file. `vite/last-modified.ts` dates the pages by their source's path. */
+const homeSource = 'site/src/routes/index.tsx';
+
 export const Route = createFileRoute('/sitemap.xml')({
 	server: {
 		handlers: {
 			GET: () => {
 				const pages = [
-					{ url: '/', date: undefined },
+					{ url: '/', date: lastModified[homeSource] },
 					...source.getPages().map((page) => ({ url: page.url, date: lastModified[page.data.sourcePath] })),
 				];
 				const urls = pages.map(

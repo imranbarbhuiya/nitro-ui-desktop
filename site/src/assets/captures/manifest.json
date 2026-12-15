@@ -1,0 +1,135 @@
+{
+	"version": "0.0.7",
+	"macOS": "27.2.1",
+	"capturedAt": "2026-12-11",
+	"screens": {
+		"composer": {
+			"light": "screen-composer-light.webp",
+			"dark": "screen-composer-dark.webp",
+			"width": 2400,
+			"height": 1600
+		},
+		"controls": {
+			"light": "screen-controls-light.webp",
+			"dark": "screen-controls-dark.webp",
+			"width": 2400,
+			"height": 1600
+		},
+		"desktop": {
+			"light": "screen-desktop-light.webp",
+			"dark": "screen-desktop-dark.webp",
+			"width": 2400,
+			"height": 1600
+		},
+		"inbox": {
+			"light": "screen-inbox-light.webp",
+			"dark": "screen-inbox-dark.webp",
+			"width": 2400,
+			"height": 1600
+		},
+		"liquid-glass": {
+			"light": "screen-liquid-glass-light.webp",
+			"dark": "screen-liquid-glass-dark.webp",
+			"width": 2400,
+			"height": 1600
+		},
+		"overview": {
+			"light": "screen-overview-light.webp",
+			"dark": "screen-overview-dark.webp",
+			"width": 2400,
+			"height": 1600
+		}
+	},
+	"controls": {
+		"button": {
+			"light": "control-button-light.webp",
+			"dark": "control-button-dark.webp",
+			"width": 804,
+			"height": 104
+		},
+		"checkbox": {
+			"light": "control-checkbox-light.webp",
+			"dark": "control-checkbox-dark.webp",
+			"width": 324,
+			"height": 176
+		},
+		"color-well": {
+			"light": "control-color-well-light.webp",
+			"dark": "control-color-well-dark.webp",
+			"width": 392,
+			"height": 104
+		},
+		"combo-box": {
+			"light": "control-combo-box-light.webp",
+			"dark": "control-combo-box-dark.webp",
+			"width": 456,
+			"height": 104
+		},
+		"date-picker": {
+			"light": "control-date-picker-light.webp",
+			"dark": "control-date-picker-dark.webp",
+			"width": 562,
+			"height": 352
+		},
+		"pop-up-button": {
+			"light": "control-pop-up-button-light.webp",
+			"dark": "control-pop-up-button-dark.webp",
+			"width": 322,
+			"height": 104
+		},
+		"progress-indicator": {
+			"light": "control-progress-indicator-light.webp",
+			"dark": "control-progress-indicator-dark.webp",
+			"width": 552,
+			"height": 96
+		},
+		"radio-group": {
+			"light": "control-radio-group-light.webp",
+			"dark": "control-radio-group-dark.webp",
+			"width": 270,
+			"height": 176
+		},
+		"search-field": {
+			"light": "control-search-field-light.webp",
+			"dark": "control-search-field-dark.webp",
+			"width": 496,
+			"height": 104
+		},
+		"segmented-control": {
+			"light": "control-segmented-control-light.webp",
+			"dark": "control-segmented-control-dark.webp",
+			"width": 502,
+			"height": 104
+		},
+		"slider": {
+			"light": "control-slider-light.webp",
+			"dark": "control-slider-dark.webp",
+			"width": 536,
+			"height": 96
+		},
+		"source-list": {
+			"light": "control-source-list-light.webp",
+			"dark": "control-source-list-dark.webp",
+			"width": 536,
+			"height": 488
+		},
+		"stepper": {
+			"light": "control-stepper-light.webp",
+			"dark": "control-stepper-dark.webp",
+			"width": 96,
+			"height": 104
+		},
+		"switch": {
+			"light": "control-switch-light.webp",
+			"dark": "control-switch-dark.webp",
+			"width": 296,
+			"height": 104
+		},
+		"window-toolbar": {
+			"light": "control-window-toolbar-light.webp",
+			"dark": "control-window-toolbar-dark.webp",
+			"width": 1800,
+			"height": 104
+		}
+	}
+}

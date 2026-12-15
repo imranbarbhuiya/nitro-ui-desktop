@@ -1,19 +1,19 @@
-import { createFileRoute, Link, notFound } from '@tanstack/react-router';
+import { createFileRoute, isNotFound, Link, notFound } from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
 import { staticFunctionMiddleware } from '@tanstack/start-static-server-functions';
 import { useFumadocsLoader } from 'fumadocs-core/source/client';
-import { DocsLayout } from 'fumadocs-ui/layouts/docs';
-import { DocsBody, DocsPage, DocsTitle, EditOnGitHub } from 'fumadocs-ui/layouts/docs/page';
+import { DocsBody, DocsTitle } from 'fumadocs-ui/layouts/docs/page';
 import { Suspense, use } from 'react';
+import lastModified from 'virtual:last-modified';
 
 import { DocsIndexContext } from '@/components/docs-index';
+import { DocsArticle, DocsShell } from '@/components/docs-layout';
+import { DocsNotFound } from '@/components/docs-not-found';
 import { useMDXComponents } from '@/components/mdx';
-import { NotFound } from '@/components/not-found';
 import { PageActions } from '@/components/page-actions';
 import { ParityContext } from '@/components/parity-map';
 import { entryFor } from '@/lib/docs-entry';
-import { extraGuides, githubBlobUrl } from '@/lib/guides';
-import { baseOptions } from '@/lib/layout.shared';
+import { extraGuides, githubBlobUrl, sidebarPaths } from '@/lib/guides';
 import { parseParity } from '@/lib/parity';
 import { canonical, ogMeta, site } from '@/lib/site';
 import { source } from '@/lib/source.server';
@@ -53,6 +53,7 @@ const loadPage = createServerFn({ method: 'GET' })
 			sourcePath: page.data.sourcePath,
 			title: page.data.title,
 			description: page.data.description,
+			modified: lastModified[page.data.sourcePath],
 			index,
 			parity,
 			pageTree: await source.serializePageTree(source.getPageTree()),
@@ -61,10 +62,14 @@ const loadPage = createServerFn({ method: 'GET' })
 
 export const Route = createFileRoute('/docs/$')({
 	component: Page,
-	notFoundComponent: NotFound,
+	notFoundComponent: DocsNotFound,
 	loader: async ({ params }) => {
-		const data = await loadPage({ data: splat(params._splat) }).catch(() => {
-			// A path with no page has no prerendered data to load.
+		const slugs = splat(params._splat);
+		const data = await loadPage({ data: slugs }).catch((error: unknown) => {
+			// A page's data is a prerendered file, and a path with no page has none: in the built site, asking for it
+			// fails the same way a dropped connection or a file from an older build does. So only a path the sidebar
+			// doesn't list is "not found"; a page that exists and didn't load is an error the reader can retry.
+			if (isNotFound(error) || sidebarPaths().has(slugs.join('/'))) throw error;
 			// oxlint-disable-next-line typescript/only-throw-error -- TanStack Router's not-found signal is thrown by design.
 			throw notFound();
 		});
@@ -95,10 +100,12 @@ export const Route = createFileRoute('/docs/$')({
 							url: loaderData.url,
 							slugs: loaderData.slugs,
 							image: imageUrl(loaderData.slugs),
+							modified: loaderData.modified,
 						}),
 					],
 				}
-			: {},
+			: // A docs path with no page: say so in the tab, and keep it out of search results.
+				{ meta: [{ title: `Page not found | ${site.name}` }, { name: 'robots', content: 'noindex' }] },
 });
 
 function Content({ data }: { readonly data: ReturnType<typeof Route.useLoaderData> }) {
@@ -111,7 +118,7 @@ function Content({ data }: { readonly data: ReturnType<typeof Route.useLoaderDat
 	const github = githubBlobUrl(data.sourcePath);
 
 	return (
-		<DocsPage toc={toc}>
+		<DocsArticle source={{ path: data.sourcePath, githubUrl: github }} toc={toc}>
 			<DocsTitle>{data.title}</DocsTitle>
 			<PageActions githubUrl={github} markdownUrl={markdown} />
 			<DocsBody className={data.collection === 'guides' ? 'nd-guide' : undefined}>
@@ -121,12 +128,7 @@ function Content({ data }: { readonly data: ReturnType<typeof Route.useLoaderDat
 					</ParityContext>
 				</DocsIndexContext>
 			</DocsBody>
-			{/* A quiet link under the page rather than a full-width bar; the negative margin lines its icon up with the text. */}
-			<EditOnGitHub
-				className="-ms-2 self-start border-transparent bg-transparent text-fd-muted-foreground"
-				href={github}
-			/>
-		</DocsPage>
+		</DocsArticle>
 	);
 }
 
@@ -134,11 +136,11 @@ function Page() {
 	const data = useFumadocsLoader(Route.useLoaderData());
 
 	return (
-		<DocsLayout {...baseOptions()} tree={data.pageTree}>
+		<DocsShell tree={data.pageTree}>
 			<Link hidden to={markdownUrl(data.slugs)} />
 			<Suspense>
 				<Content data={data} />
 			</Suspense>
-		</DocsLayout>
+		</DocsShell>
 	);
 }

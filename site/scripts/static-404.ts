@@ -18,5 +18,9 @@ const output = html
 if (output === html || /type="module"|\$_TSR/.test(output)) {
 	throw new Error('404.html: the client scripts were not removed; check the prerendered markup');
 }
+// The page answers for every unknown path, so a search engine must never list it.
+if (!/<meta[^>]*name="robots"[^>]*content="noindex"/.test(output)) {
+	throw new Error('404.html: the `noindex` robots tag is missing; check the head of src/routes/$.tsx');
+}
 await writeFile(file, output);
 console.log('Made dist/client/404.html static.');

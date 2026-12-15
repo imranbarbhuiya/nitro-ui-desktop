@@ -1,6 +1,7 @@
 import { createRouter } from '@tanstack/react-router';
 
 import { NotFound } from '@/components/not-found';
+import { RouteError } from '@/components/route-error';
 
 import { routeTree } from './routeTree.gen';
 
@@ -15,6 +16,9 @@ export function getRouter() {
 		// page only scrolls: a cross-fade there shows the page twice for a moment.
 		defaultViewTransition: { types: ({ pathChanged }) => (pathChanged ? [] : false) },
 		defaultNotFoundComponent: NotFound,
+		// A loader or a page that throws. There is no pending component on purpose: it would replace the page on
+		// screen with an empty one while the next loads. `RoutePending` in the root shows a bar over the old page.
+		defaultErrorComponent: RouteError,
 		// A docs page's body is its own chunk. Load it before hydrating: a body still loading when the page hydrates
 		// is dropped by the first update React gets (a saved theme, say), which empties the page and loses the scroll
 		// to a `#section` link.

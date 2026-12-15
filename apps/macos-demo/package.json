@@ -11,7 +11,8 @@
     "run": "nitro-ui-macos run",
     "run:release": "nitro-ui-macos run --release",
     "package": "nitro-ui-macos package",
-    "demo": "NITRO_DEMO_AUTOPILOT=1 nitro-ui-macos run --release --attach"
+    "demo": "NITRO_DEMO_AUTOPILOT=1 nitro-ui-macos run --release --attach",
+    "captures": "bun scripts/captures.ts"
   },
   "dependencies": {
     "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",

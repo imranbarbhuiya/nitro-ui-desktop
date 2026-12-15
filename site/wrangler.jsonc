@@ -8,10 +8,14 @@
 		"directory": "./dist/client",
 		"binding": "ASSETS",
 		"html_handling": "drop-trailing-slash",
-		"not_found_handling": "404-page",
-		// Docs requests go through the worker so `Accept: text/markdown` gets the Markdown version, and videos so a
-		// `Range` request gets the bytes it asks for.
-		"run_worker_first": ["/docs", "/docs/*", "/assets/*.mp4"],
+		// A path that is no file goes to the worker, which answers with the 404 page and `no-store`. With "404-page"
+		// the assets answer it themselves, with the `_headers` rules of the path: a missing `/assets/` file would be
+		// a 404 that browsers keep for a year.
+		"not_found_handling": "none",
+		// Files are served without running the worker, except these: docs requests, so `Accept: text/markdown` gets
+		// the Markdown version; videos, so a `Range` request gets the bytes it asks for; and the 404 page's own URL,
+		// so it answers 404 rather than 200.
+		"run_worker_first": ["/docs", "/docs/*", "/assets/*.mp4", "/404"],
 	},
 	"observability": {
 		"enabled": true,

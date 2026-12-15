@@ -2,6 +2,8 @@ import path from 'node:path';
 
 import { visit } from 'unist-util-visit';
 
+import { alerts, controlGallery, inlineCode } from './rehype-docs.ts';
+
 import { rewriteGuideLink } from '../src/lib/guide-links.ts';
 import { guideSlugs } from '../src/lib/guides.ts';
 import { plainText } from '../src/lib/markdown-meta.ts';
@@ -52,14 +54,23 @@ export function remarkGuideTitle() {
 }
 
 /**
- * Puts a control's drawn preview (`<ControlPreview name="button" />`) above the first section of its guide. Runs on
- * the HTML tree, so the Markdown copy of the page and the search index stay as the guide is written.
+ * What the site adds to a page's HTML: alerts become callouts, short inline code is kept on one line, a control guide
+ * gets its drawn preview (`<ControlPreview name="button" />`) above its first section, and the controls overview gets
+ * its gallery. Runs on the HTML tree, so the Markdown copy of the page and the search index stay as the guide is
+ * written. `vite.config.ts` registers it under the name of the step it started as.
  */
 export function rehypeControlPreview() {
 	return (tree: HastRoot, file: VFile) => {
+		alerts(tree);
+		inlineCode(tree);
 		const repoPath = guidePath(file);
 		const slugs = repoPath ? guideSlugs(repoPath) : undefined;
-		if (slugs?.length !== 2 || slugs[0] !== 'controls') return;
+		if (slugs?.[0] !== 'controls') return;
+		if (slugs.length === 1) {
+			controlGallery(tree);
+			return;
+		}
+		if (slugs.length !== 2) return;
 		const preview: MdxJsxFlowElementHast = {
 			type: 'mdxJsxFlowElement',
 			name: 'ControlPreview',

@@ -68,7 +68,7 @@ const sampleTree: SourceListItem[] = [
   { id: 'f-design', parentId: 'f-projects', label: 'Design Review', symbolName: 'paintbrush' },
 ]
 
-const defaultDateMs = Date.UTC(2026, 11, 3, 10, 30, 0)
+const defaultDateMs = Date.UTC(2026, 11, 14, 10, 30, 0)
 
 export function ControlsScreen({ theme }: { theme: DemoTheme }) {
   const [sizeIndex, setSizeIndex] = useState(1)

@@ -1,7 +1,9 @@
 /**
- * The right-hand art of the social images: the home page's Mac and iPhone, a drawn AppKit control for each control
+ * The right-hand art of the social images: the home page's Mac and Windows previews, a drawn AppKit control for each control
  * guide, and the layer stack for every other page. Plain boxes, so Takumi lays them out like the page.
  */
+import { deviceArt } from './devices';
+
 import type { ParityStatus } from './parity';
 import type { CSSProperties, ReactNode } from 'react';
 
@@ -716,122 +718,21 @@ export function controlArt(slug: string) {
 	);
 }
 
-/** The home page's idea: one Skylog screen as a Mac window and on an iPhone. */
 export function homeArt() {
-	const rows = ['Moon', 'Jupiter', 'Orion Nebula', 'Pleiades'];
 	return (
-		<div style={{ display: 'flex', position: 'relative', width: 470, height: 360 }}>
-			<div style={{ display: 'flex', position: 'absolute', left: 0, top: 10, width: 400, height: 280 }}>
-				<Window>
-					<div style={{ display: 'flex', flex: 1 }}>
-						<div
-							style={{
-								display: 'flex',
-								flexDirection: 'column',
-								gap: 4,
-								width: 128,
-								padding: '14px 8px',
-								backgroundColor: mac.sidebar,
-								fontSize: 13,
-								...font,
-							}}
-						>
-							<Lights />
-							<span style={{ marginTop: 14, padding: '0 6px', fontSize: 11, color: mac.dim }}>Tonight</span>
-							{rows.map((row) => (
-								<div
-									key={row}
-									style={{
-										display: 'flex',
-										padding: '5px 6px',
-										borderRadius: 5,
-										backgroundColor: row === 'Orion Nebula' ? mac.blue : 'transparent',
-									}}
-								>
-									{row}
-								</div>
-							))}
-						</div>
-						<div style={{ display: 'flex', flexDirection: 'column', flex: 1, padding: 14, gap: 10, ...font }}>
-							<span style={{ fontSize: 17, fontWeight: 600 }}>Orion Nebula</span>
-							<img alt="" height={120} src={icons.sky} style={{ borderRadius: 8, objectFit: 'cover' }} width={242} />
-							<div style={{ display: 'flex', gap: 6, fontSize: 12 }}>
-								{['Chart', 'Photos', 'Notes'].map((item) => (
-									<div
-										key={item}
-										style={{
-											display: 'flex',
-											padding: '4px 10px',
-											borderRadius: 6,
-											backgroundColor: item === 'Chart' ? '#55565f' : mac.control,
-										}}
-									>
-										{item}
-									</div>
-								))}
-								<div
-									style={{
-										display: 'flex',
-										marginLeft: 'auto',
-										padding: '4px 10px',
-										borderRadius: 6,
-										backgroundColor: mac.blue,
-									}}
-								>
-									Start capture
-								</div>
-							</div>
-						</div>
-					</div>
-				</Window>
-			</div>
-			<div
-				style={{
-					display: 'flex',
-					flexDirection: 'column',
-					position: 'absolute',
-					right: 0,
-					top: 70,
-					width: 150,
-					height: 290,
-					padding: '30px 10px 12px',
-					gap: 8,
-					borderRadius: 30,
-					backgroundColor: mac.window,
-					border: '5px solid #0d0e11',
-					boxShadow: '0 24px 60px rgba(0,0,0,0.55)',
-					fontSize: 11,
-					...font,
-				}}
-			>
-				<span style={{ fontSize: 15, fontWeight: 600 }}>Orion Nebula</span>
-				<img alt="" height={64} src={icons.sky} style={{ borderRadius: 8, objectFit: 'cover' }} width={120} />
-				{rows.slice(0, 3).map((row) => (
-					<div
-						key={row}
-						style={{
-							display: 'flex',
-							padding: '5px 6px',
-							borderRadius: 6,
-							backgroundColor: row === 'Orion Nebula' ? 'rgba(47,124,246,0.35)' : mac.row,
-						}}
-					>
-						{row}
-					</div>
-				))}
-				<div
-					style={{
-						display: 'flex',
-						justifyContent: 'center',
-						marginTop: 'auto',
-						padding: 6,
-						borderRadius: 14,
-						backgroundColor: mac.blue,
-					}}
-				>
-					Start capture
+		<div style={{ display: 'flex', flexDirection: 'column', width: 440 }}>
+			{(
+				[
+					['ios', 'android'],
+					['mac', 'win'],
+				] as const
+			).map((pair) => (
+				<div key={pair[0]} style={{ display: 'flex' }}>
+					{pair.map((device) => (
+						<img alt="" height={210} key={device} src={deviceArt(device)} width={210} />
+					))}
 				</div>
-			</div>
+			))}
 		</div>
 	);
 }
@@ -861,9 +762,8 @@ export function platformChips() {
 	return (
 		<div style={{ display: 'flex', gap: 10 }}>
 			{[
-				['macOS', 'AppKit'],
-				['iOS', 'UIKit'],
-				['Windows', 'Planned'],
+				['macOS', 'Stable'],
+				['Windows', 'Preview'],
 			].map(([name, detail]) => (
 				<div
 					key={name}
@@ -873,13 +773,16 @@ export function platformChips() {
 						gap: 8,
 						padding: '7px 14px',
 						borderRadius: 10,
-						border: `1.5px ${detail === 'Planned' ? 'dashed' : 'solid'} ${colors.line}`,
+						backgroundColor: detail === 'Preview' ? '#293752' : '#e6edff',
+						border: '1.5px solid #a3bcff',
 						fontSize: 21,
-						color: colors.ink,
+						color: detail === 'Preview' ? colors.ink : colors.background,
 					}}
 				>
 					{name}
-					<span style={{ fontSize: 18, color: colors.faint }}>{detail}</span>
+					<span style={{ fontSize: 18, color: detail === 'Preview' ? colors.accent : colors.background }}>
+						{detail}
+					</span>
 				</div>
 			))}
 		</div>

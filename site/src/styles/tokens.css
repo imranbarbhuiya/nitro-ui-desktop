@@ -1,0 +1,71 @@
+/*
+	Design tokens shared by the landing page and the docs: one scale each for type, space, radius and motion, so a
+	new rule picks a step instead of a number. The colours live with their themes in app.css and landing.css.
+*/
+:root {
+	/* Type: a 1.2 scale around the 16px body, with two display steps for headlines. */
+	--text-2xs: 0.75rem;
+	--text-xs: 0.8125rem;
+	--text-sm: 0.875rem;
+	--text-base: 1rem;
+	--text-md: 1.0625rem;
+	--text-lg: 1.25rem;
+	--text-xl: 1.5rem;
+	--text-2xl: 2rem;
+	--text-3xl: 2.75rem;
+	--text-4xl: 3.75rem;
+	--text-5xl: 4.75rem;
+
+	/* Space: multiples of 4px. */
+	--space-1: 4px;
+	--space-2: 8px;
+	--space-3: 12px;
+	--space-4: 16px;
+	--space-5: 20px;
+	--space-6: 24px;
+	--space-8: 32px;
+	--space-10: 40px;
+	--space-12: 48px;
+	--space-16: 64px;
+	--space-20: 80px;
+	--space-24: 96px;
+	--space-32: 128px;
+
+	/* Radius: controls, fields, cards, panels. */
+	--radius-xs: 4px;
+	--radius-sm: 6px;
+	--radius-md: 10px;
+	--radius-lg: 14px;
+	--radius-xl: 20px;
+	--radius-full: 999px;
+
+	/* Motion: things that answer a pointer are fast; things that move across the page take the slow step. */
+	--ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+	--ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+	--dur-fast: 120ms;
+	--dur-base: 200ms;
+	--dur-slow: 360ms;
+
+	/* The five layer hues in page order: the brand's stripe. */
+	--stripe: linear-gradient(
+		90deg,
+		var(--stripe-1) 0 20%,
+		var(--stripe-2) 20% 40%,
+		var(--stripe-3) 40% 60%,
+		var(--stripe-4) 60% 80%,
+		var(--stripe-5) 80% 100%
+	);
+	--stripe-1: #3350c8;
+	--stripe-2: #6a49d6;
+	--stripe-3: #bf3a7b;
+	--stripe-4: #a05f00;
+	--stripe-5: #0e8669;
+}
+
+.dark {
+	--stripe-1: #a3bcff;
+	--stripe-2: #c7b6ff;
+	--stripe-3: #f2a7cb;
+	--stripe-4: #f3c27c;
+	--stripe-5: #8fd8c4;
+}
