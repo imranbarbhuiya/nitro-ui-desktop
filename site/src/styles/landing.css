@@ -896,6 +896,9 @@
 		-webkit-font-smoothing: antialiased;
 	}
 	.mac {
+		--sidebar-width: 200px;
+		--sidebar-divider: 1px;
+		--content-inset: 20px;
 		left: 0;
 		top: 12px;
 		width: 720px;
@@ -1067,10 +1070,10 @@
 	}
 	.p-shell .divider {
 		position: absolute;
-		left: 200px;
+		left: var(--sidebar-width);
 		top: 0;
 		bottom: 0;
-		width: 1px;
+		width: var(--sidebar-divider);
 		background: var(--app-sep);
 	}
 	.p-sidebar {
@@ -1078,7 +1081,7 @@
 		--z: 2;
 		left: 0;
 		top: 0;
-		width: 200px;
+		width: var(--sidebar-width);
 		bottom: 0;
 		border-radius: 12px 0 0 12px;
 		background: var(--app-sidebar);
@@ -1123,14 +1126,16 @@
 	.p-scroll {
 		--hue: var(--l-scroll);
 		--z: 3;
-		left: 201px;
 		right: 0;
 		top: 52px;
 		bottom: 0;
 		border-radius: 0 0 12px 0;
 		background: var(--app-window);
-		padding: 16px 52px 0 20px;
 		overflow: hidden;
+	}
+	.mac .p-scroll {
+		left: calc(var(--sidebar-width) + var(--sidebar-divider));
+		padding: 16px 52px 0 var(--content-inset);
 	}
 	.m-title {
 		display: block;
@@ -1241,15 +1246,23 @@
 	.p-toolbar {
 		--hue: var(--l-toolbar);
 		--z: 4;
+		--toolbar-leading: 82px;
+		--toolbar-gap: 10px;
 		left: 0;
 		right: 0;
 		top: 0;
 		height: 52px;
 		border-radius: 12px 12px 0 0;
-		display: flex;
+		display: grid;
+		grid-template-columns:
+			calc(
+				var(--sidebar-width) + var(--sidebar-divider) + var(--content-inset) - var(--toolbar-leading) -
+					var(--toolbar-gap)
+			)
+			minmax(0, 1fr) 168px 28px;
 		align-items: center;
-		padding: 0 12px 0 82px;
-		gap: 10px;
+		padding: 0 12px 0 var(--toolbar-leading);
+		gap: var(--toolbar-gap);
 		background: color-mix(in srgb, var(--app-bar) calc(25% + var(--e) * 60%), transparent);
 	}
 	.lights {
@@ -1286,24 +1299,25 @@
 		height: 17px;
 	}
 	.tb-title {
-		margin-left: 74px;
 		line-height: 1.15;
 		min-width: 0;
 	}
-	.tb-title b {
+	.tb-title b,
+	.tb-title span {
 		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.tb-title b {
 		font-size: 13px;
 		font-weight: 700;
-		white-space: nowrap;
 	}
 	.tb-title span {
 		font-size: 11px;
 		color: var(--app-dim);
-		white-space: nowrap;
 	}
 	.tb-search {
-		margin-left: auto;
-		width: 168px;
 		height: 28px;
 		border-radius: 7px;
 		background: var(--app-control);
@@ -1314,7 +1328,6 @@
 		padding: 0 8px;
 		font-size: 12.5px;
 		color: var(--app-dim);
-		flex: none;
 	}
 	.tb-search svg {
 		width: 13px;
