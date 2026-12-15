@@ -10,7 +10,7 @@ export function Benchmark() {
 			<div className="head">
 				<div>
 					<p className="eyebrow">Benchmark</p>
-					<h2 id="perf-title">Measured in the open</h2>
+					<h2 id="perf-title">Performance on macOS</h2>
 				</div>
 				<p>
 					A separate benchmark builds the same 100,000-row list app with NitroUI, AppKit, SwiftUI, GPUI, Rune, Electron,

@@ -22,9 +22,9 @@ function Home() {
 			<SiteHeader sections />
 			<main id="content" tabIndex={-1}>
 				<Hero />
+				<GetStarted />
 				<Workbench />
 				<RealApp />
-				<GetStarted />
 				<DesktopApis />
 				<Benchmark />
 				<Status />

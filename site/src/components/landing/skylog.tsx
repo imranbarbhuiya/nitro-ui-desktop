@@ -358,11 +358,6 @@ export function SkylogPhone({ app, active }: DeviceProps) {
 	);
 }
 
-/**
- * Skylog in the Windows preview, drawn as far as `nitro-ui-windows` renders it today: the window, the tab navigator
- * (a WinUI `SelectorBar`), views, text, scrolling and taps. `List` isn't implemented yet, so its space is drawn empty
- * and says so.
- */
 export function SkylogWindows({ app, active }: DeviceProps) {
 	return (
 		<div aria-label="Skylog in the Windows preview" className="dev winui" role="group">
@@ -393,9 +388,7 @@ export function SkylogWindows({ app, active }: DeviceProps) {
 					<Anchor left="50%" name="seg" top="0" />
 				</div>
 				<SkyView short />
-				<p className="w-missing">
-					<b>List</b> isn’t implemented on Windows yet.
-				</p>
+				<TonightList active={active} app={app} focusable />
 				<Anchor left="0" name="scroll" top="100%" />
 			</Plane>
 			<Plane active={active} className="p-controls" contains={['button']}>

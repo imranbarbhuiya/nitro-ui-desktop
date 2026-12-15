@@ -128,6 +128,7 @@ export function SiteFooter() {
 					<div>
 						<h2>Packages</h2>
 						<a href={site.npm.macos}>nitro-ui-macos</a>
+						<a href={site.npm.windows}>nitro-ui-windows</a>
 						<a href={site.npm.desktop}>nitro-ui-desktop</a>
 						<a href={`${repositoryUrl}/blob/main/LICENSE`}>MIT License</a>
 					</div>

@@ -80,7 +80,7 @@ export function Workbench() {
 			<div className="head">
 				<div>
 					<p className="eyebrow">How it works</p>
-					<h2 id="bench-title">From React to AppKit</h2>
+					<h2 id="bench-title">From React to AppKit and WinUI 3</h2>
 				</div>
 				<p>
 					Try the controls in Skylog, a browser demo of a stargazing app. Change a value in the code or pick a layer to

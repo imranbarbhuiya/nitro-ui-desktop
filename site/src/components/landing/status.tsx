@@ -2,9 +2,9 @@ import { Link } from '@tanstack/react-router';
 import project from 'virtual:project-data';
 
 import { repositoryUrl } from '@/lib/guides';
+import { site } from '@/lib/site';
 
 import { benchEntries, formatBytes, formatMegabytes, formatMs } from './bench-data';
-import { CopyCommand } from './copy-command';
 
 import type { BenchEntry } from './bench-data';
 
@@ -90,14 +90,17 @@ export function Status() {
 					<h2 id="status-title">Where it runs today</h2>
 				</div>
 				<p>
-					The packages are named for the desktop, not for one operating system. macOS came first. It is early: the
-					version is {project.version}, and the parity page lists exactly what works.
+					Both targets use NitroUI {project.nitroUiVersion}. macOS is stable. Windows ships as a preview with its own{' '}
+					<a className="textlink" href={repositoryUrl + '/blob/main/packages/nitro-ui-windows/PARITY.md'}>
+						feature matrix
+					</a>
+					.
 				</p>
 			</div>
 			<div className="where">
 				<div>
 					<h3>
-						macOS <span className="state live">Available</span>
+						macOS <span className="state live">Stable</span>
 					</h3>
 					<p>
 						AppKit views on macOS {project.minimumMacOS} or newer, for NitroUI {project.nitroUiVersion}. Release builds,
@@ -112,9 +115,11 @@ export function Status() {
 						Windows <span className="state preview">Preview</span>
 					</h3>
 					<p>
-						A WinUI 3 target that runs your JavaScript on Hermes and renders views, text, images, scrolling, text input,
-						gestures and tab navigation. It isn’t on npm yet, and lists, stacks, split views and the desktop APIs aren’t
-						implemented.
+						<a className="textlink" href={site.npm.windows}>
+							nitro-ui-windows
+						</a>{' '}
+						renders NitroUI components with WinUI 3, C++/WinRT and Hermes. Desktop APIs remain macOS-only. Missing
+						features throw “not implemented on Windows yet”.
 					</p>
 					<a className="textlink" href={windowsReadme}>
 						Read what the preview covers
@@ -140,19 +145,13 @@ export function Status() {
 export function FinalCta() {
 	return (
 		<section aria-labelledby="final-title" className="wrap final">
-			<h2 id="final-title">
-				One command to a window <span>in the Dock.</span>
-			</h2>
-			<p>
-				macOS with Xcode 27 or newer, and Bun. The first build takes a few minutes; after that, edits reload on save.
-			</p>
+			<h2 id="final-title">Build for the desktop.</h2>
 			<div className="cta">
-				<CopyCommand command="bunx nitro-ui-macos create MyApp" />
-				<Link className="btn primary" params={{ _splat: 'getting-started' }} to="/docs/$">
-					Read the guide
-				</Link>
+				<a className="btn primary" href="#start">
+					Choose your platform
+				</a>
 				<a className="btn quiet" href={repositoryUrl}>
-					Star on GitHub
+					View on GitHub
 				</a>
 			</div>
 		</section>

@@ -556,7 +556,7 @@ export function Explorer({
 			</div>
 			<p className="hint">
 				{desktop === 'win'
-					? 'The Windows target is a preview: windows, tabs, views, text, images, scrolling and gestures render today.'
+					? 'Try a list row or a tab. The Windows preview renders native WinUI 3 views using C++/WinRT and Hermes.'
 					: 'Skylog is drawn here to show the mapping. Use its controls, or drag to turn it: both devices share one state.'}
 			</p>
 			<SkyDefs />

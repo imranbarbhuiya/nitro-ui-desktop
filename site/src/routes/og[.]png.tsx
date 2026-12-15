@@ -9,9 +9,9 @@ export const Route = createFileRoute('/og.png')({
 		handlers: {
 			GET: () =>
 				renderOgImage({
-					title: `${site.tagline}.`,
+					title: `${site.tagline.replace('Two desktops', 'Two\u00A0desktops')}.`,
 					description:
-						'Your components render as real platform views. The same src/ keeps building for iOS and Android.',
+						'Native AppKit views on macOS and WinUI 3 views on Windows. Keep your iOS and Android projects intact.',
 					art: homeArt(),
 					footer: platformChips(),
 					titleSize: 62,

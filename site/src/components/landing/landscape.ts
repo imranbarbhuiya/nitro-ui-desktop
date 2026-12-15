@@ -101,7 +101,7 @@ export function paint(canvas: HTMLCanvasElement, sky: Sky) {
 		const y = (0.06 + weather() * 0.59) * h;
 		const size = (0.25 + weather()) * unit;
 		// Keep the sky open behind the headline.
-		ctx.globalAlpha = y > h * 0.12 && y < h * 0.54 && x < w * 0.55 ? 0.16 : 1;
+		ctx.globalAlpha = y > h * 0.12 && y < h * 0.54 && x > w * 0.1 && x < w * 0.9 ? 0.16 : 1;
 		const lobes = Array.from({ length: 14 }, () => ({
 			x: x + (weather() - 0.5) * 78 * size,
 			r: (3 + weather() * 9) * size,

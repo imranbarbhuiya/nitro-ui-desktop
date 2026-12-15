@@ -60,11 +60,12 @@ export function DesktopApis() {
 			<div className="head">
 				<div>
 					<p className="eyebrow">Desktop APIs</p>
-					<h2 id="apis-title">What a desktop app needs beyond views</h2>
+					<h2 id="apis-title">Desktop APIs on macOS</h2>
 				</div>
 				<p>
-					Windows, menus, the Dock, the clipboard, global shortcuts. <code>nitro-ui-desktop</code> is safe to import in
-					shared code: guard calls with <code>isDesktopSupported()</code> and they never run on iOS or Android.
+					Window management, menus, the tray, dialogs and global shortcuts are macOS-only. <code>nitro-ui-desktop</code>{' '}
+					is safe to import in shared code: guard calls with <code>isDesktopSupported()</code> and they never run on iOS
+					or Android.
 				</p>
 			</div>
 			<div className="api">

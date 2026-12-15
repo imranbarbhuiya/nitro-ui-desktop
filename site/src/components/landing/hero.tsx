@@ -1,20 +1,21 @@
 import {
 	ArrowRight,
 	BookOpen,
-	ChevronRight,
+	Check,
+	Minus,
+	Square,
+	X,
+	RotateCcw,
+	Rocket,
 	Sun,
 	Sunset,
 	Moon,
-	Volume2,
-	VolumeX,
-	MousePointer2,
 	ArrowUpRight,
 } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
-import project from 'virtual:project-data';
 
-import { CopyButton } from './copy-command';
-import { Code } from './highlight';
+import { repositoryUrl } from '@/lib/guides';
+
 import { paint } from './landscape';
 
 import type { Sky } from './landscape';
@@ -35,159 +36,104 @@ function Scenery({ sky }: { readonly sky: Sky }) {
 }
 
 const lighting = { Morning: Sun, Sunset, Night: Moon };
-const controls = ['Button', 'Switch', 'Slider'] as const;
-
-function ControlExample() {
-	const [control, setControl] = useState<(typeof controls)[number]>('Button');
-	const [count, setCount] = useState(0);
-	const [muted, setMuted] = useState(false);
-	const [volume, setVolume] = useState(65);
-	const title = 'Click me · ' + count;
-	const examples = {
-		Button: {
-			state: 'const [count, setCount] = useState(0)',
-			value: `count = ${count}`,
-			jsx: `<Button
-  title={'Click me · ' + count}
-  variant="default"
-  onPress={() => setCount(count + 1)}
-/>`,
-		},
-		Switch: {
-			state: 'const [muted, setMuted] = useState(false)',
-			value: `muted = ${muted}`,
-			jsx: `<Switch
-  accessibilityLabel="Mute"
-  value={muted}
-  onValueChange={setMuted}
-/>`,
-		},
-		Slider: {
-			state: 'const [volume, setVolume] = useState(65)',
-			value: `volume = ${volume}`,
-			jsx: `<Slider
-  min={0} max={100}
-  value={volume}
-  onValueChange={setVolume}
-/>`,
-		},
-	};
-	const { state, value, jsx } = examples[control];
-	const dependency = `import { ${control} } from 'nitro-ui-desktop'`;
-	const source = `import { useState } from 'react'
-${dependency}
-
-export function Example() {
-  ${state}
-  return (
-    ${jsx.replaceAll('\n', '\n    ')}
-  )
-}`;
-	return (
-		<div aria-label="React control examples" className="example-window" role="group">
-			<div className="example-title">
-				<span aria-hidden="true">
-					<i />
-					<i />
-					<i />
-				</span>
-				Example.tsx
-				<CopyButton key={control} label="Copy React component" text={source} />
-			</div>
-			<div className="example-tabs">
-				{controls.map((name) => (
-					<button aria-pressed={control === name} key={name} onClick={() => setControl(name)} type="button">
-						{name}
-					</button>
-				))}
-				<code>{value}</code>
-			</div>
-			<pre>
-				<Code source={`${dependency}\n\n${jsx}`} />
-			</pre>
-			<div className="example-result">
-				<div>
-					<small>macOS preview</small>
-					<a href={`/docs/controls/${control.toLowerCase()}`}>
-						NS{control}
-						<ArrowUpRight size={14} />
-					</a>
-				</div>
-				{control === 'Button' ? (
-					<button onClick={() => setCount(count + 1)} type="button">
-						<MousePointer2 size={15} />
-						{title}
-					</button>
-				) : null}
-				{control === 'Switch' ? (
-					<label>
-						{muted ? <VolumeX size={17} /> : <Volume2 size={17} />} Mute{' '}
-						<input
-							checked={muted}
-							onChange={(event) => setMuted(event.currentTarget.checked)}
-							role="switch"
-							type="checkbox"
-						/>
-					</label>
-				) : null}
-				{control === 'Slider' ? (
-					<label>
-						<input
-							aria-label="Volume"
-							onChange={(event) => setVolume(event.currentTarget.valueAsNumber)}
-							type="range"
-							value={volume}
-						/>
-						<output>{volume}%</output>
-					</label>
-				) : null}
-			</div>
-		</div>
-	);
-}
+const tasks = ['Build the interface', 'Connect shared state', 'Test on both desktops', 'Ship the app'];
+const initial = [true, true, false, false];
 
 export function Hero() {
 	const [sky, setSky] = useState<Sky>('Morning');
+	const [done, setDone] = useState(initial);
+	const count = done.filter(Boolean).length;
 	return (
 		<section aria-labelledby="hero-title" className="vista" data-sky={sky}>
 			<Scenery sky={sky} />
-			<div className="wrap vista-layout">
-				<div className="vista-copy">
-					<a className="release-note" href="#status">
-						<b>v{project.version}</b> macOS available · Windows preview <ChevronRight size={14} />
+			<div className="wrap summit">
+				<a className="release-note" href={repositoryUrl + '/releases/tag/v0.0.9'}>
+					<b>v0.0.9</b> Windows preview is on npm <ArrowUpRight size={14} />
+				</a>
+				<h1 id="hero-title">One React app. Two desktops.</h1>
+				<p>
+					NitroUI Desktop renders native AppKit views on macOS and WinUI&nbsp;3 views on Windows. Keep your iOS and
+					Android projects intact.
+				</p>
+				<div className="vista-actions">
+					<a href="#start">
+						Get started <ArrowRight size={17} />
 					</a>
-					<h1 id="hero-title">
-						Build native Mac
-						<br /> apps with React.
-					</h1>
-					<p>NitroUI Desktop renders React components as real AppKit views. Share your code with iOS and Android.</p>
-					<div className="vista-actions">
-						<a href="#start">
-							Get started <ArrowRight size={17} />
-						</a>
-						<a href="/docs">
-							<BookOpen size={17} /> Read docs
-						</a>
-					</div>
+					<a href="/docs">
+						<BookOpen size={17} />
+						Read docs
+					</a>
 				</div>
-				<ControlExample />
-			</div>
-			<div aria-label="Time of day" className="sky-picker" role="group">
-				{(Object.keys(lighting) as Sky[]).map((name) => {
-					const Icon = lighting[name];
-					return (
-						<button
-							aria-label={name}
-							aria-pressed={sky === name}
-							key={name}
-							onClick={() => setSky(name)}
-							title={name}
-							type="button"
-						>
-							<Icon size={18} />
-						</button>
-					);
-				})}
+				<div className="twin-apps">
+					{['macOS', 'Windows'].map((platform) => {
+						const mac = platform === 'macOS';
+						return (
+							<div className={mac ? 'launch-mac' : 'launch-win'} key={platform}>
+								<h2>
+									{platform}
+									<span>{mac ? 'Stable' : 'Preview'}</span>
+								</h2>
+								<div aria-label={platform + ' checklist preview'} className="launch-window" role="group">
+									<div className="launch-bar">
+										{mac ? <i aria-hidden="true" /> : <Rocket size={15} />}Launchpad
+										{mac ? null : (
+											<span aria-hidden="true">
+												<Minus />
+												<Square />
+												<X />
+											</span>
+										)}
+									</div>
+									<div className="launch-body">
+										<div className="launch-progress">
+											<strong>{count === tasks.length ? 'Ready to ship!' : 'Release checklist'}</strong>
+											<output>
+												{count} / {tasks.length}
+											</output>
+										</div>
+										<progress aria-label="Release progress" max={tasks.length} value={count} />
+										{tasks.map((task, index) => (
+											<label key={task}>
+												<input
+													checked={done[index]}
+													onChange={() =>
+														setDone((current) => current.map((value, i) => (i === index ? !value : value)))
+													}
+													type="checkbox"
+												/>
+												<Check size={16} />
+												<span>{task}</span>
+											</label>
+										))}
+									</div>
+								</div>
+							</div>
+						);
+					})}
+				</div>
+				<div className="demo-note">
+					Try either preview. Both share React state.
+					<button aria-label="Reset checklist" onClick={() => setDone(initial)} title="Reset checklist" type="button">
+						<RotateCcw size={15} />
+					</button>
+				</div>
+				<div aria-label="Time of day" className="sky-picker" role="group">
+					{(Object.keys(lighting) as Sky[]).map((name) => {
+						const Icon = lighting[name];
+						return (
+							<button
+								aria-label={name}
+								aria-pressed={sky === name}
+								key={name}
+								onClick={() => setSky(name)}
+								title={name}
+								type="button"
+							>
+								<Icon size={17} />
+							</button>
+						);
+					})}
+				</div>
 			</div>
 		</section>
 	);

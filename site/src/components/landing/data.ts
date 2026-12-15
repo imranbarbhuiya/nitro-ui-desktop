@@ -133,7 +133,7 @@ export const layers: Layer[] = [
 		code: '<List\n  dataSource={tonight}\n  renderers={rows}\n  layout={{ flex: 1 }}\n/>',
 		mac: { text: 'NSScrollView' },
 		ios: { text: 'UICollectionView' },
-		win: { text: 'Not implemented yet', kind: 'missing' },
+		win: { text: 'ScrollViewer + Canvas' },
 		note: 'Native cell reuse on both platforms, so long lists stay fast.',
 		href: '/docs/getting-started',
 	},

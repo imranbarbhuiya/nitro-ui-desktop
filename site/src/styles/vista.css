@@ -24,26 +24,6 @@
 		height: 100%;
 		z-index: -1;
 	}
-	.vista-layout {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		min-height: clamp(680px, 54vw, 850px);
-		padding: min(5vw, 80px) min(4vw, 60px) min(16vw, 245px);
-		gap: 32px;
-	}
-	.vista h1 {
-		font-size: clamp(48px, 5.5vw, 84px);
-		letter-spacing: -0.06em;
-		line-height: 0.99;
-		font-weight: 650;
-		margin: 24px 0 20px;
-	}
-	.vista-copy p {
-		font: 450 clamp(17px, 1.45vw, 21px)/1.45 var(--font);
-		max-width: 43ch;
-		text-wrap: pretty;
-	}
 	.release-note,
 	.vista-actions a {
 		display: inline-flex;
@@ -85,251 +65,295 @@
 		border-color: transparent;
 	}
 
-	.example-window {
-		flex: none;
-		width: clamp(382px, 35vw, 472px);
-		background: #101a30f5;
-		color: #ebf3ff;
-		--code-keyword: #caadff;
-		--code-string: #a5e6cd;
-		--code-tag: #8fcdff;
-		--code-number: #ffc387;
-		--l-window: #ffda95;
-		border-radius: 19px;
+	.summit {
+		text-align: center;
+		padding: clamp(36px, 5vh, 72px) 0 44px;
+	}
+	.summit h1 {
+		font-size: clamp(44px, 6.2vw, 92px);
+		line-height: 1.02;
+		letter-spacing: -0.06em;
+		margin: 20px 0 14px;
+		font-weight: 650;
+		text-wrap: balance;
+	}
+	.summit > p {
+		max-width: 62ch;
+		margin: auto;
+		font-size: clamp(17px, 1.5vw, 21px);
+		line-height: 1.4;
+		text-wrap: balance;
+	}
+	.vista-actions {
+		justify-content: center;
+		margin-top: 22px;
+	}
+	.twin-apps {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: clamp(42px, 12vw, 200px);
+		max-width: 1020px;
+		margin: 40px auto 22px;
+		padding: 0 16px;
+	}
+	.twin-apps h2 {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 10px;
+		font-size: 22px;
+		margin-bottom: 12px;
+	}
+	.twin-apps h2 span {
+		font: 600 12px var(--font);
+		letter-spacing: 0;
+		padding: 4px 10px;
+		border-radius: 16px;
+		background: var(--button);
+		color: var(--label);
+	}
+	.launch-win h2 span {
+		color: var(--button);
+		background: var(--glass);
+		border: 1px solid currentColor;
+	}
+	.launch-window {
+		--tint: #0074ed;
 		text-align: left;
-		backdrop-filter: blur(18px);
+		color: #182030;
+		background: #f9fbfff0;
+		backdrop-filter: blur(22px);
+		border-radius: 19px;
+		overflow: hidden;
 		box-shadow:
-			inset 0 0 0 1px #ffffff33,
-			0 25px 55px -10px #11244666,
-			0 6px 12px #142a5033;
-		font: 500 14px/1.3 var(--sys);
-		padding: 0 12px 12px;
+			0 24px 48px -10px #06153570,
+			0 3px 8px #07133633,
+			inset 0 0 0 1px #ffffff66;
+		font: 500 15px/1.3 var(--sys);
+		color-scheme: light;
+	}
+	.launch-win .launch-window {
+		--tint: #69ccff;
+		background: #161f31f2;
+		color: #f5f8ff;
+		border-radius: 9px;
+		font-family: 'Segoe UI', var(--font);
+	}
+	.launch-bar {
+		height: 43px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		position: relative;
+		font-size: 13px;
+		font-weight: 600;
+		background: #12245108;
+	}
+	.launch-bar i {
+		position: absolute;
+		left: 16px;
+		width: 12px;
+		height: 12px;
+		border-radius: 50%;
+		background: #ff5f57;
+		box-shadow:
+			19px 0 #ffbd2e,
+			38px 0 #28c840;
+	}
+	.launch-win .launch-bar {
+		justify-content: start;
+		padding: 0 15px;
+		gap: 9px;
+		font-weight: 400;
+	}
+	.launch-bar span {
+		margin-left: auto;
+		display: flex;
+		gap: 28px;
+	}
+	.launch-bar span svg {
+		width: 13px;
+	}
+	.launch-body {
+		padding: 15px 22px 18px;
+	}
+	.launch-progress {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		font-size: 21px;
+		letter-spacing: -0.03em;
+	}
+	.launch-progress output {
+		font-size: 14px;
+		font-variant-numeric: tabular-nums;
+		color: var(--tint);
+	}
+	.launch-window progress {
+		display: block;
+		width: 100%;
+		height: 5px;
+		margin: 10px 0 13px;
+		accent-color: var(--tint);
+		border: none;
+		background: #8d99ac40;
+		border-radius: 4px;
+		overflow: hidden;
+	}
+	.launch-window progress::-webkit-progress-bar {
+		background: transparent;
+	}
+	.launch-window progress::-webkit-progress-value {
+		background: var(--tint);
+		transition: width 0.22s ease;
+	}
+	.launch-window label {
+		display: flex;
+		align-items: center;
+		position: relative;
+		gap: 12px;
+		height: 41px;
+		cursor: pointer;
+		border-bottom: 1px solid #8695ae35;
+	}
+	.launch-window label:last-child {
+		border: 0;
+	}
+	.launch-window input {
+		appearance: none;
+		cursor: pointer;
+		width: 20px;
+		height: 20px;
+		border: 1.5px solid #8995a8;
+		border-radius: 50%;
+	}
+	.launch-window input:checked {
+		background: var(--tint);
+		border-color: var(--tint);
+	}
+	.launch-window label:hover input {
+		border-color: var(--tint);
+	}
+	.launch-window input + svg {
+		position: absolute;
+		left: 2px;
+		pointer-events: none;
+		color: white;
+		stroke-width: 3;
+		opacity: 0;
+	}
+	.launch-window input:checked + svg {
+		opacity: 1;
+	}
+	.launch-window input:checked ~ span {
+		text-decoration: line-through;
+		opacity: 0.68;
+	}
+	.launch-win input {
+		border-radius: 4px;
+	}
+	.launch-win input + svg {
+		color: #102037;
+	}
+	.launch-win label {
+		background: #ffffff0b;
+		border-radius: 5px;
+		margin: 3px 0;
+		padding-inline: 10px;
+		border: 0;
+		height: 38px;
+	}
+	.launch-win input + svg {
+		left: 12px;
+	}
+	.demo-note,
+	.sky-picker {
+		display: flex;
+		align-items: center;
+		background: #0b1838d9;
+		backdrop-filter: blur(12px);
+		border-radius: 24px;
+		color: white;
+		width: fit-content;
+		margin: auto;
+		padding: 3px 6px 3px 16px;
+		gap: 4px;
+		font-size: 14px;
 	}
 	.vista button {
 		cursor: pointer;
+		padding: 9px;
+		border-radius: 20px;
 	}
-	.example-window pre {
-		font: 500 clamp(13px, 1.07vw, 15px)/1.65 var(--mono);
-		overflow: auto;
-		padding: 19px 12px 23px;
-	}
-	.example-tabs {
-		display: flex;
-		gap: 18px;
-		padding-inline: 12px;
-		border-bottom: 1px solid #ffffff20;
-	}
-	.example-title .copy {
-		position: absolute;
-		right: 0;
-		background: transparent;
-		color: #c8d8f3;
-		border: 0;
-	}
-	.example-tabs code {
-		margin-left: auto;
-		align-self: center;
-		color: #a5e6cd;
-		font-size: 12px;
-	}
-	.example-tabs button {
-		padding: 8px 2px 10px;
-		font-size: 13px;
-		color: #b3bed4;
-		border-bottom: 2px solid transparent;
-	}
-	.example-tabs button:hover,
-	.example-tabs button[aria-pressed='true'] {
-		color: white;
-		border-color: #8ec5ff;
-	}
-	.example-result {
-		background: #f4f7ff;
-		color: #111b33;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 6px;
-		padding: 16px;
-		border-radius: 11px;
-	}
-	.example-result small {
-		color: #525e76;
-		display: block;
-		font-size: 12px;
-		margin-bottom: 3px;
-	}
-	.example-result a,
-	.example-result label,
-	.example-result button {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-	}
-	.example-result a:hover {
-		text-decoration: underline;
-	}
-	.example-result button {
-		padding: 8px 14px;
-		background: linear-gradient(#2585ff, #0560e1);
-		box-shadow:
-			0 1px 3px #00184433,
-			inset 0 0 0 1px #0054be44;
-		border-radius: 9px;
-		color: #fff;
-	}
-	.example-result button:active {
-		scale: 0.96;
-	}
-	.example-result input {
-		cursor: pointer;
-		accent-color: #1675fa;
-	}
-	.example-result input[type='range'] {
-		width: clamp(76px, 12vw, 144px);
-	}
-	.example-result output {
-		width: 39px;
-		text-align: right;
-	}
-	.example-result input[type='checkbox'] {
-		appearance: none;
-		width: 38px;
-		height: 23px;
-		border-radius: 18px;
-		background: #a6b1c6;
-		padding: 2px;
-	}
-	.example-result input:checked {
-		background: #1674fa;
-	}
-	.example-result input[type='checkbox']::before {
-		content: '';
-		display: block;
-		background: white;
-		width: 19px;
-		height: 19px;
-		border-radius: 100%;
-		box-shadow: 0 1px 4px #0003;
-	}
-	.example-result input:checked::before {
-		transform: translateX(15px);
+	.vista button:hover {
+		background: #ffffff26;
 	}
 	.sky-picker {
 		position: absolute;
-		bottom: 22px;
-		left: 50%;
-		transform: translateX(-50%);
-		display: flex;
-		background: #101a30aa;
-		color: white;
-		backdrop-filter: blur(15px);
-		border: 1px solid #ffffff50;
+		bottom: 44px;
+		right: 4%;
 		padding: 4px;
-		border-radius: 30px;
-	}
-	.sky-picker button {
-		padding: 9px 14px;
-		border-radius: 25px;
-	}
-	.sky-picker button:hover {
-		background: #ffffff29;
 	}
 	.sky-picker button[aria-pressed='true'] {
 		background: white;
 		color: #102346;
 	}
-	.vista-actions a:hover,
-	.release-note:hover {
-		box-shadow: 0 4px 15px #10204030;
-	}
-	.example-title {
-		height: 48px;
-		position: relative;
-		display: grid;
-		place-items: center;
-		color: #cfdaec;
-		font-weight: 600;
-	}
-	.example-title span {
-		display: flex;
-		gap: 7px;
-		position: absolute;
-		left: 6px;
-	}
-	.example-title i {
-		width: 12px;
-		height: 12px;
-		border-radius: 100%;
-		background: #ff5f57;
-		box-shadow: inset 0 0 0 1px #0001;
-	}
-	.example-title i:nth-child(2) {
-		background: #ffbd2e;
-	}
-	.example-title i:last-child {
-		background: #28c840;
-	}
-	@media (max-width: 1100px) {
-		.vista-layout {
-			padding-inline: 1%;
+	@media (max-width: 800px) {
+		.twin-apps {
+			gap: 16px;
+			padding: 0;
+		}
+		.launch-body {
+			padding: 12px;
+		}
+		.launch-progress {
+			font-size: 17px;
+		}
+		.launch-window label {
+			font-size: 13px;
+			gap: 7px;
+		}
+		.sky-picker {
+			position: static;
+			margin-top: 12px;
+		}
+		.summit > p {
+			max-width: 44ch;
 		}
 	}
-	@media (max-width: 920px) {
-		.vista {
-			background: #79c4ff;
+	@media (max-width: 580px) {
+		.twin-apps {
+			grid-template-columns: 1fr;
+			max-width: 375px;
+			gap: 22px;
+			margin-top: 28px;
 		}
-		.vista[data-sky='Night'] {
-			background: #0e1249;
-		}
-		.vista[data-sky='Sunset'] {
-			background: #acafff;
-		}
-		.vista > canvas {
-			top: auto;
-			height: 540px;
-		}
-		.vista-copy p {
-			max-width: 36ch;
-			text-wrap: balance;
-		}
-
-		.vista-layout {
-			flex-direction: column;
-			text-align: center;
-			padding: 44px 0 238px;
-			gap: 38px;
-		}
-		.vista h1 {
-			font-size: clamp(38px, 10.6vw, 68px);
-		}
-		.vista-actions {
-			justify-content: center;
-			margin-top: 22px;
-		}
-		.example-window {
-			width: min(100%, 460px);
+		.summit h1 {
+			font-size: clamp(38px, 11vw, 58px);
 		}
 		.vista-actions a {
-			padding: 11px 14px;
 			font-size: 14px;
+			padding: 11px 14px;
 		}
-		.release-note {
+		.launch-body {
+			padding: 10px 18px;
+		}
+		.launch-window label {
+			font-size: 14px;
+			height: 35px;
+		}
+		.launch-win label {
+			height: 32px;
+		}
+		.launch-win h2 {
+			background: var(--glass);
+			width: fit-content;
+			margin-inline: auto;
+			padding: 3px 14px;
+			border-radius: 20px;
+		}
+		.demo-note {
 			font-size: 12px;
-			gap: 5px;
 		}
-		.example-window pre {
-			font-size: clamp(10px, 2.8vw, 14px);
-			padding-inline: 4px;
-		}
-	}
-}
-@media (max-width: 420px) {
-	.nd-landing .example-tabs {
-		padding-inline: 3px;
-		gap: 9px;
-	}
-	.nd-landing .example-tabs code {
-		font-size: 10px;
 	}
 }
