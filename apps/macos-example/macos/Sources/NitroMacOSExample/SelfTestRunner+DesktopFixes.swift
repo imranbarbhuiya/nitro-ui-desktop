@@ -27,6 +27,33 @@ extension SelfTestRunner {
     return obj
   }
 
+  /// How a tray's menu opened since the last call, for a check that simulated `menuClicks` clicks on a tray with a
+  /// menu. A check calls it before its first click, to start from zero, and after its last, once the time a second
+  /// open can come has passed.
+  ///
+  /// A simulated click opens the menu once while it runs, and can open it a second time shortly after it returns. The
+  /// test hook closes that second open (at most one per click) and it is fine. More opens during the clicks than
+  /// there were clicks with a menu, or any open with no simulated click behind it, fails the check: a tray that opened
+  /// its menu twice for one click would show up here. An open menu is closed, so it can't swallow the clicks of the
+  /// checks that follow.
+  func takeTrayMenuOpenReport(menuClicks: Int) -> (ok: Bool, detail: String) {
+    let counts = DesktopDiagnostics.takeTrayMenuOpenCounts()
+    var detail = "opens(menuClicks=\(menuClicks)): during=\(counts.duringClicks), secondClosed=\(counts.secondOpensClosed)"
+    if counts.unexplainedOpens > 0 {
+      DesktopDiagnostics.activeTrayMenu?.cancelTrackingWithoutAnimation()
+      detail += ", THE TRAY MENU OPENED \(counts.unexplainedOpens) TIME(S) WITH NO CLICK BEHIND IT"
+    }
+    if counts.duringClicks > menuClicks {
+      detail += ", THE TRAY MENU OPENED MORE THAN ONCE DURING A CLICK"
+    }
+    let ok = counts.unexplainedOpens == 0 && counts.duringClicks <= menuClicks
+    return (ok, detail)
+  }
+
+  /// How long a check waits after its last simulated click before it reads `takeTrayMenuOpenReport`. The test hook
+  /// closes a second open for 250 ms after a click; this is past that, so a late one is counted.
+  static let trayLateOpenWaitMs: UInt64 = 300
+
   private func driveTrayClickAndObserveMenu(
     trigger: () -> Bool,
     performItemAt itemIndex: Int? = nil
@@ -199,6 +226,7 @@ extension SelfTestRunner {
       trayTrace.append("\(step): '\(event)' clicks=\(clicks)")
     }
 
+    _ = takeTrayMenuOpenReport(menuClicks: 0)
     if let createTrayBtn = findViewContainingText(in: contentView, exact: "Create Tray Item") {
       sendClick(in: window, view: createTrayBtn)
       let removeButtonShown = await rendersButton("Remove Tray Item")
@@ -262,24 +290,27 @@ extension SelfTestRunner {
 
     saveDesktopCapture(of: contentView, to: "\(captureDir)/menus-restored.png")
 
+    // Left, right and the button action. Removing the tray ended the time a second open can come.
+    let menusScreenOpens = takeTrayMenuOpenReport(menuClicks: 3)
     record(
       "desktop.menusScreen.trayMenuAndClickEvents",
       passed: trayCreatedOk && trayHasMenuAttached && leftClickMenuOk && leftClickEventOk
         && rightClickMenuOk && rightClickEventOk && buttonActionPathOk && trayItemActionOk
-        && traySurvivedShortcutToggle && trayRemovedOk,
-      detail: "created=\(trayCreatedOk), attached=\(trayHasMenuAttached), left=\(leftClickMenuOk)/\(leftClickEventOk), right=\(rightClickMenuOk)/\(rightClickEventOk), btnAction=\(buttonActionPathOk), itemHit=\(trayItemActionOk), survivedShortcut=\(traySurvivedShortcutToggle), removed=\(trayRemovedOk), trace=\(trayTrace)"
+        && traySurvivedShortcutToggle && trayRemovedOk && menusScreenOpens.ok,
+      detail: "\(menusScreenOpens.detail), created=\(trayCreatedOk), attached=\(trayHasMenuAttached), left=\(leftClickMenuOk)/\(leftClickEventOk), right=\(rightClickMenuOk)/\(rightClickEventOk), btnAction=\(buttonActionPathOk), itemHit=\(trayItemActionOk), survivedShortcut=\(traySurvivedShortcutToggle), removed=\(trayRemovedOk), trace=\(trayTrace)"
     )
   }
 
   private func runTrayEdgeCaseChecks() async {
     // 1. Dynamic menu update inside setOnClick updates the opening NSMenu in place.
+    _ = takeTrayMenuOpenReport(menuClicks: 0)
     _ = evalJS("globalThis.__nitroDesktopBridge.createDynamicTestTray()")
     await sleepMs(40)
     let dynRes = driveTrayClickAndObserveMenu(
       trigger: { DesktopDiagnostics.simulateTrayLeftClick(title: "NitroDynamicTray") },
       performItemAt: 0
     )
-    await sleepMs(40)
+    await sleepMs(Self.trayLateOpenWaitMs)
     let dynState = decodeDesktopJSON(evalJS("globalThis.__nitroDesktopBridge.removeTestTray()"))
     let dynHits = (dynState["menuItemHits"] as? Int) ?? 0
     let dynClicks = (dynState["clicks"] as? Int) ?? 0
@@ -298,10 +329,12 @@ extension SelfTestRunner {
     let menuLessOk = detachedOk && menuLessLeft && menuLessRight
       && menuLessButtons == ["left", "right"] && DesktopDiagnostics.activeTrayCount == 0
 
+    // One click with a menu; the two menu-less clicks open nothing.
+    let edgeCaseOpens = takeTrayMenuOpenReport(menuClicks: 1)
     record(
       "desktop.tray.dynamicMenuAndMenuLessClick",
-      passed: dynOk && menuLessOk,
-      detail: "dynamic=\(dynOk)(titles=\(dynRes.titles),clicks=\(dynClicks),hits=\(dynHits)), menuLess=\(menuLessOk)(detached=\(detachedOk),buttons=\(menuLessButtons))"
+      passed: dynOk && menuLessOk && edgeCaseOpens.ok,
+      detail: "\(edgeCaseOpens.detail), dynamic=\(dynOk)(titles=\(dynRes.titles),clicks=\(dynClicks),hits=\(dynHits)), menuLess=\(menuLessOk)(detached=\(detachedOk),buttons=\(menuLessButtons))"
     )
   }
 
