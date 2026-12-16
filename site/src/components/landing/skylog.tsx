@@ -135,8 +135,9 @@ const tonight: { target: TargetKey; time: string; altitude: string }[] = [
 function observeChart(chart: SVGSVGElement) {
 	let inView = false;
 	const update = () => chart.toggleAttribute('data-visible', inView && !document.hidden);
-	const observer = new IntersectionObserver(([entry]) => {
-		inView = entry.isIntersecting;
+	const observer = new IntersectionObserver((entries) => {
+		// A batch can hold several changes for the chart, oldest first.
+		inView = entries.at(-1)?.isIntersecting ?? inView;
 		update();
 	});
 	observer.observe(chart);
