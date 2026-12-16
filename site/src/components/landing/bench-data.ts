@@ -39,7 +39,7 @@ export const metrics: Metric[] = [
 		name: 'App size',
 		what: 'The Release .app on disk.',
 		whatOnWindows:
-			'The whole Release folder on disk. Runtimes installed with Windows, such as WebView2, are not counted.',
+			'The whole Release folder on disk. Installed runtimes are not counted: the Windows App Runtime that WinUI 3 and NitroUI run on, and the WebView2 Runtime Tauri runs on.',
 		format: formatBytes,
 	},
 	{
