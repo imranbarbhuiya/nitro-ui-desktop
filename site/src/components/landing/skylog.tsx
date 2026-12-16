@@ -131,10 +131,26 @@ const tonight: { target: TargetKey; time: string; altitude: string }[] = [
 	{ target: 'm45', time: '21:30', altitude: 'Altitude 64°' },
 ];
 
+// Both devices share the same star field in <defs>, so track the charts that actually display it.
+function observeChart(chart: SVGSVGElement) {
+	let inView = false;
+	const update = () => chart.toggleAttribute('data-visible', inView && !document.hidden);
+	const observer = new IntersectionObserver(([entry]) => {
+		inView = entry.isIntersecting;
+		update();
+	});
+	observer.observe(chart);
+	document.addEventListener('visibilitychange', update);
+	return () => {
+		observer.disconnect();
+		document.removeEventListener('visibilitychange', update);
+	};
+}
+
 function SkyView({ short }: { readonly short?: boolean }) {
 	return (
 		<div className="view">
-			<svg className="sky" preserveAspectRatio="xMidYMid slice" viewBox="0 0 480 200">
+			<svg className="sky" preserveAspectRatio="xMidYMid slice" ref={observeChart} viewBox="0 0 480 200">
 				<use href="#sky" />
 			</svg>
 			<svg className="sky" viewBox="0 0 480 200">
