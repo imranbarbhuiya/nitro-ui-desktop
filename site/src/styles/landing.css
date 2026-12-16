@@ -2338,13 +2338,12 @@
 			min-width: 0;
 		}
 	}
-	.tw {
-		animation: twinkle 4s ease-in-out infinite;
+	@media (prefers-reduced-motion: no-preference) {
+		.explorer:has(.sky[data-visible]) .tw {
+			animation: twinkle 4s ease-in-out infinite;
+		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.tw {
-			animation: none;
-		}
 		.plane,
 		.tag,
 		.switch,
