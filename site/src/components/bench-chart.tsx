@@ -1,17 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
-import project from 'virtual:project-data';
 
-import { benchCaption, benchEntries, metrics, ordinal, ranked } from '@/components/landing/bench-data';
+import {
+	benchCaption,
+	benchNotes,
+	benchPlatforms,
+	benchRuns,
+	describe,
+	metrics,
+	ordinal,
+	platformNames,
+	ranked,
+} from '@/components/landing/bench-data';
 import { site } from '@/lib/site';
 
+import type { BenchPlatform } from '@/components/landing/bench-data';
 import type { KeyboardEvent } from 'react';
 
+interface BenchChartProps {
+	/** The platform whose latest run is shown. */
+	readonly platform: BenchPlatform;
+	readonly onPlatform: (platform: BenchPlatform) => void;
+}
+
 /**
- * The latest benchmark run as a ranked bar chart, one measure at a time. Each tab carries NitroUI's own number and
- * place, so where it wins and where it loses is on the page before anything is clicked. Every bar is labelled with
- * its framework and value, so nothing is read from colour or from a tooltip alone.
+ * A platform's latest benchmark run as a ranked bar chart, one measure at a time. Each tab carries NitroUI's own
+ * number and place, so where it wins and where it loses is on the page before anything is clicked. Every bar is
+ * labelled with its framework and value, so nothing is read from colour or from a tooltip alone. When the bench
+ * repository has runs on both platforms, a switch above the tabs picks one.
  */
-export function BenchChart() {
+export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 	const [index, setIndex] = useState(0);
 	const [seen, setSeen] = useState(false);
 	const chartRef = useRef<HTMLDivElement>(null);
@@ -32,8 +49,9 @@ export function BenchChart() {
 		return () => observer.disconnect();
 	}, []);
 
-	const entries = benchEntries;
-	if (!entries) return null;
+	const run = benchRuns[platform];
+	if (!run) return null;
+	const { entries } = run;
 	const metric = metrics[index];
 	const rows = ranked(entries, metric);
 	const longest = Math.max(...rows.map((row) => row.value));
@@ -50,6 +68,16 @@ export function BenchChart() {
 
 	return (
 		<div className="bench-chart" ref={chartRef}>
+			{benchPlatforms.length > 1 ? (
+				<div aria-label="Platform" className="bc-platforms" role="group">
+					{benchPlatforms.map((option) => (
+						<button aria-pressed={option === platform} key={option} onClick={() => onPlatform(option)} type="button">
+							{platformNames[option]}
+							{option === 'windows' ? <span className="bc-preview">Preview</span> : null}
+						</button>
+					))}
+				</div>
+			) : null}
 			<div aria-label="Measure" className="bc-tabs" role="tablist">
 				{metrics.map((entry, tab) => {
 					const mine = ranked(entries, entry).find((row) => row.entry.ours);
@@ -79,9 +107,9 @@ export function BenchChart() {
 				})}
 			</div>
 			<div aria-labelledby={`bench-tab-${index}`} className="bc-panel" id="bench-panel" role="tabpanel">
-				<p className="bc-what">{metric.what} Lower is better.</p>
-				{/* Keyed by measure, so the bars grow in again each time another one is shown. */}
-				<ol className={seen ? 'bc-rows in' : 'bc-rows'} key={metric.key}>
+				<p className="bc-what">{describe(metric, platform)} Lower is better.</p>
+				{/* Keyed by platform and measure, so the bars grow in again each time another one is shown. */}
+				<ol className={seen ? 'bc-rows in' : 'bc-rows'} key={`${platform}-${metric.key}`}>
 					{rows.map((row) => {
 						const share = row.value / longest;
 						const times = ours && !row.entry.ours ? row.value / ours.value : undefined;
@@ -107,10 +135,11 @@ export function BenchChart() {
 				</ol>
 			</div>
 			<p className="bc-foot">
-				<span>{benchCaption()}.</span>{' '}
-				{project.bench.summaryUrl ? <a href={project.bench.summaryUrl}>Every number</a> : null}
-				{project.bench.summaryUrl ? ', ' : null}
-				<a href={site.bench}>method, raw samples and how to run it</a>.
+				<span>{benchCaption(run)}.</span>{' '}
+				{benchNotes(run).map((note) => (
+					<span key={note}>{note} </span>
+				))}
+				<a href={run.summaryUrl}>Every number</a>, <a href={site.bench}>method, raw samples and how to run it</a>.
 			</p>
 		</div>
 	);

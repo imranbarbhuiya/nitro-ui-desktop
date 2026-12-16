@@ -1,10 +1,15 @@
+import { useState } from 'react';
+
 import { BenchChart } from '@/components/bench-chart';
-import { benchEntries } from '@/components/landing/bench-data';
+import { benchPlatforms } from '@/components/landing/bench-data';
 import { site } from '@/lib/site';
 
-/** The latest benchmark run on the docs page, or a pointer to the repository when the build couldn't read it. */
+import type { BenchPlatform } from '@/components/landing/bench-data';
+
+/** The latest benchmark runs on the docs page, or a pointer to the repository when the build couldn't read them. */
 export function BenchmarkChart() {
-	if (!benchEntries) {
+	const [platform, setPlatform] = useState<BenchPlatform | undefined>(benchPlatforms[0]);
+	if (!platform) {
 		return (
 			<p>
 				The latest results are in the <a href={site.bench}>benchmark repository</a>.
@@ -13,7 +18,7 @@ export function BenchmarkChart() {
 	}
 	return (
 		<div className="not-prose">
-			<BenchChart />
+			<BenchChart onPlatform={setPlatform} platform={platform} />
 		</div>
 	);
 }

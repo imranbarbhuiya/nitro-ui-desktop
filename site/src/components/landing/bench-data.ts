@@ -1,8 +1,8 @@
 import project from 'virtual:project-data';
 
-import type { BenchEntry } from '../../../vite/project-data.ts';
+import type { BenchEntry, BenchPlatform, BenchRun } from '../../../vite/project-data.ts';
 
-export type { BenchEntry } from '../../../vite/project-data.ts';
+export type { BenchEntry, BenchPlatform, BenchRun } from '../../../vite/project-data.ts';
 
 type Measure = Exclude<keyof BenchEntry, 'id' | 'label' | 'renders' | 'ours'>;
 
@@ -11,6 +11,8 @@ export interface Metric {
 	name: string;
 	/** What was measured, in a sentence. */
 	what: string;
+	/** What was measured on Windows, when it differs. */
+	whatOnWindows?: string;
 	format: (value: number) => string;
 	/** `true` when a bigger number is the better one. */
 	higherIsBetter?: boolean;
@@ -36,6 +38,8 @@ export const metrics: Metric[] = [
 		key: 'sizeBytes',
 		name: 'App size',
 		what: 'The Release .app on disk.',
+		whatOnWindows:
+			'The whole Release folder on disk. Runtimes installed with Windows, such as WebView2, are not counted.',
 		format: formatBytes,
 	},
 	{
@@ -48,6 +52,7 @@ export const metrics: Metric[] = [
 		key: 'memoryMB',
 		name: 'Memory',
 		what: 'Physical footprint with the 100,000-row list open, across every process the app owns.',
+		whatOnWindows: 'Private working set with the 100,000-row list open, across every process the app starts.',
 		format: formatMegabytes,
 	},
 	{
@@ -92,15 +97,29 @@ export const ordinal = (place: number) => {
 	return `${place}${suffix}`;
 };
 
-/** The latest run's entries, or `undefined` when the build couldn't read them. */
-export const benchEntries = project.bench.entries;
+export const describe = (metric: Metric, platform: BenchPlatform) =>
+	(platform === 'windows' ? metric.whatOnWindows : undefined) ?? metric.what;
 
-export const ourEntry = benchEntries?.find((entry) => entry.ours);
+/** The latest run on each platform the build could read. */
+export const benchRuns = project.bench;
 
-export const entryById = (id: string) => benchEntries?.find((entry) => entry.id === id);
+/** The platforms with a run, macOS first. Empty when the build couldn't read the bench repository. */
+export const benchPlatforms = (['macos', 'windows'] as const).filter((platform) => benchRuns[platform]);
+
+export const platformNames: Record<BenchPlatform, string> = { macos: 'macOS', windows: 'Windows' };
 
 /** The measured version, the machine and the date, such as "nitro-ui-macos 0.0.6, 14-inch MacBook Pro, Apple M3, measured 2026-12-10". */
-export function benchCaption() {
-	const { hardware, date, version } = project.bench;
+export function benchCaption({ hardware, date, version }: BenchRun) {
 	return [version, hardware, date ? `measured ${date}` : undefined].filter(Boolean).join(', ');
+}
+
+/** What to know before reading a run's numbers: that Windows is a preview, its display's frame cap, and what wasn't run. */
+export function benchNotes(run: BenchRun) {
+	const notes: string[] = [];
+	if (run.platform === 'windows') {
+		notes.push('NitroUI on Windows is a preview.');
+		if (run.refreshHz) notes.push(`The display ran at ${run.refreshHz}\u00A0Hz, which caps every app's frame rate.`);
+	}
+	if (run.notRun.length > 0) notes.push(`Not measured: ${run.notRun.join(', ')}.`);
+	return notes;
 }

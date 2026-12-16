@@ -273,3 +273,50 @@
 		display: none;
 	}
 }
+
+/* The platform switch above the tabs, shown when the bench repository has runs on more than one platform. */
+.bc-platforms {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--bc-line);
+}
+.bc-platforms button {
+	all: unset;
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 12px;
+	border: 1px solid transparent;
+	border-radius: var(--radius-full);
+	font-size: var(--text-sm);
+	font-weight: 600;
+	color: var(--bc-muted);
+	cursor: pointer;
+	transition:
+		background-color var(--dur-fast),
+		color var(--dur-fast);
+}
+.bc-platforms button:hover {
+	color: var(--bc-ink);
+	background: color-mix(in srgb, var(--bc-ink) 4%, transparent);
+}
+.bc-platforms button[aria-pressed='true'] {
+	color: var(--bc-ink);
+	background: color-mix(in srgb, var(--bc-accent) 9%, transparent);
+	border-color: var(--bc-accent);
+}
+.bc-platforms button:focus-visible {
+	outline: 2px solid var(--bc-accent);
+	outline-offset: 2px;
+}
+.bc-preview {
+	padding: 3px 7px;
+	border: 1px solid var(--bc-accent);
+	border-radius: var(--radius-full);
+	background: color-mix(in srgb, var(--bc-accent) 10%, transparent);
+	font: 500 var(--text-2xs) / 1 var(--font-sans);
+	color: var(--bc-accent);
+}
