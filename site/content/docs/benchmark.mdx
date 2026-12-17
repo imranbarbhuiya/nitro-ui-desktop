@@ -1,11 +1,15 @@
 ---
 title: Benchmark
-description: How a NitroUI app compares with AppKit, SwiftUI, GPUI, Rune, Electron, Tauri and Electrobun building the same list app, and how to run the benchmark on your Mac.
+description: How a NitroUI app compares with AppKit, SwiftUI, GPUI, Rune, Electron, Tauri and Electrobun building the same list app on macOS, and with WinUI 3, WPF, GPUI, Electron and Tauri in the Windows preview, and how to run the benchmark.
 ---
 
 A separate benchmark, [nitro-ui-desktop-bench](https://github.com/imranbarbhuiya/nitro-ui-desktop-bench), builds the same app with NitroUI, AppKit, SwiftUI (once with `List` and once with `LazyVStack`), GPUI, Rune, Electron, Tauri and Electrobun. Each app is a Release build that shows a 100,000-row virtualized list and mounts a 2,000-row overlay, and one external runner measures them all.
 
 It compares app size, warm start, memory, idle, scroll and update CPU, frame timing while scrolling, and the time to mount 2,000 rows.
+
+On Windows, the same app is built with NitroUI, WinUI 3, WPF, GPUI, Electron and Tauri, and a Windows runner measures them the same way. Like NitroUI on Windows, these results are a preview. Under the chart, each run notes the display's refresh rate, which limits every app's frame rate, and any framework it didn't measure. On Windows, part of every app's drawing is done by the system compositor, `dwm.exe`, so the CPU measures count it with the app's own processes, and the chart gives the app's own share beside it.
+
+Where NitroUI's runs, rounds or reps overlap other frameworks', the chart gives its place as the range they allow rather than a single rank, as the repository's README does.
 
 <BenchmarkChart />
 
@@ -26,3 +30,7 @@ cd nitro-ui-desktop-bench
 ./bench --quick        # a short run across every framework
 ./bench                # the full run, on AC power with the Mac idle
 ```
+
+## Run it on Windows
+
+The Windows apps build and run from Git Bash with Visual Studio Build Tools, the .NET SDK, the Windows App Runtime, the WebView2 Runtime, Rust, Bun and Node.js. The repository's [Windows protocol](https://github.com/imranbarbhuiya/nitro-ui-desktop-bench/blob/main/spec/WINDOWS.md#building-and-running) lists the versions and the build and run scripts.
