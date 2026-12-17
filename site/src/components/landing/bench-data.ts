@@ -177,11 +177,12 @@ export function benchCaption({ hardware, date, version }: BenchRun) {
 	return [version, hardware, date ? `measured ${date}` : undefined].filter(Boolean).join(', ');
 }
 
-/** What to know before reading a run's numbers: that Windows is a preview, its display's frame cap, and what wasn't run. */
+/** What to know before reading a run's numbers: that Windows is a preview, how settled its CPU places are, its display's frame cap, and what wasn't run. */
 export function benchNotes(run: BenchRun) {
 	const notes: string[] = [];
 	if (run.platform === 'windows') {
 		notes.push('NitroUI on Windows is a preview.');
+		notes.push('CPU places come from one run of three rounds and moved between runs, so read them as ranges.');
 		if (run.refreshHz) {
 			notes.push(`The display ran at ${run.refreshHz}\u00A0Hz, so frame rates top out near ${run.refreshHz}\u00A0fps.`);
 		}
