@@ -19,6 +19,7 @@
 	color: var(--bc-ink);
 	font-family: var(--font-sans);
 	overflow: hidden;
+	container: bench-chart / inline-size;
 }
 .dark .bench-chart {
 	--bc-bar: #6b7385;
@@ -229,7 +230,11 @@
 	}
 }
 
-@media (max-width: 900px) {
+/*
+	The tab grid follows the chart's own width, not the window's: on the docs page the chart sits in a narrower column,
+	where seven tabs would clip "Mount 2,000 rows" and wrap the places.
+*/
+@container bench-chart (max-width: 960px) {
 	.bc-tabs {
 		grid-template-columns: repeat(4, minmax(0, 1fr));
 	}
@@ -240,7 +245,7 @@
 		border-top: 1px solid var(--bc-line);
 	}
 }
-@media (max-width: 560px) {
+@container bench-chart (max-width: 560px) {
 	.bc-tabs {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
@@ -257,6 +262,8 @@
 	.bc-tabs button {
 		padding: 11px 12px 10px;
 	}
+}
+@media (max-width: 560px) {
 	.bc-panel {
 		padding-inline: 14px;
 	}
