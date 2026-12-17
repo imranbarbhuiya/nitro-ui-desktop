@@ -85,7 +85,8 @@ export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 			) : null}
 			<div aria-label="Measure" className="bc-tabs" role="tablist" style={{ '--bc-tabs': metrics.length }}>
 				{metrics.map((entry, tab) => {
-					const mine = ranked(entries, entry).find((row) => row.entry.ours);
+					const tabRows = ranked(entries, entry);
+					const mine = tabRows.find((row) => row.entry.ours);
 					return (
 						<button
 							aria-controls="bench-panel"
@@ -102,7 +103,7 @@ export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 							{mine ? (
 								<>
 									<b>{entry.format(mine.value)}</b>
-									<small>{placeOf(mine, entries.length)}</small>
+									<small>{placeOf(mine, tabRows.length)}</small>
 								</>
 							) : null}
 						</button>
@@ -113,18 +114,18 @@ export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 				<p className="bc-what">
 					{describe(metric, platform, ours?.entry)} Lower is better.
 					{ties.length > 0 ? ` NitroUI ties ${ties.join(' and ')}.` : null}
-					{ourOwn
-						? ` Without dwm.exe, NitroUI uses ${metric.format(ourOwn.value)}, ${placeOf(ourOwn, ownRows.length)}.`
-						: null}
 					{ours && ours.first !== ours.last
 						? ` NitroUI's ${metric.sample}s overlap those of the frameworks around it, so its place is anywhere from ${ordinal(ours.first)} to ${ordinal(ours.last)}.`
+						: null}
+					{ourOwn
+						? ` Without dwm.exe, NitroUI uses ${metric.format(ourOwn.value)}, ${placeOf(ourOwn, ownRows.length)}.`
 						: null}
 				</p>
 				{/* Keyed by platform and measure, so the bars grow in again each time another one is shown. */}
 				<ol className={seen ? 'bc-rows in' : 'bc-rows'} key={`${platform}-${metric.key}`}>
 					{rows.map((row) => {
-						const share = row.value / longest;
-						const times = ours && !row.entry.ours ? row.value / ours.value : undefined;
+						const share = longest > 0 ? row.value / longest : 0;
+						const compared = ours && !row.entry.ours ? compareToOurs(row.value, ours.value) : undefined;
 						return (
 							<li className={row.entry.ours ? 'ours' : undefined} key={row.entry.id} style={{ '--share': share }}>
 								<span className="bc-name">
@@ -135,10 +136,9 @@ export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 									<i />
 									<b>{metric.format(row.value)}</b>
 								</span>
-								{times === undefined ? null : (
+								{compared === undefined ? null : (
 									<span className="bc-tip" role="tooltip">
-										<b>{metric.format(row.value)}</b> {row.entry.label}, drawn by {row.entry.renders}.{' '}
-										{compareToOurs(times)}
+										<b>{metric.format(row.value)}</b> {row.entry.label}, drawn by {row.entry.renders}. {compared}
 									</span>
 								)}
 							</li>
@@ -163,10 +163,13 @@ function formatTimes(times: number) {
 }
 
 /**
- * A value against NitroUI's, as `times` NitroUI's: "2.2× NitroUI’s" or "26× less than NitroUI", and within 1.5× as a
- * percentage, so near-equal values don't read "1×".
+ * `value` against NitroUI's `ours`: "2.2× NitroUI’s" or "26× less than NitroUI", and within 1.5× as a percentage, so
+ * near-equal values don't read "1×". A ratio against 0 means nothing, so a 0 on either side is only "more" or "less".
  */
-function compareToOurs(times: number) {
+function compareToOurs(value: number, ours: number) {
+	if (value === ours) return 'The same as NitroUI.';
+	if (value === 0 || ours === 0) return value > ours ? 'More than NitroUI.' : 'Less than NitroUI.';
+	const times = value / ours;
 	const larger = times >= 1;
 	const ratio = larger ? times : 1 / times;
 	if (ratio >= 1.5) return larger ? `${formatTimes(ratio)} NitroUI’s.` : `${formatTimes(ratio)} less than NitroUI.`;
