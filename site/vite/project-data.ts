@@ -42,12 +42,18 @@ export interface BenchEntry {
 	memoryMB?: number;
 	/** The same right after scrolling. */
 	memoryAfterScrollMB?: number;
-	/** CPU time over 30 idle seconds. */
+	/**
+	 * CPU time over 30 idle seconds. Where the run also measured the compositor (`dwm.exe` on Windows), this counts it
+	 * with the app's own processes, and `idleCpuOwnMs` has the app's processes alone. So do the two below.
+	 */
 	idleCpuMs?: number;
+	idleCpuOwnMs?: number;
 	/** CPU time over a 10 second scroll. */
 	scrollCpuMs?: number;
+	scrollCpuOwnMs?: number;
 	/** CPU time per 1,000 counter updates. */
 	updateCpuMs?: number;
+	updateCpuOwnMs?: number;
 	/** Mounting 2,000 rows that aren't virtualized. */
 	mountMs?: number;
 	/** The 99th percentile frame while scrolling. */
@@ -148,14 +154,24 @@ function benchEntry(platform: BenchPlatform, row: Record<string, unknown>): Benc
 	if (typeof row.app !== 'string' || row.unsupported === true) return undefined;
 	const size = row.size as { appDiskBytes?: unknown } | undefined;
 	const framework = frameworks[platform][row.app];
+	// On Windows part of every app's drawing is done in dwm.exe, so the runner also reports each CPU measure with the
+	// CPU dwm.exe used over the same window. That total is the one ranked; the app's own share is kept beside it.
+	const withDwm = (own: unknown, total: unknown) =>
+		total === undefined ? { own: undefined, total: own } : { own, total };
+	const idle = withDwm(row.idleCpuMs, row.idleWithDwmCpuMs);
+	const scroll = withDwm(row.scrollCpuMs, row.scrollWithDwmCpuMs);
+	const update = withDwm(row.updateCpuPer1kMs, row.updateWithDwmCpuPer1kMs);
 	return {
 		spread: {
 			warmStartMs: spread(row.warmStartFirstFrameMs),
 			memoryMB: spread(row.memBaselineFootprintMB),
 			memoryAfterScrollMB: spread(row.memAfterScrollFootprintMB),
-			idleCpuMs: spread(row.idleCpuMs),
-			scrollCpuMs: spread(row.scrollCpuMs),
-			updateCpuMs: spread(row.updateCpuPer1kMs),
+			idleCpuMs: spread(idle.total),
+			idleCpuOwnMs: spread(idle.own),
+			scrollCpuMs: spread(scroll.total),
+			scrollCpuOwnMs: spread(scroll.own),
+			updateCpuMs: spread(update.total),
+			updateCpuOwnMs: spread(update.own),
 			mountMs: spread(row.mountMs),
 			scrollP99Ms: spread(row.scrollP99Ms),
 			scrollFps: spread(row.scrollEffectiveFps),
@@ -168,9 +184,12 @@ function benchEntry(platform: BenchPlatform, row: Record<string, unknown>): Benc
 		warmStartMs: median(row.warmStartFirstFrameMs),
 		memoryMB: median(row.memBaselineFootprintMB),
 		memoryAfterScrollMB: median(row.memAfterScrollFootprintMB),
-		idleCpuMs: median(row.idleCpuMs),
-		scrollCpuMs: median(row.scrollCpuMs),
-		updateCpuMs: median(row.updateCpuPer1kMs),
+		idleCpuMs: median(idle.total),
+		idleCpuOwnMs: median(idle.own),
+		scrollCpuMs: median(scroll.total),
+		scrollCpuOwnMs: median(scroll.own),
+		updateCpuMs: median(update.total),
+		updateCpuOwnMs: median(update.own),
 		mountMs: median(row.mountMs),
 		scrollP99Ms: median(row.scrollP99Ms),
 		scrollFps: median(row.scrollEffectiveFps),

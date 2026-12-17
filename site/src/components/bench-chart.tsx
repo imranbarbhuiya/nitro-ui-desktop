@@ -57,6 +57,10 @@ export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 	const rows = ranked(entries, metric);
 	const longest = Math.max(...rows.map((row) => row.value));
 	const ours = rows.find((row) => row.entry.ours);
+	// NitroUI's own processes alone, when the ranked CPU also counts the compositor.
+	const ownRows = metric.own ? ranked(entries, { ...metric, key: metric.own }) : [];
+	const ourOwn = ownRows.find((row) => row.entry.ours);
+	const ties = rows.filter((row) => ours && !row.entry.ours && row.value === ours.value).map((row) => row.entry.label);
 
 	const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
 		const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
@@ -79,7 +83,7 @@ export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 					))}
 				</div>
 			) : null}
-			<div aria-label="Measure" className="bc-tabs" role="tablist">
+			<div aria-label="Measure" className="bc-tabs" role="tablist" style={{ '--bc-tabs': metrics.length }}>
 				{metrics.map((entry, tab) => {
 					const mine = ranked(entries, entry).find((row) => row.entry.ours);
 					return (
@@ -107,9 +111,13 @@ export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 			</div>
 			<div aria-labelledby={`bench-tab-${index}`} className="bc-panel" id="bench-panel" role="tabpanel">
 				<p className="bc-what">
-					{describe(metric, platform)} Lower is better.
+					{describe(metric, platform, ours?.entry)} Lower is better.
+					{ties.length > 0 ? ` NitroUI ties ${ties.join(' and ')}.` : null}
+					{ourOwn
+						? ` Without dwm.exe, NitroUI uses ${metric.format(ourOwn.value)}, ${placeOf(ourOwn, ownRows.length)}.`
+						: null}
 					{ours && ours.first !== ours.last
-						? ` NitroUI's rounds overlap those of the frameworks around it, so its place is anywhere from ${ordinal(ours.first)} to ${ordinal(ours.last)}.`
+						? ` NitroUI's ${metric.sample}s overlap those of the frameworks around it, so its place is anywhere from ${ordinal(ours.first)} to ${ordinal(ours.last)}.`
 						: null}
 				</p>
 				{/* Keyed by platform and measure, so the bars grow in again each time another one is shown. */}
@@ -130,7 +138,7 @@ export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 								{times === undefined ? null : (
 									<span className="bc-tip" role="tooltip">
 										<b>{metric.format(row.value)}</b> {row.entry.label}, drawn by {row.entry.renders}.{' '}
-										{times >= 1 ? `${formatTimes(times)} NitroUI’s.` : `${formatTimes(1 / times)} less than NitroUI.`}
+										{compareToOurs(times)}
 									</span>
 								)}
 							</li>
@@ -152,4 +160,17 @@ export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 /** "1.4×", "15×": how many times one value is of another. */
 function formatTimes(times: number) {
 	return `${times.toLocaleString('en-US', { maximumFractionDigits: times < 10 ? 1 : 0 })}×`;
+}
+
+/**
+ * A value against NitroUI's, as `times` NitroUI's: "2.2× NitroUI’s" or "26× less than NitroUI", and within 1.5× as a
+ * percentage, so near-equal values don't read "1×".
+ */
+function compareToOurs(times: number) {
+	const larger = times >= 1;
+	const ratio = larger ? times : 1 / times;
+	if (ratio >= 1.5) return larger ? `${formatTimes(ratio)} NitroUI’s.` : `${formatTimes(ratio)} less than NitroUI.`;
+	const percent = Math.round(Math.abs(times - 1) * 100);
+	if (percent === 0) return 'About the same as NitroUI.';
+	return `${percent}% ${larger ? 'more' : 'less'} than NitroUI.`;
 }

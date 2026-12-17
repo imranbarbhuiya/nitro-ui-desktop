@@ -9,10 +9,18 @@ type Measure = Exclude<keyof BenchEntry, 'id' | 'label' | 'renders' | 'ours' | '
 export interface Metric {
 	key: Measure;
 	name: string;
-	/** What was measured, in a sentence. */
-	what: string;
+	/** What was measured, in a sentence, given how many samples NitroUI's median is of. */
+	what: string | ((samples: number | undefined) => string);
 	/** What was measured on Windows, when it differs. */
 	whatOnWindows?: string;
+	/**
+	 * For a CPU measure: the same measure for the app's own processes alone. A run that has it counts the compositor
+	 * (`dwm.exe` on Windows) in `key`, and `whatWithCompositor` says so.
+	 */
+	own?: Measure;
+	whatWithCompositor?: string;
+	/** What one sample is, for saying that samples overlap. */
+	sample: 'run' | 'rep' | 'round';
 	format: (value: number) => string;
 	/** `true` when a bigger number is the better one. */
 	higherIsBetter?: boolean;
@@ -32,6 +40,10 @@ export const formatMegabytes = (value: number) => `${number(value, value < 100 ?
 
 export const formatMs = (value: number) => `${number(value, value < 100 ? 1 : 0)} ms`;
 
+/** Said of a CPU measure that counts the compositor. */
+const withCompositor = (what: string) =>
+	`${what}, by the app's own processes plus dwm.exe, the Windows compositor, which does part of every app's drawing.`;
+
 /** The measures the page charts, in the order it shows them. */
 export const metrics: Metric[] = [
 	{
@@ -40,12 +52,15 @@ export const metrics: Metric[] = [
 		what: 'The Release .app on disk.',
 		whatOnWindows:
 			'The whole Release folder on disk. Installed runtimes are not counted: the Windows App Runtime that WinUI 3 and NitroUI run on, and the WebView2 Runtime Tauri runs on.',
+		sample: 'run',
 		format: formatBytes,
 	},
 	{
 		key: 'warmStartMs',
 		name: 'Warm start',
-		what: 'From launch to the first frame with rows on screen, median of 20 runs.',
+		what: (samples) =>
+			`From launch to the first frame with rows on screen${samples ? `, median of ${samples} runs` : ''}.`,
+		sample: 'run',
 		format: formatMs,
 	},
 	{
@@ -53,24 +68,41 @@ export const metrics: Metric[] = [
 		name: 'Memory',
 		what: 'Physical footprint with the 100,000-row list open, across every process the app owns.',
 		whatOnWindows: 'Private working set with the 100,000-row list open, across every process the app starts.',
+		sample: 'round',
 		format: formatMegabytes,
 	},
 	{
 		key: 'scrollCpuMs',
 		name: 'Scroll CPU',
 		what: 'CPU time used while scrolling the list for 10 seconds.',
+		own: 'scrollCpuOwnMs',
+		whatWithCompositor: withCompositor('CPU time used while scrolling the list for 10 seconds'),
+		sample: 'round',
 		format: formatMs,
 	},
 	{
 		key: 'idleCpuMs',
 		name: 'Idle CPU',
 		what: 'CPU time used over 30 seconds with the window open and nothing happening.',
+		own: 'idleCpuOwnMs',
+		whatWithCompositor: withCompositor('CPU time used over 30 seconds with the window open and nothing happening'),
+		sample: 'round',
+		format: formatMs,
+	},
+	{
+		key: 'updateCpuMs',
+		name: 'Update CPU',
+		what: 'CPU time per 1,000 updates of a counter in the header, one each frame.',
+		own: 'updateCpuOwnMs',
+		whatWithCompositor: withCompositor('CPU time per 1,000 updates of a counter in the header, one each frame'),
+		sample: 'round',
 		format: formatMs,
 	},
 	{
 		key: 'mountMs',
 		name: 'Mount 2,000 rows',
 		what: 'Mounting an overlay of 2,000 rows that are not virtualized.',
+		sample: 'rep',
 		format: formatMs,
 	},
 ];
@@ -81,18 +113,12 @@ export interface Ranked {
 	/** 1 is the best, by median. Entries with the same value share a place. */
 	place: number;
 	/**
-	 * The best and worst place the entry could take. They differ from `place` when the median is of a few rounds
-	 * and those rounds overlap other frameworks' rounds, so the order between them isn't settled.
+	 * The best and worst place the entry's samples allow. They differ from `place` when its samples overlap other
+	 * frameworks' samples, so the order between them isn't settled.
 	 */
 	first: number;
 	last: number;
 }
-
-/**
- * A median of this many samples or fewer is placed by its samples' range, not by the median alone: with a handful of
- * rounds, two frameworks whose rounds overlap could have come out in either order.
- */
-const fewSamples = 5;
 
 /** The frameworks that have `metric`, best first. */
 export function ranked(entries: readonly BenchEntry[], metric: Metric): Ranked[] {
@@ -101,19 +127,18 @@ export function ranked(entries: readonly BenchEntry[], metric: Metric): Ranked[]
 		.map((entry) => ({ entry, value: entry[metric.key] }))
 		.filter((row): row is { entry: BenchEntry; value: number } => typeof row.value === 'number')
 		.toSorted((a, b) => (metric.higherIsBetter ? b.value - a.value : a.value - b.value));
-	// Each entry's range: its rounds' lowest and highest for a median of a few rounds, else the median alone.
+	// Each entry's range: its samples' best and worst, or the value alone when the run has no samples for it.
 	const range = (row: (typeof rows)[number]) => {
 		const spread = row.entry.spread[metric.key];
-		if (!spread || spread.n > fewSamples) return { best: row.value, worst: row.value };
+		if (!spread) return { best: row.value, worst: row.value };
 		return metric.higherIsBetter ? { best: spread.max, worst: spread.min } : { best: spread.min, worst: spread.max };
 	};
 	return rows.map((row) => {
 		const place = rows.findIndex((other) => other.value === row.value) + 1;
-		const spread = row.entry.spread[metric.key];
-		if (!spread || spread.n > fewSamples) return { ...row, place, first: place, last: place };
 		const mine = range(row);
 		const others = rows.filter((other) => other !== row).map(range);
-		// Ahead in every round, or behind in every round: only those orders are settled.
+		// As the bench README places them: an order is settled only against a framework whose every sample was better,
+		// or worse, than every one of this framework's. Samples that touch count as overlapping.
 		const ahead = others.filter((other) => better(other.worst, mine.best)).length;
 		const behind = others.filter((other) => better(mine.worst, other.best)).length;
 		return { ...row, place, first: ahead + 1, last: rows.length - behind };
@@ -132,8 +157,12 @@ export const placeOf = (row: Ranked, count: number) =>
 		? `${ordinal(row.place)} of ${count}`
 		: `${ordinal(row.first)}\u2013${ordinal(row.last)} of ${count}`;
 
-export const describe = (metric: Metric, platform: BenchPlatform) =>
-	(platform === 'windows' ? metric.whatOnWindows : undefined) ?? metric.what;
+/** What `metric` measured on `platform`, for a run whose NitroUI entry is `ours`. */
+export function describe(metric: Metric, platform: BenchPlatform, ours?: BenchEntry) {
+	if (metric.own && ours?.[metric.own] !== undefined && metric.whatWithCompositor) return metric.whatWithCompositor;
+	if (platform === 'windows' && metric.whatOnWindows) return metric.whatOnWindows;
+	return typeof metric.what === 'string' ? metric.what : metric.what(ours?.spread[metric.key]?.n);
+}
 
 /** The latest run on each platform the build could read. */
 export const benchRuns = project.bench;
