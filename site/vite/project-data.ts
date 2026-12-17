@@ -18,6 +18,13 @@ const benchBlob = `https://github.com/${benchRepository}/blob/${benchRef}/`;
 
 export type BenchPlatform = 'macos' | 'windows';
 
+/** The samples behind a median: how many there were, and the lowest and highest. */
+export interface Spread {
+	n: number;
+	min: number;
+	max: number;
+}
+
 /** One framework's medians from a benchmark run. A measure the run didn't take is left out. */
 export interface BenchEntry {
 	/** The run's id for the app, such as `swiftui-list`. */
@@ -47,6 +54,8 @@ export interface BenchEntry {
 	scrollP99Ms?: number;
 	/** Frames per second while scrolling. */
 	scrollFps?: number;
+	/** The samples behind each median above, by measure. */
+	spread: Partial<Record<Exclude<keyof BenchEntry, 'id' | 'label' | 'renders' | 'ours' | 'spread'>, Spread>>;
 }
 
 /** One platform's latest run. */
@@ -127,11 +136,30 @@ function median(value: unknown) {
 	return undefined;
 }
 
+/** A summary value's sample count and range, when it has them. */
+function spread(value: unknown): Spread | undefined {
+	if (typeof value !== 'object' || value === null) return undefined;
+	const { n, min, max } = value as Record<string, unknown>;
+	if (typeof n !== 'number' || typeof min !== 'number' || typeof max !== 'number') return undefined;
+	return { n, min, max };
+}
+
 function benchEntry(platform: BenchPlatform, row: Record<string, unknown>): BenchEntry | undefined {
 	if (typeof row.app !== 'string' || row.unsupported === true) return undefined;
 	const size = row.size as { appDiskBytes?: unknown } | undefined;
 	const framework = frameworks[platform][row.app];
 	return {
+		spread: {
+			warmStartMs: spread(row.warmStartFirstFrameMs),
+			memoryMB: spread(row.memBaselineFootprintMB),
+			memoryAfterScrollMB: spread(row.memAfterScrollFootprintMB),
+			idleCpuMs: spread(row.idleCpuMs),
+			scrollCpuMs: spread(row.scrollCpuMs),
+			updateCpuMs: spread(row.updateCpuPer1kMs),
+			mountMs: spread(row.mountMs),
+			scrollP99Ms: spread(row.scrollP99Ms),
+			scrollFps: spread(row.scrollEffectiveFps),
+		},
 		id: row.app,
 		label: framework?.label ?? row.app,
 		renders: framework?.renders ?? row.app,

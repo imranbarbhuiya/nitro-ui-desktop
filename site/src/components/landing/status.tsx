@@ -1,6 +1,6 @@
 import { repositoryUrl } from '@/lib/guides';
 
-import { benchRuns, formatBytes, formatMegabytes, formatMs, platformNames } from './bench-data';
+import { benchRuns, describe, formatBytes, formatMegabytes, formatMs, metrics, platformNames } from './bench-data';
 import { Scenery } from './hero';
 
 import type { BenchEntry, BenchPlatform } from './bench-data';
@@ -46,6 +46,8 @@ export function Compare({ platform }: { readonly platform: BenchPlatform }) {
 	const columns = ids.map((id) => run?.entries.find((entry) => entry.id === id)).filter((entry) => entry !== undefined);
 	if (!run || columns.length < ids.length) return null;
 	const names = columns.map((entry) => entry.label);
+	// What a size leaves out differs by platform; on Windows the runtimes the apps install separately aren't counted.
+	const size = metrics.find((metric) => metric.key === 'sizeBytes');
 	return (
 		<details className="comparison">
 			<summary>
@@ -85,7 +87,7 @@ export function Compare({ platform }: { readonly platform: BenchPlatform }) {
 							<tr key={measure.name}>
 								<th scope="row">
 									{measure.frames && platform === 'windows' && run.refreshHz
-										? `${measure.name}, capped at ${run.refreshHz}\u00A0Hz`
+										? `${measure.name}, ${run.refreshHz}\u00A0Hz display`
 										: measure.name}
 								</th>
 								{columns.map((entry) => (
@@ -97,6 +99,9 @@ export function Compare({ platform }: { readonly platform: BenchPlatform }) {
 						))}
 					</tbody>
 				</table>
+				{size?.whatOnWindows && platform === 'windows' ? (
+					<p className="compare-note">App size: {describe(size, platform)}</p>
+				) : null}
 			</div>
 		</details>
 	);

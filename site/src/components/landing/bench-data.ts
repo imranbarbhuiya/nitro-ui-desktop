@@ -4,7 +4,7 @@ import type { BenchEntry, BenchPlatform, BenchRun } from '../../../vite/project-
 
 export type { BenchEntry, BenchPlatform, BenchRun } from '../../../vite/project-data.ts';
 
-type Measure = Exclude<keyof BenchEntry, 'id' | 'label' | 'renders' | 'ours'>;
+type Measure = Exclude<keyof BenchEntry, 'id' | 'label' | 'renders' | 'ours' | 'spread'>;
 
 export interface Metric {
 	key: Measure;
@@ -78,17 +78,46 @@ export const metrics: Metric[] = [
 export interface Ranked {
 	entry: BenchEntry;
 	value: number;
-	/** 1 is the best. Entries with the same value share a place. */
+	/** 1 is the best, by median. Entries with the same value share a place. */
 	place: number;
+	/**
+	 * The best and worst place the entry could take. They differ from `place` when the median is of a few rounds
+	 * and those rounds overlap other frameworks' rounds, so the order between them isn't settled.
+	 */
+	first: number;
+	last: number;
 }
+
+/**
+ * A median of this many samples or fewer is placed by its samples' range, not by the median alone: with a handful of
+ * rounds, two frameworks whose rounds overlap could have come out in either order.
+ */
+const fewSamples = 5;
 
 /** The frameworks that have `metric`, best first. */
 export function ranked(entries: readonly BenchEntry[], metric: Metric): Ranked[] {
+	const better = (a: number, b: number) => (metric.higherIsBetter ? a > b : a < b);
 	const rows = entries
 		.map((entry) => ({ entry, value: entry[metric.key] }))
 		.filter((row): row is { entry: BenchEntry; value: number } => typeof row.value === 'number')
 		.toSorted((a, b) => (metric.higherIsBetter ? b.value - a.value : a.value - b.value));
-	return rows.map((row) => ({ ...row, place: rows.findIndex((other) => other.value === row.value) + 1 }));
+	// Each entry's range: its rounds' lowest and highest for a median of a few rounds, else the median alone.
+	const range = (row: (typeof rows)[number]) => {
+		const spread = row.entry.spread[metric.key];
+		if (!spread || spread.n > fewSamples) return { best: row.value, worst: row.value };
+		return metric.higherIsBetter ? { best: spread.max, worst: spread.min } : { best: spread.min, worst: spread.max };
+	};
+	return rows.map((row) => {
+		const place = rows.findIndex((other) => other.value === row.value) + 1;
+		const spread = row.entry.spread[metric.key];
+		if (!spread || spread.n > fewSamples) return { ...row, place, first: place, last: place };
+		const mine = range(row);
+		const others = rows.filter((other) => other !== row).map(range);
+		// Ahead in every round, or behind in every round: only those orders are settled.
+		const ahead = others.filter((other) => better(other.worst, mine.best)).length;
+		const behind = others.filter((other) => better(mine.worst, other.best)).length;
+		return { ...row, place, first: ahead + 1, last: rows.length - behind };
+	});
 }
 
 export const ordinal = (place: number) => {
@@ -96,6 +125,12 @@ export const ordinal = (place: number) => {
 	const suffix = tail >= 11 && tail <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][place % 10] ?? 'th');
 	return `${place}${suffix}`;
 };
+
+/** "3rd of 6", or "2nd–5th of 6" when the place isn't settled. */
+export const placeOf = (row: Ranked, count: number) =>
+	row.first === row.last
+		? `${ordinal(row.place)} of ${count}`
+		: `${ordinal(row.first)}\u2013${ordinal(row.last)} of ${count}`;
 
 export const describe = (metric: Metric, platform: BenchPlatform) =>
 	(platform === 'windows' ? metric.whatOnWindows : undefined) ?? metric.what;
@@ -118,7 +153,9 @@ export function benchNotes(run: BenchRun) {
 	const notes: string[] = [];
 	if (run.platform === 'windows') {
 		notes.push('NitroUI on Windows is a preview.');
-		if (run.refreshHz) notes.push(`The display ran at ${run.refreshHz}\u00A0Hz, which caps every app's frame rate.`);
+		if (run.refreshHz) {
+			notes.push(`The display ran at ${run.refreshHz}\u00A0Hz, so frame rates top out near ${run.refreshHz}\u00A0fps.`);
+		}
 	}
 	if (run.notRun.length > 0) notes.push(`Not measured: ${run.notRun.join(', ')}.`);
 	return notes;

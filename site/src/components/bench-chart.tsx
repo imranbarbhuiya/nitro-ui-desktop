@@ -8,6 +8,7 @@ import {
 	describe,
 	metrics,
 	ordinal,
+	placeOf,
 	platformNames,
 	ranked,
 } from '@/components/landing/bench-data';
@@ -97,9 +98,7 @@ export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 							{mine ? (
 								<>
 									<b>{entry.format(mine.value)}</b>
-									<small>
-										{ordinal(mine.place)} of {entries.length}
-									</small>
+									<small>{placeOf(mine, entries.length)}</small>
 								</>
 							) : null}
 						</button>
@@ -107,7 +106,12 @@ export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 				})}
 			</div>
 			<div aria-labelledby={`bench-tab-${index}`} className="bc-panel" id="bench-panel" role="tabpanel">
-				<p className="bc-what">{describe(metric, platform)} Lower is better.</p>
+				<p className="bc-what">
+					{describe(metric, platform)} Lower is better.
+					{ours && ours.first !== ours.last
+						? ` NitroUI's rounds overlap those of the frameworks around it, so its place is anywhere from ${ordinal(ours.first)} to ${ordinal(ours.last)}.`
+						: null}
+				</p>
 				{/* Keyed by platform and measure, so the bars grow in again each time another one is shown. */}
 				<ol className={seen ? 'bc-rows in' : 'bc-rows'} key={`${platform}-${metric.key}`}>
 					{rows.map((row) => {
