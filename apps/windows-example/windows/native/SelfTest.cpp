@@ -1576,12 +1576,14 @@ private:
                                     : format("frame %.1fx%.1f at scale %.2f, bitmap %ux%u, rendered %.1f wide", image->frame().width, image->frame().height,
                                              scale, shownWidth, shownHeight, image->native().image.ActualWidth()));
             const auto radius = glass == nullptr || glass->native().surface == nullptr ? 0.0 : glass->native().surface.CornerRadius().TopLeft;
+            // 22, capped at half the card's shorter side as every view's radius is.
+            const double expectedRadius = glass == nullptr ? 22.0 : std::min(22.0, std::min(glass->frame().width, glass->frame().height) / 2);
             record("glass: the Liquid Glass card lays out with its corner radius",
-                   glass != nullptr && glass->frame().width > 0 && glass->native().element.ActualWidth() > 0 && std::abs(radius - 22) < 0.01 &&
+                   glass != nullptr && glass->frame().width > 0 && glass->native().element.ActualWidth() > 0 && std::abs(radius - expectedRadius) < 0.01 &&
                        findLabel("Glass card") != nullptr,
                    glass == nullptr ? "no LiquidGlassView" : format("%.1fx%.1f, corner radius %.1f", glass->frame().width, glass->frame().height, radius));
             recordLayout("layout: the Gallery screen matches Starlight");
-            screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts([this, done] { checkMasks(done); }); });
+            screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts([this, done] { checkPillRadius(); checkMasks(done); }); });
           });
     });
   }
@@ -1728,6 +1730,25 @@ private:
     }
     sample.gradientShare = static_cast<double>(inGradient) / (static_cast<double>(width) * height);
     return sample;
+  }
+
+  /** A radius larger than the view (`rounded-full`) is capped at half its shorter side, as Core Animation does, so a
+   short, wide view draws a pill; WinUI on its own caps it per axis and draws an ellipse. The cap follows the size. */
+  void checkPillRadius() {
+    auto view = std::make_shared<margelo::nitro::renderer::HybridContainerView>();
+    WinView& pill = *view;
+    pill.setCornerRadius(9999);
+    pill.setFrame(Frame(0, 0, 200, 12));
+    const auto wide = pill.native().surface.CornerRadius();
+    pill.setFrame(Frame(0, 0, 30, 80));
+    const auto tall = pill.native().surface.CornerRadius();
+    pill.setCornerRadius(4);
+    const auto plain = pill.native().surface.CornerRadius();
+    record("corner radius: a radius past half the shorter side is capped there, so a short, wide view is a pill",
+           std::abs(wide.TopLeft - 6) < 0.01 && std::abs(wide.BottomRight - 6) < 0.01 && std::abs(tall.TopLeft - 15) < 0.01 &&
+               std::abs(plain.TopLeft - 4) < 0.01,
+           format("200x12: %.1f/%.1f, 30x80: %.1f, radius 4: %.1f", wide.TopLeft, wide.BottomRight, tall.TopLeft, plain.TopLeft));
+    view->dispose();
   }
 
   void checkMasks(Done done) {

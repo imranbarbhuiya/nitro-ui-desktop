@@ -349,7 +349,7 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `View` | `borderWidth` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `borderColor` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `setBorderColor()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
-| `View` | `cornerRadius` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
+| `View` | `cornerRadius` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`), capped at half the view's shorter side as on iOS, so a large radius draws a pill |
 | `View` | `maskedCorners` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `cornerCurve` | `partial` | Stored; WinUI corners are circular |
 | `View` | `setTranslation()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
