@@ -571,6 +571,14 @@ jobs:
           TS
           printf "import './desktopImport'\n%s" "$(cat src/index.tsx)" > src/index.tsx
 
+      # dsymutil on the app binary stalls for over 30 minutes on the 2026-12-16 runner image (it took 2 minutes on the
+      # previous one). The simulator builds only need to launch, so they skip the dSYM. xcodebuild applies this file to
+      # every target.
+      - name: Skip dSYMs in simulator builds
+        run: |
+          echo "DEBUG_INFORMATION_FORMAT = dwarf" > "$RUNNER_TEMP/ci-overrides.xcconfig"
+          echo "XCODE_XCCONFIG_FILE=$RUNNER_TEMP/ci-overrides.xcconfig" >> "$GITHUB_ENV"
+
       - name: Boot iOS simulator
         run: |
           DEVICE=$(xcrun simctl list devices available -j | bun -e '
