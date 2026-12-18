@@ -269,6 +269,9 @@ void WinView::applyLayoutFrame(double x, double y, double width, double height) 
   }
   if (resized) {
     updateCenterPoint();
+    if (_cornerRadius > 0) {
+      applyCornerRadius();
+    }
   }
   invalidateParentLayout();
   frameChanged();
@@ -410,7 +413,14 @@ static mux::CornerRadius cornerRadiusFor(double radius, const std::vector<Corner
 }
 
 void WinView::applyCornerRadius() {
-  const auto radius = cornerRadiusFor(_cornerRadius, _maskedCorners);
+  // Core Animation caps the radius at half the view's shorter side, so a large radius (`rounded-full`) draws a pill.
+  // WinUI caps it separately against half the width and half the height, which draws an ellipse on a view that is not
+  // square, so cap it here once the view has a size.
+  double capped = _cornerRadius;
+  if (_frame.width > 0 && _frame.height > 0) {
+    capped = std::min(capped, std::min(_frame.width, _frame.height) / 2);
+  }
+  const auto radius = cornerRadiusFor(capped, _maskedCorners);
   if (_native->surface != nullptr) {
     _native->surface.CornerRadius(radius);
   }
