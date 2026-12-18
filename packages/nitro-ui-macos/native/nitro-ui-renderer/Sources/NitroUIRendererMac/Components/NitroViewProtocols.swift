@@ -208,11 +208,17 @@ enum NitroViewGeometry {
     var point = contentView.convert(windowPoint, from: nil)
     // Walk from child of contentView down to `view`.
     for child in chain.dropLast().reversed() {
-      let (bounds, origin, transform) = activeGeometry(of: child)
-      var relative = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
-      if !CATransform3DIsIdentity(transform) {
-        guard let inverse = invertAffine(affineTransform(from: transform)) else {
-          return nil
+       let (bounds, origin, transform) = activeGeometry(of: child)
+       var relative = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
++      // `frame.origin` is the corner nearest the parent's y origin: the top in a flipped parent, the
++      // bottom in an unflipped one (such as `NSTabViewController.view`). When the child runs the other way, measure
++      // y from its other edge, as `NSView.convert(_:from:)` does.
++      if let parent = child.superview, parent.isFlipped != child.isFlipped {
++        relative.y = bounds.height - relative.y
++      }
+       if !CATransform3DIsIdentity(transform) {
+         guard let inverse = invertAffine(affineTransform(from: transform)) else {
+           return nil
         }
         relative = relative.applying(inverse)
       }
@@ -246,16 +252,22 @@ enum NitroViewGeometry {
 
     var current: NSView = view
     while current !== targetView {
-      let (bounds, origin, transform) = activeGeometry(of: current)
-      let affine = CATransform3DIsIdentity(transform) ? nil : affineTransform(from: transform)
-      for index in corners.indices {
-        var pt = CGPoint(x: corners[index].x - bounds.origin.x, y: corners[index].y - bounds.origin.y)
-        if let affine {
-          pt = pt.applying(affine)
-        }
-        corners[index] = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
-      }
-      guard let parent = current.superview else {
+       let (bounds, origin, transform) = activeGeometry(of: current)
+       let affine = CATransform3DIsIdentity(transform) ? nil : affineTransform(from: transform)
++      // The inverse of the flip in `convertWindowPoint`: when `current` and its superview run y in
++      // opposite directions, measure from the other edge before adding `frame.origin`.
++      let flipsY = current.superview.map { $0.isFlipped != current.isFlipped } ?? false
+       for index in corners.indices {
+         var pt = CGPoint(x: corners[index].x - bounds.origin.x, y: corners[index].y - bounds.origin.y)
+         if let affine {
+           pt = pt.applying(affine)
+         }
++        if flipsY {
++          pt.y = bounds.height - pt.y
++        }
+         corners[index] = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
+       }
+       guard let parent = current.superview else {
         break
       }
       current = parent
