@@ -1,35 +1,40 @@
 ---
 title: Compatible packages
-description: Which NitroUI packages from the NitroUI Directory work in a macOS app built with nitro-ui-macos, and how each was checked.
+description: Which NitroUI packages from the NitroUI Directory work in a macOS app built with nitro-ui-macos or a Windows app built with nitro-ui-windows, and how each was checked.
 ---
 
-These packages from the [NitroUI Directory](https://nitro.directory) were checked in a macOS app built with nitro-ui-macos. The directory marks most of them with the macOS flag.
-
-Checked on 2026-12-10 (nitro-ui-pdf-editor on 2026-12-12) with nitro-ui-macos 0.0.6 (NitroUI 0.4.0) on macOS 27.2.1, Xcode 27.2, Apple Silicon.
+These packages from the [NitroUI Directory](https://nitro.directory) were checked in a macOS app built with nitro-ui-macos, and some in a Windows app built with nitro-ui-windows. The directory marks most of them with the macOS flag.
 
 These packages are made and maintained by their own authors, not by NitroUI Desktop. The results apply to the versions listed below; a newer version may behave differently. Report a package's bugs to its own repository.
 
-## How they were checked
+## macOS
+
+Checked on 2026-12-10 (nitro-ui-pdf-editor on 2026-12-12) with nitro-ui-macos 0.0.6 (NitroUI 0.4.0), and uniwind on 2026-12-17 with nitro-ui-macos 0.0.10 (NitroUI 0.6.1), on macOS 27.2.1, Xcode 27.2, Apple Silicon.
+
+### How they were checked
 
 Each package was installed into a new app made with `bunx nitro-ui-macos create`, with no other changes to the app. The app was built in Release with `nitro-ui-macos build --release`, and on launch it called each package's API and checked the result. Views were checked in the running app's AppKit view tree.
 
-## Works on macOS
+### Works on macOS
 
-| Package                                                                                        | Version       | What was checked                                                                                                                                                                            |
-| ---------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [nitro-mmkv](https://www.npmjs.com/package/nitro-mmkv)                                         | 0.4.0         | Strings, numbers and booleans written, read back from a second instance with the same id, and cleared. Data is stored under `~/Library/Application Support/<bundle id>/mmkv`.               |
-| [nitro-networking](https://www.npmjs.com/package/nitro-networking)                             | 0.4.0         | `fetch` GET and POST with a JSON body, and a WebSocket echo. `globalThis.fetch` is available.                                                                                               |
-| [nitro-ui-glass](https://www.npmjs.com/package/nitro-ui-glass)                                 | 0.4.0         | `LiquidGlassContainerView` and `LiquidGlassView` render as `NSGlassEffectContainerView` and `NSGlassEffectView`. Glass needs macOS 26 or later; `isLiquidGlassSupported` tells you.         |
-| [nitro-ui-file-system](https://www.npmjs.com/package/nitro-ui-file-system)                     | 0.1.0         | Make a directory, write, append, read, list, get info, download a file and delete.                                                                                                          |
-| [nitro-ui-background-downloader](https://www.npmjs.com/package/nitro-ui-background-downloader) | 0.1.1         | A download with begin, progress and done events, and the file on disk at the expected size.                                                                                                 |
-| [nitro-ui-pdf-editor](https://www.npmjs.com/package/nitro-ui-pdf-editor)                       | 0.9.1         | Create, save, open, merge and rotate pages, draw and extract text, render a page to PNG, and AES encryption with a password. Signing wasn't checked. Version 0.8.0 doesn't build for macOS. |
-| [nitro-motion](https://www.npmjs.com/package/nitro-motion)                                     | 0.1.0         | `motionValue`, `animate` driven by animation frames, and `interpolate`.                                                                                                                     |
-| [nitro-screen-choreography](https://www.npmjs.com/package/nitro-screen-choreography)           | 0.0.1-alpha.0 | `measureNitroView` returns the view's frame in the window, and the frame helpers.                                                                                                           |
-| [nitrowind](https://www.npmjs.com/package/nitrowind)                                           | 0.1.1         | `className` through `@jsxImportSource nitrowind`, `tw`, `cn` and `setTheme`. `ios:` and `android:` classes don't apply on macOS.                                                            |
+| Package                                                                                        | Version        | What was checked                                                                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [nitro-mmkv](https://www.npmjs.com/package/nitro-mmkv)                                         | 0.4.0          | Strings, numbers and booleans written, read back from a second instance with the same id, and cleared. Data is stored under `~/Library/Application Support/<bundle id>/mmkv`.                           |
+| [nitro-networking](https://www.npmjs.com/package/nitro-networking)                             | 0.4.0          | `fetch` GET and POST with a JSON body, and a WebSocket echo. `globalThis.fetch` is available.                                                                                                           |
+| [nitro-ui-glass](https://www.npmjs.com/package/nitro-ui-glass)                                 | 0.4.0          | `LiquidGlassContainerView` and `LiquidGlassView` render as `NSGlassEffectContainerView` and `NSGlassEffectView`. Glass needs macOS 26 or later; `isLiquidGlassSupported` tells you.                     |
+| [nitro-ui-file-system](https://www.npmjs.com/package/nitro-ui-file-system)                     | 0.1.0          | Make a directory, write, append, read, list, get info, download a file and delete.                                                                                                                      |
+| [nitro-ui-background-downloader](https://www.npmjs.com/package/nitro-ui-background-downloader) | 0.1.1          | A download with begin, progress and done events, and the file on disk at the expected size.                                                                                                             |
+| [nitro-ui-pdf-editor](https://www.npmjs.com/package/nitro-ui-pdf-editor)                       | 0.9.1          | Create, save, open, merge and rotate pages, draw and extract text, render a page to PNG, and AES encryption with a password. Signing wasn't checked. Version 0.8.0 doesn't build for macOS.             |
+| [nitro-motion](https://www.npmjs.com/package/nitro-motion)                                     | 0.1.0          | `motionValue`, `animate` driven by animation frames, and `interpolate`.                                                                                                                                 |
+| [nitro-screen-choreography](https://www.npmjs.com/package/nitro-screen-choreography)           | 0.0.1-alpha.0  | `measureNitroView` returns the view's frame in the window, and the frame helpers.                                                                                                                       |
+| [nitrowind](https://www.npmjs.com/package/nitrowind)                                           | 0.1.1          | `className` through `@jsxImportSource nitrowind`, `tw`, `cn` and `setTheme`. `ios:` and `android:` classes don't apply on macOS.                                                                        |
+| [uniwind](https://www.npmjs.com/package/uniwind)                                               | 1.15.0-alpha.0 | `className` on `View` and `Text`, `dark:` classes, `useResolveClassNames` and `Uniwind.setTheme`. NitroUI support is in the alpha release, through the `uniwind/nitro-ui` bundler plugin in `app.json`. |
 
 nitro-ui-desktop and nitro-ui-macos are macOS packages themselves.
 
-## Works with a config change
+Uniwind styles an app only when the app imports the CSS file named in the plugin's `cssEntryFile`, as in `import './global.css'`. Without that import, `className` has no effect and no error is shown. In an app that also uses nitrowind, Uniwind compiles every `className`, so use nitrowind's `tw()` there.
+
+### Works with a config change
 
 [nitro-sqlite](https://www.npmjs.com/package/nitro-sqlite) 11.0.0-alpha.2 works, but its `Package.swift` doesn't list macOS, so nitro-ui-macos skips it by default. Add it to `nativeModules.include` in `macos/config.json`:
 
@@ -41,7 +46,7 @@ nitro-ui-desktop and nitro-ui-macos are macOS packages themselves.
 
 Outside the App Sandbox, also set `NitroSQLite_DatabaseLocation` to `ApplicationSupport` in `macos/Info.plist`, so databases aren't created in `~/Documents`.
 
-## Doesn't work on macOS yet
+### Doesn't work on macOS yet
 
 nitro-ui-macos skips a native package whose `Package.swift` doesn't list macOS, or whose Swift files import an iOS-only framework such as UIKit. These packages link and build, but don't work:
 
@@ -64,4 +69,32 @@ nitro-ui-bluetooth 0.1.0 builds and reports the adapter state, but scanning and 
 
 The other packages in the directory are skipped by nitro-ui-macos: their `Package.swift` doesn't list macOS, they import UIKit, or they depend on a package that is skipped.
 
-If a package works for you on macOS and isn't listed, or one listed here breaks, [open an issue](https://github.com/imranbarbhuiya/nitro-ui-desktop/issues).
+## Windows
+
+Checked on 2026-12-17 with nitro-ui-windows 0.0.10 (NitroUI 0.6.1) on Windows build 10.0.26300, x64.
+
+### How they were checked
+
+The packages were installed together into a new app made with `bunx create-nitro-ui` and `nitro-ui-windows init`. The app was built in Release with `nitro-ui-windows build --release`, and on launch it called each package's API and checked the result. Views were checked in a screenshot the app took of itself.
+
+### Works on Windows
+
+| Package                                                                              | Version        | What was checked                                                                                                                         |
+| ------------------------------------------------------------------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| [nitro-networking](https://www.npmjs.com/package/nitro-networking)                   | 0.6.1          | `fetch` GET and POST with a JSON body, `globalThis.fetch`, and a WebSocket echo. nitro-ui-windows implements its native side on WinHTTP. |
+| [nitro-motion](https://www.npmjs.com/package/nitro-motion)                           | 0.1.0          | `motionValue`, `animate` driven by animation frames, `interpolate`, and `MotionView`.                                                    |
+| [nitro-screen-choreography](https://www.npmjs.com/package/nitro-screen-choreography) | 0.0.1-alpha.0  | `measureNitroView` returns the view's frame in the window, and the frame helpers.                                                        |
+| [nitrowind](https://www.npmjs.com/package/nitrowind)                                 | 0.1.1          | `tw`, `useTw`, `cn` and `setTheme`, with the styles applied to views.                                                                    |
+| [uniwind](https://www.npmjs.com/package/uniwind)                                     | 1.15.0-alpha.0 | `className` on `View` and `Text`, `dark:` classes, `useResolveClassNames` and `Uniwind.setTheme`.                                        |
+
+nitro-ui-windows is the Windows package itself.
+
+### Doesn't work on Windows yet
+
+nitro-ui-windows implements only NitroUI's own native modules. Any other package with native code builds, but its native classes throw `<Class>.<member> is not implemented on Windows yet` when called. That includes the packages with native code listed under macOS above, other than nitro-networking and nitro-ui-glass.
+
+nitro-ui-glass 0.6.1 has no glass material on Windows: `isLiquidGlassSupported` is `false`, and its views render as plain containers, so apps show their non-glass fallback.
+
+The desktop APIs in nitro-ui-desktop (windows, menus, tray, dialogs and the rest) are macOS-only for now.
+
+If a package works for you on macOS or Windows and isn't listed, or one listed here breaks, [open an issue](https://github.com/imranbarbhuiya/nitro-ui-desktop/issues).
