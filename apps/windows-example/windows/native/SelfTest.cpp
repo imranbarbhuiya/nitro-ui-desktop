@@ -1741,11 +1741,11 @@ private:
     pill.setFrame(Frame(0, 0, 30, 80));
     const auto tall = pill.native().surface.CornerRadius();
     pill.setCornerRadius(4);
-    const auto small = pill.native().surface.CornerRadius();
+    const auto plain = pill.native().surface.CornerRadius();
     record("corner radius: a radius past half the shorter side is capped there, so a short, wide view is a pill",
            std::abs(wide.TopLeft - 6) < 0.01 && std::abs(wide.BottomRight - 6) < 0.01 && std::abs(tall.TopLeft - 15) < 0.01 &&
-               std::abs(small.TopLeft - 4) < 0.01,
-           format("200x12: %.1f/%.1f, 30x80: %.1f, radius 4: %.1f", wide.TopLeft, wide.BottomRight, tall.TopLeft, small.TopLeft));
+               std::abs(plain.TopLeft - 4) < 0.01,
+           format("200x12: %.1f/%.1f, 30x80: %.1f, radius 4: %.1f", wide.TopLeft, wide.BottomRight, tall.TopLeft, plain.TopLeft));
     view->dispose();
   }
 
