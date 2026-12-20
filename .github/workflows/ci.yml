@@ -571,9 +571,10 @@ jobs:
           TS
           printf "import './desktopImport'\n%s" "$(cat src/index.tsx)" > src/index.tsx
 
-      # On runner image 20261216.0451.1 a booted simulator keeps the machine at a load average above 400 and never settles
-      # (https://github.com/actions/runner-images/issues/15553), which stalls any build next to it. So both apps build with
-      # every simulator shut down, and one boots only to install, launch and check them.
+      # On runner image 20261216.0451.1 a booted iOS 27.0 simulator keeps the machine at a load average above 400 and never
+      # settles (https://github.com/actions/runner-images/issues/15553). The iOS 27.2 runtime settles within minutes, but
+      # still slows a build beside it. So both apps build with every simulator shut down, and an iOS 27.2 simulator boots
+      # only to install, launch and check them.
       - name: Build the tarball Release app for the simulator
         working-directory: ${{ runner.temp }}/ConsumerApp
         timeout-minutes: 60
@@ -589,7 +590,9 @@ jobs:
         run: |
           DEVICE=$(xcrun simctl list devices available -j | bun -e '
             const { devices } = JSON.parse(await Bun.stdin.text())
-            console.log(Object.values(devices).flat().find((device) => device.name.startsWith("iPhone")).udid)')
+            const device = devices["com.apple.CoreSimulator.SimRuntime.iOS-27-2"]?.find(({ name }) => name.startsWith("iPhone"))
+            if (device === undefined) throw new Error("No iPhone simulator on the iOS 27.2 runtime")
+            console.log(device.udid)')
           echo "IOS_DEVICE=$DEVICE" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$DEVICE" -b
 
