@@ -7,7 +7,7 @@ import { buildErrors, buildStamp, configureCommand, executablePath, parseArch, p
 import { windowsConfigSchema } from '../src/config'
 import { NATIVE_IMPLEMENTATION_DIRECTORIES, UPSTREAM_IMPLEMENTATIONS, WINDOWS_IMPLEMENTATIONS } from '../src/implementations'
 import { APP_MANIFEST_PATH, initWindows } from '../src/init'
-import { instancesOf, parseProcessList } from '../src/runApp'
+import { instancesOf, parseProcessList, unexpectedArguments } from '../src/runApp'
 
 const packageRoot = join(import.meta.dir, '..')
 
@@ -235,9 +235,23 @@ describe('cli', () => {
   test('prints an unexpected argument without its user name and password', async () => {
     const result = await cli('run', 'http://admin:Kq7zXv9w@127.0.0.1:7000', 'extra')
     expect(result.exitCode).toBe(1)
-    expect(result.output).toContain('Unexpected argument for run: http://***@127.0.0.1:7000 extra')
+    expect(result.output).toContain('Unexpected argument for run: http://***@127.0.0.1:7000 extra. A dev server address goes after --server.')
     expect(result.output).not.toContain('Kq7zXv9w')
     expect(result.output).not.toContain('admin')
+  })
+
+  test('prints a dev server address given without --server as run takes it, and how to pass it', async () => {
+    const result = await cli('run', 'HTTP://127.0.0.1:8081/a@b/')
+    expect(result.exitCode).toBe(1)
+    expect(result.output).toContain(
+      'Unexpected argument for run: http://127.0.0.1:8081/a%40b. A dev server address goes after --server: `nitro-ui-windows run --server http://127.0.0.1:8081/a%40b`.',
+    )
+    expect(unexpectedArguments('windows', ['127.0.0.1:7000'])).toBe(
+      'Unexpected argument for windows: http://127.0.0.1:7000. A dev server address goes after --server: `nitro-ui-windows windows --server http://127.0.0.1:7000`.',
+    )
+    // Not an address: as given, and no hint.
+    expect(unexpectedArguments('run', ['release'])).toBe('Unexpected argument for run: release.')
+    expect(unexpectedArguments('build', ['127.0.0.1:7000'])).toBe('Unexpected argument for build: http://127.0.0.1:7000.')
   })
 
   test('rejects options a command does not take', async () => {

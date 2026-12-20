@@ -132,6 +132,33 @@ export function normalizedServerURL(serverURL: string): string {
   return parseServerURL(serverURL).href.replace(/\/+$/, '')
 }
 
+/** A scheme or a port: what makes an argument read as a dev server address given without --server. */
+const ADDRESS_LIKE = /^[a-z][a-z0-9+.-]*:\/\/|:\d/i
+
+/**
+ * The error for arguments a command does not take. One that reads as a dev server address given without --server
+ * prints as `run` would take it (normalizedServerURL), with how to pass it to run; one `run` refuses, user name and
+ * password included, prints redacted (redactServerURL).
+ */
+export function unexpectedArguments(command: string, extra: readonly string[]): string {
+  let address: string | undefined
+  const shown = extra.map((argument) => {
+    if (!ADDRESS_LIKE.test(argument)) return redactServerURL(argument)
+    try {
+      const normalized = normalizedServerURL(argument)
+      address ??= normalized
+      return normalized
+    } catch {
+      return redactServerURL(argument)
+    }
+  })
+  const message = `Unexpected argument for ${command}: ${shown.join(' ')}.`
+  if ((command !== 'run' && command !== 'windows') || !extra.some((argument) => ADDRESS_LIKE.test(argument))) return message
+  return address === undefined
+    ? `${message} A dev server address goes after --server.`
+    : `${message} A dev server address goes after --server: \`nitro-ui-windows ${command} --server ${address}\`.`
+}
+
 /**
  * Before a Debug launch: fails unless a dev server answers at `serverURL`, and warns when it is not this app's `start`.
  * Returns the address normalised (normalizedServerURL), which the probe, the check and the app all use. `isDesktop` is
