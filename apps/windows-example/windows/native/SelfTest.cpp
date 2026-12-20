@@ -7980,11 +7980,18 @@ private:
     double before = NAN;
     double afterDown = NAN;
     double afterReference = NAN;
+    // The ScrollViewer's final ViewChanged at the wall since the last round of notches up: its wheel motion is over there.
+    bool finalAtWall = false;
+    winrt::Microsoft::UI::Xaml::Controls::ScrollViewer::ViewChanged_revoker changed;
+    // What the list traced from the notch down until it was at rest again.
+    bool tracing = false;
+    std::vector<std::string> trace;
   };
 
   void checkListWheelDownAtWall(Done done) {
     // The wheel spun up to the wall with rows above it (rows of 64 points estimated at 24), then a notch down as soon as the
-    // view is there: that notch moves the rows on screen by a whole notch, as one more notch down at rest does. A fold at
+    // view is there (at the ScrollViewer's final event at the wall, before the list's rest check runs): that notch moves
+    // the rows on screen by a whole notch, as one more notch down at rest does. A fold at
     // the wall run between the notch's input and its first frame would land on its motion (the notch lost, the view sent
     // back). Real input cannot pick that moment: the deterministic check (listWallFoldAfterReversal) covers it, and this
     // one checks the outcome, slowed with the slowdown knobs.
@@ -8005,9 +8012,35 @@ private:
             auto seen = std::make_shared<WallReversal>();
             auto slowdown = Slowdown::fromEnv();
             slowdown->start();
-            wheelUpToWall(name, seen, [this, done, name, shown, error, placed, seen, slowdown](bool reached) {
+            // The notch down goes at the ScrollViewer's final event at the wall, as in the deterministic check: its wheel
+            // motion up is over, and the list's rest check (which folds rows above at the wall) has not run. Sent a frame
+            // earlier, while that motion still drew its last frames, the ScrollViewer dropped the notch now and then
+            // (CI: the rows moved -0.1, the view back at 0 with no fold, the list's shift 0).
+            if (auto* list = listOfCount(302)) {
+              std::weak_ptr<WallReversal> weak = seen;
+              seen->changed = list->native().scroller.ViewChanged(winrt::auto_revoke, [weak](auto&&, winrt::Microsoft::UI::Xaml::Controls::ScrollViewerViewChangedEventArgs const& args) {
+                auto seen = weak.lock();
+                auto* list = listOfCount(302);
+                if (seen != nullptr && list != nullptr && !args.IsIntermediate() && list->native().scroller.VerticalOffset() <= 0.5) {
+                  seen->finalAtWall = true;
+                }
+              });
+              ListView::setTrace([weak, list](const ListView& from, const std::string& line) {
+                auto seen = weak.lock();
+                if (seen != nullptr && seen->tracing && &from == list && seen->trace.size() < 40) {
+                  seen->trace.push_back(line);
+                }
+              });
+            }
+            const auto stopWatching = [seen] {
+              seen->changed.revoke();
+              seen->tracing = false;
+              ListView::setTrace(nullptr);
+            };
+            wheelUpToWall(name, seen, [this, done, name, shown, error, placed, seen, slowdown, stopWatching](bool reached) {
               auto* list = listOfCount(302);
               if (!reached || list == nullptr) {
+                stopWatching();
                 slowdown->stop();
                 if (reached) {
                   record(name, false, "no list; " + error);
@@ -8019,8 +8052,10 @@ private:
               // A row in the middle of the view, which a notch does not take out of it.
               seen->row = (seen->atReversal.firstVisible + seen->atReversal.lastVisible) / 2;
               seen->before = rowOnScreen(302, seen->row);
-              wheelNotches(302, 1, -WHEEL_DELTA, [this, done, name, shown, error, placed, seen, slowdown](Injection injection) {
+              seen->tracing = true;
+              wheelNotches(302, 1, -WHEEL_DELTA, [this, done, name, shown, error, placed, seen, slowdown, stopWatching](Injection injection) {
                 if (!injected(name, injection)) {
+                  stopWatching();
                   slowdown->stop();
                   done();
                   return;
@@ -8029,8 +8064,9 @@ private:
                   auto* list = listOfCount(302);
                   return list == nullptr || (listSettled(list) && !list->metrics().moving && !list->metrics().pending && list->metrics().shift == 0);
                 };
-                waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, atRest](bool settled) {
+                waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, atRest, stopWatching](bool settled) {
                   seen->afterDown = rowOnScreen(302, seen->row);
+                  stopWatching();
                   // The same notch at rest, with nothing to fold: how far a notch takes the rows here. At rest already
                   // before the notch's wheel event comes: the view moving first, then at rest again.
                   auto* list = listOfCount(302);
@@ -8051,13 +8087,18 @@ private:
                       seen->afterReference = rowOnScreen(302, seen->row);
                       const double moved = seen->before - seen->afterDown;
                       const double notch = seen->afterDown - seen->afterReference;
-                      record(name,
-                             shown && placed && settled && referenceMoved && settledAgain && notch > 8 && std::abs(moved - notch) <= 1.0,
-                             format("at the wall after %d rounds of notches up: shift %.1f, %s%s; row %lld at %.1f; after the notch down %.1f (moved "
-                                    "%.1f); after a notch down at rest %.1f (a notch is %.1f); ",
+                      const bool passed = shown && placed && settled && referenceMoved && settledAgain && notch > 8 && std::abs(moved - notch) <= 1.0;
+                      std::string traced;
+                      for (const auto& line : seen->trace) {
+                        traced += (traced.empty() ? "" : "; ") + line;
+                      }
+                      record(name, passed,
+                             format("at the wall after %d rounds of notches up (its final view event seen): shift %.1f, %s%s; row %lld at %.1f; after the notch "
+                                    "down %.1f (moved %.1f); after a notch down at rest %.1f (a notch is %.1f); ",
                                     seen->rounds, seen->atReversal.shift, seen->atReversal.moving ? "moving" : "at rest",
                                     seen->atReversal.inputAhead ? ", an input ahead" : "", static_cast<long long>(seen->row), seen->before,
                                     seen->afterDown, moved, seen->afterReference, notch) +
+                                 (passed ? std::string() : "the list from the notch down: [" + traced + "]; ") +
                                  slowdown->text() + listState(listOfCount(302)) + error +
                                  (referenceMoved ? "" : " (the notch at rest did not move the view)") + waited(placed && settled && settledAgain));
                       done();
@@ -8079,6 +8120,7 @@ private:
       return;
     }
     ++seen->rounds;
+    seen->finalAtWall = false;
     wheelNotches(302, 6, WHEEL_DELTA, [this, name, seen, then](Injection injection) {
       if (!injected(name, injection)) {
         then(false);
@@ -8087,13 +8129,13 @@ private:
       // The last notch's motion goes on: at the wall once it shows offset 0, or another round while it moves. Not while a
       // scroll of the list's own is on its way (a fold at the wall: the rows moved at once, the offset not yet), where
       // the rows' place would be read off by the shift.
-      const auto atWall = [] {
+      const auto atWall = [seen] {
         auto* list = listOfCount(302);
         if (list == nullptr) {
           return true;
         }
         const auto metrics = list->metrics();
-        return metrics.offset <= 0.5 && !metrics.pending && std::isnan(metrics.foldTarget);
+        return metrics.offset <= 0.5 && !metrics.pending && std::isnan(metrics.foldTarget) && seen->finalAtWall;
       };
       waitUntilFor(
           1000,
