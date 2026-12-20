@@ -646,8 +646,8 @@ export async function runProgrammaticChecks(
         const samplingEnds = lastSample + 400
         while (Date.now() < samplingEnds) {
           await sleep(4)
-          maxX = Math.max(maxX, box.getFrameInWindow().x)
           const now = Date.now()
+          maxX = Math.max(maxX, box.getFrameInWindow().x)
           longestGapMs = Math.max(longestGapMs, now - lastSample)
           lastSample = now
         }
