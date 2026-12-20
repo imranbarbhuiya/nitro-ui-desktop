@@ -13174,8 +13174,8 @@ private:
   /**
    Twelve fixed-height multiline inputs, each in a view of its own, and the window made narrower and wide again: every
    input's text area gets a new width in the same frame and asks for a layout pass (to measure a self-sizing input
-   again). Each gets its pass in a layout iteration of its own, so together they can reach the pass limit, and the rest
-   wait for the queued task: none of them kept asking again, so it is not a layout runaway (reported in Debug), and
+   again). Each gets its pass in a layout iteration of its own, so together they reach the pass limit (the check requires it,
+   or it proves nothing), and the rest wait for the queued task: none of them kept asking again, so it is not a layout runaway (reported in Debug), and
    each input keeps its height.
    */
   void checkInputManyResized(Done done) {
@@ -13236,11 +13236,14 @@ private:
               for (size_t index = 0; index < now.size() && index < heights->size(); ++index) {
                 heightsKept += std::abs(placedInWindow(now[index]).height - (*heights)[index]) < kTolerance ? 1 : 0;
               }
-              record("input: twelve fixed-height multiline inputs in views of their own, the window resized, are not reported as asking for layout again",
-                     shownError.empty() && shown && narrowMet && wideMet && after.repeated == before.repeated && narrowed.requested - before.requested >= kInputs &&
+              // The check is about the limit: the passes must have reached it and requests waited past it, or nothing was
+              // judged at all.
+              record("input: twelve fixed-height multiline inputs in views of their own, the window resized, reach the pass limit and are not a layout runaway",
+                     shownError.empty() && shown && narrowMet && wideMet && after.mostLayoutPasses == margelo::nitro::renderer::LayoutRequests::kPassLimit &&
+                         after.limited > before.limited && after.repeated == before.repeated && narrowed.requested - before.requested >= kInputs &&
                          after.requested - narrowed.requested >= kInputs && heightsKept == kInputs,
                      shownError + format("narrowed to %.0f and back to %.0f points: %zu then %zu layout requests; %zu waited for the queued task (past the limit), %zu "
-                                         "reported as asking again; the most passes from "
+                                         "layout runaways; the most passes from "
                                          "layout before a queued task ran: %d while resizing (the limit is 8; %d in the process before); %d of %d inputs kept their height",
                                          narrow, start.width, narrowed.requested - before.requested, after.requested - narrowed.requested, after.limited - before.limited,
                                          after.repeated - before.repeated, after.mostLayoutPasses, mostBefore, heightsKept, kInputs) +
