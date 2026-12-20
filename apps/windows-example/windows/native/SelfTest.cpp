@@ -14342,6 +14342,13 @@ private:
     checkNetworkingReleased();
     checkImagesReleased();
     checkListsReleased();
+    // Every Promise<void> settled: the WebSocket's sends (the networking tests', as the dev server's client sends after a
+    // launch and a Fast Refresh) and its close at exit included. Nitro logs one destroyed pending ("dangling") in Debug
+    // builds, which count them; Release builds log none. Other promises are in the detail: the image decodes a reload
+    // and the exit abandon are destroyed pending with the runtime, by design.
+    const auto dangling = margelo::nitro::windows::danglingPromises();
+    record("teardown: no Promise<void> was destroyed while still pending, a WebSocket's sends and its close at exit included", dangling.ofVoid == 0,
+           format("%zu Promise<void> destroyed pending, %zu promises of other types (counted in Debug builds only)", dangling.ofVoid, dangling.all - dangling.ofVoid));
     const auto layoutRequests = margelo::nitro::renderer::LayoutRequests::stats();
     // The dismissal's completion asks from a hook that runs after the layout requests' own (which drops what was asked
     // before it), so its request is still pending when the hooks end; its pass, queued, finds the view gone with the

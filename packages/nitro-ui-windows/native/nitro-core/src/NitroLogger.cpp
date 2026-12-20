@@ -1,9 +1,21 @@
 #include <NitroModules/NitroDefines.hpp>
 #include <NitroModules/NitroLogger.hpp>
+#include <NitroModules/WindowsUIThread.hpp>
+#include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <windows.h>
 
 namespace margelo::nitro {
+
+namespace {
+std::atomic<size_t> danglingPromiseCount{0};
+std::atomic<size_t> danglingVoidPromiseCount{0};
+}
+
+windows::DanglingPromises windows::danglingPromises() noexcept {
+  return {danglingPromiseCount.load(), danglingVoidPromiseCount.load()};
+}
 
 void Logger::nativeLog([[maybe_unused]] LogLevel level,           //
                        [[maybe_unused]] const char* NON_NULL tag, //
@@ -23,6 +35,13 @@ void Logger::nativeLog([[maybe_unused]] LogLevel level,           //
     case LogLevel::Error:
       prefix = "E";
       break;
+  }
+  // Promise.hpp and Promise.cpp: a native promise nothing settled, which a JS caller waits on for ever.
+  if (std::strcmp(tag, "Promise") == 0 && message.find("destroyed while") != std::string::npos) {
+    ++danglingPromiseCount;
+    if (message.starts_with("Promise<void>")) {
+      ++danglingVoidPromiseCount;
+    }
   }
   std::string line = std::string("[nitro ") + prefix + "] [" + tag + "] " + message + "\n";
   OutputDebugStringA(line.c_str());
