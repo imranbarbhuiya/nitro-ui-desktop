@@ -10215,9 +10215,9 @@ private:
     // ScrollViewer's own overpan past the top that comes with it: they do not move during the drag or WinUI's refresh
     // animations after it (read back from the composed window each frame, as the pull moves the content on the
     // compositor only), no indicator shows, and onRefresh is not called, natively or in JS. Where it is exact, with a
-    // marker in the rows' Canvas (PullMarkers): within 0.75 px in every frame. The compositor draws the pulled content at
-    // whole pixels and the list's opposite translation as it is, so below the pull's full height the rows can be up to
-    // half a pixel off; the rest is reading the marker. On screen, blended over two pixel rows, that is a shift of 0 or 1
+    // marker in the rows' Canvas (PullMarkers): within 0.75 px in every frame. The compositor draws the pulled content
+    // (the pull and the ScrollViewer's overpan together) at whole pixels and the list's opposite translation as it is, so
+    // at any height of the pull the rows can be up to half a pixel off; the rest is reading the marker. On screen, blended over two pixel rows, that is a shift of 0 or 1
     // px for the column comparison. Without the overpan held too, the rows were a whole pixel or more off (2 px seen).
     // That WinUI did ask (a request the list ignored) shows the drag went past the threshold, so the check cannot pass
     // on a drag too short to get there. The content marker must also have moved down at least kPulledAtLeast in some
@@ -10307,8 +10307,9 @@ private:
             };
             auto finish = [this, name, top, metrics, stats, refreshes, seen, sample, back, next, length, lengthGiven, markers, drag, points](bool still) {
               seen->sampling = false;
-              // Where the rows' window Canvas was, to a fraction of a pixel: half a pixel of the compositor's rounding,
-              // and up to 0.2 px more where the markers are read (a constant 0.16 px seen at the pull's full height).
+              // Where the rows' window Canvas was, to a fraction of a pixel: half a pixel of the compositor's rounding
+              // (0.16 px seen with the pull held at its full height, the fraction of the overpan rounded away), and up to
+              // a quarter pixel more where the markers are read.
               const double held = markers == nullptr ? std::numeric_limits<double>::infinity() : mostNet(*markers);
               // About half the visualizer's height: the 300-point drag pulls the content about 85 px at 100% scale.
               constexpr double kPulledAtLeast = 40;
