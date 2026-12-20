@@ -218,6 +218,36 @@ extension SelfTestRunner {
     return allSubviews(in: content).compactMap { ($0 as? NSTextField)?.stringValue }
   }
 
+  /// `NSTabViewController.view` is not flipped, unlike the views around it. A view inside a tab still reports the frame
+  /// AppKit gives it, and takes clicks over its whole height.
+  private func runTabContentGeometryCheck(window: NSWindow, contentView: NSView) async {
+    guard let target = findTextView(in: contentView, prefix: "NavFix Tap Target")?.superview else {
+      record("navFix.tabContentFrameInWindow", passed: false, detail: "Missing tap target on the first tab")
+      return
+    }
+    let hasUnflippedAncestor = sequence(first: target, next: \.superview)
+      .prefix { $0 !== contentView }
+      .contains { !$0.isFlipped }
+    let expected = target.convert(target.bounds, to: contentView)
+    let reportedY = evalJS("String(globalThis.__nitroNavigationFixesBridge.tapTargetY())").flatMap(Double.init) ?? .nan
+    record(
+      "navFix.tabContentFrameInWindow",
+      passed: hasUnflippedAncestor && abs(reportedY - expected.minY) < 0.5,
+      detail: "y=\(reportedY) appKit=\(expected.minY) unflippedAncestor=\(hasUnflippedAncestor)"
+    )
+
+    for y in [target.bounds.minY + 4, target.bounds.maxY - 4] {
+      sendClickAtWindowPoint(in: window, point: target.convert(NSPoint(x: target.bounds.midX, y: y), to: nil))
+      await sleepMs(120)
+    }
+    let taps = evalJS("String(globalThis.__nitroNavigationFixesBridge.tapTargetTaps())") ?? "nil"
+    record(
+      "navFix.tabContentTapsNearEdges",
+      passed: hasUnflippedAncestor && taps == "2",
+      detail: "taps=\(taps) of 2, height=\(target.bounds.height) unflippedAncestor=\(hasUnflippedAncestor)"
+    )
+  }
+
   private func runStackFixtureChecks(window: NSWindow, contentView: NSView) async {
     // The fixture replaces the gallery; going back to a tab without a navigator shows the window as it was.
     guard await clickTab("Tab:Counter", in: window, contentView: contentView) else { return }
@@ -226,6 +256,8 @@ extension SelfTestRunner {
     _ = evalJS("globalThis.__nitroMountNavigationFixes(true); 'ok'")
     await sleepMs(500)
     let backID = "NitroNavigationStackBack"
+
+    await runTabContentGeometryCheck(window: window, contentView: contentView)
 
     // Each tab's stack owns the toolbar only while it is on screen.
     await navFixRun("firstPush")

@@ -2562,7 +2562,7 @@ final class SelfTestRunner {
     sendClickAtWindowPoint(in: window, point: windowPoint)
   }
 
-  private func sendClickAtWindowPoint(in window: NSWindow, point: NSPoint) {
+  func sendClickAtWindowPoint(in window: NSWindow, point: NSPoint) {
     let ts = ProcessInfo.processInfo.systemUptime
     guard let down = makeMouseEvent(.leftMouseDown, at: point, timestamp: ts, window: window),
           let up = makeMouseEvent(.leftMouseUp, at: point, timestamp: ts + 0.02, window: window) else {

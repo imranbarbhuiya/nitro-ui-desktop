@@ -210,6 +210,9 @@ enum NitroViewGeometry {
     for child in chain.dropLast().reversed() {
       let (bounds, origin, transform) = activeGeometry(of: child)
       var relative = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+      if let parent = child.superview, parent.isFlipped != child.isFlipped {
+        relative.y = bounds.height - relative.y
+      }
       if !CATransform3DIsIdentity(transform) {
         guard let inverse = invertAffine(affineTransform(from: transform)) else {
           return nil
@@ -248,10 +251,14 @@ enum NitroViewGeometry {
     while current !== targetView {
       let (bounds, origin, transform) = activeGeometry(of: current)
       let affine = CATransform3DIsIdentity(transform) ? nil : affineTransform(from: transform)
+      let flipsY = current.superview.map { $0.isFlipped != current.isFlipped } ?? false
       for index in corners.indices {
         var pt = CGPoint(x: corners[index].x - bounds.origin.x, y: corners[index].y - bounds.origin.y)
         if let affine {
           pt = pt.applying(affine)
+        }
+        if flipsY {
+          pt.y = bounds.height - pt.y
         }
         corners[index] = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
       }
