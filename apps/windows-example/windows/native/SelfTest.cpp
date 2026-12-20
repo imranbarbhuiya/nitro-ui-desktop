@@ -1056,6 +1056,7 @@ public:
         {"stackSharedElement", [this](Done done) { checkStackSharedElement(std::move(done)); }},
         {"stackSheet", [this](Done done) { checkStackSheet(std::move(done)); }},
         {"stackSheetLightDismiss", [this](Done done) { checkStackSheetLightDismiss(std::move(done)); }},
+        {"sheetRadiusCap", [this](Done done) { checkSheetRadiusCap(std::move(done)); }},
         {"stackSheetsStacked", [this](Done done) { checkStackSheetsStacked(std::move(done)); }},
         {"stackFirstState", [this](Done done) { checkStackFirstState(std::move(done), 1); }},
         {"stackSheetEscapeTyping", [this](Done done) { checkStackSheetEscapeTyping(std::move(done)); }},
@@ -3868,6 +3869,77 @@ private:
                      });
                    });
                  });
+    });
+  }
+
+  /**
+   A sheet's corner radius (sheetCornerRadius) is capped as a view's is: at half the sheet's shorter side, less half its
+   1-point border, so 9999 rounds the top corners as far as they go instead of WinUI flattening them along the whole top
+   edge. The cap follows the sheet's size: the window made shorter makes a shorter sheet, and a smaller radius. A radius
+   under the cap is kept as it is.
+   */
+  void checkSheetRadiusCap(Done done) {
+    using margelo::nitro::renderer::SheetOptions;
+    const std::string name = "sheet: a corner radius past half the sheet's shorter side is capped there, and the cap follows the sheet's size";
+    auto sheet = SheetHost::create(AppHost::rootView()->native().element);
+    if (sheet == nullptr) {
+      record(name, false, "no window to show a sheet in");
+      done();
+      return;
+    }
+    SheetOptions options;
+    options.detent = 0.4;
+    options.cornerRadius = 9999;
+    sheet->setOptions(options);
+    winrt::Microsoft::UI::Xaml::Controls::Grid content;
+    sheet->show(content, [](double, double) {}, false, [] {});
+    // The top corners' radius, the cap the sheet's size gives, and the size.
+    struct Corners {
+      double radius = NAN;
+      double cap = NAN;
+      double width = 0;
+      double height = 0;
+    };
+    const auto corners = [sheet] {
+      Corners seen;
+      auto element = sheet->sheetElement().try_as<winrt::Microsoft::UI::Xaml::Controls::Grid>();
+      if (element == nullptr) {
+        return seen;
+      }
+      seen.width = element.Width();
+      seen.height = element.Height();
+      seen.radius = element.CornerRadius().TopLeft;
+      seen.cap = std::min(seen.width, seen.height) / 2 - 0.5;
+      const auto radius = element.CornerRadius();
+      if (radius.TopRight != radius.TopLeft || radius.BottomLeft != 0 || radius.BottomRight != 0) {
+        seen.radius = NAN;
+      }
+      return seen;
+    };
+    const auto describe = [](const Corners& seen) { return format("%.0fx%.0f: %.1f (cap %.1f)", seen.width, seen.height, seen.radius, seen.cap); };
+    const auto start = AppHost::rootView()->frame();
+    waitUntil([sheet] { return sheet->isOpen() && SheetHost::transitionCount() == 0; }, [this, done, name, sheet, corners, describe, start, options](bool open) {
+      const Corners tall = corners();
+      AppHost::rootWindow()->resizeClient(start.width, std::max(360.0, start.height - 200));
+      waitUntil([corners, tall] { const auto now = corners(); return now.height > 0 && now.height < tall.height - 1; },
+                [this, done, name, sheet, corners, describe, start, options, open, tall](bool shorter) {
+                  const Corners shrunk = corners();
+                  auto plain = options;
+                  plain.cornerRadius = 16;
+                  sheet->setOptions(plain);
+                  const Corners kept = corners();
+                  record(name,
+                         open && shorter && std::abs(tall.radius - tall.cap) < 0.01 && std::abs(shrunk.radius - shrunk.cap) < 0.01 && shrunk.radius < tall.radius &&
+                             std::abs(kept.radius - 16) < 0.01,
+                         "radius 9999 at " + describe(tall) + ", the window shorter: " + describe(shrunk) + "; radius 16 at " + describe(kept) +
+                             waited(open && shorter));
+                  AppHost::rootWindow()->resizeClient(start.width, start.height);
+                  // The completion holds the sheet until it ran: nothing else here does.
+                  sheet->close(false, [this, done, start, sheet] {
+                    waitUntil([start] { return SheetHost::openCount() == 0 && nearSize(AppHost::rootView()->frame(), start.width, start.height); },
+                              [done](bool) { done(); });
+                  });
+                });
     });
   }
 

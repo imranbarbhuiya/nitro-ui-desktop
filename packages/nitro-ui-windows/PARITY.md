@@ -168,7 +168,7 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `NavigationScreen` | `sheetAllowedDetents` | `partial` | The sheet opens at the initial detent's height (a fraction of the window's, at most the window's less 24 points) and follows the window's size; it cannot be dragged to another detent |
 | `NavigationScreen` | `sheetInitialDetentIndex` | `works` | The detent the sheet opens at; `-1` (`'last'`) is the highest, and an index out of range the lowest, as macOS falls back |
 | `NavigationScreen` | `sheetGrabberVisible` | `Windows equivalent` | Shows a grabber at the sheet's top edge; it shows the sheet can be dismissed but does not drag (the sheet has no detents to drag between) |
-| `NavigationScreen` | `sheetCornerRadius` | `works` | The sheet's top corners' radius; unset, the system's overlay corner radius |
+| `NavigationScreen` | `sheetCornerRadius` | `works` | The sheet's top corners' radius; unset, the system's overlay corner radius. Capped as a view's is, at half the sheet's shorter side (less half its 1-point border), at every size the sheet takes |
 | `NavigationSharedElement` | `constructor` | `works` | A container around the view that moves; a hidden one does not take part |
 | `NavigationSharedElement` | `sharedElementId` | `works` | Matched against the pushed or popped screen's `sharedElementId` |
 | `NavigationSplit` | `constructor` | `works` | A sidebar column, the detail (with a bar: sidebar toggle, Back and title) and an inspector column, as UI Automation landmarks named Sidebar, Detail and Inspector |
