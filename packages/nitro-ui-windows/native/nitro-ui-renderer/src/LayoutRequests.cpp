@@ -21,7 +21,18 @@ namespace {
 // Edits and updates do not add up to this many passes from layout before a queued task runs. A view that calls
 // `invalidateLayout()` every time it receives a frame, in `frameChanged`, does, and would otherwise keep XAML's layout
 // pass from finishing (XAML gives up on it as a layout cycle).
-constexpr int kLayoutPassLimit = 8;
+constexpr int kLayoutPassLimit = LayoutRequests::kPassLimit;
+
+// The passes up to the limit are a runaway when this many of their requests came from views that had asked already
+// since the last queued task ran: views that keep resizing themselves or each other from `frameChanged`. Many views that
+// each ask once (every multiline input in a window resized) reach the limit too, and are not a runaway.
+constexpr int kRunawayRepeats = kLayoutPassLimit / 2;
+
+struct Asks {
+  int count = 0;
+  // `typeName()` is a literal: still readable after the view is gone.
+  const char* type = "";
+};
 
 struct State {
   std::vector<std::weak_ptr<WinView>> requests;
@@ -30,15 +41,19 @@ struct State {
   bool running = false;
   // Whether the passes running are the queued task's.
   bool fromQueue = false;
-  // The passes that ran from layout since the last queued task ran, and how many of them each view asked for.
+  // The passes that ran from layout since the last queued task ran, how many of them each view asked for, and whether
+  // they were judged a runaway yet (once, at the first request past the limit).
   int layoutPasses = 0;
-  std::unordered_map<const WinView*, int> asks;
+  std::unordered_map<const WinView*, Asks> asks;
+  bool judged = false;
   size_t requested = 0;
   size_t laidOut = 0;
   int mostLayoutPasses = 0;
   size_t limited = 0;
   size_t repeated = 0;
+  size_t reported = 0;
 #if defined(NITRO_DEBUG)
+  // The views of each runaway reported, by type: one report for each set of types.
   std::unordered_set<std::string> reportedTypes;
 #endif
 };
@@ -62,6 +77,7 @@ void installTeardownHook() {
       current.followUps.clear();
       current.layoutPasses = 0;
       current.asks.clear();
+      current.judged = false;
     });
   });
 }
@@ -82,20 +98,48 @@ winrt::NitroWin::NitroPanel panelAbove(WinView& view) {
   return nullptr;
 }
 
-void reportPassLimit([[maybe_unused]] WinView& view) {
-#if defined(NITRO_DEBUG)
-  const std::string type = view.typeName();
-  if (!state().reportedTypes.insert(type).second) {
-    return;
+/** Whether the passes up to the limit were a runaway, and in Debug builds the report naming the views that kept asking. */
+bool judgeRunaway() {
+  auto& current = state();
+  std::vector<Asks> again;
+  int repeats = 0;
+  for (const auto& [view, asks] : current.asks) {
+    if (asks.count > 1) {
+      repeats += asks.count - 1;
+      again.push_back(asks);
+    }
   }
-  try {
-    throw std::runtime_error(type + " asked for layout again after each of " + std::to_string(kLayoutPassLimit) +
-                             " layout passes before the UI thread's queue ran. Call invalidateLayout() only when the content's size changed, not every "
-                             "time the view receives a frame in frameChanged.");
-  } catch (...) {
-    reportCurrent();
+  if (repeats < kRunawayRepeats) {
+    return false;
+  }
+#if defined(NITRO_DEBUG)
+  std::sort(again.begin(), again.end(), [](const Asks& a, const Asks& b) { return a.count != b.count ? a.count > b.count : std::string(a.type) < b.type; });
+  std::vector<std::string> types;
+  std::string views;
+  for (const auto& asks : again) {
+    types.emplace_back(asks.type);
+    views += (views.empty() ? "" : ", ") + std::string(asks.type) + " " + std::to_string(asks.count) + " times";
+  }
+  std::sort(types.begin(), types.end());
+  types.erase(std::unique(types.begin(), types.end()), types.end());
+  std::string key;
+  for (const auto& type : types) {
+    key += type + ",";
+  }
+  if (current.reportedTypes.insert(key).second) {
+    ++current.reported;
+    try {
+      throw std::runtime_error("Layout runaway: views kept asking for layout in the " + std::to_string(kLayoutPassLimit) +
+                               " layout passes before the UI thread's queue ran (" + views +
+                               "). The rest of their requests wait for a queued task, and the runaway goes on every frame. A view that changes "
+                               "its own size or another view's every time it receives a frame in frameChanged causes this: call invalidateLayout() "
+                               "only when the content's size changed.");
+    } catch (...) {
+      reportCurrent();
+    }
   }
 #endif
+  return true;
 }
 
 void runPending() {
@@ -142,6 +186,7 @@ void queueFlush() {
     flushing.flushQueued = false;
     flushing.layoutPasses = 0;
     flushing.asks.clear();
+    flushing.judged = false;
     if (flushing.requests.empty() || flushing.running) {
       return;
     }
@@ -167,7 +212,11 @@ void add(WinView& view) {
   // Typing can change the text more than once per edit. One request covers the view until its pass ran.
   auto shared = view.sharedView();
   const bool pending = std::any_of(current.requests.begin(), current.requests.end(), [&shared](const auto& request) { return sameView(request, shared); });
-  const int asks = pending ? current.asks[&view] : ++current.asks[&view];
+  if (!pending) {
+    auto& asks = current.asks[&view];
+    ++asks.count;
+    asks.type = view.typeName();
+  }
   bool laidOutNext = false;
   if (current.layoutPasses < kLayoutPassLimit) {
     if (auto panel = panelAbove(view)) {
@@ -177,12 +226,13 @@ void add(WinView& view) {
   } else if (!pending) {
     // Past the limit the request waits for the queued task: runFromLayout runs no more passes until then. Many views
     // that each ask once (every multiline input in a window resized, each in a view of its own, gets its pass in a
-    // layout iteration of its own) reach the limit too: only a view that asked again after each of the passes is
-    // reported.
+    // layout iteration of its own) reach the limit too: only views that kept asking again are a runaway.
     ++current.limited;
-    if (asks >= kLayoutPassLimit) {
-      ++current.repeated;
-      reportPassLimit(view);
+    if (!current.judged) {
+      current.judged = true;
+      if (judgeRunaway()) {
+        ++current.repeated;
+      }
     }
   }
   if (pending) {
@@ -221,7 +271,15 @@ void afterPass(std::function<void()> work) {
 
 Stats stats() {
   const auto& current = state();
-  return {current.requested, current.requests.size() + current.followUps.size(), current.laidOut, current.mostLayoutPasses, current.limited, current.repeated};
+  return {current.requested, current.requests.size() + current.followUps.size(), current.laidOut, current.mostLayoutPasses, current.limited, current.repeated, current.reported};
+}
+
+bool reportsRunaways() {
+#if defined(NITRO_DEBUG)
+  return true;
+#else
+  return false;
+#endif
 }
 
 void resetMostLayoutPasses() {

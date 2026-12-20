@@ -926,6 +926,41 @@ PointerScript pointerScript(POINTER_INPUT_TYPE type, const std::vector<POINT>& c
   return script;
 }
 
+/**
+ A view that, while `flipping`, changes its peer's width every time it receives a frame, and asks for layout: two of
+ them resize each other in turn from `frameChanged` (a layout runaway), which is what the pass limit is for. It stops
+ by itself after `kMostFrames` frames, so a runaway that keeps the UI thread busy ends the check instead of the run.
+ */
+class FlipView final : public margelo::nitro::renderer::HybridContainerView {
+public:
+  static constexpr size_t kMostFrames = 20'000;
+  std::weak_ptr<FlipView> peer;
+  bool flipping = false;
+  size_t frames = 0;
+
+  const char* typeName() const override {
+    return "SelfTestFlipView";
+  }
+
+protected:
+  void frameChanged() override {
+    ++frames;
+    auto other = peer.lock();
+    if (frames >= kMostFrames) {
+      flipping = false;
+    }
+    if (!flipping || other == nullptr) {
+      return;
+    }
+    other->width = other->width == 20 ? 24 : 20;
+    NLSetWidth(other->node(), other->width, NLPoint);
+    other->invalidateLayout();
+  }
+
+private:
+  float width = 20;
+};
+
 /** An image loader of the app's own (not the built-in one): counts the views it was asked to load and to let go of. */
 class CountingImageLoader final : public margelo::nitro::renderer::HybridImageLoaderSpec {
 public:
@@ -13030,7 +13065,7 @@ private:
             return;
           }
           checkInputPlaceholderOneLine(widening, placeholder);
-          checkInputWidened(widening, [this, done, bordered] { checkInputBorderOnly(bordered, [this, done] { checkInputManyResized(done); }); });
+          checkInputWidened(widening, [this, done, bordered] { checkInputBorderOnly(bordered, [this, done] { checkInputManyResized([this, done] { checkLayoutRunaway(done); }); }); });
         });
   }
 
@@ -13140,7 +13175,7 @@ private:
    Twelve fixed-height multiline inputs, each in a view of its own, and the window made narrower and wide again: every
    input's text area gets a new width in the same frame and asks for a layout pass (to measure a self-sizing input
    again). Each gets its pass in a layout iteration of its own, so together they can reach the pass limit, and the rest
-   wait for the queued task: none of them asked again, so nothing is reported ("asked for layout again" in Debug), and
+   wait for the queued task: none of them kept asking again, so it is not a layout runaway (reported in Debug), and
    each input keeps its height.
    */
   void checkInputManyResized(Done done) {
@@ -13215,6 +13250,68 @@ private:
             });
       });
     });
+  }
+
+  /**
+   Two native views that change each other's width every time they receive a frame (a layout runaway): the passes from
+   layout stop at the limit every time and the rest wait for the queued task, whose own requests wait for the next
+   layout, so XAML's layout pass finishes, the window keeps drawing and timers run (this check's polling sees the
+   runaway while it goes on, before the views stop by themselves); the runaway is counted, and Debug builds report it
+   once, naming the views. A view that asks again only once in the passes is not one (the twelve inputs above).
+   */
+  void checkLayoutRunaway(Done done) {
+    using margelo::nitro::renderer::LayoutRequests::kPassLimit;
+    using margelo::nitro::renderer::LayoutRequests::stats;
+    auto root = AppHost::rootView();
+    auto first = std::make_shared<FlipView>();
+    auto second = std::make_shared<FlipView>();
+    first->peer = second;
+    second->peer = first;
+    for (const auto& view : {first, second}) {
+      NLSetPositionType(view->node(), NLAbsolute);
+      NLSetWidth(view->node(), 20, NLPoint);
+      NLSetHeight(view->node(), 20, NLPoint);
+      // The element under the root's panel, and the node in the root's layout tree (as the renderer links them).
+      root->appendChild(std::dynamic_pointer_cast<margelo::nitro::renderer::HybridViewSpec>(std::static_pointer_cast<WinView>(view)));
+      NLAppendChild(root->node(), view->node());
+    }
+    const int mostBefore = stats().mostLayoutPasses;
+    margelo::nitro::renderer::LayoutRequests::resetMostLayoutPasses();
+    const auto before = stats();
+    first->flipping = true;
+    second->flipping = true;
+    first->invalidateLayout();
+    // Three runs past the limit: the queued task starts the passes over each time.
+    waitUntil([first, second, before] { return stats().repeated - before.repeated >= 3 && first->frames + second->frames >= 3 * kPassLimit; },
+              [this, done, root, first, second, before, mostBefore](bool seen) {
+                // Seen while the views still flipped: the UI thread's timers ran during the runaway.
+                const bool met = seen && first->flipping && second->flipping;
+                first->flipping = false;
+                second->flipping = false;
+                const auto during = stats();
+                const size_t frames = first->frames + second->frames;
+                // The window still draws: a frame is drawn and the views settle once they stop.
+                waitUntil([] { return stats().pending == 0 && layoutMismatches().empty(); }, [this, done, root, first, second, before, during, mostBefore, frames,
+                                                                                               met](bool settled) {
+                  const auto after = stats();
+                  const bool debug = margelo::nitro::renderer::LayoutRequests::reportsRunaways();
+                  const bool reported = during.reported - before.reported == (debug ? 1u : 0u);
+                  record("layout: two views that resize each other from frameChanged are a layout runaway, stopped at the pass limit and reported in Debug",
+                         met && settled && during.mostLayoutPasses == kPassLimit && during.repeated - before.repeated >= 3 && reported,
+                         format("%zu frames in all (they stop by themselves at %zu); the most passes from layout before a queued task ran: %d (the limit is %d; %d in the process before); %zu "
+                                "requests waited for the queued task, %zu runaways, %zu reported (%s build); %zu passes pending after they stopped",
+                                frames, FlipView::kMostFrames, during.mostLayoutPasses, kPassLimit, mostBefore, during.limited - before.limited, during.repeated - before.repeated,
+                                during.reported - before.reported, debug ? "Debug" : "Release",
+                                after.pending) +
+                             waited(met && settled));
+                  for (const auto& view : {first, second}) {
+                    NLRemoveChild(root->node(), view->node());
+                    root->removeChild(std::dynamic_pointer_cast<margelo::nitro::renderer::HybridViewSpec>(std::static_pointer_cast<WinView>(view)));
+                    view->dispose();
+                  }
+                  done();
+                });
+              });
   }
 
   /**

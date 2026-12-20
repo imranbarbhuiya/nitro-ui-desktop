@@ -19,15 +19,22 @@ class WinView;
  not in a window, which no layout pass measures. It makes no promise about the draw. A request that the task's own
  passes cause waits for the layout of its panel instead, so a frame is drawn between two such tasks; one for a view in
  no window still gets a task of its own.
+
+ At most `kPassLimit` passes run from layout before that task runs: past them, requests wait for it. Views that kept
+ asking again in those passes (resizing themselves or each other from `frameChanged`) are a layout runaway, which Debug
+ builds report.
  */
 namespace LayoutRequests {
+
+/** The most passes that run from layout before a task on the UI thread's queue runs. */
+constexpr int kPassLimit = 8;
 
 /** Asks for a layout pass of the tree that holds `view`, which must have been marked dirty. */
 void add(WinView& view);
 
 /**
- Runs the pending passes from a NitroPanel's MeasureOverride. Nothing to do (one check) when no view asked, or once 8
- passes ran from layout since the last queued task: the requests then wait for that task.
+ Runs the pending passes from a NitroPanel's MeasureOverride. Nothing to do (one check) when no view asked, or once
+ `kPassLimit` passes ran from layout since the last queued task: the requests then wait for that task.
 
  XAML measures in the layout pass of a frame, and also when code asks for layout synchronously (UpdateLayout). The pass
  then lays the tree out as it is at that point. A React update runs layout itself at its end, before anything is drawn.
@@ -55,10 +62,17 @@ struct Stats {
   int mostLayoutPasses = 0;
   /** The requests made once that many passes had run (the pass limit), which wait for the queued task. */
   size_t limited = 0;
-  /** Of those, the ones from a view that asked again after each of the passes (reported in Debug). */
+  /**
+   The times the passes up to the limit were a layout runaway: views asked again in them, together at least half as
+   many times as the limit, such as two views that resize each other from `frameChanged`.
+   */
   size_t repeated = 0;
+  /** The runaways Debug builds reported: one for each set of view types. None in Release builds. */
+  size_t reported = 0;
 };
 Stats stats();
+/** Whether this build reports a layout runaway (Debug builds). */
+bool reportsRunaways();
 /** Starts `Stats::mostLayoutPasses` over from 0, to measure what one change asks for (tests). */
 void resetMostLayoutPasses();
 
