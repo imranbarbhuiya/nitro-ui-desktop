@@ -297,6 +297,9 @@ describe('run against the dev server', () => {
     ['http://010.0.0.1:8081', null],
     ['http://a<b', null],
     ['http://dev.example', 'http://dev.example'],
+    ['http://127.0.0.1:8081/a@b/', 'http://127.0.0.1:8081/a%40b'],
+    ['http://[::1]:8081/@x', 'http://[::1]:8081/%40x'],
+    ['http://127.0.0.1:8081/a%40b', 'http://127.0.0.1:8081/a%40b'],
   ]
 
   test('takes the server addresses the app takes, and refuses those it refuses', () => {

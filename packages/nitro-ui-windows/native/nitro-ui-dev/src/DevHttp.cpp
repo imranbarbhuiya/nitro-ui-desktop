@@ -361,6 +361,15 @@ std::optional<std::string> serverURL(const std::string& input) {
   while (trimmed.size() > scheme.size() + 3 && trimmed.back() == '/') {
     trimmed.pop_back();
   }
+  // An `@` in the path as `%40`, which a server reads the same: an accepted address then has no `@` at all, and shows
+  // and copies whole everywhere, as every other one does (redactedServerURL would hide the path after it).
+  if (authorityEnd != std::string::npos) {
+    std::string path;
+    for (const char c : std::string_view(trimmed).substr(authorityEnd)) {
+      path += c == '@' ? std::string("%40") : std::string(1, c);
+    }
+    trimmed = trimmed.substr(0, authorityEnd) + path;
+  }
   return trimmed;
 }
 

@@ -40,7 +40,8 @@ export function effectiveServerURL(serverURL: string | undefined, env: Record<st
  * a trailing slash. Without a scheme it is http, as the app reads it (`127.0.0.1:8081`). Not one with a user name or
  * password (`http://127.0.0.1:8081@other.example` is other.example), a query or a fragment, even an empty one: the app
  * joins its scripts' paths to the address. Nor one with a backslash, a space or a control character anywhere, which
- * `new URL` would read as something else (`http:\\127.0.0.1` as `http://127.0.0.1`), nor a host validHost refuses.
+ * `new URL` would read as something else (`http:\\127.0.0.1` as `http://127.0.0.1`), nor a host validHost refuses. An `@`
+ * in the path comes back as `%40`.
  */
 export function parseServerURL(serverURL: string): URL {
   const shown = redactServerURL(serverURL)
@@ -66,6 +67,8 @@ export function parseServerURL(serverURL: string): URL {
     throw invalid()
   }
   if (url.hostname === '' || url.username !== '' || url.password !== '') throw invalid()
+  // An @ in the path as %40, as the app stores it: the address then has no @, and prints whole, not redacted after it.
+  url.pathname = url.pathname.replaceAll('@', '%40')
   return url
 }
 
