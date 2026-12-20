@@ -169,9 +169,10 @@ void add(WinView& view) {
       panel.InvalidateMeasure();
     }
   } else if (!pending) {
-    // Past the limit the request waits for the queued task. Many views that each ask once (every multiline input in a
-    // window resized, each in a view of its own, gets its pass in a layout iteration of its own) reach the limit too:
-    // only a view that asked again after each of the passes is reported.
+    // Past the limit the request waits for the queued task: runFromLayout runs no more passes until then. Many views
+    // that each ask once (every multiline input in a window resized, each in a view of its own, gets its pass in a
+    // layout iteration of its own) reach the limit too: only a view that asked again after each of the passes is
+    // reported.
     ++current.limited;
     if (asks >= kLayoutPassLimit) {
       ++current.repeated;
@@ -187,7 +188,10 @@ void add(WinView& view) {
 
 void runFromLayout() {
   auto& current = state();
-  if (current.requests.empty() || current.running) {
+  // Past the limit the requests wait for the queued task, even when XAML measures a panel again for another reason (a
+  // frame a pass applied invalidates its panel): otherwise views that keep resizing each other keep the layout pass
+  // going until XAML gives up on it as a layout cycle.
+  if (current.requests.empty() || current.running || current.layoutPasses >= kLayoutPassLimit) {
     return;
   }
   ++current.layoutPasses;

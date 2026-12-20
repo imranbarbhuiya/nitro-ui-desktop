@@ -24,7 +24,8 @@ namespace LayoutRequests {
 void add(WinView& view);
 
 /**
- Runs the pending passes from a NitroPanel's MeasureOverride. Nothing to do (one check) when no view asked.
+ Runs the pending passes from a NitroPanel's MeasureOverride. Nothing to do (one check) when no view asked, or once 8
+ passes ran from layout since the last queued task: the requests then wait for that task.
 
  XAML measures in the layout pass of a frame, and also when code asks for layout synchronously (UpdateLayout). The pass
  then lays the tree out as it is at that point. A React update runs layout itself at its end, before anything is drawn.
