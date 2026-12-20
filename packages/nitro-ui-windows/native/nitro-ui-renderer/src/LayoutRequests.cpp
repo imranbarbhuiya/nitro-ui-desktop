@@ -28,6 +28,8 @@ struct State {
   std::vector<std::function<void()>> followUps;
   bool flushQueued = false;
   bool running = false;
+  // Whether the passes running are the queued task's.
+  bool fromQueue = false;
   // The passes that ran from layout since the last queued task ran, and how many of them each view asked for.
   int layoutPasses = 0;
   std::unordered_map<const WinView*, int> asks;
@@ -143,11 +145,13 @@ void queueFlush() {
     if (flushing.requests.empty() || flushing.running) {
       return;
     }
+    flushing.fromQueue = true;
     try {
       runPending();
     } catch (...) {
       reportCurrent();
     }
+    flushing.fromQueue = false;
   });
   current.flushQueued = queued;
 }
@@ -164,9 +168,11 @@ void add(WinView& view) {
   auto shared = view.sharedView();
   const bool pending = std::any_of(current.requests.begin(), current.requests.end(), [&shared](const auto& request) { return sameView(request, shared); });
   const int asks = pending ? current.asks[&view] : ++current.asks[&view];
+  bool laidOutNext = false;
   if (current.layoutPasses < kLayoutPassLimit) {
     if (auto panel = panelAbove(view)) {
       panel.InvalidateMeasure();
+      laidOutNext = true;
     }
   } else if (!pending) {
     // Past the limit the request waits for the queued task: runFromLayout runs no more passes until then. Many views
@@ -183,6 +189,12 @@ void add(WinView& view) {
     return;
   }
   current.requests.push_back(shared);
+  // A request from the queued task's own passes waits for the layout of its panel, which comes after the frame is drawn
+  // and input handled. Another queued task would run first, and views that keep resizing each other would keep the UI
+  // thread's queue busy for good: no frame, input or timer would get a turn.
+  if (current.fromQueue && laidOutNext) {
+    return;
+  }
   queueFlush();
 }
 

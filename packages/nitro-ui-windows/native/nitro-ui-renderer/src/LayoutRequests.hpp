@@ -16,7 +16,9 @@ class WinView;
  invalidate the panels they belong to, which XAML lays out in the same layout pass.
 
  A request also runs in a task on the UI thread's queue if no layout picked it up by then. That covers a view that is
- not in a window, which no layout pass measures. It makes no promise about the draw.
+ not in a window, which no layout pass measures. It makes no promise about the draw. A request that the task's own
+ passes cause waits for the layout of its panel instead, so a frame is drawn between two such tasks; one for a view in
+ no window still gets a task of its own.
  */
 namespace LayoutRequests {
 
