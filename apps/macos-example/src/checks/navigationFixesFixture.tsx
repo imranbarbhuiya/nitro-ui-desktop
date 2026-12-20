@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   createBottomTabNavigator,
   createSplitNavigator,
@@ -7,7 +7,16 @@ import {
   type StackNavigationProp,
   type TabNavigationProp,
 } from 'nitro-ui-navigation'
-import { Image, Text, TextInput, useRootContext, View, ViewController } from 'nitro-ui-renderer'
+import {
+  Image,
+  TapGestureRecognizer,
+  Text,
+  TextInput,
+  useRootContext,
+  View,
+  ViewController,
+  type ViewRef,
+} from 'nitro-ui-renderer'
 import { ImageFactory, ImageLoader } from 'nitro-ui-renderer/hybrids'
 
 type FirstParams = { FirstHome: undefined; FirstDetail: undefined; FirstSheet: undefined }
@@ -29,6 +38,8 @@ const keyPresses: Record<string, number> = {}
 const actions: Record<string, () => void> = {}
 /** Times the image on the second tab asked its loader for the image. */
 let imageRequests = 0
+let tapTarget: ViewRef | null = null
+let tapTargetTaps = 0
 
 interface StackState {
   getState: () => { routes: readonly { name: string }[] }
@@ -41,6 +52,8 @@ declare global {
     | {
         run: (action: string) => string
         snapshot: () => string
+        tapTargetY: () => number | undefined
+        tapTargetTaps: () => number
       }
     | undefined
 }
@@ -59,6 +72,8 @@ globalThis.__nitroNavigationFixesBridge = {
     }
     return JSON.stringify({ keyPresses, routes, imageRequests })
   },
+  tapTargetY: () => tapTarget?.getFrameInWindow().y,
+  tapTargetTaps: () => tapTargetTaps,
 }
 
 /** Counts presses of `key` that reach this screen's view controller. */
@@ -111,6 +126,29 @@ function CountedImage() {
   return <Image image={loader} layout={{ width: 64, height: 64 }} />
 }
 
+/** A short tappable view, for checking its frame and taps near its edges inside a tab. */
+function TapTarget() {
+  const ref = useRef<ViewRef | null>(null)
+  const gestures = useMemo(() => {
+    const tap = new TapGestureRecognizer()
+    tap.onTap = () => {
+      tapTargetTaps++
+    }
+    return [tap]
+  }, [])
+  useEffect(() => {
+    tapTarget = ref.current
+    return () => {
+      tapTarget = null
+    }
+  }, [])
+  return (
+    <View ref={ref} layout={{ height: 44, justifyContent: 'center' }} gestureRecognizers={gestures}>
+      <Text fontSize={14}>NavFix Tap Target</Text>
+    </View>
+  )
+}
+
 function FirstHome({ navigation }: { navigation: StackNavigationProp<FirstParams, 'FirstHome'> }) {
   useKeyCounter('firstHome', 'k')
   useEffect(() => {
@@ -123,7 +161,12 @@ function FirstHome({ navigation }: { navigation: StackNavigationProp<FirstParams
     actions.showSecondTab = () => tabs?.jumpTo('Second')
     actions.showThirdTab = () => tabs?.jumpTo('Third')
   }, [navigation])
-  return <Screen label="NavFix First Home" />
+  return (
+    <View layout={{ flex: 1 }}>
+      <TapTarget />
+      <Screen label="NavFix First Home" />
+    </View>
+  )
 }
 
 /** A screen with a text field, for checking that Escape while typing stays in the field. */
