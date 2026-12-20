@@ -5,8 +5,10 @@
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -28,6 +30,11 @@ constexpr int kLayoutPassLimit = LayoutRequests::kPassLimit;
 // each ask once (every multiline input in a window resized) reach the limit too, and are not a runaway.
 constexpr int kRunawayRepeats = kLayoutPassLimit / 2;
 
+// How long a request that the queued task's own passes caused waits for a layout to pick it up before a pass runs for it
+// anyway: about a frame. A layout pass may never measure its panel (one in a collapsed subtree, such as a tab not shown,
+// or in no window), and a timer lets the frame, input and other work in the UI thread's queue run first.
+constexpr auto kFallbackDelay = std::chrono::milliseconds(16);
+
 struct Asks {
   int count = 0;
   // `typeName()` is a literal: still readable after the view is gone.
@@ -39,8 +46,9 @@ struct State {
   std::vector<std::function<void()>> followUps;
   bool flushQueued = false;
   bool running = false;
-  // Whether the passes running are the queued task's.
+  // Whether the passes running are the queued task's (or the fallback's), and whether the fallback's timer is running.
   bool fromQueue = false;
+  bool fallbackArmed = false;
   // The passes that ran from layout since the last queued task ran, how many of them each view asked for, and whether
   // they were judged a runaway yet (once, at the first request past the limit).
   int layoutPasses = 0;
@@ -176,29 +184,62 @@ void runPending() {
   current.running = false;
 }
 
+/** The queued task's work, and the fallback's: the pending requests' passes, the limit counted from none again. */
+void flushFromQueue() {
+  auto& flushing = state();
+  flushing.layoutPasses = 0;
+  flushing.asks.clear();
+  flushing.judged = false;
+  if (flushing.requests.empty() || flushing.running) {
+    return;
+  }
+  flushing.fromQueue = true;
+  try {
+    runPending();
+  } catch (...) {
+    reportCurrent();
+  }
+  flushing.fromQueue = false;
+}
+
 void queueFlush() {
   auto& current = state();
   if (current.flushQueued) {
     return;
   }
   const bool queued = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().TryEnqueue([] {
-    auto& flushing = state();
-    flushing.flushQueued = false;
-    flushing.layoutPasses = 0;
-    flushing.asks.clear();
-    flushing.judged = false;
-    if (flushing.requests.empty() || flushing.running) {
-      return;
-    }
-    flushing.fromQueue = true;
-    try {
-      runPending();
-    } catch (...) {
-      reportCurrent();
-    }
-    flushing.fromQueue = false;
+    state().flushQueued = false;
+    flushFromQueue();
   });
   current.flushQueued = queued;
+}
+
+/**
+ Runs the pending passes after kFallbackDelay, unless a queued task will. For requests that the queued task's own passes
+ caused: XAML lays their panel out in the next frame if it measures it at all, and if it does not, this runs them.
+ */
+void armFallback() {
+  auto& current = state();
+  if (current.fallbackArmed || current.flushQueued) {
+    return;
+  }
+  // Never released: a timer released at exit, after the UI thread's queue shut down, would call into it.
+  static auto* const timer = new std::optional<winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer>();
+  if (!timer->has_value()) {
+    auto queue = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread();
+    if (queue == nullptr) {
+      return;
+    }
+    timer->emplace(queue.CreateTimer());
+    (*timer)->Interval(kFallbackDelay);
+    (*timer)->IsRepeating(false);
+    (*timer)->Tick([](auto&&, auto&&) {
+      state().fallbackArmed = false;
+      flushFromQueue();
+    });
+  }
+  current.fallbackArmed = true;
+  (*timer)->Start();
 }
 
 } // namespace
@@ -217,11 +258,9 @@ void add(WinView& view) {
     ++asks.count;
     asks.type = view.typeName();
   }
-  bool laidOutNext = false;
   if (current.layoutPasses < kLayoutPassLimit) {
     if (auto panel = panelAbove(view)) {
       panel.InvalidateMeasure();
-      laidOutNext = true;
     }
   } else if (!pending) {
     // Past the limit the request waits for the queued task: runFromLayout runs no more passes until then. Many views
@@ -236,13 +275,19 @@ void add(WinView& view) {
     }
   }
   if (pending) {
+    // Something runs it already: a queued task, or the fallback for a request from the queued task's passes.
+    if (!current.flushQueued) {
+      armFallback();
+    }
     return;
   }
   current.requests.push_back(shared);
-  // A request from the queued task's own passes waits for the layout of its panel, which comes after the frame is drawn
-  // and input handled. Another queued task would run first, and views that keep resizing each other would keep the UI
-  // thread's queue busy for good: no frame, input or timer would get a turn.
-  if (current.fromQueue && laidOutNext) {
+  // A request from the queued task's own passes waits for a layout of its panel, which comes after the frame is drawn
+  // and input handled, or for the fallback when no layout measures that panel. Another queued task would run first,
+  // and views that keep resizing each other would keep the UI thread's queue busy for good: no frame, input or timer
+  // would get a turn.
+  if (current.fromQueue) {
+    armFallback();
     return;
   }
   queueFlush();
@@ -271,7 +316,10 @@ void afterPass(std::function<void()> work) {
 
 Stats stats() {
   const auto& current = state();
-  return {current.requested, current.requests.size() + current.followUps.size(), current.laidOut, current.mostLayoutPasses, current.limited, current.repeated, current.reported};
+  const size_t pending = current.requests.size() + current.followUps.size();
+  return {current.requested,         pending,          current.laidOut,
+          current.mostLayoutPasses, current.limited,  current.repeated,
+          current.reported,         pending == 0 || current.flushQueued || current.fallbackArmed};
 }
 
 bool reportsRunaways() {

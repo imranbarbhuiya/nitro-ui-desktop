@@ -17,8 +17,9 @@ class WinView;
 
  A request also runs in a task on the UI thread's queue if no layout picked it up by then. That covers a view that is
  not in a window, which no layout pass measures. It makes no promise about the draw. A request that the task's own
- passes cause waits for the layout of its panel instead, so a frame is drawn between two such tasks; one for a view in
- no window still gets a task of its own.
+ passes cause waits instead for a layout of its panel, or for a timer about a frame later when no layout measures that
+ panel (a collapsed subtree such as a tab not shown, or no window): the frame, input and the rest of the queue run
+ between two such passes.
 
  At most `kPassLimit` passes run from layout before that task runs: past them, requests wait for it. Views that kept
  asking again in those passes (resizing themselves or each other from `frameChanged`) are a layout runaway, which Debug
@@ -69,6 +70,11 @@ struct Stats {
   size_t repeated = 0;
   /** The runaways Debug builds reported: one for each set of view types. None in Release builds. */
   size_t reported = 0;
+  /**
+   Whether something will run the pending requests without another request: a queued task, or the fallback for those
+   the queued task's own passes caused. Always true when none is pending.
+   */
+  bool scheduled = true;
 };
 Stats stats();
 /** Whether this build reports a layout runaway (Debug builds). */

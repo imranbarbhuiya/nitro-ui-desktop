@@ -961,6 +961,35 @@ private:
   float width = 20;
 };
 
+/**
+ A view that, once `armed`, asks for layout once more when it receives its next frame, having made itself wider (30
+ points): its second pass is asked for from inside the first, which the queued task runs when no layout measures its
+ panel. It asks twice, the second time with its request pending, and notes after each whether something will run
+ the pending requests (`Stats::scheduled`). `frames` counts the frames since it was armed.
+ */
+class SecondPassView final : public margelo::nitro::renderer::HybridContainerView {
+public:
+  bool armed = false;
+  size_t frames = 0;
+  bool scheduledFirst = false;
+  bool scheduledAgain = false;
+
+  const char* typeName() const override {
+    return "SelfTestSecondPassView";
+  }
+
+protected:
+  void frameChanged() override {
+    if (armed && ++frames == 1) {
+      NLSetWidth(node(), 30, NLPoint);
+      invalidateLayout();
+      scheduledFirst = margelo::nitro::renderer::LayoutRequests::stats().scheduled;
+      invalidateLayout();
+      scheduledAgain = margelo::nitro::renderer::LayoutRequests::stats().scheduled;
+    }
+  }
+};
+
 /** An image loader of the app's own (not the built-in one): counts the views it was asked to load and to let go of. */
 class CountingImageLoader final : public margelo::nitro::renderer::HybridImageLoaderSpec {
 public:
@@ -13180,7 +13209,9 @@ private:
             return;
           }
           checkInputPlaceholderOneLine(widening, placeholder);
-          checkInputWidened(widening, [this, done, bordered] { checkInputBorderOnly(bordered, [this, done] { checkInputManyResized([this, done] { checkLayoutRunaway(done); }); }); });
+          checkInputWidened(widening, [this, done, bordered] { checkInputBorderOnly(bordered, [this, done] { checkInputManyResized([this, done] {
+            checkLayoutRunaway([this, done] { checkLayoutSecondPass(true, [this, done] { checkLayoutSecondPass(false, done); }); });
+          }); }); });
         });
   }
 
@@ -13430,6 +13461,60 @@ private:
                   done();
                 });
               });
+  }
+
+  /**
+   A view whose first pass asks for a second one (SecondPassView), under a view that no layout measures: in an element
+   collapsed in the window (`collapsed`, as a tab not shown, its tree one of its own), or in no window. The first pass
+   runs in the queued task, and the second must run too, without a React commit or the view shown: a request may not be
+   left with nothing to run it, which the check reads right after each ask (any NitroPanel measured in the window runs
+   the pending requests too, and can hide a request left so).
+   */
+  void checkLayoutSecondPass(bool collapsed, Done done) {
+    using margelo::nitro::renderer::LayoutRequests::stats;
+    using margelo::nitro::renderer::HybridContainerView;
+    using margelo::nitro::renderer::HybridViewSpec;
+    auto root = AppHost::rootView();
+    auto holder = std::make_shared<HybridContainerView>();
+    auto view = std::make_shared<SecondPassView>();
+    NLSetWidth(holder->node(), 100, NLPoint);
+    NLSetHeight(holder->node(), 100, NLPoint);
+    NLSetWidth(view->node(), 20, NLPoint);
+    NLSetHeight(view->node(), 20, NLPoint);
+    holder->appendChild(std::dynamic_pointer_cast<HybridViewSpec>(std::static_pointer_cast<WinView>(view)));
+    NLAppendChild(holder->node(), view->node());
+    if (collapsed) {
+      root->appendChild(std::dynamic_pointer_cast<HybridViewSpec>(std::static_pointer_cast<WinView>(holder)));
+      holder->native().element.Visibility(winrt::Microsoft::UI::Xaml::Visibility::Collapsed);
+    }
+    // Laid out once, as a tree shown before: its root has a size to lay out in. Then the view's height changes, and it
+    // asks for the pass that applies it: the first pass, which the queued task runs.
+    NLSolve(holder->node(), 100, 100);
+    view->armed = true;
+    NLSetHeight(view->node(), 24, NLPoint);
+    const auto before = stats();
+    view->invalidateLayout();
+    waitUntilFor(2'000, [view] { return view->frames >= 2 && stats().pending == 0; }, [this, done, root, holder, view, collapsed, before](bool met) {
+      const auto after = stats();
+      const double width = view->frame().width;
+      record(std::string("layout: a view ") + (collapsed ? "in a collapsed element (a tree of its own)" : "in no window") +
+                 " that asks for a second pass from its first has it scheduled at once, and gets it with no React commit or showing it",
+             met && view->scheduledFirst && view->scheduledAgain && std::abs(width - 30) < kTolerance && std::abs(view->frame().height - 24) < kTolerance &&
+                 after.pending == 0,
+             format("its asks from the pass %s, %s again with the request pending; %zu frames, %.1f points wide (30 wanted); %zu requests, %zu laid out, %zu "
+                    "pending",
+                    view->scheduledFirst ? "scheduled" : "NOT scheduled", view->scheduledAgain ? "scheduled" : "NOT scheduled", view->frames, width,
+                    after.requested - before.requested, after.laidOut - before.laidOut, after.pending) +
+                 (met ? "" : " (still not there after 2 s)"));
+      if (collapsed) {
+        root->removeChild(std::dynamic_pointer_cast<HybridViewSpec>(std::static_pointer_cast<WinView>(holder)));
+      }
+      NLRemoveChild(holder->node(), view->node());
+      holder->removeChild(std::dynamic_pointer_cast<HybridViewSpec>(std::static_pointer_cast<WinView>(view)));
+      view->dispose();
+      holder->dispose();
+      done();
+    });
   }
 
   /**
