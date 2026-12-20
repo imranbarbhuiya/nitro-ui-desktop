@@ -13209,8 +13209,10 @@ private:
             return;
           }
           checkInputPlaceholderOneLine(widening, placeholder);
-          checkInputWidened(widening, [this, done, bordered] { checkInputBorderOnly(bordered, [this, done] { checkInputManyResized([this, done] {
-            checkLayoutRunaway([this, done] { checkLayoutSecondPass(true, [this, done] { checkLayoutSecondPass(false, done); }); });
+          checkInputWidened(widening, [this, done, bordered] { checkInputBorderOnly(bordered, [this, done] { checkInputManyResized(false, [this, done] {
+            checkInputManyResized(true, [this, done] {
+              checkLayoutRunaway([this, done] { checkLayoutSecondPass(true, [this, done] { checkLayoutSecondPass(false, done); }); });
+            });
           }); }); });
         });
   }
@@ -13322,83 +13324,135 @@ private:
    input's text area gets a new width in the same frame and asks for a layout pass (to measure a self-sizing input
    again). Each gets its pass in a layout iteration of its own, so together they reach the pass limit (the check requires it,
    or it proves nothing), and the rest wait for the queued task: none of them kept asking again, so it is not a layout runaway (reported in Debug), and
-   each input keeps its height.
+   each input keeps its height. With `selfSizing`, twelve self-sizing inputs whose text wraps: each asks twice, for its
+   new width and then for the height its text takes there, grows when narrower and shrinks back, and that is no layout
+   runaway either.
    */
-  void checkInputManyResized(Done done) {
+  void checkInputManyResized(bool selfSizing, Done done) {
     using margelo::nitro::renderer::HybridTextInput;
     using margelo::nitro::renderer::LayoutRequests::stats;
     static constexpr int kInputs = 12;
-    const auto inputs = [] {
+    const char* const prefix = selfSizing ? "Sizing" : "Fixed";
+    const auto inputs = [prefix] {
       std::vector<std::shared_ptr<HybridTextInput>> found;
       for (int index = 1; index <= kInputs; ++index) {
-        if (auto input = inputWithPlaceholder(format("Fixed %d", index)); input != nullptr && placedInWindow(input).height > 0 && textScroller(input->native().element) != nullptr) {
+        if (auto input = inputWithPlaceholder(format("%s %d", prefix, index)); input != nullptr && placedInWindow(input).height > 0 && textScroller(input->native().element) != nullptr) {
           found.push_back(input);
         }
       }
       return found;
     };
-    const auto shownError = actInJs("inputMany", {static_cast<double>(kInputs)});
-    waitUntil([inputs] { return inputs().size() == kInputs; }, [this, done, inputs, shownError](bool shown) {
-      const auto start = AppHost::rootView()->frame();
-      const auto widths = std::make_shared<std::vector<double>>();
-      const auto heights = std::make_shared<std::vector<double>>();
+    const auto heightsOf = [inputs] {
+      std::vector<double> heights;
       for (const auto& input : inputs()) {
-        widths->push_back(textScroller(input->native().element).ViewportWidth());
-        heights->push_back(placedInWindow(input).height);
+        heights.push_back(placedInWindow(input).height);
       }
-      // Every input's text area at a width other than `from`, and nothing pending.
-      const auto resized = [inputs](std::shared_ptr<std::vector<double>> from) {
-        return [inputs, from] {
+      return heights;
+    };
+    const auto shownError = actInJs("inputMany", {static_cast<double>(kInputs), selfSizing ? 1.0 : 0.0});
+    // Self-sizing inputs get text that wraps onto more lines when they are narrower: each asks for a pass for its new
+    // width, then for the height its text takes at that width.
+    const auto filled = std::make_shared<bool>(false);
+    waitUntil(
+        [inputs, selfSizing, filled, heightsOf] {
           const auto now = inputs();
-          if (now.size() != kInputs || stats().pending != 0) {
+          if (now.size() != kInputs) {
             return false;
           }
-          for (size_t index = 0; index < now.size(); ++index) {
-            if (std::abs(textScroller(now[index]->native().element).ViewportWidth() - (*from)[index]) < 1) {
-              return false;
+          if (selfSizing && !*filled) {
+            for (const auto& input : now) {
+              input->setText("Text that wraps onto more lines in a narrower input");
             }
+            *filled = true;
+            return false;
           }
-          return true;
-        };
-      };
-      const int mostBefore = stats().mostLayoutPasses;
-      margelo::nitro::renderer::LayoutRequests::resetMostLayoutPasses();
-      const auto before = stats();
-      const double narrow = std::max(480.0, start.width - 240);
-      AppHost::rootWindow()->resizeClient(narrow, start.height);
-      waitUntil(resized(widths), [this, done, inputs, start, widths, heights, resized, mostBefore, before, narrow, shownError, shown](bool narrowMet) {
-        const auto narrowed = stats();
-        const auto narrowWidths = std::make_shared<std::vector<double>>();
-        for (const auto& input : inputs()) {
-          narrowWidths->push_back(textScroller(input->native().element).ViewportWidth());
-        }
-        AppHost::rootWindow()->resizeClient(start.width, start.height);
-        waitUntil(
-            [resized, narrowWidths, start] { return nearSize(AppHost::rootView()->frame(), start.width, start.height) && resized(narrowWidths)(); },
-            [this, done, inputs, heights, mostBefore, before, narrowed, narrow, start, shownError, shown, narrowMet](bool wideMet) {
-              const auto after = stats();
-              int heightsKept = 0;
+          if (stats().pending != 0) {
+            return false;
+          }
+          // Settled: as tall as the text, more than one line, in the frames XAML drew.
+          const auto heights = heightsOf();
+          return !selfSizing || std::all_of(heights.begin(), heights.end(), [&heights](double height) { return height > 60 && std::abs(height - heights[0]) < kTolerance; });
+        },
+        [this, done, inputs, heightsOf, shownError, selfSizing](bool shown) {
+          const auto start = AppHost::rootView()->frame();
+          const auto widths = std::make_shared<std::vector<double>>();
+          for (const auto& input : inputs()) {
+            widths->push_back(textScroller(input->native().element).ViewportWidth());
+          }
+          const auto heights = std::make_shared<std::vector<double>>(heightsOf());
+          // Every input's text area at a width other than `from`, nothing pending, and (self-sizing) every input taller
+          // than at the start (`taller`) or as tall again.
+          const auto resized = [inputs, heightsOf, heights, selfSizing](std::shared_ptr<std::vector<double>> from, bool taller) {
+            return [inputs, heightsOf, heights, selfSizing, from, taller] {
               const auto now = inputs();
-              for (size_t index = 0; index < now.size() && index < heights->size(); ++index) {
-                heightsKept += std::abs(placedInWindow(now[index]).height - (*heights)[index]) < kTolerance ? 1 : 0;
+              if (now.size() != kInputs || stats().pending != 0) {
+                return false;
               }
-              // The check is about the limit: the passes must have reached it and requests waited past it, or nothing was
-              // judged at all.
-              record("input: twelve fixed-height multiline inputs in views of their own, the window resized, reach the pass limit and are not a layout runaway",
-                     shownError.empty() && shown && narrowMet && wideMet && after.mostLayoutPasses == margelo::nitro::renderer::LayoutRequests::kPassLimit &&
-                         after.limited > before.limited && after.repeated == before.repeated && narrowed.requested - before.requested >= kInputs &&
-                         after.requested - narrowed.requested >= kInputs && heightsKept == kInputs,
-                     shownError + format("narrowed to %.0f and back to %.0f points: %zu then %zu layout requests; %zu waited for the queued task (past the limit), %zu "
-                                         "layout runaways; the most passes from "
-                                         "layout before a queued task ran: %d while resizing (the limit is 8; %d in the process before); %d of %d inputs kept their height",
-                                         narrow, start.width, narrowed.requested - before.requested, after.requested - narrowed.requested, after.limited - before.limited,
-                                         after.repeated - before.repeated, after.mostLayoutPasses, mostBefore, heightsKept, kInputs) +
-                         waited(shown && narrowMet && wideMet));
-              actInJs("inputMany", {0});
-              waitUntil([] { return inputWithPlaceholder("Fixed 1") == nullptr; }, [done](bool) { done(); });
-            });
-      });
-    });
+              for (size_t index = 0; index < now.size(); ++index) {
+                if (std::abs(textScroller(now[index]->native().element).ViewportWidth() - (*from)[index]) < 1) {
+                  return false;
+                }
+              }
+              if (selfSizing) {
+                const auto nowHeights = heightsOf();
+                for (size_t index = 0; index < nowHeights.size() && index < heights->size(); ++index) {
+                  if (taller ? nowHeights[index] <= (*heights)[index] + kTolerance : std::abs(nowHeights[index] - (*heights)[index]) >= kTolerance) {
+                    return false;
+                  }
+                }
+              }
+              return true;
+            };
+          };
+          const int mostBefore = stats().mostLayoutPasses;
+          margelo::nitro::renderer::LayoutRequests::resetMostLayoutPasses();
+          const auto before = stats();
+          const double narrow = std::max(480.0, start.width - 240);
+          AppHost::rootWindow()->resizeClient(narrow, start.height);
+          waitUntil(resized(widths, true), [this, done, inputs, heightsOf, start, widths, heights, resized, mostBefore, before, narrow, shownError, shown, selfSizing](bool narrowMet) {
+            const auto narrowed = stats();
+            const auto narrowHeights = heightsOf();
+            int taller = 0;
+            for (size_t index = 0; index < narrowHeights.size() && index < heights->size(); ++index) {
+              taller += narrowHeights[index] > (*heights)[index] + kTolerance ? 1 : 0;
+            }
+            const auto narrowWidths = std::make_shared<std::vector<double>>();
+            for (const auto& input : inputs()) {
+              narrowWidths->push_back(textScroller(input->native().element).ViewportWidth());
+            }
+            AppHost::rootWindow()->resizeClient(start.width, start.height);
+            waitUntil(
+                [resized, narrowWidths, start] { return nearSize(AppHost::rootView()->frame(), start.width, start.height) && resized(narrowWidths, false)(); },
+                [this, done, inputs, heights, mostBefore, before, narrowed, narrow, start, shownError, shown, narrowMet, selfSizing, taller](bool wideMet) {
+                  const auto after = stats();
+                  int heightsKept = 0;
+                  const auto now = inputs();
+                  for (size_t index = 0; index < now.size() && index < heights->size(); ++index) {
+                    heightsKept += std::abs(placedInWindow(now[index]).height - (*heights)[index]) < kTolerance ? 1 : 0;
+                  }
+                  // The check is about the limit: the passes must have reached it and requests waited past it, or nothing
+                  // was judged at all. Self-sizing inputs ask twice each (width, then height), and are no runaway either.
+                  record(selfSizing ? "input: twelve self-sizing multiline inputs in views of their own, the window resized, reach the pass limit, each grows and "
+                                      "shrinks back, and are not a layout runaway"
+                                    : "input: twelve fixed-height multiline inputs in views of their own, the window resized, reach the pass limit and are not a "
+                                      "layout runaway",
+                         shownError.empty() && shown && narrowMet && wideMet && after.mostLayoutPasses == margelo::nitro::renderer::LayoutRequests::kPassLimit &&
+                             after.limited > before.limited && after.repeated == before.repeated && after.reported == before.reported &&
+                             narrowed.requested - before.requested >= kInputs && after.requested - narrowed.requested >= kInputs && heightsKept == kInputs &&
+                             (!selfSizing || taller == kInputs),
+                         shownError + format("narrowed to %.0f and back to %.0f points: %zu then %zu layout requests; %zu waited for the queued task (past the "
+                                             "limit), %zu layout runaways, %zu reported; the most passes from "
+                                             "layout before a queued task ran: %d while resizing (the limit is 8; %d in the process before); %d of %d inputs "
+                                             "taller when narrower, %d kept their height",
+                                             narrow, start.width, narrowed.requested - before.requested, after.requested - narrowed.requested,
+                                             after.limited - before.limited, after.repeated - before.repeated, after.reported - before.reported,
+                                             after.mostLayoutPasses, mostBefore, taller, kInputs, heightsKept) +
+                             waited(shown && narrowMet && wideMet));
+                  actInJs("inputMany", {0});
+                  waitUntil([] { return inputWithPlaceholder("Fixed 1") == nullptr && inputWithPlaceholder("Sizing 1") == nullptr; }, [done](bool) { done(); });
+                });
+          });
+        });
   }
 
   /**
@@ -13423,6 +13477,19 @@ private:
       // The element under the root's panel, and the node in the root's layout tree (as the renderer links them).
       root->appendChild(std::dynamic_pointer_cast<margelo::nitro::renderer::HybridViewSpec>(std::static_pointer_cast<WinView>(view)));
       NLAppendChild(root->node(), view->node());
+    }
+    // The rule itself, for asks that a window cannot be made to give on cue: self-sizing inputs that each ask twice (a
+    // width, then their height) are none, however many; views that keep asking are one.
+    {
+      using margelo::nitro::renderer::LayoutRequests::isRunaway;
+      const bool twiceEach = isRunaway({2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2});
+      const bool flipping = isRunaway({5, 4});
+      const bool threeAndOnce = isRunaway({3, 2, 2, 1});
+      const bool threeAlone = isRunaway({3});
+      record("layout: a layout runaway is views asking again, one of them three times or more, not each asking twice",
+             !twiceEach && flipping && threeAndOnce && !threeAlone,
+             format("twelve views asking twice each: %s; two asking 5 and 4 times: %s; 3, 2, 2 and 1 times: %s; one asking 3 times: %s", twiceEach ? "runaway" : "none",
+                    flipping ? "runaway" : "none", threeAndOnce ? "runaway" : "none", threeAlone ? "runaway" : "none"));
     }
     const int mostBefore = stats().mostLayoutPasses;
     margelo::nitro::renderer::LayoutRequests::resetMostLayoutPasses();

@@ -149,8 +149,8 @@ public:
    request made during the pass, such as from `frameChanged`, is laid out in the same layout pass.
    Call it only when the content's size changed, not every time the view receives a frame in `frameChanged`. Past 8 passes
    from layout before the UI thread's queue runs, requests wait for a queued task (no more passes run from layout until
-   then), and Debug builds report a layout runaway: views that kept asking again in those passes, such as two views
-   that resize each other.
+   then), and Debug builds report a layout runaway: views that kept asking again in those passes, one of them three
+   times or more, such as two views that resize each other.
    In a prop setter `NLMarkDirty(node())` is enough, because the renderer runs layout at the end of the update.
    */
   void invalidateLayout();

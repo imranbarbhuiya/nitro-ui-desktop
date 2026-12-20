@@ -26,9 +26,12 @@ namespace {
 constexpr int kLayoutPassLimit = LayoutRequests::kPassLimit;
 
 // The passes up to the limit are a runaway when this many of their requests came from views that had asked already
-// since the last queued task ran: views that keep resizing themselves or each other from `frameChanged`. Many views that
-// each ask once (every multiline input in a window resized) reach the limit too, and are not a runaway.
+// since the last queued task ran, and one view asked at least kRunawayAsks times: views that keep resizing themselves or
+// each other from `frameChanged`. Many views that each ask once (every multiline input in a window resized) reach the
+// limit too, and are not a runaway, nor are self-sizing inputs that each ask twice (for a new width, then the height it
+// gives their text).
 constexpr int kRunawayRepeats = kLayoutPassLimit / 2;
+constexpr int kRunawayAsks = 3;
 
 // How long a request that the queued task's own passes caused waits for a layout to pick it up before a pass runs for it
 // anyway: about a frame. A layout pass may never measure its panel (one in a collapsed subtree, such as a tab not shown,
@@ -110,14 +113,14 @@ winrt::NitroWin::NitroPanel panelAbove(WinView& view) {
 bool judgeRunaway() {
   auto& current = state();
   std::vector<Asks> again;
-  int repeats = 0;
+  std::vector<int> counts;
   for (const auto& [view, asks] : current.asks) {
+    counts.push_back(asks.count);
     if (asks.count > 1) {
-      repeats += asks.count - 1;
       again.push_back(asks);
     }
   }
-  if (repeats < kRunawayRepeats) {
+  if (!LayoutRequests::isRunaway(counts)) {
     return false;
   }
 #if defined(NITRO_DEBUG)
@@ -320,6 +323,16 @@ Stats stats() {
   return {current.requested,         pending,          current.laidOut,
           current.mostLayoutPasses, current.limited,  current.repeated,
           current.reported,         pending == 0 || current.flushQueued || current.fallbackArmed};
+}
+
+bool isRunaway(const std::vector<int>& asks) {
+  int repeats = 0;
+  int most = 0;
+  for (const int count : asks) {
+    most = std::max(most, count);
+    repeats += std::max(count - 1, 0);
+  }
+  return repeats >= kRunawayRepeats && most >= kRunawayAsks;
 }
 
 bool reportsRunaways() {

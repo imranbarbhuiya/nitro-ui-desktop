@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <vector>
 
 namespace margelo::nitro::renderer {
 
@@ -22,8 +23,9 @@ class WinView;
  between two such passes.
 
  At most `kPassLimit` passes run from layout before that task runs: past them, requests wait for it. Views that kept
- asking again in those passes (resizing themselves or each other from `frameChanged`) are a layout runaway, which Debug
- builds report.
+ asking again in those passes, one of them three times or more (resizing themselves or each other from `frameChanged`),
+ are a layout runaway, which Debug builds report. Self-sizing inputs that each ask twice in them (a new width, then the
+ height their text takes at it) are not.
  */
 namespace LayoutRequests {
 
@@ -65,7 +67,8 @@ struct Stats {
   size_t limited = 0;
   /**
    The times the passes up to the limit were a layout runaway: views asked again in them, together at least half as
-   many times as the limit, such as two views that resize each other from `frameChanged`.
+   many times as the limit, and one of them three times or more, such as two views that resize each other from
+   `frameChanged`.
    */
   size_t repeated = 0;
   /** The runaways Debug builds reported: one for each set of view types. None in Release builds. */
@@ -77,6 +80,12 @@ struct Stats {
   bool scheduled = true;
 };
 Stats stats();
+/**
+ The rule a layout runaway follows, given how many times each view asked for layout in the passes up to the limit: the
+ views that asked more than once did so together at least half as many times as the limit, and one of them asked three
+ times or more.
+ */
+bool isRunaway(const std::vector<int>& asks);
 /** Whether this build reports a layout runaway (Debug builds). */
 bool reportsRunaways();
 /** Starts `Stats::mostLayoutPasses` over from 0, to measure what one change asks for (tests). */
