@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { closeSync, writeSync } from 'node:fs'
 import { appendFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { runCapture } from '#tooling/run'
 import { serveOnHost } from '../src/loopbackServer'
 import { assertDevServerReachable, checkDevServer, effectiveServerURL, launchArguments, openFreshLog, parseServerURL, redactServerURL, serverFileURL } from '../src/runApp'
 import { assertPortAvailable, followAppLog, requestedPort } from '../src/start'
-import { devServerURL, launchCommand, launchKeys } from '../src/startKeys'
+import { devServerURL, launchCommand, launchKeys, REFUSED_KEYS, START_PORT_VARIABLE, START_ROOT_VARIABLE } from '../src/startKeys'
 
 async function until(check: () => boolean, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
@@ -97,6 +98,30 @@ describe('start', () => {
     expect(keys[0]!.command).toEqual(['bun.exe', 'cli.ts', 'run', '--root', 'C:\\My App', '--server', 'http://127.0.0.1:9000'])
     expect(keys[1]!.command).toEqual(launchCommand({ bun: 'bun.exe', cli: 'cli.ts', root: 'C:\\My App', port: '9000', skipBuild: true }))
     expect(keys[1]!.command.at(-1)).toBe('--skip-build')
+  })
+
+  test('takes the iOS and Android keys out of the dev server, saying where those apps run', () => {
+    expect(REFUSED_KEYS.map((key) => [key.text, key.label])).toEqual([
+      ['i', 'i'],
+      ['I', 'shift+i'],
+      ['a', 'a'],
+      ['A', 'shift+a'],
+    ])
+    expect(REFUSED_KEYS[1]!.message).toBe(
+      '`shift+i` opens iOS, and this dev server builds Windows bundles only. Run iOS apps against `nitro-ui start` instead.',
+    )
+    expect(REFUSED_KEYS[2]!.message).toContain('Run Android apps against `nitro-ui start`')
+  })
+
+  test('the preload takes the iOS and Android keys out of the help without a terminal too', async () => {
+    // The test's stdin is not a terminal: no key is taken, and the help still leaves out the keys it can't run.
+    const help = ['  i  open iOS', '  shift+i  open iOS simulator', '  a  open Android', '  r  reload app', '  ?  Show help'].join('\n')
+    const result = await runCapture([process.execPath, '--preload', resolve(import.meta.dir, '../src/preload.ts'), '-e', `console.log(${JSON.stringify(help)})`], {
+      cwd: import.meta.dir,
+      env: { ...process.env, [START_PORT_VARIABLE]: '8081', [START_ROOT_VARIABLE]: '' },
+    })
+    expect(result.stderr).toBe('')
+    expect(result.stdout.trimEnd().split('\n')).toEqual(['  r  reload app', '  ?  Show help'])
   })
 
   test('makes Bun.serve listen on loopback unless the caller names an address', () => {

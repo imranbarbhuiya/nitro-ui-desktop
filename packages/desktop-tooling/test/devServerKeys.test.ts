@@ -11,6 +11,7 @@ import {
   interceptHelp,
   interceptKeypresses,
   keypressText,
+  removeHelpLines,
   startKeyCommand,
   type KeyCommandProcess,
 } from '../src/devServerKeys'
@@ -190,6 +191,18 @@ describe('addHelpLines', () => {
   })
 })
 
+describe('removeHelpLines', () => {
+  test('takes the named keys out of the key list, and leaves other output alone', () => {
+    expect(removeHelpLines(help, ['i', 'shift+i', 'a', 'shift+a'])).toBe(
+      help.replace(/^ {2}(?:shift\+)?[ia] .*\n/gm, ''),
+    )
+    expect(removeHelpLines(help, [])).toBe(help)
+    for (const text of ['Reload requested.', '  i        Build and open iOS']) {
+      expect(removeHelpLines(text, ['i'])).toBe(text)
+    }
+  })
+})
+
 describe('interceptHelp', () => {
   test('rewrites the help and passes everything else through', () => {
     const printed: unknown[][] = []
@@ -205,6 +218,20 @@ describe('interceptHelp', () => {
     target.log(help)
 
     expect(printed).toEqual([[addHelpLines(help, macKeys)], ['Reload requested.'], ['%s and %s', help, 2], [error], [help]])
+  })
+
+  test('puts the added keys where the removed iOS keys were', () => {
+    const printed: unknown[][] = []
+    const target = { log: (...args: unknown[]) => void printed.push(args) }
+    interceptHelp(target, macKeys, ['i', 'shift+i', 'a', 'shift+a'])
+    target.log(help)
+    expect(printed).toEqual([
+      [
+        help
+          .replace('  i        Build and open iOS\n  shift+i  Open iOS without building\n', '  d        Build and open macOS\n  shift+d  Open macOS without building\n')
+          .replace('  a        Build and open Android\n  shift+a  Open Android without building\n', ''),
+      ],
+    ])
   })
 })
 

@@ -70,16 +70,39 @@ export function addHelpLines(text: string, keys: readonly Pick<DevServerKey, 'la
   return lines.toSpliced(insertAt, 0, ...missing.map(helpLine)).join('\n')
 }
 
+/**
+ * Takes the lines of the keys labelled `labels` out of the dev server's key list. Text that isn't the key list is
+ * returned unchanged.
+ */
+export function removeHelpLines(text: string, labels: readonly string[]): string {
+  const lines = text.split('\n')
+  if (labels.length === 0 || lines.some((line) => /^ {2}\?\s+Show help\s*$/.test(line)) === false) return text
+  return lines.filter((line) => labels.some((label) => new RegExp(`^ {2}${escapeRegExp(label)}\\s`).test(line)) === false).join('\n')
+}
+
+/** A dev server key the CLI takes and refuses, printing `message` instead: a platform this dev server can't build. */
+export interface RefusedDevServerKey {
+  /** The character the terminal sends: `i`, or `I` for shift+i. */
+  text: string
+  /** How the dev server's help names the key, such as `shift+i`: that line is taken out of the help. */
+  label: string
+  message: string
+}
+
 interface LogTarget {
   log(...args: unknown[]): void
 }
 
-/** Adds the keys to the dev server's help whenever it prints it. Returns a function that undoes it. */
-export function interceptHelp(target: LogTarget, keys: readonly Pick<DevServerKey, 'label' | 'description'>[]): () => void {
+/**
+ * Adds the keys to the dev server's help whenever it prints it, and takes the lines labelled `removed` out. Returns a
+ * function that undoes it.
+ */
+export function interceptHelp(target: LogTarget, keys: readonly Pick<DevServerKey, 'label' | 'description'>[], removed: readonly string[] = []): () => void {
   const log = target.log
   const intercepting: LogTarget['log'] = function (this: unknown, ...args) {
     const [first, ...rest] = args
-    if (typeof first === 'string' && rest.length === 0) return log.call(this, addHelpLines(first, keys))
+    // Added first, after the iOS keys, then those go: the new keys take their place.
+    if (typeof first === 'string' && rest.length === 0) return log.call(this, removeHelpLines(addHelpLines(first, keys), removed))
     return log.call(this, ...args)
   }
   target.log = intercepting
@@ -167,26 +190,38 @@ export function startKeyCommand(command: string[], options: { cwd: string; env: 
 
 /**
  * Adds `keys` to the dev server running in this process: each key runs its command, one at a time, and shows in the
- * dev server's help. Does nothing without a terminal, where the dev server reads no keys either. The running
- * command is stopped when the dev server exits.
+ * dev server's help. The `refused` keys leave its help, and pressing one prints its message instead of reaching the dev
+ * server. Without a terminal, where the dev server reads no keys, only the refused keys' lines go. The running command
+ * is stopped when the dev server exits.
  */
 export function installDevServerKeys(options: {
   keys: readonly DevServerKey[]
+  refused?: readonly RefusedDevServerKey[]
   /** Printed when a key is pressed while an earlier command is still running. */
   busyMessage: string
   cwd: string
   env: Record<string, string | undefined>
 }): void {
-  const { keys, busyMessage, cwd, env } = options
-  if (process.stdin.isTTY !== true) return
+  const { keys, refused = [], busyMessage, cwd, env } = options
+  const removed = refused.map((key) => key.label)
+  if (process.stdin.isTTY !== true) {
+    // Without a terminal the keys do nothing: the help leaves out only the refused ones, and is left alone without them.
+    if (removed.length > 0) interceptHelp(console, [], removed)
+    return
+  }
   const runner = createKeyCommandRunner((command) => startKeyCommand(command, { cwd: cwd, env: env }))
   interceptKeypresses(process.stdin, (text) => {
+    const refusal = refused.find((candidate) => candidate.text === text)
+    if (refusal !== undefined) {
+      console.log(refusal.message)
+      return true
+    }
     const key = keys.find((candidate) => candidate.text === text)
     if (key === undefined) return false
     if (runner.run(key.command) === false) console.log(busyMessage)
     return true
   })
-  interceptHelp(console, keys)
+  interceptHelp(console, keys, removed)
   // The dev server quits with process.exit, which runs this. A closed terminal ends it without running exit
   // listeners, and the command is in another process group, so it wouldn't get the terminal's SIGHUP either.
   process.on('exit', runner.stop)
