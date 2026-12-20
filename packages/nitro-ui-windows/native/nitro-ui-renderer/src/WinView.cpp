@@ -389,6 +389,7 @@ void WinView::setBorderWidth(const std::optional<double>& borderWidth) {
   } else if (_native->surface != nullptr) {
     _native->surface.BorderThickness(thickness);
   }
+  applyCornerRadius();
 }
 
 std::optional<double> WinView::getBorderColor() {
@@ -415,10 +416,12 @@ static mux::CornerRadius cornerRadiusFor(double radius, const std::vector<Corner
 void WinView::applyCornerRadius() {
   // Core Animation caps the radius at half the view's shorter side, so a large radius (`rounded-full`) draws a pill.
   // WinUI caps it separately against half the width and half the height, which draws an ellipse on a view that is not
-  // square, so cap it here once the view has a size.
+  // square, so cap it here once the view has a size. WinUI also draws the outer edge of a border half its width further
+  // out, so a bordered view is capped that much lower.
   double capped = _cornerRadius;
   if (_frame.width > 0 && _frame.height > 0) {
-    capped = std::min(capped, std::min(_frame.width, _frame.height) / 2);
+    const double limit = std::min(_frame.width, _frame.height) / 2 - _borderWidth.value_or(0) / 2;
+    capped = std::min(capped, std::max(0.0, limit));
   }
   const auto radius = cornerRadiusFor(capped, _maskedCorners);
   if (_native->surface != nullptr) {

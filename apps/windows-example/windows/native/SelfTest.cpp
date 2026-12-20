@@ -1744,10 +1744,16 @@ private:
     const auto tall = pill.native().surface.CornerRadius();
     pill.setCornerRadius(4);
     const auto plain = pill.native().surface.CornerRadius();
+    // WinUI draws a border's outer edge half its width beyond the radius, so a bordered pill is capped half a border lower.
+    pill.setCornerRadius(9999);
+    pill.setFrame(Frame(0, 0, 200, 12));
+    pill.setBorderWidth(2.0);
+    const auto bordered = pill.native().surface.CornerRadius();
     record("corner radius: a radius past half the shorter side is capped there, so a short, wide view is a pill",
            std::abs(wide.TopLeft - 6) < 0.01 && std::abs(wide.BottomRight - 6) < 0.01 && std::abs(tall.TopLeft - 15) < 0.01 &&
-               std::abs(plain.TopLeft - 4) < 0.01,
-           format("200x12: %.1f/%.1f, 30x80: %.1f, radius 4: %.1f", wide.TopLeft, wide.BottomRight, tall.TopLeft, plain.TopLeft));
+               std::abs(plain.TopLeft - 4) < 0.01 && std::abs(bordered.TopLeft - 5) < 0.01,
+           format("200x12: %.1f/%.1f, 30x80: %.1f, radius 4: %.1f, 200x12 with a 2 pt border: %.1f", wide.TopLeft,
+                  wide.BottomRight, tall.TopLeft, plain.TopLeft, bordered.TopLeft));
     view->dispose();
   }
 
