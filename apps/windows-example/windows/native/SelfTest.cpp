@@ -8073,7 +8073,7 @@ private:
     return list->cellOffset(static_cast<size_t>(row)) - list->metrics().offset;
   }
 
-  /** What checkListWheelDownAtWall saw. */
+  /** What checkListWheelDownAtWall saw (a notch down after the wheel up's motion to the wall ended). */
   struct WallReversal {
     int rounds = 0;
     ListView::Metrics atReversal;
@@ -8090,14 +8090,17 @@ private:
   };
 
   void checkListWheelDownAtWall(Done done) {
-    // The wheel spun up to the wall with rows above it (rows of 64 points estimated at 24), then a notch down as soon as the
-    // view is there (at the ScrollViewer's final event at the wall, before the list's rest check runs): that notch moves
-    // the rows on screen by a whole notch, as one more notch down at rest does. A fold at
-    // the wall run between the notch's input and its first frame would land on its motion (the notch lost, the view sent
-    // back). Real input cannot pick that moment: the deterministic check (listWallFoldAfterReversal) covers it, and this
-    // one checks the outcome, slowed with the slowdown knobs.
-    const std::string name = "list: a wheel down as the wheel up reaches the wall with rows above it moves the rows by a whole notch (the deterministic check "
-                             "covers the moment between its input and first frame)";
+    // The wheel spun up to the wall with rows above it (rows of 64 points estimated at 24), then a notch down once the
+    // ScrollViewer's final view event at the wall was seen: its wheel motion up is over. The 50 ms poll sees that event,
+    // so the notch can go well after it, and the list's own handler of the event may have folded the rows above the wall
+    // already. What this proves: a notch sent after the wheel motion to the wall ended is not lost, and moves the rows on
+    // screen by a whole notch, as one more notch at rest does. It does not test a notch that comes as the wheel up reaches
+    // the wall: that moment is avoided (sent while the motion still drew its last frames, the notch was lost once on CI,
+    // the rows moving -0.1 with no fold and the list's shift 0; WinUI's ScrollViewer dropping it is the likely cause, not
+    // a proven one). A fold landing between a notch's input and its first frame is the deterministic check's
+    // (listWallFoldAfterReversal). Slowed with the slowdown knobs.
+    const std::string name = "list: a wheel down sent after the wheel up's motion to the wall with rows above it ended is not lost: it moves the rows by a "
+                             "whole notch";
     sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
       // Close to the wall: about 14 rows above the view not measured yet (24 points estimated, 64 measured), a few
       // notches up.
@@ -8113,10 +8116,10 @@ private:
             auto seen = std::make_shared<WallReversal>();
             auto slowdown = Slowdown::fromEnv();
             slowdown->start();
-            // The notch down goes at the ScrollViewer's final event at the wall, as in the deterministic check: its wheel
-            // motion up is over, and the list's rest check (which folds rows above at the wall) has not run. Sent a frame
-            // earlier, while that motion still drew its last frames, the ScrollViewer dropped the notch now and then
-            // (CI: the rows moved -0.1, the view back at 0 with no fold, the list's shift 0).
+            // The notch down goes once the ScrollViewer's final event at the wall was seen (polled): its wheel motion up is
+            // over by then. The list folds rows above the wall in its own handler of that event, so a fold may have run
+            // already. Sent while that motion still drew its last frames, the notch was lost now and then (CI: the rows
+            // moved -0.1, the view back at 0 with no fold, the list's shift 0), which this check no longer exercises.
             if (auto* list = listOfCount(302)) {
               std::weak_ptr<WallReversal> weak = seen;
               seen->changed = list->native().scroller.ViewChanged(winrt::auto_revoke, [weak](auto&&, winrt::Microsoft::UI::Xaml::Controls::ScrollViewerViewChangedEventArgs const& args) {
