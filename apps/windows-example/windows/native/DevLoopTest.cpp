@@ -1215,6 +1215,10 @@ private:
         {"http://010.0.0.1:8081", std::nullopt},
         {"http://a<b", std::nullopt},
         {"http://dev.example", "http://dev.example"},
+        {"http://127.0.0.1:8081/a@b/", "http://127.0.0.1:8081/a%40b"},
+        {"http://[::1]:8081/@x", "http://[::1]:8081/%40x"},
+        {"http://127.0.0.1:8081/a%40b", "http://127.0.0.1:8081/a%40b"},
+        {"http://admin:1234/Kq7zXv9w@host:7000", "http://admin:1234/Kq7zXv9w%40host:7000"},
     };
     std::string wrong;
     for (const auto& [input, expected] : cases) {
@@ -1411,6 +1415,10 @@ private:
         {"admin://Kq7zXv9w/x@127.0.0.1:7000", "***@127.0.0.1:7000", "127.0.0.1:7000"},
         {"HTTPS://user:secret@127.0.0.1:7000", "HTTPS://***@127.0.0.1:7000", "HTTPS://127.0.0.1:7000"},
         {"ftp://user:secret@127.0.0.1:7000", "***@127.0.0.1:7000", "127.0.0.1:7000"},
+        // A %40 counts as an @: serverURL stores an @ in the path as one, and the path may be a password.
+        {"http://admin:1234/Kq7zXv9w%40host:7000", "http://admin:1234/***", "http://admin:1234"},
+        {"http://127.0.0.1:8081/a%40b", "http://127.0.0.1:8081/***", "http://127.0.0.1:8081"},
+        {"http://user:secret%40127.0.0.1:7000", "http://***%40127.0.0.1:7000", "http://127.0.0.1:7000"},
     };
     std::string wrong;
     for (const auto& [input, redacted, bare] : cases) {
@@ -1418,6 +1426,18 @@ private:
       const std::string gotBare = dev::serverURLWithoutUserInfo(input);
       if (gotRedacted != redacted || gotBare != bare) {
         wrong += (wrong.empty() ? "" : "; ") + input + " -> " + gotRedacted + " / " + gotBare;
+      }
+    }
+    // Accepted addresses with an @ in the path, as the status and the dev menu name them once stored (serverURL).
+    const std::vector<std::pair<std::string, std::string>> stored = {
+        {"http://admin:1234/Kq7zXv9w@host:7000", "http://admin:1234/***"},
+        {"http://127.0.0.1:8081/a@b/", "http://127.0.0.1:8081/***"},
+    };
+    for (const auto& [typed, shown] : stored) {
+      const auto url = dev::serverURL(typed);
+      const std::string got = url.has_value() ? dev::redactedServerURL(*url) : std::string("refused");
+      if (got != shown) {
+        wrong += (wrong.empty() ? "" : "; ") + typed + " stored, shown as " + got;
       }
     }
     static const std::wstring typed = L"http://someone:Kq7zXv9w@127.0.0.1:1";
@@ -1431,7 +1451,7 @@ private:
           const bool set = Uia::setValue(*field, typed);
           return {set && Uia::invoke(*connect), set ? "typed and Connect invoked" : "the URL field takes no value"};
         },
-        [this, done, wrong, count = cases.size()](Seen typedSeen) {
+        [this, done, wrong, count = cases.size() + stored.size()](Seen typedSeen) {
           until(
               [](Uia& uia) -> Seen {
                 auto error = uia.byId(L"DevLauncherError");

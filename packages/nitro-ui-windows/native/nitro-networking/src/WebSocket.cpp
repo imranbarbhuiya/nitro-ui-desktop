@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <deque>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -576,7 +577,8 @@ namespace detail {
 
   void Transport::sendUntilClosed() {
     for (;;) {
-      std::pair<Outgoing, Promise<void>> item{Outgoing{}, Promise<void>::pending()};
+      // Empty until a message is taken: a placeholder promise would be destroyed pending, which Nitro logs as dangling.
+      std::optional<std::pair<Outgoing, Promise<void>>> item;
       bool sayGoodbye = false;
       {
         std::unique_lock lock(_mutex);
@@ -612,7 +614,7 @@ namespace detail {
         }
         break;
       }
-      auto& [message, promise] = item;
+      auto& [message, promise] = *item;
       const DWORD error = onSocket([&](HINTERNET handle) {
         return WinHttpWebSocketSend(handle,
                                     message.binary ? WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE : WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,

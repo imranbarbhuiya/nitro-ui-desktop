@@ -21,16 +21,19 @@ struct HttpResult {
 };
 
 /**
- An http or https URL with a host, lowercase scheme, without a trailing slash, as the launcher stores it; nullopt
+ An http or https URL with a host, lowercase scheme, without a trailing slash and with an `@` in its path as `%40`, as
+ the launcher stores, shows and copies it; nullopt
  otherwise, and for one with a user name or password, a query or a fragment, a backslash, a space or a control
  character, or a port that is not 1 to 5 digits up to 65535. An address without a scheme is http.
  */
 std::optional<std::string> serverURL(const std::string& input);
 /**
  `input` to show, with what may be its user name and password as `***`, by the rule `run` follows (redactServerURL in
- runApp.ts): the text after a scheme at the start (or a leading `//`, or from the start) up to the last `@`; or, when
- that `@` comes after a `/`, `?` or `#` that ends a plain host and port, everything after that delimiter
- (`http://127.0.0.1:1/***`). Every message that names a server address prints it through this.
+ runApp.ts): the text after a scheme at the start (or a leading `//`, or from the start) up to the last `@` or `%40`;
+ or, when that `@` comes after a `/`, `?` or `#` that ends a plain host and port, everything after that delimiter
+ (`http://127.0.0.1:1/***`). Every message that names a server address prints it through this. A `%40` counts as an
+ `@` because serverURL stores an `@` in the path as one: `http://admin:1234/secret@host:7000` is stored as
+ `http://admin:1234/secret%40host:7000` and still shows as `http://admin:1234/***`.
  */
 std::string redactedServerURL(const std::string& input);
 /** `input` without what `redactedServerURL` hides: for the launcher's address box (its host and port, after a host). */

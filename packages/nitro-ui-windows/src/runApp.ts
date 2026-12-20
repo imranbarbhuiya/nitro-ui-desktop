@@ -40,7 +40,8 @@ export function effectiveServerURL(serverURL: string | undefined, env: Record<st
  * a trailing slash. Without a scheme it is http, as the app reads it (`127.0.0.1:8081`). Not one with a user name or
  * password (`http://127.0.0.1:8081@other.example` is other.example), a query or a fragment, even an empty one: the app
  * joins its scripts' paths to the address. Nor one with a backslash, a space or a control character anywhere, which
- * `new URL` would read as something else (`http:\\127.0.0.1` as `http://127.0.0.1`), nor a host validHost refuses.
+ * `new URL` would read as something else (`http:\\127.0.0.1` as `http://127.0.0.1`), nor a host validHost refuses. An `@`
+ * in the path comes back as `%40`.
  */
 export function parseServerURL(serverURL: string): URL {
   const shown = redactServerURL(serverURL)
@@ -66,6 +67,9 @@ export function parseServerURL(serverURL: string): URL {
     throw invalid()
   }
   if (url.hostname === '' || url.username !== '' || url.password !== '') throw invalid()
+  // An @ in the path as %40, as the app stores it: one form to store, pass and copy. redactServerURL takes %40 for an @,
+  // so a path that may be a password (`http://admin:1234/secret@host:7000`) is still hidden when printed.
+  url.pathname = url.pathname.replaceAll('@', '%40')
   return url
 }
 
@@ -80,7 +84,8 @@ const PLAIN_AUTHORITY = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?$/
 /**
  * `serverURL` to print, with whatever may be a user name and password as `***`: `http://user:secret@host:7000` shows
  * as `http://***@host:7000`. What may hold them is the text after `http://` or `https://` at the start (or a leading `//`, or from the
- * start when there is neither) up to the last `@`.
+ * start when there is neither) up to the last `@`. A `%40` counts as an `@`: parseServerURL and the app store an `@` in
+ * the path as one, and `http://admin:1234/secret@host:7000` must still print as `http://admin:1234/***`.
  * - With no `@` there, the address is printed as it is.
  * - An `@` before the first `/`, `?` or `#` is in the authority: everything before it goes.
  * - An `@` after one, when the text before that delimiter is a plain host and port: the host, the port and the
@@ -94,7 +99,7 @@ const PLAIN_AUTHORITY = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+)(:\d{1,5})?$/
 export function redactServerURL(serverURL: string): string {
   const prefix = SCHEME_PREFIX.exec(serverURL)?.[0] ?? (serverURL.startsWith('//') ? '//' : '')
   const rest = serverURL.slice(prefix.length)
-  const at = rest.lastIndexOf('@')
+  const at = Math.max(rest.lastIndexOf('@'), rest.lastIndexOf('%40'))
   if (at === -1) return serverURL
   const delimiter = rest.search(/[/?#]/)
   if (delimiter !== -1 && delimiter < at && PLAIN_AUTHORITY.test(rest.slice(0, delimiter))) return `${prefix}${rest.slice(0, delimiter + 1)}***`
@@ -127,6 +132,34 @@ export function serverFileURL(serverURL: string, path: string): URL {
  */
 export function normalizedServerURL(serverURL: string): string {
   return parseServerURL(serverURL).href.replace(/\/+$/, '')
+}
+
+/** A scheme or a port: what makes an argument read as a dev server address given without --server. */
+const ADDRESS_LIKE = /^[a-z][a-z0-9+.-]*:\/\/|:\d/i
+
+/**
+ * The error for arguments a command does not take, each printed redacted (redactServerURL). For run and windows, one that
+ * reads as a dev server address given without --server adds how to pass it: with the command, the address as `run`
+ * would take it (normalizedServerURL), when `run` takes it and it has no `@` or `%40` (which may end a user name and
+ * password, or a password in the path: `http://admin:1234/secret@host:7000`); else without one.
+ */
+export function unexpectedArguments(command: string, extra: readonly string[]): string {
+  let address: string | undefined
+  const shown = extra.map((argument) => {
+    if (ADDRESS_LIKE.test(argument) && !/@|%40/.test(argument)) {
+      try {
+        address ??= normalizedServerURL(argument)
+      } catch {
+        // Refused by run: no command to suggest.
+      }
+    }
+    return redactServerURL(argument)
+  })
+  const message = `Unexpected argument for ${command}: ${shown.join(' ')}.`
+  if ((command !== 'run' && command !== 'windows') || !extra.some((argument) => ADDRESS_LIKE.test(argument))) return message
+  return address === undefined
+    ? `${message} A dev server address goes after --server.`
+    : `${message} A dev server address goes after --server: \`nitro-ui-windows ${command} --server ${address}\`.`
 }
 
 /**

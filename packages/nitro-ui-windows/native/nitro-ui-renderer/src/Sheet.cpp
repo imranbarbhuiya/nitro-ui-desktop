@@ -34,6 +34,8 @@ constexpr double kCloseSeconds = 0.2;
 constexpr double kTopGap = 24;
 /** The widest a sheet gets, about an iPad form sheet. */
 constexpr double kMaxWidth = 720;
+/** The sheet's border (kMarkup's BorderThickness), on every side but the bottom. */
+constexpr double kBorderWidth = 1;
 
 void report() {
   GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
@@ -220,16 +222,21 @@ void SheetHost::layout() {
   }
   const double fraction = std::clamp(_options.detent.value_or(1.0), 0.1, 1.0);
   const double sheetHeight = std::max(std::min(120.0, height), std::min(height - kTopGap, std::round(height * fraction)));
-  _sheet.Width(std::max(0.0, std::min(width, kMaxWidth)));
+  const double sheetWidth = std::max(0.0, std::min(width, kMaxWidth));
+  _sheet.Width(sheetWidth);
   _sheet.Height(std::max(0.0, sheetHeight));
+  // As a view's (WinView::applyCornerRadius): at most half the sheet's shorter side, less half its border, which WinUI
+  // draws that much further out. WinUI on its own scales the corners down per side, which flattens a large radius
+  // (`sheetCornerRadius: 9999`) into a curve along the whole top edge. Applied at every size the sheet takes.
+  const double limit = std::min(sheetWidth, sheetHeight) / 2 - kBorderWidth / 2;
+  const double radius = std::clamp(_options.cornerRadius.value_or(8), 0.0, std::max(0.0, limit));
+  _sheet.CornerRadius(mux::CornerRadius{radius, radius, 0, 0});
 }
 
 void SheetHost::applyOptions() {
   if (_overlay == nullptr) {
     return;
   }
-  const double radius = _options.cornerRadius.value_or(8);
-  _sheet.CornerRadius(mux::CornerRadius{radius, radius, 0, 0});
   _grabber.Visibility(_options.grabberVisible ? mux::Visibility::Visible : mux::Visibility::Collapsed);
   _header.Visibility(_options.headerShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
   _title.Text(toHString(_options.title));

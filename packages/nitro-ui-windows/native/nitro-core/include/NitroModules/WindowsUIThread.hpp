@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 
@@ -30,5 +31,17 @@ void addRuntimeTeardownHook(std::function<void()> hook);
 
 /** The host: runs every hook from `addRuntimeTeardownHook`. Reports and swallows their exceptions. UI thread. */
 void runRuntimeTeardownHooks();
+
+struct DanglingPromises {
+  /** Every one, those of work a reload or the exit abandons with the runtime (an image decode in flight) included. */
+  size_t all = 0;
+  /** Of those, the `Promise<void>`s (a WebSocket send's). */
+  size_t ofVoid = 0;
+};
+/**
+ How many native promises were destroyed while still pending, in the process: Debug builds count each one Nitro logs
+ ("destroyed while ... pending"). Always 0 in Release builds, which log nothing. For tests.
+ */
+DanglingPromises danglingPromises() noexcept;
 
 } // namespace margelo::nitro::windows

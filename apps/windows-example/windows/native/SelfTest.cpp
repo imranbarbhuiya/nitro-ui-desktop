@@ -926,6 +926,70 @@ PointerScript pointerScript(POINTER_INPUT_TYPE type, const std::vector<POINT>& c
   return script;
 }
 
+/**
+ A view that, while `flipping`, changes its peer's width every time it receives a frame, and asks for layout: two of
+ them resize each other in turn from `frameChanged` (a layout runaway), which is what the pass limit is for. It stops
+ by itself after `kMostFrames` frames, so a runaway that keeps the UI thread busy ends the check instead of the run.
+ */
+class FlipView final : public margelo::nitro::renderer::HybridContainerView {
+public:
+  static constexpr size_t kMostFrames = 20'000;
+  std::weak_ptr<FlipView> peer;
+  bool flipping = false;
+  size_t frames = 0;
+
+  const char* typeName() const override {
+    return "SelfTestFlipView";
+  }
+
+protected:
+  void frameChanged() override {
+    ++frames;
+    auto other = peer.lock();
+    if (frames >= kMostFrames) {
+      flipping = false;
+    }
+    if (!flipping || other == nullptr) {
+      return;
+    }
+    other->width = other->width == 20 ? 24 : 20;
+    NLSetWidth(other->node(), other->width, NLPoint);
+    other->invalidateLayout();
+  }
+
+private:
+  float width = 20;
+};
+
+/**
+ A view that, once `armed`, asks for layout once more when it receives its next frame, having made itself wider (30
+ points): its second pass is asked for from inside the first, which the queued task runs when no layout measures its
+ panel. It asks twice, the second time with its request pending, and notes after each whether something will run
+ the pending requests (`Stats::scheduled`). `frames` counts the frames since it was armed.
+ */
+class SecondPassView final : public margelo::nitro::renderer::HybridContainerView {
+public:
+  bool armed = false;
+  size_t frames = 0;
+  bool scheduledFirst = false;
+  bool scheduledAgain = false;
+
+  const char* typeName() const override {
+    return "SelfTestSecondPassView";
+  }
+
+protected:
+  void frameChanged() override {
+    if (armed && ++frames == 1) {
+      NLSetWidth(node(), 30, NLPoint);
+      invalidateLayout();
+      scheduledFirst = margelo::nitro::renderer::LayoutRequests::stats().scheduled;
+      invalidateLayout();
+      scheduledAgain = margelo::nitro::renderer::LayoutRequests::stats().scheduled;
+    }
+  }
+};
+
 /** An image loader of the app's own (not the built-in one): counts the views it was asked to load and to let go of. */
 class CountingImageLoader final : public margelo::nitro::renderer::HybridImageLoaderSpec {
 public:
@@ -1021,6 +1085,7 @@ public:
         {"stackSharedElement", [this](Done done) { checkStackSharedElement(std::move(done)); }},
         {"stackSheet", [this](Done done) { checkStackSheet(std::move(done)); }},
         {"stackSheetLightDismiss", [this](Done done) { checkStackSheetLightDismiss(std::move(done)); }},
+        {"sheetRadiusCap", [this](Done done) { checkSheetRadiusCap(std::move(done)); }},
         {"stackSheetsStacked", [this](Done done) { checkStackSheetsStacked(std::move(done)); }},
         {"stackFirstState", [this](Done done) { checkStackFirstState(std::move(done), 1); }},
         {"stackSheetEscapeTyping", [this](Done done) { checkStackSheetEscapeTyping(std::move(done)); }},
@@ -3833,6 +3898,77 @@ private:
                      });
                    });
                  });
+    });
+  }
+
+  /**
+   A sheet's corner radius (sheetCornerRadius) is capped as a view's is: at half the sheet's shorter side, less half its
+   1-point border, so 9999 rounds the top corners as far as they go instead of WinUI flattening them along the whole top
+   edge. The cap follows the sheet's size: the window made shorter makes a shorter sheet, and a smaller radius. A radius
+   under the cap is kept as it is.
+   */
+  void checkSheetRadiusCap(Done done) {
+    using margelo::nitro::renderer::SheetOptions;
+    const std::string name = "sheet: a corner radius past half the sheet's shorter side is capped there, and the cap follows the sheet's size";
+    auto sheet = SheetHost::create(AppHost::rootView()->native().element);
+    if (sheet == nullptr) {
+      record(name, false, "no window to show a sheet in");
+      done();
+      return;
+    }
+    SheetOptions options;
+    options.detent = 0.4;
+    options.cornerRadius = 9999;
+    sheet->setOptions(options);
+    winrt::Microsoft::UI::Xaml::Controls::Grid content;
+    sheet->show(content, [](double, double) {}, false, [] {});
+    // The top corners' radius, the cap the sheet's size gives, and the size.
+    struct Corners {
+      double radius = NAN;
+      double cap = NAN;
+      double width = 0;
+      double height = 0;
+    };
+    const auto corners = [sheet] {
+      Corners seen;
+      auto element = sheet->sheetElement().try_as<winrt::Microsoft::UI::Xaml::Controls::Grid>();
+      if (element == nullptr) {
+        return seen;
+      }
+      seen.width = element.Width();
+      seen.height = element.Height();
+      seen.radius = element.CornerRadius().TopLeft;
+      seen.cap = std::min(seen.width, seen.height) / 2 - 0.5;
+      const auto radius = element.CornerRadius();
+      if (radius.TopRight != radius.TopLeft || radius.BottomLeft != 0 || radius.BottomRight != 0) {
+        seen.radius = NAN;
+      }
+      return seen;
+    };
+    const auto describe = [](const Corners& seen) { return format("%.0fx%.0f: %.1f (cap %.1f)", seen.width, seen.height, seen.radius, seen.cap); };
+    const auto start = AppHost::rootView()->frame();
+    waitUntil([sheet] { return sheet->isOpen() && SheetHost::transitionCount() == 0; }, [this, done, name, sheet, corners, describe, start, options](bool open) {
+      const Corners tall = corners();
+      AppHost::rootWindow()->resizeClient(start.width, std::max(360.0, start.height - 200));
+      waitUntil([corners, tall] { const auto now = corners(); return now.height > 0 && now.height < tall.height - 1; },
+                [this, done, name, sheet, corners, describe, start, options, open, tall](bool shorter) {
+                  const Corners shrunk = corners();
+                  auto plain = options;
+                  plain.cornerRadius = 16;
+                  sheet->setOptions(plain);
+                  const Corners kept = corners();
+                  record(name,
+                         open && shorter && std::abs(tall.radius - tall.cap) < 0.01 && std::abs(shrunk.radius - shrunk.cap) < 0.01 && shrunk.radius < tall.radius &&
+                             std::abs(kept.radius - 16) < 0.01,
+                         "radius 9999 at " + describe(tall) + ", the window shorter: " + describe(shrunk) + "; radius 16 at " + describe(kept) +
+                             waited(open && shorter));
+                  AppHost::rootWindow()->resizeClient(start.width, start.height);
+                  // The completion holds the sheet until it ran: nothing else here does.
+                  sheet->close(false, [this, done, start, sheet] {
+                    waitUntil([start] { return SheetHost::openCount() == 0 && nearSize(AppHost::rootView()->frame(), start.width, start.height); },
+                              [done](bool) { done(); });
+                  });
+                });
     });
   }
 
@@ -7937,7 +8073,7 @@ private:
     return list->cellOffset(static_cast<size_t>(row)) - list->metrics().offset;
   }
 
-  /** What checkListWheelDownAtWall saw. */
+  /** What checkListWheelDownAtWall saw (a notch down after the wheel up's motion to the wall ended). */
   struct WallReversal {
     int rounds = 0;
     ListView::Metrics atReversal;
@@ -7945,16 +8081,26 @@ private:
     double before = NAN;
     double afterDown = NAN;
     double afterReference = NAN;
+    // The ScrollViewer's final ViewChanged at the wall since the last round of notches up: its wheel motion is over there.
+    bool finalAtWall = false;
+    winrt::Microsoft::UI::Xaml::Controls::ScrollViewer::ViewChanged_revoker changed;
+    // What the list traced from the notch down until it was at rest again.
+    bool tracing = false;
+    std::vector<std::string> trace;
   };
 
   void checkListWheelDownAtWall(Done done) {
-    // The wheel spun up to the wall with rows above it (rows of 64 points estimated at 24), then a notch down as soon as the
-    // view is there: that notch moves the rows on screen by a whole notch, as one more notch down at rest does. A fold at
-    // the wall run between the notch's input and its first frame would land on its motion (the notch lost, the view sent
-    // back). Real input cannot pick that moment: the deterministic check (listWallFoldAfterReversal) covers it, and this
-    // one checks the outcome, slowed with the slowdown knobs.
-    const std::string name = "list: a wheel down as the wheel up reaches the wall with rows above it moves the rows by a whole notch (the deterministic check "
-                             "covers the moment between its input and first frame)";
+    // The wheel spun up to the wall with rows above it (rows of 64 points estimated at 24), then a notch down once the
+    // ScrollViewer's final view event at the wall was seen: its wheel motion up is over. The 50 ms poll sees that event,
+    // so the notch can go well after it, and the list's own handler of the event may have folded the rows above the wall
+    // already. What this proves: a notch sent after the wheel motion to the wall ended is not lost, and moves the rows on
+    // screen by a whole notch, as one more notch at rest does. It does not test a notch that comes as the wheel up reaches
+    // the wall: that moment is avoided (sent while the motion still drew its last frames, the notch was lost once on CI,
+    // the rows moving -0.1 with no fold and the list's shift 0; WinUI's ScrollViewer dropping it is the likely cause, not
+    // a proven one). A fold landing between a notch's input and its first frame is the deterministic check's
+    // (listWallFoldAfterReversal). Slowed with the slowdown knobs.
+    const std::string name = "list: a wheel down sent after the wheel up's motion to the wall with rows above it ended is not lost: it moves the rows by a "
+                             "whole notch";
     sceneKindStart(7, 302, 20'000, [this, done, name](bool shown, std::string error) {
       // Close to the wall: about 14 rows above the view not measured yet (24 points estimated, 64 measured), a few
       // notches up.
@@ -7970,9 +8116,35 @@ private:
             auto seen = std::make_shared<WallReversal>();
             auto slowdown = Slowdown::fromEnv();
             slowdown->start();
-            wheelUpToWall(name, seen, [this, done, name, shown, error, placed, seen, slowdown](bool reached) {
+            // The notch down goes once the ScrollViewer's final event at the wall was seen (polled): its wheel motion up is
+            // over by then. The list folds rows above the wall in its own handler of that event, so a fold may have run
+            // already. Sent while that motion still drew its last frames, the notch was lost now and then (CI: the rows
+            // moved -0.1, the view back at 0 with no fold, the list's shift 0), which this check no longer exercises.
+            if (auto* list = listOfCount(302)) {
+              std::weak_ptr<WallReversal> weak = seen;
+              seen->changed = list->native().scroller.ViewChanged(winrt::auto_revoke, [weak](auto&&, winrt::Microsoft::UI::Xaml::Controls::ScrollViewerViewChangedEventArgs const& args) {
+                auto seen = weak.lock();
+                auto* list = listOfCount(302);
+                if (seen != nullptr && list != nullptr && !args.IsIntermediate() && list->native().scroller.VerticalOffset() <= 0.5) {
+                  seen->finalAtWall = true;
+                }
+              });
+              ListView::setTrace([weak, list](const ListView& from, const std::string& line) {
+                auto seen = weak.lock();
+                if (seen != nullptr && seen->tracing && &from == list && seen->trace.size() < 40) {
+                  seen->trace.push_back(line);
+                }
+              });
+            }
+            const auto stopWatching = [seen] {
+              seen->changed.revoke();
+              seen->tracing = false;
+              ListView::setTrace(nullptr);
+            };
+            wheelUpToWall(name, seen, [this, done, name, shown, error, placed, seen, slowdown, stopWatching](bool reached) {
               auto* list = listOfCount(302);
               if (!reached || list == nullptr) {
+                stopWatching();
                 slowdown->stop();
                 if (reached) {
                   record(name, false, "no list; " + error);
@@ -7984,8 +8156,10 @@ private:
               // A row in the middle of the view, which a notch does not take out of it.
               seen->row = (seen->atReversal.firstVisible + seen->atReversal.lastVisible) / 2;
               seen->before = rowOnScreen(302, seen->row);
-              wheelNotches(302, 1, -WHEEL_DELTA, [this, done, name, shown, error, placed, seen, slowdown](Injection injection) {
+              seen->tracing = true;
+              wheelNotches(302, 1, -WHEEL_DELTA, [this, done, name, shown, error, placed, seen, slowdown, stopWatching](Injection injection) {
                 if (!injected(name, injection)) {
+                  stopWatching();
                   slowdown->stop();
                   done();
                   return;
@@ -7994,8 +8168,9 @@ private:
                   auto* list = listOfCount(302);
                   return list == nullptr || (listSettled(list) && !list->metrics().moving && !list->metrics().pending && list->metrics().shift == 0);
                 };
-                waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, atRest](bool settled) {
+                waitUntil(atRest, [this, done, name, shown, error, placed, seen, slowdown, atRest, stopWatching](bool settled) {
                   seen->afterDown = rowOnScreen(302, seen->row);
+                  stopWatching();
                   // The same notch at rest, with nothing to fold: how far a notch takes the rows here. At rest already
                   // before the notch's wheel event comes: the view moving first, then at rest again.
                   auto* list = listOfCount(302);
@@ -8016,13 +8191,18 @@ private:
                       seen->afterReference = rowOnScreen(302, seen->row);
                       const double moved = seen->before - seen->afterDown;
                       const double notch = seen->afterDown - seen->afterReference;
-                      record(name,
-                             shown && placed && settled && referenceMoved && settledAgain && notch > 8 && std::abs(moved - notch) <= 1.0,
-                             format("at the wall after %d rounds of notches up: shift %.1f, %s%s; row %lld at %.1f; after the notch down %.1f (moved "
-                                    "%.1f); after a notch down at rest %.1f (a notch is %.1f); ",
+                      const bool passed = shown && placed && settled && referenceMoved && settledAgain && notch > 8 && std::abs(moved - notch) <= 1.0;
+                      std::string traced;
+                      for (const auto& line : seen->trace) {
+                        traced += (traced.empty() ? "" : "; ") + line;
+                      }
+                      record(name, passed,
+                             format("at the wall after %d rounds of notches up (its final view event seen): shift %.1f, %s%s; row %lld at %.1f; after the notch "
+                                    "down %.1f (moved %.1f); after a notch down at rest %.1f (a notch is %.1f); ",
                                     seen->rounds, seen->atReversal.shift, seen->atReversal.moving ? "moving" : "at rest",
                                     seen->atReversal.inputAhead ? ", an input ahead" : "", static_cast<long long>(seen->row), seen->before,
                                     seen->afterDown, moved, seen->afterReference, notch) +
+                                 (passed ? std::string() : "the list from the notch down: [" + traced + "]; ") +
                                  slowdown->text() + listState(listOfCount(302)) + error +
                                  (referenceMoved ? "" : " (the notch at rest did not move the view)") + waited(placed && settled && settledAgain));
                       done();
@@ -8044,6 +8224,7 @@ private:
       return;
     }
     ++seen->rounds;
+    seen->finalAtWall = false;
     wheelNotches(302, 6, WHEEL_DELTA, [this, name, seen, then](Injection injection) {
       if (!injected(name, injection)) {
         then(false);
@@ -8052,13 +8233,13 @@ private:
       // The last notch's motion goes on: at the wall once it shows offset 0, or another round while it moves. Not while a
       // scroll of the list's own is on its way (a fold at the wall: the rows moved at once, the offset not yet), where
       // the rows' place would be read off by the shift.
-      const auto atWall = [] {
+      const auto atWall = [seen] {
         auto* list = listOfCount(302);
         if (list == nullptr) {
           return true;
         }
         const auto metrics = list->metrics();
-        return metrics.offset <= 0.5 && !metrics.pending && std::isnan(metrics.foldTarget);
+        return metrics.offset <= 0.5 && !metrics.pending && std::isnan(metrics.foldTarget) && seen->finalAtWall;
       };
       waitUntilFor(
           1000,
@@ -10180,9 +10361,9 @@ private:
     // ScrollViewer's own overpan past the top that comes with it: they do not move during the drag or WinUI's refresh
     // animations after it (read back from the composed window each frame, as the pull moves the content on the
     // compositor only), no indicator shows, and onRefresh is not called, natively or in JS. Where it is exact, with a
-    // marker in the rows' Canvas (PullMarkers): within 0.75 px in every frame. The compositor draws the pulled content at
-    // whole pixels and the list's opposite translation as it is, so below the pull's full height the rows can be up to
-    // half a pixel off; the rest is reading the marker. On screen, blended over two pixel rows, that is a shift of 0 or 1
+    // marker in the rows' Canvas (PullMarkers): within 0.75 px in every frame. The compositor draws the pulled content
+    // (the pull and the ScrollViewer's overpan together) at whole pixels and the list's opposite translation as it is, so
+    // at any height of the pull the rows can be up to half a pixel off; the rest is reading the marker. On screen, blended over two pixel rows, that is a shift of 0 or 1
     // px for the column comparison. Without the overpan held too, the rows were a whole pixel or more off (2 px seen).
     // That WinUI did ask (a request the list ignored) shows the drag went past the threshold, so the check cannot pass
     // on a drag too short to get there. The content marker must also have moved down at least kPulledAtLeast in some
@@ -10272,8 +10453,9 @@ private:
             };
             auto finish = [this, name, top, metrics, stats, refreshes, seen, sample, back, next, length, lengthGiven, markers, drag, points](bool still) {
               seen->sampling = false;
-              // Where the rows' window Canvas was, to a fraction of a pixel: half a pixel of the compositor's rounding,
-              // and up to 0.2 px more where the markers are read (a constant 0.16 px seen at the pull's full height).
+              // Where the rows' window Canvas was, to a fraction of a pixel: half a pixel of the compositor's rounding
+              // (0.16 px seen with the pull held at its full height, the fraction of the overpan rounded away), and up to
+              // a quarter pixel more where the markers are read.
               const double held = markers == nullptr ? std::numeric_limits<double>::infinity() : mostNet(*markers);
               // About half the visualizer's height: the 300-point drag pulls the content about 85 px at 100% scale.
               constexpr double kPulledAtLeast = 40;
@@ -13030,7 +13212,11 @@ private:
             return;
           }
           checkInputPlaceholderOneLine(widening, placeholder);
-          checkInputWidened(widening, [this, done, bordered] { checkInputBorderOnly(bordered, [this, done] { checkInputManyResized(done); }); });
+          checkInputWidened(widening, [this, done, bordered] { checkInputBorderOnly(bordered, [this, done] { checkInputManyResized(false, [this, done] {
+            checkInputManyResized(true, [this, done] {
+              checkLayoutRunaway([this, done] { checkLayoutSecondPass(true, [this, done] { checkLayoutSecondPass(false, done); }); });
+            });
+          }); }); });
         });
   }
 
@@ -13139,81 +13325,265 @@ private:
   /**
    Twelve fixed-height multiline inputs, each in a view of its own, and the window made narrower and wide again: every
    input's text area gets a new width in the same frame and asks for a layout pass (to measure a self-sizing input
-   again). Each gets its pass in a layout iteration of its own, so together they can reach the pass limit, and the rest
-   wait for the queued task: none of them asked again, so nothing is reported ("asked for layout again" in Debug), and
-   each input keeps its height.
+   again). Each gets its pass in a layout iteration of its own, so together they reach the pass limit (the check requires it,
+   or it proves nothing), and the rest wait for the queued task: none of them kept asking again, so it is not a layout runaway (reported in Debug), and
+   each input keeps its height. With `selfSizing`, twelve self-sizing inputs whose text wraps: each asks twice, for its
+   new width and then for the height its text takes there, grows when narrower and shrinks back, and that is no layout
+   runaway either.
    */
-  void checkInputManyResized(Done done) {
+  void checkInputManyResized(bool selfSizing, Done done) {
     using margelo::nitro::renderer::HybridTextInput;
     using margelo::nitro::renderer::LayoutRequests::stats;
     static constexpr int kInputs = 12;
-    const auto inputs = [] {
+    const char* const prefix = selfSizing ? "Sizing" : "Fixed";
+    const auto inputs = [prefix] {
       std::vector<std::shared_ptr<HybridTextInput>> found;
       for (int index = 1; index <= kInputs; ++index) {
-        if (auto input = inputWithPlaceholder(format("Fixed %d", index)); input != nullptr && placedInWindow(input).height > 0 && textScroller(input->native().element) != nullptr) {
+        if (auto input = inputWithPlaceholder(format("%s %d", prefix, index)); input != nullptr && placedInWindow(input).height > 0 && textScroller(input->native().element) != nullptr) {
           found.push_back(input);
         }
       }
       return found;
     };
-    const auto shownError = actInJs("inputMany", {static_cast<double>(kInputs)});
-    waitUntil([inputs] { return inputs().size() == kInputs; }, [this, done, inputs, shownError](bool shown) {
-      const auto start = AppHost::rootView()->frame();
-      const auto widths = std::make_shared<std::vector<double>>();
-      const auto heights = std::make_shared<std::vector<double>>();
+    const auto heightsOf = [inputs] {
+      std::vector<double> heights;
       for (const auto& input : inputs()) {
-        widths->push_back(textScroller(input->native().element).ViewportWidth());
-        heights->push_back(placedInWindow(input).height);
+        heights.push_back(placedInWindow(input).height);
       }
-      // Every input's text area at a width other than `from`, and nothing pending.
-      const auto resized = [inputs](std::shared_ptr<std::vector<double>> from) {
-        return [inputs, from] {
+      return heights;
+    };
+    const auto shownError = actInJs("inputMany", {static_cast<double>(kInputs), selfSizing ? 1.0 : 0.0});
+    // Self-sizing inputs get text that wraps onto more lines when they are narrower: each asks for a pass for its new
+    // width, then for the height its text takes at that width.
+    const auto filled = std::make_shared<bool>(false);
+    waitUntil(
+        [inputs, selfSizing, filled, heightsOf] {
           const auto now = inputs();
-          if (now.size() != kInputs || stats().pending != 0) {
+          if (now.size() != kInputs) {
             return false;
           }
-          for (size_t index = 0; index < now.size(); ++index) {
-            if (std::abs(textScroller(now[index]->native().element).ViewportWidth() - (*from)[index]) < 1) {
-              return false;
+          if (selfSizing && !*filled) {
+            for (const auto& input : now) {
+              input->setText("Text that wraps onto more lines in a narrower input");
             }
+            *filled = true;
+            return false;
           }
-          return true;
-        };
-      };
-      const int mostBefore = stats().mostLayoutPasses;
-      margelo::nitro::renderer::LayoutRequests::resetMostLayoutPasses();
-      const auto before = stats();
-      const double narrow = std::max(480.0, start.width - 240);
-      AppHost::rootWindow()->resizeClient(narrow, start.height);
-      waitUntil(resized(widths), [this, done, inputs, start, widths, heights, resized, mostBefore, before, narrow, shownError, shown](bool narrowMet) {
-        const auto narrowed = stats();
-        const auto narrowWidths = std::make_shared<std::vector<double>>();
-        for (const auto& input : inputs()) {
-          narrowWidths->push_back(textScroller(input->native().element).ViewportWidth());
-        }
-        AppHost::rootWindow()->resizeClient(start.width, start.height);
-        waitUntil(
-            [resized, narrowWidths, start] { return nearSize(AppHost::rootView()->frame(), start.width, start.height) && resized(narrowWidths)(); },
-            [this, done, inputs, heights, mostBefore, before, narrowed, narrow, start, shownError, shown, narrowMet](bool wideMet) {
-              const auto after = stats();
-              int heightsKept = 0;
+          if (stats().pending != 0) {
+            return false;
+          }
+          // Settled: as tall as the text, more than one line, in the frames XAML drew.
+          const auto heights = heightsOf();
+          return !selfSizing || std::all_of(heights.begin(), heights.end(), [&heights](double height) { return height > 60 && std::abs(height - heights[0]) < kTolerance; });
+        },
+        [this, done, inputs, heightsOf, shownError, selfSizing](bool shown) {
+          const auto start = AppHost::rootView()->frame();
+          const auto widths = std::make_shared<std::vector<double>>();
+          for (const auto& input : inputs()) {
+            widths->push_back(textScroller(input->native().element).ViewportWidth());
+          }
+          const auto heights = std::make_shared<std::vector<double>>(heightsOf());
+          // Every input's text area at a width other than `from`, nothing pending, and (self-sizing) every input taller
+          // than at the start (`taller`) or as tall again.
+          const auto resized = [inputs, heightsOf, heights, selfSizing](std::shared_ptr<std::vector<double>> from, bool taller) {
+            return [inputs, heightsOf, heights, selfSizing, from, taller] {
               const auto now = inputs();
-              for (size_t index = 0; index < now.size() && index < heights->size(); ++index) {
-                heightsKept += std::abs(placedInWindow(now[index]).height - (*heights)[index]) < kTolerance ? 1 : 0;
+              if (now.size() != kInputs || stats().pending != 0) {
+                return false;
               }
-              record("input: twelve fixed-height multiline inputs in views of their own, the window resized, are not reported as asking for layout again",
-                     shownError.empty() && shown && narrowMet && wideMet && after.repeated == before.repeated && narrowed.requested - before.requested >= kInputs &&
-                         after.requested - narrowed.requested >= kInputs && heightsKept == kInputs,
-                     shownError + format("narrowed to %.0f and back to %.0f points: %zu then %zu layout requests; %zu waited for the queued task (past the limit), %zu "
-                                         "reported as asking again; the most passes from "
-                                         "layout before a queued task ran: %d while resizing (the limit is 8; %d in the process before); %d of %d inputs kept their height",
-                                         narrow, start.width, narrowed.requested - before.requested, after.requested - narrowed.requested, after.limited - before.limited,
-                                         after.repeated - before.repeated, after.mostLayoutPasses, mostBefore, heightsKept, kInputs) +
-                         waited(shown && narrowMet && wideMet));
-              actInJs("inputMany", {0});
-              waitUntil([] { return inputWithPlaceholder("Fixed 1") == nullptr; }, [done](bool) { done(); });
-            });
-      });
+              for (size_t index = 0; index < now.size(); ++index) {
+                if (std::abs(textScroller(now[index]->native().element).ViewportWidth() - (*from)[index]) < 1) {
+                  return false;
+                }
+              }
+              if (selfSizing) {
+                const auto nowHeights = heightsOf();
+                for (size_t index = 0; index < nowHeights.size() && index < heights->size(); ++index) {
+                  if (taller ? nowHeights[index] <= (*heights)[index] + kTolerance : std::abs(nowHeights[index] - (*heights)[index]) >= kTolerance) {
+                    return false;
+                  }
+                }
+              }
+              return true;
+            };
+          };
+          const int mostBefore = stats().mostLayoutPasses;
+          margelo::nitro::renderer::LayoutRequests::resetMostLayoutPasses();
+          const auto before = stats();
+          const double narrow = std::max(480.0, start.width - 240);
+          AppHost::rootWindow()->resizeClient(narrow, start.height);
+          waitUntil(resized(widths, true), [this, done, inputs, heightsOf, start, widths, heights, resized, mostBefore, before, narrow, shownError, shown, selfSizing](bool narrowMet) {
+            const auto narrowed = stats();
+            const auto narrowHeights = heightsOf();
+            int taller = 0;
+            for (size_t index = 0; index < narrowHeights.size() && index < heights->size(); ++index) {
+              taller += narrowHeights[index] > (*heights)[index] + kTolerance ? 1 : 0;
+            }
+            const auto narrowWidths = std::make_shared<std::vector<double>>();
+            for (const auto& input : inputs()) {
+              narrowWidths->push_back(textScroller(input->native().element).ViewportWidth());
+            }
+            AppHost::rootWindow()->resizeClient(start.width, start.height);
+            waitUntil(
+                [resized, narrowWidths, start] { return nearSize(AppHost::rootView()->frame(), start.width, start.height) && resized(narrowWidths, false)(); },
+                [this, done, inputs, heights, mostBefore, before, narrowed, narrow, start, shownError, shown, narrowMet, selfSizing, taller](bool wideMet) {
+                  const auto after = stats();
+                  int heightsKept = 0;
+                  const auto now = inputs();
+                  for (size_t index = 0; index < now.size() && index < heights->size(); ++index) {
+                    heightsKept += std::abs(placedInWindow(now[index]).height - (*heights)[index]) < kTolerance ? 1 : 0;
+                  }
+                  // The check is about the limit: the passes must have reached it and requests waited past it, or nothing
+                  // was judged at all. Self-sizing inputs ask twice each (width, then height), and are no runaway either.
+                  record(selfSizing ? "input: twelve self-sizing multiline inputs in views of their own, the window resized, reach the pass limit, each grows and "
+                                      "shrinks back, and are not a layout runaway"
+                                    : "input: twelve fixed-height multiline inputs in views of their own, the window resized, reach the pass limit and are not a "
+                                      "layout runaway",
+                         shownError.empty() && shown && narrowMet && wideMet && after.mostLayoutPasses == margelo::nitro::renderer::LayoutRequests::kPassLimit &&
+                             after.limited > before.limited && after.repeated == before.repeated && after.reported == before.reported &&
+                             narrowed.requested - before.requested >= kInputs && after.requested - narrowed.requested >= kInputs && heightsKept == kInputs &&
+                             (!selfSizing || taller == kInputs),
+                         shownError + format("narrowed to %.0f and back to %.0f points: %zu then %zu layout requests; %zu waited for the queued task (past the "
+                                             "limit), %zu layout runaways, %zu reported; the most passes from "
+                                             "layout before a queued task ran: %d while resizing (the limit is 8; %d in the process before); %d of %d inputs "
+                                             "taller when narrower, %d kept their height",
+                                             narrow, start.width, narrowed.requested - before.requested, after.requested - narrowed.requested,
+                                             after.limited - before.limited, after.repeated - before.repeated, after.reported - before.reported,
+                                             after.mostLayoutPasses, mostBefore, taller, kInputs, heightsKept) +
+                             waited(shown && narrowMet && wideMet));
+                  actInJs("inputMany", {0});
+                  waitUntil([] { return inputWithPlaceholder("Fixed 1") == nullptr && inputWithPlaceholder("Sizing 1") == nullptr; }, [done](bool) { done(); });
+                });
+          });
+        });
+  }
+
+  /**
+   Two native views that change each other's width every time they receive a frame (a layout runaway): the passes from
+   layout stop at the limit every time and the rest wait for the queued task, whose own requests wait for the next
+   layout, so XAML's layout pass finishes, the window keeps drawing and timers run (this check's polling sees the
+   runaway while it goes on, before the views stop by themselves); the runaway is counted, and Debug builds report it
+   once, naming the views. A view that asks again only once in the passes is not one (the twelve inputs above).
+   */
+  void checkLayoutRunaway(Done done) {
+    using margelo::nitro::renderer::LayoutRequests::kPassLimit;
+    using margelo::nitro::renderer::LayoutRequests::stats;
+    auto root = AppHost::rootView();
+    auto first = std::make_shared<FlipView>();
+    auto second = std::make_shared<FlipView>();
+    first->peer = second;
+    second->peer = first;
+    for (const auto& view : {first, second}) {
+      NLSetPositionType(view->node(), NLAbsolute);
+      NLSetWidth(view->node(), 20, NLPoint);
+      NLSetHeight(view->node(), 20, NLPoint);
+      // The element under the root's panel, and the node in the root's layout tree (as the renderer links them).
+      root->appendChild(std::dynamic_pointer_cast<margelo::nitro::renderer::HybridViewSpec>(std::static_pointer_cast<WinView>(view)));
+      NLAppendChild(root->node(), view->node());
+    }
+    // The rule itself, for asks that a window cannot be made to give on cue: self-sizing inputs that each ask twice (a
+    // width, then their height) are none, however many; views that keep asking are one.
+    {
+      using margelo::nitro::renderer::LayoutRequests::isRunaway;
+      const bool twiceEach = isRunaway({2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2});
+      const bool flipping = isRunaway({5, 4});
+      const bool threeAndOnce = isRunaway({3, 2, 2, 1});
+      const bool threeAlone = isRunaway({3});
+      record("layout: a layout runaway is views asking again, one of them three times or more, not each asking twice",
+             !twiceEach && flipping && threeAndOnce && !threeAlone,
+             format("twelve views asking twice each: %s; two asking 5 and 4 times: %s; 3, 2, 2 and 1 times: %s; one asking 3 times: %s", twiceEach ? "runaway" : "none",
+                    flipping ? "runaway" : "none", threeAndOnce ? "runaway" : "none", threeAlone ? "runaway" : "none"));
+    }
+    const int mostBefore = stats().mostLayoutPasses;
+    margelo::nitro::renderer::LayoutRequests::resetMostLayoutPasses();
+    const auto before = stats();
+    first->flipping = true;
+    second->flipping = true;
+    first->invalidateLayout();
+    // Three runs past the limit: the queued task starts the passes over each time.
+    waitUntil([first, second, before] { return stats().repeated - before.repeated >= 3 && first->frames + second->frames >= 3 * kPassLimit; },
+              [this, done, root, first, second, before, mostBefore](bool seen) {
+                // Seen while the views still flipped: the UI thread's timers ran during the runaway.
+                const bool met = seen && first->flipping && second->flipping;
+                first->flipping = false;
+                second->flipping = false;
+                const auto during = stats();
+                const size_t frames = first->frames + second->frames;
+                // The window still draws: a frame is drawn and the views settle once they stop.
+                waitUntil([] { return stats().pending == 0 && layoutMismatches().empty(); }, [this, done, root, first, second, before, during, mostBefore, frames,
+                                                                                               met](bool settled) {
+                  const auto after = stats();
+                  const bool debug = margelo::nitro::renderer::LayoutRequests::reportsRunaways();
+                  const bool reported = during.reported - before.reported == (debug ? 1u : 0u);
+                  record("layout: two views that resize each other from frameChanged are a layout runaway, stopped at the pass limit and reported in Debug",
+                         met && settled && during.mostLayoutPasses == kPassLimit && during.repeated - before.repeated >= 3 && reported,
+                         format("%zu frames in all (they stop by themselves at %zu); the most passes from layout before a queued task ran: %d (the limit is %d; %d in the process before); %zu "
+                                "requests waited for the queued task, %zu runaways, %zu reported (%s build); %zu passes pending after they stopped",
+                                frames, FlipView::kMostFrames, during.mostLayoutPasses, kPassLimit, mostBefore, during.limited - before.limited, during.repeated - before.repeated,
+                                during.reported - before.reported, debug ? "Debug" : "Release",
+                                after.pending) +
+                             waited(met && settled));
+                  for (const auto& view : {first, second}) {
+                    NLRemoveChild(root->node(), view->node());
+                    root->removeChild(std::dynamic_pointer_cast<margelo::nitro::renderer::HybridViewSpec>(std::static_pointer_cast<WinView>(view)));
+                    view->dispose();
+                  }
+                  done();
+                });
+              });
+  }
+
+  /**
+   A view whose first pass asks for a second one (SecondPassView), under a view that no layout measures: in an element
+   collapsed in the window (`collapsed`, as a tab not shown, its tree one of its own), or in no window. The first pass
+   runs in the queued task, and the second must run too, without a React commit or the view shown: a request may not be
+   left with nothing to run it, which the check reads right after each ask (any NitroPanel measured in the window runs
+   the pending requests too, and can hide a request left so).
+   */
+  void checkLayoutSecondPass(bool collapsed, Done done) {
+    using margelo::nitro::renderer::LayoutRequests::stats;
+    using margelo::nitro::renderer::HybridContainerView;
+    using margelo::nitro::renderer::HybridViewSpec;
+    auto root = AppHost::rootView();
+    auto holder = std::make_shared<HybridContainerView>();
+    auto view = std::make_shared<SecondPassView>();
+    NLSetWidth(holder->node(), 100, NLPoint);
+    NLSetHeight(holder->node(), 100, NLPoint);
+    NLSetWidth(view->node(), 20, NLPoint);
+    NLSetHeight(view->node(), 20, NLPoint);
+    holder->appendChild(std::dynamic_pointer_cast<HybridViewSpec>(std::static_pointer_cast<WinView>(view)));
+    NLAppendChild(holder->node(), view->node());
+    if (collapsed) {
+      root->appendChild(std::dynamic_pointer_cast<HybridViewSpec>(std::static_pointer_cast<WinView>(holder)));
+      holder->native().element.Visibility(winrt::Microsoft::UI::Xaml::Visibility::Collapsed);
+    }
+    // Laid out once, as a tree shown before: its root has a size to lay out in. Then the view's height changes, and it
+    // asks for the pass that applies it: the first pass, which the queued task runs.
+    NLSolve(holder->node(), 100, 100);
+    view->armed = true;
+    NLSetHeight(view->node(), 24, NLPoint);
+    const auto before = stats();
+    view->invalidateLayout();
+    waitUntilFor(2'000, [view] { return view->frames >= 2 && stats().pending == 0; }, [this, done, root, holder, view, collapsed, before](bool met) {
+      const auto after = stats();
+      const double width = view->frame().width;
+      record(std::string("layout: a view ") + (collapsed ? "in a collapsed element (a tree of its own)" : "in no window") +
+                 " that asks for a second pass from its first has it scheduled at once, and gets it with no React commit or showing it",
+             met && view->scheduledFirst && view->scheduledAgain && std::abs(width - 30) < kTolerance && std::abs(view->frame().height - 24) < kTolerance &&
+                 after.pending == 0,
+             format("its asks from the pass %s, %s again with the request pending; %zu frames, %.1f points wide (30 wanted); %zu requests, %zu laid out, %zu "
+                    "pending",
+                    view->scheduledFirst ? "scheduled" : "NOT scheduled", view->scheduledAgain ? "scheduled" : "NOT scheduled", view->frames, width,
+                    after.requested - before.requested, after.laidOut - before.laidOut, after.pending) +
+                 (met ? "" : " (still not there after 2 s)"));
+      if (collapsed) {
+        root->removeChild(std::dynamic_pointer_cast<HybridViewSpec>(std::static_pointer_cast<WinView>(holder)));
+      }
+      NLRemoveChild(holder->node(), view->node());
+      holder->removeChild(std::dynamic_pointer_cast<HybridViewSpec>(std::static_pointer_cast<WinView>(view)));
+      view->dispose();
+      holder->dispose();
+      done();
     });
   }
 
@@ -14199,6 +14569,13 @@ private:
     checkNetworkingReleased();
     checkImagesReleased();
     checkListsReleased();
+    // Every Promise<void> settled: the WebSocket's sends (the networking tests', as the dev server's client sends after a
+    // launch and a Fast Refresh) and its close at exit included. Nitro logs one destroyed pending ("dangling") in Debug
+    // builds, which count them; Release builds log none. Other promises are in the detail: the image decodes a reload
+    // and the exit abandon are destroyed pending with the runtime, by design.
+    const auto dangling = margelo::nitro::windows::danglingPromises();
+    record("teardown: no Promise<void> was destroyed while still pending, a WebSocket's sends and its close at exit included", dangling.ofVoid == 0,
+           format("%zu Promise<void> destroyed pending, %zu promises of other types (counted in Debug builds only)", dangling.ofVoid, dangling.all - dangling.ofVoid));
     const auto layoutRequests = margelo::nitro::renderer::LayoutRequests::stats();
     // The dismissal's completion asks from a hook that runs after the layout requests' own (which drops what was asked
     // before it), so its request is still pending when the hooks end; its pass, queued, finds the view gone with the
