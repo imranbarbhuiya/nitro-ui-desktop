@@ -5,7 +5,17 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCapture } from '#tooling/run'
 import { serveOnHost } from '../src/loopbackServer'
-import { assertDevServerReachable, checkDevServer, effectiveServerURL, launchArguments, openFreshLog, parseServerURL, redactServerURL, serverFileURL } from '../src/runApp'
+import {
+  assertDevServerReachable,
+  checkDevServer,
+  effectiveServerURL,
+  launchArguments,
+  normalizedServerURL,
+  openFreshLog,
+  parseServerURL,
+  redactServerURL,
+  serverFileURL,
+} from '../src/runApp'
 import { assertPortAvailable, followAppLog, requestedPort } from '../src/start'
 import { devServerURL, launchCommand, launchKeys, REFUSED_KEYS, START_PORT_VARIABLE, START_ROOT_VARIABLE } from '../src/startKeys'
 
@@ -377,9 +387,28 @@ describe('run against the dev server', () => {
     expect(() => parseServerURL('admin://Kq7zXv9w/x@127.0.0.1:7000')).toThrow('"***@127.0.0.1:7000"')
   })
 
+  test('names an accepted address with an @ in its path, stored as %40, as it names the address as typed', () => {
+    // `admin:1234` reads as a host and a port, so `/Kq7zXv9w@host:7000` is a path, which run takes and stores with %40.
+    // The path may be a password: printed, both forms show the host, the port and the delimiter, and no more.
+    const cases: [typed: string, stored: string, shown: string][] = [
+      ['http://admin:1234/Kq7zXv9w@host:7000', 'http://admin:1234/Kq7zXv9w%40host:7000', 'http://admin:1234/***'],
+      ['admin:1234/Kq7zXv9w@127.0.0.1', 'http://admin:1234/Kq7zXv9w%40127.0.0.1', 'http://admin:1234/***'],
+      ['http://127.0.0.1:8081/a@b/', 'http://127.0.0.1:8081/a%40b', 'http://127.0.0.1:8081/***'],
+      ['http://[::1]:8081/@x', 'http://[::1]:8081/%40x', 'http://[::1]:8081/***'],
+      ['http://127.0.0.1:8081/a%40b', 'http://127.0.0.1:8081/a%40b', 'http://127.0.0.1:8081/***'],
+    ]
+    expect(cases.map(([typed]) => [typed, normalizedServerURL(typed), redactServerURL(normalizedServerURL(typed))])).toEqual(cases)
+    expect(cases.map(([typed]) => redactServerURL(typed))).toEqual(['http://admin:1234/***', 'admin:1234/***', 'http://127.0.0.1:8081/***', 'http://[::1]:8081/***', 'http://127.0.0.1:8081/***'])
+    // A %40 counts as an @ wherever it is, the user info included.
+    expect(redactServerURL('http://user:secret%40127.0.0.1:7000')).toBe('http://***%40127.0.0.1:7000')
+    // No @ or %40: as it is.
+    expect(redactServerURL('http://127.0.0.1:8081/a%41b')).toBe('http://127.0.0.1:8081/a%41b')
+  })
+
   test('prints no more than six characters in a row of a password, in thousands of addresses', () => {
     // A fixed seed: the same addresses each run. Passwords of letters, digits and the characters that end or split an
-    // authority; each address is redacted, and parsed (every one is refused, for its user info). Six is the most that
+    // authority; each address is redacted, and parsed (refused for its user info, or taken with the password in its path,
+    // as the address printed redacted again). Six is the most that
     // may show: a password of five digits and a / ? or # after them reads as a port and the end of the authority
     // (`http://admin:12345#***`). The first addresses are that case and its neighbours; a draw seldom makes them.
     let seed = 0x5eed1234
@@ -403,7 +432,9 @@ describe('run against the dev server', () => {
       const address = `${slashes === undefined ? scheme : ''}${pick(letters, 1 + next(8))}:${password}@${hosts[next(hosts.length)]}:${1 + next(65535)}`
       const messages = [redactServerURL(address)]
       try {
-        parseServerURL(address)
+        // A password of digits and a / reads as a port and a path, which run takes (with its @ as %40): every message
+        // prints the address it took through redactServerURL.
+        messages.push(redactServerURL(normalizedServerURL(address)))
       } catch (error) {
         messages.push(error instanceof Error ? error.message : String(error))
       }
@@ -421,7 +452,7 @@ describe('run against the dev server', () => {
   test('start and run print no part of a password in NITRO_DEV_SERVER_URL or --server', async () => {
     // Each address run refuses, with the user info it may hold and the address it must print instead. Passwords are
     // made of characters the CLI's own messages do not have in a row, so that a piece of one in the output is a leak.
-    const addresses: { address: string; shown: string; password?: string }[] = [
+    const addresses: { address: string; shown: string; password?: string; taken?: true }[] = [
       { address: 'http://someone:Kq7zXv9wQm3t@127.0.0.1:7000', shown: 'http://***@127.0.0.1:7000', password: 'Kq7zXv9wQm3t' },
       { address: 'someone:Kq7://Zx9w@127.0.0.1:8081', shown: '"***@127.0.0.1:8081"', password: 'Kq7://Zx9w' },
       { address: 'someone:Kq7@Zx9w@127.0.0.1:1', shown: '"***@127.0.0.1:1"', password: 'Kq7@Zx9w' },
@@ -433,6 +464,9 @@ describe('run against the dev server', () => {
       { address: 'http://admin:12?Rc8wLy5p@127.0.0.1:7000', shown: '"http://admin:12?***"', password: 'Rc8wLy5p' },
       // A password that starts with // after a user name and no scheme: the user name is no scheme.
       { address: 'admin://Gd2nYb7s/x@127.0.0.1:7000', shown: '"***@127.0.0.1:7000"', password: 'Gd2nYb7s' },
+      // Taken: `127.0.0.1:1` is the host and port, and the rest a path (stored with %40) that may be a password. run names
+      // it when nothing answers there; start, which takes only its port, does not name it.
+      { address: 'http://127.0.0.1:1/Pw7kXr4nYc@127.0.0.1:7000', shown: 'Dev server is not running at http://127.0.0.1:1/***.', password: 'Pw7kXr4nYc', taken: true },
     ]
     // A folder with no app: both commands end on their own early, start after its warning (it finds no NitroUI
     // packages to serve), run on the address before it looks for a build. No server or app is started.
@@ -453,19 +487,24 @@ describe('run against the dev server', () => {
     }
     try {
       const runs = await Promise.all(
-        addresses.flatMap(({ address, shown, password }) =>
+        addresses.flatMap(({ address, shown, password, taken }) =>
           (
             [
               ['start', ['start'], address],
               ['run', ['run', '--skip-build'], address],
               ['run --server', ['run', '--skip-build', '--server', address], undefined],
             ] as const
-          ).map(async ([command, args, envURL]) => ({ command: `${command} ${address}`, output: await runCli([...args], envURL), shown, password })),
+          ).map(async ([command, args, envURL]) => ({
+            command: `${command} ${address}`,
+            output: await runCli([...args], envURL),
+            shown: taken === true && command === 'start' ? undefined : shown,
+            password,
+          })),
         ),
       )
       for (const { command, output, shown, password } of runs) {
         // Each one did name the address, without its user info.
-        expect({ command, named: output.includes(shown) }).toEqual({ command, named: true })
+        if (shown !== undefined) expect({ command, named: output.includes(shown) }).toEqual({ command, named: true })
         if (password === undefined) continue
         // No piece of the password longer than two characters (one with a letter or digit in it: "://" is in every
         // address the CLI prints).
