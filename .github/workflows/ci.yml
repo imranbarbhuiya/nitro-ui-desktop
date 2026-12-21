@@ -695,6 +695,13 @@ jobs:
             NITRO_WINDOWS_CRASH_DUMPS="$RUNNER_TEMP/windows-crash-dumps/debug" \
             bun run nitro-ui-windows run --arch arm64 --attach --skip-build --no-dev-server
 
+      - name: List what started during the Debug self-test
+        # A window that came over the app mid-run (a "Terminal" did once) is named here with its process's parent and
+        # command line.
+        if: always()
+        shell: pwsh
+        run: ./scripts/windows/desktopSession.ps1 -Report
+
       - name: Show how the Debug self-test ended
         if: failure() && steps.windows-arm64-debug-self-test.outcome == 'failure'
         shell: pwsh
@@ -706,15 +713,16 @@ jobs:
           Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/debug') -ErrorAction SilentlyContinue | Format-Table Name, Length
 
       - name: Fail on skipped Debug self-test checks
-        # Unlike the windows job: a check skipped because another window covered the app's, or kept it from the front,
-        # or because Explorer's desktop was not up for Linking's Explorer path, is a warning here, since this runner's
+        # Unlike the windows job: a check skipped because another app's window covered the app's, kept it from the front
+        # or took the foreground mid-input, or because Explorer's desktop was not up for Linking's Explorer path, is a
+        # warning here, since this runner's
         # session may come up at its first sign-in (Ready the desktop session lists what was on screen and what it
         # cleared). A skip for any other reason fails, as there.
         run: |
           bun -e '
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
             console.log(`ARM64 Debug self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
-            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view/;
+            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view|: another app.s window (is under the pointer|took the foreground)/;
             const allowed = data.skipped.filter((line) => covered.test(line));
             const other = data.skipped.filter((line) => !covered.test(line));
             if (allowed.length > 0) {
@@ -757,6 +765,13 @@ jobs:
             NITRO_WINDOWS_CRASH_DUMPS="$RUNNER_TEMP/windows-crash-dumps/release" \
             bun run nitro-ui-windows run --arch arm64 --attach --skip-build --release
 
+      - name: List what started during the Release self-test
+        # A window that came over the app mid-run (a "Terminal" did once) is named here with its process's parent and
+        # command line.
+        if: always()
+        shell: pwsh
+        run: ./scripts/windows/desktopSession.ps1 -Report
+
       - name: Show how the Release self-test ended
         if: failure() && steps.windows-arm64-release-self-test.outcome == 'failure'
         shell: pwsh
@@ -768,15 +783,16 @@ jobs:
           Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/release') -ErrorAction SilentlyContinue | Format-Table Name, Length
 
       - name: Fail on skipped Release self-test checks
-        # Unlike the windows job: a check skipped because another window covered the app's, or kept it from the front,
-        # or because Explorer's desktop was not up for Linking's Explorer path, is a warning here, since this runner's
+        # Unlike the windows job: a check skipped because another app's window covered the app's, kept it from the front
+        # or took the foreground mid-input, or because Explorer's desktop was not up for Linking's Explorer path, is a
+        # warning here, since this runner's
         # session may come up at its first sign-in (Ready the desktop session lists what was on screen and what it
         # cleared). A skip for any other reason fails, as there.
         run: |
           bun -e '
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
             console.log(`ARM64 Release self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
-            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view/;
+            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view|: another app.s window (is under the pointer|took the foreground)/;
             const allowed = data.skipped.filter((line) => covered.test(line));
             const other = data.skipped.filter((line) => !covered.test(line));
             if (allowed.length > 0) {

@@ -11,7 +11,13 @@
 # sign-in screens off for the user, ends WWAHost.exe and hides the Shell_OOBEProxy window until neither comes back,
 # and restarts Explorer once if its desktop's folder view is still not up. Then it lists the windows again and says
 # what, if anything, is over the screen. It never fails the job: the self-test reports, by name, whatever still covers
-# the app.
+# the app. It records when it finished (NITRO_SESSION_READY_AT, for the steps after it).
+#
+# With -Report (after a self-test) it lists instead the processes started since then, each with its parent and command
+# line, and the console and terminal windows on screen: a window that came over the app during the self-test (a
+# "Terminal" did, on a later run) is named there with what started it.
+
+param([switch] $Report)
 
 $ErrorActionPreference = 'Continue'
 
@@ -175,6 +181,23 @@ function Wait-DesktopView([int] $seconds) {
   [NitroDesktop]::DesktopViewUp()
 }
 
+if ($Report) {
+  $since = if ($env:NITRO_SESSION_READY_AT) { [datetime]::Parse($env:NITRO_SESSION_READY_AT, $null, [System.Globalization.DateTimeStyles]::RoundtripKind) } else { (Get-Date).AddMinutes(-30) }
+  Write-Host "Processes started since $($since.ToString('o')), oldest first:"
+  $all = @(Get-CimInstance Win32_Process)
+  $names = @{}
+  foreach ($process in $all) { $names[[int] $process.ProcessId] = $process.Name }
+  foreach ($process in $all | Where-Object { $_.CreationDate -and $_.CreationDate.ToUniversalTime() -ge $since.ToUniversalTime() } | Sort-Object CreationDate) {
+    $parent = if ($names.ContainsKey([int] $process.ParentProcessId)) { $names[[int] $process.ParentProcessId] } else { 'exited' }
+    Write-Host "  $($process.CreationDate.ToUniversalTime().ToString('HH:mm:ss.fff'))Z $($process.Name) (pid $($process.ProcessId)), parent $parent (pid $($process.ParentProcessId)): $($process.CommandLine)"
+  }
+  Write-Host 'Console and terminal windows:'
+  foreach ($window in [NitroDesktop]::Visible() | Where-Object { $_.Class -in @('ConsoleWindowClass', 'CASCADIA_HOSTING_WINDOW_CLASS') }) {
+    Write-Host "  $(Format-Window $window)"
+  }
+  exit 0
+}
+
 Show-Session 'Before'
 
 foreach ($window in [NitroDesktop]::Visible() | Where-Object { $_.Title -eq 'Windows Setup' }) {
@@ -230,5 +253,8 @@ if ($covering.Count -eq 0) {
 } else {
   Write-Host 'Over the screen:'
   foreach ($window in $covering) { Write-Host "  $(Format-Window $window)" }
+}
+if ($env:GITHUB_ENV) {
+  "NITRO_SESSION_READY_AT=$((Get-Date).ToUniversalTime().ToString('o'))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 }
 exit 0
