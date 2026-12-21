@@ -713,6 +713,16 @@ void HybridNavigationSplit::update() {
   const auto details = detailScreens();
   const auto all = screens();
   const auto inspector = all.size() > 1 ? all[1] : nullptr;
+  // As iOS (and UIKit's showDetailViewController): a screen newly shown in the detail column, one opened from the sidebar
+  // or pushed in the detail, takes the place of a sidebar over the detail. Not the placeholder, and not while the split
+  // is put in the window.
+  const auto top = details.empty() ? nullptr : details.back();
+  const bool hideOver = !_collapsed && !_sidebarHidden && sidebar != nullptr && routes().size() > 1 && top != _shownDetail.lock() &&
+                        sidebarPlacement() == SidebarPlacement::Over && SheetHost::inWindow(_native->element);
+  _shownDetail = top;
+  if (hideOver) {
+    _sidebarHidden = true;
+  }
 
   // Out of the detail column first: what moved to the sidebar or the inspector, and what left.
   auto children = panel.Children();
@@ -753,6 +763,9 @@ void HybridNavigationSplit::update() {
   updateColumns();
   updateBar();
   restoreFocus(*this, focused);
+  if (hideOver) {
+    reportDisplayMode();
+  }
 }
 
 bool HybridNavigationSplit::inspectorFits() const {
@@ -977,8 +990,10 @@ bool HybridNavigationSplit::goBack() {
   if (details.size() < 2 || SheetHost::covered(_native->element)) {
     return false;
   }
-  // Popped here first, as iOS pops before telling JS; JS then removes the screen, or asks to restore it.
+  // Popped here first, as iOS pops before telling JS; JS then removes the screen, or asks to restore it. The screen
+  // under it is shown already, as UIKit's pop leaves it: going back hides no sidebar.
   _popped.push_back(details.back());
+  _shownDetail = details[details.size() - 2];
   update();
   notifyPop(1);
   return true;

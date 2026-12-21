@@ -6060,20 +6060,48 @@ private:
                      split->detailShift() == 0,
                  format("split %.0f wide, the detail %.0f beside the sidebar; ", width, beside) + overlayState() + error);
           screenshot(dark ? L"split-over-dark.png" : L"split-over-light.png", [this, done, width, beside, dark] {
-            // A tap on the scrim, at the detail's right: the sidebar hides, as a tap outside an overlaid sidebar does on iOS.
-            const std::string tap = "split: a tap on the detail under a sidebar over it hides the sidebar";
-            gestureStep(tap, pointerScript(PT_TOUCH, {pointIn(*splitView(), 0.85, 0.5)}, {0, 0}, 2, 0), [this, done, width, beside, dark] { checkSplitDisplace(width, beside, dark, done); },
-                        [this, tap](Done next) {
-                          waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() == 0 && probeString("split.displayMode") == "detailOnly"; },
-                                    [this, next, tap](bool met) {
-                                      record(tap, met && !splitView()->scrimShown(), overlayState() + hitAt(*splitView(), 0.85, 0.5) + waited(met));
-                                      next();
-                                    });
-                        });
+            checkSplitOverlayNewDetail([this, done, width, beside, dark] { checkSplitOverlayTap(width, beside, dark, done); });
           });
         });
       });
     });
+  }
+
+  /** A new detail screen, opened from the sidebar, hides a sidebar over the detail (as iOS's split does); then it shows again. */
+  void checkSplitOverlayNewDetail(Done done) {
+    actAndWait("splitShowDetail", {2}, [] {
+      auto* split = splitView();
+      return split != nullptr && probeString("split.routes") == "Library,Item 2" && splitTopPlaced() && split->sidebarWidth() == 0 &&
+             probeString("split.displayMode") == "detailOnly";
+    },
+               [this, done](bool met, std::string error) {
+      auto* split = splitView();
+      record("split: a detail screen opened from a sidebar over the detail takes its place: the sidebar hides, and detailOnly is reported, as on iOS",
+             met && split != nullptr && !split->scrimShown(), overlayState() + "; routes " + probeString("split.routes") + error + waited(met));
+      actAndWait("splitShowDetail", {1}, [] { return probeString("split.routes") == "Library,Item 1" && splitTopPlaced(); }, [this, done](bool, std::string) {
+        actAndWait("splitShowSidebar", {}, [] {
+          auto* split = splitView();
+          return split != nullptr && split->sidebarAboveDetail() && split->scrimShown() && probeString("split.displayMode") == "sidebarOverDetail";
+        },
+                   [this, done](bool shown, std::string error) {
+          record("split: the sidebar over the detail shows again after a new detail hid it", shown, overlayState() + error);
+          done();
+        });
+      });
+    });
+  }
+
+  void checkSplitOverlayTap(double width, double beside, bool dark, Done done) {
+    // A tap on the scrim, at the detail's right: the sidebar hides, as a tap outside an overlaid sidebar does on iOS.
+    const std::string tap = "split: a tap on the detail under a sidebar over it hides the sidebar";
+    gestureStep(tap, pointerScript(PT_TOUCH, {pointIn(*splitView(), 0.85, 0.5)}, {0, 0}, 2, 0), [this, done, width, beside, dark] { checkSplitDisplace(width, beside, dark, done); },
+                [this, tap](Done next) {
+                  waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() == 0 && probeString("split.displayMode") == "detailOnly"; },
+                            [this, next, tap](bool met) {
+                              record(tap, met && !splitView()->scrimShown(), overlayState() + hitAt(*splitView(), 0.85, 0.5) + waited(met));
+                              next();
+                            });
+                });
   }
 
   void checkSplitDisplace(double width, double beside, bool dark, Done done) {

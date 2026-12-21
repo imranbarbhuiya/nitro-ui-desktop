@@ -174,6 +174,8 @@ private:
   double _width = 0;
   /** Route screens the user popped, until React removes them or asks to restore them. */
   std::vector<std::weak_ptr<HybridNavigationScreen>> _popped;
+  /** The detail column's top screen as the last update left it: a new one hides a sidebar over the detail. */
+  std::weak_ptr<HybridNavigationScreen> _shownDetail;
   std::shared_ptr<renderer::SheetHost> _inspectorSheet;
   std::shared_ptr<std::map<int, Callback<void(double)>>> _popListeners;
   std::shared_ptr<std::map<int, Callback<void(bool)>>> _collapsedListeners;
