@@ -157,6 +157,15 @@ void HybridNativeLiquidGlassView::themeChanged() {
 void HybridNativeLiquidGlassView::updateMaterial(bool animate) {
   auto& glass = glassOf(native());
   const bool shown = _effect != LiquidGlassEffect::NONE;
+  const double seconds = _animationDuration.value_or(kDefaultSeconds);
+  // Only on screen: a view being created or off the tree takes its props at once, as on macOS.
+  const bool animates = animate && _animated && std::isfinite(seconds) && seconds > 0 && renderer::HybridAnimator::animationsEnabled() &&
+                        glass.layer.XamlRoot() != nullptr;
+  const winrt::Windows::Foundation::TimeSpan duration = animates ? std::chrono::microseconds(static_cast<int64_t>(seconds * 1'000'000))
+                                                                 : winrt::Windows::Foundation::TimeSpan{0};
+  // The acrylic's own transition of its tint color, tint opacity and luminosity (500 ms unless set): over the same
+  // duration as the fade, and none when not animated.
+  glass.brush.TintTransitionDuration(duration);
   const bool dark = _colorScheme == LiquidGlassColorScheme::DARK || (_colorScheme == LiquidGlassColorScheme::SYSTEM && WinContext::isDark());
   if (shown) {
     // `none` keeps the last material while it fades out.
@@ -185,13 +194,9 @@ void HybridNativeLiquidGlassView::updateMaterial(bool animate) {
   }
   const double opacity = shown ? 1 : 0;
   if (opacity != glass.opacity) {
-    const double seconds = _animationDuration.value_or(kDefaultSeconds);
-    // Only on screen: a view being created or off the tree takes its props at once, as on macOS.
-    const bool fades = animate && _animated && std::isfinite(seconds) && seconds > 0 && renderer::HybridAnimator::animationsEnabled() &&
-                       glass.layer.XamlRoot() != nullptr;
-    if (fades) {
+    if (animates) {
       mux::ScalarTransition fade;
-      fade.Duration(std::chrono::microseconds(static_cast<int64_t>(seconds * 1'000'000)));
+      fade.Duration(duration);
       glass.layer.OpacityTransition(fade);
     } else {
       glass.layer.OpacityTransition(nullptr);
@@ -261,6 +266,7 @@ HybridNativeLiquidGlassView::MaterialForTesting HybridNativeLiquidGlassView::mat
       glass.layer.Scale().x,
       glass.highlight.Opacity(),
       glass.material.CornerRadius().TopLeft,
+      static_cast<double>(glass.brush.TintTransitionDuration().count()) / 10'000'000,
   };
 }
 

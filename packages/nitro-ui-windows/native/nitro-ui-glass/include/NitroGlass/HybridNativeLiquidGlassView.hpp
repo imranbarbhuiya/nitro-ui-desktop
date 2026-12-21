@@ -9,8 +9,9 @@ namespace margelo::nitro::glass {
  A container over an acrylic material (WinUI's in-app `AcrylicBrush`: what is behind the view, blurred and tinted), the
  glass of Windows. The material is a layer under the children, inset by the border and rounded with the view's corners.
  `effect` picks the regular or a thinner material, or none; `tintColor` tints it; `colorScheme` picks its light or dark
- look; `interactive` makes it swell and brighten while pressed. Changes to and from `none` fade over `animationDuration`
- when `animated` (and Windows' animation effects are on). LiquidGlass.cpp.
+ look; `interactive` makes it swell and brighten while pressed. Changes to and from `none` fade, and changes of the
+ material (its tint and luminosity) move, over `animationDuration` when `animated` (and Windows' animation effects are on);
+ otherwise they apply at once. LiquidGlass.cpp.
  */
 class HybridNativeLiquidGlassView final : public HybridNativeLiquidGlassViewStub, public renderer::WinView {
 public:
@@ -70,6 +71,8 @@ public:
     double scale;
     double highlight;
     double cornerRadius;
+    /** How long the acrylic takes to change its tint and luminosity, in seconds: 0 when not animated. */
+    double tintSeconds;
   };
   MaterialForTesting materialForTesting();
 

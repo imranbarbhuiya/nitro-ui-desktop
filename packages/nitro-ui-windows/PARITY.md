@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 265 `works`, 39 `Windows equivalent`, 0 `missing`, 3 `partial`, 18 `no-op by design`.
+Totals: 265 `works`, 40 `Windows equivalent`, 0 `missing`, 2 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -146,8 +146,8 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `NativeLiquidGlassView` | `interactive` | `Windows equivalent` | While pressed (mouse, touch or pen, on the view or a child, also a press a recognizer takes) the material grows by 4% around its center and brightens, over 0.15 s (at once with Windows' animation effects off); the children do not scale. A glass view that is not interactive passes the pointer on where it has no children, as other views without recognizers do |
 | `NativeLiquidGlassView` | `tintColor` | `Windows equivalent` | Tints the acrylic with the color at 0.75 of its alpha (0.45 for `clear`), the luminosity worked out from the tint by WinUI; the fallback color is the tint over the plain material's |
 | `NativeLiquidGlassView` | `colorScheme` | `works` | `light` and `dark` pick the material's look whatever the app's theme; `system` follows the app's theme, and changes with it |
-| `NativeLiquidGlassView` | `animated` | `partial` | Fades the material in and out when `effect` changes to or from `none` (not on a view not yet in the window, nor with Windows' animation effects off). Changes from one material to another (`effect`, `tintColor`, `colorScheme`) apply at once: an `AcrylicBrush` does not animate its properties |
-| `NativeLiquidGlassView` | `animationDuration` | `Windows equivalent` | The duration of the fade to and from `none`; 0.25 s when not set, as on macOS; zero, negative or not finite applies the change at once |
+| `NativeLiquidGlassView` | `animated` | `Windows equivalent` | Fades the material in and out when `effect` changes to or from `none`, and moves it from one look to another when `effect`, `tintColor` or `colorScheme` change (the `AcrylicBrush`'s own transition of its tint color, tint opacity and luminosity, `TintTransitionDuration`), over `animationDuration`. `false` applies every change at once, as does a view not yet in the window or Windows' animation effects off. The blur itself does not animate |
+| `NativeLiquidGlassView` | `animationDuration` | `Windows equivalent` | The duration of the fade to and from `none` and of the material's change from one look to another; 0.25 s when not set, as on macOS; zero, negative or not finite applies the change at once |
 
 ## nitro-ui-navigation
 

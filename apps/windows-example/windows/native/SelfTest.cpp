@@ -84,6 +84,8 @@
 #include <unordered_set>
 #include <vector>
 #include <winrt/Windows.Storage.h>
+#include <winrt/Windows.System.Power.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 
 namespace {
 
@@ -1754,9 +1756,9 @@ private:
     return dynamic_cast<GlassView*>(visibleView([](WinView& view) { return std::string_view(view.typeName()) == "LiquidGlassView"; }));
   }
   static std::string materialText(const GlassView::MaterialForTesting& m) {
-    return format("opacity %.0f%s, %s, tint %08X at %.2f, luminosity %.2f, %s, scale %.2f, highlight %.2f, corners %.1f", m.opacity, m.fades ? " (fading)" : "",
-                  m.underChildren ? "under the children" : "NOT under the children", m.tint, m.tintOpacity, m.luminosityOpacity,
-                  m.hitTestable ? "takes presses" : "passes the pointer on", m.scale, m.highlight, m.cornerRadius);
+    return format("opacity %.0f%s, %s, tint %08X at %.2f, luminosity %.2f (changes over %.2f s), %s, scale %.2f, highlight %.2f, corners %.1f", m.opacity,
+                  m.fades ? " (fading)" : "", m.underChildren ? "under the children" : "NOT under the children", m.tint, m.tintOpacity, m.luminosityOpacity,
+                  m.tintSeconds, m.hitTestable ? "takes presses" : "passes the pointer on", m.scale, m.highlight, m.cornerRadius);
   }
 
   /**
@@ -1775,40 +1777,133 @@ private:
     const uint32_t baseTint = dark ? 0x2C2C2CFFu : 0xFCFCFCFFu;
     const double baseLuminosity = dark ? 0.96 : 0.85;
     const double radius = card->native().surface.CornerRadius().TopLeft;
-    // Composed pixels of the card's left and right ends, at a quarter of its height (above the label): the stripes
-    // behind them differ, and the material blurs and lightens or darkens them.
-    const auto shot = printClient(AppHost::rootWindow()->native().hwnd);
-    const auto sample = [&](double fx) {
-      const POINT point = pointIn(*card, fx, 0.25);
-      POINT client = point;
-      ScreenToClient(AppHost::rootWindow()->native().hwnd, &client);
-      return shot.at(client.x, client.y);
-    };
-    const uint32_t left = sample(0.12);
-    const uint32_t right = sample(0.88);
-    const std::array<uint32_t, 7> stripes{0xef4444, 0xf59e0b, 0x22c55e, 0x06b6d4, 0x2563eb, 0x9333ea, 0xec4899};
-    const auto isStripe = [&](uint32_t color) { return std::any_of(stripes.begin(), stripes.end(), [&](uint32_t stripe) { return similarColor(color, stripe, 6); }); };
-    const bool showsThrough = shot.width > 0 && !similarColor(left, right, 24) && !isStripe(left) && !isStripe(right);
-    record("glass: the glass card draws an acrylic material under its children, rounded with its corners, which shows what is behind it blurred",
+    record("glass: the glass card draws an acrylic material under its children, rounded with its corners",
            m.opacity == 1 && m.underChildren && m.tint == baseTint && std::abs(m.luminosityOpacity - baseLuminosity) < 0.001 && m.hitTestable &&
-               std::abs(m.cornerRadius - radius) < 0.01 && showsThrough,
-           materialText(m) + format("; card corners %.1f; composed pixels left #%06X, right #%06X", radius, left, right));
-    screenshot(dark ? L"glass-regular-dark.png" : L"glass-regular-light.png", [this, done, card, dark, baseTint, baseLuminosity] {
-      const std::string tinted = "glass: tintColor tints the material by its alpha, and clearing it restores the plain material";
+               std::abs(m.cornerRadius - radius) < 0.01,
+           materialText(m) + format("; card corners %.1f", radius));
+    checkGlassBlur(card);
+    const auto plain = glassBand(card);
+    screenshot(dark ? L"glass-regular-dark.png" : L"glass-regular-light.png", [this, done, card, dark, baseTint, baseLuminosity, plain] {
+      const std::string tinted = "glass: tintColor tints the material by its alpha, over animationDuration, and clearing it restores the plain material";
       // #2563eb99: the tint at 0.6 alpha, so 0.75 x 0.6 of it.
-      actAndWait("glassTint", {1}, [card] { return card->materialForTesting().tint == 0x2563EBFFu; }, [this, done, card, dark, baseTint, baseLuminosity, tinted](bool met, std::string error) {
+      actAndWait("glassTint", {1}, [card] { return card->materialForTesting().tint == 0x2563EBFFu; }, [this, done, card, dark, baseTint, baseLuminosity, tinted, plain](bool met, std::string error) {
         const auto withTint = card->materialForTesting();
-        screenshot(dark ? L"glass-tinted-dark.png" : L"glass-tinted-light.png", [this, done, card, dark, baseTint, baseLuminosity, tinted, met, error, withTint] {
-          actAndWait("glassTint", {0}, [card, baseTint] { return card->materialForTesting().tint == baseTint; }, [this, done, card, dark, baseTint, baseLuminosity, tinted, met, error, withTint](bool cleared, std::string clearError) {
-            const auto plain = card->materialForTesting();
-            record(tinted, met && cleared && std::abs(withTint.tintOpacity - 0.75 * 0x99 / 255.0) < 0.001 && withTint.luminosityOpacity == -1 && plain.tint == baseTint &&
-                               std::abs(plain.luminosityOpacity - baseLuminosity) < 0.001,
-                   "tinted: " + materialText(withTint) + error + "; cleared: " + materialText(plain) + clearError);
-            checkGlassEffects(card, dark, done);
+        // Composed once the acrylic's transition to the tint is over.
+        AppHost::after(withTint.tintSeconds * 1000 + 250, [this, done, card, dark, baseTint, baseLuminosity, tinted, plain, met, error, withTint] {
+          const auto blue = glassBand(card);
+          screenshot(dark ? L"glass-tinted-dark.png" : L"glass-tinted-light.png", [this, done, card, dark, baseTint, baseLuminosity, tinted, plain, met, error, withTint, blue] {
+            actAndWait("glassTint", {0}, [card, baseTint] { return card->materialForTesting().tint == baseTint; }, [this, done, card, dark, baseTint, baseLuminosity, tinted, plain, met, error, withTint, blue](bool cleared, std::string clearError) {
+              const auto cleaned = card->materialForTesting();
+              // Bluer than the plain material where the card is: its blue over its green and red grew.
+              const auto channel = [](uint32_t color, int shift) { return static_cast<int>((color >> shift) & 0xff); };
+              const int bluer = (channel(blue, 0) - channel(blue, 8)) - (channel(plain, 0) - channel(plain, 8));
+              const int overRed = (channel(blue, 0) - channel(blue, 16)) - (channel(plain, 0) - channel(plain, 16));
+              record(tinted, met && cleared && std::abs(withTint.tintOpacity - 0.75 * 0x99 / 255.0) < 0.001 && withTint.luminosityOpacity == -1 &&
+                                 std::abs(withTint.tintSeconds - 0.25) < 0.001 && bluer >= 20 && overRed >= 20 && cleaned.tint == baseTint &&
+                                 std::abs(cleaned.luminosityOpacity - baseLuminosity) < 0.001,
+                     "tinted: " + materialText(withTint) + error + format("; composed across the card #%06X, untinted #%06X (blue over green +%d, over red +%d)", blue, plain, bluer, overRed) +
+                         "; cleared: " + materialText(cleaned) + clearError);
+              checkGlassEffects(card, dark, done);
+            });
           });
         });
       });
     });
+  }
+
+  /** The card's composed color, averaged along a band near its top (above its label), from a fifth to four fifths across. */
+  static uint32_t glassBand(GlassView* card) {
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    const auto shot = printClient(window);
+    POINT from = pointIn(*card, 0.2, 0.15);
+    POINT to = pointIn(*card, 0.8, 0.15);
+    ScreenToClient(window, &from);
+    ScreenToClient(window, &to);
+    double sum[3]{};
+    int count = 0;
+    for (int y = from.y - 1; y <= from.y + 1; ++y) {
+      for (int x = from.x; x <= to.x; ++x) {
+        const uint32_t color = shot.at(x, y);
+        sum[0] += (color >> 16) & 0xff;
+        sum[1] += (color >> 8) & 0xff;
+        sum[2] += color & 0xff;
+        ++count;
+      }
+    }
+    if (count == 0) {
+      return 0;
+    }
+    const auto mean = [&](int index) { return static_cast<uint32_t>(std::lround(sum[index] / count)); };
+    return (mean(0) << 16) | (mean(1) << 8) | mean(2);
+  }
+
+  /**
+   The material blurs what is behind it: across each edge between two of the stripes behind the card (36 points
+   around it, near the card's top), the color changes gradually, not in one step as a sharp translucent layer would
+   show it. Of the change across an edge, the largest share any two pixels take is small. With transparency effects off
+   or in Energy saver, the acrylic is its solid fallback color: skipped, saying which.
+   */
+  void checkGlassBlur(GlassView* card) {
+    const std::string name = "glass: the material shows what is behind it blurred: the stripes' edges under the card are gradients, not steps";
+    const bool effects = winrt::Windows::UI::ViewManagement::UISettings().AdvancedEffectsEnabled();
+    const bool saver = winrt::Windows::System::Power::PowerManager::EnergySaverStatus() == winrt::Windows::System::Power::EnergySaverStatus::On;
+    if (!effects || saver) {
+      skip(name, std::string(!effects ? "transparency effects are off" : "Energy saver is on") + ", so the acrylic is its solid fallback color");
+      return;
+    }
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    const auto shot = printClient(window);
+    POINT center = pointIn(*card, 0.5, 0.15);
+    ScreenToClient(window, &center);
+    const double scale = WinContext::scale();
+    const int half = static_cast<int>(std::lround(18 * scale));
+    // A column's color, averaged over 5 rows: the acrylic's noise averages out.
+    const auto column = [&](int x) {
+      std::array<double, 3> mean{};
+      for (int y = center.y - 2; y <= center.y + 2; ++y) {
+        const uint32_t color = shot.at(x, y);
+        mean[0] += ((color >> 16) & 0xff) / 5.0;
+        mean[1] += ((color >> 8) & 0xff) / 5.0;
+        mean[2] += (color & 0xff) / 5.0;
+      }
+      return mean;
+    };
+    std::string detail;
+    double sharpest = 0;
+    double weakest = 1e9;
+    int edges = 0;
+    // The stripes: seven of 40 points across a 280-point row centred on the card.
+    for (int k = 1; k < 7; ++k) {
+      const double offset = -140 + 40.0 * k;
+      if (std::abs(offset) + 18 > card->frame().width / 2 - 8) {
+        continue;
+      }
+      const int x = center.x + static_cast<int>(std::lround(offset * scale));
+      const auto first = column(x - half);
+      const auto last = column(x + half);
+      int pick = 0;
+      for (int c = 1; c < 3; ++c) {
+        if (std::abs(last[c] - first[c]) > std::abs(last[pick] - first[pick])) {
+          pick = c;
+        }
+      }
+      const double change = std::abs(last[pick] - first[pick]);
+      double step = 0;
+      for (int i = x - half; i + 2 <= x + half; ++i) {
+        step = std::max(step, std::abs(column(i + 2)[pick] - column(i)[pick]));
+      }
+      const double share = change > 0 ? step / change : 1;
+      sharpest = std::max(sharpest, share);
+      weakest = std::min(weakest, change);
+      ++edges;
+      std::string samples;
+      for (int i = x - half; i <= x + half; i += std::max(1, half / 4)) {
+        const auto mean = column(i);
+        samples += format(" %02X%02X%02X", static_cast<int>(mean[0]), static_cast<int>(mean[1]), static_cast<int>(mean[2]));
+      }
+      detail += format("edge at %+.0f (x %d, y %ld):%s; %.1f across, at most %.1f in two pixels (%.2f); ", offset, x, center.y, samples.c_str(), change, step, share);
+    }
+    record(name, shot.width > 0 && edges > 0 && weakest >= 6 && sharpest <= 0.5, format("%d stripe edges under the card; ", edges) + detail);
   }
 
   void checkGlassEffects(GlassView* card, bool dark, Done done) {
@@ -1826,7 +1921,7 @@ private:
         actAndWait("glassAnimated", {0}, [card] { return !card->getAnimated(); }, [this, done, card, dark, effects, clear, clearError, thin, none, noneError, gone](bool, std::string) {
           actAndWait("glassEffect", {0}, [card] { return card->materialForTesting().opacity == 1; }, [this, done, card, dark, effects, clear, clearError, thin, none, noneError, gone](bool back, std::string backError) {
             const auto shown = card->materialForTesting();
-            record(effects, clear && none && back && thin.opacity == 1 && !gone.hitTestable && gone.fades && !shown.fades && shown.hitTestable,
+            record(effects, clear && none && back && thin.opacity == 1 && !gone.hitTestable && gone.fades && !shown.fades && shown.tintSeconds == 0 && shown.hitTestable,
                    "clear: " + materialText(thin) + clearError + "; none: " + materialText(gone) + noneError + "; regular, not animated: " + materialText(shown) + backError);
             actAndWait("glassAnimated", {1}, [card] { return card->getAnimated(); }, [this, done, card, dark](bool, std::string) { checkGlassSchemes(card, dark, done); });
           });
