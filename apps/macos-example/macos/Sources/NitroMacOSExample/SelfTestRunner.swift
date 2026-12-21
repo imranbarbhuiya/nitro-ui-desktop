@@ -1752,21 +1752,30 @@ final class SelfTestRunner {
       detail: panText
     )
 
-    // 6. LongPressGestureRecognizer.
+    // 6. LongPressGestureRecognizer. The text comes from React, which can render it late on a busy machine, so the
+    // press is held until the text says it began, and released only then.
+    var lpBegan = false
     if let lpView = findViewContainingText(in: contentView, prefix: "LongPress:") {
       let center = lpView.convert(NSPoint(x: lpView.bounds.midX, y: lpView.bounds.midY), to: nil)
-      let ts = ProcessInfo.processInfo.systemUptime
-      if let down = makeMouseEvent(.leftMouseDown, at: center, timestamp: ts, window: window) {
+      if let down = makeMouseEvent(
+        .leftMouseDown, at: center, timestamp: ProcessInfo.processInfo.systemUptime, window: window
+      ) {
         window.sendEvent(down)
       }
-      await sleepMs(140)
-      if let up = makeMouseEvent(.leftMouseUp, at: center, timestamp: ts + 0.14, window: window) {
+      lpBegan = await waitUntil { self.findText(in: contentView, prefix: "LongPress:") == "LongPress: 1 (began)" }
+      if let up = makeMouseEvent(
+        .leftMouseUp, at: center, timestamp: ProcessInfo.processInfo.systemUptime, window: window
+      ) {
         window.sendEvent(up)
       }
-      await sleepMs(80)
+      _ = await waitUntil { self.findText(in: contentView, prefix: "LongPress:") == "LongPress: 1 (ended)" }
     }
     let lpText = findText(in: contentView, prefix: "LongPress:") ?? "<missing>"
-    record("partB.longPressGesture", passed: lpText == "LongPress: 1 (ended)", detail: lpText)
+    record(
+      "partB.longPressGesture",
+      passed: lpBegan && lpText == "LongPress: 1 (ended)",
+      detail: "\(lpText) beganWhileHeld=\(lpBegan)"
+    )
 
     // 7. ViewController.addOnKeyPressedListener (Cmd+K and plain 'j').
     sendKeyDown(in: window, characters: "k", keyCode: 40, modifiers: .command)

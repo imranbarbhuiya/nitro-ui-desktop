@@ -630,19 +630,37 @@ export async function runProgrammaticChecks(
       box.setFrame({ x: 10, y: 10, width: 40, height: 40 })
       stage.appendChild(box)
 
-      const springUnder = box.animateSpring(0.3, 0.35, () => {
-        box.setTranslation(200, 0, 0)
-      })
-      springUnder.startAnimation()
-      // The overshoot peak is brief, and samples 25 ms apart can land on either side of it. Sampled every few
-      // milliseconds over the same 400 ms.
-      let maxX = 10
-      const samplingEnds = Date.now() + 400
-      while (Date.now() < samplingEnds) {
-        await sleep(4)
-        const curX = box.getFrameInWindow().x
-        if (curX > maxX) maxX = curX
+      // The first overshoot, to about 272, is above 218 for only 46 ms. The next one stays under 216. If the machine
+      // stalls through the first, no sample can show it, so such a run says nothing about the spring and is made again.
+      // A run sampled closely enough that never goes above 218 is a failure.
+      const hidingGapMs = 40
+      const runSpring = async () => {
+        box.setTranslation(0, 0, 0)
+        const spring = box.animateSpring(0.3, 0.35, () => {
+          box.setTranslation(200, 0, 0)
+        })
+        spring.startAnimation()
+        let maxX = 10
+        let longestGapMs = 0
+        let lastSample = Date.now()
+        const samplingEnds = lastSample + 400
+        while (Date.now() < samplingEnds) {
+          await sleep(4)
+          const now = Date.now()
+          maxX = Math.max(maxX, box.getFrameInWindow().x)
+          longestGapMs = Math.max(longestGapMs, now - lastSample)
+          lastSample = now
+        }
+        return { spring, maxX, longestGapMs }
       }
+      let run = await runSpring()
+      let springRuns = 1
+      while (run.maxX <= 218 && run.longestGapMs >= hidingGapMs && springRuns < 5) {
+        run.spring.stopAnimation(false)
+        run = await runSpring()
+        springRuns++
+      }
+      const { spring: springUnder, maxX, longestGapMs } = run
       // At t ~ 350ms..475ms (past duration=300ms), spring must have settled near 210 with no remaining oscillation
       const postSamples: number[] = []
       for (let i = 0; i < 4; i++) {
@@ -673,7 +691,7 @@ export async function runProgrammaticChecks(
       outcomes.push({
         name: 'partA2.springMatchesUIKit',
         passed: overshot && settledInTime && critNoUndershoot,
-        detail: `underMaxX=${maxX.toFixed(1)}, maxPostDelta=${maxPostDelta.toFixed(2)}, critMinX=${minX.toFixed(1)}, critSettledX=${critSettledX.toFixed(1)}`,
+        detail: `underMaxX=${maxX.toFixed(1)}, longestGapMs=${longestGapMs}, springRuns=${springRuns}, maxPostDelta=${maxPostDelta.toFixed(2)}, critMinX=${minX.toFixed(1)}, critSettledX=${critSettledX.toFixed(1)}`,
       })
     }
 
