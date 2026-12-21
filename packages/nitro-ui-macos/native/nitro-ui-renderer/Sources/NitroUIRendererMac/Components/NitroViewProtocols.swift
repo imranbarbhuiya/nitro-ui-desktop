@@ -108,72 +108,16 @@ public struct NitroTransformState: Equatable {
   }
 }
 
-/// How an animation of a center-pivoted `layer.transform` turns about the view's center.
-///
-/// AppKit keeps a view's layer anchored at its corner, so the pivot is part of the matrix. Core Animation interpolates
-/// a matrix's translation and rotation separately, which would move the center on the way. On iOS the layer is anchored
-/// at its center and the matrix carries no pivot, so the animation runs that matrix between two others that move the
-/// pivot to the origin and back.
-struct NitroTransformPivot {
-  /// The view's size where the animation starts and where it ends.
-  var fromSize: CGSize
-  var toSize: CGSize
-  /// Whether the layer's transform is mirrored (see `TransformableView.isLayerTransformMirrored`). iOS's matrix isn't,
-  /// so that a half turn, which Core Animation could run either way, goes the same way under every superview.
-  let isMirrored: Bool
-
-  /// Matrices that are multiplied in this order to give `layer.transform`.
-  typealias Factors = (toOrigin: CATransform3D, transform: CATransform3D, fromOrigin: CATransform3D)
-
-  /// Returns nil when only the translation differs. Interpolating `layer.transform` itself is then exact.
-  func factors(from: CATransform3D, to: CATransform3D) -> (from: Factors, to: Factors)? {
-    guard !CATransform3DEqualToTransform(Self.withoutTranslation(from), Self.withoutTranslation(to)) else { return nil }
-    return (factors(of: from, size: fromSize), factors(of: to, size: toSize))
-  }
-
-  private func factors(of matrix: CATransform3D, size: CGSize) -> Factors {
-    let orientation = CATransform3DMakeScale(1, isMirrored ? -1 : 1, 1)
-    let toOrigin = CATransform3DConcat(
-      CATransform3DMakeTranslation(-size.width / 2, -size.height / 2, 0),
-      orientation
-    )
-    let fromOrigin = CATransform3DConcat(
-      orientation,
-      CATransform3DMakeTranslation(size.width / 2, size.height / 2, 0)
-    )
-    let transform = CATransform3DConcat(CATransform3DConcat(fromOrigin, matrix), toOrigin)
-    return (toOrigin, transform, fromOrigin)
-  }
-
-  private static func withoutTranslation(_ matrix: CATransform3D) -> CATransform3D {
-    var matrix = matrix
-    matrix.m41 = 0
-    matrix.m42 = 0
-    matrix.m43 = 0
-    return matrix
-  }
-}
-
 /// Adopted by AppKit views whose backing `CALayer` carries a center-pivoted `NitroTransformState`.
 public protocol TransformableView: NSView {
   var nitroTransform: NitroTransformState { get set }
-  /// Whether `layer.transform` is for a superview that is not flipped. It keeps its value while the view has no
-  /// superview. `mirrorLayerTransformIfNeeded(movingTo:)` sets it.
-  var isLayerTransformMirrored: Bool { get set }
   func applyNitroTransform()
 }
 
-/// `nitroTransform` is in iOS's orientation, with y growing down. Core Animation applies `layer.transform` in the
-/// superview's orientation, so under a superview that is not flipped the layer gets the mirrored transform.
 extension TransformableView {
-  func makeLayerTransform() -> CATransform3D {
-    let state = isLayerTransformMirrored ? nitroTransform.mirroredVertically : nitroTransform
-    return state.makeCATransform3D(for: bounds.size)
-  }
-
   /// Reads `nitroTransform` back from a value of `layer.transform`, such as that of an interrupted animation.
-  private func setNitroTransform(fromLayerTransform matrix: CATransform3D) {
-    let mirrored = isLayerTransformMirrored
+  func setNitroTransform(fromLayerTransform matrix: CATransform3D) {
+    let mirrored = (self as? any LayerTransformMirroringView)?.isLayerTransformMirrored ?? false
     let state = NitroTransformState.from(
       caTransform3D: matrix,
       size: bounds.size,
@@ -181,27 +125,21 @@ extension TransformableView {
     )
     nitroTransform = mirrored ? state.mirroredVertically : state
   }
+}
 
-  /// Records the change of `layer.transform` from `fromValue`, shown at `fromSize`, to its model value.
-  func recordTransformChange(
-    in session: any NitroAnimationSession,
-    layer: CALayer,
-    fromValue: Any?,
-    fromSize: CGSize
-  ) {
-    let target = layer.transform
-    session.recordLayerChange(
-      layer: layer,
-      keyPath: "transform",
-      fromValue: fromValue,
-      pivot: NitroTransformPivot(fromSize: fromSize, toSize: bounds.size, isMirrored: isLayerTransformMirrored),
-      readToValue: { [weak layer] in NSValue(caTransform3D: layer?.transform ?? target) },
-      syncModel: { [weak self, weak layer] value in
-        guard let self, let layer, let matrix = (value as? NSValue)?.caTransform3DValue else { return }
-        self.setNitroTransform(fromLayerTransform: matrix)
-        layer.transform = matrix
-      }
-    )
+/// `nitroTransform` is in iOS's orientation, with y growing down. Core Animation applies `layer.transform` in the
+/// superview's orientation, so under a superview that is not flipped the renderer's views give the layer the mirrored
+/// transform.
+protocol LayerTransformMirroringView: TransformableView {
+  /// Whether `layer.transform` is for a superview that is not flipped. It keeps its value while the view has no
+  /// superview. `mirrorLayerTransformIfNeeded(movingTo:)` sets it.
+  var isLayerTransformMirrored: Bool { get set }
+}
+
+extension LayerTransformMirroringView {
+  func makeLayerTransform() -> CATransform3D {
+    let state = isLayerTransformMirrored ? nitroTransform.mirroredVertically : nitroTransform
+    return state.makeCATransform3D(for: bounds.size)
   }
 
   /// Call from `viewWillMove(toSuperview:)`. When the new superview has the other orientation, a running transform

@@ -250,9 +250,9 @@ extension SelfTestRunner {
     await runTransformedInUnflippedParentCheck(target: target, window: window, contentView: contentView)
     await runTransformDirectionInUnflippedParentCheck(target: target, contentView: contentView)
     await runTransformedWindowRootCheck(target: target, window: window, contentView: contentView)
-    await runTurnAnimationChecks(target: target, name: "TapTarget", contentView: contentView)
+    await runTurnAcrossSuperviewsChecks(target: target, name: "TapTarget")
     if let scrollTarget = findTextView(in: contentView, prefix: "NavFix Scroll Target")?.enclosingScrollView {
-      await runTurnAnimationChecks(target: scrollTarget, name: "ScrollTarget", contentView: contentView)
+      await runTurnAcrossSuperviewsChecks(target: scrollTarget, name: "ScrollTarget")
     } else {
       record("navFix.turnOfScrollTarget", passed: false, detail: "Missing scroll target on the first tab")
     }
@@ -313,11 +313,10 @@ extension SelfTestRunner {
     )
   }
 
-  /// A running half turn keeps the view's center in place, stops there without leaving a translation, and goes on when
-  /// the view leaves its superview and comes back. It does so under a flipped superview and under one that is not.
-  private func runTurnAnimationChecks(target: NSView, name: String, contentView: NSView) async {
-    guard let parent = target.superview, parent.isFlipped, let layer = target.layer,
-          let contentLayer = contentView.layer else {
+  /// A running transform animation goes on when the view leaves its superview and comes back, under a flipped superview
+  /// and under one that is not. It ends when the view moves between the two.
+  private func runTurnAcrossSuperviewsChecks(target: NSView, name: String) async {
+    guard let parent = target.superview, parent.isFlipped, let layer = target.layer else {
       record("navFix.turnOf\(name)", passed: false, detail: "The view's parent is not flipped, or it has no layer")
       return
     }
@@ -327,23 +326,15 @@ extension SelfTestRunner {
     wrapper.wantsLayer = true
     parent.addSubview(wrapper)
 
-    // The center and the angle Core Animation draws the view at, in the content view's coordinates, where y grows down.
-    func drawn() -> (center: CGPoint, degrees: CGFloat) {
-      let presented = layer.presentation() ?? layer
-      let presentedContent = contentLayer.presentation() ?? contentLayer
-      let bounds = presented.bounds
-      let center = presented.convert(CGPoint(x: bounds.midX, y: bounds.midY), to: presentedContent)
-      let right = presented.convert(CGPoint(x: bounds.maxX, y: bounds.midY), to: presentedContent)
-      return (center, atan2(right.y - center.y, right.x - center.x) * 180 / .pi)
+    func degrees() -> CGFloat {
+      let transform = (layer.presentation() ?? layer).transform
+      return abs(atan2(transform.m12, transform.m11) * 180 / .pi)
     }
     func isTurning() -> Bool {
       (layer.animationKeys() ?? []).contains { $0.hasSuffix(".transform") }
     }
 
-    // The way the half turn goes, under each parent and with each timing. It is the same on iOS for all of them.
-    var directions: Set<Bool> = []
     for isFlipped in [true, false] {
-      let label = "Of\(name)In\(isFlipped ? "Flipped" : "Unflipped")Parent"
       if !isFlipped {
         let frameInWrapper = parent.convert(originalFrame, to: wrapper)
         wrapper.addSubview(target)
@@ -351,56 +342,22 @@ extension SelfTestRunner {
         // AppKit moves the layer some time after the view.
         await sleepMs(150)
       }
-      let start = drawn()
-      for action in ["animateTurn", "springTurn"] {
-        await navFixRun("\(action)Of\(name)")
-        var drift: CGFloat = 0
-        var degrees: CGFloat = 0
-        for _ in 0..<6 {
-          await sleepMs(60)
-          let sample = drawn()
-          drift = max(drift, hypot(sample.center.x - start.center.x, sample.center.y - start.center.y))
-          degrees = sample.degrees
-        }
-        directions.insert(degrees > 0)
-        let wasTurning = isTurning()
-        await navFixRun("stopTurnOf\(name)")
-        let stopped = drawn()
-        let stoppedOff = hypot(stopped.center.x - start.center.x, stopped.center.y - start.center.y)
-        let json = evalJS("globalThis.__nitroNavigationFixesBridge.translationOf('\(name)')") ?? "null"
-        let translation = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Double]
-        let translated = hypot(translation?["x"] ?? .nan, translation?["y"] ?? .nan)
-        record(
-          "navFix.\(action)\(label)",
-          passed: wasTurning && !isTurning() && abs(degrees) > 2 && abs(stopped.degrees) > 2 && drift < 0.1
-            && stoppedOff < 0.1 && translated < 0.1,
-          detail: "drift=\(drift) at \(degrees)° stoppedOff=\(stoppedOff) at \(stopped.degrees)° translation=\(translated) turning=\(wasTurning)"
-        )
-        await navFixRun("resetTurnOf\(name)")
-      }
-
       await navFixRun("animateTurnOf\(name)")
-      let before = drawn()
+      let before = degrees()
       let superview = target.superview
       target.removeFromSuperview()
       superview?.addSubview(target)
       await sleepMs(300)
-      let after = drawn()
+      let after = degrees()
       record(
-        "navFix.turnContinuesAfterReturn\(label)",
-        passed: isTurning() && abs(before.degrees) > 1 && abs(after.degrees) > abs(before.degrees)
-          && abs(after.degrees) < 170 && hypot(after.center.x - start.center.x, after.center.y - start.center.y) < 0.1,
-        detail: "from=\(before.degrees)° to=\(after.degrees)° turning=\(isTurning()) center=\(after.center) start=\(start.center)"
+        "navFix.turnContinuesAfterReturnOf\(name)In\(isFlipped ? "Flipped" : "Unflipped")Parent",
+        passed: isTurning() && before > 1 && after > before && after < 170,
+        detail: "from=\(before)° to=\(after)° turning=\(isTurning())"
       )
       if isFlipped {
         await navFixRun("resetTurnOf\(name)")
       }
     }
-    record(
-      "navFix.halfTurnDirectionOf\(name)",
-      passed: directions.count == 1,
-      detail: "clockwise=\(directions)"
-    )
 
     // A superview with the other orientation needs other values, so the turn ends there and the view shows its end.
     target.removeFromSuperview()
@@ -411,11 +368,10 @@ extension SelfTestRunner {
     }
     target.frame = originalFrame
     await sleepMs(150)
-    let moved = drawn()
     record(
       "navFix.turnEndsInOtherOrientationOf\(name)",
-      passed: !isTurning() && abs(abs(moved.degrees) - 180) < 0.1,
-      detail: "at=\(moved.degrees)° turning=\(isTurning())"
+      passed: !isTurning() && abs(degrees() - 180) < 0.1,
+      detail: "at=\(degrees())° turning=\(isTurning())"
     )
     await navFixRun("resetTurnOf\(name)")
     wrapper.removeFromSuperview()

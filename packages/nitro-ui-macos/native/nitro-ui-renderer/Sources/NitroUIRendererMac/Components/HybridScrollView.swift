@@ -12,7 +12,7 @@ private struct WeakNitroScrollView {
   weak var scrollView: NitroScrollView?
 }
 
-final class NitroScrollView: NitroScrollViewBase, TransformableView {
+final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
   // Accessed on the main thread by AppKit views inside NitroUIRendererMac.
   nonisolated(unsafe) private static var unscheduledDeferredScrollViewCount: Int = 0
   nonisolated(unsafe) private static var activeDeferredScrollViews: [WeakNitroScrollView] = []
@@ -324,19 +324,21 @@ final class NitroScrollView: NitroScrollViewBase, TransformableView {
         keyPath: "transform",
         fallback: { NSValue(caTransform3D: layer.transform) }
       )
-      let fromBounds = session.currentPresentedValue(
-        for: layer,
-        keyPath: "bounds",
-        fallback: { NSValue(rect: self.bounds) }
-      )
       NitroAnimationContext.performApplyingModel {
         layer.transform = target
       }
-      recordTransformChange(
-        in: session,
+      session.recordLayerChange(
         layer: layer,
+        keyPath: "transform",
         fromValue: fromValue,
-        fromSize: (fromBounds as? NSValue)?.rectValue.size ?? bounds.size
+        readToValue: { [weak layer] in NSValue(caTransform3D: layer?.transform ?? target) },
+        syncModel: { [weak self, weak layer] value in
+          guard let self, let layer, let nsValue = value as? NSValue else { return }
+          let matrix = nsValue.caTransform3DValue
+          self.setNitroTransform(fromLayerTransform: matrix)
+          self.hasAppliedNonIdentityTransform = !CATransform3DIsIdentity(matrix)
+          layer.transform = matrix
+        }
       )
       return
     }

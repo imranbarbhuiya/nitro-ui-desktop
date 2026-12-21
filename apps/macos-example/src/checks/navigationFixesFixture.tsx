@@ -44,7 +44,6 @@ const actions: Record<string, () => void> = {}
 let imageRequests = 0
 let tapTarget: ViewRef | null = null
 let tapTargetTaps = 0
-let scrollTarget: ScrollViewRef | null = null
 
 interface StackState {
   getState: () => { routes: readonly { name: string }[] }
@@ -61,7 +60,6 @@ declare global {
         tapTargetFrame: () => string
         tapTargetTranslationY: () => number | undefined
         tapTargetTaps: () => number
-        translationOf: (target: 'TapTarget' | 'ScrollTarget') => string
       }
     | undefined
 }
@@ -84,10 +82,6 @@ globalThis.__nitroNavigationFixesBridge = {
   tapTargetFrame: () => JSON.stringify(tapTarget?.getFrameInWindow() ?? null),
   tapTargetTranslationY: () => tapTarget?.translation.y,
   tapTargetTaps: () => tapTargetTaps,
-  translationOf: (target) => {
-    const { x, y } = (target === 'TapTarget' ? tapTarget : scrollTarget)?.translation ?? {}
-    return JSON.stringify({ x, y })
-  },
 }
 
 /** Counts presses of `key` that reach this screen's view controller. */
@@ -149,18 +143,8 @@ function addTurnActions(name: 'TapTarget' | 'ScrollTarget', view: ViewRef | Scro
     })
     animator?.startAnimation()
   }
-  actions[`springTurnOf${name}`] = () => {
-    animator = view?.animateSpring(20, 1, () => {
-      view.setRotation(180)
-    })
-    animator?.startAnimation()
-  }
-  actions[`stopTurnOf${name}`] = () => {
-    animator?.stopAnimation(true)
-  }
   actions[`resetTurnOf${name}`] = () => {
     animator?.stopAnimation(false)
-    view?.setTranslation(0, 0, 0)
     view?.setRotation(0)
   }
 }
@@ -168,13 +152,7 @@ function addTurnActions(name: 'TapTarget' | 'ScrollTarget', view: ViewRef | Scro
 /** A scroll view, which applies its transform in code of its own. */
 function ScrollTarget() {
   const ref = useRef<ScrollViewRef | null>(null)
-  useEffect(() => {
-    scrollTarget = ref.current
-    addTurnActions('ScrollTarget', scrollTarget)
-    return () => {
-      scrollTarget = null
-    }
-  }, [])
+  useEffect(() => addTurnActions('ScrollTarget', ref.current), [])
   return (
     <ScrollView ref={ref} layout={{ width: 160, height: 40 }}>
       <ScrollViewContent>
