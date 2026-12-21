@@ -7,7 +7,8 @@ import { buildOutputAllowlist, buildWindows, cliVersion, executablePath, outputH
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
 import { publisherDisplayName } from './distinguishedName'
 import { STAGE_DIRECTORY } from './prepare'
-import { inspectSigner, removeLeftoverImports, signCommand, takeCertPassword, withSigner, type Signer, type Signing } from './signing'
+import { importedNames, inspectSigner, removeLeftoverImports, signCommand, takeCertPassword, withSigner, type Signer, type Signing } from './signing'
+import { acquireSigningLock } from './signingLock'
 import { PACKAGING_TOOLS } from './doctor'
 import { developerEnvironment, installedWindowsSdks, windowsKitsRoot } from './toolchain'
 import { crtDirectory } from './vcRedist'
@@ -507,16 +508,43 @@ export async function packageWindows(options: PackageOptions): Promise<PackageRe
   if (options.signing?.kind === 'pfx' && (await fileExists(options.signing.path)) === false) {
     throw new Error(`Certificate not found: ${options.signing.path}`)
   }
-  const msix = options.format === 'msix'
   // Out of this process's environment before anything starts a child: only the .pfx import gets it.
   const password = takeCertPassword()
-  // What an earlier run imported and could not remove (it was killed, say) goes first, so it is not taken for a
-  // certificate the user installed.
-  const leftovers = await removeLeftoverImports(root)
-  if (leftovers.length > 0) {
-    const removed = leftovers.flatMap((entry) => [...entry.thumbprints, ...entry.intermediates])
-    console.log(`Removed the certificate${removed.length === 1 ? '' : 's'} ${removed.join(', ')} from your user store: an earlier package imported ${removed.length === 1 ? 'it' : 'them'} for signing and was stopped before it removed ${removed.length === 1 ? 'it' : 'them'}.`)
+  // A run that signs holds the signing lock to the end (see signingLock.ts); one that does not, only to remove what an
+  // earlier run left, and not at all while another run signs (that run removes those itself).
+  const lock = await acquireSigningLock({
+    wait: options.signing !== undefined,
+    onWait: () => console.log('Another nitro-ui-windows package is signing under your user account: waiting for it to finish.'),
+  })
+  try {
+    if (lock !== undefined) await removeLeftovers(root)
+    if (options.signing === undefined) lock?.release()
+    return await packageLocked(options, password)
+  } finally {
+    lock?.release()
   }
+}
+
+/**
+ * Removes what an earlier run imported and could not remove (it was killed, say), first, so that it is not taken for a
+ * certificate the user installed; but what a run still going uses.
+ */
+async function removeLeftovers(root: string): Promise<void> {
+  const { removed, running } = await removeLeftoverImports(root)
+  const names = [...new Set(removed.flatMap((entry) => [...entry.thumbprints, ...entry.intermediates]))]
+  if (names.length > 0) {
+    const them = names.length === 1 ? 'it' : 'them'
+    console.log(`Removed ${names.join(', ')} from your user certificate stores: an earlier nitro-ui-windows package imported ${them} for signing and was stopped before it removed ${them}.`)
+  }
+  for (const entry of running) {
+    const them = entry.thumbprints.length + entry.intermediates.length === 1 ? 'it' : 'them'
+    console.log(`Left ${importedNames(entry)} in your user certificate stores: nitro-ui-windows package (process ${entry.pid}), still running, imported ${them} and removes ${them} when it is done.`)
+  }
+}
+
+async function packageLocked(options: PackageOptions, password: string | undefined): Promise<PackageResult> {
+  const { root } = options
+  const msix = options.format === 'msix'
   const tools = await packagingTools(root)
   let config = await readWindowsConfig(root)
   const dist = distDirectory(root)

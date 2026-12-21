@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { displayPath } from '#tooling/files'
-import { runCapture } from '#tooling/run'
+import { processStartTime } from './windowsProcess'
 
 /** How to sign: a .pfx file (its password in NITRO_WINDOWS_CERT_PASSWORD), a certificate in the user's store, or a test certificate. */
 export type Signing = { kind: 'pfx'; path: string } | { kind: 'thumbprint'; thumbprint: string } | { kind: 'test' }
@@ -107,11 +108,13 @@ export function testCertificateScript(): string {
 
 /**
  * PowerShell that reads the .pfx at `PFX` into `$certs`, its keys in memory only (`EphemeralKeySet`), its password from
- * NITRO_WINDOWS_CERT_PASSWORD, and sets `$signer` to the certificate with a private key.
+ * NITRO_WINDOWS_CERT_PASSWORD, and sets `$signer` to the certificate with a private key. The password leaves the
+ * script's environment as soon as it is read, before anything could start a child process that would inherit it.
  */
 function readPfx(flags: 'EphemeralKeySet' | 'EphemeralKeySet, Exportable'): string[] {
   return [
     `$plain = $env:${CERT_PASSWORD_VARIABLE}`,
+    `$env:${CERT_PASSWORD_VARIABLE} = $null`,
     "if ($null -eq $plain) { $plain = '' }",
     `$certs = [${X509}.X509Certificate2Collection]::new()`,
     `try { $certs.Import(${scriptVariable('PFX')}, $plain, [${X509}.X509KeyStorageFlags]'${flags}') } catch { throw ('Could not open it (is ${CERT_PASSWORD_VARIABLE} its password?): ' + $(if ($null -ne $_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message })) }`,
@@ -148,23 +151,6 @@ export function pfxInspectScript(): string {
 }
 
 /**
- * C# that keeps the import running to its end on Ctrl+C and Ctrl+Break, which reach every process of the console (the
- * `package` that started it handles them, and waits for the import before it removes what it imported), and on a
- * closed console or a logoff holds the process up to 4 s for the import to finish (Windows ends it at 5 s): stopped
- * between storing the key and storing its certificate, it would leave a key nothing names.
- */
-const CONSOLE_GUARD_TYPE = [
-  'delegate bool Handler(int type);',
-  '[DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(Handler handler, bool add);',
-  'static readonly Handler handler = OnEvent;',
-  'static readonly System.Threading.ManualResetEvent done = new System.Threading.ManualResetEvent(false);',
-  // CTRL_C_EVENT 0, CTRL_BREAK_EVENT 1; CTRL_CLOSE_EVENT 2, CTRL_LOGOFF_EVENT 5, CTRL_SHUTDOWN_EVENT 6.
-  'static bool OnEvent(int type) { if (type >= 2) done.WaitOne(4000); return true; }',
-  'public static void Hold() { SetConsoleCtrlHandler(handler, true); }',
-  'public static void Done() { done.Set(); }',
-].join(' ')
-
-/**
  * PowerShell that puts what `plannedImport` lists from the .pfx (`PFX`) into the current user's stores: the signing
  * certificate with its private key, not exportable, into `My` (when `SIGNER` is 1), and the intermediates named in
  * `INTERMEDIATES` (thumbprints, comma-separated) into `CA`, for signtool to put in the signature. Nothing else, so the
@@ -173,8 +159,6 @@ const CONSOLE_GUARD_TYPE = [
  */
 export function pfxImportScript(): string {
   return [
-    `Add-Type -Namespace NitroUiWindows -Name ConsoleGuard -MemberDefinition '${CONSOLE_GUARD_TYPE}'`,
-    '[NitroUiWindows.ConsoleGuard]::Hold()',
     ...readPfx('EphemeralKeySet, Exportable'),
     INTERMEDIATES,
     `$wanted = @(${scriptVariable('INTERMEDIATES')} -split ',' | Where-Object { $_ -ne '' })`,
@@ -203,7 +187,6 @@ export function pfxImportScript(): string {
     "  $imported = Get-Item -LiteralPath ('Cert:\\CurrentUser\\My\\' + $signer.Thumbprint) -ErrorAction SilentlyContinue",
     "  if ($null -eq $imported -or -not $imported.HasPrivateKey) { throw 'The import left no certificate with a private key in Cert:\\CurrentUser\\My.' }",
     '}',
-    '[NitroUiWindows.ConsoleGuard]::Done()',
   ].join('\n')
 }
 
@@ -220,19 +203,27 @@ export function storeCertificateScript(): string {
 }
 
 /**
- * C# for the removal: a certificate's key identifier, and deleting what the store keeps under it. The store records a
- * stored key's provider and container under the key's identifier as well (`SystemCertificates\My\Keys`), and keeps
- * that record when the certificate and the key are removed.
+ * PowerShell for `$crypt32`, the two crypt32.dll functions the removal calls, declared with Reflection.Emit: Add-Type
+ * would run the C# compiler, a child process that a stray search path in `LIB` makes fail.
  */
-const KEY_IDENTIFIER_TYPE = [
-  '[StructLayout(LayoutKind.Sequential)] public struct Blob { public int Size; public IntPtr Data; }',
-  '[DllImport("crypt32.dll", SetLastError = true)] static extern bool CertGetCertificateContextProperty(IntPtr context, int id, byte[] data, ref int size);',
-  '[DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CryptSetKeyIdentifierProperty(ref Blob keyId, int propId, int flags, string computer, IntPtr reserved, IntPtr data);',
-  // CERT_KEY_IDENTIFIER_PROP_ID
-  'public static byte[] Of(IntPtr context) { int size = 0; if (!CertGetCertificateContextProperty(context, 20, null, ref size)) return null; var data = new byte[size]; return CertGetCertificateContextProperty(context, 20, data, ref size) ? data : null; }',
-  // CERT_KEY_PROV_INFO_PROP_ID with CRYPT_KEYID_DELETE_FLAG
-  'public static bool Delete(byte[] id) { var pinned = GCHandle.Alloc(id, GCHandleType.Pinned); try { var blob = new Blob { Size = id.Length, Data = pinned.AddrOfPinnedObject() }; return CryptSetKeyIdentifierProperty(ref blob, 2, 0x10, null, IntPtr.Zero, IntPtr.Zero); } finally { pinned.Free(); } }',
-].join(' ')
+const CRYPT32 = [
+  `$crypt32 = [AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('NitroUiWindows'), [Reflection.Emit.AssemblyBuilderAccess]::Run).DefineDynamicModule('NitroUiWindows').DefineType('NitroUiWindows.Crypt32', 'Public, Abstract, Sealed')`,
+  "$crypt32.DefinePInvokeMethod('CertGetCertificateContextProperty', 'crypt32.dll', 'Public, Static, PinvokeImpl', 'Standard', [bool], [Type[]]@([IntPtr], [int], [byte[]], [int].MakeByRefType()), 'Winapi', 'Unicode').SetImplementationFlags('PreserveSig')",
+  "$crypt32.DefinePInvokeMethod('CryptSetKeyIdentifierProperty', 'crypt32.dll', 'Public, Static, PinvokeImpl', 'Standard', [bool], [Type[]]@([IntPtr], [int], [int], [IntPtr], [IntPtr], [IntPtr]), 'Winapi', 'Unicode').SetImplementationFlags('PreserveSig')",
+  '$crypt32 = $crypt32.CreateType()',
+]
+
+/**
+ * PowerShell for `$keyIdOf` (a certificate's key identifier, CERT_KEY_IDENTIFIER_PROP_ID, or $null) and `$deleteKeyId`
+ * (deletes what the store keeps under a key identifier: CERT_KEY_PROV_INFO_PROP_ID with CRYPT_KEYID_DELETE_FLAG). The
+ * store records a stored key's provider and container under the key's identifier as well (`SystemCertificates\My\Keys`),
+ * and keeps that record when the certificate and the key are removed.
+ */
+const KEY_IDENTIFIER = [
+  '$keyIdOf = { param($cert) $size = 0; if (-not $crypt32::CertGetCertificateContextProperty($cert.Handle, 20, $null, [ref]$size)) { return $null }; $id = [byte[]]::new($size); if ($crypt32::CertGetCertificateContextProperty($cert.Handle, 20, $id, [ref]$size)) { , $id } else { $null } }',
+  // A CRYPT_DATA_BLOB (its size, then a pointer to the bytes) followed by the bytes, in one unmanaged block.
+  '$deleteKeyId = { param([byte[]]$id) $blob = [Runtime.InteropServices.Marshal]::AllocHGlobal(2 * [IntPtr]::Size + $id.Length); try { $data = [IntPtr]::new($blob.ToInt64() + 2 * [IntPtr]::Size); [Runtime.InteropServices.Marshal]::Copy($id, 0, $data, $id.Length); [Runtime.InteropServices.Marshal]::WriteInt32($blob, 0, $id.Length); [Runtime.InteropServices.Marshal]::WriteIntPtr($blob, [IntPtr]::Size, $data); [void]$crypt32::CryptSetKeyIdentifierProperty($blob, 2, 0x10, [IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero) } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($blob) } }',
+]
 
 /**
  * PowerShell that removes certificates (`THUMBPRINTS`, comma-separated) from the current user's `My` store with their
@@ -242,17 +233,18 @@ const KEY_IDENTIFIER_TYPE = [
  */
 export function certificateRemovalScript(): string {
   return [
-    `Add-Type -Namespace NitroUiWindows -Name KeyIdentifier -MemberDefinition '${KEY_IDENTIFIER_TYPE}'`,
-    "$keyId = { param($cert) $id = [NitroUiWindows.KeyIdentifier]::Of($cert.Handle); if ($null -eq $id) { '' } else { [BitConverter]::ToString($id) } }",
+    ...CRYPT32,
+    ...KEY_IDENTIFIER,
+    "$keyId = { param($cert) $id = & $keyIdOf $cert; if ($null -eq $id) { '' } else { [BitConverter]::ToString($id) } }",
     `foreach ($thumbprint in @(${scriptVariable('THUMBPRINTS')} -split ',' | Where-Object { $_ -ne '' })) {`,
     "  $cert = Get-Item -LiteralPath ('Cert:\\CurrentUser\\My\\' + $thumbprint) -ErrorAction SilentlyContinue",
     '  if ($null -eq $cert) { continue }',
     '  if (-not $cert.HasPrivateKey) { Remove-Item -LiteralPath $cert.PSPath; continue }',
-    '  $id = [NitroUiWindows.KeyIdentifier]::Of($cert.Handle)',
+    '  $id = & $keyIdOf $cert',
     '  $hex = & $keyId $cert',
     '  Remove-Item -LiteralPath $cert.PSPath -DeleteKey',
     "  $shared = @(Get-ChildItem Cert:\\CurrentUser\\My | Where-Object { $hex -ne '' -and (& $keyId $_) -eq $hex })",
-    '  if ($null -ne $id -and $shared.Count -eq 0) { [void][NitroUiWindows.KeyIdentifier]::Delete($id) }',
+    '  if ($null -ne $id -and $shared.Count -eq 0) { & $deleteKeyId $id }',
     '}',
     // An intermediate already gone is done; one that cannot be removed fails the script (after the others, and after
     // the public parts are back), so `package` keeps its record and the next run tries again.
@@ -285,12 +277,47 @@ export function scriptEnvironment(base: Record<string, string | undefined>, valu
   return env
 }
 
-/** Runs a script with Windows PowerShell (UTF-8 out, so a subject such as "L=München" survives JSON.parse). */
-async function powershell(script: string, options: { cwd: string; what: string; values?: Record<string, string>; password?: string }): Promise<string> {
-  const env = scriptEnvironment(process.env, options.values ?? {}, options.password)
-  const result = await runCapture(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', wrappedScript(script)], { cwd: options.cwd, env: env })
-  if (result.exitCode !== 0) throw new Error(`${options.what}: ${`${result.stderr}\n${result.stdout}`.trim()}`)
-  return result.stdout.trim()
+/** How long a certificate script may run before `package` stops it: they take a second or two. */
+const SCRIPT_TIME_LIMIT_MS = 120_000
+
+/** A certificate script that is running, and a way to stop it. */
+interface RunningScript {
+  output: Promise<string>
+  stop: () => void
+}
+
+/**
+ * Starts a script with Windows PowerShell (UTF-8 out, so a subject such as "L=München" survives JSON.parse), in a
+ * console of its own (`windowsHide`): Ctrl+C, Ctrl+Break and a closed console reach `package`, which handles them, and
+ * never stop an import or a removal halfway (a key stored without the certificate that names it, say). One that runs
+ * past `SCRIPT_TIME_LIMIT_MS` is stopped and fails.
+ */
+function startPowershell(script: string, options: { cwd: string; what: string; values?: Record<string, string>; password?: string }): RunningScript {
+  const child = Bun.spawn(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', wrappedScript(script)], {
+    cwd: options.cwd,
+    env: scriptEnvironment(process.env, options.values ?? {}, options.password),
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+    windowsHide: true,
+  })
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    child.kill()
+  }, SCRIPT_TIME_LIMIT_MS)
+  const output = (async () => {
+    const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+    clearTimeout(timer)
+    if (timedOut) throw new Error(`${options.what}: PowerShell did not finish within ${SCRIPT_TIME_LIMIT_MS / 1000} s and was stopped.`)
+    if (exitCode !== 0) throw new Error(`${options.what}: ${`${stderr}\n${stdout}`.trim()}`)
+    return stdout.trim()
+  })()
+  return { output: output, stop: () => child.kill() }
+}
+
+function powershell(script: string, options: { cwd: string; what: string; values?: Record<string, string>; password?: string }): Promise<string> {
+  return startPowershell(script, options).output
 }
 
 /** Whether the user's store has a certificate already: with its private key, or a public copy only (given, to put back). */
@@ -404,9 +431,13 @@ export function importRecordPath(env: Record<string, string | undefined> = proce
   return join(env.LOCALAPPDATA ?? join(homedir(), '.cache'), 'nitro-ui-windows', 'imported-certificates.json')
 }
 
-/** An entry of the import record: what one `package` imported, and that run's process ID while it signs. */
+/**
+ * An entry of the import record: what one `package` imported, and the process of that run while it signs (its ID and
+ * start time, ms since the epoch, so that another process given the same ID later is not taken for it).
+ */
 export interface RecordedImport extends Imported {
   pid?: number
+  started?: number
 }
 
 export function parseImportRecord(text: string | undefined): RecordedImport[] {
@@ -421,7 +452,8 @@ export function parseImportRecord(text: string | undefined): RecordedImport[] {
       const publicParts = Array.isArray(item.publicParts) ? item.publicParts.filter((value): value is string => typeof value === 'string' && /^[A-Za-z0-9+/=]+$/.test(value)) : []
       if (thumbprints.length === 0 && intermediates.length === 0 && publicParts.length === 0) return []
       const pid = typeof item.pid === 'number' && Number.isSafeInteger(item.pid) && item.pid > 0 ? { pid: item.pid } : {}
-      return [{ ...pid, thumbprints: thumbprints, intermediates: intermediates, publicParts: publicParts }]
+      const started = 'pid' in pid && typeof item.started === 'number' && Number.isFinite(item.started) && item.started > 0 ? { started: item.started } : {}
+      return [{ ...pid, ...started, thumbprints: thumbprints, intermediates: intermediates, publicParts: publicParts }]
     })
   } catch {
     return []
@@ -441,50 +473,113 @@ async function writeImportRecord(path: string, imports: readonly RecordedImport[
   await writeFile(path, `${JSON.stringify({ imports: imports }, null, 2)}\n`)
 }
 
-async function removeImported(imported: Imported, cwd: string): Promise<void> {
-  await powershell(certificateRemovalScript(), {
+function removeImported(imported: Imported, cwd: string): RunningScript {
+  return startPowershell(certificateRemovalScript(), {
     cwd: cwd,
-    what: `Could not remove the certificates ${[...imported.thumbprints, ...imported.intermediates].join(', ')} that package imported`,
+    what: `Could not remove the certificates ${importedNames(imported)} that package imported`,
     values: { THUMBPRINTS: imported.thumbprints.join(','), INTERMEDIATES: imported.intermediates.join(','), PUBLIC_PARTS: imported.publicParts.join(',') },
   })
+}
+
+/** The certificates an import put in the stores, by thumbprint. */
+export function importedNames(imported: Imported): string {
+  return [...imported.thumbprints, ...imported.intermediates].join(', ')
 }
 
 function sameEntry(a: RecordedImport, b: RecordedImport): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
-/** Whether a process with this ID is running (`process.kill` with signal 0 only checks; EPERM means it runs as someone else). */
-export function processRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
+/** The thumbprint Windows shows for a certificate given as base64 DER: its SHA-1, in upper-case hex. */
+export function certificateThumbprint(base64: string): string {
+  return createHash('sha1').update(Buffer.from(base64, 'base64')).digest('hex').toUpperCase()
+}
+
+/** How far apart the start times of one process, as noted in the record and as Windows gives it now, may be. */
+const START_TIME_TOLERANCE_MS = 1000
+
+/**
+ * Whether the `package` that wrote an entry still runs: a process with its ID runs, and started when the entry says
+ * (an ID Windows has given to another process since does not count). An entry with no start time (written by an
+ * earlier version) goes by the ID alone.
+ */
+export function ownerRunning(entry: RecordedImport, startTimes: ReadonlyMap<number, number>, self = process.pid): boolean {
+  if (entry.pid === undefined) return false
+  const started = startTimes.get(entry.pid)
+  if (started === undefined) return false
+  if (entry.started === undefined) return entry.pid !== self
+  return Math.abs(started - entry.started) <= START_TIME_TOLERANCE_MS
+}
+
+/** What to do with one entry of the record, left by an earlier `package`. */
+export interface LeftoverPlan {
+  entry: RecordedImport
+  /** The owner still runs: it removes what it imported itself. */
+  running: boolean
+  /** What to remove now. */
+  remove?: Imported
+  /** What stays in the record: certificates a running `package`'s entry names too, which that run is using. */
+  keep?: RecordedImport
 }
 
 /**
- * The record's entries an earlier `package` left: those of a run that has ended (killed, say) before it removed what it
- * imported. A running `package` (another build under the same user) is still signing with what its entry names.
+ * Plans the removal of what earlier runs left: the entries of a run still going are left to it, and of the others
+ * everything is removed but a certificate that a running run's entry names as well (kept in the record for later),
+ * whose public copy is not put back either.
  */
-export function leftoverImports(imports: readonly RecordedImport[], running: (pid: number) => boolean = processRunning, self = process.pid): RecordedImport[] {
-  return imports.filter((entry) => entry.pid === undefined || entry.pid === self || !running(entry.pid))
+export function planLeftovers(entries: readonly RecordedImport[], running: (entry: RecordedImport) => boolean): LeftoverPlan[] {
+  const live = entries.filter(running)
+  const inUse = new Set(live.flatMap((entry) => [...entry.thumbprints, ...entry.intermediates]))
+  return entries.map((entry): LeftoverPlan => {
+    if (live.includes(entry)) return { entry: entry, running: true }
+    const split = <T>(items: readonly T[], used: (item: T) => boolean) => [items.filter((item) => !used(item)), items.filter(used)] as const
+    const [thumbprints, keptThumbprints] = split(entry.thumbprints, (thumbprint) => inUse.has(thumbprint))
+    const [intermediates, keptIntermediates] = split(entry.intermediates, (thumbprint) => inUse.has(thumbprint))
+    const [publicParts, keptPublicParts] = split(entry.publicParts, (part) => inUse.has(certificateThumbprint(part)))
+    const remove = { thumbprints: thumbprints, intermediates: intermediates, publicParts: publicParts }
+    const kept = { ...entry, thumbprints: keptThumbprints, intermediates: keptIntermediates, publicParts: keptPublicParts }
+    const empty = (imported: Imported) => imported.thumbprints.length === 0 && imported.intermediates.length === 0 && imported.publicParts.length === 0
+    return { entry: entry, running: false, ...(empty(remove) ? {} : { remove: remove }), ...(empty(kept) ? {} : { keep: kept }) }
+  })
 }
 
-/** Removes what an earlier `package` imported and could not remove (it was killed, say). Returns what it removed. */
-export async function removeLeftoverImports(cwd: string, recordPath = importRecordPath()): Promise<RecordedImport[]> {
-  const leftovers = leftoverImports(await readImportRecord(recordPath))
-  const removed: RecordedImport[] = []
-  try {
-    for (const imported of leftovers) {
-      await removeImported(imported, cwd)
-      removed.push(imported)
-    }
-  } finally {
-    // Read again: another `package` may have added or removed its own entry meanwhile.
-    if (removed.length > 0) await writeImportRecord(recordPath, (await readImportRecord(recordPath)).filter((entry) => !removed.some((done) => sameEntry(done, entry))))
+/**
+ * Removes what earlier runs of `package` imported and did not remove (one was killed, say), but what a run still going
+ * uses. Call it holding the signing lock (`acquireSigningLock`), which every run that signs holds from its inspection
+ * of the certificate until it has removed what it imported. Returns what it removed, and the entries of runs still
+ * going that it left.
+ */
+export async function removeLeftoverImports(cwd: string, recordPath = importRecordPath()): Promise<{ removed: Imported[]; running: RecordedImport[] }> {
+  const entries = await readImportRecord(recordPath)
+  if (entries.length === 0) return { removed: [], running: [] }
+  const startTimes = new Map<number, number>()
+  for (const entry of entries) {
+    const started = entry.pid === undefined ? undefined : processStartTime(entry.pid)
+    if (entry.pid !== undefined && started !== undefined) startTimes.set(entry.pid, started)
   }
-  return removed
+  const plans = planLeftovers(entries, (entry) => ownerRunning(entry, startTimes))
+  const removed: Imported[] = []
+  const record: RecordedImport[] = []
+  let failure: unknown
+  for (const plan of plans) {
+    if (plan.running || failure !== undefined) {
+      record.push(plan.entry)
+      continue
+    }
+    try {
+      if (plan.remove !== undefined) {
+        await removeImported(plan.remove, cwd).output
+        removed.push(plan.remove)
+      }
+      if (plan.keep !== undefined) record.push(plan.keep)
+    } catch (error) {
+      failure = error
+      record.push(plan.entry)
+    }
+  }
+  await writeImportRecord(recordPath, record)
+  if (failure !== undefined) throw failure
+  return { removed: removed, running: plans.filter((plan) => plan.running).map((plan) => plan.entry) }
 }
 
 /** Never settles: `withSigner` waits on it once a signal's handler has taken over the cleanup and the exit. */
@@ -493,52 +588,95 @@ const STOPPED = new Promise<never>(() => undefined)
 /** The signals `withSigner` cleans up on: Ctrl+C, Ctrl+Break (Windows), termination, and a closed console or terminal. */
 export const CLEANUP_SIGNALS: readonly NodeJS.Signals[] = process.platform === 'win32' ? ['SIGINT', 'SIGBREAK', 'SIGTERM', 'SIGHUP'] : ['SIGINT', 'SIGTERM', 'SIGHUP']
 
+/** How long, after a signal, `withSigner` waits for the import to finish, then for the removal, before it stops them and exits. */
+export const SIGNAL_WAIT_MS = 10_000
+
+const TIMED_OUT = Symbol('timed out')
+
+/** `promise`'s value, or TIMED_OUT if it has not settled within `ms`. */
+async function within<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([promise, new Promise<typeof TIMED_OUT>((resolve) => (timer = setTimeout(() => resolve(TIMED_OUT), ms)))])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 /**
  * Runs `sign` with the signer's certificate in the store. What a .pfx needs there (its signing certificate, its
  * intermediates) goes in just before and comes out just after (the private key and the store's record of it included,
- * a public-only copy put back): on failure too, on the `CLEANUP_SIGNALS` (once the import has exited, when one comes
- * during it), and after anything else (the process killed) by the next `package`, from the record written before the
- * import. A cleanup that fails is reported without hiding the error that ended `sign`.
+ * a public-only copy put back): on failure too, and on the `CLEANUP_SIGNALS`, after the import if one comes during it
+ * (each waited for up to `SIGNAL_WAIT_MS`; what is not removed by then stays in the record). After anything else (the
+ * process killed) the next `package` removes it, from the record written before the import. A cleanup that fails is
+ * reported without hiding the error that ended `sign`. Call it holding the signing lock.
  */
 export async function withSigner<T>(signer: Signer, cwd: string, sign: (thumbprint: string) => Promise<T>, recordPath = importRecordPath()): Promise<T> {
   const imported = plannedImport(signer)
   if (imported === undefined || signer.pfx === undefined) return sign(signer.thumbprint)
 
-  const planned: RecordedImport = { pid: process.pid, ...imported }
+  // Windows' record of this process's start, which a later run compares with its own lookup.
+  const started = processStartTime(process.pid)
+  const planned: RecordedImport = { pid: process.pid, ...(started === undefined ? {} : { started: started }), ...imported }
   await writeImportRecord(recordPath, [...(await readImportRecord(recordPath)), planned])
+  /** The import or the removal, whichever runs. */
+  let current: RunningScript | undefined
   let released: Promise<void> | undefined
   const release = (): Promise<void> => {
     released ??= (async () => {
-      await removeImported(planned, cwd)
+      current = removeImported(planned, cwd)
+      await current.output
       await writeImportRecord(recordPath, (await readImportRecord(recordPath)).filter((entry) => !sameEntry(entry, planned)))
-    })()
+    })().catch((error: unknown) => {
+      // Not kept: a signal's cleanup tries again.
+      released = undefined
+      throw error
+    })
     return released
   }
-  // The import runs to its end on a signal (see CONSOLE_GUARD_TYPE); what it stored is removed once it has exited.
   let importing: Promise<unknown> = Promise.resolve()
   let stopping = false
   const onSignal = (signal: NodeJS.Signals): void => {
     if (stopping) return
     stopping = true
-    console.error(`\n${signal}: removing the imported certificate from Cert:\\CurrentUser\\My before exiting.`)
-    importing.catch(() => undefined).then(release).then(
-      () => process.exit(130),
-      (error: unknown) => {
-        console.error(`${error instanceof Error ? error.message : String(error)}\nThe next nitro-ui-windows package removes it.`)
-        process.exit(130)
-      },
-    )
+    console.error(`\n${signal}: removing the certificates imported for signing (${importedNames(imported)}) before exiting.`)
+    void (async () => {
+      const seconds = SIGNAL_WAIT_MS / 1000
+      let importStopped = false
+      if ((await within(importing.catch(() => undefined), SIGNAL_WAIT_MS)) === TIMED_OUT) {
+        current?.stop()
+        importStopped = true
+        console.error(`The import did not finish within ${seconds} s and was stopped.`)
+      }
+      let problem: string | undefined
+      try {
+        if ((await within(release(), SIGNAL_WAIT_MS)) === TIMED_OUT) {
+          current?.stop()
+          problem = `The removal did not finish within ${seconds} s and was stopped.`
+        }
+      } catch (error) {
+        problem = errorMessage(error)
+      }
+      if (problem !== undefined) console.error(`${problem}\nLeft in your user store until the next nitro-ui-windows package removes them (${displayPath(recordPath)} names them): ${importedNames(imported)}.`)
+      else if (importStopped) console.error('What it had stored is removed; a private key it was writing as it was stopped may be left in your user key store.')
+      process.exit(130)
+    })()
   }
   for (const signal of CLEANUP_SIGNALS) process.on(signal, onSignal)
 
   let failed = false
   try {
-    importing = powershell(pfxImportScript(), {
+    current = startPowershell(pfxImportScript(), {
       cwd: cwd,
       what: `Could not import ${displayPath(signer.pfx.path)}`,
       values: { PFX: signer.pfx.path, SIGNER: imported.thumbprints.length > 0 ? '1' : '', INTERMEDIATES: imported.intermediates.join(',') },
       password: signer.pfx.password,
     })
+    importing = current.output
     await importing
     if (stopping) return await STOPPED
     return await sign(signer.thumbprint)
@@ -551,7 +689,7 @@ export async function withSigner<T>(signer: Signer, cwd: string, sign: (thumbpri
     try {
       await release()
     } catch (cleanupError) {
-      const message = `${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}\nThe next nitro-ui-windows package removes it.`
+      const message = `${errorMessage(cleanupError)}\nThe next nitro-ui-windows package removes it.`
       // The error that ended the signing is the one to report; a failed cleanup alone fails the run.
       if (failed) console.error(message)
       else throw new Error(message, { cause: cleanupError })
