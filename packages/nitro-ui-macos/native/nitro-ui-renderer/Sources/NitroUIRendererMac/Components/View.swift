@@ -560,22 +560,17 @@ public extension View {
 
       if let transformable, let fromTransformAny = fromTransformValue {
         let targetTransform = layer.transform
-        // Only animate transform from setFrame if resizing actually changed the model transform
-        // (i.e. center-pivot changed); never steal another animator's transform animation when
-        // only position changed.
-        if !CATransform3DEqualToTransform(oldModelTransform, targetTransform) {
+        // Only animate transform from setFrame if resizing moved the center it pivots about; never steal another
+        // animator's transform animation when only position changed. The model transform doesn't change with the size
+        // when it is the identity, but an animation that is on its way there pivots about the center too.
+        let movedCenter = fromBounds.size != targetBounds.size && session.isAnimating(layer: layer, keyPath: "transform")
+        if movedCenter || !CATransform3DEqualToTransform(oldModelTransform, targetTransform) {
           let fromTransform = (fromTransformAny as? NSValue)?.caTransform3DValue ?? targetTransform
-          session.recordLayerChange(
+          transformable.recordTransformChange(
+            in: session,
             layer: layer,
-            keyPath: "transform",
             fromValue: NSValue(caTransform3D: fromTransform),
-            readToValue: { [weak layer] in NSValue(caTransform3D: layer?.transform ?? targetTransform) },
-            syncModel: { [weak transformable, weak layer] value in
-              guard let transformable, let layer, let nsValue = value as? NSValue else { return }
-              let matrix = nsValue.caTransform3DValue
-              transformable.setNitroTransform(fromLayerTransform: matrix)
-              layer.transform = matrix
-            }
+            fromSize: fromBounds.size
           )
         }
       }

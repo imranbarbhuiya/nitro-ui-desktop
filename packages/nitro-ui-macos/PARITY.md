@@ -355,7 +355,7 @@ Compiled and linked in Debug builds only; completely omitted from Release builds
 | `View` | `translation` | `works` | Reads current translation |
 | `View` | `setScale()` | `works` | Sets and animates 3D scale; a Liquid Glass view keeps its scale after its opacity returns from 0, which iOS fixed in NitroUI 0.5.0. A plain `NSView` that doesn't subclass `FlippedView` scales about its layer's origin (a corner) instead of its center, without animating |
 | `View` | `scale` | `works` | Reads current scale |
-| `View` | `setRotation()` | `works` | Sets and animates Z rotation in degrees, about the center; while an animation turns the view, the center moves off its place and returns to it at the end. A plain `NSView` that doesn't subclass `FlippedView` turns about its layer's origin (a corner), counterclockwise under a superview that isn't flipped, without animating |
+| `View` | `setRotation()` | `works` | Sets and animates Z rotation in degrees, about the center, which stays in place while an animation runs. A plain `NSView` that doesn't subclass `FlippedView` turns about its layer's origin (a corner), counterclockwise under a superview that isn't flipped, without animating |
 | `View` | `rotation` | `works` | Reads current rotation in degrees |
 | `View` | `getFrame()` | `works` | Returns view frame in parent coordinates |
 | `View` | `getFrameInWindow()` | `works` | Returns the frame in window coordinates, with the transforms of the view and all its ancestors, the window's root view included |

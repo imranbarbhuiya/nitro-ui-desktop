@@ -108,6 +108,108 @@ public struct NitroTransformState: Equatable {
   }
 }
 
+/// A center-pivoted `layer.transform`, taken apart so that an animation can turn it about the center.
+///
+/// AppKit keeps a view's layer anchored at its corner, so the pivot is part of the matrix. Core Animation interpolates a
+/// matrix's translation and rotation separately, which would move the center on the way. So while a transform animation
+/// runs, the layer is anchored at its center, as on iOS, and the matrix only has to bring it back into place.
+struct NitroCenteredTransform {
+  /// The scale, rotation and translation as iOS has them, without the pivot.
+  var matrix: CATransform3D
+  /// The view's center in its bounds.
+  var center: CGPoint
+
+  /// The key the center is animated under next to the matrix, which tells how much of its translation is the pivot.
+  static let centerKey = "nitroTransformCenter"
+
+  init(layerTransform: CATransform3D, size: CGSize) {
+    center = CGPoint(x: size.width / 2, y: size.height / 2)
+    matrix = CATransform3DConcat(
+      CATransform3DConcat(CATransform3DMakeTranslation(center.x, center.y, 0), layerTransform),
+      CATransform3DMakeTranslation(-center.x, -center.y, 0)
+    )
+  }
+
+  /// Reads the value an animation shows. Returns nil when no animation made by `NitroAnimationRegistry` anchors the
+  /// layer at its center.
+  init?(anchoredPresentation presentation: CALayer) {
+    guard let center = (presentation.value(forKey: Self.centerKey) as? NSValue)?.pointValue else { return nil }
+    self.center = center
+    matrix = CATransform3DConcat(
+      presentation.transform,
+      CATransform3DMakeTranslation(-center.x, -center.y, 0)
+    )
+  }
+
+  /// `layer.transform` for a layer that is anchored at its center while its position is still that of the corner.
+  var anchoredLayerTransform: CATransform3D {
+    CATransform3DConcat(matrix, CATransform3DMakeTranslation(center.x, center.y, 0))
+  }
+
+  /// `transform` of a presentation layer as it would be with the layer's own anchor point. The two differ while an
+  /// animation anchors the layer at its center.
+  static func layerTransform(of presentation: CALayer, in layer: CALayer) -> CATransform3D {
+    let x = presentation.anchorPoint.x - layer.anchorPoint.x
+    let y = presentation.anchorPoint.y - layer.anchorPoint.y
+    guard x != 0 || y != 0 else { return presentation.transform }
+    let size = presentation.bounds.size
+    return CATransform3DConcat(
+      CATransform3DMakeTranslation(-x * size.width, -y * size.height, 0),
+      presentation.transform
+    )
+  }
+}
+
+/// What an animation of a center-pivoted `layer.transform` needs besides its two values.
+struct NitroTransformPivot {
+  /// The view's size where the animation starts and where it ends.
+  var fromSize: CGSize
+  var toSize: CGSize
+  /// Whether the layer's transform is mirrored (see `LayerTransformMirroringView.isLayerTransformMirrored`).
+  let isMirrored: Bool
+
+  /// The values to animate between with the layer anchored at its center. Returns nil when only the translation
+  /// changes: animating `layer.transform` itself is then exact.
+  func centeredTransforms(
+    from: CATransform3D,
+    to: CATransform3D
+  ) -> (from: NitroCenteredTransform, to: NitroCenteredTransform)? {
+    guard fromSize != toSize
+      || !CATransform3DEqualToTransform(Self.withoutTranslation(from), Self.withoutTranslation(to)) else {
+      return nil
+    }
+    let start = NitroCenteredTransform(layerTransform: from, size: fromSize)
+    var end = NitroCenteredTransform(layerTransform: to, size: toSize)
+    if isMirrored {
+      end.matrix = Self.turningAsUnmirrored(from: start.matrix, to: end.matrix)
+    }
+    return (start, end)
+  }
+
+  /// Core Animation could run a half turn either way. It treats 180 degrees as -180 and goes straight from one angle to
+  /// the other, so mirrored angles that include 180 would turn the opposite way from iOS. Stopping the turn short by an
+  /// invisible amount picks the way.
+  private static func turningAsUnmirrored(from: CATransform3D, to: CATransform3D) -> CATransform3D {
+    let tolerance = 1e-9
+    func angle(_ matrix: CATransform3D) -> Double {
+      let angle = -atan2(Double(matrix.m12), Double(matrix.m11))
+      return angle > .pi - tolerance ? -.pi : angle
+    }
+    let turn = angle(to) - angle(from)
+    guard abs(abs(turn) - .pi) < tolerance else { return to }
+    let shortfall = CATransform3DMakeRotation(turn > 0 ? 1e-6 : -1e-6, 0, 0, 1)
+    return CATransform3DConcat(shortfall, to)
+  }
+
+  private static func withoutTranslation(_ matrix: CATransform3D) -> CATransform3D {
+    var matrix = matrix
+    matrix.m41 = 0
+    matrix.m42 = 0
+    matrix.m43 = 0
+    return matrix
+  }
+}
+
 /// Adopted by AppKit views whose backing `CALayer` carries a center-pivoted `NitroTransformState`.
 public protocol TransformableView: NSView {
   var nitroTransform: NitroTransformState { get set }
@@ -115,15 +217,41 @@ public protocol TransformableView: NSView {
 }
 
 extension TransformableView {
-  /// Reads `nitroTransform` back from a value of `layer.transform`, such as that of an interrupted animation.
-  func setNitroTransform(fromLayerTransform matrix: CATransform3D) {
-    let mirrored = (self as? any LayerTransformMirroringView)?.isLayerTransformMirrored ?? false
+  private var hasMirroredLayerTransform: Bool {
+    (self as? any LayerTransformMirroringView)?.isLayerTransformMirrored ?? false
+  }
+
+  /// Reads `nitroTransform` back from the `NitroCenteredTransform.matrix` an interrupted animation shows.
+  private func setNitroTransform(fromCentered matrix: CATransform3D) {
+    let mirrored = hasMirroredLayerTransform
     let state = NitroTransformState.from(
       caTransform3D: matrix,
-      size: bounds.size,
+      size: .zero,
       previous: mirrored ? nitroTransform.mirroredVertically : nitroTransform
     )
     nitroTransform = mirrored ? state.mirroredVertically : state
+  }
+
+  /// Records the change of `layer.transform` from `fromValue`, shown at `fromSize`, to its model value.
+  func recordTransformChange(
+    in session: any NitroAnimationSession,
+    layer: CALayer,
+    fromValue: Any?,
+    fromSize: CGSize
+  ) {
+    let target = layer.transform
+    session.recordLayerChange(
+      layer: layer,
+      keyPath: "transform",
+      fromValue: fromValue,
+      pivot: NitroTransformPivot(fromSize: fromSize, toSize: bounds.size, isMirrored: hasMirroredLayerTransform),
+      readToValue: { [weak layer] in NSValue(caTransform3D: layer?.transform ?? target) },
+      syncModel: { [weak self] value in
+        guard let self, let matrix = (value as? NSValue)?.caTransform3DValue else { return }
+        self.setNitroTransform(fromCentered: matrix)
+        self.applyNitroTransform()
+      }
+    )
   }
 }
 
@@ -168,7 +296,8 @@ enum NitroViewGeometry {
        let keys = layer.animationKeys(),
        !keys.isEmpty,
        let presentation = layer.presentation() {
-      return (presentation.bounds, presentation.position, presentation.transform)
+      let transform = NitroCenteredTransform.layerTransform(of: presentation, in: layer)
+      return (presentation.bounds, presentation.position, transform)
     }
     let transform = view.layer?.transform ?? CATransform3DIdentity
     return (view.bounds, view.frame.origin, transform)
