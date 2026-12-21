@@ -7,6 +7,8 @@ import { prepareWindows } from './prepare'
 export interface CreateOptions extends CreateAppOptions {
   /** Stages the installed app; tests replace it. */
   prepare?: (root: string, options: { skipToolchain: boolean; verbose: boolean }) => Promise<unknown>
+  /** This machine's architecture; tests replace it. */
+  arch?: string
 }
 
 export async function createWindowsApp(options: CreateOptions): Promise<void> {
@@ -23,6 +25,9 @@ export async function createWindowsApp(options: CreateOptions): Promise<void> {
     // Checks the installed versions and runs the nitrogen pass. The toolchain steps wait for the first build, so a
     // machine without Visual Studio yet still gets a working app directory; `doctor` says what to install.
     prepare: (root) => prepare(root, { skipToolchain: true, verbose: options.verbose ?? false }),
+    // Hermes' prebuilt compilers are x64 only; on an ARM64 PC a plain install leaves them out, and they run under
+    // Windows' x64 emulation.
+    installArguments: (options.arch ?? process.arch) === 'arm64' ? ['--cpu=*'] : [],
     nextSteps: [
       'bunx nitro-ui-windows doctor   # check the Windows build toolchain',
       'bun run windows:start          # start the dev server, then press d to build and launch the Windows app',

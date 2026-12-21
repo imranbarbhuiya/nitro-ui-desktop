@@ -42,6 +42,8 @@ export interface CreateTarget {
   nameIssue?: (name: string) => string | undefined
   init: (app: { root: string; name: string }) => Promise<unknown>
   prepare: (root: string) => Promise<unknown>
+  /** Extra `bun install` arguments for this machine, such as `--cpu=*`. */
+  installArguments?: string[]
   /** The commands to run in the new app once it is installed, one per line. */
   nextSteps: string[]
 }
@@ -125,7 +127,7 @@ export async function createApp(options: CreateAppOptions, target: CreateTarget)
 
   if (noInstall === false) {
     await withWayForward(
-      () => runCommand(['bun', 'install'], { cwd: directory, verbose: verbose }),
+      () => runCommand(['bun', 'install', ...(target.installArguments ?? [])], { cwd: directory, verbose: verbose }),
       `The app is in ${directory}; run \`bun install\` there once the problem is fixed.`,
     )
     await withWayForward(
