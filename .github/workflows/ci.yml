@@ -723,9 +723,9 @@ jobs:
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
             console.log(`ARM64 Debug self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
             const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view|: another app.s window (\(.+\) )?(is under the pointer|took the foreground)/;
-            // A window of the app itself (a popup a check left up, say) is the app's own failure, not the runner's.
+            // A window of the app itself (a popup a check left up, say) is a failure of the app, not of the runner.
             const own = /\(NitroUIExample\.exe\)/;
-            // A window the self-test could not name ("no window", or a process whose name it could not read) may be the app's.
+            // A window the self-test could not name ("no window", or a process whose name it could not read) may be one of the app itself.
             const unnamed = /\((by )?no window[) ]|\(\?\)/;
             const allowed = data.skipped.filter((line) => covered.test(line) && !own.test(line) && !unnamed.test(line));
             const other = data.skipped.filter((line) => !allowed.includes(line));
@@ -736,7 +736,7 @@ jobs:
               console.error("::error::Skipped self-test checks:\n" + other.join("\n"));
               process.exit(1);
             }
-            // The runner's session comes up clear now: a few covered checks are a stray window, more are a real problem.
+            // The session of the runner comes up clear now: a few covered checks are a stray window, more are a real problem.
             const maxCovered = 3;
             if (allowed.length > maxCovered) {
               console.error(`::error::${allowed.length} self-test checks skipped as covered, more than the ${maxCovered} allowed`);
@@ -803,9 +803,9 @@ jobs:
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
             console.log(`ARM64 Release self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
             const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view|: another app.s window (\(.+\) )?(is under the pointer|took the foreground)/;
-            // A window of the app itself (a popup a check left up, say) is the app's own failure, not the runner's.
+            // A window of the app itself (a popup a check left up, say) is a failure of the app, not of the runner.
             const own = /\(NitroUIExample\.exe\)/;
-            // A window the self-test could not name ("no window", or a process whose name it could not read) may be the app's.
+            // A window the self-test could not name ("no window", or a process whose name it could not read) may be one of the app itself.
             const unnamed = /\((by )?no window[) ]|\(\?\)/;
             const allowed = data.skipped.filter((line) => covered.test(line) && !own.test(line) && !unnamed.test(line));
             const other = data.skipped.filter((line) => !allowed.includes(line));
@@ -816,7 +816,7 @@ jobs:
               console.error("::error::Skipped self-test checks:\n" + other.join("\n"));
               process.exit(1);
             }
-            // The runner's session comes up clear now: a few covered checks are a stray window, more are a real problem.
+            // The session of the runner comes up clear now: a few covered checks are a stray window, more are a real problem.
             const maxCovered = 3;
             if (allowed.length > maxCovered) {
               console.error(`::error::${allowed.length} self-test checks skipped as covered, more than the ${maxCovered} allowed`);
