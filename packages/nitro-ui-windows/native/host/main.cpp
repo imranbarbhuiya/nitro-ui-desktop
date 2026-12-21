@@ -1,4 +1,4 @@
-// nitro-ui-windows app host (preview).
+// nitro-ui-windows app host (beta).
 //
 // An unpackaged WinUI 3 app: bootstraps the Windows App SDK runtime (MddBootstrapInitialize2), creates the Application
 // and its Window in code (no .xaml, no resources.pri), and runs the app's JS bundle on the UI thread.

@@ -763,7 +763,7 @@ export function platformChips() {
 		<div style={{ display: 'flex', gap: 10 }}>
 			{[
 				['macOS', 'Stable'],
-				['Windows', 'Preview'],
+				['Windows', 'Beta'],
 			].map(([name, detail]) => (
 				<div
 					key={name}
@@ -773,16 +773,14 @@ export function platformChips() {
 						gap: 8,
 						padding: '7px 14px',
 						borderRadius: 10,
-						backgroundColor: detail === 'Preview' ? '#293752' : '#e6edff',
+						backgroundColor: detail === 'Beta' ? '#293752' : '#e6edff',
 						border: '1.5px solid #a3bcff',
 						fontSize: 21,
-						color: detail === 'Preview' ? colors.ink : colors.background,
+						color: detail === 'Beta' ? colors.ink : colors.background,
 					}}
 				>
 					{name}
-					<span style={{ fontSize: 18, color: detail === 'Preview' ? colors.accent : colors.background }}>
-						{detail}
-					</span>
+					<span style={{ fontSize: 18, color: detail === 'Beta' ? colors.accent : colors.background }}>{detail}</span>
 				</div>
 			))}
 		</div>
