@@ -223,6 +223,28 @@ struct Variant : VARIANT {
   Variant& operator=(const Variant&) = delete;
 };
 
+/** The file name of the executable whose process owns `window`, as `explorer.exe`; empty if it cannot be read. */
+std::wstring windowExecutable(HWND window) {
+  DWORD pid = 0;
+  if (GetWindowThreadProcessId(window, &pid) == 0) {
+    return {};
+  }
+  const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (process == nullptr) {
+    return {};
+  }
+  wchar_t path[MAX_PATH] = {};
+  DWORD size = MAX_PATH;
+  const bool read = QueryFullProcessImageNameW(process, 0, path, &size) != 0;
+  CloseHandle(process);
+  if (!read) {
+    return {};
+  }
+  const std::wstring_view full(path, size);
+  const auto slash = full.find_last_of(L"\\/");
+  return std::wstring(slash == std::wstring_view::npos ? full : full.substr(slash + 1));
+}
+
 /**
  Hands `target` to Explorer's own ShellExecute (the desktop folder view's `IShellDispatch2`), so the handler runs with
  Explorer's token instead of this elevated one: a browser started elevated would run, elevated, whatever an unelevated
@@ -233,9 +255,15 @@ void openThroughExplorer(const std::wstring& target, const std::string& url) {
     return std::runtime_error("An elevated app opens links through Explorer, so that the browser or mail client does not run elevated, and " + why + " (" +
                               url + ").");
   };
-  // Without a desktop shell window there is no Explorer to ask, and creating ShellWindows would start a stand-in.
-  if (GetShellWindow() == nullptr) {
+  // Without a desktop shell window there is no Explorer to ask, and creating ShellWindows would start a stand-in. Another
+  // program can be the shell (a kiosk's, or a session's whose Explorer did not start): it is not Explorer either.
+  const HWND shellWindow = GetShellWindow();
+  if (shellWindow == nullptr) {
     throw unavailable("Explorer is not running: there is no desktop shell window");
+  }
+  if (const std::wstring owner = windowExecutable(shellWindow); _wcsicmp(owner.c_str(), L"explorer.exe") != 0) {
+    throw unavailable("Explorer is not running: the desktop shell window belongs to " +
+                      (owner.empty() ? std::string("a process whose name could not be read") : winrt::to_string(owner)));
   }
   try {
     winrt::com_ptr<IShellWindows> windows;
