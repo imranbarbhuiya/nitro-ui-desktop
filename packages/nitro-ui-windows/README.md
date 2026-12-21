@@ -2,7 +2,7 @@
 
 > **Preview.** Commands and files may still change between releases. The desktop APIs in `nitro-ui-desktop` (windows, menus, tray, dialogs and the rest) are macOS-only for now.
 
-Out-of-tree native Windows target and CLI for NitroUI `0.6.1` apps. It builds your app into an unpackaged WinUI 3 executable that runs the JavaScript on Hermes and renders NitroUI's views with XAML. A fresh `create-nitro-ui@0.6.1` app shows its default screen: the tab navigator (as a WinUI `SelectorBar`), views, text and bundled images.
+Out-of-tree native Windows target and CLI for NitroUI `0.6.1` apps. It builds your app into a WinUI 3 executable that runs the JavaScript on Hermes and renders NitroUI's views with XAML, and packages it as a zip or an MSIX that carries its own Windows App Runtime. A fresh `create-nitro-ui@0.6.1` app shows its default screen: the tab navigator (as a WinUI `SelectorBar`), views, text and bundled images.
 
 What works today:
 
@@ -31,7 +31,7 @@ To build:
 - Bun 1.4.4+
 - Recommended: long paths enabled, Developer Mode (for symlinks), and `git config core.autocrlf false`
 
-To run, the **Windows App Runtime 2.7.2** or a later 2.x (x64) must be installed: apps are unpackaged and find it through the Windows App SDK bootstrapper, which `build` copies next to the executable. Install it with the official installer, `https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-x64.exe`. The `Microsoft.WindowsAppRuntime.2` winget package can lag behind and be too old.
+To run what `build` and `run` make, the **Windows App Runtime 2.7.2** or a later 2.x (x64) must be installed: those builds find it through the Windows App SDK bootstrapper, which `build` copies next to the executable. What `package` makes carries its own (see **Ship your app**), so your users install nothing. Install it with the official installer, `https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-x64.exe`. The `Microsoft.WindowsAppRuntime.2` winget package can lag behind and be too old.
 
 `nitro-ui-windows doctor` checks all of these.
 
@@ -46,7 +46,7 @@ bunx nitro-ui-windows init
 bun run windows:start           # dev server: press d to build and launch the app
 ```
 
-`init` adds `windows/config.json`, `windows/app.manifest`, the `windows`, `windows:start` and `windows:build` scripts and the Windows build directories to `.gitignore`. The `d` key works only when `start`'s input is a terminal; with piped input, in CI or in a task runner without one, keep `start` running and launch the app with `bun run windows` instead (add `--server http://127.0.0.1:<port>` if `start` runs on another `--port`). `start` serves Windows bundles only, so its key list has no iOS or Android keys; pressing `i` or `a` there says to run those apps against `nitro-ui start`. The first build compiles Hermes and takes several minutes; later builds are incremental.
+`init` adds `windows/config.json`, `windows/app.manifest`, the `windows`, `windows:start`, `windows:build` and `windows:package` scripts and the Windows build directories to `.gitignore`. The `d` key works only when `start`'s input is a terminal; with piped input, in CI or in a task runner without one, keep `start` running and launch the app with `bun run windows` instead (add `--server http://127.0.0.1:<port>` if `start` runs on another `--port`). `start` serves Windows bundles only, so its key list has no iOS or Android keys; pressing `i` or `a` there says to run those apps against `nitro-ui start`. The first build compiles Hermes and takes several minutes; later builds are incremental.
 
 ## Commands
 
@@ -57,11 +57,40 @@ bunx nitro-ui-windows start      # dev server; press d in its terminal to build 
 bunx nitro-ui-windows prepare    # run the Windows nitrogen pass and stage .nitro/windows
 bunx nitro-ui-windows build      # build windows/build/Debug/<Name>.exe (--release for Release)
 bunx nitro-ui-windows run        # build and launch, replacing a running instance (--attach to stream its log)
+bunx nitro-ui-windows package    # build Release with the Windows App Runtime in it, as a zip or an MSIX (see Ship your app)
 ```
 
 Debug builds load the app from the dev server `nitro-ui-windows start` runs on 127.0.0.1 (on `--port`, else the port of `NITRO_DEV_SERVER_URL`, else 8081), with Fast Refresh, the error sheet symbolicated by the server, a dev menu (Ctrl+D), and Ctrl+R to reload. `run` loads from `--server`, else `NITRO_DEV_SERVER_URL`, else `http://127.0.0.1:8081`, and launches only once that server answers. The dev menu's launcher window picks another server or a bundle saved from an earlier session; it also opens when the executable is started on its own and its server cannot be reached. `run --no-dev-server` runs the `main.js` bundled next to the executable instead. Release builds load Hermes bytecode (`main.hbc`) and compile the NitroUI framework into the executable with Static Hermes, with none of the dev tools. A Release build has no PDB next to it; `build --release --symbols <directory>` writes one (line tables only, for reading crash dumps) to that directory, and the executable names it by its file name alone. `create` is not available yet.
 
 The executable's output (`.nitro/windows/logs/<config>.log` with `run`) has machine-readable lines such as `NITRO_LAUNCHED`, `NITRO_FIRST_FRAME`, `NITRO_RUNTIME_DESTROYED` and `NITRO_EXIT` (with `undelivered_ui_tasks`, UI-thread tasks refused after shutdown, whose captures are leaked rather than released off the UI thread). For tests, `NITRO_TEST_SCRIPT="<ms> <step> [argument]; ..."` runs these steps after launch: `dump <file.json>` (the view tree with native and Starlight frames), `shot <file.png>` (a screenshot rendered in-process), `scale <factor>` (emulates a display scale), `resize <width>x<height>`, `theme light|dark|auto`, `tap` (the first tappable view), `stats`, and `exit`.
+
+## Ship your app
+
+```sh
+bunx nitro-ui-windows package                                  # windows/dist/<Name>-<version>-x64.zip
+bunx nitro-ui-windows package --format msix --cert app.pfx     # windows/dist/<Name>-<version>-x64.msix, signed
+```
+
+`package` builds Release and lays it out in `windows/dist/<Name>-<version>-x64/` with everything it needs to run on a PC that has nothing installed: the executable, `main.hbc` and the assets, the Windows App Runtime 2.7.2 (WinUI 3, its composition and windowing, and the Windows App SDK's foundation) with its resources merged into `resources.pri`, and the Visual C++ runtime DLLs. The executable's manifest registers the runtime's WinRT classes (registration-free WinRT), and the host loads the runtime from its own folder instead of calling the bootstrapper, so the installed runtime is neither needed nor used. `windows/build/Release` is not that: it still needs the runtime installed. Ship one of these:
+
+- **The zip** (default): unzip anywhere the user can write to and run `<Name>.exe`. There is no installer, Start menu entry, uninstaller or update. You can also put the folder (`--format folder`) in an installer of your own.
+- **An MSIX** (`--format msix`): installed per user with a Start menu entry and a clean uninstall, updated by installing a newer version. Its identity comes from `windows/config.json`: `appId` is the package name, `publisher` the publisher and `version` the version. It carries the runtime too, registering the runtime's classes in its own `AppxManifest.xml`, with no dependency on the Windows App Runtime framework package. Put `StoreLogo.png` (50×50), `Square44x44Logo.png` and `Square150x150Logo.png` in `windows/Assets/` for its icons; `package` makes plain placeholders for those missing.
+
+For the example app, the zip is 27.7 MB and the MSIX 28.5 MB; unpacked, 75.3 MB, of which the Windows App Runtime is about 53 MB and the C++ runtime 1.4 MB. Carrying the runtime costs no start-up time: the example's Release build reaches its first frame about 0.25 s after the process starts either way, self-contained or through the bootstrapper.
+
+**Signing.** Windows installs only a signed MSIX, from a certificate the PC trusts, and the certificate's subject must equal `publisher`. `--cert <file.pfx>` signs with a .pfx (its password in `NITRO_WINDOWS_CERT_PASSWORD`, never on the command line); `--cert-thumbprint <sha1>` with a certificate in your user store, which also covers one on a hardware token; `--timestamp-url <url>` (your certificate authority's RFC 3161 timestamp server) keeps the signature valid after the certificate expires. `package` signs the executable of a zip or folder, and the .msix itself. To sign by hand, or with a service such as Azure Trusted Signing, run `signtool` from the Windows SDK on the file:
+
+```sh
+signtool sign /fd SHA256 /tr <timestamp-url> /td SHA256 /f app.pfx /p <password> windows/dist/<Name>-<version>-x64/<Name>.exe
+```
+
+The zip is signed inside, so sign before zipping: use `--format folder`, sign the executable, and zip the folder yourself.
+
+**Test certificate.** `--test-cert` creates a self-signed code-signing certificate for `publisher` in your user store (`Cert:\CurrentUser\My`, valid for a year, reused on later runs), signs with it, and writes its public part next to the package as `<Name>-<version>-x64.cer`. A test PC installs the MSIX after trusting that .cer once from an administrator PowerShell: `Import-Certificate -FilePath <file.cer> -CertStoreLocation Cert:\LocalMachine\TrustedPeople`. Never ship with it. `package` prints the thumbprint; remove the certificate and its private key with `Remove-Item Cert:\CurrentUser\My\<thumbprint> -DeleteKey`, and the .cer from a test PC's `Cert:\LocalMachine\TrustedPeople` store with `Remove-Item`. With Developer Mode on, `Add-AppxPackage -Register windows\dist\<Name>-<version>-x64-msix\AppxManifest.xml` installs the unsigned layout for a quick try on your own PC.
+
+**SmartScreen.** An executable downloaded from the internet shows "Windows protected your PC" until its signer has built a reputation with Microsoft Defender SmartScreen: unsigned files every time, files signed with a new certificate (OV or EV alike) until enough users have run them. The warning comes from the Mark of the Web on the download, so it also shows for an executable unzipped from a downloaded zip. An MSIX installs only when its certificate is trusted, and App Installer shows its publisher; one from the Microsoft Store is signed by the Store.
+
+Known limits: x64 only. `Fonts.registerFont` copies fonts next to the executable, so it throws in an installed MSIX (its folder is read-only) and in a zip unpacked where the user cannot write, such as `Program Files`. The Windows App SDK's deployment API and push notifications need the installed runtime and are left out.
 
 ## Native code in the app
 

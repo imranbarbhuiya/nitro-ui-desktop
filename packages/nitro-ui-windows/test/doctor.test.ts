@@ -6,6 +6,7 @@ import {
   checkCMake,
   checkLongPaths,
   checkNinja,
+  checkPackagingTools,
   checkPython,
   checkWindowsAppRuntime,
   checkWindowsSdk,
@@ -122,6 +123,14 @@ describe('checks', () => {
     expect(checkWindowsAppRuntime(packages, '2.7.2').status).toBe('pass')
     expect(checkWindowsAppRuntime(packages, '2.8.0').status).toBe('warn')
     expect(checkWindowsAppRuntime(packages.filter((item) => item.architecture === 'X86'), '2.7.2').status).toBe('warn')
+  })
+
+  test('warns, without failing, when a Windows SDK packaging tool is missing', () => {
+    const all = ['makeappx.exe', 'makepri.exe', 'mt.exe', 'signtool.exe']
+    expect(checkPackagingTools('C:\\Kits\\bin\\10.0.26100.0\\x64', all).status).toBe('pass')
+    const missing = checkPackagingTools('C:\\Kits\\bin\\10.0.26100.0\\x64', ['mt.exe'])
+    expect(missing).toMatchObject({ status: 'warn', detail: 'makeappx.exe, makepri.exe, signtool.exe not in C:\\Kits\\bin\\10.0.26100.0\\x64' })
+    expect(checkPackagingTools(undefined, []).status).toBe('warn')
   })
 
   test('warn about settings that bite later', () => {

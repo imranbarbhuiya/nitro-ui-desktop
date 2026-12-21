@@ -1,7 +1,9 @@
 // nitro-ui-windows app host (preview).
 //
-// An unpackaged WinUI 3 app: bootstraps the Windows App SDK runtime (MddBootstrapInitialize2), creates the Application
-// and its Window in code (no .xaml, no resources.pri), and runs the app's JS bundle on the UI thread.
+// A WinUI 3 app: finds the Windows App SDK runtime (next to the exe in a self-contained app that `nitro-ui-windows
+// package` lays out, through its MSIX package, else the installed runtime through the bootstrapper,
+// MddBootstrapInitialize2), creates the Application and its Window in code (no .xaml; the only resources.pri is the
+// one `package` merges the runtime's resources into), and runs the app's JS bundle on the UI thread.
 //
 //   <App>.exe            runs main.hbc + the compiled-in framework (Release), or in Debug loads the app from a dev
 //                        server (`-NitroUIDevServerURL <url>`, else the last one the app ran from, else
@@ -21,6 +23,7 @@
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include <DispatcherQueue.h>
+#include <appmodel.h>
 #include <MddBootstrap.h>
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
@@ -900,16 +903,66 @@ int runProbe() {
   return exitCode;
 }
 
-int runApp() {
-  const PACKAGE_VERSION minimum{nitroWindowsAppSdkRuntimeVersion};
-  const HRESULT bootstrap = MddBootstrapInitialize2(nitroWindowsAppSdkMajorMinor, L"", minimum, MddBootstrapInitializeOptions_None);
-  if (FAILED(bootstrap)) {
-    std::fprintf(stderr,
-                 "NITRO_BOOTSTRAP_ERROR: MddBootstrapInitialize2 failed (0x%08lx). Install the Windows App SDK %u.%u runtime (x64); "
-                 "`nitro-ui-windows doctor` checks it.\n",
-                 static_cast<unsigned long>(bootstrap), nitroWindowsAppSdkMajorMinor >> 16, nitroWindowsAppSdkMajorMinor & 0xffff);
-    return 1;
+/** Where the Windows App SDK runtime comes from. */
+enum class RuntimeSource {
+  /** Its DLLs next to the exe, their classes in the exe's manifest: a self-contained app (`nitro-ui-windows package`). */
+  SelfContained,
+  /** The app's MSIX package: its own DLLs, or the runtime's framework package it depends on. */
+  Package,
+  /** The installed runtime, found through the bootstrapper: `nitro-ui-windows build` and `run`. */
+  Installed,
+};
+
+std::filesystem::path executableDirectory() {
+  std::wstring path(MAX_PATH, L'\0');
+  for (;;) {
+    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (length < path.size()) {
+      path.resize(length);
+      return std::filesystem::path(path).parent_path();
+    }
+    path.resize(path.size() * 2);
   }
+}
+
+constexpr const wchar_t* kRuntimeDll = L"Microsoft.WindowsAppRuntime.dll";
+
+RuntimeSource runtimeSource() {
+  UINT32 length = 0;
+  if (GetCurrentPackageFullName(&length, nullptr) != APPMODEL_ERROR_NO_PACKAGE) {
+    return RuntimeSource::Package;
+  }
+  std::error_code error;
+  return std::filesystem::exists(executableDirectory() / kRuntimeDll, error) ? RuntimeSource::SelfContained : RuntimeSource::Installed;
+}
+
+int runApp() {
+  const RuntimeSource source = runtimeSource();
+  const bool bootstrapped = source == RuntimeSource::Installed;
+  if (bootstrapped) {
+    const PACKAGE_VERSION minimum{nitroWindowsAppSdkRuntimeVersion};
+    const HRESULT bootstrap = MddBootstrapInitialize2(nitroWindowsAppSdkMajorMinor, L"", minimum, MddBootstrapInitializeOptions_None);
+    if (FAILED(bootstrap)) {
+      std::fprintf(stderr,
+                   "NITRO_BOOTSTRAP_ERROR: MddBootstrapInitialize2 failed (0x%08lx). Install the Windows App SDK %u.%u runtime (x64); "
+                   "`nitro-ui-windows doctor` checks it. An app that `nitro-ui-windows package` lays out carries its own.\n",
+                   static_cast<unsigned long>(bootstrap), nitroWindowsAppSdkMajorMinor >> 16, nitroWindowsAppSdkMajorMinor & 0xffff);
+      return 1;
+    }
+  } else {
+    // The runtime DLL loaded before any WinRT class is activated, as the Windows App SDK's self-contained apps do
+    // (UndockedRegFreeWinRT-AutoInitializer.cpp): it is what makes the classes in the manifest activatable on every
+    // Windows version the SDK supports. Packaged: from the package (its own copy, or the framework package's).
+    const auto runtime = executableDirectory() / kRuntimeDll;
+    std::error_code error;
+    const bool local = std::filesystem::exists(runtime, error);
+    if (LoadLibraryExW(local ? runtime.c_str() : kRuntimeDll, nullptr, local ? LOAD_WITH_ALTERED_SEARCH_PATH : 0) == nullptr) {
+      std::fprintf(stderr, "NITRO_RUNTIME_ERROR: could not load %ls (error %lu): the app's copy of the Windows App SDK runtime is incomplete.\n",
+                   local ? runtime.c_str() : kRuntimeDll, GetLastError());
+      return 1;
+    }
+  }
+  line("NITRO_HOST runtime=%s\n", source == RuntimeSource::SelfContained ? "self-contained" : source == RuntimeSource::Package ? "package" : "installed");
   int exitCode = 0;
   {
     winrt::init_apartment(winrt::apartment_type::single_threaded);
@@ -928,7 +981,9 @@ int runApp() {
     exitCode = state.exitCode;
     host = nullptr;
   }
-  MddBootstrapShutdown();
+  if (bootstrapped) {
+    MddBootstrapShutdown();
+  }
   return exitCode;
 }
 

@@ -157,9 +157,9 @@ describe('init', () => {
     expect(manifest).toContain('<longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>')
     expect(manifest).toContain('<activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>')
 
-    expect(await readFile(join(root, '.gitignore'), 'utf8')).toContain('.nitro/windows/\nwindows/build/')
+    expect(await readFile(join(root, '.gitignore'), 'utf8')).toContain('.nitro/windows/\nwindows/build/\nwindows/dist/')
     // An existing script is kept.
-    expect(first.scriptsAdded.sort()).toEqual(['windows:build', 'windows:start'])
+    expect(first.scriptsAdded.sort()).toEqual(['windows:build', 'windows:package', 'windows:start'])
     expect(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).scripts.windows).toBe('custom')
 
     const second = await initWindows({ root: root, quiet: true })
