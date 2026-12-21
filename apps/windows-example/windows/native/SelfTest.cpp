@@ -2712,7 +2712,17 @@ private:
       done({Injection::Outcome::Failed, format("CreateSyntheticPointerDevice failed (%lu)", GetLastError()), {}});
       return;
     }
-    injectFrame(device, std::make_shared<PointerScript>(std::move(script)), std::make_shared<Injection>(), 0, std::move(done), std::move(sent));
+    auto shared = std::make_shared<PointerScript>(std::move(script));
+    if (_syntheticDeviceMade) {
+      injectFrame(device, shared, std::make_shared<Injection>(), 0, std::move(done), std::move(sent));
+      return;
+    }
+    // The run's first synthetic device gets a moment before its first frame: on the ARM64 runner the run's first touch
+    // (the glass press) reached no element on some runs while every later one did, as if sent before the device was set up.
+    _syntheticDeviceMade = true;
+    AppHost::after(250, [this, device, shared, done = std::move(done), sent = std::move(sent)]() mutable {
+      injectFrame(device, shared, std::make_shared<Injection>(), 0, std::move(done), std::move(sent));
+    });
   }
 
   void injectFrame(HSYNTHETICPOINTERDEVICE device, std::shared_ptr<PointerScript> script, std::shared_ptr<Injection> injection, size_t index,
@@ -2723,8 +2733,11 @@ private:
       if (!pointReachesWindow(framePoint(info), window)) {
         noteOtherWindow(WindowFromPoint(framePoint(info)));
         // Covered since the script began: lift what is down (the input goes to the window that took the press) and stop.
-        auto lift = liftFrame(script->frames[index - 1]);
-        InjectSyntheticPointerInput(device, lift.data(), static_cast<UINT32>(lift.size()));
+        // Before the first frame (the run's first device waits a moment) nothing is down yet.
+        if (index > 0) {
+          auto lift = liftFrame(script->frames[index - 1]);
+          InjectSyntheticPointerInput(device, lift.data(), static_cast<UINT32>(lift.size()));
+        }
         DestroySyntheticPointerDevice(device);
         done({Injection::Outcome::Covered, format("the window was covered at frame %zu, so the contacts lifted there", index), injection->sent});
         return;
@@ -17057,6 +17070,8 @@ private:
   std::vector<Result> _skipped;
   /** The latest gesture or mouse step's injection. */
   Injection _injection;
+  /** Whether a synthetic pointer device was made in this run yet (inject). */
+  bool _syntheticDeviceMade = false;
 };
 
 /** The process that started this one, or 0. */
