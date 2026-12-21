@@ -145,7 +145,8 @@ extension LayerTransformMirroringView {
   /// Call from `viewWillMove(toSuperview:)`. When the new superview has the other orientation, a running transform
   /// animation ends, because its values are in the old one, and the layer gets the transform for the new one. That
   /// happens before the move so that a move inside an animations block doesn't animate from one to the other.
-  /// A view that leaves its superview keeps the orientation, so it can return to one like it with its animation.
+  /// A view that leaves its superview keeps the orientation, so if it returns to one like it in the same update, its
+  /// animation keeps running.
   func mirrorLayerTransformIfNeeded(movingTo newSuperview: NSView?) {
     guard let newSuperview, newSuperview.isFlipped == isLayerTransformMirrored else { return }
     isLayerTransformMirrored = !newSuperview.isFlipped
