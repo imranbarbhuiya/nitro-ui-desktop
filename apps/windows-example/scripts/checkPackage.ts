@@ -1,17 +1,19 @@
 // Checks that what `nitro-ui-windows package` makes runs on its own. The zip is unpacked into a temporary folder, as a
 // user would, and that folder must hold the Windows App Runtime, the C++ runtime, the merged resources.pri and the
 // runtime's licences, and nothing the app wrote at run time. Its executable must reach a first frame with the runtime
-// from its own folder (NITRO_HOST runtime=self-contained); once it has, its modules are read, and the Windows App
-// Runtime, WinUI and the C++ runtime (vcruntime140, vcruntime140_1, msvcp140) must all come from the unpacked folder,
-// as must every other Visual C++ runtime DLL it loaded (by name: vcruntime*, msvcp*, vccorlib*, concrt*), with no DLL
-// from an installed Windows App Runtime. When an MSIX was made too, its manifest must register the runtime's classes
+// from its own folder (NITRO_HOST runtime=self-contained: the host calls the bootstrapper, which finds an installed
+// runtime, only for runtime=installed) and with no bootstrapper error; once it has, its modules are read, and the
+// Windows App Runtime, WinUI and the C++ runtime (vcruntime140, vcruntime140_1, msvcp140) must all come from the
+// unpacked folder, as must every other Visual C++ runtime DLL it loaded (by name: vcruntime*, msvcp*, vccorlib*,
+// concrt*), with no DLL from an installed Windows App Runtime. When an MSIX was made too, its manifest must register the runtime's classes
 // itself, with no dependency on the runtime's framework package.
 //
-// Usage: bun scripts/checkPackage.ts [--require-no-runtime], with the output of `nitro-ui-windows package` (and of
-// `package --format msix` for the MSIX checks) in windows/dist. It needs only Bun and this file with windows/config.json:
-// CI runs it on a fresh runner from the packages the Windows job built. --require-no-runtime first fails if any Windows
-// App Runtime 2.x package (the runtime this app is built for; a 2.x app cannot use 1.x) is installed for this user, so
-// that the app has no installed runtime to fall back on.
+// These checks hold whether or not the Windows App Runtime is installed on the PC (GitHub's Windows images have it):
+// they show the app does not use an installed one, not how it fares on a PC without one.
+//
+// Usage: bun scripts/checkPackage.ts, with the output of `nitro-ui-windows package` (and of `package --format msix` for
+// the MSIX checks) in windows/dist. It needs only Bun and this file with windows/config.json: CI runs it on a separate
+// runner from the packages the Windows job built.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -29,7 +31,6 @@ const version = (JSON.parse(readFileSync(join(app, 'windows', 'config.json'), 'u
 const base = `${NAME}-${version}-x64`
 const dist = join(app, 'windows', 'dist')
 const zip = join(dist, `${base}.zip`)
-const requireNoRuntime = process.argv.includes('--require-no-runtime')
 const errors: string[] = []
 
 function fail(message: string): never {
@@ -46,15 +47,6 @@ function powershell(command: string): { stdout: string; stderr: string } {
 }
 
 if (!existsSync(zip)) fail(`No ${base}.zip in ${dist}: run \`nitro-ui-windows package\` first.`)
-
-// The 2.x framework, and the packages that come with it (they install and service it).
-const RUNTIME_2 = ['Microsoft.WindowsAppRuntime.2*', 'MicrosoftCorporationII.WinAppRuntime.Main.2*', 'Microsoft.WinAppRuntime.DDLM.2.*']
-if (requireNoRuntime) {
-  const listed = powershell(`Get-AppxPackage | Where-Object { ${RUNTIME_2.map((name) => `$_.Name -like '${name}'`).join(' -or ')} } | ForEach-Object { $_.PackageFullName }`)
-  if (listed.stderr.trim() !== '') fail(`--require-no-runtime: could not list the installed packages: ${listed.stderr.trim()}`)
-  const installed = listed.stdout.split(/\r?\n/).filter((line) => line.trim() !== '')
-  if (installed.length > 0) fail(`--require-no-runtime: the Windows App Runtime 2.x is installed for this user:\n${installed.map((name) => `- ${name}`).join('\n')}`)
-}
 
 // Windows' own tar (bsdtar) unpacks zips; Git's GNU tar, first on PATH in CI's bash, does not.
 const unpacked = mkdtempSync(join(tmpdir(), 'nitro-package-check-'))
@@ -115,6 +107,7 @@ try {
 
   if (exitCode !== 0) errors.push(`the packaged app exited with ${exitCode}`)
   if (!/^NITRO_HOST runtime=self-contained\r?$/m.test(log)) errors.push('the packaged app did not report NITRO_HOST runtime=self-contained')
+  if (/NITRO_BOOTSTRAP_ERROR/.test(log)) errors.push('the packaged app reported a bootstrapper error')
   for (const module of modules.filter((module) => /\\(WindowsApps|SystemApps)\\(Microsoft\.WindowsAppRuntime|MicrosoftCorporationII\.WinAppRuntime)/i.test(module))) {
     errors.push(`the packaged app loaded ${module} from the installed runtime`)
   }
@@ -173,5 +166,5 @@ if (errors.length > 0) {
 }
 console.log(
   `Packaged app OK: ${base}.zip, unpacked, ran self-contained (${modules.length} modules; the Windows App Runtime, WinUI and the C++ runtime from its folder, ` +
-  `none from an installed Windows App Runtime${requireNoRuntime ? ', and no Windows App Runtime 2.x is installed' : ''})${existsSync(manifest) ? '; its MSIX registers the runtime itself' : ''}.`,
+  `none from an installed Windows App Runtime)${existsSync(manifest) ? '; its MSIX registers the runtime itself' : ''}.`,
 )

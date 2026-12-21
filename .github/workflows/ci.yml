@@ -445,8 +445,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # What an app ships: the Release build (with symbols, as the self-test ran it) with the Windows App Runtime and
-      # the C++ runtime next to it, as a zip and as an MSIX (unsigned here). This runner has the runtime installed, so the
-      # packages are checked by the windows-packaged job, on a fresh runner that never had it.
+      # the C++ runtime next to it, as a zip and as an MSIX (unsigned here). The windows-packaged job checks them on
+      # another runner, away from this build tree.
       - name: Package Release windows-example
         working-directory: apps/windows-example
         run: |
@@ -496,11 +496,14 @@ jobs:
           retention-days: 7
 
   windows-packaged:
-    name: Run the packaged Windows example on a runner without the Windows App Runtime
-    # The proof that a package runs on its own: a fresh runner of the windows job's image, where the Windows App Runtime
-    # 2.x was never installed (the image carries only Windows' own 1.x runtime, the Microsoft.WindowsAppRuntime.CBS.1.x
-    # packages, and a 2.x app cannot use 1.x). Nothing is built here: only Bun, the check script and the packages the
-    # windows job made. Like that job, a GitHub-hosted runner, so fork pull requests run here too.
+    name: Run the packaged Windows example on a separate runner
+    # The packages the windows job made, unzipped and run on another runner, away from the build tree: nothing is built
+    # here, only Bun and the check script. GitHub's Windows images come with the Windows App Runtime 2.x installed
+    # (with Visual Studio's Windows App SDK support; their software lists do not name it), so this cannot show the app
+    # on a PC without it. What shows that it does not use the installed runtime are the check's hard checks: the host
+    # reports runtime=self-contained (it calls the bootstrapper only for runtime=installed), and the runtime, WinUI and
+    # every Visual C++ runtime DLL it loads come from the unzipped folder, none from WindowsApps or SystemApps. Like the
+    # windows job, a GitHub-hosted runner, so fork pull requests run here too.
     needs: windows
     runs-on: windows-2025
     timeout-minutes: 15
@@ -508,12 +511,10 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Check that no Windows App Runtime 2.x is installed
+      - name: List the Windows App Runtime packages installed on this runner
         shell: powershell
         run: |
-          Get-AppxPackage -AllUsers | Where-Object { $_.Name -like '*WinAppRuntime*' -or $_.Name -like 'Microsoft.WindowsAppRuntime*' } | Format-Table Name, Version, Architecture
-          $runtime = @(Get-AppxPackage -AllUsers | Where-Object { $_.Name -like 'Microsoft.WindowsAppRuntime.2*' -or $_.Name -like 'MicrosoftCorporationII.WinAppRuntime.Main.2*' -or $_.Name -like 'Microsoft.WinAppRuntime.DDLM.2.*' })
-          if ($runtime.Count -gt 0) { throw "This runner has the Windows App Runtime 2.x installed: $(($runtime | ForEach-Object { $_.PackageFullName }) -join ', ')" }
+          Get-AppxPackage -AllUsers | Where-Object { $_.Name -like '*WinAppRuntime*' -or $_.Name -like 'Microsoft.WindowsAppRuntime*' } | Sort-Object Name, Architecture | Format-Table Name, Version, Architecture -AutoSize | Out-String -Width 200
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -533,7 +534,7 @@ jobs:
       - name: Check the packaged app runs self-contained
         working-directory: apps/windows-example
         timeout-minutes: 5
-        run: bun scripts/checkPackage.ts --require-no-runtime
+        run: bun scripts/checkPackage.ts
 
   consumer-tarballs:
     name: Pack tarballs and build fresh create-nitro-ui@0.6.1 app
