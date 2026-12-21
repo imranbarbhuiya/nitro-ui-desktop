@@ -1819,26 +1819,33 @@ private:
     });
   }
 
+  /** Why the card's acrylic draws its solid fallback color, and whether Windows reported the reason. */
+  struct GlassFallback {
+    std::string reason;
+    /** Seen only in the pixels: Windows reports no reason for it (no GPU effects, or no backdrop). */
+    bool unreported = false;
+  };
+
   /**
    Why the card's acrylic draws its solid fallback color rather than acrylic, if it does: transparency effects off,
-   Energy saver or high contrast on, the brush set to always use it, or, for a reason Windows does not report (no GPU
-   effects, or no backdrop, as on some CI runners), its composed pixels across the stripes behind it are one color,
-   the fallback's.
+   Energy saver or high contrast on, or the brush set to always use it, which Windows reports; or, for a reason it does
+   not report (no GPU effects, or no backdrop, as on GitHub's hosted runners), its composed pixels across the stripes
+   behind it are one color, the fallback's.
    */
-  static std::optional<std::string> glassFallback(GlassView* card, const ClientPixels& shot) {
+  static std::optional<GlassFallback> glassFallback(GlassView* card, const ClientPixels& shot) {
     namespace vm = winrt::Windows::UI::ViewManagement;
     const auto m = card->materialForTesting();
     if (!vm::UISettings().AdvancedEffectsEnabled()) {
-      return "transparency effects are off, so the acrylic is its solid fallback color";
+      return GlassFallback{"transparency effects are off, so the acrylic is its solid fallback color"};
     }
     if (winrt::Windows::System::Power::PowerManager::EnergySaverStatus() == winrt::Windows::System::Power::EnergySaverStatus::On) {
-      return "Energy saver is on, so the acrylic is its solid fallback color";
+      return GlassFallback{"Energy saver is on, so the acrylic is its solid fallback color"};
     }
     if (vm::AccessibilitySettings().HighContrast()) {
-      return "high contrast is on, so the acrylic is its solid fallback color";
+      return GlassFallback{"high contrast is on, so the acrylic is its solid fallback color"};
     }
     if (m.alwaysFallback) {
-      return "the brush is set to always use its fallback color";
+      return GlassFallback{"the brush is set to always use its fallback color"};
     }
     const HWND window = AppHost::rootWindow()->native().hwnd;
     POINT from = pointIn(*card, 0.2, 0.15);
@@ -1865,9 +1872,10 @@ private:
     if (!flat) {
       return std::nullopt;
     }
-    return format("the acrylic draws its solid fallback color: the card is #%02X%02X%02X to #%02X%02X%02X across the stripes behind it, its fallback "
-                  "#%06X (Windows draws no acrylic here, with transparency effects on: no GPU effects, or no backdrop)",
-                  low[0], low[1], low[2], high[0], high[1], high[2], m.fallback);
+    return GlassFallback{format("the acrylic draws its solid fallback color: the card is #%02X%02X%02X to #%02X%02X%02X across the stripes behind it, its "
+                                "fallback #%06X (Windows draws no acrylic here, with transparency effects on: no GPU effects, or no backdrop)",
+                                low[0], low[1], low[2], high[0], high[1], high[2], m.fallback),
+                         true};
   }
 
   /** The card's composed color, averaged along a band near its top (above its label), from a fifth to four fifths across. */
@@ -1900,14 +1908,21 @@ private:
    The material blurs what is behind it: across each edge between two of the stripes behind the card (36 points
    around it, near the card's top), the color changes gradually, not in one step as a sharp translucent layer would
    show it. Of the change across an edge, the largest share any two pixels take is small. Where the acrylic draws its
-   solid fallback color instead (see glassFallback), skipped, saying why.
+   solid fallback color instead (see glassFallback) for a reason Windows reports, skipped, saying why. For a reason it
+   does not report, seen only in the pixels, skipped only where NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK=1 says acrylic is
+   not drawn there (the hosted CI runners); anywhere else that fails, as acrylic that stopped working would.
    */
   void checkGlassBlur(GlassView* card) {
     const std::string name = "glass: the material shows what is behind it blurred: the stripes' edges under the card are gradients, not steps";
     const HWND window = AppHost::rootWindow()->native().hwnd;
     const auto shot = printClient(window);
-    if (const auto reason = glassFallback(card, shot)) {
-      skip(name, *reason);
+    if (const auto fallback = glassFallback(card, shot)) {
+      if (!fallback->unreported || env(L"NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK") == L"1") {
+        skip(name, fallback->reason);
+      } else {
+        record(name, false, fallback->reason + "; with transparency effects on, that is a failure here (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK=1 allows it "
+                                               "where acrylic is not drawn, as on the hosted CI runners)");
+      }
       return;
     }
     POINT center = pointIn(*card, 0.5, 0.15);
