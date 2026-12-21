@@ -8,7 +8,9 @@ import { buildOutputAllowlist, cliVersion, outputHashes, outputStamp, outputStam
 import type { ResolvedWindowsConfig } from '../src/config'
 import {
   appxManifest,
+  CRT_FILES,
   isLicenseFile,
+  missingCrtFiles,
   packageBaseName,
   parseFragment,
   parsePackageFormat,
@@ -200,6 +202,11 @@ describe('C++ runtime', () => {
     expect(pickCrtFolder(['Microsoft.VC143.CRT', 'Microsoft.VC145.CRT', 'Microsoft.VC145.OpenMP'])).toBe('Microsoft.VC145.CRT')
     expect(pickCrtFolder(['microsoft.vc145.crt'])).toBe('microsoft.vc145.crt')
     expect(pickCrtFolder(['Microsoft.VC145.OpenMP', 'onecore'])).toBeUndefined()
+  })
+
+  test('ship every C++ runtime DLL the executable imports: a redist that lacks one stops the package', () => {
+    expect(missingCrtFiles(CRT_FILES.map((file) => file.toUpperCase()))).toEqual([])
+    expect(missingCrtFiles(['vccorlib140.dll', ...CRT_FILES.filter((file) => file !== 'msvcp140_2.dll' && file !== 'concrt140.dll')])).toEqual(['msvcp140_2.dll', 'concrt140.dll'])
   })
 
   test("use the redist version Visual Studio names as its default, else the newest", () => {

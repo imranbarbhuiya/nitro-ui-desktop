@@ -38,6 +38,12 @@ export const EXCLUDED_RUNTIME_FILES: ReadonlySet<string> = new Set(['deploymenta
 /** The C++ runtime DLLs the executable imports, copied app-local from Visual Studio's redistributable folder. */
 export const CRT_FILES = ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'concrt140.dll']
 
+/** The `CRT_FILES` a C++ runtime folder lacks, given its entries (names compared as Windows does, case aside). */
+export function missingCrtFiles(entries: Iterable<string>): string[] {
+  const present = new Set([...entries].map((entry) => entry.toLowerCase()))
+  return CRT_FILES.filter((file) => !present.has(file))
+}
+
 export interface ActivatableClass {
   id: string
   threadingModel: string
@@ -388,6 +394,9 @@ async function packagingTools(root: string): Promise<PackagingTools> {
   if (redist === undefined) throw new Error('The Visual Studio developer environment has no VCToolsRedistDir, so the C++ runtime DLLs cannot be found. Run `nitro-ui-windows doctor`.')
   const crt = await crtDirectory(redist)
   if (crt === undefined) throw new Error(`Visual Studio's C++ runtime redistributable is missing: no Microsoft.VC*.CRT folder in ${win32.join(redist, 'x64')}. Run \`nitro-ui-windows doctor\`.`)
+  // The app ships every one: one left out would be loaded from wherever Windows finds it, or not at all.
+  const missingCrt = missingCrtFiles(await readdir(crt))
+  if (missingCrt.length > 0) throw new Error(`${missingCrt.join(', ')} not found in ${crt}, Visual Studio's C++ runtime redistributable. Repair "C++ x64/x86 build tools" in the Visual Studio Installer.`)
   return {
     binDirectory: binDirectory,
     crtDirectory: crt,
@@ -437,15 +446,9 @@ async function addRuntime(layout: string, tools: PackagingTools, options: { inde
     const core = join(webView2, 'runtimes', 'win-x64', 'native_uap', 'Microsoft.Web.WebView2.Core.dll')
     if (await fileExists(core)) await cp(core, join(layout, 'Microsoft.Web.WebView2.Core.dll'))
   }
-  const crtFiles: string[] = []
-  for (const file of CRT_FILES) {
-    const source = join(tools.crtDirectory, file)
-    if (await fileExists(source)) {
-      await cp(source, join(layout, file))
-      crtFiles.push(file)
-    }
-  }
-  await addLicenses(layout, packages, { folder: basename(tools.crtDirectory), files: crtFiles })
+  // packagingTools has checked that the redist holds them all.
+  for (const file of CRT_FILES) await cp(join(tools.crtDirectory, file), join(layout, file))
+  await addLicenses(layout, packages, { folder: basename(tools.crtDirectory), files: CRT_FILES })
   return presentServers(servers, await readdir(layout))
 }
 

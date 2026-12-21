@@ -3,7 +3,7 @@
 // runtime's licences, and nothing the app wrote at run time. Its executable must reach a first frame with the runtime
 // from its own folder (NITRO_HOST runtime=self-contained); once it has, its modules are read, and the Windows App
 // Runtime, WinUI and the C++ runtime (vcruntime140, vcruntime140_1, msvcp140) must all come from the unpacked folder,
-// with no DLL from an installed Windows App Runtime. When an MSIX was made too, its manifest must register the
+// as must any other C++ runtime DLL it loaded, with no DLL from an installed Windows App Runtime. When an MSIX was made too, its manifest must register the
 // runtime's classes itself, with no dependency on the runtime's framework package.
 //
 // Usage: bun scripts/checkPackage.ts [--require-no-runtime], with the output of `nitro-ui-windows package` (and of
@@ -13,9 +13,12 @@
 // that the app has no installed runtime to fall back on.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 const NAME = 'NitroUIExample'
+// The C++ runtime DLLs `package` puts next to the app: CRT_FILES in nitro-ui-windows' src/packaging.ts (this script
+// imports nothing, so that CI can run it without installing the workspace).
+const CRT_FILES = ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'concrt140.dll']
 const app = join(import.meta.dir, '..')
 const version = (JSON.parse(readFileSync(join(app, 'windows', 'config.json'), 'utf8')) as { version: string }).version
 const base = `${NAME}-${version}-x64`
@@ -59,7 +62,7 @@ try {
   if (!existsSync(join(folder, `${NAME}.exe`))) throw new CheckFailed(`${base}.zip has no ${base}\\${NAME}.exe`)
 
   const files = new Set(readdirSync(folder).map((file) => file.toLowerCase()))
-  const REQUIRED = [`${NAME}.exe`, 'main.hbc', 'resources.pri', 'Microsoft.WindowsAppRuntime.dll', 'Microsoft.UI.Xaml.dll', 'Microsoft.UI.Xaml.Controls.dll', 'Microsoft.UI.Windowing.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll']
+  const REQUIRED = [`${NAME}.exe`, 'main.hbc', 'resources.pri', 'Microsoft.WindowsAppRuntime.dll', 'Microsoft.UI.Xaml.dll', 'Microsoft.UI.Xaml.Controls.dll', 'Microsoft.UI.Windowing.dll', ...CRT_FILES]
   for (const file of REQUIRED) if (!files.has(file.toLowerCase())) errors.push(`${file} is missing from the zip`)
   // The runtime's own PRI files are merged into resources.pri; registered-fonts is what Fonts.registerFont wrote.
   for (const file of ['Microsoft.UI.Xaml.Controls.pri', 'registered-fonts', 'DeploymentAgent.exe']) {
@@ -118,12 +121,36 @@ try {
         errors.push(`the packaged app did not load ${file} from its own folder${elsewhere === undefined ? '' : ` (it loaded ${elsewhere})`}`)
       }
     }
+    // Those it loads besides (which it loads depends on what the app uses) must come from its folder too.
+    const crt = new Set(CRT_FILES)
+    for (const module of modules.filter((module) => crt.has(basename(module).toLowerCase()))) {
+      if (module.toLowerCase() !== join(folder, basename(module)).toLowerCase()) errors.push(`the packaged app loaded ${module}, not the copy in its own folder`)
+    }
   }
 } catch (error) {
   if (!(error instanceof CheckFailed)) throw error
   errors.push(error.message)
 } finally {
-  rmSync(unpacked, { recursive: true, force: true })
+  removeUnpacked()
+}
+
+/**
+ * Removes the unpacked folder. Windows can hold the app's files a moment after it exits (an antivirus scan, the
+ * loader), so this retries; a folder it cannot remove is reported, and never changes the check's result.
+ */
+function removeUnpacked(): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rmSync(unpacked, { recursive: true, force: true })
+      return
+    } catch (error) {
+      if (attempt === 6) {
+        console.warn(`Could not remove ${unpacked}: ${error instanceof Error ? error.message : String(error)}`)
+        return
+      }
+      Bun.sleepSync(100 * 2 ** attempt)
+    }
+  }
 }
 
 const manifest = join(dist, `${base}-msix`, 'AppxManifest.xml')
