@@ -19,6 +19,8 @@ export interface InitOptions {
   appId?: string
   publisher?: string
   quiet?: boolean
+  /** Print what to run next (create prints its own). */
+  nextSteps?: boolean
 }
 
 export const WINDOWS_SCRIPTS = {
@@ -114,7 +116,7 @@ export async function initWindows(options: InitOptions): Promise<InitResult & { 
     if (result.skipped.length > 0) console.log(`Skipped existing:\n${result.skipped.map((file) => `  - ${file}`).join('\n')}`)
     if (gitignoreUpdated) console.log('Updated .gitignore with the Windows build directories.')
     if (scriptsAdded.length > 0) console.log(`Added package.json scripts: ${scriptsAdded.join(', ')}`)
-    console.log('Next: `bunx nitro-ui-windows doctor`, then `bun run windows:start` and press d to build and launch the app.')
+    if (options.nextSteps !== false) console.log('Next: `bunx nitro-ui-windows doctor`, then `bun run windows:start` and press d to build and launch the app.')
   }
   return { ...result, scriptsAdded: scriptsAdded, gitignoreUpdated: gitignoreUpdated }
 }
