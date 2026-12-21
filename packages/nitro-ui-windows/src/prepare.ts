@@ -13,6 +13,7 @@ import { discoverModules, type WindowsModule } from './modules'
 import { runNitrogenPass, type PassResult } from './nitrogenPass'
 import { packageRoot, resolutionRoots } from './packageDirectory'
 import { assertNotInNodeModules, linkDirectory, pruneEntries, removeStaged } from './staging'
+import { missingHermesCompilersMessage } from './hermesCompilers'
 import { generateStubs, type GeneratedLibrary, type StubReport } from './stubs'
 import { developerEnvironment, installedWindowsSdks, windowsKitsRoot, type DevEnvironment } from './toolchain'
 import { verifyInstalledVersions } from './versions'
@@ -165,23 +166,6 @@ export function manifestForArch(manifest: string, arch: WindowsArch): string {
   if (dependency !== -1 && dependency < identity.index) return manifest
   const rewritten = identity[0].replace(/(\sprocessorArchitecture\s*=\s*)(["'])[^"']*\2/, `$1$2${manifestArch(arch)}$2`)
   return manifest.slice(0, identity.index) + rewritten + manifest.slice(identity.index + identity[0].length)
-}
-
-/**
- * Why nitro-hermes-windows64 (hermesc and shermes, prebuilt for x64) is missing, and what to do, for a PC of `host`:
- * Bun leaves it out on ARM64, where it runs emulated, as its package is for x64 CPUs.
- */
-export function missingHermesCompilersMessage(host: WindowsArch): string {
-  if (host === 'arm64') {
-    return (
-      "Cannot find nitro-hermes-windows64, nitro-hermes' prebuilt hermesc and shermes. They are x64 programs (ARM64 Windows runs them " +
-      'emulated), so Bun skips them on an ARM64 PC: run `bun install --cpu="*"` to install optional dependencies for every CPU.'
-    )
-  }
-  return (
-    "Cannot find nitro-hermes-windows64, nitro-hermes' prebuilt hermesc and shermes for Windows x64. " +
-    'It installs as an optional dependency on Windows x64: run `bun install` on this machine.'
-  )
 }
 
 /**

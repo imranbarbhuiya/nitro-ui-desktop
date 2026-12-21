@@ -11,6 +11,7 @@ import { stripAnsi } from '#tooling/toolOutput'
 import { hostArch, outputDirectoryFor, stageSuffix, type WindowsArch } from './arch'
 import { toolchainFileName } from './cmake'
 import type { ResolvedWindowsConfig } from './config'
+import { HERMES_COMPILERS_PACKAGE, HERMES_COMPILERS_VARIABLE } from './hermesCompilers'
 import { resolutionRoots } from './packageDirectory'
 import { sameWindowsPath } from './paths'
 import { prepareWindows, STAGE_DIRECTORY } from './prepare'
@@ -413,7 +414,12 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   await run(workerArgs, {
     cwd: root,
     verbose: verbose,
-    env: { ...withoutCertPassword(process.env), NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts') },
+    env: {
+      ...withoutCertPassword(process.env),
+      NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts'),
+      // A Release bundle compiles with the hermesc and shermes CMake uses, on an ARM64 PC too (preload.ts).
+      [HERMES_COMPILERS_VARIABLE]: join(stageRoot, 'packages', HERMES_COMPILERS_PACKAGE, 'bin'),
+    },
   })
   console.log(`Bundled JS (${lower}) in ${((performance.now() - bundleStarted) / 1000).toFixed(1)}s`)
   await copyAssets(join(bundleDirectory, 'assets'), join(outputDirectory, 'assets'))
