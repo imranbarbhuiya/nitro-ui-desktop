@@ -40,6 +40,9 @@ public:
     double height = 0;
     int32_t pixelWidth = 0;
     int32_t pixelHeight = 0;
+    /** Drawn in the theme's text color (a one-color image), and the color of its most opaque pixel, `0xRRGGBB`. */
+    bool tinted = false;
+    uint32_t color = 0;
   };
   std::vector<TabItemForTesting> tabItemsForTesting();
   /** Selects a tab as the user would (fires the tab-selected listeners). For tests and UIA. */
@@ -47,6 +50,8 @@ public:
 
 protected:
   void childrenChanged() override;
+  /** One-color icons are drawn in the theme's text color: again in the new theme's. */
+  void themeChanged() override;
 
 private:
   std::vector<std::shared_ptr<HybridNavigationScreen>> screens() const;

@@ -3856,7 +3856,8 @@ private:
     if (!item->icon) {
       return "no icon";
     }
-    return format("an icon %.1fx%.1f points, %dx%d pixels", item->width, item->height, item->pixelWidth, item->pixelHeight);
+    return format("an icon %.1fx%.1f points, %dx%d pixels, %s, #%06X", item->width, item->height, item->pixelWidth, item->pixelHeight,
+                  item->tinted ? "in the text color" : "in its own colors", item->color);
   }
 
   void checkTabIcons(Done done) {
@@ -3864,8 +3865,9 @@ private:
     waitUntil([] { const auto item = tabItem("Counter"); return item.has_value() && item->icon && item->width > 0; }, [this, done](bool met) {
       const auto counter = tabItem("Counter");
       const auto gallery = tabItem("Gallery");
-      record("tabs: a tab's tabBarImage (a bundled image's loader) shows before its title, at its size in points; a tab without one shows none",
-             met && counter->icon && closeTo(counter->width, 16) && closeTo(counter->height, 16) && counter->pixelWidth >= 16 && gallery.has_value() &&
+      record("tabs: a tab's tabBarImage (a bundled image's loader) shows before its title, at its size in points, a full-color one in its own colors; a "
+             "tab without one shows none",
+             met && counter->icon && closeTo(counter->width, 16) && closeTo(counter->height, 16) && counter->pixelWidth >= 16 && !counter->tinted && gallery.has_value() &&
                  !gallery->icon,
              "Counter: " + tabItemText(counter) + "; Gallery: " + tabItemText(gallery) + waited(met));
       screenshot(WinContext::isDark() ? L"tab-icons-dark.png" : L"tab-icons-light.png", [this, done] {
@@ -3876,11 +3878,22 @@ private:
           const bool fitted = stack.has_value() && stack->icon && closeTo(stack->width, 16) && std::abs(stack->height - 16.0 * 176 / 384) <= 0.6;
           record("tabs: a decoded Image as tabBarImage shows, fitted to 16 points with its aspect kept", error.empty() && met && fitted,
                  (error.empty() ? "" : error + "; ") + "Stack: " + tabItemText(stack) + waited(met));
-          const auto cleared = actInJs("stackTabIcon", {0});
-          waitUntil([] { const auto item = tabItem("Stack"); return item.has_value() && !item->icon; }, [this, done, cleared](bool met) {
-            record("tabs: taking tabBarImage away takes the icon away", cleared.empty() && met,
-                   (cleared.empty() ? "" : cleared + "; ") + "Stack: " + tabItemText(tabItem("Stack")) + waited(met));
-            done();
+          // A one-color (template-style) black icon: drawn in the theme's text color, as iOS tints a template image, so it
+          // shows on a dark tab bar too.
+          const auto oneColor = actInJs("stackTabIcon", {2});
+          waitUntil([] { const auto item = tabItem("Stack"); return item.has_value() && item->icon && item->tinted && closeTo(item->height, 16); }, [this, done, oneColor](bool met) {
+            const auto stack = tabItem("Stack");
+            const uint32_t expected = WinContext::isDark() ? 0xFFFFFFu : 0x000000u;
+            record("tabs: a one-color tabBarImage is drawn in the theme's text color", oneColor.empty() && met && stack.has_value() && stack->color == expected,
+                   (oneColor.empty() ? "" : oneColor + "; ") + "Stack: " + tabItemText(stack) + format(" (the text color #%06X)", expected) + waited(met));
+            screenshot(WinContext::isDark() ? L"tab-icon-one-color-dark.png" : L"tab-icon-one-color-light.png", [this, done] {
+              const auto cleared = actInJs("stackTabIcon", {0});
+              waitUntil([] { const auto item = tabItem("Stack"); return item.has_value() && !item->icon; }, [this, done, cleared](bool met) {
+                record("tabs: taking tabBarImage away takes the icon away", cleared.empty() && met,
+                       (cleared.empty() ? "" : cleared + "; ") + "Stack: " + tabItemText(tabItem("Stack")) + waited(met));
+                done();
+              });
+            });
           });
         });
       });

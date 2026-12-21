@@ -10,9 +10,11 @@
 #include <NitroUIRenderer/HybridImageLoaderSpec.hpp>
 #include <NitroUIRenderer/HandlerOwner.hpp>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <optional>
 
 namespace margelo::nitro::navigation {
 
@@ -193,6 +195,8 @@ struct TabsNative {
   mux::FrameworkElement::SizeChanged_revoker contentSizeChanged;
   /** The pixels each item's icon shows (null for none), so an item gets a new icon only when its image changed. */
   std::vector<const void*> iconShown;
+  /** Whether each item's icon is drawn in the theme's text color. */
+  std::vector<bool> iconTinted;
   /** Cleared by `~HybridNavigationTabs` (any thread), so handlers stop reaching the view. */
   renderer::HandlerOwner<HybridNavigationTabs> owner;
 };
@@ -204,8 +208,34 @@ TabsNative& tabsNative(renderer::NativeElement& native) {
 /** At most this many points a side, as a tab item's icon: Windows' icon size in tab bars, which keeps the bar's height. */
 constexpr double kTabIconSize = 16;
 
-/** A tab item's icon: the image in its own colors, at its size in points, made smaller to fit `kTabIconSize`. */
-controls::IconElement tabIconElement(const HybridNavigationScreen::TabIcon& icon) {
+/**
+ Whether an image is template-style: one color (whatever it is) with its shape in its alpha, as iOS draws a tab image
+ in the tab's color. Its pixels that are at least an eighth opaque, unpremultiplied, are all within 32 of each other in
+ every channel. Premultiplied BGRA.
+ */
+bool oneColor(const renderer::images::Pixels& pixels) {
+  std::optional<std::array<int, 3>> first;
+  for (size_t at = 0; at + 3 < pixels.data.size(); at += 4) {
+    const int alpha = pixels.data[at + 3];
+    if (alpha < 32) {
+      continue;
+    }
+    const std::array<int, 3> color{pixels.data[at] * 255 / alpha, pixels.data[at + 1] * 255 / alpha, pixels.data[at + 2] * 255 / alpha};
+    if (!first.has_value()) {
+      first = color;
+    } else if (std::abs(color[0] - (*first)[0]) > 32 || std::abs(color[1] - (*first)[1]) > 32 || std::abs(color[2] - (*first)[2]) > 32) {
+      return false;
+    }
+  }
+  return first.has_value();
+}
+
+/**
+ A tab item's icon at its size in points, made smaller to fit `kTabIconSize`: a one-color (template-style) image in the
+ theme's text color (WinUI's TextFillColorPrimary), as iOS tints a template image with the tab's color; any other in its
+ own colors.
+ */
+controls::IconElement tabIconElement(const HybridNavigationScreen::TabIcon& icon, bool tint) {
   namespace imaging = mux::Media::Imaging;
   const auto& pixels = *icon.pixels;
   imaging::WriteableBitmap bitmap(static_cast<int32_t>(pixels.width), static_cast<int32_t>(pixels.height));
@@ -214,6 +244,21 @@ controls::IconElement tabIconElement(const HybridNavigationScreen::TabIcon& icon
     throw std::runtime_error("The bitmap for the tab icon is smaller than the image.");
   }
   std::memcpy(buffer.data(), pixels.data.data(), pixels.data.size());
+  if (tint) {
+    // Its alpha kept, in the text color (light: black at 0xE4, dark: white), premultiplied.
+    const bool dark = renderer::WinContext::isDark();
+    const int textAlpha = dark ? 0xFF : 0xE4;
+    const int text = dark ? 0xFF : 0x00;
+    auto* out = buffer.data();
+    for (size_t at = 0; at + 3 < pixels.data.size(); at += 4) {
+      const int alpha = pixels.data[at + 3] * textAlpha / 255;
+      const auto channel = static_cast<uint8_t>(text * alpha / 255);
+      out[at] = channel;
+      out[at + 1] = channel;
+      out[at + 2] = channel;
+      out[at + 3] = static_cast<uint8_t>(alpha);
+    }
+  }
   bitmap.Invalidate();
   controls::ImageIcon element;
   element.Source(bitmap);
@@ -335,6 +380,18 @@ void HybridNavigationTabs::screenMetadataChanged() {
   rebuildItems();
 }
 
+void HybridNavigationTabs::themeChanged() {
+  WinView::themeChanged();
+  auto& state = tabsNative(*_native);
+  // The tinted icons are made again, in the new theme's text color.
+  for (size_t index = 0; index < state.iconShown.size(); ++index) {
+    if (index < state.iconTinted.size() && state.iconTinted[index]) {
+      state.iconShown[index] = nullptr;
+    }
+  }
+  rebuildItems();
+}
+
 void HybridNavigationTabs::rebuildItems() {
   auto& state = tabsNative(*_native);
   _programmaticUpdates++;
@@ -345,6 +402,7 @@ void HybridNavigationTabs::rebuildItems() {
     items.RemoveAtEnd();
   }
   state.iconShown.resize(items.Size());
+  state.iconTinted.resize(items.Size());
   for (size_t index = 0; index < current.size(); ++index) {
     const auto label = renderer::toHString(current[index]->tabLabel());
     if (index < items.Size()) {
@@ -357,14 +415,17 @@ void HybridNavigationTabs::rebuildItems() {
       item.Text(label);
       items.Append(item);
       state.iconShown.push_back(nullptr);
+      state.iconTinted.push_back(false);
     }
-    // The icon goes before the title, in the image's own colors.
+    // The icon goes before the title: a one-color image in the theme's text color, any other in its own colors.
     const auto& icon = current[index]->tabIcon();
     const void* pixels = icon.has_value() ? icon->pixels.get() : nullptr;
     if (state.iconShown[index] != pixels) {
       try {
-        items.GetAt(static_cast<uint32_t>(index)).Icon(icon.has_value() ? tabIconElement(*icon) : controls::IconElement{nullptr});
+        const bool tint = icon.has_value() && oneColor(*icon->pixels);
+        items.GetAt(static_cast<uint32_t>(index)).Icon(icon.has_value() ? tabIconElement(*icon, tint) : controls::IconElement{nullptr});
         state.iconShown[index] = pixels;
+        state.iconTinted[index] = tint;
       } catch (...) {
         GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
       }
@@ -402,16 +463,31 @@ void HybridNavigationTabs::contentSizeChanged(double width, double height) {
 
 std::vector<HybridNavigationTabs::TabItemForTesting> HybridNavigationTabs::tabItemsForTesting() {
   std::vector<TabItemForTesting> result;
-  for (const auto& item : tabsNative(*_native).bar.Items()) {
+  auto& state = tabsNative(*_native);
+  for (const auto& item : state.bar.Items()) {
     TabItemForTesting entry;
     entry.label = winrt::to_string(item.Text());
     if (const auto icon = item.Icon().try_as<controls::ImageIcon>()) {
       entry.icon = true;
+      entry.tinted = result.size() < state.iconTinted.size() && state.iconTinted[result.size()];
       entry.width = icon.ActualWidth();
       entry.height = icon.ActualHeight();
       if (const auto bitmap = icon.Source().try_as<mux::Media::Imaging::WriteableBitmap>()) {
         entry.pixelWidth = bitmap.PixelWidth();
         entry.pixelHeight = bitmap.PixelHeight();
+        // Its most opaque pixel, unpremultiplied.
+        auto buffer = bitmap.PixelBuffer();
+        const uint8_t* data = buffer.data();
+        size_t best = 0;
+        for (size_t at = 0; at + 3 < buffer.Length(); at += 4) {
+          if (data[at + 3] > data[best + 3]) {
+            best = at;
+          }
+        }
+        if (buffer.Length() >= 4 && data[best + 3] > 0) {
+          const auto plain = [&](size_t offset) { return static_cast<uint32_t>(data[best + offset] * 255 / data[best + 3]); };
+          entry.color = (plain(2) << 16) | (plain(1) << 8) | plain(0);
+        }
       }
     }
     result.push_back(std::move(entry));

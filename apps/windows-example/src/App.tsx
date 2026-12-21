@@ -6,6 +6,7 @@ import { Fonts, type Image as NativeImage, type Label } from 'nitro-ui-renderer/
 import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
 import counterIcon from './assets/tab-counter.svg'
+import templateIcon from './assets/tab-template.svg'
 import { DevLoopProbe } from './DevLoopProbe'
 import { GesturesScreen } from './GesturesScreen'
 import { ImagesScreen } from './ImagesScreen'
@@ -24,7 +25,8 @@ const Tab = createBottomTabNavigator()
 
 /** The Counter screen, a Gallery screen with an image and a glass card, the Scroll, Input, Gestures, Motion, Nesting, Images and Shadows screens, a stack navigator, a split navigator, a list and the dev loop's probe. */
 export function App() {
-  // The Stack tab's icon, a decoded image the self-test sets and takes away (the Counter tab's is a bundled image's loader).
+  // The Stack tab's icon, a decoded image the self-test sets (1: the logo, 2: a one-color icon) and takes away (the Counter
+  // tab's is a bundled image's loader).
   const [stackIcon, setStackIcon] = useState<NativeImage | undefined>(undefined)
   useEffect(() => {
     probeActions.stackTabIcon = (shown) => {
@@ -32,7 +34,8 @@ export function App() {
         setStackIcon(undefined)
         return
       }
-      logo.loadImage().then(setStackIcon, (error: unknown) => console.error(error))
+      const image = shown === 2 ? templateIcon : logo
+      image.loadImage().then(setStackIcon, (error: unknown) => console.error(error))
     }
     return () => {
       delete probeActions.stackTabIcon
