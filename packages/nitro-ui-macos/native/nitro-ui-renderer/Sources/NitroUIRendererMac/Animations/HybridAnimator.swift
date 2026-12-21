@@ -232,40 +232,14 @@ enum NitroAnimatorTiming {
     }
   }
 
-  /// Where to put keyframes so that the straight lines between them stay within about a tenth of a point of the motion.
-  /// Very bouncy springs on large views stop at 600 keyframes and stay within 1% of it.
-  ///
-  /// - Parameters:
-  ///   - turnAndScale: Radians turned plus factors scaled by.
-  ///   - reach: How far a point of the view goes for each of those, in points.
-  ///   - distance: How far the view moves besides, in points.
-  /// - Returns: How far the animation is at each keyframe, and when each is shown. Without times they are spaced evenly,
-  ///   and the timing function of the curve paces them.
-  func keyframes(
-    turnAndScale: Double,
-    reach: Double,
-    distance: Double
-  ) -> (progress: [Double], keyTimes: [Double]?) {
-    // A line over a step h misses a curve by up to h²/8 of its second derivative.
-    let stepsPerRootPoint = 1 / (8 * 0.1).squareRoot()
+  /// How far the animation is at `time`, which goes from 0 to 1. For a curve, its timing function is applied on top.
+  func progress(at time: Double) -> Double {
     switch self {
     case .curve:
-      let steps = turnAndScale * reach.squareRoot() * stepsPerRootPoint
-      let count = Int(min(120, max(4, steps.rounded(.up))))
-      return ((0 ... count).map { Double($0) / Double(count) }, nil)
+      return time
     case .spring(let duration, let dampingRatio):
       let spring = Spring(duration: duration, dampingRatio: dampingRatio)
-      // The motion fades out, so the keyframes get further apart. Half its decay would do for a bouncy spring; near a
-      // damping ratio of 1 it fades more slowly than its exponent says.
-      let decay = spring.dampingRatio * spring.frequency * 0.35
-      let covered = 1 - exp(-decay * spring.duration)
-      let travel = turnAndScale * reach + distance
-      let steps = travel.squareRoot() * stepsPerRootPoint * spring.frequency / decay * covered
-      let count = Int(min(600, max(8, steps.rounded(.up))))
-      let times = (0 ... count).map { index -> Double in
-        index == count ? spring.duration : -log(1 - covered * Double(index) / Double(count)) / decay
-      }
-      return (times.map(spring.progress(at:)), times.map { $0 / spring.duration })
+      return spring.progress(at: time * spring.duration)
     }
   }
 }
@@ -622,13 +596,13 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
           let keyframes = pivot.keyframes(from: from, timing: timing) else {
       return makeAnimation(keyPath: entry.keyPath, fromValue: entry.fromValue, toValue: entry.toValue)
     }
-    let keyTimes = keyframes.keyTimes.map { $0.map { NSNumber(value: $0) } }
+    let keyTimes = keyframes.keyTimes.map { NSNumber(value: $0) }
     let timing = timing
     return Self.makeCenteredAnimation(keyframes.transforms) { keyPath, values in
       let animation = CAKeyframeAnimation(keyPath: keyPath)
       animation.values = values.compactMap { $0 }
       // A value that stays the same has only a start and an end.
-      if values.count == keyTimes?.count {
+      if values.count == keyTimes.count {
         animation.keyTimes = keyTimes
       }
       switch timing {

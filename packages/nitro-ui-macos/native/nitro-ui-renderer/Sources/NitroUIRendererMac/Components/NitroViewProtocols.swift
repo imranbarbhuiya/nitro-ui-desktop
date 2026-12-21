@@ -203,28 +203,21 @@ struct NitroTransformPivot {
     }
     guard fromSize != toSize || !isOnlyMoving else { return nil }
 
-    let interpolation = NitroTransformInterpolation(states: states)
-    // How far a corner of the view goes for each radian it turns.
-    let size = CGSize(width: max(fromSize.width, toSize.width), height: max(fromSize.height, toSize.height))
-    let reach = hypot(size.width, size.height) / 2 * interpolation.largestScale
-    let growth = hypot(toSize.width - fromSize.width, toSize.height - fromSize.height)
-    let times = timing.keyframes(
-      turnAndScale: interpolation.turnAndScale,
-      reach: reach,
-      distance: interpolation.distance + growth
+    let motion = NitroTransformMotion(
+      interpolation: NitroTransformInterpolation(states: states),
+      fromSize: fromSize,
+      toSize: toSize
     )
-    let end = CGPoint(x: toSize.width / 2, y: toSize.height / 2)
+    let keyTimes = motion.keyTimes(timing: timing)
     return NitroTransformKeyframes(
-      transforms: times.progress.map { progress in
-        NitroCenteredTransform(
-          matrix: oriented(interpolation.transform(at: progress)),
-          center: CGPoint(
-            x: start.center.x + (end.x - start.center.x) * progress,
-            y: start.center.y + (end.y - start.center.y) * progress
-          )
+      transforms: keyTimes.map { time in
+        let progress = timing.progress(at: time)
+        return NitroCenteredTransform(
+          matrix: oriented(motion.interpolation.transform(at: progress)),
+          center: motion.center(at: progress)
         )
       },
-      keyTimes: times.keyTimes
+      keyTimes: keyTimes
     )
   }
 
@@ -238,8 +231,8 @@ struct NitroTransformPivot {
 
 struct NitroTransformKeyframes {
   let transforms: [NitroCenteredTransform]
-  /// When each is shown, from 0 to 1. Nil for even spacing.
-  let keyTimes: [Double]?
+  /// When each is shown, from 0 to 1.
+  let keyTimes: [Double]
 }
 
 /// Adopted by AppKit views whose backing `CALayer` carries a center-pivoted `NitroTransformState`.
