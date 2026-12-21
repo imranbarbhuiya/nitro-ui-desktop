@@ -182,8 +182,13 @@ private:
   double _width = 0;
   /** Route screens the user popped, until React removes them or asks to restore them. */
   std::vector<std::weak_ptr<HybridNavigationScreen>> _popped;
-  /** The detail column's top screen as the last update left it: a new one hides a sidebar over the detail. */
-  std::weak_ptr<HybridNavigationScreen> _shownDetail;
+  /**
+   The detail column's screens as the last update left them: a top screen not among them (pushed, or shown in their
+   place) hides a sidebar over the detail; a pop, from JS or from Back, shows one of them and leaves it.
+   */
+  std::vector<std::weak_ptr<HybridNavigationScreen>> _shownDetails;
+  /** Whether the screens were placed with the split in the window: the details there on mount are not newly shown. */
+  bool _placedInWindow = false;
   std::shared_ptr<renderer::SheetHost> _inspectorSheet;
   std::shared_ptr<std::map<int, Callback<void(double)>>> _popListeners;
   std::shared_ptr<std::map<int, Callback<void(bool)>>> _collapsedListeners;

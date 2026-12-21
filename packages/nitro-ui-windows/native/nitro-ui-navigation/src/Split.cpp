@@ -392,8 +392,10 @@ HybridNavigationSplit::HybridNavigationSplit()
   state->closeSidebarClicked =
       state->closeSidebar.Click(winrt::auto_revoke, [guarded](auto&&, auto&&) { guarded([](HybridNavigationSplit& self) { self.setSidebarHidden(true); }); });
   // Esc with focus in a sidebar over the detail hides it, before the app's key listeners hear it (as a sheet takes it).
-  renderer::EscapeScope::add(state->sidebar, [raw] {
-    auto self = raw->owner.lock();
+  // It holds the split's state weakly, not a pointer to it: the sidebar's XAML can outlive both.
+  renderer::EscapeScope::add(state->sidebar, [weakState = std::weak_ptr<SplitNative>(state)] {
+    const auto held = weakState.lock();
+    auto self = held == nullptr ? nullptr : held->owner.lock();
     if (self == nullptr || !self->sidebarAboveDetail() || SheetHost::covered(self->_native->element)) {
       return false;
     }
@@ -462,8 +464,14 @@ HybridNavigationSplit::HybridNavigationSplit()
         });
       }));
   state->detail.AddHandler(mux::UIElement::PointerPressedEvent(), state->pointerPressed, true);
-  // The inspector's sheet needs the window.
-  state->loaded = outer.Loaded(winrt::auto_revoke, [guarded](auto&&, auto&&) { guarded([](HybridNavigationSplit& self) { self.updateInspector(); }); });
+  // The inspector's sheet needs the window. And a sidebar that is over the detail as the split comes into the window
+  // (mounted with sidebarOverDetail, or its tab selected again) takes focus, as when it comes over.
+  state->loaded = outer.Loaded(winrt::auto_revoke, [guarded](auto&&, auto&&) {
+    guarded([](HybridNavigationSplit& self) {
+      self.updateInspector();
+      self.moveSidebarFocus({false, false});
+    });
+  });
 
   _native->element = outer;
   _native->surface = outer;
@@ -750,17 +758,23 @@ void HybridNavigationSplit::update() {
   auto panel = _native->panel;
   // Moving a screen between columns takes its focused element out of the tree: focus goes back to it afterwards.
   const auto focused = focusedIn(state.outer);
+  // And a sidebar that comes over the detail here (expanding from collapsed with sidebarOverDetail) takes focus.
+  const auto sidebarFocused = sidebarFocus();
   const auto sidebar = sidebarScreen();
   const auto details = detailScreens();
   const auto all = screens();
   const auto inspector = all.size() > 1 ? all[1] : nullptr;
   // As iOS (and UIKit's showDetailViewController): a screen newly shown in the detail column, one opened from the sidebar
-  // or pushed in the detail, takes the place of a sidebar over the detail. Not the placeholder, and not while the split
-  // is put in the window.
+  // or pushed in the detail, takes the place of a sidebar over the detail. Not one a pop shows (UIKit's pop leaves the
+  // primary column alone), not the placeholder, and not the ones there when the split was first placed in the window
+  // (it mounts with its sidebar over them).
   const auto top = details.empty() ? nullptr : details.back();
-  const bool hideOver = !_collapsed && !_sidebarHidden && sidebar != nullptr && routes().size() > 1 && top != _shownDetail.lock() &&
-                        sidebarPlacement() == SidebarPlacement::Over && SheetHost::inWindow(_native->element);
-  _shownDetail = top;
+  const bool shownBefore = std::any_of(_shownDetails.begin(), _shownDetails.end(), [&](const auto& shown) { return shown.lock() == top; });
+  const bool inWindow = SheetHost::inWindow(_native->element);
+  const bool hideOver = !_collapsed && !_sidebarHidden && sidebar != nullptr && routes().size() > 1 && top != nullptr && !shownBefore &&
+                        sidebarPlacement() == SidebarPlacement::Over && inWindow && _placedInWindow;
+  _shownDetails.assign(details.begin(), details.end());
+  _placedInWindow = _placedInWindow || inWindow;
   if (hideOver) {
     _sidebarHidden = true;
   }
@@ -804,9 +818,10 @@ void HybridNavigationSplit::update() {
   updateColumns();
   updateBar();
   restoreFocus(*this, focused);
-  if (hideOver) {
-    reportDisplayMode();
-  }
+  moveSidebarFocus(sidebarFocused);
+  // Also where the sidebar first comes over the detail: preferredDisplayMode set before the split had its screens
+  // (on mount) reported the mode without them.
+  reportDisplayMode();
 }
 
 bool HybridNavigationSplit::inspectorFits() const {
@@ -1079,7 +1094,6 @@ bool HybridNavigationSplit::goBack() {
   // Popped here first, as iOS pops before telling JS; JS then removes the screen, or asks to restore it. The screen
   // under it is shown already, as UIKit's pop leaves it: going back hides no sidebar.
   _popped.push_back(details.back());
-  _shownDetail = details[details.size() - 2];
   update();
   notifyPop(1);
   return true;

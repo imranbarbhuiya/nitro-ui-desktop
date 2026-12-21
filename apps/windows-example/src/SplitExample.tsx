@@ -23,18 +23,23 @@ export function SplitExample() {
   const [collapsed, setCollapsed] = useState(false)
   const [displayMode, setDisplayMode] = useState<SplitDisplayMode>('automatic')
   const [splitBehavior, setSplitBehavior] = useState<SplitBehavior>('automatic')
+  // Bumped to mount the navigator again (the self-test's first mount with a display mode set).
+  const [mount, setMount] = useState(0)
   useEffect(() => {
     probeActions.splitPrefersCollapsed = (on = 1) => setCollapsed(on !== 0)
     probeActions.splitDisplayMode = (index = 0) => setDisplayMode(displayModes[index] ?? 'automatic')
     probeActions.splitBehavior = (index = 0) => setSplitBehavior(splitBehaviors[index] ?? 'automatic')
+    probeActions.splitRemount = () => setMount((count) => count + 1)
     return () => {
       delete probeActions.splitPrefersCollapsed
       delete probeActions.splitDisplayMode
       delete probeActions.splitBehavior
+      delete probeActions.splitRemount
     }
   }, [])
   return (
     <Split.Navigator
+      key={mount}
       collapsed={collapsed}
       displayMode={displayMode}
       splitBehavior={splitBehavior}
@@ -110,11 +115,12 @@ function Library() {
     probeActions.splitPush = () => navigation.push('Item', { n: 100 + nextItem++ })
     probeActions.splitPushHeaderless = () => navigation.push('Item', { n: 900 + nextItem++ })
     probeActions.splitPopToTop = () => navigation.dispatch({ type: 'POP_TO_TOP' })
+    probeActions.splitPop = () => navigation.goBack()
     probeActions.splitShowSidebar = () => split.showSidebar()
     probeActions.splitHideSidebar = () => split.hideSidebar()
     probeActions.splitHideInspector = () => split.hideInspector()
     return () => {
-      for (const name of ['splitShowDetail', 'splitPush', 'splitPushHeaderless', 'splitPopToTop', 'splitShowSidebar', 'splitHideSidebar', 'splitHideInspector']) {
+      for (const name of ['splitShowDetail', 'splitPush', 'splitPushHeaderless', 'splitPopToTop', 'splitPop', 'splitShowSidebar', 'splitHideSidebar', 'splitHideInspector']) {
         delete probeActions[name]
       }
     }

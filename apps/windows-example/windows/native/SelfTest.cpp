@@ -6390,7 +6390,9 @@ private:
                  format("split %.0f wide, the detail %.0f beside the sidebar; ", width, beside) + overlayState() + error);
           screenshot(dark ? L"split-over-dark.png" : L"split-over-light.png", [this, done, width, beside, dark] {
             checkSplitOverlayNewDetail([this, done, width, beside, dark] {
-              checkSplitOverlayKeyboard([this, done, width, beside, dark] { checkSplitOverlayTap(width, beside, dark, done); });
+              checkSplitOverlayKeyboard([this, done, width, beside, dark] {
+                checkSplitOverlayTap(width, beside, dark, [this, done] { checkSplitOverlayPopAndMount(done); });
+              });
             });
           });
         });
@@ -6418,6 +6420,72 @@ private:
           record("split: the sidebar over the detail shows again after a new detail hid it", shown, overlayState() + error);
           done();
         });
+      });
+    });
+  }
+
+  /**
+   A sidebar over the detail stays over it when a pop from JS shows the screen under the top one (UIKit's pop leaves the
+   primary column alone), and takes focus when it comes over the detail without being shown: on expanding from
+   collapsed with sidebarOverDetail, and when the split is mounted in that mode.
+   */
+  void checkSplitOverlayPopAndMount(Done done) {
+    splitStart([this, done](bool ready) {
+      actAndWait("splitDisplayMode", {3}, [] { return splitView() != nullptr && splitView()->sidebarAboveDetail(); }, [this, done, ready](bool over, std::string overError) {
+        // Pushed in the detail: the sidebar gives way. Shown again, then popped from JS: it stays.
+        actAndWait("splitPush", {}, [] { return splitView() != nullptr && !splitView()->sidebarAboveDetail() && [] { const auto routes = probeString("split.routes"); return std::count(routes.begin(), routes.end(), ',') == 2; }(); },
+                   [this, done, ready, over, overError](bool pushed, std::string pushError) {
+          actAndWait("splitShowSidebar", {}, [] { return splitView() != nullptr && splitView()->sidebarAboveDetail(); }, [this, done, ready, over, overError, pushed, pushError](bool shown, std::string) {
+            actAndWait("splitPop", {}, [] { return probeString("split.routes") == "Library,Item 1" && SheetHost::transitionCount() == 0; },
+                       [this, done, ready, over, overError, pushed, pushError, shown](bool popped, std::string popError) {
+              // A frame for anything the pop set off.
+              afterFrames(2, [this, done, ready, over, overError, pushed, pushError, shown, popped, popError] {
+                const bool stayed = splitView() != nullptr && splitView()->sidebarAboveDetail() && probeString("split.displayMode") == "sidebarOverDetail";
+                record("split: a pop from JS leaves a sidebar over the detail where it is, as UIKit's pop does",
+                       ready && over && pushed && shown && popped && stayed,
+                       format("pushed %s (the sidebar gave way), shown again %s, popped %s; ", pushed ? "yes" : "no", shown ? "yes" : "no", popped ? "yes" : "no") +
+                           overlayState() + "routes " + probeString("split.routes") + overError + pushError + popError);
+                checkSplitOverlayExpandFocus(done);
+              });
+            });
+          });
+        });
+      });
+    });
+  }
+
+  void checkSplitOverlayExpandFocus(Done done) {
+    const std::string name = "split: a sidebar over the detail takes focus when expanding from collapsed brings it over";
+    // Focus in the detail first, so where it goes is the split's doing.
+    if (auto* split = splitView()) {
+      if (auto toggle = splitRoot().FindName(L"Toggle").try_as<winrt::Microsoft::UI::Xaml::Controls::Control>()) {
+        toggle.Focus(winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
+      }
+    }
+    actAndWait("splitPrefersCollapsed", {1}, [] { return splitView() != nullptr && splitView()->getIsCollapsed(); }, [this, done, name](bool collapsed, std::string collapseError) {
+      actAndWait("splitPrefersCollapsed", {0}, [] { return splitView() != nullptr && !splitView()->getIsCollapsed() && splitView()->sidebarAboveDetail(); },
+                 [this, done, name, collapsed, collapseError](bool expanded, std::string expandError) {
+        waitUntil([] { return splitFocusIn(L"Sidebar"); }, [this, done, name, collapsed, collapseError, expanded, expandError](bool focused) {
+          record(name, collapsed && expanded && focused,
+                 format("collapsed %s, expanded with the sidebar over %s; ", collapsed ? "yes" : "no", expanded ? "yes" : "no") + focusDescription() + "; " + overlayState() +
+                     collapseError + expandError);
+          checkSplitOverlayMountFocus(done);
+        });
+      });
+    });
+  }
+
+  void checkSplitOverlayMountFocus(Done done) {
+    const std::string name = "split: a split mounted with sidebarOverDetail puts focus in its sidebar, and reports sidebarOverDetail";
+    auto* before = splitView();
+    actAndWait("splitRemount", {}, [before] {
+      return splitView() != nullptr && splitView() != before && splitView()->sidebarAboveDetail() && probeString("split.displayMode") == "sidebarOverDetail";
+    },
+               [this, done, name](bool mounted, std::string error) {
+      waitUntil([] { return splitFocusIn(L"Sidebar"); }, [this, done, name, mounted, error](bool focused) {
+        record(name, mounted && focused, format("mounted again %s; ", mounted ? "yes" : "no") + focusDescription() + "; " + overlayState() + error);
+        actInJs("splitDisplayMode", {0});
+        waitUntil([] { return splitView() != nullptr && !splitView()->sidebarAboveDetail(); }, [done](bool) { done(); });
       });
     });
   }
@@ -6465,7 +6533,7 @@ private:
         waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() == 0 && probeString("split.displayMode") == "detailOnly" && splitFocusIn(L"Toggle"); },
                   [this, done](bool hidden) {
           record("split: Esc in a sidebar over the detail hides it, and focus goes to the sidebar toggle", hidden,
-                 overlayState() + "focus on " + focusDescription() + waited(hidden));
+                 overlayState() + focusDescription() + waited(hidden));
           actAndWait("splitShowSidebar", {}, [] {
             auto* split = splitView();
             return split != nullptr && split->sidebarAboveDetail() && split->scrimShown() && splitFocusIn(L"Sidebar");
@@ -6723,7 +6791,7 @@ private:
                           const double offset = scroller == nullptr ? -1 : scroller.VerticalOffset();
                           record("split: a field being edited in the sidebar has focus again once the split collapsed and expanded",
                                  ready && focused && collapsed && met,
-                                 format("focused before %s; while collapsed focus on %s; now ", focused ? "yes" : "no", whileCollapsed.c_str()) + focusDescription() +
+                                 format("focused before %s; while collapsed %s; now ", focused ? "yes" : "no", whileCollapsed.c_str()) + focusDescription() +
                                      "; " + splitState() + waited(met));
                           record("split: the sidebar's scroll offset survives collapsing and expanding", ready && scrolled && collapsed && std::abs(offset - 120) < 1,
                                  format("offset 120 -> %.0f (scrolled %s)", offset, scrolled ? "yes" : "no"));
