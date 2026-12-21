@@ -27,6 +27,7 @@ printf '{"name":"demoapp","private":true,"dependencies":{"nitro-ui-core":"0.6.1"
       )
       await chmod(fakeBun, 0o755)
 
+      await writeFile(join(workspace, 'cli.tgz'), '')
       const appDir = join(workspace, 'DemoApp')
       const result = await runCapture(
         [process.execPath, binPath, 'create', appDir, '--no-install', '--verbose', '--package', 'file:./cli.tgz'],

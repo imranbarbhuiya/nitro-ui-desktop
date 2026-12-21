@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { basename, join, resolve, win32 } from 'node:path'
 import { z } from 'zod'
@@ -51,11 +52,21 @@ export interface CreateTarget {
  * `./` or `file:` stays as given, because Bun reads `owner/name` as a GitHub repository.
  */
 export function packageSpecFor(spec: string, cwd: string): string {
+  const path = localPackagePath(spec, cwd)
+  const given = spec.startsWith('file:') ? spec.slice('file:'.length) : spec
+  return path === undefined || win32.isAbsolute(given) ? spec : path
+}
+
+/** The absolute path a `--package` value names, or `undefined` when it is not a local tarball or folder. */
+export function localPackagePath(spec: string, cwd: string): string | undefined {
   const hasFileProtocol = spec.startsWith('file:')
   const path = hasFileProtocol ? spec.slice('file:'.length) : spec
-  const isPath = hasFileProtocol || /^\.\.?(?:[\\/]|$)/.test(path) || (/\.(tgz|tar\.gz)$/i.test(path) && path.includes(':') === false)
   // The Windows rules also take every POSIX absolute path as one.
-  return isPath && win32.isAbsolute(path) === false ? resolve(cwd, path) : spec
+  const isAbsolute = win32.isAbsolute(path)
+  const isPath =
+    hasFileProtocol || isAbsolute || /^\.\.?(?:[\\/]|$)/.test(path) || (/\.(tgz|tar\.gz)$/i.test(path) && path.includes(':') === false)
+  if (isPath === false) return undefined
+  return isAbsolute ? path : resolve(cwd, path)
 }
 
 /** `path` as an argument to type in a shell, in quotes when it needs them. */
@@ -90,6 +101,11 @@ export async function createApp(options: CreateAppOptions, target: CreateTarget)
     ? target.nameIssue?.(name)
     : 'Use a name containing only letters and numbers, starting with a letter.'
   if (nameIssue !== undefined) throw new Error(`Cannot create an app named "${name}". ${nameIssue}`)
+  // Checked before anything is written: once the app's package.json names a missing path, `bun install` can't recover.
+  const packagePath = packageSpec === undefined ? undefined : localPackagePath(packageSpec, cwd)
+  if (packagePath !== undefined && existsSync(packagePath) === false) {
+    throw new Error(`Cannot find --package ${packageSpec}: nothing at ${packagePath}.`)
+  }
 
   // `bun x`, the same as `bunx`, so only `bun` has to be on PATH. Quiet, because create-nitro-ui ends with next steps
   // of its own, for iOS and Android and before anything is installed.

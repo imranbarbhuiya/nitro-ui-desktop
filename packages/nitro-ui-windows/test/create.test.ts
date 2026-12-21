@@ -77,6 +77,7 @@ describe('create', () => {
 
   test('--package sets the nitro-ui-windows dependency, with a relative path taken from where create runs', async () => {
     const tarball = join(sandbox.directory, 'nitro-ui-windows.tgz')
+    await writeFile(tarball, '')
     const cases: [string, string][] = [
       ['1.2.3', '1.2.3'],
       [tarball, tarball],
@@ -87,6 +88,14 @@ describe('create', () => {
       await create({ destination: `App${index}`, noInstall: true, packageSpec: packageSpec })
       expect((await sandbox.dependencies(`App${index}`))['nitro-ui-windows']).toBe(expected)
     }
+  })
+
+  test('rejects a --package path that does not exist before scaffolding anything', async () => {
+    await expect(create({ destination: 'Missing', packageSpec: 'file:./nowhere.tgz' })).rejects.toThrow(
+      `Cannot find --package file:./nowhere.tgz: nothing at ${join(sandbox.directory, 'nowhere.tgz')}.`,
+    )
+    expect(sandbox.steps).toEqual([])
+    expect(await readdir(sandbox.directory)).toEqual([])
   })
 
   test('rejects a name that is not letters and digits before scaffolding anything', async () => {

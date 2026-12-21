@@ -68,6 +68,7 @@ describe('create', () => {
 
   test('--package sets the nitro-ui-macos dependency, with a relative path taken from where create runs', async () => {
     const tarball = join(sandbox.directory, 'nitro-ui-macos.tgz')
+    await writeFile(tarball, '')
     const cases: [string, string][] = [
       ['1.2.3', '1.2.3'],
       [tarball, tarball],
