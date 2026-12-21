@@ -1,11 +1,16 @@
-// Checks that what `nitro-ui-windows package` lays out runs on its own. The zip's folder must hold the Windows App
-// Runtime, the C++ runtime and the merged resources.pri, and nothing the app wrote at run time. Its executable must
-// reach a first frame with the runtime from its own folder (NITRO_HOST runtime=self-contained), loading no DLL from an
-// installed Windows App Runtime. When an MSIX was made too, its manifest must register the runtime's classes itself,
-// with no dependency on the runtime's framework package.
+// Checks that what `nitro-ui-windows package` makes runs on its own. The zip is unpacked into a temporary folder, as a
+// user would, and that folder must hold the Windows App Runtime, the C++ runtime, the merged resources.pri and the
+// runtime's licences, and nothing the app wrote at run time. Its executable must reach a first frame with the runtime
+// from its own folder (NITRO_HOST runtime=self-contained); once it has, its modules are read, and the Windows App
+// Runtime, WinUI and the C++ runtime (vcruntime140, vcruntime140_1, msvcp140) must all come from the unpacked folder,
+// with no DLL from an installed Windows App Runtime. When an MSIX was made too, its manifest must register the
+// runtime's classes itself, with no dependency on the runtime's framework package.
 //
-// Usage: bun scripts/checkPackage.ts, after `nitro-ui-windows package` (and `package --format msix` for the MSIX checks)
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+// Usage: bun scripts/checkPackage.ts [--require-no-runtime], after `nitro-ui-windows package` (and `package --format
+// msix` for the MSIX checks). --require-no-runtime first checks that no Windows App Runtime package is installed for
+// this user, as on a clean PC (CI removes them first).
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const NAME = 'NitroUIExample'
@@ -13,48 +18,105 @@ const app = join(import.meta.dir, '..')
 const version = (JSON.parse(readFileSync(join(app, 'windows', 'config.json'), 'utf8')) as { version: string }).version
 const base = `${NAME}-${version}-x64`
 const dist = join(app, 'windows', 'dist')
-const folder = join(dist, base)
+const zip = join(dist, `${base}.zip`)
+const requireNoRuntime = process.argv.includes('--require-no-runtime')
 const errors: string[] = []
 
-if (!existsSync(join(folder, `${NAME}.exe`))) {
-  console.error(`No packaged app in ${folder}: run \`nitro-ui-windows package\` first.`)
+function fail(message: string): never {
+  console.error(message)
   process.exit(1)
 }
 
-const files = new Set(readdirSync(folder).map((file) => file.toLowerCase()))
-const REQUIRED = [`${NAME}.exe`, 'main.hbc', 'resources.pri', 'Microsoft.WindowsAppRuntime.dll', 'Microsoft.UI.Xaml.dll', 'Microsoft.UI.Xaml.Controls.dll', 'Microsoft.UI.Windowing.dll', 'vcruntime140.dll', 'msvcp140.dll']
-for (const file of REQUIRED) if (!files.has(file.toLowerCase())) errors.push(`${file} is missing from ${folder}`)
-// The runtime's own PRI files are merged into resources.pri; registered-fonts is what Fonts.registerFont wrote.
-for (const file of ['Microsoft.UI.Xaml.Controls.pri', 'registered-fonts', 'DeploymentAgent.exe']) {
-  if (files.has(file.toLowerCase())) errors.push(`${file} must not ship in ${folder}`)
+/** A failure that ends the zip checks early, reported with the others once the unpacked folder is removed. */
+class CheckFailed extends Error {}
+
+function powershell(command: string): { stdout: string; stderr: string } {
+  const result = Bun.spawnSync(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command])
+  return { stdout: result.stdout.toString(), stderr: result.stderr.toString() }
 }
-if (!existsSync(join(dist, `${base}.zip`))) errors.push(`${base}.zip is missing from ${dist}`)
 
-// Launch it, read its modules while it runs, and let its test script end it.
-const child = Bun.spawn([join(folder, `${NAME}.exe`)], {
-  cwd: folder,
-  env: { ...process.env, NITRO_TEST_SCRIPT: '4000 exit' },
-  stdin: 'ignore',
-  stdout: 'pipe',
-  stderr: 'pipe',
-})
-const timeout = setTimeout(() => child.kill(), 60_000)
-const output = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]).then(([out, err]) => out + err)
-await Bun.sleep(2500)
-const probe = Bun.spawnSync(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${child.pid}).Modules | ForEach-Object { $_.FileName }`])
-const modules = probe.stdout.toString().split(/\r?\n/).filter((line) => line.trim() !== '')
-const exitCode = await child.exited
-clearTimeout(timeout)
-const log = await output
+if (!existsSync(zip)) fail(`No ${base}.zip in ${dist}: run \`nitro-ui-windows package\` first.`)
 
-if (exitCode !== 0) errors.push(`the packaged app exited with ${exitCode}`)
-if (!/^NITRO_HOST runtime=self-contained\r?$/m.test(log)) errors.push('the packaged app did not report NITRO_HOST runtime=self-contained')
-if (!/^NITRO_FIRST_FRAME /m.test(log)) errors.push('the packaged app showed no first frame')
-if (modules.length === 0) errors.push(`could not read the packaged app's modules: ${probe.stderr.toString().trim()}`)
-const installed = modules.filter((module) => /\\WindowsApps\\Microsoft\.WindowsAppRuntime/i.test(module))
-for (const module of installed) errors.push(`the packaged app loaded ${module} from the installed runtime`)
-if (modules.length > 0 && !modules.some((module) => module.toLowerCase() === join(folder, 'Microsoft.UI.Xaml.dll').toLowerCase())) {
-  errors.push('the packaged app did not load Microsoft.UI.Xaml.dll from its own folder')
+if (requireNoRuntime) {
+  const installed = powershell("Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.*' | ForEach-Object { $_.PackageFullName }; Get-AppxPackage -Name 'MicrosoftCorporationII.WinAppRuntime.*' | ForEach-Object { $_.PackageFullName }")
+  const packages = installed.stdout.split(/\r?\n/).filter((line) => line.trim() !== '')
+  if (packages.length > 0) fail(`--require-no-runtime: the Windows App Runtime is installed for this user:\n${packages.map((name) => `- ${name}`).join('\n')}`)
+}
+
+// Windows' own tar (bsdtar) unpacks zips; Git's GNU tar, first on PATH in CI's bash, does not.
+const unpacked = mkdtempSync(join(tmpdir(), 'nitro-package-check-'))
+let log = ''
+let modules: string[] = []
+try {
+  const tar = Bun.spawnSync([join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), '-xf', zip, '-C', unpacked])
+  if (tar.exitCode !== 0) throw new CheckFailed(`Could not unpack ${zip}: ${tar.stderr.toString().trim()}`)
+  const folder = join(unpacked, base)
+  if (!existsSync(join(folder, `${NAME}.exe`))) throw new CheckFailed(`${base}.zip has no ${base}\\${NAME}.exe`)
+
+  const files = new Set(readdirSync(folder).map((file) => file.toLowerCase()))
+  const REQUIRED = [`${NAME}.exe`, 'main.hbc', 'resources.pri', 'Microsoft.WindowsAppRuntime.dll', 'Microsoft.UI.Xaml.dll', 'Microsoft.UI.Xaml.Controls.dll', 'Microsoft.UI.Windowing.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll']
+  for (const file of REQUIRED) if (!files.has(file.toLowerCase())) errors.push(`${file} is missing from the zip`)
+  // The runtime's own PRI files are merged into resources.pri; registered-fonts is what Fonts.registerFont wrote.
+  for (const file of ['Microsoft.UI.Xaml.Controls.pri', 'registered-fonts', 'DeploymentAgent.exe']) {
+    if (files.has(file.toLowerCase())) errors.push(`${file} must not ship in the zip`)
+  }
+  const licenses = new Set(existsSync(join(folder, 'licenses')) ? readdirSync(join(folder, 'licenses')).map((file) => file.toLowerCase()) : [])
+  for (const file of ['Microsoft.WindowsAppSDK.Foundation.license.txt', 'Microsoft.WindowsAppSDK.WinUI.license.txt', 'Microsoft.WindowsAppSDK.WinUI.NOTICE.txt', 'Microsoft.Web.WebView2.LICENSE.txt', 'Microsoft.VCRuntime.txt']) {
+    if (!licenses.has(file.toLowerCase())) errors.push(`licenses\\${file} is missing from the zip`)
+  }
+
+  // Launch it from the unpacked folder; read its modules once it shows a first frame, and let its test script end it.
+  const child = Bun.spawn([join(folder, `${NAME}.exe`)], {
+    cwd: folder,
+    env: { ...process.env, NITRO_TEST_SCRIPT: '5000 exit' },
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  const timeout = setTimeout(() => child.kill(), 90_000)
+  const stderr = new Response(child.stderr).text()
+  let sawFirstFrame: () => void = () => {}
+  const firstFrame = new Promise<void>((resolve) => (sawFirstFrame = resolve))
+  const stdout = (async () => {
+    const decoder = new TextDecoder()
+    for await (const chunk of child.stdout) {
+      log += decoder.decode(chunk, { stream: true })
+      if (/^NITRO_FIRST_FRAME /m.test(log)) sawFirstFrame()
+    }
+  })()
+  const exited = child.exited
+  await Promise.race([firstFrame, exited])
+  if (/^NITRO_FIRST_FRAME /m.test(log)) {
+    const probe = powershell(`(Get-Process -Id ${child.pid}).Modules | ForEach-Object { $_.FileName }`)
+    modules = probe.stdout.split(/\r?\n/).filter((line) => line.trim() !== '')
+    if (modules.length === 0) errors.push(`could not read the packaged app's modules: ${probe.stderr.trim()}`)
+  } else {
+    errors.push('the packaged app showed no first frame')
+  }
+  const exitCode = await exited
+  clearTimeout(timeout)
+  await stdout
+  log += await stderr
+
+  if (exitCode !== 0) errors.push(`the packaged app exited with ${exitCode}`)
+  if (!/^NITRO_HOST runtime=self-contained\r?$/m.test(log)) errors.push('the packaged app did not report NITRO_HOST runtime=self-contained')
+  for (const module of modules.filter((module) => /\\WindowsApps\\(Microsoft\.WindowsAppRuntime|MicrosoftCorporationII\.WinAppRuntime)/i.test(module))) {
+    errors.push(`the packaged app loaded ${module} from the installed runtime`)
+  }
+  if (modules.length > 0) {
+    const loaded = new Set(modules.map((module) => module.toLowerCase()))
+    for (const file of ['Microsoft.WindowsAppRuntime.dll', 'Microsoft.UI.Xaml.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll']) {
+      if (!loaded.has(join(folder, file).toLowerCase())) {
+        const elsewhere = modules.find((module) => module.toLowerCase().endsWith(`\\${file.toLowerCase()}`))
+        errors.push(`the packaged app did not load ${file} from its own folder${elsewhere === undefined ? '' : ` (it loaded ${elsewhere})`}`)
+      }
+    }
+  }
+} catch (error) {
+  if (!(error instanceof CheckFailed)) throw error
+  errors.push(error.message)
+} finally {
+  rmSync(unpacked, { recursive: true, force: true })
 }
 
 const manifest = join(dist, `${base}-msix`, 'AppxManifest.xml')
@@ -71,4 +133,7 @@ if (errors.length > 0) {
   console.error(`Packaged app check failed:\n${errors.map((error) => `- ${error}`).join('\n')}\n\nIts output:\n${log}`)
   process.exit(1)
 }
-console.log(`Packaged app OK: ${base} ran self-contained (${modules.length} modules, none from an installed Windows App Runtime)${existsSync(manifest) ? ', and its MSIX registers the runtime itself' : ''}.`)
+console.log(
+  `Packaged app OK: ${base}.zip, unpacked, ran self-contained (${modules.length} modules; the Windows App Runtime, WinUI and the C++ runtime from its folder, ` +
+  `none from an installed Windows App Runtime${requireNoRuntime ? ', and none is installed' : ''})${existsSync(manifest) ? '; its MSIX registers the runtime itself' : ''}.`,
+)

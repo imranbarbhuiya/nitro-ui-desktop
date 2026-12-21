@@ -426,19 +426,6 @@ jobs:
             }
           ' "$RUNNER_TEMP/windows-release-selftest.json"
 
-      # What an app ships: the Release build with the Windows App Runtime and the C++ runtime next to it, as a zip and as
-      # an MSIX (unsigned here). The zip's executable must run on its own runtime, not on the one installed above.
-      - name: Package Release windows-example
-        working-directory: apps/windows-example
-        run: |
-          bun run nitro-ui-windows package --skip-build
-          bun run nitro-ui-windows package --skip-build --format msix
-
-      - name: Check the packaged app runs self-contained
-        working-directory: apps/windows-example
-        timeout-minutes: 5
-        run: bun run check:package
-
       # The example's crash report (windows/native/CrashReport.cpp) is opt-in: without NITRO_WINDOWS_CRASH_REPORT none of
       # it is installed and a crash ends the app as without it, exit code included; with it, the same crash ends the same
       # way after the report's lines, and an exception the app catches or marks handled leaves it running. In both
@@ -456,6 +443,37 @@ jobs:
           New-ItemProperty -Path $key -Name DumpType -Value 1 -PropertyType DWord -Force | Out-Null
           bun run check:crash-report
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # What an app ships: the Release build (with symbols, as the self-test ran it) with the Windows App Runtime and
+      # the C++ runtime next to it, as a zip and as an MSIX (unsigned here). Last, after every step that needs the
+      # installed runtime, which the next step removes, as on a clean PC.
+      - name: Package Release windows-example
+        working-directory: apps/windows-example
+        run: |
+          bun run nitro-ui-windows package --skip-build
+          bun run nitro-ui-windows package --skip-build --format msix
+
+      # CI only, on this throwaway runner: every Windows App Runtime package goes (for all users, and its provisioning),
+      # so the packaged app cannot fall back on it. Each removal is best-effort; the check below fails if any is left for
+      # this user.
+      - name: Remove the installed Windows App Runtime
+        shell: powershell
+        run: |
+          $patterns = 'MicrosoftCorporationII.WinAppRuntime.*', 'Microsoft.WinAppRuntime.DDLM.*', 'Microsoft.WindowsAppRuntime.*'
+          foreach ($pattern in $patterns) {
+            foreach ($name in @(Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -like $pattern } | ForEach-Object { $_.PackageName })) {
+              try { Remove-AppxProvisionedPackage -Online -PackageName $name -ErrorAction Stop | Out-Null } catch { Write-Warning "${name}: $_" }
+            }
+            foreach ($name in @(Get-AppxPackage -AllUsers -Name $pattern | ForEach-Object { $_.PackageFullName })) {
+              try { Remove-AppxPackage -Package $name -AllUsers -ErrorAction Stop } catch { Write-Warning "${name}: $_" }
+            }
+          }
+          Get-AppxPackage -AllUsers | Where-Object { $_.Name -like '*WinAppRuntime*' -or $_.Name -like 'Microsoft.WindowsAppRuntime.*' } | Format-Table Name, Version, Architecture
+
+      - name: Check the packaged app runs self-contained
+        working-directory: apps/windows-example
+        timeout-minutes: 5
+        run: bun run check:package --require-no-runtime
 
       - name: Upload self-test results, screenshots and logs
         if: always()
