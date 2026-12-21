@@ -13,7 +13,7 @@ nitro-ui-macos <command> [options]
 | Option | Default | What it does |
 | --- | --- | --- |
 | `--root <directory>` | Current directory | Run against this app directory. Every command but `create` takes it. Symlinks are resolved, so paths match the ones macOS reports for the running app. |
-| `--verbose` | Off | Print every tool command that `build`, `run`, and `package` run, and all of its output. |
+| `--verbose` | Off | Print every tool command that `create`, `build`, `run`, and `package` run, and all of its output. |
 | `--version`, `-v` | Off | Print the `nitro-ui-macos` version. |
 | `--help`, `-h` | Off | Print usage. Running `nitro-ui-macos` with no command does the same. |
 
@@ -42,10 +42,12 @@ nitro-ui-macos create <AppName> [--no-install] [--package <spec>]
 | Option | Default | What it does |
 | --- | --- | --- |
 | `<AppName>` | Required | Directory to create. Its last path segment is the app name, which must start with a letter and contain only ASCII letters and digits. Any other name stops with `Cannot create an app named "<name>". Use a name containing only letters and numbers, starting with a letter.` |
-| `--no-install` | Off | Skip `bun install` and `prepare`. Run them yourself later. |
-| `--package <spec>` | The running `nitro-ui-macos` version | Dependency spec written for `nitro-ui-macos` in the new `package.json`, such as a version, a tarball path, or a git URL. |
+| `--no-install` | Off | Skip `bun install` and `prepare`. Run `bun install` in the app yourself; the first build runs `prepare`. |
+| `--package <spec>` | The running `nitro-ui-macos` version | Dependency spec written for `nitro-ui-macos` in the new `package.json`, such as a version, a git URL, or a path to a tarball or folder, with or without `file:`. A relative path is taken from where you run `create`. Start a folder's path with `./` or `../`: Bun reads `dist/folder` as a GitHub repository. |
 
-`create` runs `bunx create-nitro-ui@0.6.1 <dir> --no-install`, adds `nitro-ui-macos` to `dependencies`, runs `init`, then runs `bun install` and `prepare`.
+`create` runs `bun x create-nitro-ui@0.6.1 <dir> --no-install`, adds `nitro-ui-macos` to `dependencies`, runs `init`, then runs `bun install` and `prepare`. The output of `create-nitro-ui` shows only if it fails, or with `--verbose`.
+
+The directory must be new or empty. If the install or `prepare` fails, the app is already there: fix the problem and run the command the error ends with, not `create` again.
 
 ## `init`
 

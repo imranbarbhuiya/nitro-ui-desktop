@@ -46,9 +46,26 @@ bunx nitro-ui-windows doctor   # check the toolchain in Requirements above
 bun run windows:start           # dev server: press d to build and launch the app
 ```
 
-`create` runs `create-nitro-ui@0.6.1`, adds `nitro-ui-windows` to the app's dependencies, runs `init`, then `bun install` and `prepare`. The last segment of the path you give names the app and must be letters and digits, starting with a letter (and not a Windows device name such as `CON` or `COM1`). A name it can't use stops `create` before anything is downloaded or written. The folder must be new or empty: `create-nitro-ui` stops on one with files in it. `--no-install` stops after `init`, for a `bun install` of your own; `--package <spec>` writes another spec for `nitro-ui-windows`, such as a tarball's path (a relative one is taken from where you run `create`). `create` needs the network for `create-nitro-ui` and the install, and stops with the failing command when either fails.
+`create` runs `bun x create-nitro-ui@0.6.1 <dir> --no-install`, adds `nitro-ui-windows` to the app's dependencies, runs `init`, then `bun install` and `prepare`. `prepare` skips the steps that need Visual Studio and the Windows SDK; the first build runs them.
 
-Or add it to an existing NitroUI 0.6.1 app:
+| Option | Default | What it does |
+| --- | --- | --- |
+| `<AppName>` | Required | Directory to create, which must be new or empty. Its last path segment is the app name: ASCII letters and numbers, starting with a letter, and not a Windows device name such as `CON` or `COM1`. A name it can't use stops `create` before anything is downloaded or written. |
+| `--no-install` | Off | Stop after `init`. Run `bun install` in the app yourself; the first build runs `prepare`. |
+| `--package <spec>` | The running `nitro-ui-windows` version | Dependency spec written for `nitro-ui-windows`, such as a version, a URL, or a path to a tarball or folder, with or without `file:`. A relative path is taken from where you run `create`. Start a folder's path with `./` or `../`: Bun reads `dist/folder` as a GitHub repository. |
+| `--verbose` | Off | Print each command `create` runs and all of its output, including `create-nitro-ui`'s. |
+
+`create` needs the network for `create-nitro-ui` and the install, and stops with the failing command when either fails. If the install or `prepare` fails, the app is already there: fix the problem and run the command the error ends with, not `create` again, which stops on a folder with files in it.
+
+### What you should see
+
+`create` ends with `Created MyApp with Windows support.` and the commands to run next. `doctor` lists each requirement it checked. After `bun run windows:start`, press `d`: when the build finishes, the Debug app opens a window on the template's Home screen, with the NitroUI logo, the word NitroUI, and the line `Edit src/App.tsx to get started.`
+
+To see a change, edit that line in `src/App.tsx` and save: the app loads its JavaScript from the dev server, so the window updates without another build.
+
+### Add Windows to an existing app
+
+From the root of a NitroUI 0.6.1 app:
 
 ```sh
 bun add nitro-ui-windows
