@@ -447,6 +447,16 @@ std::optional<Plan> plan(const std::vector<BoxShadowOptions>& shadows, const Box
     shape.radius = shape.solid ? 0 : std::max(0.0, std::min(radius, std::min(rect.width(), rect.height()) / 2));
     return shape;
   };
+  // A sharp shape's edges on whole pixels of the view, as XAML's layout rounding puts a view's own (half away from zero,
+  // so a shape moved by an offset keeps its size). An edge inside a pixel is drawn half covered in the bitmap, and where
+  // the view sits at a fraction of a pixel, composing it spreads that half over two pixels: a smeared edge.
+  const auto snapped = [&](const BoxShadowOptions& options, const Margins& margins) {
+    if (!(box.scale > 0) || options.blurRadius * box.scale >= 1) {
+      return margins;
+    }
+    const auto snap = [&](double margin) { return std::round(margin * box.scale) / box.scale; };
+    return Margins{snap(margins.left), snap(margins.top), snap(margins.right), snap(margins.bottom)};
+  };
   for (const auto& options : shadows) {
     if (options.inset) {
       continue;
@@ -454,7 +464,7 @@ std::optional<Plan> plan(const std::vector<BoxShadowOptions>& shadows, const Box
     const double spread = options.spreadDistance;
     const Margins margins{-spread + options.offsetX, -spread + options.offsetY, -spread - options.offsetX, -spread - options.offsetY};
     // An outset shadow whose silhouette is empty draws nothing.
-    if (auto shape = shapeFor(options, margins, spreadRadius(box.radius, spread)); shape.has_value() && !shape->solid) {
+    if (auto shape = shapeFor(options, snapped(options, margins), spreadRadius(box.radius, spread)); shape.has_value() && !shape->solid) {
       result.outset.push_back(*shape);
     }
   }
@@ -472,7 +482,7 @@ std::optional<Plan> plan(const std::vector<BoxShadowOptions>& shadows, const Box
       const double spread = options.spreadDistance;
       const Margins margins{border + spread + options.offsetX, border + spread + options.offsetY, border + spread - options.offsetX,
                             border + spread - options.offsetY};
-      if (auto shape = shapeFor(options, margins, spreadRadius(edgeRadius, -spread)); shape.has_value()) {
+      if (auto shape = shapeFor(options, snapped(options, margins), spreadRadius(edgeRadius, -spread)); shape.has_value()) {
         result.inset.push_back(*shape);
       }
     }

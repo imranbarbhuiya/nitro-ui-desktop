@@ -54,6 +54,12 @@ export function ShadowsScreen() {
   // Two equal cards (0: hidden, 1: shown, 2: the second one's shadow changed), and a card drawn while drawing fails.
   const [twins, setTwins] = useState(0)
   const [failRadius, setFailRadius] = useState(-1)
+  // Moves the fixtures down and right by whole points without changing their width (so they wrap the same): at a
+  // display scale of 1.25 or 1.75, 0 to 3 points put them at every quarter of a pixel.
+  const [shift, setShift] = useState(0)
+  useEffect(() => {
+    probeState.shadows.shift = shift
+  }, [shift])
   const turnRef = useRef<ViewRef | null>(null)
   const [blurHeight, setBlurHeight] = useState(40)
   const [opaque, setOpaque] = useState<{ background: string; radius: number; border: number; shadows: BoxShadow[] }>({
@@ -73,6 +79,7 @@ export function ShadowsScreen() {
   useEffect(() => {
     probeActions.shadowsResize = (width = 100) => setBlurWidth(width)
     probeActions.shadowsRadius = (radius = 2) => setSpreadRadius(radius)
+    probeActions.shadowsShift = (points = 0) => setShift(points)
     probeActions.shadowsClear = () => setOffsetShadows([])
     probeActions.shadowsAddLate = () => setLateShadows([{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }])
     probeActions.shadowsUnmount = () => setFixturesShown(false)
@@ -152,6 +159,7 @@ export function ShadowsScreen() {
         'shadowsTurn',
         'shadowsNudge',
         'shadowsMany',
+        'shadowsShift',
       ]) {
         delete probeActions[name]
       }
@@ -162,7 +170,10 @@ export function ShadowsScreen() {
     <View style={{ background: theme.canvas }} layout={{ flex: 1, padding: 20, gap: 14 }}>
       {/* The fixtures first: the self-test samples them in the window as earlier steps leave it, which may be shorter. */}
       {fixturesShown && (
-        <View style={{ background: '#ffffff' }} layout={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 30, paddingVertical: 24, gap: 44 }}>
+        <View
+          style={{ background: '#ffffff' }}
+          layout={{ flexDirection: 'row', flexWrap: 'wrap', paddingLeft: 30 + shift, paddingRight: 30 - shift, paddingTop: 24 + shift, paddingBottom: 24 - shift, gap: 44 }}
+        >
           {/* First, near the top of the window: the self-test presses it with the real pointer. */}
           <Fixture tag="sh:press">
             <View style={{ background: '#ffffff', boxShadow: pressShadows }} layout={{ width: 60, height: 40 }}>
