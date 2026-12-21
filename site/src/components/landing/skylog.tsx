@@ -373,7 +373,7 @@ export function SkylogPhone({ app, active, android, focusable }: DeviceProps & {
 
 export function SkylogWindows({ app, active }: DeviceProps) {
 	return (
-		<div aria-label="Skylog in the Windows preview" className="dev winui" role="group">
+		<div aria-label="Skylog in the Windows beta" className="dev winui" role="group">
 			<Plane active={active} className="p-window" layer="window">
 				<div className="w-caption">
 					<svg aria-hidden="true" viewBox="0 0 16 16">

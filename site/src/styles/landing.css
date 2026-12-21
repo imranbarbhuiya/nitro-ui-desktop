@@ -912,7 +912,7 @@
 		transform: translateX(calc(var(--e) * var(--phone-gap, 340px)));
 	}
 
-	/* The Windows preview, in the Mac's place: what nitro-ui-windows renders today, and what it doesn't yet. */
+	/* The Windows beta, in the Mac's place: what nitro-ui-windows renders today, and what it doesn't yet. */
 	.winui {
 		left: 0;
 		top: 12px;
@@ -2083,7 +2083,7 @@
 		background: var(--ink);
 		color: var(--canvas);
 	}
-	.state.preview {
+	.state.beta {
 		color: var(--accent);
 		border-color: var(--accent);
 		background: color-mix(in srgb, var(--accent) 10%, transparent);

@@ -321,7 +321,7 @@
 	outline: 2px solid var(--bc-accent);
 	outline-offset: 2px;
 }
-.bc-preview {
+.bc-beta {
 	padding: 3px 7px;
 	border: 1px solid var(--bc-accent);
 	border-radius: var(--radius-full);

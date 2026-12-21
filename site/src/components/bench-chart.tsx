@@ -78,7 +78,7 @@ export function BenchChart({ platform, onPlatform }: BenchChartProps) {
 					{benchPlatforms.map((option) => (
 						<button aria-pressed={option === platform} key={option} onClick={() => onPlatform(option)} type="button">
 							{platformNames[option]}
-							{option === 'windows' ? <span className="bc-preview">Preview</span> : null}
+							{option === 'windows' ? <span className="bc-beta">Beta</span> : null}
 						</button>
 					))}
 				</div>

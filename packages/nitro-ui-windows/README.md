@@ -1,6 +1,6 @@
 # nitro-ui-windows
 
-> **Preview.** Commands and files may still change between releases. The desktop APIs in `nitro-ui-desktop` (windows, menus, tray, dialogs and the rest) are macOS-only for now.
+> **Beta.** Commands and files may still change between releases. The desktop APIs in `nitro-ui-desktop` (windows, menus, tray, dialogs and the rest) are macOS-only for now.
 
 Out-of-tree native Windows target and CLI for NitroUI `0.6.1` apps. It builds your app into an unpackaged WinUI 3 executable that runs the JavaScript on Hermes and renders NitroUI's views with XAML. A fresh `create-nitro-ui@0.6.1` app shows its default screen: the tab navigator (as a WinUI `SelectorBar`), views, text and bundled images.
 

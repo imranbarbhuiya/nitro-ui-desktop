@@ -36,7 +36,7 @@ export interface Layer {
 	mac: Becomes;
 	ios: Becomes;
 	android: Becomes;
-	/** What the Windows preview renders today, from `packages/nitro-ui-windows`. */
+	/** What the Windows beta renders today, from `packages/nitro-ui-windows`. */
 	win: Becomes;
 	/** Text in backticks renders as code. */
 	note: string;
