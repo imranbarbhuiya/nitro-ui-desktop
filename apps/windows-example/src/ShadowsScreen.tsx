@@ -30,11 +30,13 @@ function Fixture({ tag, pad = 0, children }: { tag: string; pad?: number; childr
  * shadow outside a clipping view, the box's own area left clear, a shadow added to a view that already has children,
  * which of two shadows is in front, masked corners, a sharp spread with no fill (its edges on the pixel grid at any
  * display scale), an opaque fill's rounded corner over its spread, a view turned and scaled as a pressed card is, a
- * view with no width and a spread, a pill's shadow (`rounded-full`: the spread grows the radius as set, then the shadow
- * caps it), a border with outset and inset shadows, an inset shadow's blur and offset, and a text input focused while
- * its parent gets its first shadow. Probe actions resize, re-round, clear, add and unmount them, change several things
- * at once, turn the turned view back (animated), move it by half a pixel, show a shadow with a blur radius of 600 and
- * one with a spread of 9999, and drive a live resize of a large card with a soft shadow, a step a frame.
+ * shadow moved clear of a view with no fill, a pill's shadow (`rounded-full`: the spread grows the radius as set, then
+ * the shadow caps it), a border with outset and inset shadows, an inset shadow's blur and offset, a text input focused
+ * while its parent gets its first shadow, and a view with no width and a spread. Probe actions resize, re-round, clear,
+ * add and unmount them, change several things at once, turn the turned view back (animated), move it by half a pixel,
+ * show a shadow with a blur radius of 600 (its bitmap past the size limit) and one with a spread of 9999, two equal
+ * cards and then change one, a card drawn while drawing fails, and drive a live resize of a large card with a soft
+ * shadow, a step a frame.
  */
 export function ShadowsScreen() {
   const theme = useExampleTheme()
@@ -49,6 +51,9 @@ export function ShadowsScreen() {
   const [dragWidth, setDragWidth] = useState(900)
   const [hugeShown, setHugeShown] = useState(false)
   const [spotShown, setSpotShown] = useState(false)
+  // Two equal cards (0: hidden, 1: shown, 2: the second one's shadow changed), and a card drawn while drawing fails.
+  const [twins, setTwins] = useState(0)
+  const [failRadius, setFailRadius] = useState(-1)
   const turnRef = useRef<ViewRef | null>(null)
   const [blurHeight, setBlurHeight] = useState(40)
   const [opaque, setOpaque] = useState<{ background: string; radius: number; border: number; shadows: BoxShadow[] }>({
@@ -102,6 +107,9 @@ export function ShadowsScreen() {
     probeActions.shadowsSpotShow = () => setSpotShown(true)
     probeActions.shadowsSpotHide = () => setSpotShown(false)
     probeActions.shadowsBlurHeight = (height = 46) => setBlurHeight(height)
+    probeActions.shadowsTwins = (state = 1) => setTwins(state)
+    // The card drawn while drawing fails, with a corner radius (-1 hides it).
+    probeActions.shadowsFail = (radius = 0) => setFailRadius(radius)
     // Animates sh:turn back to upright and full size, or turns it again at once.
     probeActions.shadowsTurnBack = (duration = 0.8) => {
       const view = turnRef.current
@@ -138,6 +146,8 @@ export function ShadowsScreen() {
         'shadowsSpotShow',
         'shadowsSpotHide',
         'shadowsBlurHeight',
+        'shadowsTwins',
+        'shadowsFail',
         'shadowsTurnBack',
         'shadowsTurn',
         'shadowsNudge',
@@ -242,11 +252,8 @@ export function ShadowsScreen() {
               layout={{ width: 60, height: 40 }}
             />
           </Fixture>
-          <Fixture tag="sh:zero">
-            <View
-              style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 10, color: black }] }}
-              layout={{ width: 0, height: 40 }}
-            />
+          <Fixture tag="sh:drop">
+            <View style={{ boxShadow: [{ offsetX: 0, offsetY: 22, blurRadius: 0, spreadDistance: 0, color: black }] }} layout={{ width: 20, height: 2 }} />
           </Fixture>
           <Fixture tag="sh:pill" pad={34}>
             <View
@@ -277,6 +284,12 @@ export function ShadowsScreen() {
             <View style={{ background: '#ffffff', boxShadow: focusShadows }} layout={{ width: 140, height: 40, padding: 4 }}>
               <TextInput placeholder="sh:focus input" style={{ background: '#ffffff' }} layout={{ flex: 1 }} />
             </View>
+          </Fixture>
+          <Fixture tag="sh:zero">
+            <View
+              style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 10, color: black }] }}
+              layout={{ width: 0, height: 40 }}
+            />
           </Fixture>
         </View>
       )}
@@ -342,7 +355,8 @@ export function ShadowsScreen() {
       </View>
       {hugeShown && (
         // Over the screen on white: a large opaque box whose blur radius of 600 (a Gaussian of standard deviation 300,
-        // past Direct2D's largest) is drawn in two passes, with a sharp red shadow beside it.
+        // past Direct2D's largest) is drawn in two passes, with a sharp red shadow beside it. Tall enough that its bitmap
+        // is drawn at a lower density, to stay under 8 Mi pixels.
         <View style={{ background: '#ffffff' }} layout={{ position: 'absolute', left: 0, top: 0, width: 3000, height: 3000, alignItems: 'flex-start', paddingLeft: 260, paddingTop: 120 }}>
           <Fixture tag="sh:huge">
             <View
@@ -353,9 +367,33 @@ export function ShadowsScreen() {
                   { offsetX: 0, offsetY: 0, blurRadius: 600, spreadDistance: 0, color: black },
                 ],
               }}
-              layout={{ width: 300, height: 200 }}
+              layout={{ width: 300, height: 1400 }}
             />
           </Fixture>
+        </View>
+      )}
+      {(twins > 0 || failRadius >= 0) && (
+        <View style={{ background: '#ffffff' }} layout={{ position: 'absolute', left: 0, top: 0, width: 3000, height: 3000, alignItems: 'flex-start', paddingLeft: 100, paddingTop: 100 }}>
+          <View layout={{ flexDirection: 'row', gap: 40 }}>
+            {twins > 0 && (
+              <Fixture tag="sh:twinA">
+                <View style={{ background: '#ffffff', cornerRadius: 6, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 3, color: '#202020' }] }} layout={{ width: 70, height: 40 }} />
+              </Fixture>
+            )}
+            {twins > 0 && (
+              <Fixture tag="sh:twinB">
+                <View
+                  style={{ background: '#ffffff', cornerRadius: 6, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 3, color: twins === 2 ? '#c00000' : '#202020' }] }}
+                  layout={{ width: 70, height: 40 }}
+                />
+              </Fixture>
+            )}
+            {failRadius >= 0 && (
+              <Fixture tag="sh:fail">
+                <View style={{ background: '#ffffff', cornerRadius: failRadius, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 3, color: '#303030' }] }} layout={{ width: 70, height: 40 }} />
+              </Fixture>
+            )}
+          </View>
         </View>
       )}
       {spotShown && (
