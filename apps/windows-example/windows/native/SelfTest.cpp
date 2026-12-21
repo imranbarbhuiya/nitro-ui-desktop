@@ -2039,15 +2039,47 @@ private:
     };
     auto held = std::make_shared<Held>();
     held->most = before;
+    // Where the touch went, if not to the card: the presses and releases the window's XAML saw, with handled ones, and
+    // the element and pointer type of the first press. Taken out once the check is done.
+    namespace mux = winrt::Microsoft::UI::Xaml;
+    struct RootSeen {
+      int presses = 0;
+      int releases = 0;
+      std::string first;
+    };
+    auto seen = std::make_shared<RootSeen>();
+    const auto root = card->native().element.XamlRoot() == nullptr ? nullptr : card->native().element.XamlRoot().Content();
+    const auto onPressed = winrt::box_value(mux::Input::PointerEventHandler([seen](const winrt::Windows::Foundation::IInspectable&, const mux::Input::PointerRoutedEventArgs& args) {
+      if (seen->presses++ == 0) {
+        const auto source = args.OriginalSource();
+        const auto at = args.GetCurrentPoint(nullptr).Position();
+        seen->first = format("%s at %.1f,%.1f by %s", source == nullptr ? "nothing" : winrt::to_string(winrt::get_class_name(source)).c_str(), at.X, at.Y,
+                             args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Touch ? "touch" : "another device");
+      }
+    }));
+    const auto onReleased = winrt::box_value(mux::Input::PointerEventHandler([seen](const winrt::Windows::Foundation::IInspectable&, const mux::Input::PointerRoutedEventArgs&) { ++seen->releases; }));
+    if (root != nullptr) {
+      root.AddHandler(mux::UIElement::PointerPressedEvent(), onPressed, true);
+      root.AddHandler(mux::UIElement::PointerReleasedEvent(), onReleased, true);
+    }
+    const std::string foreground = windowDescription(GetForegroundWindow());
     inject(
         pointerScript(PT_TOUCH, {point}, {0, 0}, 20, 0),
-        [this, done, card, held, name, before](Injection injection) {
+        [this, done, card, held, name, before, seen, root, onPressed, onReleased, foreground, point](Injection injection) {
           _injection = injection;
+          const auto unhook = [root, onPressed, onReleased] {
+            if (root != nullptr) {
+              root.RemoveHandler(mux::UIElement::PointerPressedEvent(), onPressed);
+              root.RemoveHandler(mux::UIElement::PointerReleasedEvent(), onReleased);
+            }
+          };
           if (!injected(name, injection)) {
+            unhook();
             done();
             return;
           }
-          waitUntil([card] { return card->materialForTesting().scale == 1 && card->materialForTesting().highlight == 0; }, [this, done, card, held, name, before](bool met) {
+          waitUntil([card] { return card->materialForTesting().scale == 1 && card->materialForTesting().highlight == 0; }, [this, done, card, held, name, before, seen, unhook, foreground, point](bool met) {
+            unhook();
             const auto after = card->materialForTesting();
             // And it stayed pressed until the lift: one press, let go by the lift itself (not a PointerExited or a lost
             // capture partway through the hold).
@@ -2059,7 +2091,11 @@ private:
                                  format("; the view saw %zu presses and %zu releases (the last by %s)", after.presses - before.presses, after.releases - before.releases,
                                         after.releases > before.releases ? after.lastRelease : "none");
             if (!pressed) {
-              detail += ";" + hitAt(*card, 0.12, 0.25);
+              detail += ";" + hitAt(*card, 0.12, 0.25) +
+                        format(" the window's XAML saw %d presses and %d releases", seen->presses, seen->releases) +
+                        (seen->first.empty() ? std::string() : " (the first on " + seen->first + ")") +
+                        format("; the touch at %ld,%ld on screen, over ", point.x, point.y) + windowDescription(WindowFromPoint(point)) +
+                        "; in front before it: " + foreground;
             }
             record(name, met && pressed, detail + waited(met));
             done();
