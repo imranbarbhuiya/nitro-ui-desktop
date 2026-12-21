@@ -1,0 +1,123 @@
+import { writeFile } from 'node:fs/promises'
+import { basename, join, resolve, win32 } from 'node:path'
+import { z } from 'zod'
+import { readPackageManifest } from './packageDirectory'
+import { run, runQuiet } from './run'
+import { showNothing } from './toolOutput'
+import { SUPPORTED_NITRO_UI_VERSION } from './versions'
+
+const appPackageSchema = z.object({
+  dependencies: z.record(z.string(), z.string()).optional(),
+}).passthrough()
+
+export interface CreateCommandOptions {
+  cwd: string
+  verbose: boolean
+  /** Show the command's output only if it fails, or with `verbose`. */
+  quiet?: boolean
+}
+
+export type CreateCommandRunner = (command: string[], options: CreateCommandOptions) => Promise<void>
+
+export interface CreateAppOptions {
+  /** The directory to create, whose last segment names the app. */
+  destination: string
+  /** Stop after `init`, before `bun install` and `prepare`. */
+  noInstall: boolean
+  verbose?: boolean
+  /** The dependency spec for the CLI's package, instead of its running version. */
+  packageSpec?: string
+  /** Runs `bun x create-nitro-ui` and `bun install`; tests replace it. */
+  run?: CreateCommandRunner
+}
+
+/** What a desktop CLI adds to a new app. */
+export interface CreateTarget {
+  /** The platform's name in messages, such as `macOS`. */
+  platform: string
+  packageName: string
+  packageVersion: string
+  /** Why `name` can't name an app on this platform, as a sentence, besides the rule every name follows. */
+  nameIssue?: (name: string) => string | undefined
+  init: (app: { root: string; name: string }) => Promise<unknown>
+  prepare: (root: string) => Promise<unknown>
+  /** The commands to run in the new app once it is installed, one per line. */
+  nextSteps: string[]
+}
+
+/**
+ * The dependency spec to write for a `--package` value. A relative path to a tarball or folder, with or without
+ * `file:`, is made absolute: written as given, `bun install` would read it from inside the new app. A folder without
+ * `./` or `file:` stays as given, because Bun reads `owner/name` as a GitHub repository.
+ */
+export function packageSpecFor(spec: string, cwd: string): string {
+  const hasFileProtocol = spec.startsWith('file:')
+  const path = hasFileProtocol ? spec.slice('file:'.length) : spec
+  const isPath = hasFileProtocol || /^\.\.?(?:[\\/]|$)/.test(path) || (/\.(tgz|tar\.gz)$/i.test(path) && path.includes(':') === false)
+  // The Windows rules also take every POSIX absolute path as one.
+  return isPath && win32.isAbsolute(path) === false ? resolve(cwd, path) : spec
+}
+
+/** `path` as an argument to type in a shell, in quotes when it needs them. */
+export function shellPath(path: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') return /^[\w.:/\\-]+$/.test(path) ? path : `"${path}"`
+  return /^[\w.:/-]+$/.test(path) ? path : `"${path.replace(/["$`\\]/g, '\\$&')}"`
+}
+
+export const runCreateCommand: CreateCommandRunner = async (command, { cwd, verbose, quiet }) => {
+  if (quiet === true && verbose === false) await runQuiet(command, { cwd: cwd, filter: showNothing })
+  else await run(command, { cwd: cwd, verbose: verbose })
+}
+
+/** Runs `step`, adding `wayForward` to the message when it fails: a rerun of create stops on the folder it left. */
+async function withWayForward(step: () => Promise<unknown>, wayForward: string): Promise<void> {
+  try {
+    await step()
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\n\n${wayForward}`, { cause: error })
+  }
+}
+
+/** Creates a NitroUI app with `target` added: create-nitro-ui, the dependency, init, then `bun install` and prepare. */
+export async function createApp(options: CreateAppOptions, target: CreateTarget): Promise<void> {
+  const { destination, noInstall, packageSpec } = options
+  const verbose = options.verbose ?? false
+  const runCommand = options.run ?? runCreateCommand
+  const cwd = process.cwd()
+  const directory = resolve(destination)
+  const name = basename(directory)
+  const nameIssue = /^[A-Za-z][A-Za-z0-9]*$/.test(name)
+    ? target.nameIssue?.(name)
+    : 'Use a name containing only letters and numbers, starting with a letter.'
+  if (nameIssue !== undefined) throw new Error(`Cannot create an app named "${name}". ${nameIssue}`)
+
+  // `bun x`, the same as `bunx`, so only `bun` has to be on PATH. Quiet, because create-nitro-ui ends with next steps
+  // of its own, for iOS and Android and before anything is installed.
+  const scaffolder = `create-nitro-ui@${SUPPORTED_NITRO_UI_VERSION}`
+  console.log(`Creating ${name} with ${scaffolder}...`)
+  await runCommand(['bun', 'x', scaffolder, directory, '--no-install'], { cwd: cwd, verbose: verbose, quiet: true })
+
+  const manifestPath = join(directory, 'package.json')
+  const manifest = appPackageSchema.parse(await readPackageManifest(manifestPath))
+  const dependencies = {
+    ...manifest.dependencies,
+    [target.packageName]: packageSpec === undefined ? target.packageVersion : packageSpecFor(packageSpec, cwd),
+  }
+  await writeFile(manifestPath, `${JSON.stringify({ ...manifest, dependencies: dependencies }, undefined, 2)}\n`)
+
+  await target.init({ root: directory, name: name })
+
+  if (noInstall === false) {
+    await withWayForward(
+      () => runCommand(['bun', 'install'], { cwd: directory, verbose: verbose }),
+      `The app is in ${directory}; run \`bun install\` there once the problem is fixed.`,
+    )
+    await withWayForward(
+      () => target.prepare(directory),
+      `The app is in ${directory}; run \`bunx ${target.packageName} prepare\` there once the problem is fixed.`,
+    )
+  }
+
+  const steps = [`cd ${shellPath(destination)}`, ...(noInstall ? ['bun install'] : []), ...target.nextSteps]
+  console.log(`\nCreated ${name} with ${target.platform} support.\n\n${steps.map((step) => `  ${step}\n`).join('')}`)
+}

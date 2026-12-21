@@ -10,7 +10,11 @@ const usage = `Usage: nitro-ui-macos <command> [options]
 
 Commands:
   create <AppName> [--no-install] [--package <spec>]
-      Create a new NitroUI ${SUPPORTED_NITRO_UI_VERSION} app initialized for macOS.
+      Create a new NitroUI ${SUPPORTED_NITRO_UI_VERSION} app initialized for macOS: create-nitro-ui, the nitro-ui-macos
+      dependency, init, then bun install and prepare (not with --no-install).
+      The last segment of <AppName> names the app: ASCII letters and numbers, starting with a letter.
+      --package sets the dependency's spec: a version, a URL, or a path to a tarball or folder. Start a relative path
+      with ./ or ../: Bun reads dist/folder as a GitHub repository.
   init [--name <Name>] [--bundle-id <id>]
       Add a macos/ project to an existing NitroUI app (never overwrites existing files).
   prepare [--clean]
@@ -239,7 +243,8 @@ try {
         await createMacOSApp({
           destination: target,
           noInstall: values['no-install'],
-          macosPackageSpec: values.package,
+          packageSpec: values.package,
+          verbose: verbose,
         })
         break
       }

@@ -17,8 +17,10 @@ Running a dev build needs the Windows App Runtime ${WINDOWS_APP_SDK_VERSION.spli
 Commands:
   create <AppName> [--no-install] [--package <spec>]
       Create a new NitroUI ${SUPPORTED_NITRO_UI_VERSION} app initialized for Windows: create-nitro-ui, the nitro-ui-windows
-      dependency (--package sets its spec, such as a tarball path), init, then bun install and prepare (not with
-      --no-install). The last segment of <AppName> names the app: letters and digits, starting with a letter.
+      dependency, init, then bun install and prepare (not with --no-install).
+      The last segment of <AppName> names the app: ASCII letters and numbers, starting with a letter.
+      --package sets the dependency's spec: a version, a URL, or a path to a tarball or folder. Start a relative path
+      with ./ or ../: Bun reads dist/folder as a GitHub repository.
   doctor
       Check this machine's Windows build toolchain. Exits 1 when a required check fails.
   init [--name <Name>] [--app-id <id>] [--publisher <CN=...>]
@@ -233,7 +235,7 @@ try {
           throw new Error('Specify a project name or directory, for example: bunx nitro-ui-windows create MyApp')
         }
         const { createWindowsApp } = await import('./create')
-        await createWindowsApp({ destination: destination, noInstall: values['no-install'], windowsPackageSpec: values.package })
+        await createWindowsApp({ destination: destination, noInstall: values['no-install'], packageSpec: values.package, verbose: verbose })
         break
       }
       default:
