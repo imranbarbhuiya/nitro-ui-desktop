@@ -10,7 +10,8 @@
 # is not running and waits for its desktop. On a GitHub Actions runner (a disposable machine) it also turns the first
 # sign-in screens off for the user, ends WWAHost.exe and hides the Shell_OOBEProxy window until neither comes back,
 # and restarts Explorer once if its desktop's folder view is still not up. Then it lists the windows again and says
-# what, if anything, is over the screen. It never fails the job: the self-test reports, by name, whatever still covers
+# what, if anything, is over the screen. On the runner it also keeps WSL's update prompt from coming over the app (below).
+# It never fails the job: the self-test reports, by name, whatever still covers
 # the app. It records when it finished (NITRO_SESSION_READY_AT, for the steps after it).
 #
 # With -Report (after a self-test) it lists instead the processes started since then, each with its parent and command
@@ -173,6 +174,38 @@ function Clear-FirstSignIn {
   Write-Host "First sign-in screens: $(if ($quiet -ge 3) { 'gone' } else { 'still coming back after 30 s' })"
 }
 
+# The windows-11-arm image starts `wsl.exe --update --confirm --prompt-before-exit` at sign-in and again every three
+# minutes or so, from a launcher that exits at once. Its console (Windows Terminal, which svchost.exe starts for it with
+# -Embedding) comes over the app and takes the foreground mid-check. The job does not use WSL: wsl.exe is kept from
+# starting at all (an Image File Execution Options debugger that does not exist, so starting it fails at once and shows
+# nothing), any scheduled task that runs it is listed and turned off, and the prompt already up is closed.
+function Stop-WslUpdatePrompt {
+  $options = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
+  New-Item -Path $options -Force | Out-Null
+  New-ItemProperty -Path $options -Name Debugger -Value (Join-Path $env:WINDIR 'no-wsl-in-this-job.exe') -PropertyType String -Force | Out-Null
+  Write-Host 'wsl.exe: kept from starting for the rest of the job'
+  try {
+    foreach ($task in @(Get-ScheduledTask -ErrorAction Stop | Where-Object { @($_.Actions | Where-Object { "$($_.Execute) $($_.Arguments)" -match 'wsl' }).Count -gt 0 })) {
+      Write-Host "Turning off scheduled task $($task.TaskPath)$($task.TaskName): $(@($task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join '; ')"
+      Disable-ScheduledTask -InputObject $task -ErrorAction SilentlyContinue | Out-Null
+    }
+  } catch {
+    Write-Host "Scheduled tasks could not be listed: $($_.Exception.Message)"
+  }
+  foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'")) {
+    Write-Host "Ending wsl.exe (pid $($process.ProcessId)): $($process.CommandLine)"
+    Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+  }
+  # Windows Terminal keeps a tab whose program was ended, showing its exit code: the terminal hosting the prompt goes too.
+  foreach ($window in [NitroDesktop]::Visible() | Where-Object { $_.Title -match '\\wsl\.exe$' }) {
+    Write-Host "Closing $(Format-Window $window)"
+    Stop-Process -Id $window.Process -Force -ErrorAction SilentlyContinue
+  }
+  Start-Sleep -Seconds 1
+  $left = @([NitroDesktop]::Visible() | Where-Object { $_.Title -match '\\wsl\.exe$' })
+  Write-Host "WSL's update prompt: $(if ($left.Count -eq 0) { 'gone' } else { 'still up: ' + (($left | ForEach-Object { Format-Window $_ }) -join '; ') })"
+}
+
 function Wait-DesktopView([int] $seconds) {
   $deadline = (Get-Date).AddSeconds($seconds)
   while ((Get-Date) -lt $deadline -and -not [NitroDesktop]::DesktopViewUp()) {
@@ -229,6 +262,7 @@ if ($env:GITHUB_ACTIONS -eq 'true') {
     New-ItemProperty -Path $content -Name $name -Value 0 -PropertyType DWord -Force | Out-Null
   }
   Clear-FirstSignIn
+  Stop-WslUpdatePrompt
   if (-not (Wait-DesktopView 15)) {
     # Explorer started its desktop behind the setup screens and did not finish it: a new Explorer does.
     Write-Host 'Restarting Explorer: its desktop folder view is not up'
