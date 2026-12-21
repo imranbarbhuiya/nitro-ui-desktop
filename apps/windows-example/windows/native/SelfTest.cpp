@@ -2049,7 +2049,10 @@ private:
           }
           waitUntil([card] { return card->materialForTesting().scale == 1 && card->materialForTesting().highlight == 0; }, [this, done, card, held, name, before](bool met) {
             const auto after = card->materialForTesting();
-            const bool pressed = std::abs(held->most.scale - 1.04) < 0.001 && held->most.highlight == 1;
+            // And it stayed pressed until the lift: one press, let go by the lift itself (not a PointerExited or a lost
+            // capture partway through the hold).
+            const bool pressed = std::abs(held->most.scale - 1.04) < 0.001 && held->most.highlight == 1 && after.presses - before.presses == 1 &&
+                                 after.releases - before.releases == 1 && std::string(after.lastRelease) == "PointerReleased";
             std::string detail = "held: " + materialText(held->most) +
                                  (held->firstFrame >= 0 ? format(" (pressed from frame %d)", held->firstFrame) : std::string(" (never seen pressed)")) +
                                  "; lifted: " + materialText(after) +
@@ -6452,7 +6455,7 @@ private:
     namespace mux = winrt::Microsoft::UI::Xaml;
     const auto root = element.XamlRoot() == nullptr ? nullptr : element.XamlRoot().Content();
     if (root == nullptr) {
-      return "no root";
+      return " no root";
     }
     const auto point = element.TransformToVisual(nullptr).TransformPoint({x, y});
     std::string text = " hit:";

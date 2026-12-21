@@ -230,11 +230,6 @@ bool oneColor(const renderer::images::Pixels& pixels) {
   return first.has_value();
 }
 
-/**
- A tab item's icon at its size in points, made smaller to fit `kTabIconSize`: a one-color (template-style) image in the
- theme's text color (WinUI's TextFillColorPrimary), as iOS tints a template image with the tab's color; any other in its
- own colors.
- */
 /** `key`'s Color in `dictionary`'s theme dictionary `theme`, or in a dictionary merged into it (WinUI's XamlControlsResources). */
 std::optional<winrt::Windows::UI::Color> themeColor(const mux::ResourceDictionary& dictionary, const winrt::hstring& theme, const winrt::hstring& key, int depth = 0) {
   if (dictionary == nullptr || depth > 8) {
@@ -294,6 +289,11 @@ winrt::Windows::UI::Color tabTextColor(const mux::FrameworkElement& element, boo
   return dark ? winrt::Windows::UI::Color{0xFF, 0xFF, 0xFF, 0xFF} : winrt::Windows::UI::Color{0xE4, 0x00, 0x00, 0x00};
 }
 
+/**
+ A tab item's icon at its size in points, made smaller to fit `kTabIconSize`: a one-color (template-style) image in the
+ theme's text color (WinUI's TextFillColorPrimary), as iOS tints a template image with the tab's color; any other in its
+ own colors.
+ */
 controls::IconElement tabIconElement(const HybridNavigationScreen::TabIcon& icon, std::optional<winrt::Windows::UI::Color> tint) {
   namespace imaging = mux::Media::Imaging;
   const auto& pixels = *icon.pixels;

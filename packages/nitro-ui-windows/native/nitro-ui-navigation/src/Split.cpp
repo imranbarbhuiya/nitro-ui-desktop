@@ -465,9 +465,15 @@ HybridNavigationSplit::HybridNavigationSplit()
       }));
   state->detail.AddHandler(mux::UIElement::PointerPressedEvent(), state->pointerPressed, true);
   // The inspector's sheet needs the window. And a sidebar that is over the detail as the split comes into the window
-  // (mounted with sidebarOverDetail, or its tab selected again) takes focus, as when it comes over.
+  // (mounted with sidebarOverDetail) takes focus, as when it comes over. The details there then are the ones it mounts
+  // over, even when no update ran in the window: the next one shown takes the sidebar's place.
   state->loaded = outer.Loaded(winrt::auto_revoke, [guarded](auto&&, auto&&) {
     guarded([](HybridNavigationSplit& self) {
+      if (!self._placedInWindow) {
+        const auto details = self.detailScreens();
+        self._shownDetails.assign(details.begin(), details.end());
+        self._placedInWindow = true;
+      }
       self.updateInspector();
       self.moveSidebarFocus({false, false});
     });
