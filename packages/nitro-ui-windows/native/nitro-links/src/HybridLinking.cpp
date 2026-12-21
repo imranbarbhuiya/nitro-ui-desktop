@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <mutex>
 #include <stdexcept>
@@ -228,20 +229,19 @@ struct Variant : VARIANT {
  process put in its registered command. Explorer opens it asynchronously, so this returns once Explorer has it.
  */
 void openThroughExplorer(const std::wstring& target, const std::string& url) {
-  const auto notRunning = [&url] {
-    return std::runtime_error("An elevated app opens links through Explorer, so that the browser or mail client does not run elevated, and Explorer is "
-                              "not running (" +
+  const auto unavailable = [&url](const std::string& why) {
+    return std::runtime_error("An elevated app opens links through Explorer, so that the browser or mail client does not run elevated, and " + why + " (" +
                               url + ").");
   };
   // Without a desktop shell window there is no Explorer to ask, and creating ShellWindows would start a stand-in.
   if (GetShellWindow() == nullptr) {
-    throw notRunning();
+    throw unavailable("Explorer is not running: there is no desktop shell window");
   }
   try {
     winrt::com_ptr<IShellWindows> windows;
     const HRESULT created = CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, __uuidof(IShellWindows), windows.put_void());
     if (created == REGDB_E_CLASSNOTREG || created == CO_E_SERVER_EXEC_FAILURE) {
-      throw notRunning();
+      throw unavailable("Explorer is not running: its window list could not be reached (" + hex(created) + ")");
     }
     // Anything else (access denied, COM not initialized) keeps its own HRESULT in the error.
     winrt::check_hresult(created);
@@ -249,8 +249,19 @@ void openThroughExplorer(const std::wstring& target, const std::string& url) {
     Variant none;
     long window = 0;
     winrt::com_ptr<IDispatch> desktop;
-    if (windows->FindWindowSW(&desktopLocation, &none, SWC_DESKTOP, &window, SWFO_NEEDDISPATCH, desktop.put()) != S_OK || desktop == nullptr) {
-      throw notRunning();
+    // Explorer lists its desktop once the desktop's folder view is up, which can be a moment after its shell window at
+    // sign-in, and not at all while a first sign-in's setup screens are up.
+    HRESULT found = S_FALSE;
+    for (int attempt = 0; attempt < 10; ++attempt) {
+      desktop = nullptr;
+      found = windows->FindWindowSW(&desktopLocation, &none, SWC_DESKTOP, &window, SWFO_NEEDDISPATCH, desktop.put());
+      if (found == S_OK && desktop != nullptr) {
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+    if (found != S_OK || desktop == nullptr) {
+      throw unavailable("Explorer's desktop is not up: Explorer runs, but lists no desktop folder view (" + hex(found) + ")");
     }
     winrt::com_ptr<IShellBrowser> browser;
     winrt::check_hresult(desktop.as<IServiceProvider>()->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(browser.put())));

@@ -8,7 +8,8 @@ namespace margelo::nitro::links {
  Opens URLs with the app Windows associates with their scheme, such as the browser for https, through
  `Windows.System.Launcher`. An elevated process (where the launcher does not work) opens only http, https and mailto URLs,
  through Explorer, so that the browser or mail client runs with Explorer's token rather than elevated. It refuses when
- Explorer is not running, and resolves once Explorer has the URL, without knowing whether an app opened it.
+ Explorer is not running or its desktop is not up (as while a first sign-in's setup screens are shown), saying which, and
+ resolves once Explorer has the URL, without knowing whether an app opened it.
 
  Like macOS, file URLs are refused: use DesktopShell.openPath for files. So are `shell:` URLs, schemes Windows opens with
  system tools that can run code (`search-ms:`, `ms-msdt:`, `ms-appinstaller:` and others), mailto: URLs that attach
