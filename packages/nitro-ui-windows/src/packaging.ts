@@ -3,11 +3,11 @@ import { basename, join, relative, win32 } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
-import { buildWindows, cliVersion, executablePath, outputStamp, outputStampPath, outputStampProblem, sha256File } from './build'
+import { buildOutputAllowlist, buildWindows, cliVersion, executablePath, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
 import { publisherDisplayName } from './distinguishedName'
 import { STAGE_DIRECTORY } from './prepare'
-import { prepareSigner, releaseSigner, signCommand, type Signer, type Signing } from './signing'
+import { inspectSigner, removeLeftoverImports, signCommand, takeCertPassword, withSigner, type Signer, type Signing } from './signing'
 import { PACKAGING_TOOLS } from './doctor'
 import { developerEnvironment, installedWindowsSdks, windowsKitsRoot } from './toolchain'
 import { crtDirectory } from './vcRedist'
@@ -259,18 +259,6 @@ export function priConfig(priFiles: readonly string[]): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<resources targetOsVersion="10.0.0" majorVersion="1">\n${indexes.join('\n')}\n</resources>\n`
 }
 
-/**
- * What `package` takes from the build output (`windows/build/Release`), and nothing else: a file the app wrote there
- * while running (fonts `Fonts.registerFont` copied, logs) or a leftover from older builds never ships.
- */
-export function buildOutputAllowlist(config: Pick<ResolvedWindowsConfig, 'name'>): { required: string[]; optional: string[]; directories: string[] } {
-  return {
-    required: [`${config.name}.exe`, 'main.hbc'],
-    optional: ['Microsoft.WindowsAppRuntime.Bootstrap.dll'],
-    directories: ['assets'],
-  }
-}
-
 /** Copies the allowlisted build output into `layout`. */
 async function copyBuildOutput(output: string, layout: string, config: Pick<ResolvedWindowsConfig, 'name'>): Promise<void> {
   const allowlist = buildOutputAllowlist(config)
@@ -461,8 +449,8 @@ async function addRuntime(layout: string, tools: PackagingTools, options: { inde
   return presentServers(servers, await readdir(layout))
 }
 
-async function sign(file: string, signer: Signer, tools: PackagingTools, options: { timestampUrl?: string; verbose?: boolean; root: string }): Promise<void> {
-  const command = signCommand({ signtool: tools.tool('signtool.exe'), file: file, thumbprint: signer.thumbprint, timestampUrl: options.timestampUrl })
+async function sign(file: string, thumbprint: string, tools: PackagingTools, options: { timestampUrl?: string; verbose?: boolean; root: string }): Promise<void> {
+  const command = signCommand({ signtool: tools.tool('signtool.exe'), file: file, thumbprint: thumbprint, timestampUrl: options.timestampUrl })
   const result = await runCapture(command, { cwd: options.root })
   if (options.verbose === true) console.log(`$ ${command.join(' ')}\n${result.stdout}${result.stderr}`)
   if (result.exitCode !== 0) {
@@ -475,8 +463,8 @@ async function sign(file: string, signer: Signer, tools: PackagingTools, options
 }
 
 /**
- * The Release executable `--skip-build` packages, refused unless `build` recorded it with this CLI, this Windows App
- * SDK and this config, and it has not changed since.
+ * The Release executable `--skip-build` packages, refused unless `build` recorded its output (the executable, main.hbc,
+ * the assets) with this CLI, this Windows App SDK and this config, and none of it has changed since.
  */
 async function builtExecutable(root: string, config: ResolvedWindowsConfig): Promise<string> {
   const executable = executablePath(root, config, 'Release')
@@ -496,7 +484,7 @@ async function builtExecutable(root: string, config: ResolvedWindowsConfig): Pro
       throw error
     },
   )
-  const current = outputStamp({ cliVersion: await cliVersion(), config: config, executableHash: await sha256File(executable) })
+  const current = outputStamp({ cliVersion: await cliVersion(), config: config, files: await outputHashes(join(executable, '..'), config) })
   const problem = outputStampProblem(recorded, current, displayPath(executable))
   if (problem !== undefined) throw new Error(problem)
   return executable
@@ -517,107 +505,123 @@ export async function packageWindows(options: PackageOptions): Promise<PackageRe
     throw new Error(`Certificate not found: ${options.signing.path}`)
   }
   const msix = options.format === 'msix'
+  // Out of this process's environment before anything starts a child: only the .pfx import gets it.
+  const password = takeCertPassword()
+  // What an earlier run imported and could not remove (it was killed, say) goes first, so it is not taken for a
+  // certificate the user installed.
+  const leftovers = await removeLeftoverImports(root)
+  if (leftovers.length > 0) {
+    const removed = leftovers.flatMap((entry) => [...entry.thumbprints, ...entry.intermediates])
+    console.log(`Removed the certificate${removed.length === 1 ? '' : 's'} ${removed.join(', ')} from your user store: an earlier package imported ${removed.length === 1 ? 'it' : 'them'} for signing and was stopped before it removed ${removed.length === 1 ? 'it' : 'them'}.`)
+  }
   const tools = await packagingTools(root)
   let config = await readWindowsConfig(root)
   const dist = distDirectory(root)
-  let signer: Signer | undefined
-  try {
-    if (options.signing !== undefined) {
-      await mkdir(dist, { recursive: true })
-      signer = await prepareSigner(options.signing, { publisher: config.publisher, cerPath: join(dist, `${packageBaseName(config)}.cer`), cwd: root })
-      if (msix && signer.matchesPublisher === false) {
-        throw new Error(
-          `The certificate's subject (${signer.subject}) is not the publisher in windows/config.json (${config.publisher}). ` +
-          "An MSIX's publisher must be its signing certificate's subject: set \"publisher\" to the certificate's subject.",
-        )
-      }
-    }
-
-    let executable: string
-    if (options.skipBuild) {
-      executable = await builtExecutable(root, config)
-    } else {
-      const built = await buildWindows({ root: root, release: true, jobs: options.jobs, verbose: options.verbose })
-      config = built.config
-      executable = built.executablePath
-    }
-
-    const base = packageBaseName(config)
-    const layout = join(dist, msix ? `${base}-msix` : base)
-    await rm(layout, { recursive: true, force: true })
-    await mkdir(layout, { recursive: true })
-    await copyBuildOutput(join(executable, '..'), layout, config)
-    // An MSIX's resource map is named after the package; an unpackaged app's after the app.
-    const servers = await addRuntime(layout, tools, { indexName: msix ? config.appId : config.name, root: root, verbose: options.verbose })
-    const layoutExecutable = join(layout, `${config.name}.exe`)
-    let artifact: string | undefined
-    if (msix) {
-      // The package manifest registers the runtime's classes, and package identity tells the host to load the runtime
-      // from the package, so the executable stays as built.
-      const assets = join(layout, 'Assets')
-      await mkdir(assets, { recursive: true })
-      const custom = join(root, 'windows', 'Assets')
-      for (const [file, size] of [[MSIX_LOGOS.store, 50], [MSIX_LOGOS.square44, 44], [MSIX_LOGOS.square150, 150]] as const) {
-        const override = join(custom, file)
-        if (await fileExists(override)) await cp(override, join(assets, file))
-        else await writeFile(join(assets, file), placeholderLogo(size))
-      }
-      await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({ config: config, servers: servers }))
-      artifact = join(dist, `${base}.msix`)
-      await rm(artifact, { force: true })
-      await runQuiet([tools.tool('makeappx.exe'), 'pack', '/o', '/d', layout, '/p', artifact], { cwd: root, verbose: options.verbose, filter: () => '' })
-      if (signer !== undefined) await sign(artifact, signer, tools, { timestampUrl: options.timestampUrl, verbose: options.verbose, root: root })
-    } else {
-      // Unpackaged: the executable's own manifest registers the runtime's classes (registration-free WinRT). It is
-      // also what tells the host the runtime ships next to it (see runtimeSource in main.cpp).
-      const manifestPath = join(layout, '..', `${basename(layout)}.exe.manifest.xml`)
-      try {
-        await runQuiet([tools.tool('mt.exe'), '-nologo', `-inputresource:${layoutExecutable};#1`, `-out:${manifestPath}`], { cwd: root, verbose: options.verbose })
-        await writeFile(manifestPath, withRegFreeWinRT((await readFile(manifestPath, 'utf8')).replace(/^\uFEFF/, ''), servers))
-        await runQuiet([tools.tool('mt.exe'), '-nologo', '-manifest', manifestPath, `-outputresource:${layoutExecutable};#1`], { cwd: root, verbose: options.verbose })
-      } finally {
-        await rm(manifestPath, { force: true })
-      }
-      if (signer !== undefined) await sign(layoutExecutable, signer, tools, { timestampUrl: options.timestampUrl, verbose: options.verbose, root: root })
-      if (options.format === 'zip') {
-        artifact = join(dist, `${base}.zip`)
-        await rm(artifact, { force: true })
-        // Windows' bsdtar writes zips (-a picks the format from the extension); the zip holds the one top-level folder.
-        try {
-          await runQuiet([tarExecutable(), '-a', '-cf', artifact, '-C', dist, base], { cwd: root, verbose: options.verbose })
-        } catch (error) {
-          if (error instanceof CommandFailedError) throw new Error(`Could not write ${displayPath(artifact)}.`)
-          throw error
-        }
-      }
-    }
-
-    const lines = [`Packaged ${config.displayName} ${config.version} (x64, Windows App Runtime included):`]
-    lines.push(`  ${msix ? 'MSIX layout' : 'Folder'}: ${displayPath(layout)} (${megabytes(await directorySize(layout))})`)
-    if (artifact !== undefined) lines.push(`  ${msix ? 'MSIX' : 'Zip'}: ${displayPath(artifact)} (${megabytes((await stat(artifact)).size)})`)
-    lines.push(`  Licences of the bundled runtime: ${displayPath(join(layout, 'licenses'))}`)
-    if (signer === undefined) {
-      lines.push(msix ? '  Not signed: Windows installs only a signed MSIX. Pass --cert, --cert-thumbprint or --test-cert.' : '  Not signed. Pass --cert or --cert-thumbprint to sign the executable.')
-    } else {
-      lines.push(`  Signed with ${signer.description}${options.timestampUrl === undefined ? ' (no timestamp: the signature expires with the certificate)' : ''}.`)
-    }
-    let testCert: PackageResult['testCertificate']
-    if (signer?.cerPath !== undefined) {
-      testCert = { cerPath: signer.cerPath, thumbprint: signer.thumbprint }
-      lines.push(`  Test certificate ${testCert.thumbprint} (Cert:\\CurrentUser\\My), public part: ${displayPath(testCert.cerPath)}.`)
-      lines.push(
-        ...(msix
-          ? [
-            '  To install the MSIX on a test PC, trust the certificate there first, from an administrator PowerShell:',
-            `    Import-Certificate -FilePath "${testCert.cerPath}" -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople`,
-          ]
-          : ['  Only for trying the signing flow: no other PC trusts this signature.']),
-        `  Remove it and its private key from this PC when done: Remove-Item Cert:\\CurrentUser\\My\\${testCert.thumbprint} -DeleteKey`,
+  // The certificate is checked now, without importing anything: a .pfx is only read. It goes into the store just
+  // before signing, after the build, and out again right after.
+  const signing = options.signing
+  const inspect = async (): Promise<Signer | undefined> => {
+    if (signing === undefined) return undefined
+    const found = await inspectSigner(signing, { publisher: config.publisher, cerPath: join(dist, `${packageBaseName(config)}.cer`), cwd: root, password: password })
+    if (msix && found.matchesPublisher === false) {
+      throw new Error(
+        `The certificate's subject (${found.subject}) is not the publisher in windows/config.json (${config.publisher}). ` +
+        "An MSIX's publisher must be its signing certificate's subject: set \"publisher\" to the certificate's subject.",
       )
     }
-    console.log(lines.join('\n'))
-    return { layout: layout, artifact: artifact, testCertificate: testCert }
-  } finally {
-    if (signer !== undefined) await releaseSigner(signer, root)
+    return found
   }
+  if (signing !== undefined) await mkdir(dist, { recursive: true })
+  let signer = await inspect()
+  /** Signs `file`, with a .pfx in the store only meanwhile. Looked at again first: the store may have changed during the build. */
+  const signFile = async (file: string): Promise<void> => {
+    signer = await inspect()
+    if (signer === undefined) return
+    await withSigner(signer, root, (thumbprint) => sign(file, thumbprint, tools, { timestampUrl: options.timestampUrl, verbose: options.verbose, root: root }))
+  }
+
+  let executable: string
+  if (options.skipBuild) {
+    executable = await builtExecutable(root, config)
+  } else {
+    const built = await buildWindows({ root: root, release: true, jobs: options.jobs, verbose: options.verbose })
+    config = built.config
+    executable = built.executablePath
+  }
+
+  const base = packageBaseName(config)
+  const layout = join(dist, msix ? `${base}-msix` : base)
+  await rm(layout, { recursive: true, force: true })
+  await mkdir(layout, { recursive: true })
+  await copyBuildOutput(join(executable, '..'), layout, config)
+  // An MSIX's resource map is named after the package; an unpackaged app's after the app.
+  const servers = await addRuntime(layout, tools, { indexName: msix ? config.appId : config.name, root: root, verbose: options.verbose })
+  const layoutExecutable = join(layout, `${config.name}.exe`)
+  let artifact: string | undefined
+  if (msix) {
+    // The package manifest registers the runtime's classes, and package identity tells the host to load the runtime
+    // from the package, so the executable stays as built.
+    const assets = join(layout, 'Assets')
+    await mkdir(assets, { recursive: true })
+    const custom = join(root, 'windows', 'Assets')
+    for (const [file, size] of [[MSIX_LOGOS.store, 50], [MSIX_LOGOS.square44, 44], [MSIX_LOGOS.square150, 150]] as const) {
+      const override = join(custom, file)
+      if (await fileExists(override)) await cp(override, join(assets, file))
+      else await writeFile(join(assets, file), placeholderLogo(size))
+    }
+    await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({ config: config, servers: servers }))
+    artifact = join(dist, `${base}.msix`)
+    await rm(artifact, { force: true })
+    await runQuiet([tools.tool('makeappx.exe'), 'pack', '/o', '/d', layout, '/p', artifact], { cwd: root, verbose: options.verbose, filter: () => '' })
+    await signFile(artifact)
+  } else {
+    // Unpackaged: the executable's own manifest registers the runtime's classes (registration-free WinRT). It is
+    // also what tells the host the runtime ships next to it (see runtimeSource in main.cpp).
+    const manifestPath = join(layout, '..', `${basename(layout)}.exe.manifest.xml`)
+    try {
+      await runQuiet([tools.tool('mt.exe'), '-nologo', `-inputresource:${layoutExecutable};#1`, `-out:${manifestPath}`], { cwd: root, verbose: options.verbose })
+      await writeFile(manifestPath, withRegFreeWinRT((await readFile(manifestPath, 'utf8')).replace(/^\uFEFF/, ''), servers))
+      await runQuiet([tools.tool('mt.exe'), '-nologo', '-manifest', manifestPath, `-outputresource:${layoutExecutable};#1`], { cwd: root, verbose: options.verbose })
+    } finally {
+      await rm(manifestPath, { force: true })
+    }
+    await signFile(layoutExecutable)
+    if (options.format === 'zip') {
+      artifact = join(dist, `${base}.zip`)
+      await rm(artifact, { force: true })
+      // Windows' bsdtar writes zips (-a picks the format from the extension); the zip holds the one top-level folder.
+      try {
+        await runQuiet([tarExecutable(), '-a', '-cf', artifact, '-C', dist, base], { cwd: root, verbose: options.verbose })
+      } catch (error) {
+        if (error instanceof CommandFailedError) throw new Error(`Could not write ${displayPath(artifact)}.`)
+        throw error
+      }
+    }
+  }
+
+  const lines = [`Packaged ${config.displayName} ${config.version} (x64, Windows App Runtime included):`]
+  lines.push(`  ${msix ? 'MSIX layout' : 'Folder'}: ${displayPath(layout)} (${megabytes(await directorySize(layout))})`)
+  if (artifact !== undefined) lines.push(`  ${msix ? 'MSIX' : 'Zip'}: ${displayPath(artifact)} (${megabytes((await stat(artifact)).size)})`)
+  lines.push(`  Licences of the bundled runtime: ${displayPath(join(layout, 'licenses'))}`)
+  if (signer === undefined) {
+    lines.push(msix ? '  Not signed: Windows installs only a signed MSIX. Pass --cert, --cert-thumbprint or --test-cert.' : '  Not signed. Pass --cert or --cert-thumbprint to sign the executable.')
+  } else {
+    lines.push(`  Signed with ${signer.description}${options.timestampUrl === undefined ? ' (no timestamp: the signature expires with the certificate)' : ''}.`)
+  }
+  let testCert: PackageResult['testCertificate']
+  if (signer?.cerPath !== undefined) {
+    testCert = { cerPath: signer.cerPath, thumbprint: signer.thumbprint }
+    lines.push(`  Test certificate ${testCert.thumbprint} (Cert:\\CurrentUser\\My), public part: ${displayPath(testCert.cerPath)}.`)
+    lines.push(
+      ...(msix
+        ? [
+          '  To install the MSIX on a test PC, trust the certificate there first, from an administrator PowerShell:',
+          `    Import-Certificate -FilePath "${testCert.cerPath}" -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople`,
+        ]
+        : ['  Only for trying the signing flow: no other PC trusts this signature.']),
+      `  Remove it and its private key from this PC when done: Remove-Item Cert:\\CurrentUser\\My\\${testCert.thumbprint} -DeleteKey`,
+    )
+  }
+  console.log(lines.join('\n'))
+  return { layout: layout, artifact: artifact, testCertificate: testCert }
 }

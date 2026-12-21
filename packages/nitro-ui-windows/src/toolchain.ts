@@ -4,6 +4,7 @@ import { join, win32 } from 'node:path'
 import { z } from 'zod'
 import { fileExists, isMissingFile } from '#tooling/files'
 import { runCapture } from '#tooling/run'
+import { withoutCertPassword } from './signing'
 
 /** The VS component that provides clang, clang++, lld-link and llvm-rc (`VC\Tools\Llvm\x64\bin`). */
 export const VS_CLANG_COMPONENT = 'Microsoft.VisualStudio.Component.VC.Llvm.Clang'
@@ -191,10 +192,12 @@ export interface DevEnvironment {
 }
 
 /**
- * Variable names that hold secrets (a signing certificate's password, tokens, keys). They are kept out of the developer
- * environment capture, so VsDevCmd never sees them and they never reach its cache on disk.
+ * Variable names that look like secrets (a signing certificate's password, tokens, keys, credentials in URLs). VsDevCmd
+ * runs without them, and the cache refuses to hold one. The cache itself only holds what VsDevCmd changed (see
+ * `environmentChanges`), so this is a second line, not the first.
  */
-export const SECRET_VARIABLE = /PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|CONNECTION_?STRING/i
+export const SECRET_VARIABLE =
+  /PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|CONNECTION_?STRING|(^|_)(PASS|PAT|KEY|AUTH)($|_)|_PWD($|_)|(DATABASE|DB|REDIS|MONGO|MONGODB|POSTGRES|MYSQL|AMQP)_URL|(^|_)PROXY$/i
 
 export function isSecretVariable(name: string): boolean {
   return SECRET_VARIABLE.test(name)
@@ -209,29 +212,50 @@ export function withoutSecrets(environment: Record<string, string | undefined>):
   return kept
 }
 
-/** Bumped when what the cache holds changes, so older caches (which could hold secrets) are captured again. */
-const DEVENV_CACHE_FORMAT = 2
+/** The variables `after` adds or changes compared with `before`, names compared as Windows does (without case). */
+export function environmentChanges(before: Record<string, string | undefined>, after: Record<string, string>): Record<string, string> {
+  const previous = new Map(Object.entries(before).map(([name, value]) => [name.toUpperCase(), value]))
+  const changes: Record<string, string> = {}
+  for (const [name, value] of Object.entries(after)) {
+    if (previous.get(name.toUpperCase()) !== value) changes[name] = value
+  }
+  return changes
+}
+
+/** `base` with `changes` applied; a changed variable replaces the base's whatever the case of its name (`Path`, `PATH`). */
+export function applyEnvironmentChanges(base: Record<string, string | undefined>, changes: Record<string, string>): Record<string, string> {
+  const changed = new Set(Object.keys(changes).map((name) => name.toUpperCase()))
+  const environment: Record<string, string> = {}
+  for (const [name, value] of Object.entries(base)) {
+    if (value !== undefined && changed.has(name.toUpperCase()) === false) environment[name] = value
+  }
+  return { ...environment, ...changes }
+}
+
+/** Bumped when what the cache holds changes, so older caches (format 1 held the whole environment, secrets too) go. */
+const DEVENV_CACHE_FORMAT = 3
 
 export function developerEnvironmentKey(visualStudio: Pick<VisualStudioInstance, 'installationPath' | 'installationVersion'>, path: string): string {
   return JSON.stringify({ format: DEVENV_CACHE_FORMAT, path: visualStudio.installationPath, version: visualStudio.installationVersion, PATH: path })
 }
 
-/** The environment a cache file holds when it is current and holds no secret-like variable; otherwise undefined. */
+/** The changes a cache file holds when it is current and holds no secret-like variable; otherwise undefined. */
 export function cachedEnvironment(contents: string, key: string): Record<string, string> | undefined {
   try {
-    const cached = z.object({ key: z.string(), environment: z.record(z.string(), z.string()) }).parse(JSON.parse(contents))
+    const cached = z.object({ key: z.string(), changes: z.record(z.string(), z.string()) }).parse(JSON.parse(contents))
     if (cached.key !== key) return undefined
-    if (Object.keys(cached.environment).some(isSecretVariable)) return undefined
-    return cached.environment
+    if (Object.keys(cached.changes).some(isSecretVariable)) return undefined
+    return cached.changes
   } catch {
     return undefined
   }
 }
 
 /**
- * The x64 Visual Studio developer environment (`VsDevCmd.bat -arch=amd64`) with VS's LLVM first on PATH, captured once
- * and cached in `cachePath` until Visual Studio changes. Secret-like variables are left out of both; a cache from an
- * older format, which could hold them, is deleted before capturing again.
+ * The x64 Visual Studio developer environment (`VsDevCmd.bat -arch=amd64`) with VS's LLVM first on PATH: the CLI's own
+ * environment with what VsDevCmd changes applied. Only those changes are cached, in `cachePath`, until Visual Studio
+ * or PATH changes, so nothing else of the environment (a secret, say) is written to disk. VsDevCmd runs without
+ * secret-like variables, and the build gets no signing certificate password. A cache in an older format is deleted.
  */
 export async function developerEnvironment(cachePath: string): Promise<DevEnvironment> {
   if (process.platform !== 'win32') {
@@ -245,12 +269,17 @@ export async function developerEnvironment(cachePath: string): Promise<DevEnviro
     )
   }
   const llvmBin = llvmBinDirectory(visualStudio)
-  // The captured environment replaces the CLI's, so a tool installed later (CMake, Ninja, Python) must invalidate it.
+  const developer = (changes: Record<string, string>): DevEnvironment => ({
+    visualStudio: visualStudio,
+    llvmBin: llvmBin,
+    environment: prependPath(applyEnvironmentChanges(withoutCertPassword(process.env), changes), [llvmBin]),
+  })
+  // A tool installed later (CMake, Ninja, Python) changes PATH, which VsDevCmd's PATH is built from.
   const key = developerEnvironmentKey(visualStudio, process.env.PATH ?? '')
   const contents = await readFile(cachePath, 'utf8').catch(() => undefined)
   if (contents !== undefined) {
     const cached = cachedEnvironment(contents, key)
-    if (cached !== undefined) return { visualStudio: visualStudio, llvmBin: llvmBin, environment: prependPath(cached, [llvmBin]) }
+    if (cached !== undefined) return developer(cached)
     await rm(cachePath, { force: true })
   }
 
@@ -258,15 +287,16 @@ export async function developerEnvironment(cachePath: string): Promise<DevEnviro
   const script = join(tmpdir(), `nitro-ui-windows-devenv-${process.pid}.bat`)
   await writeFile(script, `@echo off\r\ncall "${vsDevCmd}" -arch=amd64 -host_arch=amd64 -no_logo >nul\r\nif errorlevel 1 exit /b 1\r\nset\r\n`)
   try {
-    const result = await runCapture(['cmd.exe', '/d', '/c', script], { cwd: tmpdir(), env: withoutSecrets(process.env) })
+    const inherited = withoutSecrets(process.env)
+    const result = await runCapture(['cmd.exe', '/d', '/c', script], { cwd: tmpdir(), env: inherited })
     if (result.exitCode !== 0) {
       throw new Error(`VsDevCmd.bat failed (exit ${result.exitCode}): ${(result.stderr || result.stdout).trim()}`)
     }
-    const environment = withoutSecrets(parseSetOutput(result.stdout))
-    if (environment.VSCMD_VER === undefined) throw new Error('VsDevCmd.bat did not set up the developer environment.')
+    const changes = withoutSecrets(environmentChanges(inherited, parseSetOutput(result.stdout)))
+    if (changes.VSCMD_VER === undefined) throw new Error('VsDevCmd.bat did not set up the developer environment.')
     await mkdir(join(cachePath, '..'), { recursive: true })
-    await writeFile(cachePath, JSON.stringify({ key: key, environment: environment }))
-    return { visualStudio: visualStudio, llvmBin: llvmBin, environment: prependPath(environment, [llvmBin]) }
+    await writeFile(cachePath, JSON.stringify({ key: key, changes: changes }))
+    return developer(changes)
   } finally {
     await rm(script, { force: true })
   }

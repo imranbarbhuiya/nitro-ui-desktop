@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { inflateSync } from 'node:zlib'
-import { cliVersion, outputStamp, outputStampProblem } from '../src/build'
+import { buildOutputAllowlist, cliVersion, outputHashes, outputStamp, outputStampProblem } from '../src/build'
 import type { ResolvedWindowsConfig } from '../src/config'
 import {
   appxManifest,
-  buildOutputAllowlist,
   isLicenseFile,
   packageBaseName,
   parseFragment,
@@ -145,12 +145,13 @@ describe('build output', () => {
   })
 
   const resolved = { ...config, entry: 'index.js', reactCompiler: false, bundlerPlugins: [] } as unknown as ResolvedWindowsConfig
-  const current = outputStamp({ cliVersion: '0.4.0', config: resolved, executableHash: 'aa' })
+  const files = { 'ExampleApp.exe': 'aa', 'main.hbc': 'bb', 'assets/font.ttf': 'cc' }
+  const current = outputStamp({ cliVersion: '0.4.0', config: resolved, files: files })
 
   test('package --skip-build only what this CLI built from this config', () => {
     expect(outputStampProblem(current, current, 'App.exe')).toBeUndefined()
     // Key order does not matter.
-    const reordered = outputStamp({ cliVersion: '0.4.0', config: Object.fromEntries(Object.entries(resolved).reverse()) as unknown as ResolvedWindowsConfig, executableHash: 'aa' })
+    const reordered = outputStamp({ cliVersion: '0.4.0', config: Object.fromEntries(Object.entries(resolved).reverse()) as unknown as ResolvedWindowsConfig, files: files })
     expect(reordered.config).toBe(current.config)
   })
 
@@ -158,10 +159,34 @@ describe('build output', () => {
     expect(outputStampProblem(undefined, current, 'App.exe')).toStartWith('Cannot package App.exe with --skip-build: it has no build record')
     expect(outputStampProblem({ ...current, cli: '0.3.0' }, current, 'App.exe')).toContain('built by nitro-ui-windows 0.3.0, and this is 0.4.0')
     expect(outputStampProblem({ ...current, windowsAppSdk: '1.0' }, current, 'App.exe')).toContain('Windows App SDK 1.0')
-    const otherVersion = outputStamp({ cliVersion: '0.4.0', config: { ...resolved, version: '9.9.9.0' }, executableHash: 'aa' })
+    const otherVersion = outputStamp({ cliVersion: '0.4.0', config: { ...resolved, version: '9.9.9.0' }, files: files })
     expect(outputStampProblem(otherVersion, current, 'App.exe')).toContain('changed since it was built')
-    expect(outputStampProblem({ ...current, executable: 'bb' }, current, 'App.exe')).toContain('App.exe changed since nitro-ui-windows built it')
+    expect(outputStampProblem({ ...current, files: { ...files, 'ExampleApp.exe': '00' } }, current, 'App.exe')).toContain('ExampleApp.exe changed since nitro-ui-windows built it')
+    // New JS next to an old exe: a rebuild that bundled, then failed to compile.
+    expect(outputStampProblem({ ...current, files: { ...files, 'main.hbc': '00' } }, current, 'App.exe')).toContain('main.hbc changed')
+    expect(outputStampProblem({ ...current, files: { 'ExampleApp.exe': 'aa', 'main.hbc': 'bb' } }, current, 'App.exe')).toContain('assets/font.ttf is new since the build')
+    expect(outputStampProblem({ ...current, files: { ...files, 'assets/old.png': 'dd' } }, current, 'App.exe')).toContain('assets/old.png is gone since the build')
+    // A record from before files were recorded (the executable's hash only) does not match.
+    expect(outputStampProblem({ cli: '0.4.0', windowsAppSdk: current.windowsAppSdk, config: current.config, executable: 'aa' }, current, 'App.exe')).toContain('are new since the build')
     expect(outputStampProblem({ ...current, cli: '0.3.0' }, current, 'App.exe')).toEndWith('Run `nitro-ui-windows package` without --skip-build.')
+  })
+
+  test('hash the allowlisted output files only, by relative path', async () => {
+    const output = mkdtempSync(join(tmpdir(), 'nitro-output-'))
+    try {
+      writeFileSync(join(output, 'ExampleApp.exe'), 'exe')
+      writeFileSync(join(output, 'main.hbc'), 'hbc')
+      mkdirSync(join(output, 'assets', 'fonts'), { recursive: true })
+      writeFileSync(join(output, 'assets', 'fonts', 'a.ttf'), 'font')
+      mkdirSync(join(output, 'registered-fonts'))
+      writeFileSync(join(output, 'registered-fonts', 'x.ttf'), 'runtime output')
+      writeFileSync(join(output, 'ExampleApp.pdb'), 'symbols')
+      const hashes = await outputHashes(output, config)
+      expect(Object.keys(hashes)).toEqual(['ExampleApp.exe', 'assets/fonts/a.ttf', 'main.hbc'])
+      expect(hashes['main.hbc']).toBe(createHash('sha256').update('hbc').digest('hex'))
+    } finally {
+      rmSync(output, { recursive: true, force: true })
+    }
   })
 
   test("record the CLI's own version", async () => {
@@ -193,7 +218,7 @@ describe('C++ runtime', () => {
       mkdirSync(join(vs2026, 'VC', 'Redist', 'MSVC', 'v145'), { recursive: true })
       mkdirSync(join(vs2026, 'VC', 'Auxiliary', 'Build'), { recursive: true })
       writeFileSync(join(vs2026, 'VC', 'Auxiliary', 'Build', 'Microsoft.VCRedistVersion.default.txt'), '14.52.37025\r\n')
-      // VsDevCmd's VCToolsRedistDir ends with a backslash.
+      // VsDevCmd's VCToolsRedistDir ends with a separator.
       expect(await crtDirectory(`${redist2026}${sep}`)).toBe(join(redist2026, 'x64', 'Microsoft.VC145.CRT'))
       expect(await visualStudioRedistDirectory(vs2026)).toBe(redist2026)
 

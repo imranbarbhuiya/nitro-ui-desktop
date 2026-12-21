@@ -12,6 +12,7 @@ import type { ResolvedWindowsConfig } from './config'
 import { resolutionRoots } from './packageDirectory'
 import { sameWindowsPath } from './paths'
 import { prepareWindows, STAGE_DIRECTORY } from './prepare'
+import { withoutCertPassword } from './signing'
 import { removeStaged } from './staging'
 import { defaultJobs, findOnPath, findPython } from './toolchain'
 import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
@@ -62,14 +63,28 @@ export function executablePath(root: string, config: Pick<ResolvedWindowsConfig,
 }
 
 /**
- * What a build's output was made from: the CLI and Windows App SDK versions, the resolved config, and the executable's
- * hash. `build` records it; `package --skip-build` refuses an executable whose record is missing or differs.
+ * What `package` takes from the build output (`windows/build/<config>`), and nothing else: a file the app wrote there
+ * while running (fonts `Fonts.registerFont` copied, logs) or a leftover from older builds never ships. The build
+ * record hashes the same files.
+ */
+export function buildOutputAllowlist(config: Pick<ResolvedWindowsConfig, 'name'>): { required: string[]; optional: string[]; directories: string[] } {
+  return {
+    required: [`${config.name}.exe`, 'main.hbc'],
+    optional: ['Microsoft.WindowsAppRuntime.Bootstrap.dll'],
+    directories: ['assets'],
+  }
+}
+
+/**
+ * What a build's output was made from: the CLI and Windows App SDK versions, the resolved config, and the SHA-256 of
+ * each file `package` takes from it (by path relative to the output folder, with `/`). `build` deletes the record when
+ * it starts and writes it when it succeeds; `package --skip-build` refuses output whose record is missing or differs.
  */
 export interface OutputStamp {
   cli: string
   windowsAppSdk: string
   config: string
-  executable: string
+  files: Record<string, string>
 }
 
 /** Where `build` records the output stamp of a configuration (in the stage, so nothing extra lands next to the exe). */
@@ -86,26 +101,61 @@ function sortedJson(value: unknown): string {
   return JSON.stringify(value)
 }
 
-export function outputStamp(options: { cliVersion: string; config: ResolvedWindowsConfig; executableHash: string }): OutputStamp {
+export function outputStamp(options: { cliVersion: string; config: ResolvedWindowsConfig; files: Record<string, string> }): OutputStamp {
   return {
     cli: options.cliVersion,
     windowsAppSdk: WINDOWS_APP_SDK_VERSION,
     config: createHash('sha256').update(sortedJson(options.config)).digest('hex'),
-    executable: options.executableHash,
+    files: options.files,
   }
 }
 
-/** Why an executable may not be packaged as it is, or undefined when its stamp matches. */
+async function filesUnder(directory: string, prefix: string): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
+    if (isMissingFile(error)) return []
+    throw error
+  })
+  const files: string[] = []
+  for (const entry of entries) {
+    const path = `${prefix}/${entry.name}`
+    if (entry.isDirectory()) files.push(...(await filesUnder(join(directory, entry.name), path)))
+    else files.push(path)
+  }
+  return files
+}
+
+/** The SHA-256 of each allowlisted file in a build's output folder that exists, by relative path with `/`. */
+export async function outputHashes(outputDirectory: string, config: Pick<ResolvedWindowsConfig, 'name'>): Promise<Record<string, string>> {
+  const allowlist = buildOutputAllowlist(config)
+  const files: string[] = []
+  for (const file of [...allowlist.required, ...allowlist.optional]) if (await fileExists(join(outputDirectory, file))) files.push(file)
+  for (const directory of allowlist.directories) files.push(...(await filesUnder(join(outputDirectory, directory), directory)))
+  const hashes: Record<string, string> = {}
+  for (const file of files.sort()) hashes[file] = await sha256File(join(outputDirectory, ...file.split('/')))
+  return hashes
+}
+
+function listed(files: readonly string[]): string {
+  return files.length > 3 ? `${files.slice(0, 3).join(', ')} and ${files.length - 3} more` : files.join(', ')
+}
+
+/** Why a build's output may not be packaged as it is, or undefined when its stamp matches. */
 export function outputStampProblem(recorded: unknown, current: OutputStamp, executable: string): string | undefined {
   const stamp = recorded as Partial<OutputStamp> | undefined
   const problems: string[] = []
   if (stamp === undefined || typeof stamp !== 'object' || stamp === null) {
-    problems.push('it has no build record: it was built by an older nitro-ui-windows, or not by `nitro-ui-windows build`')
+    problems.push('it has no build record: the last build failed or was stopped, or it was built by an older nitro-ui-windows, or not by `nitro-ui-windows build`')
   } else {
     if (stamp.cli !== current.cli) problems.push(`it was built by nitro-ui-windows ${stamp.cli ?? '(unknown)'}, and this is ${current.cli}`)
     if (stamp.windowsAppSdk !== current.windowsAppSdk) problems.push(`it was built against Windows App SDK ${stamp.windowsAppSdk ?? '(unknown)'}, and this packages ${current.windowsAppSdk}`)
     if (stamp.config !== current.config) problems.push('windows/config.json or app.json changed since it was built')
-    if (stamp.executable !== current.executable) problems.push(`${executable} changed since nitro-ui-windows built it`)
+    const before = stamp.files !== null && typeof stamp.files === 'object' ? stamp.files : {}
+    const changed = Object.keys(current.files).filter((file) => file in before && before[file] !== current.files[file])
+    const added = Object.keys(current.files).filter((file) => (file in before) === false)
+    const removed = Object.keys(before).filter((file) => (file in current.files) === false)
+    if (changed.length > 0) problems.push(`${listed(changed)} changed since nitro-ui-windows built ${changed.length === 1 ? 'it' : 'them'}`)
+    if (added.length > 0) problems.push(`${listed(added)} ${added.length === 1 ? 'is' : 'are'} new since the build`)
+    if (removed.length > 0) problems.push(`${listed(removed)} ${removed.length === 1 ? 'is' : 'are'} gone since the build`)
   }
   return problems.length === 0 ? undefined : `Cannot package ${executable} with --skip-build: ${problems.join('; ')}. Run \`nitro-ui-windows package\` without --skip-build.`
 }
@@ -302,6 +352,10 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     if (problem !== undefined) throw new Error(problem)
   }
 
+  // The record of the last good build goes first: a build that fails half-way (new JS and assets, the old exe) must not
+  // be packaged with --skip-build as if it were that build.
+  await rm(outputStampPath(root, configuration), { force: true })
+
   const prepared = await prepareWindows(root, { clean: options.clean, verbose: verbose })
   if (prepared.toolchain === undefined) {
     throw new Error('nitro-ui-windows build needs Windows 10 or 11 (x64). Run `nitro-ui-windows doctor` there.')
@@ -353,7 +407,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   await run(workerArgs, {
     cwd: root,
     verbose: verbose,
-    env: { ...process.env, NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts') },
+    env: { ...withoutCertPassword(process.env), NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts') },
   })
   console.log(`Bundled JS (${lower}) in ${((performance.now() - bundleStarted) / 1000).toFixed(1)}s`)
   await copyAssets(join(bundleDirectory, 'assets'), join(outputDirectory, 'assets'))
@@ -414,7 +468,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
 
   const executable = executablePath(root, config, configuration)
   if ((await fileExists(executable)) === false) throw new Error(`Expected the built executable at ${displayPath(executable)}, but it is missing.`)
-  const record = outputStamp({ cliVersion: await cliVersion(), config: config, executableHash: await sha256File(executable) })
+  const record = outputStamp({ cliVersion: await cliVersion(), config: config, files: await outputHashes(outputDirectory, config) })
   await writeFile(outputStampPath(root, configuration), `${JSON.stringify(record, null, 2)}\n`)
   console.log(`Built ${displayPath(executable)} (${configuration}, x64) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
   return { executablePath: executable, config: config, configuration: configuration }
