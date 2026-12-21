@@ -90,7 +90,7 @@ The zip is signed inside, so sign before zipping: use `--format folder`, sign th
 
 **SmartScreen.** An executable downloaded from the internet shows "Windows protected your PC" until its signer has built a reputation with Microsoft Defender SmartScreen: unsigned files every time, files signed with a new certificate (OV or EV alike) until enough users have run them. The warning comes from the Mark of the Web on the download, so it also shows for an executable unzipped from a downloaded zip. An MSIX installs only when its certificate is trusted, and App Installer shows its publisher; one from the Microsoft Store is signed by the Store.
 
-Known limits: x64 only. `Fonts.registerFont` copies fonts next to the executable, so it throws in an installed MSIX (its folder is read-only) and in a zip unpacked where the user cannot write, such as `Program Files`. The Windows App SDK's deployment API and push notifications need the installed runtime and are left out.
+Known limits: x64 only. `Fonts.registerFont` keeps its copies in the package's LocalState in an installed MSIX, and next to the executable otherwise, so it throws in a zip unpacked where the user cannot write, such as `Program Files`. The Windows App SDK's deployment API and push notifications need the installed runtime and are left out.
 
 ## Native code in the app
 

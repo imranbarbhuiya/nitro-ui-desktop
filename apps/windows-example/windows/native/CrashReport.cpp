@@ -37,6 +37,7 @@
 // error reported through RoReportUnhandledError is not settled, and the report must change nothing.
 
 #include <NitroWindows/AppHost.hpp>
+#include "TestArguments.hpp"
 #include <dbghelp.h>
 #include <winrt/Microsoft.UI.Xaml.h>
 #include <winrt/Windows.Foundation.h>
@@ -64,6 +65,7 @@ constexpr USHORT kMostFrames = 48;
 constexpr ULONGLONG kDbgHelpWaitMs = 2000;
 
 std::wstring env(const wchar_t* name) {
+  nitro_example::applyTestArguments();
   const DWORD length = GetEnvironmentVariableW(name, nullptr, 0);
   if (length == 0) {
     return {};

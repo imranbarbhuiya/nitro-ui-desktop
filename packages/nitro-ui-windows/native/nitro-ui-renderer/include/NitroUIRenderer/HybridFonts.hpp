@@ -1,6 +1,7 @@
 #pragma once
 
 #include <NitroUIRenderer/HybridFontsSpec.hpp>
+#include <filesystem>
 #include <string>
 
 namespace margelo::nitro::renderer {
@@ -15,6 +16,13 @@ public:
 
   /** Makes the font in `data` available as `name`. Throws if `data` is not a TrueType or OpenType font. */
   static void registerFont(const std::string& name, const ArrayBuffer& data);
+
+  /**
+   Where `registerFont` keeps its copies: `registered-fonts` in the package's LocalState folder (`ms-appdata:///local/`)
+   when the app has package identity, as an installed MSIX's own folder is read-only; next to the executable
+   (`ms-appx:///`) otherwise.
+   */
+  static std::filesystem::path registeredFontsDirectory();
 
   /** How a label selects a font: XAML's `FontFamily` source (`<file URI>#<family>`) and the face's weight and style. */
   struct Face {
