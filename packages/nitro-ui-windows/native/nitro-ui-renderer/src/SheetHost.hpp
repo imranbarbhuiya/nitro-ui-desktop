@@ -82,6 +82,10 @@ public:
   bool dragging() const {
     return _drag.has_value() || _settleTimer != nullptr;
   }
+  /** How far down (points) the latest closing started from: 0, or where a drag to dismiss left the sheet. For tests. */
+  double closingFrom() const {
+    return _closingFrom;
+  }
 
   /** Asks the topmost open sheet in the window whose content grid is `host` to dismiss. Returns whether one is open. */
   static bool requestDismissTopmost(const mux::Controls::Grid& host);
@@ -121,6 +125,13 @@ private:
   void requestDismiss();
   bool draggable() const;
   void listenForDrags(const mux::UIElement& element, DragEvents& events);
+  /**
+   Moves the sheet a detent up (`direction` 1) or down (-1), animated; from the highest up to the lowest if `wrap`.
+   Returns whether it moved. For the keyboard and UI Automation.
+   */
+  bool stepDetent(int direction, bool wrap);
+  /** The Resize button's UI Automation status: which of the detents the sheet is at. */
+  void updateResizeStatus();
   void dragStarted(const mux::UIElement& source, const mux::Input::PointerRoutedEventArgs& args);
   void dragMoved(const mux::Input::PointerRoutedEventArgs& args);
   void dragEnded(bool cancelled);
@@ -145,6 +156,10 @@ private:
   mux::Controls::Grid _sheet{nullptr};
   mux::Controls::Grid _handle{nullptr};
   mux::Controls::Border _grabber{nullptr};
+  /** Fills the grabber's strip: the keyboard's and UI Automation's way between the detents (pointer input goes to the strip). */
+  mux::Controls::Button _resize{nullptr};
+  mux::Controls::Primitives::ButtonBase::Click_revoker _resizeClicked;
+  mux::UIElement::KeyDown_revoker _resizeKeyDown;
   mux::Controls::Grid _header{nullptr};
   mux::Controls::TextBlock _title{nullptr};
   mux::Controls::Button _closeButton{nullptr};
@@ -183,6 +198,7 @@ private:
   winrt::Microsoft::UI::Composition::CompositionAnimation _settleAnimation{nullptr};
   /** The sheet's height while it settles: the drag's when it shrinks (it moves down, then takes its height), else the detent's. */
   double _settleHeight = 0;
+  double _closingFrom = 0;
   bool _open = false;
   bool _closing = false;
   double _lastWidth = -1;

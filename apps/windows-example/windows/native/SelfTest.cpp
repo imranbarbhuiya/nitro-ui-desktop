@@ -1179,6 +1179,7 @@ public:
         {"stackSheetLightDismiss", [this](Done done) { checkStackSheetLightDismiss(std::move(done)); }},
         {"stackSheetDetents", [this](Done done) { checkStackSheetDetents(std::move(done)); }},
         {"sheetRadiusCap", [this](Done done) { checkSheetRadiusCap(std::move(done)); }},
+        {"sheetOptionsWhileOpen", [this](Done done) { checkSheetOptionsWhileOpen(std::move(done)); }},
         {"stackSheetsStacked", [this](Done done) { checkStackSheetsStacked(std::move(done)); }},
         {"stackFirstState", [this](Done done) { checkStackFirstState(std::move(done), 1); }},
         {"stackSheetEscapeTyping", [this](Done done) { checkStackSheetEscapeTyping(std::move(done)); }},
@@ -4355,22 +4356,15 @@ private:
                              waitUntil([sheet] { return !sheet->dragging(); }, [this, next, sheet, sheetHeight, low, high, strip, back](bool met) {
                                const bool stayed = met && sheet->currentDetent() == 1 && std::abs(sheetHeight() - high) < 0.5;
                                const double afterShort = sheetHeight();
-                               gestureStep(back, touchDragScript(strip(0), strip(-(high - low)), 12), next, [this, sheet, sheetHeight, low, strip, back, stayed, afterShort](Done next) {
-                                 waitUntil([sheet] { return !sheet->dragging(); }, [this, next, sheet, sheetHeight, low, strip, back, stayed, afterShort](bool met) {
+                               // Let go about 30 points above the lower detent, its speed downward: it settles there, nearest to where
+                               // its speed carries it (not let go of exactly at the detent, where a threshold would decide).
+                               gestureStep(back, touchDragScript(strip(0), strip(-(high - low - 30)), 12), next, [this, sheet, sheetHeight, low, high, strip, back, stayed, afterShort](Done next) {
+                                 waitUntil([sheet] { return !sheet->dragging(); }, [this, next, sheet, sheetHeight, low, high, strip, back, stayed, afterShort](bool met) {
                                    record(back, stayed && met && sheet->currentDetent() == 0.4 && std::abs(sheetHeight() - low) < 0.5,
                                           format("after 30 points down: %.1f points; after the long drag: detent %.2f, %.1f points (detent 0.4: %.1f)", afterShort,
                                                  sheet->currentDetent().value_or(NAN), sheetHeight(), low) +
                                               waited(met));
-                                   // A flick: 60 points down in 3 frames, let go at once, which its speed carries below 0.6 of the lowest
-                                   // detent's height: it asks to dismiss and the stack pops it. Short, so the touch stays clear of the
-                                   // window's bottom edge (which a taskbar can cover).
-                                   const std::string dismiss = "stack: a flick down of a sheet at its lowest detent dismisses it";
-                                   gestureStep(dismiss, touchDragScript(strip(0), strip(-60), 3), next, [this, dismiss](Done next) {
-                                     waitUntil(atHome, [this, next, dismiss](bool met) {
-                                       record(dismiss, met, stackState() + waited(met));
-                                       next();
-                                     });
-                                   });
+                                   checkSheetDetentsOtherWays(sheet, low, high, strip, next);
                                  });
                                });
                              });
@@ -4381,6 +4375,105 @@ private:
                    });
                  });
     });
+  }
+
+  /**
+   The small sheet at its lower detent: a drag of its header's empty part moves it as the grabber strip does; the
+   keyboard (Up and Down on the strip's Resize button) and UI Automation (Invoke on it, from the highest detent back to
+   the lowest) move it between its detents; then a flick down dismisses it, sliding out from where the finger left it.
+   */
+  void checkSheetDetentsOtherWays(std::shared_ptr<SheetHost> sheet, double low, double high, std::function<POINT(double)> strip, Done done) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    const auto handle = sheet->dragHandle();
+    // The header's middle row, three quarters across (clear of its title and its Close button at the right).
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    const auto across = static_cast<float>(handle.ActualWidth() * 0.7);
+    const POINT headerFrom = screenPoint(handle, window, {across, 20 + 24});
+    const POINT headerTo = screenPoint(handle, window, {across, static_cast<float>(20 + 24 - (high - low - 40))});
+    const std::string header = "stack: a drag of a sheet's header (its empty part) moves it between its detents, as its grabber strip does";
+    gestureStep(header, touchDragScript(headerFrom, headerTo, 12), done, [this, sheet, low, high, strip, header](Done next) {
+      waitUntil([sheet] { return !sheet->dragging() && sheet->currentDetent() == 1; }, [this, next, sheet, low, high, strip, header](bool met) {
+        record(header, met && std::abs(sheet->sheetElement().Height() - high) < 0.5,
+               format("detent %.2f, %.1f points (detent 1: %.1f)", sheet->currentDetent().value_or(NAN), sheet->sheetElement().Height(), high) + waited(met));
+        // The keyboard: Down, Up, Down on the Resize button.
+        auto resize = xaml::Media::VisualTreeHelper::GetChildrenCount(sheet->dragHandle()) > 0
+                          ? xaml::Media::VisualTreeHelper::GetChild(sheet->dragHandle(), 0).try_as<xaml::Controls::Button>()
+                          : nullptr;
+        bringToFront();
+        const bool focused = resize != nullptr && resize.IsTabStop() && resize.Focus(xaml::FocusState::Keyboard);
+        auto seen = std::make_shared<std::vector<double>>();
+        const auto key = [this, sheet, seen](UINT vk, double expected, std::function<void(bool)> then) {
+          postKey(inputSite(AppHost::rootWindow()->native().hwnd), vk);
+          waitUntil([sheet, expected] { return !sheet->dragging() && sheet->currentDetent() == expected; }, [sheet, seen, then](bool met) {
+            seen->push_back(sheet->currentDetent().value_or(NAN));
+            then(met);
+          });
+        };
+        key(VK_DOWN, 0.4, [this, next, sheet, low, high, strip, focused, seen, key](bool down) {
+          key(VK_UP, 1, [this, next, sheet, low, high, strip, focused, seen, key, down](bool up) {
+            key(VK_DOWN, 0.4, [this, next, sheet, low, high, strip, focused, seen, down, up](bool downAgain) {
+              record("stack: Up and Down on a sheet's Resize button (its grabber strip, in the tab order) move it a detent up and down",
+                     focused && down && up && downAgain && std::abs(sheet->sheetElement().Height() - low) < 0.5,
+                     format("the button %s; detents after Down, Up, Down: %s", focused ? "focused" : "NOT focused", joined(*seen).c_str()));
+              checkSheetDetentsUia(sheet, strip, next);
+            });
+          });
+        });
+      });
+    });
+  }
+
+  static std::string joined(const std::vector<double>& values) {
+    std::string text;
+    for (const double value : values) {
+      text += (text.empty() ? "" : ", ") + format("%.2f", value);
+    }
+    return text;
+  }
+
+  void checkSheetDetentsUia(std::shared_ptr<SheetHost> sheet, std::function<POINT(double)> strip, Done done) {
+    runUia(
+        AppHost::rootWindow()->native().hwnd,
+        [this, sheet](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+          VARIANT name{};
+          name.vt = VT_BSTR;
+          name.bstrVal = SysAllocString(L"Sheet size");
+          const auto found = findAll(automation, root, UIA_NamePropertyId, name);
+          if (found.empty()) {
+            return {false, "no \"Sheet size\" element"};
+          }
+          std::string detail;
+          bool ok = true;
+          for (const double expected : {1.0, 0.4}) {
+            winrt::com_ptr<IUIAutomationInvokePattern> invoke;
+            HRESULT invoked = E_NOINTERFACE;
+            if (SUCCEEDED(found.front()->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
+              invoked = invoke->Invoke();
+            }
+            const bool moved = stepOnUIThread([this, sheet, expected](std::function<void(bool)> then) {
+              waitUntil([sheet, expected] { return !sheet->dragging() && sheet->currentDetent() == expected; }, then);
+            });
+            ok = ok && invoked == S_OK && moved;
+            detail += format("Invoke 0x%08lx -> %s; ", static_cast<unsigned long>(invoked), moved ? format("detent %.2f", expected).c_str() : "NOT moved");
+          }
+          return {ok, detail};
+        },
+        [this, sheet, strip, done](UiaOutcome outcome) {
+          record("stack: Invoke on a sheet's \"Sheet size\" button through UI Automation moves it a detent up, from the highest back to the lowest",
+                 outcome.ok, outcome.detail);
+          // A flick: 60 points down in 3 frames, let go at once, which its speed carries below 0.6 of the lowest detent's
+          // height: it asks to dismiss and the stack pops it, the sheet sliding out from where the finger left it (moved
+          // down whole below the detent, not back up first). Short, so the touch stays clear of the window's bottom edge
+          // (which a taskbar can cover).
+          const std::string dismiss = "stack: a flick down of a sheet at its lowest detent dismisses it, sliding out from where the finger left it";
+          gestureStep(dismiss, touchDragScript(strip(0), strip(-60), 3), done, [this, sheet, dismiss](Done next) {
+            waitUntil(atHome, [this, next, sheet, dismiss](bool met) {
+              record(dismiss, met && sheet->closingFrom() > 30 && sheet->closingFrom() < 70,
+                     format("it slid out from %.1f points down; ", sheet->closingFrom()) + stackState() + waited(met));
+              next();
+            });
+          });
+        });
   }
 
   void checkStackSheetLightDismiss(Done done) {
@@ -4404,6 +4497,44 @@ private:
                      });
                    });
                  });
+    });
+  }
+
+  /**
+   A sheet's options set again while it is open, as iOS does it: a new initial detent does not move it (the initial one
+   applies when it is presented), and new detents that leave out the one it is at put it at the lowest of them.
+   */
+  void checkSheetOptionsWhileOpen(Done done) {
+    using margelo::nitro::renderer::SheetOptions;
+    const std::string name = "sheet: options set again while it is open keep its detent; new detents without it put it at the lowest, as on iOS";
+    auto sheet = SheetHost::create(AppHost::rootView()->native().element);
+    if (sheet == nullptr) {
+      record(name, false, "no window to show a sheet in");
+      done();
+      return;
+    }
+    SheetOptions options;
+    options.detent = 0.4;
+    options.detents = {0.4, 1};
+    sheet->setOptions(options);
+    winrt::Microsoft::UI::Xaml::Controls::Grid content;
+    sheet->show(content, [](double, double) {}, false, [] {});
+    waitUntil([sheet] { return sheet->isOpen() && SheetHost::transitionCount() == 0; }, [this, done, name, sheet, options](bool open) {
+      const auto at = [sheet] { return format("detent %.2f, %.1f points", sheet->currentDetent().value_or(NAN), sheet->sheetElement().Height()); };
+      const std::string opened = at();
+      auto other = options;
+      other.detent = 1;
+      sheet->setOptions(other);
+      const bool kept = sheet->currentDetent() == 0.4 && std::abs(sheet->sheetElement().Height() - sheet->heightFor(0.4)) < 0.5;
+      const std::string afterInitial = at();
+      auto fewer = other;
+      fewer.detents = {0.6, 1};
+      sheet->setOptions(fewer);
+      const bool lowest = sheet->currentDetent() == 0.6 && std::abs(sheet->sheetElement().Height() - sheet->heightFor(0.6)) < 0.5;
+      record(name, open && kept && lowest,
+             "opened at " + opened + "; a new initial detent 1: " + afterInitial + "; detents 0.6 and 1: " + at() + waited(open));
+      // The completion holds the sheet until it ran: nothing else here does.
+      sheet->close(false, [sheet, done] { done(); });
     });
   }
 
