@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
 import { createBottomTabNavigator, NavigationContainer } from 'nitro-ui-navigation'
 import { Application, Image, MaskedView, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
-import { Fonts, type Label } from 'nitro-ui-renderer/hybrids'
+import { Fonts, type Image as NativeImage, type Label } from 'nitro-ui-renderer/hybrids'
 import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
+import counterIcon from './assets/tab-counter.svg'
 import { DevLoopProbe } from './DevLoopProbe'
 import { GesturesScreen } from './GesturesScreen'
 import { ImagesScreen } from './ImagesScreen'
@@ -23,10 +24,24 @@ const Tab = createBottomTabNavigator()
 
 /** The Counter screen, a Gallery screen with an image and a glass card, the Scroll, Input, Gestures, Motion, Nesting, Images and Shadows screens, a stack navigator, a split navigator, a list and the dev loop's probe. */
 export function App() {
+  // The Stack tab's icon, a decoded image the self-test sets and takes away (the Counter tab's is a bundled image's loader).
+  const [stackIcon, setStackIcon] = useState<NativeImage | undefined>(undefined)
+  useEffect(() => {
+    probeActions.stackTabIcon = (shown) => {
+      if (shown === 0) {
+        setStackIcon(undefined)
+        return
+      }
+      logo.loadImage().then(setStackIcon, (error: unknown) => console.error(error))
+    }
+    return () => {
+      delete probeActions.stackTabIcon
+    }
+  }, [])
   return (
     <NavigationContainer>
       <Tab.Navigator>
-        <Tab.Screen name="Counter" component={CounterScreen} />
+        <Tab.Screen name="Counter" component={CounterScreen} options={{ tabBarIcon: counterIcon }} />
         <Tab.Screen name="Gallery" component={GalleryScreen} />
         <Tab.Screen name="Scroll" component={ScrollScreen} />
         <Tab.Screen name="Input" component={InputScreen} />
@@ -35,7 +50,7 @@ export function App() {
         <Tab.Screen name="Nesting" component={NestingScreen} />
         <Tab.Screen name="Images" component={ImagesScreen} />
         <Tab.Screen name="Shadows" component={ShadowsScreen} />
-        <Tab.Screen name="Stack" component={StackExample} />
+        <Tab.Screen name="Stack" component={StackExample} options={{ tabBarIcon: stackIcon }} />
         <Tab.Screen name="Split" component={SplitExample} />
         <Tab.Screen name="List" component={ListExample} />
         <Tab.Screen name="Dev" component={DevLoopProbe} />

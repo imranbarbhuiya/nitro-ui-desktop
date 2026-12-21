@@ -3,6 +3,8 @@
 #include <NitroUIRenderer/WinView.hpp>
 #include <map>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace margelo::nitro::navigation {
 
@@ -10,7 +12,7 @@ class HybridNavigationScreen;
 
 /**
  The bottom tab navigator's native host: a WinUI `SelectorBar` above a content area that shows the selected screen and
- sizes every screen's view controller to the area. Tab icons are not shown yet.
+ sizes every screen's view controller to the area. A tab's `tabBarImage` shows before its title, in its own colors.
  */
 class HybridNavigationTabs final : public HybridNavigationTabsStub, public renderer::WinView {
 public:
@@ -30,6 +32,16 @@ public:
   }
   /** Rebuilds the tab items after a screen's title or badge changed. */
   void screenMetadataChanged();
+  /** What each tab item shows, for the self-test: its title, and its icon's size on screen and in pixels. */
+  struct TabItemForTesting {
+    std::string label;
+    bool icon = false;
+    double width = 0;
+    double height = 0;
+    int32_t pixelWidth = 0;
+    int32_t pixelHeight = 0;
+  };
+  std::vector<TabItemForTesting> tabItemsForTesting();
   /** Selects a tab as the user would (fires the tab-selected listeners). For tests and UIA. */
   void selectTabAsUser(size_t index);
 

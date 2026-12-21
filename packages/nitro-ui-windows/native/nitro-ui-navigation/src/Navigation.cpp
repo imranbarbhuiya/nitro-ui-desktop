@@ -1,12 +1,17 @@
+#include "ImagePixels.hpp"
 #include "NativeElement.hpp"
 #include "SheetHost.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSplit.hpp>
 #include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUINavigation/HybridNavigationTabs.hpp>
+#include <NitroUIRenderer/HybridImageLoaderSpec.hpp>
 #include <NitroUIRenderer/HandlerOwner.hpp>
+#include <algorithm>
 #include <atomic>
+#include <cstring>
 
 namespace margelo::nitro::navigation {
 
@@ -36,6 +41,46 @@ void HybridNavigationScreen::setTitle(const std::optional<std::string>& title) {
   }
   _title = title;
   metadataChanged();
+}
+
+void HybridNavigationScreen::setTabBarImage(const std::optional<TabBarImage>& image) {
+  _tabBarImage = image;
+  const auto request = ++_tabIconRequest;
+  if (!image.has_value()) {
+    if (_tabIcon.has_value()) {
+      _tabIcon.reset();
+      metadataChanged();
+    }
+    return;
+  }
+  if (const auto* decoded = std::get_if<std::shared_ptr<renderer::HybridImageSpec>>(&*image)) {
+    const auto windowsImage = renderer::HybridImage::from(*decoded);
+    _tabIcon = TabIcon{windowsImage->pixels(), windowsImage->scale()};
+    metadataChanged();
+    return;
+  }
+  // A loader: the icon it had stays until its image has loaded, as on iOS.
+  const auto& loader = std::get<std::shared_ptr<renderer::HybridImageLoaderSpec>>(*image);
+  std::weak_ptr<WinView> weak = sharedView();
+  auto loaded = loader->loadImage();
+  loaded.addOnResolvedListener([weak, request](const std::shared_ptr<renderer::HybridImageSpec>& result) {
+    windows::enqueueOnUIThread([weak, request, result] {
+      try {
+        auto screen = std::dynamic_pointer_cast<HybridNavigationScreen>(weak.lock());
+        if (screen == nullptr || screen->_tabIconRequest != request) {
+          return;
+        }
+        const auto windowsImage = renderer::HybridImage::from(result);
+        screen->_tabIcon = TabIcon{windowsImage->pixels(), windowsImage->scale()};
+        screen->metadataChanged();
+      } catch (...) {
+        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      }
+    });
+  });
+  loaded.addOnRejectedListener([](const std::exception_ptr& error) {
+    windows::enqueueOnUIThread([error] { GlobalErrorHandler::reportError(ErrorSource::UICallback, error); });
+  });
 }
 
 void HybridNavigationScreen::setTabBarBadge(const std::optional<std::string>& badge) {
@@ -131,12 +176,38 @@ struct TabsNative {
   controls::SelectorBar bar{nullptr};
   controls::SelectorBar::SelectionChanged_revoker selectionChanged;
   mux::FrameworkElement::SizeChanged_revoker contentSizeChanged;
+  /** The pixels each item's icon shows (null for none), so an item gets a new icon only when its image changed. */
+  std::vector<const void*> iconShown;
   /** Cleared by `~HybridNavigationTabs` (any thread), so handlers stop reaching the view. */
   renderer::HandlerOwner<HybridNavigationTabs> owner;
 };
 
 TabsNative& tabsNative(renderer::NativeElement& native) {
   return *std::static_pointer_cast<TabsNative>(native.extension);
+}
+
+/** At most this many points a side, as a tab item's icon: Windows' icon size in tab bars, which keeps the bar's height. */
+constexpr double kTabIconSize = 16;
+
+/** A tab item's icon: the image in its own colors, at its size in points, made smaller to fit `kTabIconSize`. */
+controls::IconElement tabIconElement(const HybridNavigationScreen::TabIcon& icon) {
+  namespace imaging = mux::Media::Imaging;
+  const auto& pixels = *icon.pixels;
+  imaging::WriteableBitmap bitmap(static_cast<int32_t>(pixels.width), static_cast<int32_t>(pixels.height));
+  auto buffer = bitmap.PixelBuffer();
+  if (buffer.Length() < pixels.data.size()) {
+    throw std::runtime_error("The bitmap for the tab icon is smaller than the image.");
+  }
+  std::memcpy(buffer.data(), pixels.data.data(), pixels.data.size());
+  bitmap.Invalidate();
+  controls::ImageIcon element;
+  element.Source(bitmap);
+  const double width = pixels.width / icon.scale;
+  const double height = pixels.height / icon.scale;
+  const double fit = std::min(1.0, kTabIconSize / std::max({width, height, 1.0}));
+  element.Width(width * fit);
+  element.Height(height * fit);
+  return element;
 }
 
 } // namespace
@@ -258,6 +329,7 @@ void HybridNavigationTabs::rebuildItems() {
   while (items.Size() > current.size()) {
     items.RemoveAtEnd();
   }
+  state.iconShown.resize(items.Size());
   for (size_t index = 0; index < current.size(); ++index) {
     const auto label = renderer::toHString(current[index]->tabLabel());
     if (index < items.Size()) {
@@ -269,6 +341,18 @@ void HybridNavigationTabs::rebuildItems() {
       controls::SelectorBarItem item;
       item.Text(label);
       items.Append(item);
+      state.iconShown.push_back(nullptr);
+    }
+    // The icon goes before the title, in the image's own colors.
+    const auto& icon = current[index]->tabIcon();
+    const void* pixels = icon.has_value() ? icon->pixels.get() : nullptr;
+    if (state.iconShown[index] != pixels) {
+      try {
+        items.GetAt(static_cast<uint32_t>(index)).Icon(icon.has_value() ? tabIconElement(*icon) : controls::IconElement{nullptr});
+        state.iconShown[index] = pixels;
+      } catch (...) {
+        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      }
     }
   }
   _programmaticUpdates--;
@@ -299,6 +383,25 @@ void HybridNavigationTabs::contentSizeChanged(double width, double height) {
   for (const auto& screen : screens()) {
     screen->controller()->setSize(width, height);
   }
+}
+
+std::vector<HybridNavigationTabs::TabItemForTesting> HybridNavigationTabs::tabItemsForTesting() {
+  std::vector<TabItemForTesting> result;
+  for (const auto& item : tabsNative(*_native).bar.Items()) {
+    TabItemForTesting entry;
+    entry.label = winrt::to_string(item.Text());
+    if (const auto icon = item.Icon().try_as<controls::ImageIcon>()) {
+      entry.icon = true;
+      entry.width = icon.ActualWidth();
+      entry.height = icon.ActualHeight();
+      if (const auto bitmap = icon.Source().try_as<mux::Media::Imaging::WriteableBitmap>()) {
+        entry.pixelWidth = bitmap.PixelWidth();
+        entry.pixelHeight = bitmap.PixelHeight();
+      }
+    }
+    result.push_back(std::move(entry));
+  }
+  return result;
 }
 
 void HybridNavigationTabs::selectTabAsUser(size_t index) {

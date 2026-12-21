@@ -33,6 +33,7 @@
 #include <NitroUINavigation/HybridNavigationSharedElement.hpp>
 #include <NitroUINavigation/HybridNavigationSplit.hpp>
 #include <NitroUINavigation/HybridNavigationStack.hpp>
+#include <NitroUINavigation/HybridNavigationTabs.hpp>
 #include <NitroUINetworking/NetworkingDiagnostics.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridContainerView.hpp>
@@ -1060,6 +1061,7 @@ public:
         {"appearance", [this](Done done) { checkAppearance(std::move(done)); }},
         {"scale", [this](Done done) { checkScale(std::move(done)); }},
         {"resize", [this](Done done) { checkResize(std::move(done)); }},
+        {"tabIcons", [this](Done done) { checkTabIcons(std::move(done)); }},
         {"gallery", [this](Done done) { checkGallery(std::move(done)); }},
         {"links", [this](Done done) { checkLinks(std::move(done)); }},
         {"refusals", [this](Done done) { checkRefusals(std::move(done)); }},
@@ -3459,6 +3461,59 @@ private:
                                         : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
                     waitUntil(std::move(ready), std::move(then));
                   });
+  }
+
+  // ------------------------------------------------------------------------------------------- Tab icons
+  using NavigationTabs = margelo::nitro::navigation::HybridNavigationTabs;
+
+  static std::optional<NavigationTabs::TabItemForTesting> tabItem(const std::string& label) {
+    auto* tabs = dynamic_cast<NavigationTabs*>(findView([](WinView& view) { return std::string_view(view.typeName()) == "NavigationTabs"; }));
+    if (tabs == nullptr) {
+      return std::nullopt;
+    }
+    for (auto& item : tabs->tabItemsForTesting()) {
+      if (item.label == label) {
+        return item;
+      }
+    }
+    return std::nullopt;
+  }
+  static std::string tabItemText(const std::optional<NavigationTabs::TabItemForTesting>& item) {
+    if (!item.has_value()) {
+      return "no such tab";
+    }
+    if (!item->icon) {
+      return "no icon";
+    }
+    return format("an icon %.1fx%.1f points, %dx%d pixels", item->width, item->height, item->pixelWidth, item->pixelHeight);
+  }
+
+  void checkTabIcons(Done done) {
+    // Counter's tabBarIcon is a bundled 16x16 SVG's loader: once it has loaded, it shows before the title at its size.
+    waitUntil([] { const auto item = tabItem("Counter"); return item.has_value() && item->icon && item->width > 0; }, [this, done](bool met) {
+      const auto counter = tabItem("Counter");
+      const auto gallery = tabItem("Gallery");
+      record("tabs: a tab's tabBarImage (a bundled image's loader) shows before its title, at its size in points; a tab without one shows none",
+             met && counter->icon && closeTo(counter->width, 16) && closeTo(counter->height, 16) && counter->pixelWidth >= 16 && gallery.has_value() &&
+                 !gallery->icon,
+             "Counter: " + tabItemText(counter) + "; Gallery: " + tabItemText(gallery) + waited(met));
+      screenshot(WinContext::isDark() ? L"tab-icons-dark.png" : L"tab-icons-light.png", [this, done] {
+        // Stack's is a decoded image set from JS (the 384x176 logo): fitted to 16 points, its aspect kept; then taken away.
+        const auto error = actInJs("stackTabIcon", {1});
+        waitUntil([] { const auto item = tabItem("Stack"); return item.has_value() && item->icon && item->width > 0; }, [this, done, error](bool met) {
+          const auto stack = tabItem("Stack");
+          const bool fitted = stack.has_value() && stack->icon && closeTo(stack->width, 16) && std::abs(stack->height - 16.0 * 176 / 384) <= 0.6;
+          record("tabs: a decoded Image as tabBarImage shows, fitted to 16 points with its aspect kept", error.empty() && met && fitted,
+                 (error.empty() ? "" : error + "; ") + "Stack: " + tabItemText(stack) + waited(met));
+          const auto cleared = actInJs("stackTabIcon", {0});
+          waitUntil([] { const auto item = tabItem("Stack"); return item.has_value() && !item->icon; }, [this, done, cleared](bool met) {
+            record("tabs: taking tabBarImage away takes the icon away", cleared.empty() && met,
+                   (cleared.empty() ? "" : cleared + "; ") + "Stack: " + tabItemText(tabItem("Stack")) + waited(met));
+            done();
+          });
+        });
+      });
+    });
   }
 
   // ------------------------------------------------------------------------------------------- Stack

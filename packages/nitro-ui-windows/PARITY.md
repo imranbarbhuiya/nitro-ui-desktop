@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 265 `works`, 30 `Windows equivalent`, 0 `missing`, 12 `partial`, 18 `no-op by design`.
+Totals: 265 `works`, 31 `Windows equivalent`, 0 `missing`, 11 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -162,7 +162,7 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `NavigationScreen` | `title` | `works` | The tab title, the stack's navigation bar title, and a sheet's header title and UI Automation name |
 | `NavigationScreen` | `headerTintColor` | `works` | The navigation bar's title and Back button color, and a sheet header's; unset, the theme's |
 | `NavigationScreen` | `sharedElementId` | `works` | On a stack, pushing or popping this screen moves the `SharedElement` with this ID from where it is on one screen to where it is on the other (Translation and Scale, 0.24 s), and the screens change at once as on macOS; without animation effects nothing moves. Known limit: to find where the element lands, a push or a pop lays the screen that comes in out at once (XAML's `UpdateLayout`); one started inside a React commit (from an effect) runs that layout inside the commit, and a list on that screen whose own size changes in it binds rows and calls `onScroll` there, where React refuses to render: a row it refused is blank or shows its old content until the list binds it again, on a later turn |
-| `NavigationScreen` | `tabBarImage` | `partial` | Stored; the tab bar shows titles only |
+| `NavigationScreen` | `tabBarImage` | `Windows equivalent` | Shown before the tab's title (an `ImageIcon` in its `SelectorBarItem`), at its size in points, made smaller to fit 16 points (Windows' icon size in tab bars, which keeps the bar's height) with its aspect kept; a loader's image once it has loaded (the icon it had stays until then). In the image's own colors: iOS tints a tab image as a template |
 | `NavigationScreen` | `tabBarSFSymbol` | `no-op by design` | iOS-only |
 | `NavigationScreen` | `tabBarBadge` | `Windows equivalent` | Shown after the tab title, as `Title (badge)` |
 | `NavigationScreen` | `sheetAllowedDetents` | `partial` | The sheet opens at the initial detent's height (a fraction of the window's, at most the window's less 24 points) and follows the window's size; it cannot be dragged to another detent |
