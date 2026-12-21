@@ -454,10 +454,11 @@ jobs:
           bun run nitro-ui-windows package --skip-build --format msix
 
       # CI only, on this throwaway runner: the Windows App Runtime 2.x goes (for all users, and its provisioning), so the
-      # packaged app, built with Windows App SDK 2.x, has no installed runtime it could fall back on. The 1.x runtimes stay:
-      # a 2.x app cannot use them, and Windows refuses to remove Microsoft.WindowsAppRuntime.1.8, which App Installer
-      # (winget) depends on. See scripts/windowsAppRuntime2.ps1. Each removal is best-effort; the check below fails if any
-      # 2.x runtime package is left for this user that no installed app depends on.
+      # packaged app, built with Windows App SDK 2.x, has no installed runtime it could fall back on (a 2.x app cannot use
+      # a 1.x runtime, so those stay). The processes that hold its files (leftovers of the steps above, or the image's
+      # own) are stopped first, by PID, and the removal is retried; see scripts/windowsAppRuntime2.ps1. The check below
+      # fails if a 2.x package is left without a reason Windows gives; one Windows keeps (in use, or an installed app
+      # depends on it) is reported, and the check then says that its proof rests on the app's report and modules.
       - name: Remove the installed Windows App Runtime 2.x
         shell: powershell
         working-directory: apps/windows-example

@@ -8,9 +8,10 @@
 //
 // Usage: bun scripts/checkPackage.ts [--require-no-runtime], after `nitro-ui-windows package` (and `package --format
 // msix` for the MSIX checks). --require-no-runtime first checks that no Windows App Runtime 2.x package is installed for
-// this user, as on a clean PC (CI removes them first), apart from one an installed app depends on, which Windows will
-// not remove. Only 2.x, the runtime this app is built for: see windowsAppRuntime2.ps1. Either way the app must load the
-// runtime from its own folder.
+// this user, as on a clean PC (CI removes them first; see windowsAppRuntime2.ps1): only 2.x, the runtime this app is
+// built for. A package Windows keeps (an installed app depends on it, or a process the removal could not stop has its
+// files open) is reported, not failed, and the check says that the proof then rests on the app's own report and its
+// modules; one left for no such reason fails it. Either way the app must load the runtime from its own folder.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -45,9 +46,11 @@ if (requireNoRuntime) {
   if (listed.exitCode !== 0) fail(`--require-no-runtime: could not list the Windows App Runtime 2.x packages: ${listed.stderr.toString().trim()}`)
   const left: string[] = []
   for (const line of listed.stdout.toString().split(/\r?\n/).filter((line) => line.trim() !== '')) {
-    const [name = '', dependents = ''] = line.split('|')
-    if (dependents === '') left.push(name)
-    else notes.push(`${name} stays installed: ${dependents} depend${dependents.includes(',') ? '' : 's'} on it`)
+    const [name = '', dependents = '', holders = ''] = line.split('|')
+    // Windows keeps a framework that an installed app depends on, or whose files a process it could not stop holds.
+    if (dependents !== '') notes.push(`${name} stays installed: ${dependents} depend${dependents.includes(',') ? '' : 's'} on it`)
+    else if (holders !== '') notes.push(`${name} stays installed: in use by ${holders}`)
+    else left.push(name)
   }
   if (left.length > 0) fail(`--require-no-runtime: the Windows App Runtime 2.x is installed for this user:\n${left.map((name) => `- ${name}`).join('\n')}`)
 }
@@ -145,7 +148,13 @@ if (errors.length > 0) {
   process.exit(1)
 }
 for (const note of notes) console.log(`Note: ${note}.`)
+if (notes.length > 0) {
+  console.log(
+    'Note: so this did not run on a PC without the Windows App Runtime 2.x. That the app is self-contained rests on what it did with the runtime ' +
+      'installed: it reported NITRO_HOST runtime=self-contained and loaded the runtime, WinUI and the C++ runtime from its own folder, none from an installed runtime.',
+  )
+}
 console.log(
   `Packaged app OK: ${base}.zip, unpacked, ran self-contained (${modules.length} modules; the Windows App Runtime, WinUI and the C++ runtime from its folder, ` +
-  `none from an installed Windows App Runtime${requireNoRuntime ? `, and no 2.x runtime is installed${notes.length > 0 ? ' but what installed apps depend on' : ''}` : ''})${existsSync(manifest) ? '; its MSIX registers the runtime itself' : ''}.`,
+  `none from an installed Windows App Runtime${requireNoRuntime ? `, and no 2.x runtime is installed${notes.length > 0 ? ' but what Windows keeps (see the notes above)' : ''}` : ''})${existsSync(manifest) ? '; its MSIX registers the runtime itself' : ''}.`,
 )
