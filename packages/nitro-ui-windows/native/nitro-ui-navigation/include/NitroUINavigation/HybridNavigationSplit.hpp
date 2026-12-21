@@ -142,6 +142,14 @@ private:
   bool inspectorFits() const;
   void setCollapsed(bool collapsed);
   void setSidebarHidden(bool hidden);
+  /** Whether the sidebar is over the detail, and whether focus is in it: taken before a change, for moveSidebarFocus. */
+  struct SidebarFocus {
+    bool over = false;
+    bool inSidebar = false;
+  };
+  SidebarFocus sidebarFocus() const;
+  /** After a change: focus into a sidebar that came over the detail, or out of one over it that hid with focus in it. */
+  void moveSidebarFocus(const SidebarFocus& before);
   void reportDisplayMode();
   void inspectorClosedByUser();
   void notifyPop(size_t count);

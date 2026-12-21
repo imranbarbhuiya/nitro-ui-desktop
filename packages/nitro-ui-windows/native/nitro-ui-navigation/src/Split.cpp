@@ -1,5 +1,6 @@
 #include "NativeElement.hpp"
 #include "BackInput.hpp"
+#include "EscapeScope.hpp"
 #include "SheetHost.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
@@ -47,6 +48,10 @@ constexpr wchar_t kMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winf
     <TextBlock x:Name="SidebarTitle" Margin="16,14,16,10" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                AutomationProperties.HeadingLevel="Level1"/>
     <Grid x:Name="SidebarPane" Grid.Row="1"/>
+    <Button x:Name="CloseSidebar" Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,8,0" Width="40" Height="36" Padding="0"
+            Background="Transparent" BorderThickness="0" Visibility="Collapsed" AutomationProperties.Name="Hide sidebar" ToolTipService.ToolTip="Hide sidebar">
+      <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE711;" FontSize="12"/>
+    </Button>
   </Grid>
   <Border x:Name="SidebarDivider" Grid.Column="1" Visibility="Collapsed" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
   <Grid x:Name="Detail" Grid.Column="2" AutomationProperties.Name="Detail">
@@ -159,6 +164,11 @@ struct SplitNative {
   controls::ColumnDefinition inspectorColumn{nullptr};
   controls::Grid sidebar{nullptr};
   controls::TextBlock sidebarTitle{nullptr};
+  /** In the sidebar's header while it shows over the detail: hides it (for the keyboard and UI Automation too). */
+  controls::Button closeSidebar{nullptr};
+  controls::Primitives::ButtonBase::Click_revoker closeSidebarClicked;
+  /** Keeps focus out of the detail while a sidebar is over it. */
+  mux::UIElement::GettingFocus_revoker detailGettingFocus;
   /** Over the detail while the sidebar shows over it (or moved it over): a click on it hides the sidebar. */
   controls::Border scrim{nullptr};
   mux::UIElement::Tapped_revoker scrimTapped;
@@ -339,6 +349,7 @@ HybridNavigationSplit::HybridNavigationSplit()
   state->inspectorColumn = named<controls::ColumnDefinition>(outer, L"InspectorColumn");
   state->sidebar = named<controls::Grid>(outer, L"Sidebar");
   state->sidebarTitle = named<controls::TextBlock>(outer, L"SidebarTitle");
+  state->closeSidebar = named<controls::Button>(outer, L"CloseSidebar");
   state->sidebarDivider = named<mux::FrameworkElement>(outer, L"SidebarDivider");
   state->scrim = named<controls::Border>(outer, L"Scrim");
   state->detail = named<controls::Grid>(outer, L"Detail");
@@ -375,6 +386,34 @@ HybridNavigationSplit::HybridNavigationSplit()
       // Not under a sheet (a UI Automation reference taken before it opened can still invoke the button).
       if (!SheetHost::covered(self._native->element)) {
         self.setSidebarHidden(!self._sidebarHidden);
+      }
+    });
+  });
+  state->closeSidebarClicked =
+      state->closeSidebar.Click(winrt::auto_revoke, [guarded](auto&&, auto&&) { guarded([](HybridNavigationSplit& self) { self.setSidebarHidden(true); }); });
+  // Esc with focus in a sidebar over the detail hides it, before the app's key listeners hear it (as a sheet takes it).
+  renderer::EscapeScope::add(state->sidebar, [raw] {
+    auto self = raw->owner.lock();
+    if (self == nullptr || !self->sidebarAboveDetail() || SheetHost::covered(self->_native->element)) {
+      return false;
+    }
+    try {
+      self->setSidebarHidden(true);
+    } catch (...) {
+      report();
+    }
+    return true;
+  });
+  // The detail under a sidebar over it takes no focus (Tab, a click that reached it, a programmatic focus): it goes to the
+  // sidebar instead, as it would stay in a dialog.
+  state->detailGettingFocus = state->detail.GettingFocus(winrt::auto_revoke, [guarded, raw](auto&&, mux::Input::GettingFocusEventArgs const& args) {
+    guarded([&args, raw](HybridNavigationSplit& self) {
+      if (!self.sidebarAboveDetail() || args.Cancel()) {
+        return;
+      }
+      auto first = mux::Input::FocusManager::FindFirstFocusableElement(raw->sidebar).try_as<mux::DependencyObject>();
+      if (first == nullptr || !args.TrySetNewFocusedElement(first)) {
+        args.TryCancel();
       }
     });
   });
@@ -456,7 +495,9 @@ void HybridNavigationSplit::setPreferredDisplayMode(SplitDisplayMode mode) {
 
 void HybridNavigationSplit::setPreferredSplitBehavior(SplitBehavior behavior) {
   _preferredSplitBehavior = behavior;
+  const auto focus = sidebarFocus();
   updateColumns();
+  moveSidebarFocus(focus);
   reportDisplayMode();
   if (_inspectorVisible && inspectorFits() != _inspectorFitted) {
     scheduleUpdate();
@@ -865,6 +906,13 @@ void HybridNavigationSplit::updateColumns() {
     state.sidebar.ClearValue(controls::Panel::BackgroundProperty());
   }
   state.scrim.Visibility(above ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  // Over the detail: the sidebar's own close button, and the detail bar's buttons under the scrim out of the tab order.
+  state.closeSidebar.Visibility(above ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  state.sidebarTitle.Margin(mux::Thickness{16, 14, above ? 56.0 : 16.0, 10});
+  state.toggle.IsTabStop(!above);
+  state.back.IsTabStop(!above);
+  // Tab goes round the sidebar over the detail, as in a dialog.
+  state.sidebar.TabFocusNavigation(above ? mux::Input::KeyboardNavigationMode::Cycle : mux::Input::KeyboardNavigationMode::Local);
   // The scrim dims the detail under a sidebar over it; moved over, the detail is not covered, and the scrim is clear: at
   // opacity 0, which still takes the tap (its theme brush stays, which a transparent one in its place would end).
   const bool displacing = placement == SidebarPlacement::Displacing;
@@ -961,12 +1009,50 @@ void HybridNavigationSplit::setSidebarHidden(bool hidden) {
   if (_collapsed) {
     return;
   }
+  const auto focus = sidebarFocus();
   _sidebarHidden = hidden;
   updateColumns();
   updateBar();
+  moveSidebarFocus(focus);
   reportDisplayMode();
   if (_inspectorVisible && inspectorFits() != _inspectorFitted) {
     scheduleUpdate();
+  }
+}
+
+HybridNavigationSplit::SidebarFocus HybridNavigationSplit::sidebarFocus() const {
+  const auto& state = splitNative(*_native);
+  const auto focused = focusedIn(state.outer);
+  return {sidebarAboveDetail(), focused != nullptr && within(focused, state.sidebar)};
+}
+
+void HybridNavigationSplit::moveSidebarFocus(const SidebarFocus& before) {
+  auto& state = splitNative(*_native);
+  const bool over = sidebarAboveDetail();
+  if (over && !before.over) {
+    // Shown over the detail (or put over it): focus goes into it, as into a dialog, once it is laid out.
+    std::weak_ptr<HybridNavigationSplit> weak = std::dynamic_pointer_cast<HybridNavigationSplit>(shared_from_this());
+    state.outer.DispatcherQueue().TryEnqueue([weak] {
+      auto self = weak.lock();
+      if (self == nullptr || !self->sidebarAboveDetail()) {
+        return;
+      }
+      auto& state = splitNative(*self->_native);
+      if (auto first = mux::Input::FocusManager::FindFirstFocusableElement(state.sidebar).try_as<mux::UIElement>()) {
+        first.Focus(mux::FocusState::Programmatic);
+      }
+    });
+  } else if (before.over && !over && before.inSidebar && !_collapsed) {
+    // Hidden with focus in it: focus goes to the toggle that shows it again, or else into the detail's top screen.
+    if (state.toggle.Visibility() == mux::Visibility::Visible && state.toggle.Focus(mux::FocusState::Programmatic)) {
+      return;
+    }
+    const auto details = detailScreens();
+    if (!details.empty()) {
+      if (auto first = mux::Input::FocusManager::FindFirstFocusableElement(details.back()->native().element).try_as<mux::UIElement>()) {
+        first.Focus(mux::FocusState::Programmatic);
+      }
+    }
   }
 }
 

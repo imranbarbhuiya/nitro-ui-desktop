@@ -1,3 +1,4 @@
+#include "EscapeScope.hpp"
 #include "Gestures.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
@@ -296,6 +297,12 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
                                                  focused.try_as<mux::Controls::RichEditBox>() != nullptr);
       // A held Escape closes one sheet, not one per key repeat.
       const bool escape = args.Key() == winrt::Windows::System::VirtualKey::Escape && modifiers == 0 && !args.KeyStatus().WasKeyDown;
+      // A part of the window that takes Escape while focus is in it (a sidebar over the detail) takes it first, as a sheet
+      // would: also while a text field in it is being edited.
+      if (escape && focused != nullptr && EscapeScope::handle(focused.try_as<mux::DependencyObject>())) {
+        args.Handled(true);
+        return;
+      }
       if (typing && (modifiers & (HybridViewController::kControl | HybridViewController::kAlt)) == 0) {
         // Escape still closes a sheet while its text field is being edited, as it closes a dialog.
         if (escape && SheetHost::requestDismissTopmost(native->host)) {

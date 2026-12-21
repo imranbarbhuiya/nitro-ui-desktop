@@ -6060,7 +6060,9 @@ private:
                      split->detailShift() == 0,
                  format("split %.0f wide, the detail %.0f beside the sidebar; ", width, beside) + overlayState() + error);
           screenshot(dark ? L"split-over-dark.png" : L"split-over-light.png", [this, done, width, beside, dark] {
-            checkSplitOverlayNewDetail([this, done, width, beside, dark] { checkSplitOverlayTap(width, beside, dark, done); });
+            checkSplitOverlayNewDetail([this, done, width, beside, dark] {
+              checkSplitOverlayKeyboard([this, done, width, beside, dark] { checkSplitOverlayTap(width, beside, dark, done); });
+            });
           });
         });
       });
@@ -6088,6 +6090,76 @@ private:
           done();
         });
       });
+    });
+  }
+
+  /** Whether keyboard focus is in the split's element named `name` (Sidebar, Detail, Toggle). */
+  static bool splitFocusIn(const wchar_t* name) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    auto root = splitRoot();
+    auto part = root == nullptr ? nullptr : root.FindName(name).try_as<xaml::DependencyObject>();
+    auto xamlRoot = root == nullptr ? nullptr : root.XamlRoot();
+    auto focused = xamlRoot == nullptr ? nullptr : xaml::Input::FocusManager::GetFocusedElement(xamlRoot).try_as<xaml::DependencyObject>();
+    for (auto node = focused; part != nullptr && node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
+      if (node == part) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   The keyboard with a sidebar over the detail: focus went into it when it came over; Tab goes round it and never into
+   the dimmed detail (the detail bar's toggle and Back out of the tab order); its header has a "Hide sidebar" button (for
+   the keyboard and UI Automation); and Esc hides it, focus going to the toggle. Then it shows again.
+   */
+  void checkSplitOverlayKeyboard(Done done) {
+    waitUntil([] { return splitFocusIn(L"Sidebar"); }, [this, done](bool focusedIn) {
+      namespace xaml = winrt::Microsoft::UI::Xaml;
+      auto root = splitRoot();
+      auto toggle = root == nullptr ? nullptr : root.FindName(L"Toggle").try_as<xaml::Controls::Button>();
+      auto close = root == nullptr ? nullptr : root.FindName(L"CloseSidebar").try_as<xaml::Controls::Button>();
+      const bool closeShown = close != nullptr && splitNamedShown(L"CloseSidebar") &&
+                              xaml::Automation::AutomationProperties::GetName(close) == L"Hide sidebar";
+      const bool toggleOut = toggle != nullptr && !toggle.IsTabStop();
+      const std::string opened = format("focus %s the sidebar when it came over (%s); its \"Hide sidebar\" button %s; the covered toggle %s the tab order; ",
+                                        focusedIn ? "moved into" : "NOT in", focusDescription().c_str(), closeShown ? "shown" : "NOT shown",
+                                        toggleOut ? "out of" : "STILL in");
+      bringToFront();
+      auto tabs = std::make_shared<std::pair<int, int>>(0, 0);
+      tabAround(tabs, 8, [this, done, opened, focusedIn, closeShown, toggleOut, tabs] {
+        record("split: focus moves into a sidebar shown over the detail, Tab goes round it and not into the dimmed detail, and it has a \"Hide sidebar\" "
+               "button",
+               focusedIn && closeShown && toggleOut && tabs->first == tabs->second,
+               opened + format("%d of %d Tab presses left focus in the sidebar; ", tabs->first, tabs->second) + overlayState());
+        postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_ESCAPE);
+        waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() == 0 && probeString("split.displayMode") == "detailOnly" && splitFocusIn(L"Toggle"); },
+                  [this, done](bool hidden) {
+          record("split: Esc in a sidebar over the detail hides it, and focus goes to the sidebar toggle", hidden,
+                 overlayState() + "focus on " + focusDescription() + waited(hidden));
+          actAndWait("splitShowSidebar", {}, [] {
+            auto* split = splitView();
+            return split != nullptr && split->sidebarAboveDetail() && split->scrimShown() && splitFocusIn(L"Sidebar");
+          },
+                     [done](bool, std::string) { done(); });
+        });
+      });
+    });
+  }
+
+  /** `count` Tab presses, one at a time: in `tabs`, how many left focus in the sidebar, and how many were pressed. */
+  void tabAround(std::shared_ptr<std::pair<int, int>> tabs, int count, std::function<void()> then) {
+    if (count == 0) {
+      then();
+      return;
+    }
+    postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_TAB);
+    afterMs(150, [this, tabs, count, then = std::move(then)] {
+      ++tabs->second;
+      if (splitFocusIn(L"Sidebar")) {
+        ++tabs->first;
+      }
+      tabAround(tabs, count - 1, then);
     });
   }
 
