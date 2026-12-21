@@ -542,8 +542,8 @@ jobs:
     # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
-    # Two cold iOS Release builds take about 80 minutes on this runner.
-    timeout-minutes: 150
+    # Two cold iOS Release builds take about 40 minutes on this runner, and the simulator run about 7.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -587,6 +587,7 @@ jobs:
 
       - name: Boot iOS simulator
         timeout-minutes: 15
+        shell: bash
         run: |
           DEVICE=$(xcrun simctl list devices available -j | bun -e '
             const { devices } = JSON.parse(await Bun.stdin.text())
@@ -598,23 +599,28 @@ jobs:
 
       - name: Run both Release apps on the simulator
         timeout-minutes: 20
+        shell: bash
         run: |
-          # Installs and launches an app, waits for its check line, then checks that it is still running.
+          # Installs and launches an app, waits for its check line, then checks that it is still running 15 s after launch.
           check_app() {
             local app="$1/.nitro/build/Build/Products/Release-iphonesimulator/NitroUI.app" bundle_id="$2" expected="$3"
             local log="$RUNNER_TEMP/$bundle_id.log"
             xcrun simctl install "$IOS_DEVICE" "$app"
             # Streaming from before the launch, because a busy simulator can drop info lines before `log show` reads them.
-            xcrun simctl spawn "$IOS_DEVICE" log stream --level debug --predicate "eventMessage CONTAINS \"${expected%% *}\"" > "$log" &
+            xcrun simctl spawn "$IOS_DEVICE" log stream --level debug \
+              --predicate "subsystem == \"$bundle_id\" AND eventMessage CONTAINS \"${expected%% *}\"" > "$log" &
             local stream=$!
             for _ in $(seq 60); do [ -s "$log" ] && break; sleep 2; done
             xcrun simctl launch "$IOS_DEVICE" "$bundle_id"
+            local launched=$SECONDS
             for _ in $(seq 60); do grep -q "$expected" "$log" && break; sleep 2; done
-            sleep 5
+            while (( SECONDS - launched < 15 )); do sleep 1; done
             kill "$stream" || true
             cat "$log"
             grep -q "$expected" "$log"
-            xcrun simctl spawn "$IOS_DEVICE" launchctl list | grep "$bundle_id"
+            # Still running: listed by launchd with a PID, not "-".
+            xcrun simctl spawn "$IOS_DEVICE" launchctl list |
+              awk -v id="UIKitApplication:$bundle_id" 'index($3, id) == 1 && $1 != "-" { found = 1; print } END { exit !found }'
           }
           check_app "$RUNNER_TEMP/ConsumerApp" com.example.consumerapp "CONSUMER_CHECK os=ios select=ios desktop=false"
           check_app apps/cross-platform-example com.example.crossplatformexample "CROSS_PLATFORM_READY os=ios select=ios desktop=false"
