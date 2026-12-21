@@ -3807,18 +3807,36 @@ private:
                pressed && met && model == 45 && closeTo(shownRotation(), 45),
                format("pressed %s, rotation %.1f at once, %.1f shown at the end, ", pressed ? "yes" : "no", model, shownRotation()) + animationCounts(before) +
                    waited(met));
-        if (auto* box = motionBox()) {
-          // Rotated 45 degrees (and moved and scaled as it is): the bounding box, as wide as the rotated corners reach.
-          const auto reported = box->getFrameInWindow();
-          const auto xaml = xamlFrameInWindow(*box);
-          const double scale = shownScale();
-          const double side = (box->frame().width + box->frame().height) * scale * std::sqrt(0.5);
-          record("motion: getFrameInWindow() of a rotated view is its bounding box in the window",
-                 met && sameFrame(reported, xaml) && std::abs(reported.width - side) <= 0.75 && std::abs(reported.height - side) <= 0.75,
-                 format("rotation %.1f, scale %.3f: reports %s, XAML's %s, a side of %.1f expected", shownRotation(), scale, frameText(reported).c_str(),
-                        frameText(xaml).c_str(), side));
+        if (motionBox() == nullptr) {
+          checkMotionRemove(done);
+          return;
         }
-        checkMotionRemove(done);
+        // Rotated 45 degrees (and moved and scaled as it is): the bounding box, as wide as the rotated corners reach. The
+        // box is 96x72, so the box is square only at 45 degrees. The run can complete about a frame before XAML's rotation
+        // transition draws its end (a 0.4 s spin is then about 2 degrees short): the frame is read once it is there.
+        const auto side = [] {
+          auto* box = motionBox();
+          return box == nullptr ? std::nan("") : (box->frame().width + box->frame().height) * shownScale() * std::sqrt(0.5);
+        };
+        const auto completed = GetTickCount64();
+        waitUntilFor(500, [side] {
+          auto* box = motionBox();
+          if (box == nullptr) {
+            return false;
+          }
+          const auto reported = box->getFrameInWindow();
+          return std::abs(reported.width - side()) <= 0.75 && std::abs(reported.height - side()) <= 0.75;
+        }, [this, done, met, side, completed](bool square) {
+          if (auto* box = motionBox()) {
+            const auto reported = box->getFrameInWindow();
+            const auto xaml = xamlFrameInWindow(*box);
+            record("motion: getFrameInWindow() of a rotated view is its bounding box in the window",
+                   met && square && sameFrame(reported, xaml),
+                   format("rotation %.1f, scale %.3f: reports %s, XAML's %s, a side of %.1f expected; %llu ms after the run completed", shownRotation(),
+                          shownScale(), frameText(reported).c_str(), frameText(xaml).c_str(), side(), GetTickCount64() - completed));
+          }
+          checkMotionRemove(done);
+        });
       });
     });
   }
