@@ -180,7 +180,7 @@ final class HybridSegments: HybridSegmentsSpec {
 }
 ```
 
-Subclass `FlippedView` for every native view that takes transforms. `setTranslation`, `setScale`, `setRotation`, and `getFrameInWindow` then match iOS at rest: transforms turn and scale the view about its center and go the same way under any parent, and they run in `View.animate`. While a rotation animates, the center can drift and a half turn's direction depends on the parent; see [PARITY.md](../PARITY.md). On a plain `NSView` they turn and scale it about a corner, `y` points up when the parent isn't flipped, and changes inside `View.animate` apply at once.
+Subclass `FlippedView` for every native view that takes transforms. `setTranslation`, `setScale`, `setRotation`, and `getFrameInWindow` then match iOS, at rest and while `View.animate` runs: transforms turn and scale the view about its center and go the same way under any parent. The exception is a view that something else resizes while an animation turns it; see [PARITY.md](../PARITY.md). On a plain `NSView` they turn and scale it about a corner, `y` points up when the parent isn't flipped, and changes inside `View.animate` apply at once.
 
 The node keeps the measure function for as long as it lives, so capture the AppKit control in it, not the hybrid view that owns the node. To place content inside the padding, read `layoutNode.contentInsets` in `setFrame`.
 
