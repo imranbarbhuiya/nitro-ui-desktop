@@ -71,6 +71,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <cstring>
 #include <winioctl.h>
@@ -774,6 +775,61 @@ std::string windowDescription(HWND window) {
     CloseHandle(process);
   }
   return "\"" + winrt::to_string(title) + "\" (" + winrt::to_string(executable) + ")";
+}
+
+/** Whether `window` (or its top-level window) belongs to another process. */
+bool otherProcessWindow(HWND window) {
+  window = window == nullptr ? nullptr : GetAncestor(window, GA_ROOT);
+  DWORD pid = 0;
+  return window != nullptr && GetWindowThreadProcessId(window, &pid) != 0 && pid != GetCurrentProcessId();
+}
+
+/**
+ Once per process: a note naming another process whose window came over the app's or took the foreground, when it
+ started (against this app's start) and which process started it, so a run's log says where it came from.
+ */
+void noteOtherWindow(HWND window) {
+  static std::set<DWORD> noted;
+  window = window == nullptr ? nullptr : GetAncestor(window, GA_ROOT);
+  DWORD pid = 0;
+  if (window == nullptr || GetWindowThreadProcessId(window, &pid) == 0 || pid == GetCurrentProcessId() || !noted.insert(pid).second) {
+    return;
+  }
+  const auto startOf = [](DWORD id) -> std::optional<ULONGLONG> {
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (process == nullptr) {
+      return std::nullopt;
+    }
+    FILETIME created{}, exited{}, kernel{}, user{};
+    const bool read = GetProcessTimes(process, &created, &exited, &kernel, &user) != 0;
+    CloseHandle(process);
+    return read ? std::optional<ULONGLONG>((static_cast<ULONGLONG>(created.dwHighDateTime) << 32) | created.dwLowDateTime) : std::nullopt;
+  };
+  DWORD parent = 0;
+  std::wstring parentName = L"?";
+  std::map<DWORD, std::wstring> names;
+  if (const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); snapshot != INVALID_HANDLE_VALUE) {
+    PROCESSENTRY32W entry{sizeof(entry)};
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+      names[entry.th32ProcessID] = entry.szExeFile;
+      if (entry.th32ProcessID == pid) {
+        parent = entry.th32ParentProcessID;
+      }
+    }
+    CloseHandle(snapshot);
+  }
+  if (const auto found = names.find(parent); found != names.end()) {
+    parentName = found->second;
+  }
+  const auto started = startOf(pid);
+  const auto ours = startOf(GetCurrentProcessId());
+  const std::string when = started && ours ? format("started %.1f s %s this app", std::abs(static_cast<double>(*started) - static_cast<double>(*ours)) / 1e7,
+                                                    *started >= *ours ? "after" : "before")
+                                           : std::string("start time unreadable");
+  std::printf("SELF_TEST_NOTE another process's window came over the app or took the foreground: %s, pid %lu, %s, parent pid %lu (%s)\n",
+              windowDescription(window).c_str(), static_cast<unsigned long>(pid), when.c_str(), static_cast<unsigned long>(parent),
+              winrt::to_string(parentName).c_str());
+  std::fflush(stdout);
 }
 
 /** One frame of a synthetic touch contact. */
@@ -2301,6 +2357,13 @@ private:
     const HWND window = AppHost::rootWindow()->native().hwnd;
     for (const auto& point : script.points) {
       if (!pointReachesWindow(point, window)) {
+        // Another app's window that came up over this one (a console window a runner opened, say): the app comes back to
+        // the front once, and the input goes ahead if nothing covers it then.
+        const HWND over = WindowFromPoint(point);
+        noteOtherWindow(over);
+        if (otherProcessWindow(over) && bringToFront() && pointReachesWindow(point, window)) {
+          continue;
+        }
         done({Injection::Outcome::Covered, "the window is covered there (by " + windowDescription(WindowFromPoint(point)) + "), so no pointer input was injected", {}});
         return;
       }
@@ -2320,6 +2383,7 @@ private:
     auto& frame = script->frames[index];
     for (const auto& info : frame) {
       if (!pointReachesWindow(framePoint(info), window)) {
+        noteOtherWindow(WindowFromPoint(framePoint(info)));
         // Covered since the script began: lift what is down (the input goes to the window that took the press) and stop.
         auto lift = liftFrame(script->frames[index - 1]);
         InjectSyntheticPointerInput(device, lift.data(), static_cast<UINT32>(lift.size()));
@@ -2359,6 +2423,7 @@ private:
       SetForegroundWindow(window);
     }
     if (GetForegroundWindow() != window) {
+      noteOtherWindow(GetForegroundWindow());
       done({Injection::Outcome::Covered, "the app's window is not in the foreground (" + windowDescription(GetForegroundWindow()) + " is), so no mouse input was sent", {}});
       return;
     }
@@ -2422,7 +2487,17 @@ private:
       return;
     }
     if (!pointReachesProcess(frame.point)) {
+      noteOtherWindow(WindowFromPoint(frame.point));
       finish(Injection::Outcome::Covered, format("another app's window is under the pointer at mouse frame %zu, so no more input was sent", index));
+      return;
+    }
+    // Another app's window that took the foreground since the last frame (a console window a runner opened, say) took
+    // the mouse capture with it: a press the app held was cancelled, and what the app saw is no longer this input's. A
+    // window of this process (a check's own popup) does not count.
+    if (index > 0 && otherProcessWindow(GetForegroundWindow())) {
+      noteOtherWindow(GetForegroundWindow());
+      finish(Injection::Outcome::Covered, format("another app's window took the foreground (%s) before mouse frame %zu, so no more input was sent",
+                                                 windowDescription(GetForegroundWindow()).c_str(), index));
       return;
     }
     if (!mouseInput(frame.point, frame.buttons, frame.wheel)) {
@@ -7287,6 +7362,21 @@ private:
     }
 
     /** The notches that moved the rows by other than most did: each with what the list decided during it. */
+    /** How many wheel inputs the list saw during each notch (its "user scrolled toward ..." lines): the test sends one. */
+    std::vector<size_t> wheelInputs() const {
+      std::vector<size_t> counts;
+      for (const auto& lines : notches) {
+        size_t count = 0;
+        for (const auto& line : lines) {
+          if (line.rfind("user scrolled toward", 0) == 0) {
+            ++count;
+          }
+        }
+        counts.push_back(count);
+      }
+      return counts;
+    }
+
     std::string odd(const std::vector<double>& moves) const {
       std::map<long long, int> counts;
       for (const double move : moves) {
@@ -9333,6 +9423,27 @@ private:
               if (wheeled != Wheeled::NotSent) {
                 double spread = 0;
                 const std::string text = movesText(*moves, spread);
+                // A notch in which the list saw a wheel input the test did not send (seen once on the ARM64 runner: the
+                // ScrollViewer ended that notch's motion short, and the next notch only finished it, the two moving one
+                // notch's distance between them) is left out, with the notch after it. A fold or a snapshot that cut a
+                // notch short brings no input: those notches are compared, and the spread still has to stay within a point.
+                const auto inputs = log->wheelInputs();
+                std::vector<double> compared;
+                std::string unsent;
+                size_t unsentNotches = 0;
+                for (size_t index = 0; index < moves->size(); ++index) {
+                  const bool more = index < inputs.size() && inputs[index] > 1;
+                  const bool afterMore = index > 0 && index - 1 < inputs.size() && inputs[index - 1] > 1;
+                  if (more) {
+                    ++unsentNotches;
+                    unsent += format("notch %zu (%zu wheel inputs) ", index, inputs[index]);
+                  }
+                  if (!more && !afterMore) {
+                    compared.push_back((*moves)[index]);
+                  }
+                }
+                double comparedSpread = 0;
+                movesText(compared, comparedSpread);
                 if (log->print) {
                   for (size_t index = 0; index < log->notches.size(); ++index) {
                     for (const auto& line : log->notches[index]) {
@@ -9342,11 +9453,13 @@ private:
                   fflush(stdout);
                 }
                 record(name,
-                       shown && middle && wheeled == Wheeled::Reached && moves->size() >= 5 && spread <= 1 && moves->front() > 10 &&
-                           after.shiftsFolded > before.shiftsFolded && (!snapshots || after.shiftsKept > before.shiftsKept),
+                       shown && middle && wheeled == Wheeled::Reached && compared.size() >= 5 && comparedSpread <= 1 && compared.front() > 10 &&
+                           unsentNotches <= 2 && after.shiftsFolded > before.shiftsFolded && (!snapshots || after.shiftsKept > before.shiftsKept),
                        format("%zu notches, a row in view moved by (points): ", moves->size()) + text +
-                           format("; spread %.1f; %zu folds, %zu at the start, %zu undone (the wheel dropped their scroll), %zu snapshots kept the shift; ",
-                                  spread, after.shiftsFolded - before.shiftsFolded, after.foldsAtStart - before.foldsAtStart,
+                           format("; spread %.1f over the %zu notches compared (%.1f over all)", comparedSpread, compared.size(), spread) +
+                           (unsentNotches > 0 ? "; left out with the notch after each, a wheel input the test did not send: " + unsent : std::string()) +
+                           format("; %zu folds, %zu at the start, %zu undone (the wheel dropped their scroll), %zu snapshots kept the shift; ",
+                                  after.shiftsFolded - before.shiftsFolded, after.foldsAtStart - before.foldsAtStart,
                                   after.foldsUndone - before.foldsUndone, after.shiftsKept - before.shiftsKept) +
                            (log->slowFrames > 0 ? format("each frame slowed by %d ms; ", log->slowFrames) : std::string()) +
                            (log->busyMs > 0 ? format("the UI thread busy %d ms of every 16; ", log->busyMs) : std::string()) + log->odd(*moves) +
