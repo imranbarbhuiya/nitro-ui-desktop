@@ -353,6 +353,9 @@ void SheetHost::setOptions(const SheetOptions& options) {
       _drag.reset();
       _handle.ReleasePointerCaptures();
       _header.ReleasePointerCaptures();
+      // Dragged below the lowest detent, the whole sheet was moved down: it goes back up (finishSettling clears that
+      // only for a settle).
+      _sheet.Translation({0, 0, 0});
     }
     finishSettling();
   }
@@ -398,9 +401,16 @@ void SheetHost::updateResizeStatus() {
       index = candidate;
     }
   }
-  const std::wstring status = detents.size() < 2 ? std::wstring()
-                                                 : L"Height " + std::to_wstring(index + 1) + L" of " + std::to_wstring(detents.size());
-  mux::Automation::AutomationProperties::SetItemStatus(_resize, winrt::hstring(status));
+  const winrt::hstring status{detents.size() < 2 ? std::wstring() : L"Height " + std::to_wstring(index + 1) + L" of " + std::to_wstring(detents.size())};
+  const auto previous = mux::Automation::AutomationProperties::GetItemStatus(_resize);
+  if (previous == status) {
+    return;
+  }
+  mux::Automation::AutomationProperties::SetItemStatus(_resize, status);
+  // Narrator, on the button, says the new height.
+  if (auto peer = mux::Automation::Peers::FrameworkElementAutomationPeer::FromElement(_resize)) {
+    peer.RaisePropertyChangedEvent(mux::Automation::AutomationElementIdentifiers::ItemStatusProperty(), winrt::box_value(previous), winrt::box_value(status));
+  }
 }
 
 std::shared_ptr<SheetHost> SheetHost::topmostOf(const mux::UIElement& element) {

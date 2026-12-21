@@ -4731,8 +4731,79 @@ private:
       const bool lowest = sheet->currentDetent() == 0.6 && std::abs(sheet->sheetElement().Height() - sheet->heightFor(0.6)) < 0.5;
       record(name, open && kept && lowest,
              "opened at " + opened + "; a new initial detent 1: " + afterInitial + "; detents 0.6 and 1: " + at() + waited(open));
-      // The completion holds the sheet until it ran: nothing else here does.
-      sheet->close(false, [sheet, done] { done(); });
+      checkSheetOptionsMidDrag(sheet, fewer, done);
+    });
+  }
+
+  /**
+   New detents set while the sheet is dragged below its lowest one, where the whole sheet moves down under the finger:
+   the drag ends, and the sheet goes back up, at the new lowest detent.
+   */
+  void checkSheetOptionsMidDrag(std::shared_ptr<SheetHost> sheet, margelo::nitro::renderer::SheetOptions options, Done done) {
+    const std::string name = "sheet: new detents set mid-drag, with the sheet dragged below its lowest detent, end the drag and put the whole sheet back up";
+    // 8 frames down 80 points, then held 15 frames: the detents change while it is held.
+    struct Seen {
+      bool changed = false;
+      bool dragging = false;
+      double movedDown = 0;
+      bool draggingAfter = true;
+      double movedAfter = -1;
+      double height = 0;
+      int firstDragging = -1;
+      int lastDragging = -1;
+    };
+    auto seen = std::make_shared<Seen>();
+    auto next = options;
+    next.detents = {0.5, 1};
+    // Once the sheet is laid out at the last options' lowest detent (its handle moved up with it), and not settling.
+    const double lowest = sheet->heightFor(options.detents.front());
+    waitUntil([sheet, lowest] { return !sheet->dragging() && std::abs(sheet->sheetElement().ActualHeight() - lowest) < 0.5; }, [this, done, name, sheet, seen, next](bool) {
+      const auto handle = sheet->dragHandle();
+      const HWND window = AppHost::rootWindow()->native().hwnd;
+      const POINT from = screenPoint(handle, window, {static_cast<float>(handle.ActualWidth() / 2), 10.0f});
+      const POINT to = screenPoint(handle, window, {static_cast<float>(handle.ActualWidth() / 2), 90.0f});
+      const std::string under = hitAt(handle, static_cast<float>(handle.ActualWidth() / 2), 10.0f);
+      inject(
+          pointerScript(PT_TOUCH, {from}, {to.x - from.x, to.y - from.y}, 0, 8, false, 15),
+          [this, done, name, sheet, seen, under](Injection injection) {
+            const auto finish = [sheet, done] {
+              // The completion holds the sheet until it ran: nothing else here does.
+              sheet->close(false, [sheet, done] { done(); });
+            };
+            if (injection.outcome == Injection::Outcome::Covered && !seen->changed) {
+              skip(name, injection.detail);
+              finish();
+              return;
+            }
+            record(name,
+                   injection.outcome == Injection::Outcome::Injected && seen->changed && seen->dragging && seen->movedDown > 40 && !seen->draggingAfter &&
+                       seen->movedAfter == 0 && sheet->currentDetent() == 0.5 && std::abs(seen->height - sheet->heightFor(0.5)) < 0.5 &&
+                       sheet->sheetElement().Translation().y == 0,
+                   format("held %.1f points below the lowest detent (%s); after detents 0.5 and 1: %s, %.1f points down, detent %.2f, %.1f points high "
+                          "(detent 0.5: %.1f); once let go: %.1f down",
+                          seen->movedDown, seen->dragging ? "dragging" : "NOT dragging", seen->draggingAfter ? "still dragging" : "not dragging",
+                          seen->movedAfter, sheet->currentDetent().value_or(NAN), seen->height, sheet->heightFor(0.5),
+                          sheet->sheetElement().Translation().y) +
+                       (seen->dragging ? "" : format("; dragging from frame %d to %d; under the press:", seen->firstDragging, seen->lastDragging) + under) +
+                       (injection.detail.empty() ? "" : "; " + injection.detail));
+            finish();
+          },
+          [sheet, seen, next](size_t sent) {
+            if (!seen->changed && sheet->dragging()) {
+              seen->firstDragging = seen->firstDragging < 0 ? static_cast<int>(sent) : seen->firstDragging;
+              seen->lastDragging = static_cast<int>(sent);
+            }
+            if (seen->changed || sent < 12) {
+              return;
+            }
+            seen->changed = true;
+            seen->dragging = sheet->dragging();
+            seen->movedDown = sheet->sheetElement().Translation().y;
+            sheet->setOptions(next);
+            seen->draggingAfter = sheet->dragging();
+            seen->movedAfter = sheet->sheetElement().Translation().y;
+            seen->height = sheet->sheetElement().Height();
+          });
     });
   }
 
@@ -6341,13 +6412,17 @@ private:
 
   /** The topmost elements XAML hit-tests at `fx`, `fy` of the view, for a detail. */
   static std::string hitAt(WinView& view, double fx, double fy) {
+    return hitAt(view.native().element, static_cast<float>(view.frame().width * fx), static_cast<float>(view.frame().height * fy));
+  }
+
+  /** The topmost elements XAML hit-tests at `x`, `y` points into `element`, for a detail. */
+  static std::string hitAt(const winrt::Microsoft::UI::Xaml::UIElement& element, float x, float y) {
     namespace mux = winrt::Microsoft::UI::Xaml;
-    const auto element = view.native().element;
     const auto root = element.XamlRoot() == nullptr ? nullptr : element.XamlRoot().Content();
     if (root == nullptr) {
       return "no root";
     }
-    const auto point = element.TransformToVisual(nullptr).TransformPoint({static_cast<float>(view.frame().width * fx), static_cast<float>(view.frame().height * fy)});
+    const auto point = element.TransformToVisual(nullptr).TransformPoint({x, y});
     std::string text = " hit:";
     int count = 0;
     for (const auto& hit : mux::Media::VisualTreeHelper::FindElementsInHostCoordinates(point, root)) {
