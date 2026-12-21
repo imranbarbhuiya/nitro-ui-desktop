@@ -3,8 +3,6 @@
 #include "NativeElement.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUIRenderer/HybridContainerView.hpp>
-#include <winrt/Microsoft.UI.Composition.h>
-#include <winrt/Microsoft.UI.Xaml.Hosting.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -13,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -26,6 +25,8 @@ namespace {
   std::atomic<size_t> liveContents{0};
   std::atomic<size_t> reportedErrors{0};
   size_t bitmapsDrawn = 0;
+  /** Set by the self-test: drawing a shadow throws, as running out of memory would. UI thread. */
+  bool failDraws = false;
   size_t bitmapsShared = 0;
 
   /**
@@ -109,16 +110,22 @@ namespace {
   }
 
   /**
-   A canvas of images showing pieces of a bitmap: the runs of columns and rows it keeps are shown at their pixels, the
-   stretched ones stretched along the axis they run along. A change of size moves and stretches the images and draws
-   nothing. The images sit on whole pixels, so they meet without a seam; they are made when first needed.
-   */
-  /**
    The most pixels a transformed view's shadow is joined into one image with. Past it (a huge spread, say) the pieces
    stay, and a hairline can show where they meet while the view is transformed.
    */
   constexpr uint64_t kMaxJoinedPixels = 8 * 1024 * 1024;
 
+  /**
+   How long a view's transform and size must stay as they are before its shadow goes back to its pieces (transform) or
+   is joined again (size): a drag or a spring that passes whole pixels, or a resize, does not join it again each step.
+   */
+  constexpr auto kSettle = std::chrono::milliseconds(100);
+
+  /**
+   A canvas of images showing pieces of a bitmap: the runs of columns and rows it keeps are shown at their pixels, the
+   stretched ones stretched along the axis they run along. A change of size moves and stretches the images and draws
+   nothing. The images sit on whole pixels, so they meet without a seam; they are made when first needed.
+   */
   struct Shown {
     mux::Controls::Canvas holder{nullptr};
     std::vector<mux::Controls::Image> images;
@@ -129,9 +136,12 @@ namespace {
      */
     mux::Controls::Image whole{nullptr};
     media::Imaging::WriteableBitmap wholeBitmap{nullptr};
+    /** The size `wholeBitmap` was joined for, and one it could not be joined for (out of memory). */
+    std::optional<std::pair<double, double>> wholeFor;
+    std::optional<std::pair<double, double>> joinFailedFor;
     /** What the images were last laid out for, to skip laying them out again when only the view's position changed. */
     std::optional<std::pair<double, double>> placedFor;
-    bool placedTransformed = false;
+    bool placedJoined = false;
     winrt::Windows::Foundation::Rect placed{};
 
     Shown() {
@@ -158,6 +168,7 @@ namespace {
       }
       pieces = std::move(shown);
       placedFor.reset();
+      joinFailedFor.reset();
       dropWhole();
       const size_t count = pieces == nullptr ? 0 : pieces->sources.size();
       while (images.size() < count) {
@@ -183,6 +194,7 @@ namespace {
         return;
       }
       wholeBitmap = nullptr;
+      wholeFor.reset();
       whole.Source(nullptr);
       whole.Visibility(mux::Visibility::Collapsed);
     }
@@ -227,17 +239,15 @@ namespace {
     }
 
     /**
-     Lays the images out for a box `dw` by `dh` points larger than the plan's, as one image if `transformed`, and returns
-     the rect to arrange the holder in, in points from the box's top left corner.
+     Lays the images out for a box `dw` by `dh` points larger than the plan's, and returns the rect to arrange the holder
+     in, in points from the box's top left corner. As one image if `joined`: the one joined for this size, or a new one if
+     `rejoin`; otherwise (resizing) as the pieces until it may be joined again.
      */
-    winrt::Windows::Foundation::Rect place(double dw, double dh, bool transformed) {
+    winrt::Windows::Foundation::Rect place(double dw, double dh, bool joined, bool rejoin) {
       if (pieces == nullptr) {
         return {};
       }
-      const bool sliced = pieces->sources.size() > 1;
-      if (placedFor == std::pair{dw, dh} && placedTransformed == transformed) {
-        return placed;
-      }
+      const std::pair size{dw, dh};
       const double scale = pieces->scale;
       const auto lengths = [&](const std::vector<shadows::Segment>& segments, double grow) {
         std::vector<uint32_t> result;
@@ -271,14 +281,27 @@ namespace {
       for (const uint32_t height : heights) {
         totalHeight += height;
       }
-      const bool joined = transformed && sliced && totalWidth > 0 && totalHeight > 0 &&
-                          static_cast<uint64_t>(totalWidth) * totalHeight <= kMaxJoinedPixels;
+      const bool current = wholeBitmap != nullptr && wholeFor == size;
+      joined = joined && pieces->sources.size() > 1 && totalWidth > 0 && totalHeight > 0 &&
+               static_cast<uint64_t>(totalWidth) * totalHeight <= kMaxJoinedPixels && (current || (rejoin && joinFailedFor != size));
+      if (placedFor == size && placedJoined == joined) {
+        return placed;
+      }
+      if (joined && !current) {
+        try {
+          wholeBitmap = join(widths, heights, totalWidth, totalHeight);
+          wholeFor = size;
+        } catch (...) {
+          // Out of memory, say: the pieces show it, with a hairline where they meet, until the size changes.
+          joinFailedFor = size;
+          joined = false;
+        }
+      }
       if (joined) {
         if (whole == nullptr) {
           whole = makeImage();
           holder.Children().Append(whole);
         }
-        wholeBitmap = join(widths, heights, totalWidth, totalHeight);
         whole.Source(wholeBitmap);
         whole.Visibility(mux::Visibility::Visible);
         mux::Controls::Canvas::SetLeft(whole, 0);
@@ -299,8 +322,8 @@ namespace {
           image.Height(std::max(0.0, ys[row + 1] - ys[row]));
         }
       }
-      placedFor = std::pair{dw, dh};
-      placedTransformed = transformed;
+      placedFor = size;
+      placedJoined = joined;
       placed = {static_cast<float>(pieces->left), static_cast<float>(pieces->top), static_cast<float>(xs.back()), static_cast<float>(ys.back())};
       return placed;
     }
@@ -320,11 +343,16 @@ namespace {
     std::optional<shadows::Plan> drawnFor;
     /** The outset bitmap's size in pixels when it was last drawn. */
     uint32_t outsetPixels = 0;
+    /** Arranges the shadows again once the view's transform or size settled (kSettle). */
+    winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer settle{nullptr};
 
     ShadowContent() {
       ++liveContents;
     }
     ~ShadowContent() {
+      if (settle != nullptr) {
+        settle.Stop();
+      }
       if (content != nullptr) {
         // Like the outer panel at release: a child view that outlives this one can join another parent.
         content.Children().Clear();
@@ -441,6 +469,9 @@ void HybridContainerView::frameChanged() {
   // A move alone changes nothing the shadows depend on; a new size is arranged anyway.
   if (shadowContent(native()) != nullptr && (frame().width != _shadowSize.first || frame().height != _shadowSize.second)) {
     _shadowSize = {frame().width, frame().height};
+    const auto now = std::chrono::steady_clock::now();
+    _resizedAgain = now - _lastResized < kSettle;
+    _lastResized = now;
     shadowsChanged();
   }
 }
@@ -591,6 +622,9 @@ void HybridContainerView::drawShadows() {
     if (!plan.has_value()) {
       return nullptr;
     }
+    if (failDraws) {
+      throw std::runtime_error("Drawing a box shadow failed (the self-test's forced failure).");
+    }
     if (auto shared = findShared(*plan, inset); shared != nullptr) {
       ++bitmapsShared;
       return shared;
@@ -618,9 +652,8 @@ void HybridContainerView::drawShadows() {
     state->inset.show(piecesFor(true));
   } catch (...) {
     // Not drawn at all (out of memory, say): the view is left without its shadows until what they depend on changes.
+    // The plan stays drawn: drawing again in each arrange pass would fail again, and could keep layout from settling.
     failed = std::current_exception();
-    state->drawn = false;
-    state->drawnFor.reset();
     state->outset.show(nullptr);
     state->inset.show(nullptr);
   }
@@ -643,9 +676,42 @@ void HybridContainerView::placeShadows() {
   }
   const double dw = state->drawnFor.has_value() ? frame().width - state->drawnFor->width : 0;
   const double dh = state->drawnFor.has_value() ? frame().height - state->drawnFor->height : 0;
+  // Transformed, or until it has not been for kSettle, the shadow shows as one image; while the size keeps changing (a
+  // second change within kSettle of the one before), as its pieces, joined again once the size settled. A single new
+  // size is joined at once.
+  using Clock = std::chrono::steady_clock;
+  const auto now = Clock::now();
   const bool transformed = isTransformed();
-  const auto outset = state->outset.place(dw, dh, transformed);
-  const auto inset = state->inset.place(dw, dh, transformed);
+  if (transformed) {
+    _lastTransformed = now;
+  }
+  const bool joined = transformed || now - _lastTransformed < kSettle;
+  const bool resizing = _resizedAgain && now - _lastResized < kSettle;
+  const auto outset = state->outset.place(dw, dh, joined, !resizing);
+  const auto inset = state->inset.place(dw, dh, joined, !resizing);
+  std::optional<Clock::time_point> revisit;
+  if (joined && !transformed) {
+    revisit = _lastTransformed + kSettle;
+  }
+  if (joined && resizing) {
+    revisit = std::max(revisit.value_or(now), _lastResized + kSettle);
+  }
+  if (revisit.has_value()) {
+    if (state->settle == nullptr) {
+      state->settle = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
+      state->settle.IsRepeating(false);
+      std::weak_ptr<WinView> weak = sharedView();
+      state->settle.Tick([weak](auto&&, auto&&) {
+        if (const auto view = std::dynamic_pointer_cast<HybridContainerView>(weak.lock())) {
+          view->shadowsChanged();
+        }
+      });
+    }
+    state->settle.Stop();
+    const auto wait = std::max<Clock::duration>(std::chrono::milliseconds(1), *revisit - now + std::chrono::milliseconds(1));
+    state->settle.Interval(std::chrono::duration_cast<winrt::Windows::Foundation::TimeSpan>(wait));
+    state->settle.Start();
+  }
   // Called as the outer panel arranges: it arranges its layers next, the content panel among them.
   winrt::get_self<Panel>(native().panel)->layers.front().rect = outset;
   if (auto& insetLayer = winrt::get_self<Panel>(state->content)->layers.front(); insetLayer.rect != inset) {
@@ -657,6 +723,10 @@ void HybridContainerView::placeShadows() {
 uint32_t HybridContainerView::outsetShadowPixels() const {
   auto* state = static_cast<ShadowContent*>(_native->shadows.get());
   return state == nullptr ? 0 : state->outsetPixels;
+}
+
+void HybridContainerView::failShadowDrawsForTesting(bool fail) {
+  failDraws = fail;
 }
 
 bool HybridContainerView::shadowShownJoined() const {

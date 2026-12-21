@@ -1,6 +1,7 @@
 #pragma once
 #include <NitroUIRenderer/HybridContainerViewStub.hpp>
 #include <NitroUIRenderer/WinView.hpp>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -68,6 +69,8 @@ public:
   static std::pair<uint32_t, uint32_t> shadowCanvasPixels(double width, double height, double scale, bool blurred);
   /** Whether the outset shadow shows as one image joined from its pieces (the view is transformed). */
   bool shadowShownJoined() const;
+  /** While set, drawing a shadow throws, as running out of memory would. UI thread. */
+  static void failShadowDrawsForTesting(bool fail);
   /** Containers whose box shadow XAML is alive: released with the view, on the UI thread. Any thread. */
   static size_t liveShadowContents();
   /** Shadows that failed to draw and were reported, in all views. Any thread. */
@@ -103,6 +106,13 @@ private:
   bool _shadowErrorReported = false;
   /** The size the shadows were last asked to follow. */
   std::pair<double, double> _shadowSize{-1, -1};
+  /**
+   When the view was last transformed (isTransformed), when its size last changed, and whether that change followed
+   another within the time the shadows wait for it to settle (a live resize, not a single new size).
+   */
+  std::chrono::steady_clock::time_point _lastTransformed{};
+  std::chrono::steady_clock::time_point _lastResized{};
+  bool _resizedAgain = false;
   size_t _shadowDraws = 0;
   double _shadowDrawMs = 0;
   double _longestShadowDrawMs = 0;

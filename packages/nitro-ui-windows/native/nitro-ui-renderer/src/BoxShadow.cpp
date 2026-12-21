@@ -179,7 +179,9 @@ namespace {
       const double start = cut.start - shift;
       const double end = start + cut.length - cut.removed;
       shift += cut.removed;
-      if (end <= origin + 1e-9) {
+      // Before the bitmap, or ending inside its first pixel: `origin` is rounded down to a whole pixel, so a stretch that
+      // ends where the bitmap's shapes begin can end a part of a pixel past it. The bitmap still starts after it.
+      if ((end - origin) * scale < 1 - 1e-6) {
         realOrigin += cut.removed;
         continue;
       }
