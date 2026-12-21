@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 265 `works`, 31 `Windows equivalent`, 0 `missing`, 11 `partial`, 18 `no-op by design`.
+Totals: 265 `works`, 32 `Windows equivalent`, 0 `missing`, 10 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -165,9 +165,9 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `NavigationScreen` | `tabBarImage` | `Windows equivalent` | Shown before the tab's title (an `ImageIcon` in its `SelectorBarItem`), at its size in points, made smaller to fit 16 points (Windows' icon size in tab bars, which keeps the bar's height) with its aspect kept; a loader's image once it has loaded (the icon it had stays until then). In the image's own colors: iOS tints a tab image as a template |
 | `NavigationScreen` | `tabBarSFSymbol` | `no-op by design` | iOS-only |
 | `NavigationScreen` | `tabBarBadge` | `Windows equivalent` | Shown after the tab title, as `Title (badge)` |
-| `NavigationScreen` | `sheetAllowedDetents` | `partial` | The sheet opens at the initial detent's height (a fraction of the window's, at most the window's less 24 points) and follows the window's size; it cannot be dragged to another detent |
+| `NavigationScreen` | `sheetAllowedDetents` | `Windows equivalent` | The sheet opens at the initial detent's height (a fraction of the window's, at least 120 points and at most the window's less 24) and follows the window's size. With two or more detents, a drag of its top (a 20-point strip with the grabber, and the header but its Close button; mouse, touch or pen) resizes it, up past the highest detent by a third of the way, and it settles in 0.25 s at the detent nearest where its speed would carry it. A drag let go of below 0.6 of the lowest detent's height, or a flick down from below the lowest, settles back and asks to dismiss, as a swipe down does on iOS. No keyboard resize |
 | `NavigationScreen` | `sheetInitialDetentIndex` | `works` | The detent the sheet opens at; `-1` (`'last'`) is the highest, and an index out of range the lowest, as macOS falls back |
-| `NavigationScreen` | `sheetGrabberVisible` | `Windows equivalent` | Shows a grabber at the sheet's top edge; it shows the sheet can be dismissed but does not drag (the sheet has no detents to drag between) |
+| `NavigationScreen` | `sheetGrabberVisible` | `Windows equivalent` | Shows a grabber at the sheet's top edge. With detents to move between, it sits in the strip that drags the sheet (`sheetAllowedDetents`); without them, it only shows the sheet can be dismissed |
 | `NavigationScreen` | `sheetCornerRadius` | `works` | The sheet's top corners' radius; unset, the system's overlay corner radius. Capped as a view's is, at half the sheet's shorter side (less half its 1-point border), at every size the sheet takes |
 | `NavigationSharedElement` | `constructor` | `works` | A container around the view that moves; a hidden one does not take part |
 | `NavigationSharedElement` | `sharedElementId` | `works` | Matched against the pushed or popped screen's `sharedElementId` |

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "WinUI.hpp"
+#include <winrt/Microsoft.UI.Composition.h>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -19,11 +20,16 @@ struct SheetOptions {
   bool headerShown = false;
   /** The header's title and Close button color (`0xRRGGBBAA`), or the system's. */
   std::optional<double> headerTint;
-  /** The sheet's height as a fraction of the window's (iOS detents), or the large detent. */
+  /** The height the sheet opens at, as a fraction of the window's (iOS detents), or the large detent. */
   std::optional<double> detent;
   bool grabberVisible = false;
   /** The top corners' radius in points, or the system's. */
   std::optional<double> cornerRadius;
+  /**
+   Every height the user can drag the sheet to, as fractions of the window's, lowest first. With two or more, dragging
+   the sheet's top (its grabber strip and header) moves it between them, and down past the lowest asks to dismiss.
+   */
+  std::vector<double> detents;
 };
 
 /**
@@ -63,6 +69,19 @@ public:
   /** The content area's size in points. */
   std::pair<double, double> contentSize() const;
   mux::FrameworkElement sheetElement() const;
+  /** The topmost open sheet (not closing) of the window `element` is shown in, or null. For tests. */
+  static std::shared_ptr<SheetHost> topmostOf(const mux::UIElement& element);
+  /** The sheet's height for `fraction` of the window's: at least 120 points (or the window's height), at most the window's less the top gap. */
+  double heightFor(double fraction) const;
+  /** The strip at the sheet's top that holds its grabber, which a drag moves the sheet by. For tests. */
+  mux::FrameworkElement dragHandle() const;
+  /** The detent the sheet is at (a fraction of the window's height), and whether a drag or its settling runs. For tests. */
+  std::optional<double> currentDetent() const {
+    return _detent;
+  }
+  bool dragging() const {
+    return _drag.has_value() || _settleTimer != nullptr;
+  }
 
   /** Asks the topmost open sheet in the window whose content grid is `host` to dismiss. Returns whether one is open. */
   static bool requestDismissTopmost(const mux::Controls::Grid& host);
@@ -87,11 +106,27 @@ public:
   static void finishClosing(const mux::UIElement& content);
 
 private:
+  struct DragEvents {
+    mux::UIElement::PointerPressed_revoker pressed;
+    mux::UIElement::PointerMoved_revoker moved;
+    mux::UIElement::PointerReleased_revoker released;
+    mux::UIElement::PointerCaptureLost_revoker lost;
+    mux::UIElement::PointerCanceled_revoker canceled;
+  };
+
   explicit SheetHost(mux::Controls::Grid host);
   void build();
   void layout();
   void applyOptions();
   void requestDismiss();
+  bool draggable() const;
+  void listenForDrags(const mux::UIElement& element, DragEvents& events);
+  void dragStarted(const mux::UIElement& source, const mux::Input::PointerRoutedEventArgs& args);
+  void dragMoved(const mux::Input::PointerRoutedEventArgs& args);
+  void dragEnded(bool cancelled);
+  /** Moves the sheet from `from` points tall to `detent`'s height, animated unless Windows' animation effects are off. */
+  void settle(double from, double detent);
+  void finishSettling();
   void startTransition(bool opening, bool animated, std::function<void()> done);
   void finishTransition();
   void removeOverlay();
@@ -108,6 +143,7 @@ private:
   mux::Controls::Grid _overlay{nullptr};
   mux::Controls::Border _dim{nullptr};
   mux::Controls::Grid _sheet{nullptr};
+  mux::Controls::Grid _handle{nullptr};
   mux::Controls::Border _grabber{nullptr};
   mux::Controls::Grid _header{nullptr};
   mux::Controls::TextBlock _title{nullptr};
@@ -128,6 +164,25 @@ private:
   SizeHandler _onSize;
   std::function<void()> _onDismissRequest;
   SheetOptions _options;
+  /** The detent the sheet is at: the one it opened at, or the one the user dragged it to. */
+  std::optional<double> _detent;
+  /** A drag of the sheet's top: its pointer, where it started (window points, the sheet's height) and its latest moves. */
+  struct Drag {
+    uint32_t pointer = 0;
+    double startY = 0;
+    double startHeight = 0;
+    double height = 0;
+    double lastY = 0;
+    double lastTime = 0;
+    double velocity = 0;
+  };
+  std::optional<Drag> _drag;
+  DragEvents _handleEvents;
+  DragEvents _headerEvents;
+  winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer _settleTimer{nullptr};
+  winrt::Microsoft::UI::Composition::CompositionAnimation _settleAnimation{nullptr};
+  /** The sheet's height while it settles: the drag's when it shrinks (it moves down, then takes its height), else the detent's. */
+  double _settleHeight = 0;
   bool _open = false;
   bool _closing = false;
   double _lastWidth = -1;

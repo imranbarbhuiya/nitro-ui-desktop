@@ -98,6 +98,8 @@ public:
   }
   /** The height a modal sheet opens at, as a fraction of the window's: the initial detent, or the large one. */
   std::optional<double> sheetDetent() const;
+  /** The heights a modal sheet can be dragged to, as fractions of the window's: the allowed detents, lowest first. */
+  std::vector<double> sheetDetents() const;
 
 private:
   void metadataChanged();

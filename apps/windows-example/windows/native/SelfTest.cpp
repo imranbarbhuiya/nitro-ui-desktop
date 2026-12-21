@@ -1096,6 +1096,7 @@ public:
         {"stackSharedElement", [this](Done done) { checkStackSharedElement(std::move(done)); }},
         {"stackSheet", [this](Done done) { checkStackSheet(std::move(done)); }},
         {"stackSheetLightDismiss", [this](Done done) { checkStackSheetLightDismiss(std::move(done)); }},
+        {"stackSheetDetents", [this](Done done) { checkStackSheetDetents(std::move(done)); }},
         {"sheetRadiusCap", [this](Done done) { checkSheetRadiusCap(std::move(done)); }},
         {"stackSheetsStacked", [this](Done done) { checkStackSheetsStacked(std::move(done)); }},
         {"stackFirstState", [this](Done done) { checkStackFirstState(std::move(done), 1); }},
@@ -2504,6 +2505,11 @@ private:
     return {{point, 0, {}}, {point, MOUSEEVENTF_LEFTDOWN, {}}, {point, 0, {}}, {point, MOUSEEVENTF_LEFTUP, {}}};
   }
   /** A press at `from`, `steps` moves to `to` and a release there. */
+  /** A touch from `from` to `to` over `steps` frames, lifted there at once. */
+  static PointerScript touchDragScript(POINT from, POINT to, int steps) {
+    return pointerScript(PT_TOUCH, {from}, {to.x - from.x, to.y - from.y}, 0, steps);
+  }
+
   static std::vector<MouseFrame> mouseDrag(POINT from, POINT to, int steps) {
     std::vector<MouseFrame> frames{{from, 0, {}}, {from, MOUSEEVENTF_LEFTDOWN, {}}};
     for (int step = 1; step <= steps; ++step) {
@@ -4034,6 +4040,74 @@ private:
                     });
                   });
       });
+    });
+  }
+
+  /**
+   The small sheet allows the detents 0.4 and 1 and opens at 0.4: a touch drag of its grabber strip moves it between
+   them, the nearest one to where it is let go of; a flick down from the lowest one dismisses it.
+   */
+  void checkStackSheetDetents(Done done) {
+    stackHome([this, done](bool home) {
+      actAndWait("stackSmallSheet", {}, [] { return routes() == "StackHome,SmallSheet" && SheetHost::openCount() == 1 && stackSettled(); },
+                 [this, done, home](bool open, std::string error) {
+                   auto sheet = SheetHost::topmostOf(AppHost::rootView()->native().element);
+                   if (!home || !open || sheet == nullptr) {
+                     record("stack: a drag of a sheet's grabber strip moves it between its detents", false, "the small sheet did not open: " + stackState() + error);
+                     done();
+                     return;
+                   }
+                   const auto sheetHeight = [sheet] { return sheet->sheetElement().Height(); };
+                   const double low = sheet->heightFor(0.4);
+                   const double high = sheet->heightFor(1);
+                   const auto handle = sheet->dragHandle();
+                   const bool opened = std::abs(sheetHeight() - low) < 0.5 && sheet->currentDetent() == 0.4 && handle.ActualHeight() == 20;
+                   const double contentLow = sheet->contentSize().second;
+                   // Points on the strip: its middle, and `up` points above it (below it for a negative `up`).
+                   const auto strip = [this, handle](double up) {
+                     return screenPoint(handle, AppHost::rootWindow()->native().hwnd, {static_cast<float>(handle.ActualWidth() / 2), static_cast<float>(10 - up)});
+                   };
+                   const std::string name = "stack: a drag up of a sheet's grabber strip moves it to its higher detent, and its content area grows with it";
+                   screenshot(WinContext::isDark() ? L"sheet-detent-low-dark.png" : L"sheet-detent-low-light.png", [this, done, sheet, sheetHeight, low, high, opened, contentLow, strip, name] {
+                     gestureStep(name, touchDragScript(strip(0), strip(high - low - 40), 12), done, [this, sheet, sheetHeight, low, high, opened, contentLow, strip, name](Done next) {
+                       waitUntil([sheet] { return !sheet->dragging(); }, [this, next, sheet, sheetHeight, low, high, opened, contentLow, strip, name](bool met) {
+                         const double grown = sheet->contentSize().second - contentLow;
+                         record(name, opened && met && sheet->currentDetent() == 1 && std::abs(sheetHeight() - high) < 0.5 && std::abs(grown - (high - low)) < 1,
+                                format("opened at %.1f points (detent 0.4: %.1f) %s; after the drag: detent %.2f, %.1f points (detent 1: %.1f), the content area %.1f points taller",
+                                       low, sheet->heightFor(0.4), opened ? "with a 20-point strip" : "not as expected", sheet->currentDetent().value_or(NAN), sheetHeight(), high, grown) +
+                                    waited(met));
+                         screenshot(WinContext::isDark() ? L"sheet-detent-high-dark.png" : L"sheet-detent-high-light.png", [this, next, sheet, sheetHeight, low, high, strip] {
+                           // A short drag down goes back up to where it was; one down to about the lower detent's height stays there.
+                           const std::string back = "stack: a short drag down of a sheet goes back to its detent, and one to about the lower detent moves it there";
+                           gestureStep(back, touchDragScript(strip(0), strip(-30), 6), next, [this, sheet, sheetHeight, low, high, strip, back](Done next) {
+                             waitUntil([sheet] { return !sheet->dragging(); }, [this, next, sheet, sheetHeight, low, high, strip, back](bool met) {
+                               const bool stayed = met && sheet->currentDetent() == 1 && std::abs(sheetHeight() - high) < 0.5;
+                               const double afterShort = sheetHeight();
+                               gestureStep(back, touchDragScript(strip(0), strip(-(high - low)), 12), next, [this, sheet, sheetHeight, low, strip, back, stayed, afterShort](Done next) {
+                                 waitUntil([sheet] { return !sheet->dragging(); }, [this, next, sheet, sheetHeight, low, strip, back, stayed, afterShort](bool met) {
+                                   record(back, stayed && met && sheet->currentDetent() == 0.4 && std::abs(sheetHeight() - low) < 0.5,
+                                          format("after 30 points down: %.1f points; after the long drag: detent %.2f, %.1f points (detent 0.4: %.1f)", afterShort,
+                                                 sheet->currentDetent().value_or(NAN), sheetHeight(), low) +
+                                              waited(met));
+                                   // A flick: 60 points down in 3 frames, let go at once, which its speed carries below 0.6 of the lowest
+                                   // detent's height: it asks to dismiss and the stack pops it. Short, so the touch stays clear of the
+                                   // window's bottom edge (which a taskbar can cover).
+                                   const std::string dismiss = "stack: a flick down of a sheet at its lowest detent dismisses it";
+                                   gestureStep(dismiss, touchDragScript(strip(0), strip(-60), 3), next, [this, dismiss](Done next) {
+                                     waitUntil(atHome, [this, next, dismiss](bool met) {
+                                       record(dismiss, met, stackState() + waited(met));
+                                       next();
+                                     });
+                                   });
+                                 });
+                               });
+                             });
+                           });
+                         });
+                       });
+                     });
+                   });
+                 });
     });
   }
 

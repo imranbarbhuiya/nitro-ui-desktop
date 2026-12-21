@@ -11,6 +11,7 @@
 #include <NitroUIRenderer/HandlerOwner.hpp>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 
 namespace margelo::nitro::navigation {
@@ -154,6 +155,20 @@ std::optional<double> HybridNavigationScreen::sheetDetent() const {
     return detents.front();
   }
   return detents[static_cast<size_t>(index)];
+}
+
+std::vector<double> HybridNavigationScreen::sheetDetents() const {
+  std::vector<double> detents;
+  if (_sheetAllowedDetents.has_value()) {
+    for (const double detent : *_sheetAllowedDetents) {
+      if (std::isfinite(detent) && detent > 0) {
+        detents.push_back(std::min(detent, 1.0));
+      }
+    }
+  }
+  std::sort(detents.begin(), detents.end());
+  detents.erase(std::unique(detents.begin(), detents.end()), detents.end());
+  return detents;
 }
 
 void HybridNavigationScreen::metadataChanged() {

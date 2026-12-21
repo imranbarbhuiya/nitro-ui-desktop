@@ -901,6 +901,7 @@ void HybridNavigationStack::updateModals() {
     const auto& screen = desired[index];
     renderer::SheetOptions options{screen->getTitle().value_or(""), screen->getHeaderShown(), screen->getHeaderTintColor(), screen->sheetDetent(),
                                    screen->getSheetGrabberVisible().value_or(false), screen->getSheetCornerRadius()};
+    options.detents = screen->sheetDetents();
     _modals[index].sheet->setOptions(options);
   }
   if (!SheetHost::inWindow(_native->element)) {
@@ -915,6 +916,7 @@ void HybridNavigationStack::updateModals() {
     }
     renderer::SheetOptions options{screen->getTitle().value_or(""), screen->getHeaderShown(), screen->getHeaderTintColor(), screen->sheetDetent(),
                                    screen->getSheetGrabberVisible().value_or(false), screen->getSheetCornerRadius()};
+    options.detents = screen->sheetDetents();
     sheet->setOptions(options);
     std::weak_ptr<HybridNavigationScreen> weakScreen = screen;
     sheet->setOnDismissRequest([weakStack, weakScreen] {
