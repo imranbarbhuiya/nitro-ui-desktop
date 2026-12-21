@@ -36,13 +36,22 @@ export const RUNTIME_PACKAGES = ['Microsoft.WindowsAppSDK.Foundation', 'Microsof
  */
 export const EXCLUDED_RUNTIME_FILES: ReadonlySet<string> = new Set(['deploymentagent.exe', 'pushnotificationslongrunningtask.proxystub.dll'])
 
-/** The C++ runtime DLLs the executable imports, copied app-local from Visual Studio's redistributable folder. */
+/**
+ * The C++ runtime DLLs a redist folder must have: those the executable and the Windows App Runtime import. `package`
+ * ships every DLL of the folder (with `vccorlib140.dll` and `vcruntime140_threads.dll`, say), so that whichever of them
+ * the app loads comes from its own folder.
+ */
 export const CRT_FILES = ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'concrt140.dll']
 
 /** The `CRT_FILES` a C++ runtime folder lacks, given its entries (names compared as Windows does, case aside). */
 export function missingCrtFiles(entries: Iterable<string>): string[] {
   const present = new Set([...entries].map((entry) => entry.toLowerCase()))
   return CRT_FILES.filter((file) => !present.has(file))
+}
+
+/** The DLLs of a C++ runtime redist folder, given its entries: what `package` ships, sorted. */
+export function crtDlls(entries: Iterable<string>): string[] {
+  return [...entries].filter((entry) => /\.dll$/i.test(entry)).sort()
 }
 
 export interface ActivatableClass {
@@ -376,6 +385,8 @@ interface PackagingTools {
   binDirectory: string
   /** The newest `Microsoft.VC*.CRT` folder of Visual Studio's redist (VC143 for 2022, VC145 for 2026). */
   crtDirectory: string
+  /** Its DLLs, all shipped. */
+  crtFiles: string[]
   tool(name: (typeof PACKAGING_TOOLS)[number]): string
 }
 
@@ -396,11 +407,13 @@ async function packagingTools(root: string): Promise<PackagingTools> {
   const crt = await crtDirectory(redist)
   if (crt === undefined) throw new Error(`Visual Studio's C++ runtime redistributable is missing: no Microsoft.VC*.CRT folder in ${win32.join(redist, 'x64')}. Run \`nitro-ui-windows doctor\`.`)
   // The app ships every one: one left out would be loaded from wherever Windows finds it, or not at all.
-  const missingCrt = missingCrtFiles(await readdir(crt))
+  const crtEntries = await readdir(crt)
+  const missingCrt = missingCrtFiles(crtEntries)
   if (missingCrt.length > 0) throw new Error(`${missingCrt.join(', ')} not found in ${crt}, Visual Studio's C++ runtime redistributable. Repair "C++ x64/x86 build tools" in the Visual Studio Installer.`)
   return {
     binDirectory: binDirectory,
     crtDirectory: crt,
+    crtFiles: crtDlls(crtEntries),
     tool: (name) => win32.join(binDirectory, name),
   }
 }
@@ -447,9 +460,9 @@ async function addRuntime(layout: string, tools: PackagingTools, options: { inde
     const core = join(webView2, 'runtimes', 'win-x64', 'native_uap', 'Microsoft.Web.WebView2.Core.dll')
     if (await fileExists(core)) await cp(core, join(layout, 'Microsoft.Web.WebView2.Core.dll'))
   }
-  // packagingTools has checked that the redist holds them all.
-  for (const file of CRT_FILES) await cp(join(tools.crtDirectory, file), join(layout, file))
-  await addLicenses(layout, packages, { folder: basename(tools.crtDirectory), files: CRT_FILES })
+  // packagingTools has checked that the redist holds all of CRT_FILES.
+  for (const file of tools.crtFiles) await cp(join(tools.crtDirectory, file), join(layout, file))
+  await addLicenses(layout, packages, { folder: basename(tools.crtDirectory), files: tools.crtFiles })
   return presentServers(servers, await readdir(layout))
 }
 

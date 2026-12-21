@@ -3,8 +3,9 @@
 // runtime's licences, and nothing the app wrote at run time. Its executable must reach a first frame with the runtime
 // from its own folder (NITRO_HOST runtime=self-contained); once it has, its modules are read, and the Windows App
 // Runtime, WinUI and the C++ runtime (vcruntime140, vcruntime140_1, msvcp140) must all come from the unpacked folder,
-// as must any other C++ runtime DLL it loaded, with no DLL from an installed Windows App Runtime. When an MSIX was made too, its manifest must register the
-// runtime's classes itself, with no dependency on the runtime's framework package.
+// as must every other Visual C++ runtime DLL it loaded (by name: vcruntime*, msvcp*, vccorlib*, concrt*), with no DLL
+// from an installed Windows App Runtime. When an MSIX was made too, its manifest must register the runtime's classes
+// itself, with no dependency on the runtime's framework package.
 //
 // Usage: bun scripts/checkPackage.ts [--require-no-runtime], with the output of `nitro-ui-windows package` (and of
 // `package --format msix` for the MSIX checks) in windows/dist. It needs only Bun and this file with windows/config.json:
@@ -16,9 +17,13 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 const NAME = 'NitroUIExample'
-// The C++ runtime DLLs `package` puts next to the app: CRT_FILES in nitro-ui-windows' src/packaging.ts (this script
-// imports nothing, so that CI can run it without installing the workspace).
+// The C++ runtime DLLs `package` requires in Visual Studio's redist and ships (with the redist's other DLLs):
+// CRT_FILES in nitro-ui-windows' src/packaging.ts (this script imports nothing, so that CI can run it without
+// installing the workspace).
 const CRT_FILES = ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'concrt140.dll']
+// Any Visual C++ runtime DLL, by name: vcruntime140*, msvcp140* (not Windows' own msvcp_win), vccorlib140, concrt140,
+// and those of any later version.
+const CRT_MODULE = /^(vcruntime|msvcp|vccorlib|concrt)\d[\w]*\.dll$/i
 const app = join(import.meta.dir, '..')
 const version = (JSON.parse(readFileSync(join(app, 'windows', 'config.json'), 'utf8')) as { version: string }).version
 const base = `${NAME}-${version}-x64`
@@ -121,9 +126,8 @@ try {
         errors.push(`the packaged app did not load ${file} from its own folder${elsewhere === undefined ? '' : ` (it loaded ${elsewhere})`}`)
       }
     }
-    // Those it loads besides (which it loads depends on what the app uses) must come from its folder too.
-    const crt = new Set(CRT_FILES)
-    for (const module of modules.filter((module) => crt.has(basename(module).toLowerCase()))) {
+    // Every C++ runtime DLL it loads (which ones depends on what the app uses) must come from its folder too.
+    for (const module of modules.filter((module) => CRT_MODULE.test(basename(module)))) {
       if (module.toLowerCase() !== join(folder, basename(module)).toLowerCase()) errors.push(`the packaged app loaded ${module}, not the copy in its own folder`)
     }
   }

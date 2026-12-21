@@ -9,6 +9,7 @@ import type { ResolvedWindowsConfig } from '../src/config'
 import {
   appxManifest,
   CRT_FILES,
+  crtDlls,
   isLicenseFile,
   missingCrtFiles,
   packageBaseName,
@@ -207,6 +208,10 @@ describe('C++ runtime', () => {
   test('ship every C++ runtime DLL the executable imports: a redist that lacks one stops the package', () => {
     expect(missingCrtFiles(CRT_FILES.map((file) => file.toUpperCase()))).toEqual([])
     expect(missingCrtFiles(['vccorlib140.dll', ...CRT_FILES.filter((file) => file !== 'msvcp140_2.dll' && file !== 'concrt140.dll')])).toEqual(['msvcp140_2.dll', 'concrt140.dll'])
+  })
+
+  test('ship every DLL of the redist folder, the C++/CX and threads runtimes included', () => {
+    expect(crtDlls([...CRT_FILES, 'vccorlib140.dll', 'vcruntime140_threads.dll', 'readme.txt'])).toEqual([...CRT_FILES, 'vccorlib140.dll', 'vcruntime140_threads.dll'].sort())
   })
 
   test("use the redist version Visual Studio names as its default, else the newest", () => {
