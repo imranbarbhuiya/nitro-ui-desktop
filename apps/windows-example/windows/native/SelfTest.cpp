@@ -3114,6 +3114,38 @@ private:
     auto* box = motionBox();
     return box == nullptr ? std::nan("") : box->native().element.Rotation();
   }
+  static std::string frameText(const Frame& frame) {
+    return format("(%.1f, %.1f) %.1fx%.1f", frame.x, frame.y, frame.width, frame.height);
+  }
+  static bool sameFrame(const Frame& a, const Frame& b, double tolerance = 0.75) {
+    return std::abs(a.x - b.x) <= tolerance && std::abs(a.y - b.y) <= tolerance && std::abs(a.width - b.width) <= tolerance &&
+           std::abs(a.height - b.height) <= tolerance;
+  }
+  /** XAML's own bounding box of `view` in the window: its corners through TransformToVisual (the values it ends up with). */
+  static Frame xamlFrameInWindow(WinView& view) {
+    const auto transform = view.native().element.TransformToVisual(nullptr);
+    const auto w = static_cast<float>(view.frame().width);
+    const auto h = static_cast<float>(view.frame().height);
+    float minX = INFINITY, minY = INFINITY, maxX = -INFINITY, maxY = -INFINITY;
+    for (const auto corner : {winrt::Windows::Foundation::Point{0, 0}, {w, 0}, {0, h}, {w, h}}) {
+      const auto point = transform.TransformPoint(corner);
+      minX = std::min(minX, point.X), maxX = std::max(maxX, point.X), minY = std::min(minY, point.Y), maxY = std::max(maxY, point.Y);
+    }
+    return Frame(minX, minY, maxX - minX, maxY - minY);
+  }
+  /** Where `view`'s top-left corner is in the window with no transform of its own: its parent's placement of its layout offset. */
+  static winrt::Windows::Foundation::Point layoutOrigin(WinView& view) {
+    const auto& element = view.native().element;
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    const auto parent = xaml::Media::VisualTreeHelper::GetParent(element).as<xaml::UIElement>();
+    const auto offset = element.ActualOffset();
+    return parent.TransformToVisual(nullptr).TransformPoint({offset.x, offset.y});
+  }
+  /** The frame in the window of a `width` x `height` box at `origin` (untransformed), scaled by `scale` around its center and moved by `x`, `y`. */
+  static Frame movedFrame(winrt::Windows::Foundation::Point origin, double width, double height, double x, double y, double scale) {
+    return Frame(origin.X + x + width / 2 * (1 - scale), origin.Y + y + height / 2 * (1 - scale), width * scale, height * scale);
+  }
+
   static std::string animationCounts(const HybridAnimator::Stats& before) {
     const auto now = HybridAnimator::stats();
     return format("runs %zu -> %zu, completed %zu -> %zu, held %zu -> %zu", before.started, now.started, before.completed, now.completed, before.active,
@@ -3209,6 +3241,27 @@ private:
       const bool model = box != nullptr && box->getTranslation().x == 160 && box->getScale().x == 1.25;
       // The spring overshoots: mid-way is anywhere off both ends.
       const bool midway = held.x > 0.5 && std::abs(held.x - 160) > 0.5 && held.x < 240 && heldScale > 1.001 && std::abs(heldScale - 1.25) > 0.001;
+      if (box != nullptr && !box->children().empty()) {
+        // getFrameInWindow reports where the box is on screen, held mid-way, not where it ends up; its label (not
+        // animated itself) moves with it.
+        const auto origin = layoutOrigin(*box);
+        const double width = box->frame().width;
+        const double height = box->frame().height;
+        const auto reported = box->getFrameInWindow();
+        const auto expected = movedFrame(origin, width, height, held.x, held.y, heldScale);
+        const auto end = movedFrame(origin, width, height, 160, 0, 1.25);
+        auto& label = *box->children().front();
+        const auto labelReported = label.getFrameInWindow();
+        const double labelX = origin.X + held.x + width / 2 + (label.frame().x - width / 2) * heldScale;
+        const double labelY = origin.Y + held.y + height / 2 + (label.frame().y - height / 2) * heldScale;
+        const bool labelThere = std::abs(labelReported.x - labelX) <= 0.75 && std::abs(labelReported.y - labelY) <= 0.75 &&
+                                std::abs(labelReported.width - label.frame().width * heldScale) <= 0.75;
+        record("motion: getFrameInWindow() mid-animation is where the view is on screen, and its children's move with it",
+               midway && sameFrame(reported, expected) && !sameFrame(reported, end, 5) && labelThere,
+               format("held at x %.1f, scale %.3f: the box reports %s, on screen %s, where it ends up %s; its label reports %s, on screen at (%.1f, %.1f)",
+                      held.x, heldScale, frameText(reported).c_str(), frameText(expected).c_str(), frameText(end).c_str(), frameText(labelReported).c_str(), labelX,
+                      labelY));
+      }
       afterMs(300, [this, done, before, sprung, paused, holding, model, midway, held, heldScale] {
         // Still where it was after a while.
         const bool stayed = std::abs(shownTranslation().x - held.x) < 0.01 && std::abs(shownScale() - heldScale) < 0.0001;
@@ -3223,6 +3276,15 @@ private:
                  resumed && met && closeTo(shownTranslation().x, 160) && closeTo(shownScale() * 100, 125),
                  format("resumed %s, shown at x %.1f, scale %.3f, ", resumed ? "yes" : "no", shownTranslation().x, shownScale()) + animationCounts(before) +
                      waited(met));
+          if (auto* box = motionBox()) {
+            // At rest, moved and scaled: the bounding box XAML gives for its transforms.
+            const auto reported = box->getFrameInWindow();
+            const auto xaml = xamlFrameInWindow(*box);
+            const auto expected = movedFrame(layoutOrigin(*box), box->frame().width, box->frame().height, 160, 0, 1.25);
+            record("motion: getFrameInWindow() of a moved, scaled view at rest is its bounding box in the window",
+                   met && sameFrame(reported, xaml) && sameFrame(reported, expected),
+                   format("reports %s, XAML's %s, expected %s", frameText(reported).c_str(), frameText(xaml).c_str(), frameText(expected).c_str()));
+          }
           screenshot(WinContext::isDark() ? L"motion-dark.png" : L"motion-light.png", [this, done] { checkMotionStop(done); });
         });
       });
@@ -3315,6 +3377,17 @@ private:
                pressed && met && model == 45 && closeTo(shownRotation(), 45),
                format("pressed %s, rotation %.1f at once, %.1f shown at the end, ", pressed ? "yes" : "no", model, shownRotation()) + animationCounts(before) +
                    waited(met));
+        if (auto* box = motionBox()) {
+          // Rotated 45 degrees (and moved and scaled as it is): the bounding box, as wide as the rotated corners reach.
+          const auto reported = box->getFrameInWindow();
+          const auto xaml = xamlFrameInWindow(*box);
+          const double scale = shownScale();
+          const double side = (box->frame().width + box->frame().height) * scale * std::sqrt(0.5);
+          record("motion: getFrameInWindow() of a rotated view is its bounding box in the window",
+                 met && sameFrame(reported, xaml) && std::abs(reported.width - side) <= 0.75 && std::abs(reported.height - side) <= 0.75,
+                 format("rotation %.1f, scale %.3f: reports %s, XAML's %s, a side of %.1f expected", shownRotation(), scale, frameText(reported).c_str(),
+                        frameText(xaml).c_str(), side));
+        }
         checkMotionRemove(done);
       });
     });

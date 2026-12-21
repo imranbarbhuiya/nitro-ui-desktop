@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 264 `works`, 30 `Windows equivalent`, 0 `missing`, 13 `partial`, 18 `no-op by design`.
+Totals: 265 `works`, 30 `Windows equivalent`, 0 `missing`, 12 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -359,7 +359,7 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `View` | `setRotation()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `rotation` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `getFrame()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
-| `View` | `getFrameInWindow()` | `partial` | On the view's WinUI element, through its transforms and its ancestors'; during an animation it reports where the view ends up, not where it is on screen |
+| `View` | `getFrameInWindow()` | `works` | The bounding box of the view's corners in the window, through its transforms and its ancestors' (scroll offsets included); during an animation of a translation, scale or rotation, the view and its descendants are where they are on screen at that moment. Out of a window, relative to its topmost ancestor |
 | `View` | `setFrame()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `appendChild()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `insertBefore()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`). Moving a view that is pressed (React reordering keyed children) keeps its press: its recognizers and its ancestors' carry on, and the view captures the pointer again, as on iOS (if the capture is refused, the press ends instead of staying open) |

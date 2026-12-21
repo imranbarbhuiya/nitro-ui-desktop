@@ -48,6 +48,8 @@ public:
    shows `value` at once.
    */
   static void change(WinView& view, AnimatedProperty property, AnimatedValue value);
+  /** Where `view` shows `property` at this moment while an animation of it runs or is paused; nullopt when none does. */
+  static std::optional<AnimatedValue> presentedWhileAnimating(WinView& view, AnimatedProperty property);
   /**
    Completes every animator and releases them, on the UI thread: the app is shutting down, or the runtime reloads
    (`reopen`), after which new animations run again.
