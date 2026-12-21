@@ -11169,6 +11169,23 @@ private:
     return shot.at(static_cast<int>(std::floor(place.x + x * place.scale)), static_cast<int>(std::floor(place.y + y * place.scale)));
   }
 
+  /** The pixel at (x, y) points in a fixture's box, through its transforms and its ancestors'. */
+  static uint32_t transformedPixel(const ClientPixels& shot, const std::string& tag, double x, double y) {
+    auto* view = shadowFixture(tag);
+    if (view == nullptr || view->native().element.XamlRoot() == nullptr) {
+      return 0;
+    }
+    const auto element = view->native().element;
+    const double raster = element.XamlRoot().RasterizationScale();
+    const auto at = element.TransformToVisual(nullptr).TransformPoint({static_cast<float>(x), static_cast<float>(y)});
+    return shot.at(static_cast<int>(std::floor(at.X * raster)), static_cast<int>(std::floor(at.Y * raster)));
+  }
+
+  /** The standard normal distribution's cumulative function. */
+  static double normalCdf(double z) {
+    return 0.5 * std::erfc(-z / std::sqrt(2.0));
+  }
+
   static int grayOf(uint32_t color) {
     return static_cast<int>(((color >> 16) & 0xff) + ((color >> 8) & 0xff) + (color & 0xff)) / 3;
   }
@@ -11223,7 +11240,7 @@ private:
                                     frame.width, frame.height));
       }
     };
-    for (const char* tag : {"sh:blur", "sh:offset", "sh:spread", "sh:inset", "sh:clip", "sh:clear", "sh:late", "sh:front", "sh:masked", "sh:pill", "sh:zero", "sh:border", "sh:insetblur", "sh:press", "sh:focus"}) {
+    for (const char* tag : {"sh:blur", "sh:offset", "sh:spread", "sh:inset", "sh:clip", "sh:clear", "sh:late", "sh:front", "sh:masked", "sh:snap", "sh:opaque", "sh:turn", "sh:pill", "sh:zero", "sh:border", "sh:insetblur", "sh:press", "sh:focus"}) {
       auto* view = shadowFixture(tag);
       if (view == nullptr) {
         mismatches.push_back(std::string(tag) + " missing");
@@ -11240,7 +11257,7 @@ private:
 
   void checkShadows(Done done) {
     const HWND hwnd = AppHost::rootWindow()->native().hwnd;
-    const std::vector<std::string> tags = {"sh:blur", "sh:offset", "sh:spread", "sh:inset", "sh:clip", "sh:clear", "sh:late", "sh:front", "sh:masked", "sh:pill", "sh:zero", "sh:border", "sh:insetblur", "sh:press", "sh:focus"};
+    const std::vector<std::string> tags = {"sh:blur", "sh:offset", "sh:spread", "sh:inset", "sh:clip", "sh:clear", "sh:late", "sh:front", "sh:masked", "sh:snap", "sh:opaque", "sh:turn", "sh:pill", "sh:zero", "sh:border", "sh:insetblur", "sh:press", "sh:focus"};
     selectTab(
         L"Shadows",
         [tags] {
@@ -11405,6 +11422,48 @@ private:
       record("box shadows: an inset shadow's blur and offset: a Gaussian falloff from the edge it is moved away from",
              fits && grayOf(right) > 240, place.found ? detail + format("; right edge #%06x", right) : "no sh:insetblur fixture");
     }
+    {
+      // An opaque fill (#1d2c49) with a rounded corner over a black spread shadow: the shadow is not cut out under it,
+      // so the corner's antialiased pixels blend the fill with the shadow, never with the white behind (a seam).
+      const auto place = shadowPlace("sh:opaque");
+      int lightest = 0;
+      std::string where;
+      for (double t = 2; t <= 6.01; t += 0.25) {
+        const auto pixel = shadowPixel(shot, place, t, t);
+        const int over = std::max({static_cast<int>((pixel >> 16) & 0xff) - 0x1d, static_cast<int>((pixel >> 8) & 0xff) - 0x2c, static_cast<int>(pixel & 0xff) - 0x49});
+        if (over > lightest) {
+          lightest = over;
+          where = format(" at (%.2f, %.2f) #%06x", t, t, pixel);
+        }
+      }
+      record("box shadows: an opaque fill's rounded corner shows no seam of what is behind over its shadow", place.found && lightest <= 3,
+             place.found ? format("lightest past the fill by %d", lightest) + where : "no sh:opaque fixture");
+    }
+    {
+      // A view turned 5 degrees and scaled to 0.97, with a sharp black spread: the images showing its shadow are drawn
+      // transformed, and must meet without a lighter seam where one stops and the next starts.
+      std::string worst;
+      int darkestMiss = 0;
+      const auto sample = [&](double x, double y) {
+        const auto pixel = transformedPixel(shot, "sh:turn", x, y);
+        if (grayOf(pixel) > darkestMiss) {
+          darkestMiss = grayOf(pixel);
+          worst = format(" at (%.1f, %.1f) #%06x", x, y, pixel);
+        }
+      };
+      // Along the straight sides of the spread (its corners have a radius of 16), across the images' joins.
+      for (double x = 10; x <= 50.01; x += 0.5) {
+        sample(x, -3);
+        sample(x, 43);
+      }
+      for (double y = 10; y <= 30.01; y += 0.5) {
+        sample(-3, y);
+        sample(63, y);
+      }
+      const bool joined = shadowFixture("sh:turn") != nullptr && shadowFixture("sh:turn")->shadowShownJoined();
+      record("box shadows: a turned and scaled view's shadow shows as one image, with no seam where its pieces meet", joined && darkestMiss < 40,
+             format("one image %s, lightest in the shadow's band %d", joined ? "yes" : "no", darkestMiss) + worst);
+    }
     // Drawn once per change, not per frame: nothing changes while the screen stays as it is.
     auto* blur = shadowFixture("sh:blur");
     const size_t drawsBefore = blur == nullptr ? 0 : blur->shadowDraws();
@@ -11493,7 +11552,180 @@ private:
                            format("at scale %.2f: ", scale) + detail + "; " + pixelList(samples) + format("; sh:offset draws %zu -> %zu -> %zu", before, draws,
                                                                                                          shadowFixture("sh:offset") == nullptr ? 0 : shadowFixture("sh:offset")->shadowDraws()) +
                                waited(met && back));
-                    AppHost::after(300, [this, done, hwnd] { checkShadowRemoval(done, hwnd); });
+                    AppHost::after(300, [this, done, hwnd] { checkShadowFractional(done, hwnd, {1.25, 1.75}); });
+                  });
+      });
+    });
+  }
+
+  void checkShadowFractional(Done done, HWND hwnd, std::vector<double> scales) {
+    // At display scales whose pixels do not fit whole points, the bitmaps' edges stay on the view's pixels: the sharp
+    // spread around a translucent view starts at the pixel past its edge, its inside shows what is behind it, and an
+    // inset shadow ends at the view's last pixel. And a blur still falls off as the Gaussian.
+    if (scales.empty()) {
+      auto* snap = shadowFixture("sh:snap");
+      const size_t before = snap == nullptr ? 0 : snap->shadowDraws();
+      AppHost::rootWindow()->setTestScale(1.0);
+      waitUntil([before] { return shadowFixture("sh:snap") != nullptr && shadowFixture("sh:snap")->shadowDraws() > before; },
+                [this, done, hwnd](bool) { AppHost::after(300, [this, done, hwnd] { checkShadowResizeRedraw(done, hwnd); }); });
+      return;
+    }
+    const double scale = scales.front();
+    scales.erase(scales.begin());
+    auto* snap = shadowFixture("sh:snap");
+    const size_t before = snap == nullptr ? 0 : snap->shadowDraws();
+    AppHost::rootWindow()->setTestScale(scale);
+    waitUntil([before] { return shadowFixture("sh:snap") != nullptr && shadowFixture("sh:snap")->shadowDraws() > before; }, [this, done, hwnd, scale, scales](bool met) {
+      AppHost::after(300, [this, done, hwnd, scale, scales, met] {
+        const auto shot = printClient(hwnd);
+        const auto snap = shadowPlace("sh:snap");
+        const auto inset = shadowPlace("sh:inset");
+        // Where the view's edge falls in the composed window (the emulated scale leaves it inside a pixel), the
+        // pixel it splits is shadow for the part on the shadow's side and clear for the rest; the pixels either side
+        // are wholly shadow and wholly clear. A shadow half a pixel off the edge misses that by half the range.
+        bool edges = snap.found && inset.found;
+        std::string detail;
+        const auto edge = [&](const char* name, double at, double across, bool vertical, bool darkBefore) {
+          const int pixel = static_cast<int>(std::floor(at));
+          const double split = at - pixel;
+          const auto read = [&](int offset) {
+            const int row = static_cast<int>(std::floor(across));
+            return grayOf(vertical ? shot.at(row, pixel + offset) : shot.at(pixel + offset, row));
+          };
+          const double expected = 255 * (darkBefore ? 1 - split : split);
+          const int before = read(-1);
+          const int seen = read(0);
+          const int after = read(1);
+          const bool fits = std::abs(seen - expected) <= 48 && (darkBefore ? before < 40 && after > 225 : before > 225 && after < 40);
+          edges = edges && fits;
+          detail += format("%s%s %d/%d/%d (expected %.0f at %.2f)", detail.empty() ? "" : ", ", name, before, seen, after, expected, split);
+        };
+        // A translucent view's spread of 2: shadow outside the edge, the white behind it inside.
+        edge("right", snap.x + 60 * snap.scale, snap.y + 20 * snap.scale, false, false);
+        edge("left", snap.x, snap.y + 20 * snap.scale, false, true);
+        edge("bottom", snap.y + 40 * snap.scale, snap.x + 30 * snap.scale, true, false);
+        edge("top", snap.y, snap.x + 30 * snap.scale, true, true);
+        // An inset spread of 5 on white: shadow inside the edge, white past it.
+        edge("inset right", inset.x + 60 * inset.scale, inset.y + 20 * inset.scale, false, true);
+        edge("inset bottom", inset.y + 40 * inset.scale, inset.x + 30 * inset.scale, true, true);
+        const auto [fits, falloff] = blurFalloff(shot);
+        record(format("box shadows: at a display scale of %.2f the shadows' edges sit on the view's pixels, and a blur falls off as the Gaussian", scale),
+               met && edges && fits, format("at scale %.2f: ", WinContext::scale()) + detail + "; " + falloff + waited(met));
+        checkShadowFractional(done, hwnd, scales);
+      });
+    });
+  }
+
+  void checkShadowResizeRedraw(Done done, HWND hwnd) {
+    // sh:blur is 40 points high, too short to slice its blur of 8 vertically: a new height draws it again, and its
+    // falloff follows the new bottom edge.
+    auto* blur = shadowFixture("sh:blur");
+    const size_t before = blur == nullptr ? 0 : blur->shadowDraws();
+    const auto error = actInJs("shadowsBlurHeight", {46});
+    waitUntil([before] { return shadowPlace("sh:blur").height == 46 && shadowFixture("sh:blur")->shadowDraws() > before; }, [this, done, hwnd, before, error](bool met) {
+      AppHost::after(300, [this, done, hwnd, before, error, met] {
+        const auto shot = printClient(hwnd);
+        const auto place = shadowPlace("sh:blur");
+        const std::vector<std::pair<std::string, uint32_t>> samples = {{"inside, at the old bottom", shadowPixel(shot, place, 30, 40.5)},
+                                                                       {"past the new bottom", shadowPixel(shot, place, 30, 46.5)}};
+        const size_t draws = shadowFixture("sh:blur") == nullptr ? 0 : shadowFixture("sh:blur")->shadowDraws();
+        record("box shadows: a resize along an axis too short to slice draws the shadows again for the new size",
+               met && error.empty() && isWhite(samples[0].second) && grayOf(samples[1].second) < 200,
+               error.empty() ? format("height %.0f, draws %zu -> %zu, ", place.height, before, draws) + pixelList(samples) + waited(met) : error);
+        actInJs("shadowsBlurHeight", {40});
+        waitUntil([] { return shadowPlace("sh:blur").height == 40; }, [this, done, hwnd](bool) { checkShadowMany(done, hwnd); });
+      });
+    });
+  }
+
+  void checkShadowMany(Done done, HWND hwnd) {
+    // One update that turns sh:opaque's fill translucent and changes its radius, border and shadow list: one draw, and
+    // the shadow is now cut out under the box, so its inside is the translucent fill over white.
+    auto* view = shadowFixture("sh:opaque");
+    const size_t before = view == nullptr ? 0 : view->shadowDraws();
+    const auto error = actInJs("shadowsMany", {});
+    waitUntil([before] { return shadowFixture("sh:opaque") != nullptr && shadowFixture("sh:opaque")->shadowDraws() > before; }, [this, done, hwnd, before, error](bool met) {
+      AppHost::after(500, [this, done, hwnd, before, error, met] {
+        const auto shot = printClient(hwnd);
+        const auto place = shadowPlace("sh:opaque");
+        const size_t draws = shadowFixture("sh:opaque") == nullptr ? 0 : shadowFixture("sh:opaque")->shadowDraws();
+        const std::vector<std::pair<std::string, uint32_t>> samples = {{"inside", shadowPixel(shot, place, 30, 20)}, {"spread", shadowPixel(shot, place, -4, 20)}};
+        record("box shadows: several changes in one update draw the shadows once, and a fill turned translucent cuts them out under it",
+               met && error.empty() && draws == before + 1 && ((samples[0].second >> 16) & 0xff) > 100 && isBlack(samples[1].second),
+               error.empty() ? format("draws %zu -> %zu, ", before, draws) + pixelList(samples) + waited(met) : error);
+        checkShadowTurnBack(done, hwnd);
+      });
+    });
+  }
+
+  void checkShadowTurnBack(Done done, HWND hwnd) {
+    // sh:turn runs back upright and to full size over 0.8 s: its shadow stays one image while the run still turns it,
+    // and once the run ended shows as its pieces again, upright, without being drawn again on the way.
+    HybridAnimator::overrideAnimationsEnabled(true);
+    auto* view = shadowFixture("sh:turn");
+    const size_t before = view == nullptr ? 0 : view->shadowDraws();
+    const auto error = actInJs("shadowsTurnBack", {0.8});
+    AppHost::after(300, [this, done, hwnd, before, error] {
+      auto* view = shadowFixture("sh:turn");
+      const bool joinedMid = view != nullptr && view->shadowShownJoined();
+      waitUntil([] { return shadowFixture("sh:turn") != nullptr && !shadowFixture("sh:turn")->shadowShownJoined(); },
+                [this, done, hwnd, before, error, joinedMid](bool met) {
+                  AppHost::after(200, [this, done, hwnd, before, error, joinedMid, met] {
+                    const auto shot = printClient(hwnd);
+                    const auto place = shadowPlace("sh:turn");
+                    int lightest = 0;
+                    for (double y = 12; y <= 28.01; y += 0.5) {
+                      lightest = std::max({lightest, grayOf(shadowPixel(shot, place, -3, y)), grayOf(shadowPixel(shot, place, 63, y))});
+                    }
+                    for (double x = 18; x <= 42.01; x += 0.5) {
+                      lightest = std::max({lightest, grayOf(shadowPixel(shot, place, x, -3)), grayOf(shadowPixel(shot, place, x, 43))});
+                    }
+                    const size_t draws = shadowFixture("sh:turn") == nullptr ? 0 : shadowFixture("sh:turn")->shadowDraws();
+                    record("box shadows: a view animated back upright shows its shadow as one image while it turns, then as its pieces, drawn once",
+                           error.empty() && joinedMid && met && draws == before && lightest < 40,
+                           error.empty() ? format("one image mid-run %s, pieces after %s, draws %zu -> %zu, lightest in the upright band %d", joinedMid ? "yes" : "no",
+                                                  met ? "yes" : "no", before, draws, lightest)
+                                         : error);
+                    checkShadowNudge(done, hwnd);
+                  });
+                });
+    });
+  }
+
+  void checkShadowNudge(Done done, HWND hwnd) {
+    // sh:turn, upright, moved by half a pixel: the pieces' edges where they meet fall inside pixels, so it shows as one
+    // image too, with no seam; moved back onto the pixel grid, as its pieces.
+    const auto error = actInJs("shadowsNudge", {0.5});
+    waitUntil([] { return shadowFixture("sh:turn") != nullptr && shadowFixture("sh:turn")->shadowShownJoined(); }, [this, done, hwnd, error](bool met) {
+      AppHost::after(200, [this, done, hwnd, error, met] {
+        const auto shot = printClient(hwnd);
+        int lightest = 0;
+        std::string worst;
+        const auto sample = [&](double x, double y) {
+          const auto pixel = transformedPixel(shot, "sh:turn", x, y);
+          if (grayOf(pixel) > lightest) {
+            lightest = grayOf(pixel);
+            worst = format(" at (%.1f, %.1f) #%06x", x, y, pixel);
+          }
+        };
+        for (double y = 8; y <= 32.01; y += 0.5) {
+          sample(-3, y);
+          sample(63, y);
+        }
+        for (double x = 8; x <= 52.01; x += 0.5) {
+          sample(x, -3);
+          sample(x, 43);
+        }
+        actInJs("shadowsNudge", {0});
+        waitUntil([] { return shadowFixture("sh:turn") != nullptr && !shadowFixture("sh:turn")->shadowShownJoined(); },
+                  [this, done, hwnd, error, met, lightest, worst](bool back) {
+                    record("box shadows: a view moved by half a pixel shows its shadow as one image, with no seam, and as its pieces once moved back",
+                           error.empty() && met && back && lightest < 40,
+                           error.empty() ? format("one image %s, pieces once back %s, lightest in the band %d", met ? "yes" : "no", back ? "yes" : "no", lightest) + worst
+                                         : error);
+                    actInJs("shadowsTurn", {});
+                    waitUntil([] { return shadowFixture("sh:turn") != nullptr && shadowFixture("sh:turn")->shadowShownJoined(); },
+                              [this, done, hwnd](bool) { checkShadowRemoval(done, hwnd); });
                   });
       });
     });
@@ -11602,8 +11834,9 @@ private:
   }
 
   void checkShadowHuge(Done done) {
-    // A blur radius of 600, a Gaussian of standard deviation 300, past Direct2D's largest (250): drawn in two passes,
-    // with no error, and the sharp shadow beside it drawn too.
+    // A blur radius of 600, a Gaussian of standard deviation 300, past Direct2D's largest (250): drawn in two passes.
+    // Around a 300 x 200 black box on white, its falloff to the left is the Gaussian's: the product of the normal
+    // distribution's coverage of the box along each axis. The sharp red shadow beside it is drawn too, in front.
     const size_t errors = HybridContainerView::shadowErrorsReported();
     const auto showError = actInJs("shadowsHugeShow", {});
     waitUntil([] { return shadowFixture("sh:huge") != nullptr && shadowFixture("sh:huge")->shadowDraws() > 0; }, [this, done, errors, showError](bool met) {
@@ -11612,15 +11845,85 @@ private:
         const auto shot = printClient(hwnd);
         const auto place = shadowPlace("sh:huge");
         auto* huge = shadowFixture("sh:huge");
-        const auto sharp = shadowPixel(shot, place, 65, 20);
+        const double sigma = 300;
+        bool fits = place.found;
+        std::string detail;
+        const int row = static_cast<int>(std::floor(place.y + 100 * place.scale));
+        for (const double from : {0.5, 20.0, 60.0, 120.0, 200.0}) {
+          const int px = static_cast<int>(std::floor(place.x - from * place.scale));
+          const double x = (px + 0.5 - place.x) / place.scale;
+          const double y = (row + 0.5 - place.y) / place.scale;
+          const double coverage = (normalCdf((300 - x) / sigma) - normalCdf(-x / sigma)) * (normalCdf((200 - y) / sigma) - normalCdf(-y / sigma));
+          const double expected = 255 * (1 - coverage);
+          const int seen = grayOf(shot.at(px, row));
+          fits = fits && std::abs(seen - expected) <= 8;
+          detail += format("%s%.1f pt: %d (expected %.0f)", detail.empty() ? "" : ", ", -x, seen, expected);
+        }
+        const auto red = shadowPixel(shot, place, 306, 100);
+        const bool redShown = ((red >> 16) & 0xff) > 200 && ((red >> 8) & 0xff) < 60 && (red & 0xff) < 60;
         const double ms = huge == nullptr ? 0 : huge->longestShadowDrawMs();
+        const uint32_t pixels = huge == nullptr ? 0 : huge->outsetShadowPixels();
         const size_t reported = HybridContainerView::shadowErrorsReported() - errors;
-        record("box shadows: a blur radius of 600 is drawn, and the other shadows with it", met && showError.empty() && reported == 0 && isBlack(sharp),
-               showError.empty() ? format("errors reported %zu, sharp shadow #%06x, drawn in %.1f ms", reported, sharp, ms) + waited(met) : showError);
+        record("box shadows: a blur radius of 600 falls off as its Gaussian, with the other shadows drawn too",
+               met && showError.empty() && reported == 0 && fits && redShown && pixels <= 8u * 1024 * 1024,
+               showError.empty() ? detail + format("; red shadow #%06x; errors reported %zu; bitmap %u pixels, drawn in %.1f ms", red, reported, pixels, ms) + waited(met)
+                                 : showError);
         actInJs("shadowsHugeHide", {});
-        waitUntil([] { return shadowFixture("sh:huge") == nullptr; }, [this, done](bool) { checkShadowDrag(done); });
+        waitUntil([] { return shadowFixture("sh:huge") == nullptr; }, [this, done](bool) { checkShadowSpot(done); });
       });
     });
+  }
+
+  void checkShadowSpot(Done done) {
+    // A spotlight: a clear 80 x 50 hole of radius 12 whose spread of 9999 dims the window with #00000099. Its bitmap
+    // holds the hole's edges, not the 20,000 points the spread covers, so it is drawn at full density: the dimming
+    // starts at the pixel past the hole's edge.
+    const auto showError = actInJs("shadowsSpotShow", {});
+    waitUntil([] { return shadowFixture("sh:spot") != nullptr && shadowFixture("sh:spot")->shadowDraws() > 0; }, [this, done, showError](bool met) {
+      AppHost::after(300, [this, done, showError, met] {
+        const HWND hwnd = AppHost::rootWindow()->native().hwnd;
+        const auto shot = printClient(hwnd);
+        const auto place = shadowPlace("sh:spot");
+        auto* spot = shadowFixture("sh:spot");
+        const double half = 0.5 / place.scale;
+        // White under 60% black.
+        const auto dimmed = [](uint32_t color) { return std::abs(grayOf(color) - 102) <= 8; };
+        const std::vector<std::pair<std::string, uint32_t>> dim = {{"just left", shadowPixel(shot, place, -half, 25)},
+                                                                   {"just right", shadowPixel(shot, place, 80 + half, 25)},
+                                                                   {"just above", shadowPixel(shot, place, 40, -half)},
+                                                                   {"150 pt left", shadowPixel(shot, place, -150, 25)},
+                                                                   {"in the rounded corner", shadowPixel(shot, place, 1.5, 1.5)}};
+        const std::vector<std::pair<std::string, uint32_t>> clear = {{"centre", shadowPixel(shot, place, 40, 25)},
+                                                                     {"just inside the left", shadowPixel(shot, place, half, 25)},
+                                                                     {"just inside the right", shadowPixel(shot, place, 80 - half, 25)}};
+        const uint32_t pixels = spot == nullptr ? 0 : spot->outsetShadowPixels();
+        const double ms = spot == nullptr ? 0 : spot->longestShadowDrawMs();
+        record("box shadows: a spread of 9999 draws a small bitmap, sharp at the edge of the clear box",
+               met && showError.empty() && pixels > 0 && pixels < 256u * 1024 &&
+                   std::all_of(dim.begin(), dim.end(), [&](const auto& sample) { return dimmed(sample.second); }) &&
+                   std::all_of(clear.begin(), clear.end(), [](const auto& sample) { return isWhite(sample.second); }),
+               showError.empty() ? format("bitmap %u pixels, drawn in %.1f ms; dimmed ", pixels, ms) + pixelList(dim) + "; clear " + pixelList(clear) + waited(met)
+                                 : showError);
+        actInJs("shadowsSpotHide", {});
+        waitUntil([] { return shadowFixture("sh:spot") == nullptr; }, [this, done](bool) { checkShadowCaps(done); });
+      });
+    });
+  }
+
+  void checkShadowCaps(Done done) {
+    // The bitmaps' limits, from the sizing the drawing uses: a blurred bitmap at most 8 Mi pixels, a sharp one 16 Mi,
+    // and none longer than 16384 pixels a side.
+    const auto blurred = HybridContainerView::shadowCanvasPixels(4000, 4000, 1.0, true);
+    const auto sharp = HybridContainerView::shadowCanvasPixels(4000, 4000, 1.0, false);
+    const auto sharpLarger = HybridContainerView::shadowCanvasPixels(6000, 6000, 1.0, false);
+    const auto side = HybridContainerView::shadowCanvasPixels(30000, 10, 1.0, false);
+    const auto area = [](const std::pair<uint32_t, uint32_t>& size) { return static_cast<double>(size.first) * size.second; };
+    record("box shadows: bitmaps are capped at 8 Mi pixels with a blur, 16 Mi without, and 16384 pixels a side",
+           area(blurred) <= 8.0 * 1024 * 1024 && area(blurred) > 7.0 * 1024 * 1024 && sharp == std::pair<uint32_t, uint32_t>{4000, 4000} &&
+               area(sharpLarger) <= 16.0 * 1024 * 1024 && area(sharpLarger) > 15.0 * 1024 * 1024 && side.first <= 16384,
+           format("4000 pt blurred %ux%u, sharp %ux%u; 6000 pt sharp %ux%u; 30000 x 10 pt %ux%u", blurred.first, blurred.second, sharp.first, sharp.second,
+                  sharpLarger.first, sharpLarger.second, side.first, side.second));
+    checkShadowDrag(done);
   }
 
   /** The large card of the live resize: the view around the label "sh:drag". */

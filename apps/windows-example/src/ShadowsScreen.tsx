@@ -1,5 +1,5 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
-import { TapGestureRecognizer, Text, TextInput, View } from 'nitro-ui-renderer'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { AnimationCurve, TapGestureRecognizer, Text, TextInput, View, type ViewRef } from 'nitro-ui-renderer'
 import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
 
@@ -28,11 +28,13 @@ function Fixture({ tag, pad = 0, children }: { tag: string; pad?: number; childr
  * multiple with spread, inset, and on a translucent background). The fixtures: a child pressed while its parent gets
  * its first shadow, a blur's falloff, an offset, a spread around rounded corners, an inset shadow under a child, a
  * shadow outside a clipping view, the box's own area left clear, a shadow added to a view that already has children,
- * which of two shadows is in front, masked corners, a pill's shadow (`rounded-full`: the spread grows the radius as set,
- * then the shadow caps it), a view with no width and a spread, a border with outset and inset shadows, an inset
- * shadow's blur and offset, and a text input focused while its parent gets its first shadow. Probe actions resize,
- * re-round, clear, add and unmount them, show a shadow with a blur radius of 600, and drive a live resize of a large
- * card with a soft shadow, a step a frame.
+ * which of two shadows is in front, masked corners, a sharp spread with no fill (its edges on the pixel grid at any
+ * display scale), an opaque fill's rounded corner over its spread, a view turned and scaled as a pressed card is, a
+ * view with no width and a spread, a pill's shadow (`rounded-full`: the spread grows the radius as set, then the shadow
+ * caps it), a border with outset and inset shadows, an inset shadow's blur and offset, and a text input focused while
+ * its parent gets its first shadow. Probe actions resize, re-round, clear, add and unmount them, change several things
+ * at once, turn the turned view back (animated), move it by half a pixel, show a shadow with a blur radius of 600 and
+ * one with a spread of 9999, and drive a live resize of a large card with a soft shadow, a step a frame.
  */
 export function ShadowsScreen() {
   const theme = useExampleTheme()
@@ -46,6 +48,15 @@ export function ShadowsScreen() {
   const [dragShown, setDragShown] = useState(false)
   const [dragWidth, setDragWidth] = useState(900)
   const [hugeShown, setHugeShown] = useState(false)
+  const [spotShown, setSpotShown] = useState(false)
+  const turnRef = useRef<ViewRef | null>(null)
+  const [blurHeight, setBlurHeight] = useState(40)
+  const [opaque, setOpaque] = useState<{ background: string; radius: number; border: number; shadows: BoxShadow[] }>({
+    background: '#1d2c49',
+    radius: 14,
+    border: 0,
+    shadows: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }],
+  })
   const pressGestures = useMemo(() => {
     const tap = new TapGestureRecognizer()
     tap.onTap = () => {
@@ -88,6 +99,28 @@ export function ShadowsScreen() {
     probeActions.shadowsDragHide = () => setDragShown(false)
     probeActions.shadowsHugeShow = () => setHugeShown(true)
     probeActions.shadowsHugeHide = () => setHugeShown(false)
+    probeActions.shadowsSpotShow = () => setSpotShown(true)
+    probeActions.shadowsSpotHide = () => setSpotShown(false)
+    probeActions.shadowsBlurHeight = (height = 46) => setBlurHeight(height)
+    // Animates sh:turn back to upright and full size, or turns it again at once.
+    probeActions.shadowsTurnBack = (duration = 0.8) => {
+      const view = turnRef.current
+      view
+        ?.animate(duration, AnimationCurve.Linear, () => {
+          view.setRotation(0)
+          view.setScale(1, 1, 1)
+        })
+        .startAnimation()
+    }
+    // Moves sh:turn by part of a pixel, or back.
+    probeActions.shadowsNudge = (by = 0.5) => turnRef.current?.setTranslation(by, by, 0)
+    probeActions.shadowsTurn = () => {
+      turnRef.current?.setRotation(5)
+      turnRef.current?.setScale(0.97, 0.97, 1)
+    }
+    // Several of what the shadows depend on in one update: a translucent fill, a radius, a border and the list.
+    probeActions.shadowsMany = () =>
+      setOpaque({ background: '#1d2c4980', radius: 20, border: 2, shadows: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 6, color: black }] })
     return () => {
       for (const name of [
         'shadowsResize',
@@ -102,6 +135,13 @@ export function ShadowsScreen() {
         'shadowsDragHide',
         'shadowsHugeShow',
         'shadowsHugeHide',
+        'shadowsSpotShow',
+        'shadowsSpotHide',
+        'shadowsBlurHeight',
+        'shadowsTurnBack',
+        'shadowsTurn',
+        'shadowsNudge',
+        'shadowsMany',
       ]) {
         delete probeActions[name]
       }
@@ -122,7 +162,7 @@ export function ShadowsScreen() {
           <Fixture tag="sh:blur">
             <View
               style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 8, spreadDistance: 0, color: black }] }}
-              layout={{ width: blurWidth, height: 40 }}
+              layout={{ width: blurWidth, height: blurHeight }}
             />
           </Fixture>
           <Fixture tag="sh:offset">
@@ -181,16 +221,37 @@ export function ShadowsScreen() {
               layout={{ width: 60, height: 40 }}
             />
           </Fixture>
-          <Fixture tag="sh:pill" pad={34}>
+          <Fixture tag="sh:snap">
+            <View style={{ cornerRadius: 8, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 2, color: black }] }} layout={{ width: 60, height: 40 }} />
+          </Fixture>
+          <Fixture tag="sh:opaque">
             <View
-              style={{ background: '#ffffff', cornerRadius: 9999, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 30, color: black }] }}
-              layout={{ width: 120, height: 12 }}
+              style={{ background: opaque.background, cornerRadius: opaque.radius, borderColor: '#0000ff', boxShadow: opaque.shadows }}
+              layout={{ width: 60, height: 40, borderWidth: opaque.border }}
+            />
+          </Fixture>
+          <Fixture tag="sh:turn">
+            <View
+              ref={(view) => {
+                // Turned and shrunk as a pressed card is: its shadow is drawn transformed.
+                turnRef.current = view
+                view?.setRotation(5)
+                view?.setScale(0.97, 0.97, 1)
+              }}
+              style={{ background: '#ffffff', cornerRadius: 10, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 6, color: black }] }}
+              layout={{ width: 60, height: 40 }}
             />
           </Fixture>
           <Fixture tag="sh:zero">
             <View
               style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 10, color: black }] }}
               layout={{ width: 0, height: 40 }}
+            />
+          </Fixture>
+          <Fixture tag="sh:pill" pad={34}>
+            <View
+              style={{ background: '#ffffff', cornerRadius: 9999, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 30, color: black }] }}
+              layout={{ width: 120, height: 12 }}
             />
           </Fixture>
           <Fixture tag="sh:border">
@@ -212,20 +273,13 @@ export function ShadowsScreen() {
               layout={{ width: 60, height: 40 }}
             />
           </Fixture>
-          {hugeShown && (
-            <Fixture tag="sh:huge">
-              <View
-                style={{
-                  background: '#ffffff',
-                  boxShadow: [
-                    { offsetX: 10, offsetY: 0, blurRadius: 0, spreadDistance: 0, color: black },
-                    { offsetX: 0, offsetY: 0, blurRadius: 600, spreadDistance: 0, color: '#00000040' },
-                  ],
-                }}
-                layout={{ width: 60, height: 40 }}
-              />
-            </Fixture>
-          )}
+          <Fixture tag="sh:focus">
+            <View style={{ background: '#ffffff', boxShadow: focusShadows }} layout={{ width: 140, height: 40, padding: 4 }}>
+              <TextInput placeholder="sh:focus input" style={{ background: '#ffffff' }} layout={{ flex: 1 }} />
+            </View>
+          </Fixture>
+        </View>
+      )}
       <View style={{ background: theme.card, cornerRadius: 12, borderColor: theme.border }} layout={{ padding: 14, gap: 12, borderWidth: 1 }}>
         <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
           Box Shadows (Outset, Spread, Inset & Multi-Shadow)
@@ -286,10 +340,29 @@ export function ShadowsScreen() {
           </View>
         </View>
       </View>
-          <Fixture tag="sh:focus">
-            <View style={{ background: '#ffffff', boxShadow: focusShadows }} layout={{ width: 140, height: 40, padding: 4 }}>
-              <TextInput placeholder="sh:focus input" style={{ background: '#ffffff' }} layout={{ flex: 1 }} />
-            </View>
+      {hugeShown && (
+        // Over the screen on white: a large opaque box whose blur radius of 600 (a Gaussian of standard deviation 300,
+        // past Direct2D's largest) is drawn in two passes, with a sharp red shadow beside it.
+        <View style={{ background: '#ffffff' }} layout={{ position: 'absolute', left: 0, top: 0, width: 3000, height: 3000, alignItems: 'flex-start', paddingLeft: 260, paddingTop: 120 }}>
+          <Fixture tag="sh:huge">
+            <View
+              style={{
+                background: black,
+                boxShadow: [
+                  { offsetX: 12, offsetY: 0, blurRadius: 0, spreadDistance: 0, color: '#ff0000' },
+                  { offsetX: 0, offsetY: 0, blurRadius: 600, spreadDistance: 0, color: black },
+                ],
+              }}
+              layout={{ width: 300, height: 200 }}
+            />
+          </Fixture>
+        </View>
+      )}
+      {spotShown && (
+        // A spotlight: a clear rounded hole whose spread of 9999 dims everything around it.
+        <View style={{ background: '#ffffff' }} layout={{ position: 'absolute', left: 0, top: 0, width: 3000, height: 3000, alignItems: 'flex-start', paddingLeft: 300, paddingTop: 200 }}>
+          <Fixture tag="sh:spot">
+            <View style={{ cornerRadius: 12, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 9999, color: '#00000099' }] }} layout={{ width: 80, height: 50 }} />
           </Fixture>
         </View>
       )}
