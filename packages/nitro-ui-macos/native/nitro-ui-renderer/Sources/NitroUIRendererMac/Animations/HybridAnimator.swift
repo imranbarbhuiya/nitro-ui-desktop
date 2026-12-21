@@ -27,6 +27,7 @@ fileprivate final class ActiveLayerAnimation {
   let animationKey: String
   let fromValue: Any?
   let toValue: Any?
+  let pivot: NitroTransformPivot?
   let syncModel: (Any?) -> Void
   var pausedPresentationValue: Any?
 
@@ -37,6 +38,7 @@ fileprivate final class ActiveLayerAnimation {
     animationKey: String,
     fromValue: Any?,
     toValue: Any?,
+    pivot: NitroTransformPivot?,
     syncModel: @escaping (Any?) -> Void
   ) {
     self.animator = animator
@@ -46,6 +48,7 @@ fileprivate final class ActiveLayerAnimation {
     self.animationKey = animationKey
     self.fromValue = fromValue
     self.toValue = toValue
+    self.pivot = pivot
     self.syncModel = syncModel
   }
 
@@ -144,6 +147,7 @@ private struct RecordedLayerAnimation {
   weak var layer: CALayer?
   let keyPath: String
   let fromValue: Any?
+  let pivot: NitroTransformPivot?
   let readToValue: () -> Any?
   let syncModel: (Any?) -> Void
 }
@@ -245,18 +249,24 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     layer: CALayer,
     keyPath: String,
     fromValue: Any?,
+    pivot: NitroTransformPivot?,
     readToValue: @escaping () -> Any?,
     syncModel: @escaping (Any?) -> Void
   ) {
     // Coalesce multiple updates to the same (layer, keyPath) inside one animations block,
-    // keeping the original fromValue and latest readToValue/syncModel.
+    // keeping the original fromValue with the size it was shown at, and the latest readToValue/syncModel.
     let key = AnimationTargetKey(layerID: ObjectIdentifier(layer), keyPath: keyPath)
     if let existingIndex = recordedIndex[key] {
-      let originalFrom = recorded[existingIndex].fromValue
+      let original = recorded[existingIndex]
+      var pivot = pivot
+      if let originalPivot = original.pivot {
+        pivot?.fromSize = originalPivot.fromSize
+      }
       recorded[existingIndex] = RecordedLayerAnimation(
         layer: layer,
         keyPath: keyPath,
-        fromValue: originalFrom,
+        fromValue: original.fromValue,
+        pivot: pivot,
         readToValue: readToValue,
         syncModel: syncModel
       )
@@ -268,6 +278,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
         layer: layer,
         keyPath: keyPath,
         fromValue: fromValue,
+        pivot: pivot,
         readToValue: readToValue,
         syncModel: syncModel
       )
@@ -405,11 +416,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
         continue
       }
       entry.pausedPresentationValue = nil
-      let resumed = makeAnimation(
-        keyPath: entry.keyPath,
-        fromValue: entry.fromValue,
-        toValue: entry.toValue
-      )
+      let resumed = makeAnimation(for: entry)
       if elapsedBeforeCurrentRun >= resumed.duration {
         layer.removeAnimation(forKey: entry.animationKey)
         NitroAnimationRegistry.unregister(entry)
@@ -479,10 +486,11 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
         animationKey: animationKey,
         fromValue: item.fromValue,
         toValue: toValue,
+        pivot: item.pivot,
         syncModel: item.syncModel
       )
       NitroAnimationRegistry.register(entry)
-      let animation = makeAnimation(keyPath: item.keyPath, fromValue: item.fromValue, toValue: toValue)
+      let animation = makeAnimation(for: entry)
       animation.isRemovedOnCompletion = true
       animation.delegate = NitroAnimationDelegate(animator: self, token: token, entry: entry)
       layer.add(animation, forKey: animationKey)
@@ -506,11 +514,38 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     activeEntries.removeAll { $0 === entry || $0.layer == nil }
   }
 
+  private func makeAnimation(for entry: ActiveLayerAnimation) -> CAAnimation {
+    guard let pivot = entry.pivot,
+          let from = (entry.fromValue as? NSValue)?.caTransform3DValue,
+          let to = (entry.toValue as? NSValue)?.caTransform3DValue,
+          let factors = pivot.factors(from: from, to: to) else {
+      return makeAnimation(keyPath: entry.keyPath, fromValue: entry.fromValue, toValue: entry.toValue)
+    }
+    func factorAnimation(_ factor: KeyPath<NitroTransformPivot.Factors, CATransform3D>) -> CAPropertyAnimation {
+      return makeAnimation(
+        keyPath: entry.keyPath,
+        fromValue: NSValue(caTransform3D: factors.from[keyPath: factor]),
+        toValue: NSValue(caTransform3D: factors.to[keyPath: factor])
+      )
+    }
+    // An additive transform animation multiplies its matrix onto the left of the value before it, so the last factor
+    // comes first. All three run on the same timing.
+    let fromOrigin = factorAnimation(\.fromOrigin)
+    let transform = factorAnimation(\.transform)
+    let toOrigin = factorAnimation(\.toOrigin)
+    transform.isAdditive = true
+    toOrigin.isAdditive = true
+    let group = CAAnimationGroup()
+    group.animations = [fromOrigin, transform, toOrigin]
+    group.duration = transform.duration
+    return group
+  }
+
   private func makeAnimation(
     keyPath: String,
     fromValue: Any?,
     toValue: Any?
-  ) -> CAAnimation {
+  ) -> CAPropertyAnimation {
     switch timing {
     case .curve(let duration, let curve):
       let animation = CABasicAnimation(keyPath: keyPath)

@@ -10,6 +10,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
       }
     }
   }
+  public var isLayerTransformMirrored = false
   var onFrameSizeChanged: ((CGSize) -> Void)?
 
   /// The fill of this view's own layer. Subclasses with shadows override `nitroBackgroundColor`
@@ -120,7 +121,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
       return
     }
     let layer = ensureLayer()
-    let target = makeLayerTransform(mirrored: isLayerTransformMirrored)
+    let target = makeLayerTransform()
     hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
     if !nitroTransform.isIdentity && NitroScrollView.hasUnscheduledDeferredScrollViews {
       NitroScrollView.scheduleCoalescedFlush(for: self)
@@ -131,21 +132,19 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
         keyPath: "transform",
         fallback: { NSValue(caTransform3D: layer.transform) }
       )
+      let fromBounds = session.currentPresentedValue(
+        for: layer,
+        keyPath: "bounds",
+        fallback: { NSValue(rect: self.bounds) }
+      )
       NitroAnimationContext.performApplyingModel {
         layer.transform = target
       }
-      session.recordLayerChange(
+      recordTransformChange(
+        in: session,
         layer: layer,
-        keyPath: "transform",
         fromValue: fromValue,
-        readToValue: { [weak layer] in NSValue(caTransform3D: layer?.transform ?? target) },
-        syncModel: { [weak self, weak layer] value in
-          guard let self, let layer, let nsValue = value as? NSValue else { return }
-          let matrix = nsValue.caTransform3DValue
-          self.setNitroTransform(fromLayerTransform: matrix)
-          self.hasAppliedNonIdentityTransform = !CATransform3DIsIdentity(matrix)
-          layer.transform = matrix
-        }
+        fromSize: (fromBounds as? NSValue)?.rectValue.size ?? bounds.size
       )
       return
     }

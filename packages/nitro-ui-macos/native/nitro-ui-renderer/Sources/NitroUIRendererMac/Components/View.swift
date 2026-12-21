@@ -565,17 +565,11 @@ public extension View {
         // only position changed.
         if !CATransform3DEqualToTransform(oldModelTransform, targetTransform) {
           let fromTransform = (fromTransformAny as? NSValue)?.caTransform3DValue ?? targetTransform
-          session.recordLayerChange(
+          transformable.recordTransformChange(
+            in: session,
             layer: layer,
-            keyPath: "transform",
             fromValue: NSValue(caTransform3D: fromTransform),
-            readToValue: { [weak layer] in NSValue(caTransform3D: layer?.transform ?? targetTransform) },
-            syncModel: { [weak transformable, weak layer] value in
-              guard let transformable, let layer, let nsValue = value as? NSValue else { return }
-              let matrix = nsValue.caTransform3DValue
-              transformable.setNitroTransform(fromLayerTransform: matrix)
-              layer.transform = matrix
-            }
+            fromSize: fromBounds.size
           )
         }
       }
