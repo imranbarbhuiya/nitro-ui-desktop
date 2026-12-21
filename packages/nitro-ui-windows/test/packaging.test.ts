@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import { cliVersion, outputStamp, outputStampProblem } from '../src/build'
 import type { ResolvedWindowsConfig } from '../src/config'
@@ -16,7 +19,7 @@ import {
   vcRuntimeNote,
   withRegFreeWinRT,
 } from '../src/packaging'
-import { pickCrtFolder, pickRedistVersion } from '../src/vcRedist'
+import { crtDirectory, pickCrtFolder, pickRedistVersion, visualStudioRedistDirectory } from '../src/vcRedist'
 
 const fragment = `<?xml version="1.0" encoding="utf-8"?>
 <Fragment xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
@@ -179,6 +182,28 @@ describe('C++ runtime', () => {
     expect(pickRedistVersion(undefined, ['14.38.33130', '14.50.35710', 'v143'])).toBe('14.50.35710')
     expect(pickRedistVersion('14.10.0', ['14.9.1', '14.50.35710'])).toBe('14.50.35710')
     expect(pickRedistVersion(undefined, ['v143'])).toBeUndefined()
+  })
+
+  test('find the CRT in a Visual Studio 2026 layout (redist 14.52.37025, VC145) and a 2022 one (VC143)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'nitro-vcredist-'))
+    try {
+      const vs2026 = join(root, '18', 'Enterprise')
+      const redist2026 = join(vs2026, 'VC', 'Redist', 'MSVC', '14.52.37025')
+      for (const folder of ['Microsoft.VC145.CRT', 'Microsoft.VC145.CXXAMP', 'Microsoft.VC145.OpenMP']) mkdirSync(join(redist2026, 'x64', folder), { recursive: true })
+      mkdirSync(join(vs2026, 'VC', 'Redist', 'MSVC', 'v145'), { recursive: true })
+      mkdirSync(join(vs2026, 'VC', 'Auxiliary', 'Build'), { recursive: true })
+      writeFileSync(join(vs2026, 'VC', 'Auxiliary', 'Build', 'Microsoft.VCRedistVersion.default.txt'), '14.52.37025\r\n')
+      // VsDevCmd's VCToolsRedistDir ends with a backslash.
+      expect(await crtDirectory(`${redist2026}\\`)).toBe(join(redist2026, 'x64', 'Microsoft.VC145.CRT'))
+      expect(await visualStudioRedistDirectory(vs2026)).toBe(redist2026)
+
+      const redist2022 = join(root, '2022', 'VC', 'Redist', 'MSVC', '14.44.35112')
+      mkdirSync(join(redist2022, 'x64', 'Microsoft.VC143.CRT'), { recursive: true })
+      expect(await crtDirectory(redist2022)).toBe(join(redist2022, 'x64', 'Microsoft.VC143.CRT'))
+      expect(await crtDirectory(join(root, 'missing'))).toBeUndefined()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 
