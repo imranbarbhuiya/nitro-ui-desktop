@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 265 `works`, 40 `Windows equivalent`, 0 `missing`, 2 `partial`, 18 `no-op by design`.
+Totals: 264 `works`, 41 `Windows equivalent`, 0 `missing`, 2 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -359,7 +359,7 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `View` | `setRotation()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `rotation` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `getFrame()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
-| `View` | `getFrameInWindow()` | `works` | The bounding box of the view's corners in the window, through its transforms and its ancestors' (scroll offsets included); during an animation of a translation, scale or rotation, the view and its descendants are where they are on screen at that moment. Out of a window, relative to its topmost ancestor |
+| `View` | `getFrameInWindow()` | `Windows equivalent` | The bounding box of the view's corners in the window, through its transforms and its ancestors' (scroll offsets included); during a `View.animate` of a translation, scale or rotation, of the view or of a view it is in, the view is where it is on screen at that moment. Not during the animations that move XAML around the views (the walk takes their end values): a stack's push or pop, a shared element's move, a sheet sliding in, out or settling at a detent, and the split's displaced detail, where it gives where the view ends up. Out of a window, relative to its topmost ancestor |
 | `View` | `setFrame()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `appendChild()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`) |
 | `View` | `insertBefore()` | `works` | On the view's WinUI element (`NitroPanel`, or the `Grid` around a `TextBlock` or `Image`). Moving a view that is pressed (React reordering keyed children) keeps its press: its recognizers and its ancestors' carry on, and the view captures the pointer again, as on iOS (if the capture is refused, the press ends instead of staying open) |

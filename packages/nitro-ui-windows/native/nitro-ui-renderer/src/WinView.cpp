@@ -580,7 +580,12 @@ Frame WinView::getFrameInWindow() {
     }
     const auto& element = view->_native->element;
     if (current != element) {
-      transformCorners(corners, current.TransformToVisual(element));
+      try {
+        transformCorners(corners, current.TransformToVisual(element));
+      } catch (const winrt::hresult_error&) {
+        // Not in the same tree (a view taken out, or in another window's): its animated ancestors are not its own.
+        break;
+      }
     }
     placeInParent(corners, element, translation.value_or(asValue(element.Translation())), scale.value_or(asValue(element.Scale())),
                   rotation.has_value() ? rotation->x : element.Rotation());
