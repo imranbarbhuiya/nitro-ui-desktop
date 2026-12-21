@@ -44,6 +44,7 @@ const actions: Record<string, () => void> = {}
 let imageRequests = 0
 let tapTarget: ViewRef | null = null
 let tapTargetTaps = 0
+let pivotTarget: ViewRef | null = null
 
 interface StackState {
   getState: () => { routes: readonly { name: string }[] }
@@ -60,6 +61,7 @@ declare global {
         tapTargetFrame: () => string
         tapTargetTranslationY: () => number | undefined
         tapTargetTaps: () => number
+        pivotTargetTranslation: () => string
       }
     | undefined
 }
@@ -82,6 +84,7 @@ globalThis.__nitroNavigationFixesBridge = {
   tapTargetFrame: () => JSON.stringify(tapTarget?.getFrameInWindow() ?? null),
   tapTargetTranslationY: () => tapTarget?.translation.y,
   tapTargetTaps: () => tapTargetTaps,
+  pivotTargetTranslation: () => JSON.stringify(pivotTarget?.translation ?? null),
 }
 
 /** Counts presses of `key` that reach this screen's view controller. */
@@ -162,6 +165,54 @@ function ScrollTarget() {
   )
 }
 
+/**
+ * A view in a color nothing else has, so a check can find it in a picture of the window. Its animations change the
+ * rotation or the scale only, so its center has to stay in place.
+ */
+function PivotTarget() {
+  const ref = useRef<ViewRef | null>(null)
+  useEffect(() => {
+    pivotTarget = ref.current
+    let animator: Animator | undefined
+    actions.timingTurnOfPivotTarget = () => {
+      animator = pivotTarget?.animate(3, AnimationCurve.Linear, () => {
+        pivotTarget?.setRotation(180)
+      })
+      animator?.startAnimation()
+    }
+    actions.springTurnOfPivotTarget = () => {
+      animator = pivotTarget?.animateSpring(6, 0.8, () => {
+        pivotTarget?.setRotation(120)
+      })
+      animator?.startAnimation()
+    }
+    actions.scaleOfPivotTarget = () => {
+      animator = pivotTarget?.animate(3, AnimationCurve.Linear, () => {
+        pivotTarget?.setScale(0.4, 0.4, 1)
+      })
+      animator?.startAnimation()
+    }
+    actions.stopPivotTarget = () => {
+      animator?.stopAnimation(true)
+    }
+    actions.resetPivotTarget = () => {
+      pivotTarget?.setTranslation(0, 0, 0)
+      pivotTarget?.setRotation(0)
+      pivotTarget?.setScale(1, 1, 1)
+    }
+    return () => {
+      pivotTarget = null
+    }
+  }, [])
+  return (
+    <View
+      ref={ref}
+      layout={{ position: 'absolute', left: 300, top: 200, width: 100, height: 44 }}
+      style={{ background: '#ff00ff' }}
+    />
+  )
+}
+
 /** A short tappable view, for checking its frame and taps near its edges inside a tab. */
 function TapTarget() {
   const ref = useRef<ViewRef | null>(null)
@@ -237,6 +288,7 @@ function FirstHome({ navigation }: { navigation: StackNavigationProp<FirstParams
       <TapTarget />
       <Screen label="NavFix First Home" />
       <ScrollTarget />
+      <PivotTarget />
     </View>
   )
 }

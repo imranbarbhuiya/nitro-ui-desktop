@@ -256,6 +256,131 @@ extension SelfTestRunner {
     } else {
       record("navFix.turnOfScrollTarget", passed: false, detail: "Missing scroll target on the first tab")
     }
+    await runDrawnPivotChecks(window: window, contentView: contentView)
+  }
+
+  /// The fixture's magenta view in a picture of the window: its center in points, and its area.
+  private struct DrawnTarget {
+    var center: CGPoint
+    var area: Double
+  }
+
+  /// Finds the magenta view in the pixels the window server draws for `window`. `presentation()` isn't enough here: it
+  /// can disagree with what is drawn, as it does for additive transform animations.
+  private func findDrawnPivotTarget(in window: NSWindow) -> DrawnTarget? {
+    // The SDK marks the function unavailable in favor of ScreenCaptureKit, which needs a permission even for the
+    // process's own windows. This one doesn't for those.
+    typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+    let createImage = unsafeBitCast(symbol, to: CreateImage.self)
+    let options: CGWindowImageOption = [.boundsIgnoreFraming, .bestResolution]
+    guard let image = createImage(
+      .null, CGWindowListOption.optionIncludingWindow.rawValue, UInt32(window.windowNumber), options.rawValue
+    )?.takeRetainedValue(), let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+    let width = image.width
+    let height = image.height
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let context = CGContext(
+        data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      ) else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    guard isDrawn else { return nil }
+    var count = 0.0
+    var sumX = 0.0
+    var sumY = 0.0
+    for y in 0 ..< height {
+      for x in 0 ..< width {
+        let index = (y * width + x) * 4
+        guard pixels[index] > 200, pixels[index + 1] < 90, pixels[index + 2] > 200 else { continue }
+        count += 1
+        sumX += Double(x)
+        sumY += Double(y)
+      }
+    }
+    guard count > 0 else { return nil }
+    let scale = Double(width) / window.frame.width
+    return DrawnTarget(
+      center: CGPoint(x: sumX / count / scale, y: sumY / count / scale), area: count / scale / scale
+    )
+  }
+
+  /// While a view turns or scales, the pixels on screen keep its center in place, and stopping it leaves no translation
+  /// behind. It does so under a flipped superview and under one that is not.
+  private func runDrawnPivotChecks(window: NSWindow, contentView: NSView) async {
+    let sleepState = DisplaySleepState.current()
+    if sleepState.isDisplayAsleepOrLocked {
+      recordSkipped("navFix.drawnPivot", detail: sleepState.description)
+      return
+    }
+    func isMagenta(_ view: NSView) -> Bool {
+      guard let color = view.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB) else {
+        return false
+      }
+      return color.redComponent > 0.95 && color.greenComponent < 0.05 && color.blueComponent > 0.95
+    }
+    guard let target = allSubviews(in: contentView).first(where: isMagenta), let parent = target.superview,
+          parent.isFlipped else {
+      record("navFix.drawnPivot", passed: false, detail: "Missing pivot target on the first tab")
+      return
+    }
+    let originalFrame = target.frame
+    let wrapper = NSView(frame: parent.bounds)
+    wrapper.wantsLayer = true
+    parent.addSubview(wrapper)
+    for isFlipped in [true, false] {
+      if !isFlipped {
+        let frameInWrapper = parent.convert(originalFrame, to: wrapper)
+        wrapper.addSubview(target)
+        target.frame = frameInWrapper
+        await sleepMs(150)
+      }
+      guard let start = findDrawnPivotTarget(in: window), abs(start.area - 4400) < 200 else {
+        let found = findDrawnPivotTarget(in: window).map { "\($0)" } ?? "nothing"
+        record("navFix.drawnPivot", passed: false, detail: "Expected a 100 by 44 view in the window, found \(found)")
+        break
+      }
+      func distance(_ drawn: DrawnTarget) -> CGFloat {
+        hypot(drawn.center.x - start.center.x, drawn.center.y - start.center.y)
+      }
+      for action in ["timingTurn", "springTurn", "scale"] {
+        await navFixRun("\(action)OfPivotTarget")
+        var drift: CGFloat = 0
+        var area = start.area
+        for _ in 0 ..< 5 {
+          await sleepMs(80)
+          guard let drawn = findDrawnPivotTarget(in: window) else {
+            drift = .infinity
+            break
+          }
+          drift = max(drift, distance(drawn))
+          area = drawn.area
+        }
+        // How far the view got, so a check can't pass because nothing moved.
+        let isMoving = !(target.layer?.animationKeys() ?? []).isEmpty
+        await navFixRun("stopPivotTarget")
+        let transform = target.layer?.transform ?? CATransform3DIdentity
+        let degrees = abs(atan2(transform.m12, transform.m11) * 180 / .pi)
+        let isPartWay = action == "scale" ? area < start.area * 0.9 && area > start.area * 0.17 : degrees > 5
+        let stopped = findDrawnPivotTarget(in: window).map(distance) ?? .infinity
+        let json = evalJS("globalThis.__nitroNavigationFixesBridge.pivotTargetTranslation()") ?? "null"
+        let translation = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Double]
+        let translated = hypot(translation?["x"] ?? .nan, translation?["y"] ?? .nan)
+        record(
+          "navFix.\(action)DrawnAboutCenterIn\(isFlipped ? "Flipped" : "Unflipped")Parent",
+          passed: isMoving && isPartWay && drift < 1 && stopped < 1 && translated < 0.1,
+          detail: "drift=\(drift) stoppedOff=\(stopped) translation=\(translated) degrees=\(degrees) area=\(start.area)->\(area) moving=\(isMoving)"
+        )
+        await navFixRun("resetPivotTarget")
+      }
+    }
+    parent.addSubview(target)
+    target.frame = originalFrame
+    wrapper.removeFromSuperview()
+    await sleepMs(150)
   }
 
   /// The window's root view is its `contentView`, and its parent, AppKit's frame view, is not flipped. With a transform
