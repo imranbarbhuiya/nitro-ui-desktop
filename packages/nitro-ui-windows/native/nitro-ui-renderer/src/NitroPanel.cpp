@@ -39,7 +39,7 @@ struct NitroAutomationPeer : peers::FrameworkElementAutomationPeerT<NitroAutomat
     return tappable() ? L"button" : L"group";
   }
   winrt::hstring GetNameCore() const {
-    if (auto* view = owner(); view != nullptr && (view->isTappable() || listItem())) {
+    if (auto* view = owner(); view != nullptr && !content() && (view->isTappable() || listItem())) {
       return winrt::to_hstring(view->accessibleText());
     }
     return {};
@@ -85,7 +85,12 @@ private:
   }
   bool tappable() const {
     auto* view = owner();
-    return view != nullptr && view->isTappable();
+    return view != nullptr && view->isTappable() && !content();
+  }
+  /** A content panel: the outer panel is the view's button, not this one. */
+  bool content() const {
+    auto panel = _panel.get();
+    return panel != nullptr && winrt::get_self<winrt::NitroWin::implementation::NitroPanel>(panel)->content;
   }
   margelo::nitro::renderer::WinView* owner() const {
     auto panel = _panel.get();
@@ -124,8 +129,14 @@ Size NitroPanel::MeasureOverride(Size const& availableSize) {
     const auto& frame = child->frame();
     child->native().element.Measure(Size{static_cast<float>(frame.width), static_cast<float>(frame.height)});
   }
+  const auto measureLayers = [&](Size size) {
+    for (const auto& layer : layers) {
+      layer.element.Measure(layer.fills ? size : Size{layer.rect.Width, layer.rect.Height});
+    }
+    return size;
+  };
   if (view->fillsAvailableSize()) {
-    return {finiteOr(availableSize.Width, 0), finiteOr(availableSize.Height, 0)};
+    return measureLayers({finiteOr(availableSize.Width, 0), finiteOr(availableSize.Height, 0)});
   }
   if (view->sizesToChildren()) {
     // The scrollable extent, as UIScrollView's contentSize: from zero to the content's far edges.
@@ -136,16 +147,20 @@ Size NitroPanel::MeasureOverride(Size const& availableSize) {
       width = std::max(width, frame.x + frame.width);
       height = std::max(height, frame.y + frame.height);
     }
-    return {static_cast<float>(width), static_cast<float>(height)};
+    return measureLayers({static_cast<float>(width), static_cast<float>(height)});
   }
   const auto& frame = view->frame();
-  return {static_cast<float>(frame.width), static_cast<float>(frame.height)};
+  return measureLayers({static_cast<float>(frame.width), static_cast<float>(frame.height)});
 }
 
 Size NitroPanel::ArrangeOverride(Size const& finalSize) {
   auto* view = owner.load();
   if (view == nullptr) {
     return finalSize;
+  }
+  if (!content) {
+    // The view's own panel, not a container's content panel (which has the same owner).
+    view->arranging();
   }
   const winrt::NitroWin::NitroPanel self = *this;
   const auto& children = view->children();
@@ -160,6 +175,9 @@ Size NitroPanel::ArrangeOverride(Size const& finalSize) {
     const auto& frame = child->frame();
     child->native().element.Arrange(
         Rect{static_cast<float>(frame.x), static_cast<float>(frame.y), static_cast<float>(frame.width), static_cast<float>(frame.height)});
+  }
+  for (const auto& layer : layers) {
+    layer.element.Arrange(layer.fills ? Rect{0, 0, finalSize.Width, finalSize.Height} : layer.rect);
   }
   return finalSize;
 }

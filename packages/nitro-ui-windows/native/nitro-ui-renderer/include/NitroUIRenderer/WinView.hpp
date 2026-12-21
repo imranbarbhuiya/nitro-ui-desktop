@@ -158,6 +158,18 @@ public:
   void accessibleTextChanged();
   /** Sets the model value of an animated property without touching the element: a run stopped in place (Animations.cpp). */
   void setAnimatedModel(AnimatedProperty property, const AnimatedValue& value);
+  /**
+   Called as the view's panel arranges, before it arranges its children and layers: after the layout pass that set the
+   frames, and before the frame is drawn. UI thread.
+   */
+  virtual void arranging() {}
+  /**
+   Whether the view is scaled, turned or moved by part of a pixel, or a run animates its scale, rotation or translation:
+   its edges then fall inside the screen's pixels. UI thread.
+   */
+  bool isTransformed();
+  /** Called after the view's scale, rotation or translation was set, or a run animating one ended. UI thread. */
+  virtual void transformChanged() {}
 
 protected:
   /** Called after the frame changed. */
@@ -171,6 +183,8 @@ protected:
   /** A child's frame changed: the panels that arrange children measure and arrange again. */
   virtual void childLayoutChanged();
   void updateBackground();
+  /** The corner radius the surface draws with: the requested one, capped for the view's size and border. */
+  double effectiveCornerRadius() const;
 
   std::unique_ptr<NativeElement> _native;
 
@@ -180,6 +194,8 @@ private:
   void updateCenterPoint();
   /** The corner radius on the surface, and on a scroll view's border overlay. */
   void applyCornerRadius();
+  /** Applies `clipsToBounds` at the current size to the element it clips. */
+  void applyClip();
   /** Removes this view from its parent, if it has one. */
   void detachFromParent();
   void updateHitTesting();

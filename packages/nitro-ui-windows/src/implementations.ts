@@ -71,6 +71,7 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
       'Animations.cpp',
       'Appearance.cpp',
       'Application.cpp',
+      'BoxShadow.cpp',
       'ContainerView.cpp',
       'Fonts.cpp',
       'Gestures.cpp',
@@ -89,8 +90,9 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
       'Window.cpp',
       'WinView.cpp',
     ],
-    // WIC and Direct2D for decoding, encoding and transforming images; shlwapi for in-memory streams.
-    libraries: ['windowscodecs', 'd2d1', 'shlwapi'],
+    // WIC and Direct2D for decoding, encoding and transforming images and drawing box shadows (dxguid: the Direct2D
+    // effects' class IDs); shlwapi for in-memory streams.
+    libraries: ['windowscodecs', 'd2d1', 'dxguid', 'shlwapi'],
   },
   NitroUINavigation: { directory: 'nitro-ui-navigation', sources: ['Navigation.cpp', 'Split.cpp', 'Stack.cpp'] },
   NitroGlass: { directory: 'nitro-ui-glass', sources: [] },

@@ -263,9 +263,7 @@ void WinView::applyLayoutFrame(double x, double y, double width, double height) 
   const bool resized = next.width != _frame.width || next.height != _frame.height;
   _frame = next;
   if (resized && _clipsToBounds) {
-    media::RectangleGeometry clip;
-    clip.Rect({0, 0, static_cast<float>(width), static_cast<float>(height)});
-    _native->element.Clip(clip);
+    applyClip();
   }
   if (resized) {
     updateCenterPoint();
@@ -326,12 +324,17 @@ bool WinView::getClipsToBounds() {
 }
 void WinView::setClipsToBounds(bool clipsToBounds) {
   _clipsToBounds = clipsToBounds;
-  if (clipsToBounds) {
+  applyClip();
+}
+
+void WinView::applyClip() {
+  const mux::UIElement target = _native->clipped != nullptr ? _native->clipped : _native->element.as<mux::UIElement>();
+  if (_clipsToBounds) {
     media::RectangleGeometry clip;
     clip.Rect({0, 0, static_cast<float>(_frame.width), static_cast<float>(_frame.height)});
-    _native->element.Clip(clip);
+    target.Clip(clip);
   } else {
-    _native->element.Clip(nullptr);
+    target.Clip(nullptr);
   }
 }
 
@@ -413,7 +416,7 @@ static mux::CornerRadius cornerRadiusFor(double radius, const std::vector<Corner
   return mux::CornerRadiusHelper::FromRadii(has(Corner::TOPLEFT), has(Corner::TOPRIGHT), has(Corner::BOTTOMRIGHT), has(Corner::BOTTOMLEFT));
 }
 
-void WinView::applyCornerRadius() {
+double WinView::effectiveCornerRadius() const {
   // Core Animation caps the radius at half the view's shorter side, so a large radius (`rounded-full`) draws a pill.
   // WinUI caps it separately against half the width and half the height, which draws an ellipse on a view that is not
   // square, so cap it here once the view has a size. WinUI also draws the outer edge of a border half its width further
@@ -423,7 +426,11 @@ void WinView::applyCornerRadius() {
     const double limit = std::min(_frame.width, _frame.height) / 2 - _borderWidth.value_or(0) / 2;
     capped = std::min(capped, std::max(0.0, limit));
   }
-  const auto radius = cornerRadiusFor(capped, _maskedCorners);
+  return capped;
+}
+
+void WinView::applyCornerRadius() {
+  const auto radius = cornerRadiusFor(effectiveCornerRadius(), _maskedCorners);
   if (_native->surface != nullptr) {
     _native->surface.CornerRadius(radius);
   }
@@ -461,6 +468,7 @@ Point3D WinView::getTranslation() {
 void WinView::setTranslation(double x, double y, double z) {
   _translation = Point3D(x, y, z);
   HybridAnimator::change(*this, AnimatedProperty::Translation, {x, y, z});
+  transformChanged();
 }
 Point3D WinView::getScale() {
   return _scale;
@@ -473,6 +481,7 @@ void WinView::setScale(double x, double y, double z) {
   _scale = Point3D(x, y, z);
   updateCenterPoint();
   HybridAnimator::change(*this, AnimatedProperty::Scale, {x, y, z});
+  transformChanged();
 }
 double WinView::getRotation() {
   return _rotation;
@@ -484,6 +493,7 @@ void WinView::setRotation(double degrees) {
   _rotation = degrees;
   updateCenterPoint();
   HybridAnimator::change(*this, AnimatedProperty::Rotation, {degrees, 0, 0});
+  transformChanged();
 }
 void WinView::updateCenterPoint() {
   // Scale and rotate around the center, like UIKit's default anchor point. Only views that are transformed need it.
