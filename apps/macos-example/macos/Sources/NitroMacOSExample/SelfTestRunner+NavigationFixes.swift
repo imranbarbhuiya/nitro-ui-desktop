@@ -263,6 +263,8 @@ extension SelfTestRunner {
   private struct DrawnTarget {
     var center: CGPoint
     var area: Double
+    /// Of the box around it.
+    var size: CGSize
   }
 
   /// Why the window server gave no picture of the window.
@@ -302,6 +304,10 @@ extension SelfTestRunner {
     var count = 0.0
     var sumX = 0.0
     var sumY = 0.0
+    var minX = Double.infinity
+    var maxX = -Double.infinity
+    var minY = Double.infinity
+    var maxY = -Double.infinity
     for y in 0 ..< height {
       for x in 0 ..< width {
         let index = (y * width + x) * 4
@@ -309,12 +315,17 @@ extension SelfTestRunner {
         count += 1
         sumX += Double(x)
         sumY += Double(y)
+        minX = min(minX, Double(x))
+        maxX = max(maxX, Double(x))
+        minY = min(minY, Double(y))
+        maxY = max(maxY, Double(y))
       }
     }
     guard count > 0 else { return nil }
     let scale = Double(width) / window.frame.width
     return DrawnTarget(
-      center: CGPoint(x: sumX / count / scale, y: sumY / count / scale), area: count / scale / scale
+      center: CGPoint(x: sumX / count / scale, y: sumY / count / scale), area: count / scale / scale,
+      size: CGSize(width: (maxX - minX + 1) / scale, height: (maxY - minY + 1) / scale)
     )
   }
 
@@ -508,6 +519,38 @@ extension SelfTestRunner {
         detail: "drift=\(drift) stoppedOff=\(stopped) translation=\(translated) degrees=\(degrees) area=\(start.area)->\(area) moving=\(isMoving)"
       )
       await navFixRun("resetPivotTarget")
+    }
+
+    // A view that flips gets narrower at the pace it does on iOS and isn't skewed, also close to the moment it is flat.
+    guard let layer = target.layer else { return }
+    let flips: [(action: String, progress: Double, size: CGSize)] = [
+      ("flipAcross", 0.4, CGSize(width: 20, height: 44)),
+      ("flipDown", 0.4, CGSize(width: 100, height: 8.8)),
+      ("springFlipAcross", 0.09, CGSize(width: 16.3, height: 44)),
+      ("springFlipDown", 0.09, CGSize(width: 100, height: 7.2)),
+    ]
+    for (action, progress, expected) in flips {
+      await navFixRun("\(action)OfPivotTarget")
+      let animation = (layer.animationKeys() ?? []).first { $0.hasSuffix(".transform") }.flatMap(layer.animation(forKey:))
+      layer.speed = 0
+      layer.timeOffset = animation.map { $0.beginTime + $0.duration * progress } ?? 0
+      CATransaction.flush()
+      await sleepMs(150)
+      let captured = Result { try findDrawnPivotTarget(in: window) }
+      layer.speed = 1
+      layer.timeOffset = 0
+      await navFixRun("stopPivotTarget")
+      await navFixRun("resetPivotTarget")
+      let drawn = try captured.get()
+      let size = drawn?.size ?? .zero
+      // The box around a skewed view is larger than the view.
+      let isFull = (drawn?.area ?? 0) > size.width * size.height * 0.9
+      record(
+        "navFix.\(action)AsOnIOSIn\(isParentFlipped ? "Flipped" : "Unflipped")Parent",
+        passed: animation != nil && isFull && abs(size.width - expected.width) < 1.5
+          && abs(size.height - expected.height) < 1.5,
+        detail: "drawn \(size) with area \(drawn?.area ?? 0) after \(progress) of the time, on iOS \(expected)"
+      )
     }
   }
 

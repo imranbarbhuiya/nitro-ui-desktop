@@ -237,6 +237,21 @@ function PivotTarget() {
       })
       animator?.startAnimation()
     }
+    const addFlip = (direction: string, scaleX: number, scaleY: number) => {
+      const flip = () => {
+        pivotTarget?.setScale(scaleX, scaleY, 1)
+      }
+      actions[`flip${direction}OfPivotTarget`] = () => {
+        animator = pivotTarget?.animate(6, AnimationCurve.Linear, flip)
+        animator?.startAnimation()
+      }
+      actions[`springFlip${direction}OfPivotTarget`] = () => {
+        animator = pivotTarget?.animateSpring(6, 0.5, flip)
+        animator?.startAnimation()
+      }
+    }
+    addFlip('Across', -1, 1)
+    addFlip('Down', 1, -1)
     const addSpring = (name: string, dampingRatio: number) => {
       actions[`${name}OfPivotTarget`] = () => {
         animator = pivotTarget?.animateSpring(6, dampingRatio, () => {
