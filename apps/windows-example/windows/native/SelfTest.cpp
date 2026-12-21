@@ -2145,6 +2145,22 @@ private:
   }
 
   /**
+   Whether Explorer's desktop shows its folder view (SHELLDLL_DefView, in Progman or a WorkerW), which it lists in its
+   ShellWindows once up: without it, as while a first sign-in's setup screens are shown, Linking's Explorer path refuses.
+   */
+  static bool explorerDesktopView() {
+    if (const HWND progman = FindWindowW(L"Progman", nullptr); progman != nullptr && FindWindowExW(progman, nullptr, L"SHELLDLL_DefView", nullptr) != nullptr) {
+      return true;
+    }
+    for (HWND worker = FindWindowExW(nullptr, nullptr, L"WorkerW", nullptr); worker != nullptr; worker = FindWindowExW(nullptr, worker, L"WorkerW", nullptr)) {
+      if (FindWindowExW(worker, nullptr, L"SHELLDLL_DefView", nullptr) != nullptr) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    Opens `url` with Linking (natively, as JS would). `opens`: the test scheme's handler must get exactly `expected` as its
    one argument (a raw quote in the URL would have ended the argument early); with `explorer`, Explorer must have started
    it, with its own elevation rather than this process's. Otherwise the call must be refused with `expected` in its
@@ -2225,7 +2241,8 @@ private:
     std::string owner = shellOwner;
     std::transform(owner.begin(), owner.end(), owner.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     const bool hasExplorer = shell != nullptr && owner.ends_with("(explorer.exe)");
-    std::printf("SELF_TEST_NOTE links: the shell window: %s\n", shellOwner.c_str());
+    const bool desktopView = explorerDesktopView();
+    std::printf("SELF_TEST_NOTE links: the shell window: %s; the desktop's folder view: %s\n", shellOwner.c_str(), desktopView ? "up" : "none");
     std::fflush(stdout);
     const auto finish = [this, output, done] {
       HybridLinking::setShellSchemeForTesting("");
@@ -2236,10 +2253,21 @@ private:
       // had it before this app, which may cover it: the window comes back to the front before the next step.
       waitUntil(bringToFront, [done](bool) { done(); });
     };
-    const auto viaExplorer = [this, output, finish, hasExplorer] {
+    const auto viaExplorer = [this, output, finish, hasExplorer, desktopView] {
       HybridLinking::setShellSchemeForTesting("nitro-selftest");
       // Encoded quotes and spaces must reach the handler as they are, as one argument.
       const std::string url = "nitro-selftest:explorer?x=%22%20--flag=evil%20%22";
+#if defined(_M_ARM64)
+      // GitHub's windows-11-arm runner can come up at its first sign-in, its setup screens up and Explorer's desktop not:
+      // Linking then refuses, saying so, and there is no Explorer desktop to open the URL through. Elsewhere this runs.
+      if (hasExplorer && !desktopView) {
+        skip("links: the Explorer path opens a URL with its handler, with Explorer's token",
+             "Explorer runs (its shell window is up) but its desktop has no folder view (SHELLDLL_DefView), as while a first sign-in's setup screens "
+             "are shown, so Explorer lists no desktop to open the URL through");
+        finish();
+        return;
+      }
+#endif
       if (hasExplorer) {
         launchTestUrl("links: the Explorer path opens a URL with its handler, with Explorer's token", url, url, output, true, true, finish);
       } else {
