@@ -426,6 +426,19 @@ jobs:
             }
           ' "$RUNNER_TEMP/windows-release-selftest.json"
 
+      # What an app ships: the Release build with the Windows App Runtime and the C++ runtime next to it, as a zip and as
+      # an MSIX (unsigned here). The zip's executable must run on its own runtime, not on the one installed above.
+      - name: Package Release windows-example
+        working-directory: apps/windows-example
+        run: |
+          bun run nitro-ui-windows package --skip-build
+          bun run nitro-ui-windows package --skip-build --format msix
+
+      - name: Check the packaged app runs self-contained
+        working-directory: apps/windows-example
+        timeout-minutes: 5
+        run: bun run check:package
+
       # The example's crash report (windows/native/CrashReport.cpp) is opt-in: without NITRO_WINDOWS_CRASH_REPORT none of
       # it is installed and a crash ends the app as without it, exit code included; with it, the same crash ends the same
       # way after the report's lines, and an exception the app catches or marks handled leaves it running. In both

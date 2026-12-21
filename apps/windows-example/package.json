@@ -8,10 +8,12 @@
     "build:release": "nitro-ui-windows build --release",
     "run": "nitro-ui-windows run",
     "run:release": "nitro-ui-windows run --release",
+    "package": "nitro-ui-windows package",
     "self-test": "NITRO_WINDOWS_SELF_TEST=1 nitro-ui-windows run --attach --no-dev-server",
     "self-test:release": "NITRO_WINDOWS_SELF_TEST=1 nitro-ui-windows run --attach --release",
     "check:release": "bun scripts/checkRelease.ts",
     "check:crash-report": "bun scripts/crashReportTest.ts",
+    "check:package": "bun scripts/checkPackage.ts",
     "dev-loop-test": "bun scripts/devLoopTest.ts"
   },
   "dependencies": {
