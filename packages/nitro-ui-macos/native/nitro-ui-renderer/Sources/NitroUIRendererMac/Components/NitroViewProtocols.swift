@@ -11,6 +11,7 @@ public protocol InteractionControllableView: NSView {
 public struct NitroTransformState: Equatable {
   public var translation: Point3D = Point3D(x: 0, y: 0, z: 0)
   public var scale: Point3D = Point3D(x: 1, y: 1, z: 1)
+  /// As it was set, not brought between -π and π: rounding in it decides which way a half turn goes, as on iOS.
   public var rotationRadians: Double = 0
 
   public init() {}
@@ -113,11 +114,17 @@ public struct NitroTransformState: Equatable {
 /// AppKit keeps a view's layer anchored at its corner, so the pivot is part of the matrix. Core Animation interpolates a
 /// matrix's translation and rotation separately, which would move the center on the way. So while a transform animation
 /// runs, the layer is anchored at its center, as on iOS, and the matrix only has to bring it back into place.
+/// `NitroTransformInterpolation` makes the values in between.
 struct NitroCenteredTransform {
   /// The scale, rotation and translation as iOS has them, without the pivot.
   var matrix: CATransform3D
   /// The view's center in its bounds.
   var center: CGPoint
+
+  init(matrix: CATransform3D, center: CGPoint) {
+    self.matrix = matrix
+    self.center = center
+  }
 
   /// The key the center is animated under next to the matrix, which tells how much of its translation is the pivot.
   static let centerKey = "nitroTransformCenter"
@@ -168,50 +175,36 @@ struct NitroTransformPivot {
   /// Whether the layer's transform is mirrored (see `LayerTransformMirroringView.isLayerTransformMirrored`).
   let isMirrored: Bool
 
-  /// The values to animate between with the layer anchored at its center. Returns nil when only the translation
-  /// changes: animating `layer.transform` itself is then exact.
+  /// The values from `from` to `to` at each `progress`, for a layer that is anchored at its center. Returns nil when
+  /// only the translation changes: animating `layer.transform` itself is then exact.
   func centeredTransforms(
     from: CATransform3D,
-    to: CATransform3D
-  ) -> (from: NitroCenteredTransform, to: NitroCenteredTransform)? {
+    to: CATransform3D,
+    at progress: [Double]
+  ) -> [NitroCenteredTransform]? {
     guard fromSize != toSize
       || !CATransform3DEqualToTransform(Self.withoutTranslation(from), Self.withoutTranslation(to)) else {
       return nil
     }
     let start = NitroCenteredTransform(layerTransform: from, size: fromSize)
-    var end = NitroCenteredTransform(layerTransform: to, size: toSize)
-    if isMirrored {
-      end.matrix = Self.turningAsUnmirrored(from: start.matrix, to: end.matrix)
+    let end = NitroCenteredTransform(layerTransform: to, size: toSize)
+    let interpolation = NitroTransformInterpolation(from: oriented(start.matrix), to: oriented(end.matrix))
+    return progress.map { progress in
+      NitroCenteredTransform(
+        matrix: oriented(interpolation.transform(at: progress)),
+        center: CGPoint(
+          x: start.center.x + (end.center.x - start.center.x) * progress,
+          y: start.center.y + (end.center.y - start.center.y) * progress
+        )
+      )
     }
-    return (start, end)
   }
 
-  /// Makes a mirrored half turn go the way the unmirrored one does, which is the way it goes on iOS.
-  ///
-  /// Either way round is as short, and rounding in the matrices decides which one Core Animation takes. A mirrored matrix
-  /// has the same digits with the signs of `m12` and `m21` swapped, so its half turn is the mirror image by itself,
-  /// except from 0 and 180 degrees, where these are zero but for rounding. The unmirrored turn then goes the way listed
-  /// here. Stopping the mirrored one short by an invisible amount makes it go that way too.
-  private static func turningAsUnmirrored(from: CATransform3D, to: CATransform3D) -> CATransform3D {
-    let tolerance = 1e-9
-    let fromAngle = abs(atan2(Double(from.m12), Double(from.m11)))
-    let toAngle = abs(atan2(Double(to.m12), Double(to.m11)))
-    let fromDeterminant = from.m11 * from.m22 - from.m12 * from.m21
-    let toDeterminant = to.m11 * to.m22 - to.m12 * to.m21
-    let startsAtZero = fromAngle < tolerance
-    guard startsAtZero || fromAngle > .pi - tolerance,
-          abs(abs(toAngle - fromAngle) - .pi) < tolerance,
-          fromDeterminant * toDeterminant > 0 else {
-      return to
-    }
-    // From 0 degrees the angle falls to -180, and from 180 it grows to 360. With one axis mirrored it always grows.
-    let isGrowing = !startsAtZero || fromDeterminant < 0
-    // The mirrored angle runs the other way, so ending a little later in it is ending short of a growing turn.
-    let shortfall = CATransform3DMakeRotation(isGrowing ? 1e-6 : -1e-6, 0, 0, 1)
-    return CATransform3DConcat(
-      CATransform3DConcat(withoutTranslation(to), shortfall),
-      CATransform3DMakeTranslation(to.m41, to.m42, to.m43)
-    )
+  /// Turns a matrix in the layer's orientation into iOS's, and back.
+  private func oriented(_ matrix: CATransform3D) -> CATransform3D {
+    guard isMirrored else { return matrix }
+    let mirror = CATransform3DMakeScale(1, -1, 1)
+    return CATransform3DConcat(CATransform3DConcat(mirror, matrix), mirror)
   }
 
   private static func withoutTranslation(_ matrix: CATransform3D) -> CATransform3D {

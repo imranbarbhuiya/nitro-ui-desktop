@@ -445,9 +445,13 @@ public extension View {
 
   var rotation: Double {
     if let transformable = view as? any TransformableView {
-      return transformable.nitroTransform.rotationRadians * 180 / .pi
+      return Self.normalizedAngle(transformable.nitroTransform.rotationRadians) * 180 / .pi
     }
     return fallbackTransformComponent("transform.rotation.z") * 180 / .pi
+  }
+
+  private static func normalizedAngle(_ radians: Double) -> Double {
+    return atan2(sin(radians), cos(radians))
   }
 
   func setRotation(degrees: Double) throws {
@@ -455,15 +459,18 @@ public extension View {
       throw RuntimeError("Invalid rotation \(degrees): expected a finite number.")
     }
     let radians = degrees.truncatingRemainder(dividingBy: 360) * .pi / 180
-    let normalized = atan2(sin(radians), cos(radians))
+    let normalized = Self.normalizedAngle(radians)
     if let transformable = view as? any TransformableView {
       let layer = backingLayer(of: view)
+      let isUnchanged = abs(Self.normalizedAngle(transformable.nitroTransform.rotationRadians) - normalized) < 1e-9
       if !NitroAnimationContext.isAnimating,
          !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
-         abs(transformable.nitroTransform.rotationRadians - normalized) < 1e-9 {
+         isUnchanged {
         return
       }
-      transformable.nitroTransform.rotationRadians = normalized
+      if !isUnchanged {
+        transformable.nitroTransform.rotationRadians = radians
+      }
       transformable.applyNitroTransform()
       return
     }
