@@ -211,13 +211,37 @@ function PivotTarget() {
     addHalfTurn('halfTurnFrom90', 90, 270)
     addHalfTurn('mirroredHalfTurnFrom0', 0, 180, -1)
     addHalfTurn('mirroredHalfTurnFrom30', 30, 210, -1)
-    actions.turnAndMoveOfPivotTarget = () => {
-      animator = pivotTarget?.animate(6, AnimationCurve.Linear, () => {
-        pivotTarget?.setRotation(90)
-        pivotTarget?.setTranslation(60, 0, 0)
-      })
-      animator?.startAnimation()
+    const addChanges = (name: string, changes: () => void) => {
+      actions[`${name}OfPivotTarget`] = () => {
+        animator = pivotTarget?.animate(6, AnimationCurve.Linear, changes)
+        animator?.startAnimation()
+      }
     }
+    addChanges('turnThenScale', () => {
+      pivotTarget?.setRotation(90)
+      pivotTarget?.setScale(1.4, 0.6, 1)
+    })
+    addChanges('scaleThenTurn', () => {
+      pivotTarget?.setScale(1.4, 0.6, 1)
+      pivotTarget?.setRotation(90)
+    })
+    addChanges('turnShrinkAndMove', () => {
+      pivotTarget?.setRotation(90)
+      pivotTarget?.setScale(0.1, 0.1, 1)
+      pivotTarget?.setTranslation(60, 0, 0)
+    })
+    const addSpring = (name: string, dampingRatio: number) => {
+      actions[`${name}OfPivotTarget`] = () => {
+        animator = pivotTarget?.animateSpring(6, dampingRatio, () => {
+          pivotTarget?.setTranslation(20, 0, 0)
+        })
+        animator?.startAnimation()
+      }
+    }
+    addSpring('spring02Move', 0.2)
+    addSpring('spring05Move', 0.5)
+    addSpring('spring08Move', 0.8)
+    addSpring('spring1Move', 1)
     actions.stopPivotTarget = () => {
       animator?.stopAnimation(true)
     }

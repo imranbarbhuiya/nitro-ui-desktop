@@ -363,9 +363,8 @@ extension SelfTestRunner {
     await sleepMs(150)
   }
 
-  /// Turns go the way they do on iOS. A half turn could go either way round, and a view that turns while it moves
-  /// follows an arc. The expected values are those of `UIViewPropertyAnimator` between the same transforms, measured on
-  /// iOS 27.2.
+  /// Turns, scales and springs go the way they do on iOS. The expected values are those of `UIViewPropertyAnimator` for
+  /// the same changes, whose pixels were measured on iOS 27.2.
   private func runTurnsLikeIOSChecks(of target: NSView, isParentFlipped: Bool) async {
     guard let layer = target.layer else { return }
     let orientation: CGFloat = isParentFlipped ? 1 : -1
@@ -405,19 +404,53 @@ extension SelfTestRunner {
       await navFixRun("resetPivotTarget")
     }
 
-    // A quarter turn while the view moves 60 points to the right. Halfway, iOS has it 42.4 points along and 12.4 up.
-    await navFixRun("turnAndMoveOfPivotTarget")
+    // Changes in one block each run their own way, so their order shows. The scale is 1.4 by 0.6, the turn 90 degrees.
+    let expectedOrders: [(action: String, matrix: [CGFloat])] = [
+      ("turnThenScale", [1.320, 0.849, -0.566, 0.364]),
+      ("scaleThenTurn", [1.320, 1.320, -0.364, 0.364]),
+    ]
+    for (action, expected) in expectedOrders {
+      await navFixRun("\(action)OfPivotTarget")
+      let shown = await transform(at: 0.5).map { [$0.m11, $0.m12 * orientation, $0.m21 * orientation, $0.m22] } ?? []
+      record(
+        "navFix.\(action)AsOnIOSIn\(parentName)Parent",
+        passed: shown.count == 4 && zip(shown, expected).allSatisfy { abs($0 - $1) < 0.01 },
+        detail: "matrix halfway=\(shown), on iOS=\(expected)"
+      )
+      await navFixRun("stopPivotTarget")
+      await navFixRun("resetPivotTarget")
+    }
+
+    // A view that turns, shrinks and moves in one block stays on a straight path, unlike on iOS.
+    await navFixRun("turnShrinkAndMoveOfPivotTarget")
     let shown = await transform(at: 0.5)
     // While it turns, the layer is anchored at its center and the transform moves that from the corner's position.
     let x = (shown?.m41 ?? .nan) - target.bounds.width / 2
     let y = ((shown?.m42 ?? .nan) - target.bounds.height / 2) * orientation
     record(
-      "navFix.turnAndMoveAsOnIOSIn\(parentName)Parent",
-      passed: abs(x - 42.43) < 0.5 && abs(y + 12.43) < 0.5,
-      detail: "center moved by (\(x), \(y)) halfway, on iOS (42.43, -12.43)"
+      "navFix.turnShrinkAndMoveOnStraightPathIn\(parentName)Parent",
+      passed: abs(x - 30) < 0.1 && abs(y) < 0.1,
+      detail: "center moved by (\(x), \(y)) halfway, expected (30, 0)"
     )
     await navFixRun("stopPivotTarget")
     await navFixRun("resetPivotTarget")
+
+    // Frequency times duration of the springs UIKit makes for these damping ratios, as measured on iOS.
+    let expectedSprings: [(action: String, frequency: CGFloat)] = [
+      ("spring02Move", 26.594), ("spring05Move", 12.717), ("spring08Move", 8.994), ("spring1Move", 9.233),
+    ]
+    for (action, expected) in expectedSprings {
+      await navFixRun("\(action)OfPivotTarget")
+      let spring = (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) as? CASpringAnimation }.first
+      let frequency = spring.map { ($0.stiffness / $0.mass).squareRoot() * $0.duration } ?? .nan
+      record(
+        "navFix.\(action)AsOnIOSIn\(parentName)Parent",
+        passed: abs(frequency - expected) < 0.01,
+        detail: "frequency times duration=\(frequency), on iOS=\(expected)"
+      )
+      await navFixRun("stopPivotTarget")
+      await navFixRun("resetPivotTarget")
+    }
   }
 
   /// The checks of `runDrawnPivotChecks` under one superview.
