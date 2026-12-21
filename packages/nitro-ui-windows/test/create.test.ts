@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { CommandFailedError } from '#tooling/run'
 import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
-import { appNameIssue, createWindowsApp } from '../src/create'
+import { appNameIssue, createWindowsApp, packageSpecFor } from '../src/create'
 
 let directory: string
 let originalCwd: string
@@ -83,6 +83,21 @@ describe('create', () => {
     await quietly(() => createWindowsApp({ destination: 'Other', noInstall: true, windowsPackageSpec: tarball, run: fakeRun }))
     const manifest = JSON.parse(await readFile(join(directory, 'Other/package.json'), 'utf8')) as { dependencies: Record<string, string> }
     expect(manifest.dependencies['nitro-ui-windows']).toBe(tarball)
+  })
+
+  test('--package takes a relative tarball or folder path from where create runs', async () => {
+    await quietly(() => createWindowsApp({ destination: 'Rel', noInstall: true, windowsPackageSpec: 'nitro-ui-windows-1.0.0.tgz', run: fakeRun }))
+    const manifest = JSON.parse(await readFile(join(directory, 'Rel/package.json'), 'utf8')) as { dependencies: Record<string, string> }
+    expect(manifest.dependencies['nitro-ui-windows']).toBe(join(directory, 'nitro-ui-windows-1.0.0.tgz'))
+
+    const cwd = join(directory, 'here')
+    expect(packageSpecFor('./checkout', cwd)).toBe(join(cwd, 'checkout'))
+    expect(packageSpecFor('../dist/nitro-ui-windows.tgz', cwd)).toBe(join(directory, 'dist', 'nitro-ui-windows.tgz'))
+    expect(packageSpecFor('..\\dist\\nitro-ui-windows.tgz', cwd)).toBe(resolve(cwd, '..\\dist\\nitro-ui-windows.tgz'))
+    // Versions, ranges, tags, URLs and absolute paths stay as given.
+    for (const spec of ['0.0.12', '^0.0.12', 'beta', 'https://example.com/nitro-ui-windows.tgz', 'file:../x.tgz', 'github:owner/repo', join(directory, 'x.tgz')]) {
+      expect(packageSpecFor(spec, cwd)).toBe(spec)
+    }
   })
 
   test('installs in the new app unless --no-install', async () => {

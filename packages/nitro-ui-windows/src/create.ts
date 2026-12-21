@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { readPackageManifest } from '#tooling/packageDirectory'
 import { run } from '#tooling/run'
@@ -33,6 +33,15 @@ export function appNameIssue(name: string): string | undefined {
   return undefined
 }
 
+/**
+ * The dependency spec to write for nitro-ui-windows. A relative path to a tarball or folder is made absolute: written
+ * as given, `bun install` would read it from inside the new app.
+ */
+export function packageSpecFor(spec: string, cwd: string): string {
+  const relativePath = /^\.\.?[\\/]/.test(spec) || (/\.(tgz|tar\.gz)$/i.test(spec) && spec.includes(':') === false)
+  return relativePath && isAbsolute(spec) === false ? resolve(cwd, spec) : spec
+}
+
 export async function createWindowsApp(options: CreateOptions): Promise<void> {
   const { destination, noInstall, windowsPackageSpec } = options
   const runCommand = options.run ?? run
@@ -48,7 +57,7 @@ export async function createWindowsApp(options: CreateOptions): Promise<void> {
   )
 
   const selfManifest = selfManifestSchema.parse(await readPackageManifest(join(packageRoot(), 'package.json')))
-  const packageSpec = windowsPackageSpec ?? selfManifest.version
+  const packageSpec = windowsPackageSpec === undefined ? selfManifest.version : packageSpecFor(windowsPackageSpec, process.cwd())
 
   const appPkgPath = join(directory, 'package.json')
   const appPkg = appPackageSchema.parse(await readPackageManifest(appPkgPath))

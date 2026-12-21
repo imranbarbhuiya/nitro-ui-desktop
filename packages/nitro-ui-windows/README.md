@@ -46,7 +46,7 @@ bunx nitro-ui-windows doctor   # check the toolchain in Requirements above
 bun run windows:start           # dev server: press d to build and launch the app
 ```
 
-`create` runs `create-nitro-ui@0.6.1`, adds `nitro-ui-windows` to the app's dependencies, runs `init`, then `bun install` and `prepare`. The last segment of the path you give names the app and must be letters and digits, starting with a letter (and not a Windows device name such as `CON` or `COM1`). A name it can't use stops `create` before anything is downloaded or written. The folder must be new or empty: `create-nitro-ui` stops on one with files in it. `--no-install` stops after `init`, for a `bun install` of your own; `--package <spec>` writes another spec for `nitro-ui-windows`, such as a tarball's full path. `create` needs the network for `create-nitro-ui` and the install, and stops with the failing command when either fails.
+`create` runs `create-nitro-ui@0.6.1`, adds `nitro-ui-windows` to the app's dependencies, runs `init`, then `bun install` and `prepare`. The last segment of the path you give names the app and must be letters and digits, starting with a letter (and not a Windows device name such as `CON` or `COM1`). A name it can't use stops `create` before anything is downloaded or written. The folder must be new or empty: `create-nitro-ui` stops on one with files in it. `--no-install` stops after `init`, for a `bun install` of your own; `--package <spec>` writes another spec for `nitro-ui-windows`, such as a tarball's path (a relative one is taken from where you run `create`). `create` needs the network for `create-nitro-ui` and the install, and stops with the failing command when either fails.
 
 Or add it to an existing NitroUI 0.6.1 app:
 
