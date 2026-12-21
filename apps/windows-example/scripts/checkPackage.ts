@@ -6,12 +6,11 @@
 // with no DLL from an installed Windows App Runtime. When an MSIX was made too, its manifest must register the
 // runtime's classes itself, with no dependency on the runtime's framework package.
 //
-// Usage: bun scripts/checkPackage.ts [--require-no-runtime], after `nitro-ui-windows package` (and `package --format
-// msix` for the MSIX checks). --require-no-runtime first checks that no Windows App Runtime 2.x package is installed for
-// this user, as on a clean PC (CI removes them first; see windowsAppRuntime2.ps1): only 2.x, the runtime this app is
-// built for. A package Windows keeps (an installed app depends on it, or a process the removal could not stop has its
-// files open) is reported, not failed, and the check says that the proof then rests on the app's own report and its
-// modules; one left for no such reason fails it. Either way the app must load the runtime from its own folder.
+// Usage: bun scripts/checkPackage.ts [--require-no-runtime], with the output of `nitro-ui-windows package` (and of
+// `package --format msix` for the MSIX checks) in windows/dist. It needs only Bun and this file with windows/config.json:
+// CI runs it on a fresh runner from the packages the Windows job built. --require-no-runtime first fails if any Windows
+// App Runtime 2.x package (the runtime this app is built for; a 2.x app cannot use 1.x) is installed for this user, so
+// that the app has no installed runtime to fall back on.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,19 +39,13 @@ function powershell(command: string): { stdout: string; stderr: string } {
 
 if (!existsSync(zip)) fail(`No ${base}.zip in ${dist}: run \`nitro-ui-windows package\` first.`)
 
-const notes: string[] = []
+// The 2.x framework, and the packages that come with it (they install and service it).
+const RUNTIME_2 = ['Microsoft.WindowsAppRuntime.2*', 'MicrosoftCorporationII.WinAppRuntime.Main.2*', 'Microsoft.WinAppRuntime.DDLM.2.*']
 if (requireNoRuntime) {
-  const listed = Bun.spawnSync(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(import.meta.dir, 'windowsAppRuntime2.ps1')])
-  if (listed.exitCode !== 0) fail(`--require-no-runtime: could not list the Windows App Runtime 2.x packages: ${listed.stderr.toString().trim()}`)
-  const left: string[] = []
-  for (const line of listed.stdout.toString().split(/\r?\n/).filter((line) => line.trim() !== '')) {
-    const [name = '', dependents = '', holders = ''] = line.split('|')
-    // Windows keeps a framework that an installed app depends on, or whose files a process it could not stop holds.
-    if (dependents !== '') notes.push(`${name} stays installed: ${dependents} depend${dependents.includes(',') ? '' : 's'} on it`)
-    else if (holders !== '') notes.push(`${name} stays installed: in use by ${holders}`)
-    else left.push(name)
-  }
-  if (left.length > 0) fail(`--require-no-runtime: the Windows App Runtime 2.x is installed for this user:\n${left.map((name) => `- ${name}`).join('\n')}`)
+  const listed = powershell(`Get-AppxPackage | Where-Object { ${RUNTIME_2.map((name) => `$_.Name -like '${name}'`).join(' -or ')} } | ForEach-Object { $_.PackageFullName }`)
+  if (listed.stderr.trim() !== '') fail(`--require-no-runtime: could not list the installed packages: ${listed.stderr.trim()}`)
+  const installed = listed.stdout.split(/\r?\n/).filter((line) => line.trim() !== '')
+  if (installed.length > 0) fail(`--require-no-runtime: the Windows App Runtime 2.x is installed for this user:\n${installed.map((name) => `- ${name}`).join('\n')}`)
 }
 
 // Windows' own tar (bsdtar) unpacks zips; Git's GNU tar, first on PATH in CI's bash, does not.
@@ -147,14 +140,7 @@ if (errors.length > 0) {
   console.error(`Packaged app check failed:\n${errors.map((error) => `- ${error}`).join('\n')}\n\nIts output:\n${log}`)
   process.exit(1)
 }
-for (const note of notes) console.log(`Note: ${note}.`)
-if (notes.length > 0) {
-  console.log(
-    'Note: so this did not run on a PC without the Windows App Runtime 2.x. That the app is self-contained rests on what it did with the runtime ' +
-      'installed: it reported NITRO_HOST runtime=self-contained and loaded the runtime, WinUI and the C++ runtime from its own folder, none from an installed runtime.',
-  )
-}
 console.log(
   `Packaged app OK: ${base}.zip, unpacked, ran self-contained (${modules.length} modules; the Windows App Runtime, WinUI and the C++ runtime from its folder, ` +
-  `none from an installed Windows App Runtime${requireNoRuntime ? `, and no 2.x runtime is installed${notes.length > 0 ? ' but what Windows keeps (see the notes above)' : ''}` : ''})${existsSync(manifest) ? '; its MSIX registers the runtime itself' : ''}.`,
+  `none from an installed Windows App Runtime${requireNoRuntime ? ', and no Windows App Runtime 2.x is installed' : ''})${existsSync(manifest) ? '; its MSIX registers the runtime itself' : ''}.`,
 )
