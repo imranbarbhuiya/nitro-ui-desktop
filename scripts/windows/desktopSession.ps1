@@ -181,7 +181,7 @@ function Clear-FirstSignIn {
 # nothing), any scheduled task that runs it is listed and turned off, and the prompt already up is closed.
 function Stop-WslUpdatePrompt {
   $options = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'
-  New-Item -Path $options -Force | Out-Null
+  if (-not (Test-Path $options)) { New-Item -Path $options | Out-Null }
   New-ItemProperty -Path $options -Name Debugger -Value (Join-Path $env:WINDIR 'no-wsl-in-this-job.exe') -PropertyType String -Force | Out-Null
   Write-Host 'wsl.exe: kept from starting for the rest of the job'
   try {
@@ -250,14 +250,16 @@ if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue)) {
   Start-Sleep -Seconds 5
 }
 
-if ($env:GITHUB_ACTIONS -eq 'true') {
+# Machine-wide changes (wsl.exe kept from starting, scheduled tasks turned off) and the user's settings below last past
+# the job: only on GitHub's own runners, whose machine is thrown away after it, never on a self-hosted runner or a PC.
+if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
   # The user's "finish setting up your device" and welcome screens, off: they come back at sign-in and after updates.
   Write-Host 'Turning the first sign-in and welcome screens off for this user'
   $engagement = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement'
-  New-Item -Path $engagement -Force | Out-Null
+  if (-not (Test-Path $engagement)) { New-Item -Path $engagement | Out-Null }
   New-ItemProperty -Path $engagement -Name ScoobeSystemSettingEnabled -Value 0 -PropertyType DWord -Force | Out-Null
   $content = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
-  New-Item -Path $content -Force | Out-Null
+  if (-not (Test-Path $content)) { New-Item -Path $content | Out-Null }
   foreach ($name in @('SubscribedContent-310093Enabled', 'SoftLandingEnabled')) {
     New-ItemProperty -Path $content -Name $name -Value 0 -PropertyType DWord -Force | Out-Null
   }
