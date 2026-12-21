@@ -186,19 +186,32 @@ struct NitroTransformPivot {
     return (start, end)
   }
 
-  /// Core Animation could run a half turn either way. It treats 180 degrees as -180 and goes straight from one angle to
-  /// the other, so mirrored angles that include 180 would turn the opposite way from iOS. Stopping the turn short by an
-  /// invisible amount picks the way.
+  /// Makes a mirrored half turn go the way the unmirrored one does, which is the way it goes on iOS.
+  ///
+  /// Either way round is as short, and rounding in the matrices decides which one Core Animation takes. A mirrored matrix
+  /// has the same digits with the signs of `m12` and `m21` swapped, so its half turn is the mirror image by itself,
+  /// except from 0 and 180 degrees, where these are zero but for rounding. The unmirrored turn then goes the way listed
+  /// here. Stopping the mirrored one short by an invisible amount makes it go that way too.
   private static func turningAsUnmirrored(from: CATransform3D, to: CATransform3D) -> CATransform3D {
     let tolerance = 1e-9
-    func angle(_ matrix: CATransform3D) -> Double {
-      let angle = -atan2(Double(matrix.m12), Double(matrix.m11))
-      return angle > .pi - tolerance ? -.pi : angle
+    let fromAngle = abs(atan2(Double(from.m12), Double(from.m11)))
+    let toAngle = abs(atan2(Double(to.m12), Double(to.m11)))
+    let fromDeterminant = from.m11 * from.m22 - from.m12 * from.m21
+    let toDeterminant = to.m11 * to.m22 - to.m12 * to.m21
+    let startsAtZero = fromAngle < tolerance
+    guard startsAtZero || fromAngle > .pi - tolerance,
+          abs(abs(toAngle - fromAngle) - .pi) < tolerance,
+          fromDeterminant * toDeterminant > 0 else {
+      return to
     }
-    let turn = angle(to) - angle(from)
-    guard abs(abs(turn) - .pi) < tolerance else { return to }
-    let shortfall = CATransform3DMakeRotation(turn > 0 ? 1e-6 : -1e-6, 0, 0, 1)
-    return CATransform3DConcat(shortfall, to)
+    // From 0 degrees the angle falls to -180, and from 180 it grows to 360. With one axis mirrored it always grows.
+    let isGrowing = !startsAtZero || fromDeterminant < 0
+    // The mirrored angle runs the other way, so ending a little later in it is ending short of a growing turn.
+    let shortfall = CATransform3DMakeRotation(isGrowing ? 1e-6 : -1e-6, 0, 0, 1)
+    return CATransform3DConcat(
+      CATransform3DConcat(withoutTranslation(to), shortfall),
+      CATransform3DMakeTranslation(to.m41, to.m42, to.m43)
+    )
   }
 
   private static func withoutTranslation(_ matrix: CATransform3D) -> CATransform3D {
