@@ -8,6 +8,8 @@ import {
   type TabNavigationProp,
 } from 'nitro-ui-navigation'
 import {
+  AnimationCurve,
+  type Animator,
   Image,
   TapGestureRecognizer,
   Text,
@@ -54,6 +56,7 @@ declare global {
         snapshot: () => string
         tapTargetY: () => number | undefined
         tapTargetFrame: () => string
+        tapTargetTranslationY: () => number | undefined
         tapTargetTaps: () => number
       }
     | undefined
@@ -75,6 +78,7 @@ globalThis.__nitroNavigationFixesBridge = {
   },
   tapTargetY: () => tapTarget?.getFrameInWindow().y,
   tapTargetFrame: () => JSON.stringify(tapTarget?.getFrameInWindow() ?? null),
+  tapTargetTranslationY: () => tapTarget?.translation.y,
   tapTargetTaps: () => tapTargetTaps,
 }
 
@@ -140,9 +144,35 @@ function TapTarget() {
   }, [])
   useEffect(() => {
     tapTarget = ref.current
+    // Down and counterclockwise keeps the points the check clicks inside the parent and clear of the view below.
     actions.transformTapTarget = () => {
-      tapTarget?.setTranslation(0, -12, 0)
-      tapTarget?.setRotation(3)
+      tapTarget?.setTranslation(0, 12, 0)
+      tapTarget?.setRotation(-3)
+    }
+    actions.moveTapTargetDown = () => {
+      tapTarget?.setTranslation(0, 12, 0)
+    }
+    actions.turnTapTarget = () => {
+      tapTarget?.setRotation(90)
+    }
+    // Long enough to be still running when the check looks at it and stops it.
+    let animator: Animator | undefined
+    actions.animateTapTargetDown = () => {
+      tapTarget?.setTranslation(0, 4, 0)
+      animator = tapTarget?.animate(20, AnimationCurve.Linear, () => {
+        tapTarget?.setTranslation(0, 12, 0)
+      })
+      animator?.startAnimation()
+    }
+    actions.springTapTargetDown = () => {
+      tapTarget?.setTranslation(0, 4, 0)
+      animator = tapTarget?.animateSpring(20, 1, () => {
+        tapTarget?.setTranslation(0, 12, 0)
+      })
+      animator?.startAnimation()
+    }
+    actions.stopTapTarget = () => {
+      animator?.stopAnimation(true)
     }
     actions.resetTapTarget = () => {
       tapTarget?.setTranslation(0, 0, 0)

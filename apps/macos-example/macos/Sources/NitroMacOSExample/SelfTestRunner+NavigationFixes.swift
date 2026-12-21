@@ -248,6 +248,7 @@ extension SelfTestRunner {
     )
 
     await runTransformedInUnflippedParentCheck(target: target, window: window, contentView: contentView)
+    await runTransformDirectionInUnflippedParentCheck(target: target, contentView: contentView)
   }
 
   /// Moves and rotates `target` inside a superview that is not flipped, as in a view hosted by AppKit. It still reports
@@ -312,6 +313,96 @@ extension SelfTestRunner {
       passed: isTransformed && parentDisagrees && taps == 2,
       detail: "taps=\(taps) of 2 \(setUp)"
     )
+  }
+
+  /// Under a superview that is not flipped, a view's transform and its animations still go the way they do on iOS:
+  /// `translateY(12)` moves the view 12 points down, and a rotation turns it clockwise. Core Animation applies the
+  /// layer's transform in the superview's orientation, so the renderer has to mirror it.
+  private func runTransformDirectionInUnflippedParentCheck(target: NSView, contentView: NSView) async {
+    guard let parent = target.superview, parent.isFlipped, target.isFlipped,
+          let layer = target.layer, let contentLayer = contentView.layer else {
+      record("navFix.translationInUnflippedParentMovesDown", passed: false, detail: "Tap target or its parent is not flipped")
+      return
+    }
+    let originalFrame = target.frame
+    let wrapper = NSView(frame: parent.bounds)
+    wrapper.wantsLayer = true
+    parent.addSubview(wrapper, positioned: .above, relativeTo: target)
+    let frameInWrapper = parent.convert(originalFrame, to: wrapper)
+    // AppKit moves the layer some time after the view, so wait for it before looking where the view is drawn.
+    func moveIntoWrapper() async {
+      wrapper.addSubview(target)
+      target.frame = frameInWrapper
+      await sleepMs(150)
+    }
+    func moveBack() async {
+      parent.addSubview(target, positioned: .below, relativeTo: wrapper)
+      target.frame = originalFrame
+      await sleepMs(150)
+    }
+    // Where Core Animation draws the view, in the content view's coordinates, where y grows down.
+    func drawn(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+      let bounds = target.bounds
+      let point = CGPoint(x: bounds.minX + bounds.width * x, y: bounds.minY + bounds.height * y)
+      return layer.convert(point, to: contentLayer)
+    }
+    func isNear(_ value: CGFloat, _ expected: CGFloat) -> Bool {
+      abs(value - expected) < 0.5
+    }
+
+    await moveIntoWrapper()
+    let untransformed = drawn(0.5, 0.5)
+    await navFixRun("moveTapTargetDown")
+    let movedBy = drawn(0.5, 0.5).y - untransformed.y
+    // A move between superviews with different orientations keeps the direction.
+    await moveBack()
+    let movedByWhenFlipped = drawn(0.5, 0.5).y - untransformed.y
+    await moveIntoWrapper()
+    let movedByAfterReturn = drawn(0.5, 0.5).y - untransformed.y
+    record(
+      "navFix.translationInUnflippedParentMovesDown",
+      passed: !wrapper.isFlipped && isNear(movedBy, 12) && isNear(movedByWhenFlipped, 12)
+        && isNear(movedByAfterReturn, 12),
+      detail: "movedBy=\(movedBy) flippedParent=\(movedByWhenFlipped) afterReturn=\(movedByAfterReturn) expected=12"
+    )
+    await navFixRun("resetTapTarget")
+
+    // A quarter turn clockwise puts the right edge at the bottom.
+    await navFixRun("turnTapTarget")
+    let left = drawn(0, 0.5)
+    let right = drawn(1, 0.5)
+    record(
+      "navFix.rotationInUnflippedParentTurnsClockwise",
+      passed: !wrapper.isFlipped && isNear(right.x, left.x) && isNear(right.y - left.y, target.bounds.width),
+      detail: "left=\(left) right=\(right) width=\(target.bounds.width)"
+    )
+    await navFixRun("resetTapTarget")
+
+    // Both kinds of animation run from 4 to 12 points down. Stopped in place, the view stays where it was drawn and
+    // reports that translation.
+    for action in ["animateTapTargetDown", "springTapTargetDown"] {
+      await navFixRun(action)
+      let animation = (layer.animationKeys() ?? [])
+        .compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
+        .first { $0.keyPath == "transform" }
+      // The transform is in the wrapper's coordinates, where y grows up.
+      let from = (animation?.fromValue as? NSValue).map { -$0.caTransform3DValue.m42 } ?? .nan
+      let to = (animation?.toValue as? NSValue).map { -$0.caTransform3DValue.m42 } ?? .nan
+      await navFixRun("stopTapTarget")
+      let stoppedAt = drawn(0.5, 0.5).y - untransformed.y
+      let reported = evalJS("String(globalThis.__nitroNavigationFixesBridge.tapTargetTranslationY())")
+        .flatMap(Double.init) ?? .nan
+      record(
+        "navFix.\(action)InUnflippedParent",
+        passed: !wrapper.isFlipped && isNear(from, 4) && isNear(to, 12)
+          && stoppedAt > 3.5 && stoppedAt < 12 && isNear(stoppedAt, reported),
+        detail: "from=\(from) to=\(to) stoppedAt=\(stoppedAt) reported=\(reported)"
+      )
+      await navFixRun("resetTapTarget")
+    }
+
+    await moveBack()
+    wrapper.removeFromSuperview()
   }
 
   private func runStackFixtureChecks(window: NSWindow, contentView: NSView) async {

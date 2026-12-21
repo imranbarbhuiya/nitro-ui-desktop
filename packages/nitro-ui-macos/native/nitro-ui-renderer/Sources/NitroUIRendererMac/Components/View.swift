@@ -573,11 +573,7 @@ public extension View {
             syncModel: { [weak transformable, weak layer] value in
               guard let transformable, let layer, let nsValue = value as? NSValue else { return }
               let matrix = nsValue.caTransform3DValue
-              transformable.nitroTransform = NitroTransformState.from(
-                caTransform3D: matrix,
-                size: transformable.bounds.size,
-                previous: transformable.nitroTransform
-              )
+              transformable.setNitroTransform(fromLayerTransform: matrix)
               layer.transform = matrix
             }
           )
