@@ -56,6 +56,14 @@ export const probeState = {
     errors: 0,
     lastError: '',
   },
+  shadows: {
+    /** Taps on the child whose parent gets its first box shadow while the child is pressed (ShadowsScreen). */
+    pressTaps: 0,
+    /** The live resize of the large shadowed card: frames stepped, and whether it finished, with how long it took. */
+    dragFrames: 0,
+    dragDone: false,
+    dragMs: 0,
+  },
   gestures: {
     /** The states each recognizer reported, comma-separated (`began,changed,ended`). */
     press: '',

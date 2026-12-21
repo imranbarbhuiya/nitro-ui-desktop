@@ -1,6 +1,6 @@
-import { type ReactNode, useEffect, useState } from 'react'
-import { Text, View } from 'nitro-ui-renderer'
-import { probeActions } from './probeState'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { TapGestureRecognizer, Text, TextInput, View } from 'nitro-ui-renderer'
+import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
 
 const black = '#000000'
@@ -12,9 +12,9 @@ type BoxShadow = { offsetX: number; offsetY: number; blurRadius?: number; spread
  * A fixture for the self-test's pixel checks: a box on white with its tag under it. The self-test finds the tag's label
  * and reads the box (the column's first child) from the composed window.
  */
-function Fixture({ tag, children }: { tag: string; children: ReactNode }) {
+function Fixture({ tag, pad = 0, children }: { tag: string; pad?: number; children: ReactNode }) {
   return (
-    <View layout={{ flexDirection: 'column', alignItems: 'center', gap: 28 }}>
+    <View layout={{ flexDirection: 'column', alignItems: 'center', gap: 28 + pad, padding: pad }}>
       {children}
       <Text fontSize={10} color="#475569">
         {tag}
@@ -24,10 +24,15 @@ function Fixture({ tag, children }: { tag: string; children: ReactNode }) {
 }
 
 /**
- * Box shadows: the macOS example's card (VisualsAnimScreen: soft, multiple with spread, inset, and on a translucent
- * background), then fixtures on white that the self-test samples: a blur's falloff, an offset, a spread around rounded
- * corners, an inset shadow under a child, a shadow outside a clipping view, the box's own area left clear, and a shadow
- * added to a view that already has children. Probe actions resize, re-round, clear, add and unmount them.
+ * Box shadows: fixtures on white that the self-test samples, then the macOS example's card (VisualsAnimScreen: soft,
+ * multiple with spread, inset, and on a translucent background). The fixtures: a child pressed while its parent gets
+ * its first shadow, a blur's falloff, an offset, a spread around rounded corners, an inset shadow under a child, a
+ * shadow outside a clipping view, the box's own area left clear, a shadow added to a view that already has children,
+ * which of two shadows is in front, masked corners, a pill's shadow (`rounded-full`: the spread grows the radius as set,
+ * then the shadow caps it), a view with no width and a spread, a border with outset and inset shadows, an inset
+ * shadow's blur and offset, and a text input focused while its parent gets its first shadow. Probe actions resize,
+ * re-round, clear, add and unmount them, show a shadow with a blur radius of 600, and drive a live resize of a large
+ * card with a soft shadow, a step a frame.
  */
 export function ShadowsScreen() {
   const theme = useExampleTheme()
@@ -36,6 +41,18 @@ export function ShadowsScreen() {
   const [offsetShadows, setOffsetShadows] = useState<BoxShadow[]>([{ offsetX: 10, offsetY: 0, blurRadius: 0, spreadDistance: 0, color: black }])
   const [lateShadows, setLateShadows] = useState<BoxShadow[] | undefined>(undefined)
   const [fixturesShown, setFixturesShown] = useState(true)
+  const [pressShadows, setPressShadows] = useState<BoxShadow[] | undefined>(undefined)
+  const [focusShadows, setFocusShadows] = useState<BoxShadow[] | undefined>(undefined)
+  const [dragShown, setDragShown] = useState(false)
+  const [dragWidth, setDragWidth] = useState(900)
+  const [hugeShown, setHugeShown] = useState(false)
+  const pressGestures = useMemo(() => {
+    const tap = new TapGestureRecognizer()
+    tap.onTap = () => {
+      probeState.shadows.pressTaps++
+    }
+    return [tap]
+  }, [])
 
   useEffect(() => {
     probeActions.shadowsResize = (width = 100) => setBlurWidth(width)
@@ -43,8 +60,49 @@ export function ShadowsScreen() {
     probeActions.shadowsClear = () => setOffsetShadows([])
     probeActions.shadowsAddLate = () => setLateShadows([{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }])
     probeActions.shadowsUnmount = () => setFixturesShown(false)
+    probeActions.shadowsPressAdd = () => setPressShadows([{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }])
+    probeActions.shadowsFocusAdd = () => setFocusShadows([{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }])
+    // A live resize: the large card's width grows by `step` points a frame for `frames` frames, as a window being
+    // dragged larger resizes a view that fills it.
+    probeActions.shadowsDragShow = () => {
+      setDragWidth(900)
+      setDragShown(true)
+    }
+    probeActions.shadowsDragRun = (frames = 60, step = 5) => {
+      probeState.shadows.dragFrames = 0
+      probeState.shadows.dragDone = false
+      let start = 0
+      const advance = (time: number) => {
+        if (start === 0) start = time
+        const frame = ++probeState.shadows.dragFrames
+        setDragWidth(900 + step * frame)
+        if (frame < frames) {
+          requestAnimationFrame(advance)
+        } else {
+          probeState.shadows.dragMs = time - start
+          probeState.shadows.dragDone = true
+        }
+      }
+      requestAnimationFrame(advance)
+    }
+    probeActions.shadowsDragHide = () => setDragShown(false)
+    probeActions.shadowsHugeShow = () => setHugeShown(true)
+    probeActions.shadowsHugeHide = () => setHugeShown(false)
     return () => {
-      for (const name of ['shadowsResize', 'shadowsRadius', 'shadowsClear', 'shadowsAddLate', 'shadowsUnmount']) {
+      for (const name of [
+        'shadowsResize',
+        'shadowsRadius',
+        'shadowsClear',
+        'shadowsAddLate',
+        'shadowsUnmount',
+        'shadowsPressAdd',
+        'shadowsFocusAdd',
+        'shadowsDragShow',
+        'shadowsDragRun',
+        'shadowsDragHide',
+        'shadowsHugeShow',
+        'shadowsHugeHide',
+      ]) {
         delete probeActions[name]
       }
     }
@@ -52,6 +110,122 @@ export function ShadowsScreen() {
 
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1, padding: 20, gap: 14 }}>
+      {/* The fixtures first: the self-test samples them in the window as earlier steps leave it, which may be shorter. */}
+      {fixturesShown && (
+        <View style={{ background: '#ffffff' }} layout={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 30, paddingVertical: 24, gap: 44 }}>
+          {/* First, near the top of the window: the self-test presses it with the real pointer. */}
+          <Fixture tag="sh:press">
+            <View style={{ background: '#ffffff', boxShadow: pressShadows }} layout={{ width: 60, height: 40 }}>
+              <View style={{ background: '#00c000' }} layout={{ position: 'absolute', left: 10, top: 8, width: 40, height: 24 }} gestureRecognizers={pressGestures} />
+            </View>
+          </Fixture>
+          <Fixture tag="sh:blur">
+            <View
+              style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 8, spreadDistance: 0, color: black }] }}
+              layout={{ width: blurWidth, height: 40 }}
+            />
+          </Fixture>
+          <Fixture tag="sh:offset">
+            <View style={{ background: '#ffffff', boxShadow: offsetShadows }} layout={{ width: 60, height: 40 }} />
+          </Fixture>
+          <Fixture tag="sh:spread">
+            <View
+              style={{ background: '#ffffff', cornerRadius: spreadRadius, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 6, color: black }] }}
+              layout={{ width: 60, height: 40 }}
+            />
+          </Fixture>
+          <Fixture tag="sh:inset">
+            <View
+              style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 5, color: black, inset: true }] }}
+              layout={{ width: 60, height: 40 }}
+            >
+              <View style={{ background: '#00c000' }} layout={{ position: 'absolute', left: 0, top: 0, width: 10, height: 10 }} />
+            </View>
+          </Fixture>
+          <Fixture tag="sh:clip">
+            <View
+              style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }] }}
+              layout={{ width: 60, height: 40, overflow: 'hidden' }}
+            >
+              <View style={{ background: '#ff0000' }} layout={{ position: 'absolute', left: 40, top: 15, width: 100, height: 10 }} />
+            </View>
+          </Fixture>
+          <Fixture tag="sh:clear">
+            <View style={{ boxShadow: [{ offsetX: 6, offsetY: 6, blurRadius: 0, spreadDistance: 0, color: black }] }} layout={{ width: 60, height: 40 }} />
+          </Fixture>
+          <Fixture tag="sh:late">
+            <View style={{ background: '#ffffff', boxShadow: lateShadows }} layout={{ width: 60, height: 40 }}>
+              <View style={{ background: '#00c000' }} layout={{ position: 'absolute', left: 0, top: 0, width: 10, height: 10 }} />
+            </View>
+          </Fixture>
+          <Fixture tag="sh:front">
+            <View
+              style={{
+                background: '#ffffff',
+                boxShadow: [
+                  { offsetX: 8, offsetY: 0, blurRadius: 0, spreadDistance: 0, color: '#ff0000' },
+                  { offsetX: 14, offsetY: 0, blurRadius: 0, spreadDistance: 0, color: '#0000ff' },
+                ],
+              }}
+              layout={{ width: 60, height: 40 }}
+            />
+          </Fixture>
+          <Fixture tag="sh:masked">
+            <View
+              style={{
+                background: '#ffffff',
+                cornerRadius: 14,
+                maskedCorners: ['topLeft'],
+                boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 6, color: black }],
+              }}
+              layout={{ width: 60, height: 40 }}
+            />
+          </Fixture>
+          <Fixture tag="sh:pill" pad={34}>
+            <View
+              style={{ background: '#ffffff', cornerRadius: 9999, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 30, color: black }] }}
+              layout={{ width: 120, height: 12 }}
+            />
+          </Fixture>
+          <Fixture tag="sh:zero">
+            <View
+              style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 10, color: black }] }}
+              layout={{ width: 0, height: 40 }}
+            />
+          </Fixture>
+          <Fixture tag="sh:border">
+            <View
+              style={{
+                background: '#ffffff',
+                borderColor: '#0000ff',
+                boxShadow: [
+                  { offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black },
+                  { offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black, inset: true },
+                ],
+              }}
+              layout={{ width: 60, height: 40, borderWidth: 4 }}
+            />
+          </Fixture>
+          <Fixture tag="sh:insetblur">
+            <View
+              style={{ background: '#ffffff', boxShadow: [{ offsetX: 6, offsetY: 0, blurRadius: 8, spreadDistance: 0, color: black, inset: true }] }}
+              layout={{ width: 60, height: 40 }}
+            />
+          </Fixture>
+          {hugeShown && (
+            <Fixture tag="sh:huge">
+              <View
+                style={{
+                  background: '#ffffff',
+                  boxShadow: [
+                    { offsetX: 10, offsetY: 0, blurRadius: 0, spreadDistance: 0, color: black },
+                    { offsetX: 0, offsetY: 0, blurRadius: 600, spreadDistance: 0, color: '#00000040' },
+                  ],
+                }}
+                layout={{ width: 60, height: 40 }}
+              />
+            </Fixture>
+          )}
       <View style={{ background: theme.card, cornerRadius: 12, borderColor: theme.border }} layout={{ padding: 14, gap: 12, borderWidth: 1 }}>
         <Text fontSize={16} fontWeight="bold" color={theme.textStrong}>
           Box Shadows (Outset, Spread, Inset & Multi-Shadow)
@@ -112,48 +286,21 @@ export function ShadowsScreen() {
           </View>
         </View>
       </View>
-
-      {fixturesShown && (
-        <View style={{ background: '#ffffff' }} layout={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 30, paddingVertical: 24, gap: 44 }}>
-          <Fixture tag="sh:blur">
-            <View
-              style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 8, spreadDistance: 0, color: black }] }}
-              layout={{ width: blurWidth, height: 40 }}
-            />
-          </Fixture>
-          <Fixture tag="sh:offset">
-            <View style={{ background: '#ffffff', boxShadow: offsetShadows }} layout={{ width: 60, height: 40 }} />
-          </Fixture>
-          <Fixture tag="sh:spread">
-            <View
-              style={{ background: '#ffffff', cornerRadius: spreadRadius, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 6, color: black }] }}
-              layout={{ width: 60, height: 40 }}
-            />
-          </Fixture>
-          <Fixture tag="sh:inset">
-            <View
-              style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 5, color: black, inset: true }] }}
-              layout={{ width: 60, height: 40 }}
-            >
-              <View style={{ background: '#00c000' }} layout={{ position: 'absolute', left: 0, top: 0, width: 10, height: 10 }} />
+          <Fixture tag="sh:focus">
+            <View style={{ background: '#ffffff', boxShadow: focusShadows }} layout={{ width: 140, height: 40, padding: 4 }}>
+              <TextInput placeholder="sh:focus input" style={{ background: '#ffffff' }} layout={{ flex: 1 }} />
             </View>
           </Fixture>
-          <Fixture tag="sh:clip">
-            <View
-              style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }] }}
-              layout={{ width: 60, height: 40, overflow: 'hidden' }}
-            >
-              <View style={{ background: '#ff0000' }} layout={{ position: 'absolute', left: 40, top: 15, width: 100, height: 10 }} />
-            </View>
-          </Fixture>
-          <Fixture tag="sh:clear">
-            <View style={{ boxShadow: [{ offsetX: 6, offsetY: 6, blurRadius: 0, spreadDistance: 0, color: black }] }} layout={{ width: 60, height: 40 }} />
-          </Fixture>
-          <Fixture tag="sh:late">
-            <View style={{ background: '#ffffff', boxShadow: lateShadows }} layout={{ width: 60, height: 40 }}>
-              <View style={{ background: '#00c000' }} layout={{ position: 'absolute', left: 0, top: 0, width: 10, height: 10 }} />
-            </View>
-          </Fixture>
+        </View>
+      )}
+      {dragShown && (
+        <View
+          style={{ background: '#ffffff', cornerRadius: 16, boxShadow: [{ offsetX: 0, offsetY: 20, blurRadius: 60, spreadDistance: 0, color: '#0f172a66' }] }}
+          layout={{ position: 'absolute', left: 30, top: 30, width: dragWidth, height: 700 }}
+        >
+          <Text fontSize={10} color="#475569">
+            sh:drag
+          </Text>
         </View>
       )}
     </View>

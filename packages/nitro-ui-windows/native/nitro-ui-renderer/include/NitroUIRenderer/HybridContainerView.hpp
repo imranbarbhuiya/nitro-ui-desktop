@@ -1,7 +1,12 @@
 #pragma once
 #include <NitroUIRenderer/HybridContainerViewStub.hpp>
 #include <NitroUIRenderer/WinView.hpp>
+#include <optional>
 #include <vector>
+
+namespace margelo::nitro::renderer::shadows {
+struct Plan;
+}
 
 namespace margelo::nitro::renderer {
 
@@ -12,6 +17,9 @@ namespace margelo::nitro::renderer {
  takes the children, the fill, the border, the corners and the clip, so `clipsToBounds` clips the content and not the
  shadow drawn around it. The outer panel keeps the element, its transforms, gestures and automation peer. The content
  panel stays when the shadows are removed, so turning a shadow on and off does not move the children again.
+
+ The shadows are drawn into bitmaps once per change of what they depend on, before the next frame: never more than
+ once a frame. A change of size alone draws nothing when the shadows can be nine-sliced (BoxShadow.hpp).
  */
 class HybridContainerView : public HybridContainerViewStub, public WinView {
 public:
@@ -23,6 +31,8 @@ public:
   void setCornerRadius(double cornerRadius) override;
   void setMaskedCorners(const std::vector<Corner>& maskedCorners) override;
   void setBorderWidth(const std::optional<double>& borderWidth) override;
+  void setBackgroundColor(const std::optional<double>& color) override;
+  void setBorderColor(const std::optional<double>& color) override;
 
   const char* typeName() const override {
     return "ContainerView";
@@ -31,27 +41,55 @@ public:
   // For the self-test. UI thread only.
   /** Whether the content panel is in place (the view has had box shadows). */
   bool hasShadowContent() const;
-  /** How many times the shadows were drawn since the view was created. */
+  /** How many times the shadows' bitmaps were drawn since the view was created. */
   size_t shadowDraws() const {
     return _shadowDraws;
   }
+  /** Time spent drawing the shadows' bitmaps, in all and the longest draw, in milliseconds. */
+  double shadowDrawMs() const {
+    return _shadowDrawMs;
+  }
+  double longestShadowDrawMs() const {
+    return _longestShadowDrawMs;
+  }
+  void resetLongestShadowDraw() {
+    _longestShadowDrawMs = 0;
+  }
   /** Containers whose box shadow XAML is alive: released with the view, on the UI thread. Any thread. */
   static size_t liveShadowContents();
+  /** Shadows that failed to draw and were reported, in all views. Any thread. */
+  static size_t shadowErrorsReported();
 
 protected:
   void frameChanged() override;
   void scaleChanged() override;
+  void themeChanged() override;
   void insertChildElement(uint32_t index, WinView& child) override;
   void removeChildElement(uint32_t index, WinView& child) override;
   void childLayoutChanged() override;
 
 private:
   void installShadowContent();
-  /** Draws the shadows again if what they depend on changed since they were last drawn (or always, with `force`). */
-  void drawShadows(bool force);
+  /** What the shadows draw at the view's size, corners, border, fill and scale. */
+  std::optional<shadows::Plan> shadowPlan();
+  /**
+   Something the shadows depend on changed: the bitmaps are arranged for the new size now if they still fit it, and
+   drawn again before the next frame otherwise.
+   */
+  void shadowsChanged();
+  /** Draws the bitmaps, unless they still fit. */
+  void drawShadows();
+  /** Arranges the images for the view's size. */
+  void placeShadows();
 
   std::vector<BoxShadowOptions> _shadows;
+  /** The shadows changed since they were drawn. */
+  bool _shadowsDirty = false;
+  /** A shadow of this list failed to draw and was reported: it is not reported again until the list changes. */
+  bool _shadowErrorReported = false;
   size_t _shadowDraws = 0;
+  double _shadowDrawMs = 0;
+  double _longestShadowDrawMs = 0;
 };
 
 } // namespace margelo::nitro::renderer

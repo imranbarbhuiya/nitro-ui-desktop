@@ -7,14 +7,23 @@
 #include <d2d1effects.h>
 #include <stdexcept>
 #include <string>
-#include <wincodec.h>
 
 namespace margelo::nitro::renderer::shadows {
 
 namespace {
 
-  /** A bitmap past this many pixels is drawn at a lower density: a box shadow is blurred, and memory is not unlimited. */
+  /**
+   A blurred bitmap past this many pixels is drawn at a lower density: blurred, it loses no detail, and memory is not
+   unlimited. Sharp ones keep the box's density. With nine-slicing only a view whose shadows cannot be sliced (a blur
+   wider than the view) comes near it.
+   */
   constexpr double kMaxPixels = 8.0 * 1024 * 1024;
+  /** No bitmap side is longer: the largest texture Direct3D feature level 11 hardware takes. */
+  constexpr double kMaxSide = 16384;
+  /** Direct2D's Gaussian blur takes a standard deviation of at most this; a larger one is drawn in several passes. */
+  constexpr double kMaxDeviation = 250;
+  /** The stretched middle of a nine-sliced template, in points: wide enough for a few pixels at any density drawn. */
+  constexpr double kMiddle = 16;
 
   void check(HRESULT result, const char* what) {
     if (FAILED(result)) {
@@ -53,9 +62,6 @@ namespace {
     Rect inset(double by) const {
       return {left + by, top + by, right - by, bottom - by};
     }
-    Rect offset(double x, double y) const {
-      return {left + x, top + y, right + x, bottom + y};
-    }
     Rect united(const Rect& other) const {
       return {std::min(left, other.left), std::min(top, other.top), std::max(right, other.right), std::max(bottom, other.bottom)};
     }
@@ -63,6 +69,10 @@ namespace {
       return D2D1::RectF(static_cast<float>(left), static_cast<float>(top), static_cast<float>(right), static_cast<float>(bottom));
     }
   };
+
+  Rect rectIn(const Margins& margins, double width, double height) {
+    return {margins.left, margins.top, width - margins.right, height - margins.bottom};
+  }
 
   /**
    `rect` with the corners in `rounded` (top left, top right, bottom right, bottom left) rounded to `radius`, capped at
@@ -135,14 +145,17 @@ namespace {
                         static_cast<float>((value >> 8) & 0xff) / 255.0f, static_cast<float>(value & 0xff) / 255.0f);
   }
 
-  /** How far past its shape a shadow blurred by `blurRadius` reaches, in points: iOS's padding, 4 shadow radii and a point. */
+  bool transparent(double packed) {
+    return (static_cast<uint64_t>(packed) & 0xff) == 0;
+  }
+
+  /** How far past its shape a shadow blurred by `blurRadius` reaches, in points: iOS's padding, 4 standard deviations and a point. */
   double reach(double blurRadius) {
     return std::ceil(2 * blurRadius) + 1;
   }
 
-  /** A transparent bitmap covering `extent` (in points, relative to the box) at the box's scale, and a context drawing into it in points. */
+  /** A transparent bitmap covering `extent` (in points, relative to the box), and a context drawing into it in points. */
   struct Canvas {
-    winrt::com_ptr<IWICImagingFactory> wic;
     winrt::com_ptr<IWICBitmap> bitmap;
     winrt::com_ptr<ID2D1DeviceContext> context;
     winrt::com_ptr<ID2D1Image> target;
@@ -152,23 +165,30 @@ namespace {
     double left = 0;
     double top = 0;
     D2D1_MATRIX_3X2_F placement{};
+    std::exception_ptr error;
 
-    Canvas(const Rect& extent, double boxScale) {
+    /** At `boxScale` pixels per point, less if it would pass kMaxSide a side or, `blurred`, kMaxPixels. */
+    Canvas(const Rect& extent, double boxScale, bool blurred) {
       scale = std::max(boxScale, 0.01);
       auto pixelsOf = [&](double density) {
         return std::pair<double, double>{std::ceil(extent.right * density) - std::floor(extent.left * density),
                                          std::ceil(extent.bottom * density) - std::floor(extent.top * density)};
       };
       auto size = pixelsOf(scale);
-      if (size.first * size.second > kMaxPixels) {
-        scale *= std::sqrt(kMaxPixels / (size.first * size.second));
+      double factor = std::min({1.0, kMaxSide / std::max(size.first, 1.0), kMaxSide / std::max(size.second, 1.0)});
+      if (blurred && size.first * size.second > kMaxPixels) {
+        factor = std::min(factor, std::sqrt(kMaxPixels / (size.first * size.second)));
+      }
+      if (factor < 1) {
+        // A pixel less than the share, for the rounding out at the edges.
+        scale *= factor * 0.999;
         size = pixelsOf(scale);
       }
-      const auto [w, h] = size;
-      width = static_cast<uint32_t>(std::max(1.0, w));
-      height = static_cast<uint32_t>(std::max(1.0, h));
+      width = static_cast<uint32_t>(std::clamp(size.first, 1.0, kMaxSide));
+      height = static_cast<uint32_t>(std::clamp(size.second, 1.0, kMaxSide));
       left = std::floor(extent.left * scale) / scale;
       top = std::floor(extent.top * scale) / scale;
+      winrt::com_ptr<IWICImagingFactory> wic;
       check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.put())), "creating the WIC factory");
       check(wic->CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, bitmap.put()), "creating a bitmap");
       const auto properties = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
@@ -188,30 +208,56 @@ namespace {
       context->Clear(D2D1::ColorF(0, 0, 0, 0));
     }
 
-    /** Fills `shape` with `color`, blurred with a Gaussian of standard deviation `blurRadius / 2`. */
-    void shadow(ID2D1Geometry& shape, double color, double blurRadius) {
-      winrt::com_ptr<ID2D1SolidColorBrush> brush;
-      check(context->CreateSolidColorBrush(colorOf(color), brush.put()), "creating a brush");
-      if (blurRadius <= 0) {
-        context->FillGeometry(&shape, brush.get());
+    /**
+     Fills `shape` with `color`, blurred with a Gaussian of standard deviation `blurRadius / 2`. A deviation larger than
+     Direct2D's largest is blurred in passes, which add up as the root of the sum of their squares. A shadow that fails
+     is left out, the first failure kept in `error`: one bad value does not take the others with it.
+     */
+    void shadow(const winrt::com_ptr<ID2D1Geometry>& shape, double color, double blurRadius) {
+      if (shape == nullptr) {
         return;
       }
-      // Recorded in the box's points, and placed once when the blurred result is drawn.
-      winrt::com_ptr<ID2D1CommandList> recorded;
-      check(context->CreateCommandList(recorded.put()), "recording a shape");
-      context->SetTarget(recorded.get());
-      context->SetTransform(D2D1::Matrix3x2F::Identity());
-      context->FillGeometry(&shape, brush.get());
-      check(recorded->Close(), "recording a shape");
-      context->SetTarget(target.get());
-      context->SetTransform(placement);
-      winrt::com_ptr<ID2D1Effect> blur;
-      check(context->CreateEffect(CLSID_D2D1GaussianBlur, blur.put()), "creating a blur");
-      blur->SetInput(0, recorded.get());
-      check(blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, static_cast<float>(blurRadius / 2)), "setting the blur");
-      check(blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT), "setting the blur");
-      check(blur->SetValue(D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION, D2D1_GAUSSIANBLUR_OPTIMIZATION_QUALITY), "setting the blur");
-      context->DrawImage(blur.get());
+      try {
+        winrt::com_ptr<ID2D1SolidColorBrush> brush;
+        check(context->CreateSolidColorBrush(colorOf(color), brush.put()), "creating a brush");
+        if (blurRadius <= 0) {
+          context->FillGeometry(shape.get(), brush.get());
+          return;
+        }
+        // Recorded in the box's points, and placed once when the blurred result is drawn.
+        winrt::com_ptr<ID2D1CommandList> recorded;
+        check(context->CreateCommandList(recorded.put()), "recording a shape");
+        context->SetTarget(recorded.get());
+        context->SetTransform(D2D1::Matrix3x2F::Identity());
+        context->FillGeometry(shape.get(), brush.get());
+        context->SetTarget(target.get());
+        context->SetTransform(placement);
+        check(recorded->Close(), "recording a shape");
+        const double deviation = blurRadius / 2;
+        const int passes = static_cast<int>(std::ceil(std::pow(deviation / kMaxDeviation, 2) - 1e-9));
+        const auto each = static_cast<float>(std::min(deviation / std::sqrt(std::max(passes, 1)), kMaxDeviation));
+        winrt::com_ptr<ID2D1Effect> last;
+        for (int pass = 0; pass < std::max(passes, 1); ++pass) {
+          winrt::com_ptr<ID2D1Effect> blur;
+          check(context->CreateEffect(CLSID_D2D1GaussianBlur, blur.put()), "creating a blur");
+          if (last == nullptr) {
+            blur->SetInput(0, recorded.get());
+          } else {
+            blur->SetInputEffect(0, last.get());
+          }
+          check(blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, each), "setting the blur");
+          check(blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT), "setting the blur");
+          check(blur->SetValue(D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION, D2D1_GAUSSIANBLUR_OPTIMIZATION_QUALITY), "setting the blur");
+          last = blur;
+        }
+        context->DrawImage(last.get());
+      } catch (...) {
+        context->SetTarget(target.get());
+        context->SetTransform(placement);
+        if (error == nullptr) {
+          error = std::current_exception();
+        }
+      }
     }
 
     /** Draws what `draw` draws only inside `mask`. */
@@ -226,15 +272,43 @@ namespace {
       context->PopLayer();
     }
 
-    Drawn finish() {
+    /**
+     Ends the drawing and releases the context: the bitmap is all that is left. `plan`'s zones become the grid, the
+     pixels wholly inside the stretch between them stretched; `boxLeft`/`boxTop` is where the box's corner is in the
+     canvas's points (0 for an outset bitmap's extent around it).
+     */
+    Drawn finish(const Plan& plan) {
       check(context->EndDraw(), "drawing");
       context->SetTarget(nullptr);
-      auto pixels = std::make_shared<images::Pixels>();
-      pixels->width = width;
-      pixels->height = height;
-      pixels->data.resize(static_cast<size_t>(width) * height * 4);
-      check(bitmap->CopyPixels(nullptr, width * 4, static_cast<UINT>(pixels->data.size()), pixels->data.data()), "reading the pixels");
-      return Drawn{pixels, left, top, width / scale, height / scale};
+      target = nullptr;
+      context = nullptr;
+      Drawn drawn;
+      drawn.bitmap = bitmap;
+      drawn.pixelWidth = width;
+      drawn.pixelHeight = height;
+      drawn.scale = scale;
+      drawn.left = left;
+      drawn.top = top;
+      drawn.width = width / scale;
+      drawn.height = height / scale;
+      drawn.error = error;
+      // The grid: the pixels before the first one wholly past the near zone, and from the first one not wholly before the far one.
+      // (Not `near` and `far`: the Windows headers define both as empty macros.)
+      const auto grid = [&](bool sliced, double nearEnd, double farStart, double origin, uint32_t pixels, uint32_t& before, uint32_t& after) {
+        if (!sliced) {
+          return;
+        }
+        const double first = std::ceil((nearEnd - origin) * scale - 1e-6);
+        const double last = std::floor((farStart - origin) * scale + 1e-6);
+        if (first < 0 || last > pixels || last - first < 1) {
+          return;
+        }
+        before = static_cast<uint32_t>(first);
+        after = pixels - static_cast<uint32_t>(last);
+      };
+      grid(plan.slicedX, plan.zoneLeft, plan.width - plan.zoneRight, left, width, drawn.gridLeft, drawn.gridRight);
+      grid(plan.slicedY, plan.zoneTop, plan.height - plan.zoneBottom, top, height, drawn.gridTop, drawn.gridBottom);
+      return drawn;
     }
   };
 
@@ -260,66 +334,149 @@ void validate(const BoxShadowOptions& shadow) {
   }
 }
 
-std::optional<Drawn> drawOutset(const std::vector<BoxShadowOptions>& shadows, const Box& box) {
-  struct Shape {
-    winrt::com_ptr<ID2D1Geometry> geometry;
-    const BoxShadowOptions* options;
+std::optional<Plan> plan(const std::vector<BoxShadowOptions>& shadows, const Box& box) {
+  const double width = box.width;
+  const double height = box.height;
+  if (!(width > 0 && height > 0)) {
+    return std::nullopt;
+  }
+  Plan result;
+  result.scale = box.scale;
+  result.rounded = box.rounded;
+  result.knockout = !box.opaqueFill;
+  result.boxRadius = std::max(0.0, std::min(box.radius, std::min(width, height) / 2));
+  const auto shapeFor = [&](const BoxShadowOptions& options, const Margins& margins, double radius) -> std::optional<Shape> {
+    const Rect rect = rectIn(margins, width, height);
+    if (transparent(options.color)) {
+      return std::nullopt;
+    }
+    Shape shape;
+    shape.margins = margins;
+    shape.blurRadius = std::min(options.blurRadius, kMaxBlurRadius);
+    shape.reach = reach(shape.blurRadius);
+    shape.color = options.color;
+    shape.solid = rect.empty();
+    shape.radius = shape.solid ? 0 : std::max(0.0, std::min(radius, std::min(rect.width(), rect.height()) / 2));
+    return shape;
   };
-  const Rect bounds{0, 0, box.width, box.height};
-  std::vector<Shape> shapes;
-  std::optional<Rect> extent;
   for (const auto& options : shadows) {
     if (options.inset) {
       continue;
     }
     const double spread = options.spreadDistance;
-    const Rect silhouette = bounds.inset(-spread).offset(options.offsetX, options.offsetY);
-    auto geometry = roundedRect(silhouette, spreadRadius(box.radius, spread), box.rounded);
-    // A fully transparent shadow draws nothing.
-    if (geometry == nullptr || (static_cast<uint64_t>(options.color) & 0xff) == 0) {
-      continue;
+    const Margins margins{-spread + options.offsetX, -spread + options.offsetY, -spread - options.offsetX, -spread - options.offsetY};
+    // An outset shadow whose silhouette is empty draws nothing.
+    if (auto shape = shapeFor(options, margins, spreadRadius(box.radius, spread)); shape.has_value() && !shape->solid) {
+      result.outset.push_back(*shape);
     }
-    const Rect reached = silhouette.inset(-reach(options.blurRadius));
-    extent = extent.has_value() ? extent->united(reached) : reached;
-    shapes.push_back({geometry, &options});
   }
-  if (shapes.empty()) {
-    return std::nullopt;
-  }
-  Canvas canvas(*extent, box.scale);
-  // The box itself stays clear: an opaque background would cover the shadow there, and a translucent one shows what
-  // is behind the view, as on iOS.
-  canvas.masked(without(*extent, roundedRect(bounds, box.radius, box.rounded)), [&] {
-    // The first shadow is frontmost.
-    for (auto shape = shapes.rbegin(); shape != shapes.rend(); ++shape) {
-      canvas.shadow(*shape->geometry, shape->options->color, shape->options->blurRadius);
-    }
-  });
-  return canvas.finish();
-}
-
-std::optional<Drawn> drawInset(const std::vector<BoxShadowOptions>& shadows, const Box& box) {
-  const Rect bounds{0, 0, box.width, box.height};
-  const Rect edge = bounds.inset(box.borderWidth);
-  if (edge.empty() || std::none_of(shadows.begin(), shadows.end(), [](const BoxShadowOptions& options) { return options.inset; })) {
-    return std::nullopt;
-  }
-  const double edgeRadius = std::max(box.radius - box.borderWidth, 0.0);
-  Canvas canvas(bounds, box.scale);
-  canvas.masked(roundedRect(edge, edgeRadius, box.rounded), [&] {
-    for (auto options = shadows.rbegin(); options != shadows.rend(); ++options) {
-      if (!options->inset) {
+  const double border = box.borderWidth;
+  const Rect edge = Rect{0, 0, width, height}.inset(border);
+  if (!edge.empty()) {
+    const double edgeRadius = std::max(box.radius - border, 0.0);
+    result.borderWidth = border;
+    result.edgeRadius = std::min(edgeRadius, std::min(edge.width(), edge.height()) / 2);
+    for (const auto& options : shadows) {
+      if (!options.inset) {
         continue;
       }
       // The shadow is cast by everything around the edge shrunk by the spread and moved by the offset.
-      const double spread = -options->spreadDistance;
-      const Rect silhouette = edge.inset(-spread).offset(options->offsetX, options->offsetY);
-      const Rect exterior = edge.inset(-reach(options->blurRadius));
-      const auto caster = without(exterior, roundedRect(silhouette, spreadRadius(edgeRadius, spread), box.rounded));
-      canvas.shadow(*caster, options->color, options->blurRadius);
+      const double spread = options.spreadDistance;
+      const Margins margins{border + spread + options.offsetX, border + spread + options.offsetY, border + spread - options.offsetX,
+                            border + spread - options.offsetY};
+      if (auto shape = shapeFor(options, margins, spreadRadius(edgeRadius, -spread)); shape.has_value()) {
+        result.inset.push_back(*shape);
+      }
+    }
+  }
+
+  // The zones near each side where the bitmaps vary along it: a shape's corner and blur, the cut-out's and the inset
+  // clip's corners. Past them, to the far side's zone, every row (column) of pixels is the same.
+  double zones[4] = {0, 0, 0, 0};
+  const auto widen = [&](const Margins& margins, double extra) {
+    zones[0] = std::max(zones[0], margins.left + extra);
+    zones[1] = std::max(zones[1], margins.top + extra);
+    zones[2] = std::max(zones[2], margins.right + extra);
+    zones[3] = std::max(zones[3], margins.bottom + extra);
+  };
+  for (const auto& shape : result.outset) {
+    widen(shape.margins, shape.radius + shape.reach);
+  }
+  if (result.knockout && !result.outset.empty()) {
+    widen({}, result.boxRadius);
+  }
+  if (!result.inset.empty()) {
+    widen({border, border, border, border}, result.edgeRadius);
+    for (const auto& shape : result.inset) {
+      if (!shape.solid) {
+        widen(shape.margins, shape.radius + shape.reach);
+      }
+    }
+  }
+  result.zoneLeft = zones[0];
+  result.zoneTop = zones[1];
+  result.zoneRight = zones[2];
+  result.zoneBottom = zones[3];
+  result.slicedX = zones[0] + zones[2] + kMiddle < width;
+  result.slicedY = zones[1] + zones[3] + kMiddle < height;
+  result.width = result.slicedX ? zones[0] + zones[2] + kMiddle : width;
+  result.height = result.slicedY ? zones[1] + zones[3] + kMiddle : height;
+  if (!result.slicedX) {
+    result.zoneLeft = result.zoneRight = 0;
+  }
+  if (!result.slicedY) {
+    result.zoneTop = result.zoneBottom = 0;
+  }
+  return result;
+}
+
+std::optional<Drawn> drawOutset(const Plan& plan) {
+  if (plan.outset.empty()) {
+    return std::nullopt;
+  }
+  const double width = plan.width;
+  const double height = plan.height;
+  std::optional<Rect> extent;
+  bool blurred = false;
+  for (const auto& shape : plan.outset) {
+    const Rect reached = rectIn(shape.margins, width, height).inset(-shape.reach);
+    extent = extent.has_value() ? extent->united(reached) : reached;
+    blurred = blurred || shape.blurRadius > 0;
+  }
+  Canvas canvas(*extent, plan.scale, blurred);
+  // The box itself stays clear, as on iOS: a translucent background shows what is behind the view. An opaque one covers
+  // it, and the shadows go on under it: two antialiased edges on one curve would leave a faint seam at the corners.
+  const auto mask = plan.knockout ? without(*extent, roundedRect({0, 0, width, height}, plan.boxRadius, plan.rounded)) : nullptr;
+  canvas.masked(mask, [&] {
+    // The first shadow is frontmost.
+    for (auto shape = plan.outset.rbegin(); shape != plan.outset.rend(); ++shape) {
+      canvas.shadow(roundedRect(rectIn(shape->margins, width, height), shape->radius, plan.rounded), shape->color, shape->blurRadius);
     }
   });
-  return canvas.finish();
+  return canvas.finish(plan);
+}
+
+std::optional<Drawn> drawInset(const Plan& plan) {
+  if (plan.inset.empty()) {
+    return std::nullopt;
+  }
+  const double width = plan.width;
+  const double height = plan.height;
+  const Rect bounds{0, 0, width, height};
+  const Rect edge = bounds.inset(plan.borderWidth);
+  bool blurred = false;
+  for (const auto& shape : plan.inset) {
+    blurred = blurred || shape.blurRadius > 0;
+  }
+  Canvas canvas(bounds, plan.scale, blurred);
+  canvas.masked(roundedRect(edge, plan.edgeRadius, plan.rounded), [&] {
+    for (auto shape = plan.inset.rbegin(); shape != plan.inset.rend(); ++shape) {
+      const Rect exterior = edge.inset(-shape->reach);
+      const auto silhouette = shape->solid ? nullptr : roundedRect(rectIn(shape->margins, width, height), shape->radius, plan.rounded);
+      canvas.shadow(without(exterior, silhouette), shape->color, shape->blurRadius);
+    }
+  });
+  return canvas.finish(plan);
 }
 
 } // namespace margelo::nitro::renderer::shadows
