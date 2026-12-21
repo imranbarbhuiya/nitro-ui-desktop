@@ -4584,9 +4584,16 @@ private:
                                       : std::string();
       const std::string before = routes();
       auto opened = std::make_shared<std::promise<bool>>();
+      // What the hit-test at Push detail's centre found (the part a covering window spoils), and the rest of what UI
+      // Automation saw: set once the sheet is up and every part was measured.
+      struct Parts {
+        bool pushHit = false;
+        bool rest = false;
+      };
+      auto parts = std::make_shared<Parts>();
       runUia(
           window,
-          [this, opened, pushCenter, stripTop, stripBottom, pushFound](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+          [this, opened, parts, pushCenter, stripTop, stripBottom, pushFound](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
             const auto named = [&](const wchar_t* name) {
               VARIANT value{};
               value.vt = VT_BSTR;
@@ -4676,13 +4683,13 @@ private:
                      std::to_string(tabBounds.top - stripTop.y) + " px, hit " + (dimOverTab ? std::to_string(dimPoint.y - stripTop.y) + " px" : std::string("nowhere")) +
                      " down) " + dimBefore + " before the sheet, " + hitDim + " under it (" +
                      (dimPane ? "the unnamed root pane" : "not the unnamed root pane") + ")";
-            return {pushFound && selected == S_OK && hitBefore.starts_with("\"Push detail\"") && !hitUnder.starts_with("\"Push detail\"") && hitUnder != "nothing" &&
-                        dimOverTab && dimBefore.starts_with("\"Split\"") && dimPane,
-                    detail};
+            parts->pushHit = hitBefore.starts_with("\"Push detail\"") && !hitUnder.starts_with("\"Push detail\"") && hitUnder != "nothing";
+            parts->rest = pushFound && selected == S_OK && dimOverTab && dimBefore.starts_with("\"Split\"") && dimPane;
+            return {parts->pushHit && parts->rest, detail};
           },
-          [this, done, home, before, covered](UiaOutcome outcome) {
+          [this, done, home, before, covered, parts](UiaOutcome outcome) {
             // Time for a tab change or a push that must not come.
-            afterMs(400, [this, done, home, before, outcome, covered] {
+            afterMs(400, [this, done, home, before, outcome, covered, parts] {
               auto* stack = stackView();
               const bool stackShown = stack != nullptr && !hiddenInTree(*stack);
               auto note = stackNote();
@@ -4694,12 +4701,14 @@ private:
               const std::string selectedTab = selectedItem == nullptr ? std::string("none") : winrt::to_string(selectedItem.Text());
               const std::string name = "present: a tab selected through a UI Automation reference taken before the sheet opened goes back, and UI "
                                        "Automation's hit-testing at a covered button finds the sheet";
-              const bool passed = home && outcome.ok && stackShown && selectedTab == "Stack" && routes() == before && SheetHost::openCount() == 1;
+              const bool others = home && stackShown && selectedTab == "Stack" && routes() == before && SheetHost::openCount() == 1;
+              const bool passed = others && outcome.ok;
               const std::string detail =
                   (covered.empty() ? std::string() : covered + "; ") + outcome.detail +
                   format("; the tab bar selects %s; Stack tab %s; routes %s -> %s; the note (XAML's own text box, a limit PARITY states) holds \"%s\"",
                          selectedTab.c_str(), stackShown ? "still shown" : "hidden", before.c_str(), routes().c_str(), text.c_str());
-              if (!covered.empty() && !passed) {
+              if (!covered.empty() && others && parts->rest && !parts->pushHit) {
+                // Only the hit-test at the covered button went wrong: a wrong tab, route or anything else fails.
                 skip(name, detail);
               } else {
                 record(name, passed, detail);
@@ -11063,8 +11072,16 @@ private:
     bool bar = false;
     bool expanded = false;
     bool focused = false;
-    /** Why the wheel or the click on the track could not be sent (another window in front), if it could not. */
-    std::string notSent;
+    /** The wheel notches went out, and the list came to rest after them. */
+    bool wheelSettled = false;
+    /** The click on the track went out, and the list came to rest after it. */
+    bool trackSettled = false;
+    /** Why the wheel, or the click on the track, could not be sent (another window in front), if it could not. */
+    std::string wheelCovered;
+    std::string trackCovered;
+    /** How sending the wheel, or the click on the track, failed otherwise, if it did. */
+    std::string wheelFailed;
+    std::string trackFailed;
   };
 
   /** The long list at the top and still, then `then`. */
@@ -11093,13 +11110,28 @@ private:
                  seen->focused && seen->changed >= seen->lines ? "shown" : "NOT shown", seen->changed, seen->lines, seen->page, seen->viewport, seen->wheel,
                  seen->track, seen->bar ? "found" : "NOT found", seen->expanded ? "expanded" : "not expanded");
       const bool keyboard = seen->focused && seen->lines > 0 && seen->changed >= seen->lines && std::abs(seen->page - seen->viewport) <= 1 && wrapped != away;
-      const std::string detail = measured + (away ? "; with refreshControl: " + _inputWithRefresh : std::string()) +
+      const bool wheel = seen->wheelSettled && seen->wheel > 50;
+      const bool track = seen->bar && seen->trackSettled && seen->track > 50;
+      std::string covered;
+      for (const auto& [input, why] : {std::pair{"the wheel", seen->wheelCovered}, std::pair{"the click on the track", seen->trackCovered}}) {
+        if (!why.empty()) {
+          covered += (covered.empty() ? "" : "; ") + std::string(input) + ": " + why;
+        }
+      }
+      std::string failed;
+      for (const auto& [input, why] : {std::pair{"the wheel", seen->wheelFailed}, std::pair{"the click on the track", seen->trackFailed}}) {
+        if (!why.empty()) {
+          failed += std::string("; ") + input + " failed: " + why;
+        }
+      }
+      const std::string detail = measured + failed + (away ? "; with refreshControl: " + _inputWithRefresh : std::string()) +
                                  format("; %s; ", wrapped ? "in the RefreshContainer" : "not wrapped") + listState(list);
-      if (!seen->notSent.empty() && keyboard) {
-        // What the keyboard does is as it should be; the mouse's part could not run here.
-        skip(name, seen->notSent + "; " + detail);
+      if (!covered.empty() && ready && keyboard && (wheel || !seen->wheelCovered.empty()) && (track || !seen->trackCovered.empty())) {
+        // The keyboard's part, and any mouse input that went out, are as they should be: only the covered input could
+        // not run here. Anything else that went wrong fails.
+        skip(name, covered + "; " + detail);
       } else {
-        record(name, ready && keyboard && seen->wheel > 50 && seen->bar && seen->track > 50, detail);
+        record(name, ready && keyboard && wheel && track, detail);
       }
       if (!away) {
         _inputWithRefresh = measured;
@@ -11168,16 +11200,18 @@ private:
     sendMouse(std::move(frames), [this, seen, ready, finish](Injection wheel) {
       waitUntil([still = listStill()] { return still() && bigList()->metrics().offset > 50; }, [this, seen, ready, finish, wheel](bool wheeled) {
         seen->wheel = bigList() == nullptr ? 0 : bigList()->metrics().offset;
-        const bool sent = wheel.outcome == Injection::Outcome::Injected;
+        seen->wheelSettled = wheel.outcome == Injection::Outcome::Injected && wheeled;
         if (wheel.outcome == Injection::Outcome::Covered) {
-          seen->notSent = wheel.detail;
+          seen->wheelCovered = wheel.detail;
+        } else if (wheel.outcome == Injection::Outcome::Failed) {
+          seen->wheelFailed = wheel.detail;
         }
-        listToTop([this, seen, finish, ready = ready && wheeled && sent](bool) {
+        listToTop([this, seen, finish, ready](bool) {
           auto* list = bigList();
           auto bar = list == nullptr ? nullptr : verticalScrollBar(*list);
           seen->bar = bar != nullptr && bar.ActualHeight() > 0;
           if (!seen->bar) {
-            finish(false);
+            finish(ready);
             return;
           }
           const HWND hwnd = AppHost::rootWindow()->native().hwnd;
@@ -11195,12 +11229,15 @@ private:
           };
           sendMouse({{inList, 0, {}}, {over, 0, {}}, hover, {over, MOUSEEVENTF_LEFTDOWN, {}}, {over, MOUSEEVENTF_LEFTUP, {}}},
                     [this, seen, finish, ready](Injection click) {
-                      if (click.outcome == Injection::Outcome::Covered && seen->notSent.empty()) {
-                        seen->notSent = click.detail;
+                      if (click.outcome == Injection::Outcome::Covered) {
+                        seen->trackCovered = click.detail;
+                      } else if (click.outcome == Injection::Outcome::Failed) {
+                        seen->trackFailed = click.detail;
                       }
                       waitUntil([still = listStill()] { return still() && bigList()->metrics().offset > 50; }, [seen, finish, ready, click](bool tracked) {
                         seen->track = bigList() == nullptr ? 0 : bigList()->metrics().offset;
-                        finish(ready && tracked && click.outcome == Injection::Outcome::Injected);
+                        seen->trackSettled = click.outcome == Injection::Outcome::Injected && tracked;
+                        finish(ready);
                       });
                     });
         });
