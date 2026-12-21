@@ -8702,6 +8702,10 @@ private:
         ListView::Metrics atOut;
         size_t checksAtOut = 0;
         size_t checksBeforeBack = 0;
+        /** Every list's, for the detail. */
+        size_t allChecksAtOut = 0;
+        size_t allChecksBeforeBack = 0;
+        bool listKept = false;
         ListView::Metrics afterBack;
         ListTakenOut taken;
         winrt::event_token frames{};
@@ -8756,7 +8760,9 @@ private:
           return;
         }
         seen->atOut = list->metrics();
-        seen->checksAtOut = ListView::stats().restChecksInMotion;
+        // This list's own count: another list still settling from an earlier step may run rest checks meanwhile.
+        seen->checksAtOut = seen->atOut.restChecksInMotion;
+        seen->allChecksAtOut = ListView::stats().restChecksInMotion;
         seen->out = seen->taken.takeOut(*list);
         seen->framesSinceStart = -2;
       });
@@ -8774,7 +8780,10 @@ private:
         }
         // Out of the tree for as long as a motion takes to end at rest: no rest check may run in it.
         AppHost::after((ListView::kQuietChecks + 1) * ListView::kRestCheckMs, [this, done, name, shown, error, seen] {
-          seen->checksBeforeBack = ListView::stats().restChecksInMotion;
+          auto* outList = listOfCount(302);
+          seen->listKept = outList != nullptr;
+          seen->checksBeforeBack = outList == nullptr ? seen->checksAtOut : outList->metrics().restChecksInMotion;
+          seen->allChecksBeforeBack = ListView::stats().restChecksInMotion;
           seen->taken.putBack();
           seen->back = true;
           waitUntil(
@@ -8793,13 +8802,14 @@ private:
                 auto* list = listOfCount(302);
                 seen->afterBack = list == nullptr ? ListView::Metrics{} : list->metrics();
                 record(name,
-                       shown && seen->out && seen->atOut.moving && loaded && seen->checksBeforeBack == seen->checksAtOut && !seen->afterBack.moving &&
+                       shown && seen->out && seen->atOut.moving && loaded && seen->listKept && seen->checksBeforeBack == seen->checksAtOut && !seen->afterBack.moving &&
                            !seen->afterBack.inputAhead,
-                       format("out of the tree %s, %s; rest checks while out: %zu; back: %s, %s%s; before it went out: %d manipulations started, %d "
+                       format("out of the tree %s, %s; its rest checks while out: %zu (every list's: %zu)%s; back: %s, %s%s; before it went out: %d manipulations started, %d "
                               "completed, %d releases, %d captures lost; while out: %d started, %d completed, %d releases, %d captures lost; the "
                               "ScrollViewer unloaded %d times, loaded %d; ",
                               seen->out ? "after 5 frames of the drag" : "never (no parent panel)", seen->atOut.moving ? "moving" : "not moving",
-                              seen->checksBeforeBack - seen->checksAtOut, loaded ? "loaded" : "not loaded", seen->afterBack.moving ? "moving" : "at rest",
+                              seen->checksBeforeBack - seen->checksAtOut, seen->allChecksBeforeBack - seen->allChecksAtOut,
+                              seen->listKept ? "" : " (the list was not found while out)", loaded ? "loaded" : "not loaded", seen->afterBack.moving ? "moving" : "at rest",
                               seen->afterBack.inputAhead ? ", an input ahead" : "", seen->started[0], seen->completed[0], seen->released[0],
                               seen->captureLost[0], seen->started[1], seen->completed[1], seen->released[1], seen->captureLost[1], seen->unloaded,
                               seen->loaded) +

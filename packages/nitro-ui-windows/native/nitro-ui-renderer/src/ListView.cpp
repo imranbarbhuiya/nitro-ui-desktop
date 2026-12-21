@@ -1742,6 +1742,7 @@ void HybridListView::restCheck() {
     return;
   }
   ++listStats.restChecksInMotion;
+  ++_restChecksInMotion;
   if (!_manipulating && !_scrollBarHeld && !_pendingOffset.has_value() && _shift < 0 && _offset <= 0.5 && main <= 0.5) {
     // At the wall with rows above it, still for a whole interval: the input (a wheel up, Page Up) moves nothing there,
     // and more of it would keep the motion on. The fold that brings those rows in runs now, not once the input stops.
@@ -2716,6 +2717,7 @@ HybridListView::Metrics HybridListView::metrics() const {
   metrics.outgoing = _outgoing.size();
   metrics.mounted = listNative(*_native).window.Children().Size();
   metrics.horizontal = _horizontal;
+  metrics.restChecksInMotion = _restChecksInMotion;
   auto scroller = _native->scroller;
   metrics.offset = _horizontal ? scroller.HorizontalOffset() : scroller.VerticalOffset();
   metrics.maxOffset = maxOffset();
