@@ -969,7 +969,7 @@ int runApp() {
 #endif
       std::fprintf(stderr,
                    "NITRO_BOOTSTRAP_ERROR: MddBootstrapInitialize2 failed (0x%08lx). Install the Windows App SDK %u.%u runtime (%s); "
-                   "`nitro-ui-windows doctor` checks it. An app that `nitro-ui-windows package` lays out carries its own.\n",
+                   "`nitro-ui-windows doctor` checks the runtime for the PC's own architecture. An app that `nitro-ui-windows package` lays out carries its own.\n",
                    static_cast<unsigned long>(bootstrap), nitroWindowsAppSdkMajorMinor >> 16, nitroWindowsAppSdkMajorMinor & 0xffff, runtimeArch);
       return 1;
     }

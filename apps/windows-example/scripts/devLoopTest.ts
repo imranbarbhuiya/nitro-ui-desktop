@@ -18,7 +18,10 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 
 const app = join(import.meta.dir, '..')
-const exe = join(app, 'windows', 'build', 'Debug', 'NitroUIExample.exe')
+// The PC's own architecture (an x64 Bun under emulation on ARM64 still reports ARM64 here), as `build` defaults to.
+const hostArch = (process.env.PROCESSOR_ARCHITEW6432 ?? process.env.PROCESSOR_ARCHITECTURE ?? '').toUpperCase() === 'ARM64' ? 'arm64' : 'x64'
+// `build` writes ARM64 builds to windows/build/arm64/<config>.
+const exe = join(app, 'windows', 'build', ...(hostArch === 'arm64' ? ['arm64'] : []), 'Debug', 'NitroUIExample.exe')
 const probe = join(app, 'src', 'DevLoopProbe.tsx')
 /** The record `start` keeps while its dev server runs (see devServerMarker.ts in desktop-tooling). */
 const marker = join(app, '.nitro', 'windows', 'dev-server.json')

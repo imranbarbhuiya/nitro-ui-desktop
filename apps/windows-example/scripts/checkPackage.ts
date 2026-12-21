@@ -29,8 +29,10 @@ const CRT_MODULE = /^(vcruntime|msvcp|vccorlib|concrt)\d[\w]*\.dll$/i
 const app = join(import.meta.dir, '..')
 const version = (JSON.parse(readFileSync(join(app, 'windows', 'config.json'), 'utf8')) as { version: string }).version
 // `--arch arm64` checks the ARM64 package (made by `package --arch arm64`, or by default on an ARM64 PC).
+// The PC's own architecture (an x64 Bun under emulation on ARM64 still reports ARM64 here), as `build` defaults to.
+const hostArch = (process.env.PROCESSOR_ARCHITEW6432 ?? process.env.PROCESSOR_ARCHITECTURE ?? '').toUpperCase() === 'ARM64' ? 'arm64' : 'x64'
 const archIndex = process.argv.indexOf('--arch')
-const arch = archIndex === -1 ? 'x64' : process.argv[archIndex + 1]
+const arch = archIndex === -1 ? hostArch : process.argv[archIndex + 1]
 if (arch !== 'x64' && arch !== 'arm64') fail(`Unknown --arch "${arch}": expected x64 or arm64.`)
 const base = `${NAME}-${version}-${arch}`
 // crtFilesFor in packaging.ts: ARM64 code does not use vcruntime140_1.dll (x64's exception handling), and the ARM64

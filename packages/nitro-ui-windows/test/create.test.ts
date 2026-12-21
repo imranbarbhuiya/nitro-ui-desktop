@@ -45,6 +45,11 @@ describe('create', () => {
     expect(sandbox.steps[1]).toEqual({ command: ['bun', 'install', '--cpu=*'], cwd: app, verbose: false })
   })
 
+  test('on an ARM64 PC, --no-install says to install with --cpu="*"', async () => {
+    const printed = await create({ destination: 'MyApp', noInstall: true, arch: 'arm64' })
+    expect(printed).toContain('\n  bun install --cpu="*"\n')
+  })
+
   test('--no-install stops after init, and says to install', async () => {
     const printed = await create({ destination: 'MyApp', noInstall: true })
     const app = join(sandbox.directory, 'MyApp')

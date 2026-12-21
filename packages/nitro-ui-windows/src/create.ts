@@ -27,7 +27,7 @@ export async function createWindowsApp(options: CreateOptions): Promise<void> {
     prepare: (root) => prepare(root, { skipToolchain: true, verbose: options.verbose ?? false }),
     // Hermes' prebuilt compilers are x64 only; on an ARM64 PC a plain install leaves them out, and they run under
     // Windows' x64 emulation.
-    installArguments: (options.arch ?? process.arch) === 'arm64' ? ['--cpu=*'] : [],
+    installArguments: (options.arch ?? (process.platform === 'win32' ? process.arch : undefined)) === 'arm64' ? ['--cpu=*'] : [],
     nextSteps: [
       'bunx nitro-ui-windows doctor   # check the Windows build toolchain',
       'bun run windows:start          # start the dev server, then press d to build and launch the Windows app',

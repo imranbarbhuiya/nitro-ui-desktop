@@ -33,7 +33,7 @@ To build:
 
 To run what `build` and `run` make, the **Windows App Runtime 2.7.2** or a later 2.x for the build's architecture (x64 or ARM64) must be installed: those builds find it through the Windows App SDK bootstrapper, which `build` copies next to the executable. What `package` makes carries its own (see **Ship your app**), so your users install nothing. Install it with the official installer, `https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-x64.exe` (`…-arm64.exe` on ARM64). The `Microsoft.WindowsAppRuntime.2` winget package can lag behind and be too old.
 
-`nitro-ui-windows doctor` checks all of these.
+`nitro-ui-windows doctor` checks all of these for the PC's own architecture, except Hermes' compilers on an ARM64 PC: if they're missing, the first build stops and says to run `bun install --cpu="*"`.
 
 ## Start
 
@@ -127,7 +127,7 @@ The zip is signed inside, so sign before zipping: use `--format folder`, sign th
 
 **SmartScreen.** An executable downloaded from the internet shows "Windows protected your PC" until its signer has built a reputation with Microsoft Defender SmartScreen: unsigned files every time, files signed with a new certificate (OV or EV alike) until enough users have run them. The warning comes from the Mark of the Web on the download, so it also shows for an executable unzipped from a downloaded zip. An MSIX installs only when its certificate is trusted, and App Installer shows its publisher; one from the Microsoft Store is signed by the Store.
 
-**ARM64.** `build`, `run` and `package` take `--arch x64|arm64`, and default to the PC's own architecture. ARM64 builds go to `windows/build/arm64/<config>` and package as `windows/dist/<Name>-<version>-arm64` (zip or MSIX) with the Windows App Runtime's and Visual C++ runtime's ARM64 DLLs; `package` refuses a layout with a DLL or executable for another architecture. An x64 PC cross-compiles for ARM64 but cannot run what it builds: `run --arch arm64` there needs `--build-only`. Hermes' compilers stay x64 and run under emulation on an ARM64 PC. This repository's CI builds the example natively on a Windows 11 ARM64 runner and runs its Debug and Release self-tests there. ARM64EC and 32-bit x86 are not supported.
+**ARM64.** `build`, `run` and `package` take `--arch x64|arm64`, and default to the PC's own architecture. ARM64 builds go to `windows/build/arm64/<config>` and package as `windows/dist/<Name>-<version>-arm64` (zip or MSIX) with the Windows App Runtime's and Visual C++ runtime's ARM64 DLLs; `package` refuses a layout with a DLL or executable for another architecture. An x64 PC cross-compiles for ARM64 but cannot run what it builds: `run --arch arm64` there needs `--build-only`. Hermes' compilers stay x64 and run under emulation on an ARM64 PC. This repository's CI builds the example natively on a Windows 11 ARM64 runner and runs its Debug and Release self-tests there; building x64 on an ARM64 PC is supported but not run in CI. ARM64EC and 32-bit x86 are not supported.
 
 Known limits: `Fonts.registerFont` keeps its copies in the package's LocalState in an installed MSIX, and next to the executable otherwise, so it throws in a zip unpacked where the user cannot write, such as `Program Files`. The Windows App SDK's deployment API and push notifications need the installed runtime and are left out.
 

@@ -10,7 +10,10 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 const app = join(import.meta.dir, '..')
-const built = (config: string) => existsSync(join(app, 'windows', 'build', config, 'NitroUIExample.exe'))
+// The PC's own architecture (an x64 Bun under emulation on ARM64 still reports ARM64 here), as `build` defaults to.
+const hostArch = (process.env.PROCESSOR_ARCHITEW6432 ?? process.env.PROCESSOR_ARCHITECTURE ?? '').toUpperCase() === 'ARM64' ? 'arm64' : 'x64'
+const buildDirectory = join(app, 'windows', 'build', ...(hostArch === 'arm64' ? ['arm64'] : []))
+const built = (config: string) => existsSync(join(buildDirectory, config, 'NitroUIExample.exe'))
 const argv = process.argv.slice(2)
 const configs = (argv.includes('--debug') || argv.includes('--release') ? ['Debug', 'Release'].filter((config) => argv.includes(`--${config.toLowerCase()}`)) : ['Debug', 'Release']).filter(built)
 if (configs.length === 0) {
