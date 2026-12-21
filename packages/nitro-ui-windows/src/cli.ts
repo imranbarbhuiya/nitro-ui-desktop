@@ -41,10 +41,12 @@ Commands:
           [--timestamp-url <url>] [--jobs <n>]
       Build Release and lay it out with the Windows App Runtime and the C++ runtime next to the exe, so it runs on a
       PC without either installed, in windows/dist/: a zip (default) of that folder, an MSIX, or only the folder.
-      --cert signs with a .pfx (its password in NITRO_WINDOWS_CERT_PASSWORD); --cert-thumbprint with a certificate in
-      the user's store; --test-cert with a self-signed certificate for "publisher" it creates in the user's store.
-      Signs the exe of a zip or folder, and the .msix (Windows installs only a signed MSIX). --timestamp-url keeps the
-      signature valid after the certificate expires.
+      --cert-thumbprint signs with a certificate in the user's store (the choice for CI); --cert with a .pfx, imported
+      into the user's store for the signing and removed after (its password in NITRO_WINDOWS_CERT_PASSWORD, never on a
+      command line); --test-cert with a self-signed certificate for "publisher" it creates in the user's store.
+      Signs the exe of a zip or folder, and the .msix (Windows installs only a signed MSIX, whose "publisher" must be
+      the certificate's subject). --timestamp-url keeps the signature valid after the certificate expires.
+      --skip-build packages the last Release build, if this nitro-ui-windows built it from the current config.
   create
       Coming in a later preview.
 
@@ -193,7 +195,8 @@ try {
         break
       }
       case 'package': {
-        const { packageWindows, parsePackageFormat, parseSigning } = await import('./packaging')
+        const { packageWindows, parsePackageFormat } = await import('./packaging')
+        const { parseSigning } = await import('./signing')
         await packageWindows({
           root: root,
           format: parsePackageFormat(values.format),

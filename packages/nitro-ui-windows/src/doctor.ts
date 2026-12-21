@@ -1,6 +1,6 @@
 import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { release, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { fileExists } from '#tooling/files'
 import { runCapture } from '#tooling/run'
 import {
@@ -22,6 +22,7 @@ import {
   VS_CPP_COMPONENT,
   windowsKitsRoot,
 } from './toolchain'
+import { crtDirectory, visualStudioRedistDirectory } from './vcRedist'
 import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
 export const MINIMUM_BUN = '1.4.4'
@@ -100,6 +101,17 @@ export function checkPackagingTools(binDirectory: string | undefined, present: r
     }
   }
   return { name: 'Packaging tools', status: 'pass', detail: `${PACKAGING_TOOLS.join(', ')} (${binDirectory})` }
+}
+
+/** The C++ runtime DLLs `package` puts next to the app, from Visual Studio's redist folder. */
+export function checkCrtRedist(redistDirectory: string | undefined, crt: string | undefined): CheckResult {
+  if (crt !== undefined) return { name: 'C++ runtime redist', status: 'pass', detail: crt }
+  return {
+    name: 'C++ runtime redist',
+    status: 'warn',
+    detail: redistDirectory === undefined ? 'no VC\\Redist\\MSVC folder in Visual Studio' : `no Microsoft.VC*.CRT folder in ${win32.join(redistDirectory, 'x64')}`,
+    fix: '`nitro-ui-windows package` copies the C++ runtime DLLs from it. Add "C++ x64/x86 build tools" (with its redistributables) in the Visual Studio Installer.',
+  }
 }
 
 export function checkClang(name: string, output: string | undefined, path: string): CheckResult {
@@ -266,6 +278,8 @@ export async function runDoctorChecks(root: string): Promise<CheckResult[]> {
         ? { name: 'lld-link', status: 'pass', detail: lld }
         : { name: 'lld-link', status: 'fail', detail: `not found at ${lld}`, fix: `Add "C++ Clang Compiler for Windows" (${VS_CLANG_COMPONENT}) in the Visual Studio Installer.` },
     )
+    const redist = await visualStudioRedistDirectory(visualStudio.installationPath)
+    checks.push(checkCrtRedist(redist, redist === undefined ? undefined : await crtDirectory(redist)))
   }
 
   // CMake and Ninja from PATH, then the copies Visual Studio's "C++ CMake tools" component installs.

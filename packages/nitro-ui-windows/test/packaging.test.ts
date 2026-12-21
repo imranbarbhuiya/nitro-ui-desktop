@@ -1,22 +1,22 @@
 import { describe, expect, test } from 'bun:test'
 import { inflateSync } from 'node:zlib'
+import { cliVersion, outputStamp, outputStampProblem } from '../src/build'
+import type { ResolvedWindowsConfig } from '../src/config'
 import {
   appxManifest,
+  buildOutputAllowlist,
+  isLicenseFile,
   packageBaseName,
-  isRuntimeOutput,
   parseFragment,
   parsePackageFormat,
-  parseSigning,
   placeholderLogo,
   priConfig,
   presentServers,
-  publisherDisplayName,
-  redactedCommand,
   regFreeWinRTEntries,
-  signCommand,
-  testCertificateScript,
+  vcRuntimeNote,
   withRegFreeWinRT,
 } from '../src/packaging'
+import { pickCrtFolder, pickRedistVersion } from '../src/vcRedist'
 
 const fragment = `<?xml version="1.0" encoding="utf-8"?>
 <Fragment xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
@@ -125,52 +125,75 @@ describe('options', () => {
     expect(() => parsePackageFormat('exe')).toThrow('Unknown --format "exe"')
   })
 
-  test('take one signing method, with the pfx password from the environment', () => {
-    expect(parseSigning({})).toBeUndefined()
-    expect(parseSigning({ cert: 'a.pfx' }, { NITRO_WINDOWS_CERT_PASSWORD: 'secret' })).toEqual({ kind: 'pfx', path: 'a.pfx', password: 'secret' })
-    expect(parseSigning({ cert: 'a.pfx' }, { NITRO_WINDOWS_CERT_PASSWORD: '' })).toEqual({ kind: 'pfx', path: 'a.pfx', password: undefined })
-    expect(parseSigning({ certThumbprint: 'ab cd'.repeat(1) + 'ef'.repeat(18) })).toEqual({ kind: 'thumbprint', thumbprint: `ABCD${'EF'.repeat(18)}` })
-    expect(parseSigning({ testCert: true })).toEqual({ kind: 'test' })
-    expect(() => parseSigning({ certThumbprint: 'abc' })).toThrow('40-digit')
-    expect(() => parseSigning({ cert: 'a.pfx', testCert: true })).toThrow('Pass one of')
-  })
-
   test('name the package after the executable and version', () => {
     expect(packageBaseName(config)).toBe('ExampleApp-1.2.3.0-x64')
-    expect(publisherDisplayName('O=Org, CN=Someone')).toBe('Someone')
   })
 })
 
-describe('signing', () => {
-  test('sign with SHA-256, a pfx or a store thumbprint, and an RFC 3161 timestamp when given', () => {
-    expect(signCommand({ signtool: 'signtool.exe', file: 'a.msix', signing: { kind: 'pfx', path: 'c.pfx', password: 'pw' }, timestampUrl: 'http://ts.example' })).toEqual([
-      'signtool.exe', 'sign', '/fd', 'SHA256', '/f', 'c.pfx', '/p', 'pw', '/tr', 'http://ts.example', '/td', 'SHA256', 'a.msix',
-    ])
-    expect(signCommand({ signtool: 'signtool.exe', file: 'a.exe', signing: { kind: 'thumbprint', thumbprint: 'AB' } })).toEqual([
-      'signtool.exe', 'sign', '/fd', 'SHA256', '/sha1', 'AB', 'a.exe',
-    ])
+describe('build output', () => {
+  test('take only the executable, the bundle, the bootstrapper and assets, never what the app wrote while it ran', () => {
+    expect(buildOutputAllowlist(config)).toEqual({
+      required: ['ExampleApp.exe', 'main.hbc'],
+      optional: ['Microsoft.WindowsAppRuntime.Bootstrap.dll'],
+      directories: ['assets'],
+    })
+    const all = Object.values(buildOutputAllowlist(config)).flat()
+    expect(all).not.toContain('registered-fonts')
   })
 
-  test('never show the pfx password', () => {
-    expect(redactedCommand(['signtool', 'sign', '/p', 'pw', 'a.exe'])).toBe('signtool sign /p *** a.exe')
+  const resolved = { ...config, entry: 'index.js', reactCompiler: false, bundlerPlugins: [] } as unknown as ResolvedWindowsConfig
+  const current = outputStamp({ cliVersion: '0.4.0', config: resolved, executableHash: 'aa' })
+
+  test('package --skip-build only what this CLI built from this config', () => {
+    expect(outputStampProblem(current, current, 'App.exe')).toBeUndefined()
+    // Key order does not matter.
+    const reordered = outputStamp({ cliVersion: '0.4.0', config: Object.fromEntries(Object.entries(resolved).reverse()) as unknown as ResolvedWindowsConfig, executableHash: 'aa' })
+    expect(reordered.config).toBe(current.config)
   })
 
-  test('reuse or create a code-signing test certificate for the publisher in the user store', () => {
-    const script = testCertificateScript("CN=O'Brien", 'C:\\out\\app.cer')
-    expect(script).toContain("$subject = 'CN=O''Brien'")
-    expect(script).toContain('Cert:\\CurrentUser\\My')
-    expect(script).toContain('1.3.6.1.5.5.7.3.3')
-    expect(script).toContain("Join-Path 'Cert:\\CurrentUser\\CA' $cert.Thumbprint")
-    expect(script).toContain("-FilePath 'C:\\out\\app.cer'")
+  test('refuse a missing, older, other-config or changed build with the reason', () => {
+    expect(outputStampProblem(undefined, current, 'App.exe')).toStartWith('Cannot package App.exe with --skip-build: it has no build record')
+    expect(outputStampProblem({ ...current, cli: '0.3.0' }, current, 'App.exe')).toContain('built by nitro-ui-windows 0.3.0, and this is 0.4.0')
+    expect(outputStampProblem({ ...current, windowsAppSdk: '1.0' }, current, 'App.exe')).toContain('Windows App SDK 1.0')
+    const otherVersion = outputStamp({ cliVersion: '0.4.0', config: { ...resolved, version: '9.9.9.0' }, executableHash: 'aa' })
+    expect(outputStampProblem(otherVersion, current, 'App.exe')).toContain('changed since it was built')
+    expect(outputStampProblem({ ...current, executable: 'bb' }, current, 'App.exe')).toContain('App.exe changed since nitro-ui-windows built it')
+    expect(outputStampProblem({ ...current, cli: '0.3.0' }, current, 'App.exe')).toEndWith('Run `nitro-ui-windows package` without --skip-build.')
+  })
+
+  test("record the CLI's own version", async () => {
+    expect(await cliVersion()).toMatch(/^\d+\.\d+\.\d+/)
   })
 })
 
-describe('isRuntimeOutput', () => {
-  test('leave out what the app wrote next to its executable while it ran', () => {
-    expect(isRuntimeOutput('registered-fonts')).toBe(true)
-    expect(isRuntimeOutput('registered-fonts\\0123.ttf')).toBe(true)
-    expect(isRuntimeOutput('assets\\registered-fonts')).toBe(false)
-    expect(isRuntimeOutput('main.hbc')).toBe(false)
+describe('C++ runtime', () => {
+  test('take the newest Microsoft.VC*.CRT folder: VC145 (Visual Studio 2026) over VC143', () => {
+    expect(pickCrtFolder(['Microsoft.VC143.CRT', 'Microsoft.VC143.CXXAMP', 'Microsoft.VC143.OpenMP'])).toBe('Microsoft.VC143.CRT')
+    expect(pickCrtFolder(['Microsoft.VC143.CRT', 'Microsoft.VC145.CRT', 'Microsoft.VC145.OpenMP'])).toBe('Microsoft.VC145.CRT')
+    expect(pickCrtFolder(['microsoft.vc145.crt'])).toBe('microsoft.vc145.crt')
+    expect(pickCrtFolder(['Microsoft.VC145.OpenMP', 'onecore'])).toBeUndefined()
+  })
+
+  test("use the redist version Visual Studio names as its default, else the newest", () => {
+    expect(pickRedistVersion('14.44.35112\r\n', ['14.44.35112', 'v143'])).toBe('14.44.35112')
+    expect(pickRedistVersion(undefined, ['14.38.33130', '14.50.35710', 'v143'])).toBe('14.50.35710')
+    expect(pickRedistVersion('14.10.0', ['14.9.1', '14.50.35710'])).toBe('14.50.35710')
+    expect(pickRedistVersion(undefined, ['v143'])).toBeUndefined()
+  })
+})
+
+describe('licences', () => {
+  test('pick licence and notice files from a NuGet package', () => {
+    expect(['license.txt', 'LICENSE.txt', 'NOTICE.txt', 'LICENSE', 'notice.md'].every(isLicenseFile)).toBe(true)
+    expect(['Microsoft.UI.Xaml.dll', 'license-check.txt', 'README.md', 'build'].some(isLicenseFile)).toBe(false)
+  })
+
+  test('note which C++ runtime DLLs ship, where from, and on what terms', () => {
+    const note = vcRuntimeNote('Microsoft.VC145.CRT', ['msvcp140.dll', 'vcruntime140.dll'])
+    expect(note).toContain('Microsoft.VC145.CRT')
+    expect(note).toContain('  msvcp140.dll\r\n  vcruntime140.dll')
+    expect(note).toContain('unmodified')
+    expect(note).toContain('valid Visual Studio')
   })
 })
 

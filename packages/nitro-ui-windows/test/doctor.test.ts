@@ -6,6 +6,7 @@ import {
   checkCMake,
   checkLongPaths,
   checkNinja,
+  checkCrtRedist,
   checkPackagingTools,
   checkPython,
   checkWindowsAppRuntime,
@@ -131,6 +132,13 @@ describe('checks', () => {
     const missing = checkPackagingTools('C:\\Kits\\bin\\10.0.26100.0\\x64', ['mt.exe'])
     expect(missing).toMatchObject({ status: 'warn', detail: 'makeappx.exe, makepri.exe, signtool.exe not in C:\\Kits\\bin\\10.0.26100.0\\x64' })
     expect(checkPackagingTools(undefined, []).status).toBe('warn')
+  })
+
+  test('warns, without failing, when Visual Studio has no C++ runtime redist to package', () => {
+    const redist = 'C:\\VS\\VC\\Redist\\MSVC\\14.50.35710'
+    expect(checkCrtRedist(redist, `${redist}\\x64\\Microsoft.VC145.CRT`)).toMatchObject({ status: 'pass', detail: `${redist}\\x64\\Microsoft.VC145.CRT` })
+    expect(checkCrtRedist(redist, undefined)).toMatchObject({ status: 'warn', detail: `no Microsoft.VC*.CRT folder in ${redist}\\x64` })
+    expect(checkCrtRedist(undefined, undefined).status).toBe('warn')
   })
 
   test('warn about settings that bite later', () => {

@@ -1,12 +1,16 @@
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative, win32 } from 'node:path'
 import { deflateSync } from 'node:zlib'
-import { directoryExists, displayPath, fileExists } from '#tooling/files'
+import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
-import { buildWindows, executablePath } from './build'
+import { buildWindows, cliVersion, executablePath, outputStamp, outputStampPath, outputStampProblem, sha256File } from './build'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
+import { publisherDisplayName } from './distinguishedName'
 import { STAGE_DIRECTORY } from './prepare'
+import { prepareSigner, releaseSigner, signCommand, type Signer, type Signing } from './signing'
+import { PACKAGING_TOOLS } from './doctor'
 import { developerEnvironment, installedWindowsSdks, windowsKitsRoot } from './toolchain'
+import { crtDirectory } from './vcRedist'
 import { restorePackages, tarExecutable, WINDOWS_APP_SDK_PACKAGES } from './windowsAppSdk'
 
 export type PackageFormat = 'zip' | 'msix' | 'folder'
@@ -17,35 +21,6 @@ export function parsePackageFormat(value: string | undefined): PackageFormat {
   if (value === undefined) return 'zip'
   if ((PACKAGE_FORMATS as readonly string[]).includes(value)) return value as PackageFormat
   throw new Error(`Unknown --format "${value}". Expected one of: ${PACKAGE_FORMATS.join(', ')}.`)
-}
-
-/** How to sign: a .pfx file (its password in NITRO_WINDOWS_CERT_PASSWORD), a certificate in the user's store, or a test certificate. */
-export type Signing =
-  | { kind: 'pfx'; path: string; password?: string }
-  | { kind: 'thumbprint'; thumbprint: string }
-  | { kind: 'test' }
-
-export const CERT_PASSWORD_VARIABLE = 'NITRO_WINDOWS_CERT_PASSWORD'
-
-export function parseSigning(
-  options: { cert?: string; certThumbprint?: string; testCert?: boolean },
-  env: Record<string, string | undefined> = process.env,
-): Signing | undefined {
-  const given = [options.cert !== undefined, options.certThumbprint !== undefined, options.testCert === true].filter(Boolean).length
-  if (given > 1) throw new Error('Pass one of --cert, --cert-thumbprint or --test-cert.')
-  if (options.cert !== undefined) {
-    const password = env[CERT_PASSWORD_VARIABLE]
-    return { kind: 'pfx', path: options.cert, password: password === '' ? undefined : password }
-  }
-  if (options.certThumbprint !== undefined) {
-    const thumbprint = options.certThumbprint.replace(/\s/g, '').toUpperCase()
-    if (/^[0-9A-F]{40}$/.test(thumbprint) === false) {
-      throw new Error(`Invalid --cert-thumbprint "${options.certThumbprint}". Expected the certificate's 40-digit SHA-1 thumbprint.`)
-    }
-    return { kind: 'thumbprint', thumbprint: thumbprint }
-  }
-  if (options.testCert === true) return { kind: 'test' }
-  return undefined
 }
 
 /**
@@ -131,12 +106,6 @@ export function withRegFreeWinRT(manifest: string, servers: readonly InProcessSe
   const end = manifest.lastIndexOf('</assembly>')
   if (end === -1) throw new Error('The executable manifest has no </assembly> element.')
   return `${manifest.slice(0, end)}${regFreeWinRTEntries(servers)}\n${manifest.slice(end)}`
-}
-
-/** The common name in a distinguished name (`CN=Example, O=...` → `Example`), shown as the package's publisher. */
-export function publisherDisplayName(publisher: string): string {
-  const match = /(?:^|,)\s*CN=([^,]+)/i.exec(publisher)
-  return (match?.[1] ?? publisher).trim()
 }
 
 export const MSIX_LOGOS = { store: 'StoreLogo.png', square44: 'Square44x44Logo.png', square150: 'Square150x150Logo.png' } as const
@@ -261,50 +230,6 @@ export function distDirectory(root: string): string {
   return join(root, 'windows', 'dist')
 }
 
-/** The `signtool sign` command for one file. */
-export function signCommand(options: { signtool: string; file: string; signing: { kind: 'pfx'; path: string; password?: string } | { kind: 'thumbprint'; thumbprint: string }; timestampUrl?: string }): string[] {
-  const command = [options.signtool, 'sign', '/fd', 'SHA256']
-  if (options.signing.kind === 'pfx') {
-    command.push('/f', options.signing.path)
-    if (options.signing.password !== undefined) command.push('/p', options.signing.password)
-  } else {
-    command.push('/sha1', options.signing.thumbprint)
-  }
-  if (options.timestampUrl !== undefined) command.push('/tr', options.timestampUrl, '/td', 'SHA256')
-  command.push(options.file)
-  return command
-}
-
-/** The command line as shown to the user: a pfx password is never printed. */
-export function redactedCommand(command: readonly string[]): string {
-  return command.map((part, index) => (command[index - 1] === '/p' ? '***' : part)).join(' ')
-}
-
-export const TEST_CERT_FRIENDLY_NAME = 'nitro-ui-windows test certificate'
-
-function powershellString(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`
-}
-
-/**
- * PowerShell that prints the thumbprint of a test code-signing certificate for `publisher` in the current user's store,
- * creating one (self-signed, valid for a year) when none is there, and exports its public part to `cerPath`.
- */
-export function testCertificateScript(publisher: string, cerPath: string): string {
-  return [
-    "$ErrorActionPreference = 'Stop'",
-    `$subject = ${powershellString(publisher)}`,
-    `$cert = Get-ChildItem Cert:\\CurrentUser\\My | Where-Object { $_.Subject -eq $subject -and $_.FriendlyName -eq ${powershellString(TEST_CERT_FRIENDLY_NAME)} -and $_.NotAfter -gt (Get-Date).AddDays(1) -and $_.HasPrivateKey } | Select-Object -First 1`,
-    'if ($null -eq $cert) {',
-    `  $cert = New-SelfSignedCertificate -Type Custom -Subject $subject -KeyUsage DigitalSignature -FriendlyName ${powershellString(TEST_CERT_FRIENDLY_NAME)} -CertStoreLocation Cert:\\CurrentUser\\My -NotAfter (Get-Date).AddYears(1) -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')`,
-    // New-SelfSignedCertificate also puts a copy in the intermediate authorities store, which signing does not use.
-    "  Remove-Item -LiteralPath (Join-Path 'Cert:\\CurrentUser\\CA' $cert.Thumbprint) -ErrorAction SilentlyContinue",
-    '}',
-    `Export-Certificate -Cert $cert -FilePath ${powershellString(cerPath)} -Type CERT | Out-Null`,
-    'Write-Output $cert.Thumbprint',
-  ].join('\n')
-}
-
 /** The makepri default qualifiers (`makepri createconfig /dq en-US`), which each index needs. */
 const PRI_DEFAULT_QUALIFIERS = [
   ['Language', 'en-US'],
@@ -334,12 +259,83 @@ export function priConfig(priFiles: readonly string[]): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<resources targetOsVersion="10.0.0" majorVersion="1">\n${indexes.join('\n')}\n</resources>\n`
 }
 
-/** What the app writes next to its executable at run time (fonts `Fonts.registerFont` copied), never shipped. */
-export const RUNTIME_OUTPUTS: ReadonlySet<string> = new Set(['registered-fonts'])
+/**
+ * What `package` takes from the build output (`windows/build/Release`), and nothing else: a file the app wrote there
+ * while running (fonts `Fonts.registerFont` copied, logs) or a leftover from older builds never ships.
+ */
+export function buildOutputAllowlist(config: Pick<ResolvedWindowsConfig, 'name'>): { required: string[]; optional: string[]; directories: string[] } {
+  return {
+    required: [`${config.name}.exe`, 'main.hbc'],
+    optional: ['Microsoft.WindowsAppRuntime.Bootstrap.dll'],
+    directories: ['assets'],
+  }
+}
 
-export function isRuntimeOutput(relativePath: string): boolean {
-  const first = relativePath.split(/[\\/]/)[0] ?? ''
-  return RUNTIME_OUTPUTS.has(first.toLowerCase())
+/** Copies the allowlisted build output into `layout`. */
+async function copyBuildOutput(output: string, layout: string, config: Pick<ResolvedWindowsConfig, 'name'>): Promise<void> {
+  const allowlist = buildOutputAllowlist(config)
+  for (const file of allowlist.required) {
+    const source = join(output, file)
+    if ((await fileExists(source)) === false) throw new Error(`The Release build has no ${file} (${displayPath(source)}). Run \`nitro-ui-windows package\` without --skip-build.`)
+    await cp(source, join(layout, file))
+  }
+  for (const file of allowlist.optional) {
+    const source = join(output, file)
+    if (await fileExists(source)) await cp(source, join(layout, file))
+  }
+  for (const directory of allowlist.directories) {
+    const source = join(output, directory)
+    if (await directoryExists(source)) await cp(source, join(layout, directory), { recursive: true })
+  }
+}
+
+/** Licence and notice files at the top of a NuGet package (`license.txt`, `LICENSE`, `NOTICE.txt`, ...). */
+export function isLicenseFile(name: string): boolean {
+  return /^(license|licence|notice)(\.(txt|md))?$/i.test(name)
+}
+
+/** What `licenses\Microsoft.VCRuntime.txt` says about the C++ runtime DLLs next to the app. */
+export function vcRuntimeNote(crtFolder: string, files: readonly string[]): string {
+  return [
+    'Microsoft Visual C++ runtime',
+    '',
+    `These files are the Microsoft Visual C++ runtime, copied unmodified from Visual Studio's ${crtFolder} redistributable folder:`,
+    '',
+    ...files.map((file) => `  ${file}`),
+    '',
+    'They are Distributable Code under the Microsoft Visual Studio licence terms, which let holders of a valid Visual Studio',
+    'licence redistribute them unmodified with their applications. See https://aka.ms/vs/redist and the Visual Studio licence.',
+    '',
+  ].join('\r\n')
+}
+
+/**
+ * Copies the licence and notice files of what `addRuntime` put in the layout into `licenses\`: each Windows App SDK
+ * package's licence and notices (WinUI's NOTICE.txt included), WebView2's licence and notice when its DLL ships, and a
+ * note on the C++ runtime. Names are `<package>.<file>`.
+ */
+async function addLicenses(layout: string, packages: ReadonlyMap<string, string>, crt: { folder: string; files: readonly string[] }): Promise<string[]> {
+  const licenses = join(layout, 'licenses')
+  await mkdir(licenses, { recursive: true })
+  const written: string[] = []
+  const sources: string[] = [...RUNTIME_PACKAGES]
+  if (await fileExists(join(layout, 'Microsoft.Web.WebView2.Core.dll'))) sources.push('Microsoft.Web.WebView2')
+  for (const id of sources) {
+    const directory = packages.get(id)
+    if (directory === undefined) throw new Error(`Internal error: ${id} was not restored.`)
+    const files = (await readdir(directory)).filter(isLicenseFile)
+    if (files.length === 0) throw new Error(`${id} has no licence file in ${displayPath(directory)}, so it cannot be redistributed with its terms.`)
+    for (const file of files) {
+      const name = `${id}.${file}`
+      await cp(join(directory, file), join(licenses, name))
+      written.push(name)
+    }
+  }
+  if (crt.files.length > 0) {
+    await writeFile(join(licenses, 'Microsoft.VCRuntime.txt'), vcRuntimeNote(crt.folder, crt.files))
+    written.push('Microsoft.VCRuntime.txt')
+  }
+  return written
 }
 
 export interface PackageOptions {
@@ -383,30 +379,38 @@ function megabytes(bytes: number): string {
 
 interface PackagingTools {
   binDirectory: string
+  /** The newest `Microsoft.VC*.CRT` folder of Visual Studio's redist (VC143 for 2022, VC145 for 2026). */
   crtDirectory: string
-  tool(name: 'mt.exe' | 'makeappx.exe' | 'makepri.exe' | 'signtool.exe'): string
+  tool(name: (typeof PACKAGING_TOOLS)[number]): string
 }
 
+/** The Windows SDK tools and the C++ runtime `package` needs, checked before it builds (which takes minutes). */
 async function packagingTools(root: string): Promise<PackagingTools> {
   const dev = await developerEnvironment(join(root, STAGE_DIRECTORY, 'devenv.json'))
   const kitsRoot = await windowsKitsRoot()
   const sdkVersion = (await installedWindowsSdks(kitsRoot))[0]
   if (sdkVersion === undefined) throw new Error('No complete Windows SDK is installed. Run `nitro-ui-windows doctor`.')
   const binDirectory = win32.join(kitsRoot, 'bin', sdkVersion, 'x64')
+  const missing: string[] = []
+  for (const tool of PACKAGING_TOOLS) if ((await fileExists(win32.join(binDirectory, tool))) === false) missing.push(tool)
+  if (missing.length > 0) {
+    throw new Error(`${missing.join(', ')} not found in ${binDirectory}. Install the Windows SDK with "Windows SDK Signing Tools for Desktop Apps" and "Windows App Certification Kit", then run \`nitro-ui-windows doctor\`.`)
+  }
   const redist = dev.environment.VCToolsRedistDir
-  if (redist === undefined) throw new Error('The Visual Studio developer environment has no VCToolsRedistDir, so the C++ runtime DLLs cannot be found.')
-  const crtDirectory = win32.join(redist, 'x64', 'Microsoft.VC143.CRT')
-  if ((await directoryExists(crtDirectory)) === false) throw new Error(`Visual Studio's C++ runtime redistributable folder is missing: ${crtDirectory}`)
+  if (redist === undefined) throw new Error('The Visual Studio developer environment has no VCToolsRedistDir, so the C++ runtime DLLs cannot be found. Run `nitro-ui-windows doctor`.')
+  const crt = await crtDirectory(redist)
+  if (crt === undefined) throw new Error(`Visual Studio's C++ runtime redistributable is missing: no Microsoft.VC*.CRT folder in ${win32.join(redist, 'x64')}. Run \`nitro-ui-windows doctor\`.`)
   return {
     binDirectory: binDirectory,
-    crtDirectory: crtDirectory,
+    crtDirectory: crt,
     tool: (name) => win32.join(binDirectory, name),
   }
 }
 
 /**
- * Copies the Windows App Runtime and the C++ runtime next to the executable in `layout`, and merges the runtime's
- * resources into `resources.pri` under `indexName`. Returns the runtime's classes.
+ * Copies the Windows App Runtime and the C++ runtime next to the executable in `layout`, merges the runtime's
+ * resources into `resources.pri` under `indexName`, and writes the licences of what it copied into `licenses\`.
+ * Returns the runtime's classes.
  */
 async function addRuntime(layout: string, tools: PackagingTools, options: { indexName: string; root: string; verbose?: boolean }): Promise<InProcessServer[]> {
   const packages = await restorePackages(WINDOWS_APP_SDK_PACKAGES)
@@ -445,17 +449,22 @@ async function addRuntime(layout: string, tools: PackagingTools, options: { inde
     const core = join(webView2, 'runtimes', 'win-x64', 'native_uap', 'Microsoft.Web.WebView2.Core.dll')
     if (await fileExists(core)) await cp(core, join(layout, 'Microsoft.Web.WebView2.Core.dll'))
   }
+  const crtFiles: string[] = []
   for (const file of CRT_FILES) {
     const source = join(tools.crtDirectory, file)
-    if (await fileExists(source)) await cp(source, join(layout, file))
+    if (await fileExists(source)) {
+      await cp(source, join(layout, file))
+      crtFiles.push(file)
+    }
   }
+  await addLicenses(layout, packages, { folder: basename(tools.crtDirectory), files: crtFiles })
   return presentServers(servers, await readdir(layout))
 }
 
-async function sign(file: string, signing: Exclude<Signing, { kind: 'test' }>, tools: PackagingTools, options: { timestampUrl?: string; verbose?: boolean; root: string }): Promise<void> {
-  const command = signCommand({ signtool: tools.tool('signtool.exe'), file: file, signing: signing, timestampUrl: options.timestampUrl })
+async function sign(file: string, signer: Signer, tools: PackagingTools, options: { timestampUrl?: string; verbose?: boolean; root: string }): Promise<void> {
+  const command = signCommand({ signtool: tools.tool('signtool.exe'), file: file, thumbprint: signer.thumbprint, timestampUrl: options.timestampUrl })
   const result = await runCapture(command, { cwd: options.root })
-  if (options.verbose === true) console.log(`$ ${redactedCommand(command)}\n${result.stdout}${result.stderr}`)
+  if (options.verbose === true) console.log(`$ ${command.join(' ')}\n${result.stdout}${result.stderr}`)
   if (result.exitCode !== 0) {
     const output = `${result.stdout}\n${result.stderr}`.trim()
     const hint = /0x8007000B|publisher/i.test(output)
@@ -465,13 +474,32 @@ async function sign(file: string, signing: Exclude<Signing, { kind: 'test' }>, t
   }
 }
 
-async function testCertificate(config: ResolvedWindowsConfig, cerPath: string, root: string): Promise<string> {
-  const result = await runCapture(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', testCertificateScript(config.publisher, cerPath)], { cwd: root })
-  const thumbprint = result.stdout.trim().split(/\r?\n/).pop()?.trim() ?? ''
-  if (result.exitCode !== 0 || /^[0-9A-F]{40}$/i.test(thumbprint) === false) {
-    throw new Error(`Could not create the test certificate:\n${`${result.stdout}\n${result.stderr}`.trim()}`)
+/**
+ * The Release executable `--skip-build` packages, refused unless `build` recorded it with this CLI, this Windows App
+ * SDK and this config, and it has not changed since.
+ */
+async function builtExecutable(root: string, config: ResolvedWindowsConfig): Promise<string> {
+  const executable = executablePath(root, config, 'Release')
+  if ((await fileExists(executable)) === false) {
+    throw new Error(`No Release build at ${displayPath(executable)}. Run \`nitro-ui-windows package\` without --skip-build.`)
   }
-  return thumbprint.toUpperCase()
+  const recorded = await readFile(outputStampPath(root, 'Release'), 'utf8').then(
+    (text) => {
+      try {
+        return JSON.parse(text) as unknown
+      } catch {
+        return undefined
+      }
+    },
+    (error: unknown) => {
+      if (isMissingFile(error)) return undefined
+      throw error
+    },
+  )
+  const current = outputStamp({ cliVersion: await cliVersion(), config: config, executableHash: await sha256File(executable) })
+  const problem = outputStampProblem(recorded, current, displayPath(executable))
+  if (problem !== undefined) throw new Error(problem)
+  return executable
 }
 
 /**
@@ -481,112 +509,115 @@ async function testCertificate(config: ResolvedWindowsConfig, cerPath: string, r
 export async function packageWindows(options: PackageOptions): Promise<PackageResult> {
   if (process.platform !== 'win32') throw new Error('nitro-ui-windows package runs on Windows.')
   const { root } = options
-  // Checked before the build, which takes minutes.
+  // Everything that can fail without building is checked first: the build takes minutes.
   if (options.timestampUrl !== undefined && options.signing === undefined) {
     throw new Error('--timestamp-url goes with --cert, --cert-thumbprint or --test-cert.')
   }
   if (options.signing?.kind === 'pfx' && (await fileExists(options.signing.path)) === false) {
     throw new Error(`Certificate not found: ${options.signing.path}`)
   }
-  let config: ResolvedWindowsConfig
-  let executable: string
-  if (options.skipBuild) {
-    config = await readWindowsConfig(root)
-    executable = executablePath(root, config, 'Release')
-    if ((await fileExists(executable)) === false) {
-      throw new Error(`No Release build at ${displayPath(executable)}. Run \`nitro-ui-windows package\` without --skip-build.`)
-    }
-  } else {
-    const built = await buildWindows({ root: root, release: true, jobs: options.jobs, verbose: options.verbose })
-    config = built.config
-    executable = built.executablePath
-  }
-
-  const tools = await packagingTools(root)
-  const dist = distDirectory(root)
-  const base = packageBaseName(config)
   const msix = options.format === 'msix'
-  const layout = join(dist, msix ? `${base}-msix` : base)
-  await rm(layout, { recursive: true, force: true })
-  await mkdir(layout, { recursive: true })
-  const output = join(executable, '..')
-  await cp(output, layout, { recursive: true, filter: (source) => isRuntimeOutput(relative(output, source)) === false })
-  // An MSIX's resource map is named after the package; an unpackaged app's after the app.
-  const servers = await addRuntime(layout, tools, { indexName: msix ? config.appId : config.name, root: root, verbose: options.verbose })
-  const layoutExecutable = join(layout, `${config.name}.exe`)
-
-  let signing: Exclude<Signing, { kind: 'test' }> | undefined
-  let testCert: PackageResult['testCertificate']
-  if (options.signing?.kind === 'test') {
-    await mkdir(dist, { recursive: true })
-    const cerPath = join(dist, `${base}.cer`)
-    const thumbprint = await testCertificate(config, cerPath, root)
-    testCert = { cerPath: cerPath, thumbprint: thumbprint }
-    signing = { kind: 'thumbprint', thumbprint: thumbprint }
-  } else {
-    signing = options.signing
-  }
-
-  let artifact: string | undefined
-  if (msix) {
-    // The package manifest registers the runtime's classes, so the executable stays as built.
-    const assets = join(layout, 'Assets')
-    await mkdir(assets, { recursive: true })
-    const custom = join(root, 'windows', 'Assets')
-    for (const [file, size] of [[MSIX_LOGOS.store, 50], [MSIX_LOGOS.square44, 44], [MSIX_LOGOS.square150, 150]] as const) {
-      const override = join(custom, file)
-      if (await fileExists(override)) await cp(override, join(assets, file))
-      else await writeFile(join(assets, file), placeholderLogo(size))
-    }
-    await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({ config: config, servers: servers }))
-    artifact = join(dist, `${base}.msix`)
-    await rm(artifact, { force: true })
-    await runQuiet([tools.tool('makeappx.exe'), 'pack', '/o', '/d', layout, '/p', artifact], { cwd: root, verbose: options.verbose, filter: () => '' })
-    if (signing !== undefined) await sign(artifact, signing, tools, { timestampUrl: options.timestampUrl, verbose: options.verbose, root: root })
-  } else {
-    // Unpackaged: the executable's own manifest registers the runtime's classes (registration-free WinRT).
-    const manifestPath = join(layout, `${config.name}.exe.manifest.xml`)
-    try {
-      await runQuiet([tools.tool('mt.exe'), '-nologo', `-inputresource:${layoutExecutable};#1`, `-out:${manifestPath}`], { cwd: root, verbose: options.verbose })
-      await writeFile(manifestPath, withRegFreeWinRT((await readFile(manifestPath, 'utf8')).replace(/^\uFEFF/, ''), servers))
-      await runQuiet([tools.tool('mt.exe'), '-nologo', '-manifest', manifestPath, `-outputresource:${layoutExecutable};#1`], { cwd: root, verbose: options.verbose })
-    } finally {
-      await rm(manifestPath, { force: true })
-    }
-    if (signing !== undefined) await sign(layoutExecutable, signing, tools, { timestampUrl: options.timestampUrl, verbose: options.verbose, root: root })
-    if (options.format === 'zip') {
-      artifact = join(dist, `${base}.zip`)
-      await rm(artifact, { force: true })
-      // Windows' bsdtar writes zips (-a picks the format from the extension); the zip holds the one top-level folder.
-      try {
-        await runQuiet([tarExecutable(), '-a', '-cf', artifact, '-C', dist, base], { cwd: root, verbose: options.verbose })
-      } catch (error) {
-        if (error instanceof CommandFailedError) throw new Error(`Could not write ${displayPath(artifact)}.`)
-        throw error
+  const tools = await packagingTools(root)
+  let config = await readWindowsConfig(root)
+  const dist = distDirectory(root)
+  let signer: Signer | undefined
+  try {
+    if (options.signing !== undefined) {
+      await mkdir(dist, { recursive: true })
+      signer = await prepareSigner(options.signing, { publisher: config.publisher, cerPath: join(dist, `${packageBaseName(config)}.cer`), cwd: root })
+      if (msix && signer.matchesPublisher === false) {
+        throw new Error(
+          `The certificate's subject (${signer.subject}) is not the publisher in windows/config.json (${config.publisher}). ` +
+          "An MSIX's publisher must be its signing certificate's subject: set \"publisher\" to the certificate's subject.",
+        )
       }
     }
-  }
 
-  const lines = [`Packaged ${config.displayName} ${config.version} (x64, Windows App Runtime included):`]
-  lines.push(`  ${msix ? 'MSIX layout' : 'Folder'}: ${displayPath(layout)} (${megabytes(await directorySize(layout))})`)
-  if (artifact !== undefined) lines.push(`  ${msix ? 'MSIX' : 'Zip'}: ${displayPath(artifact)} (${megabytes((await stat(artifact)).size)})`)
-  if (signing === undefined) {
-    lines.push(msix ? '  Not signed: Windows installs only a signed MSIX. Pass --cert, --cert-thumbprint or --test-cert.' : '  Not signed. Pass --cert or --cert-thumbprint to sign the executable.')
-  } else {
-    lines.push(`  Signed with ${signing.kind === 'pfx' ? displayPath(signing.path) : `certificate ${signing.thumbprint}`}${options.timestampUrl === undefined ? ' (no timestamp: the signature expires with the certificate)' : ''}.`)
+    let executable: string
+    if (options.skipBuild) {
+      executable = await builtExecutable(root, config)
+    } else {
+      const built = await buildWindows({ root: root, release: true, jobs: options.jobs, verbose: options.verbose })
+      config = built.config
+      executable = built.executablePath
+    }
+
+    const base = packageBaseName(config)
+    const layout = join(dist, msix ? `${base}-msix` : base)
+    await rm(layout, { recursive: true, force: true })
+    await mkdir(layout, { recursive: true })
+    await copyBuildOutput(join(executable, '..'), layout, config)
+    // An MSIX's resource map is named after the package; an unpackaged app's after the app.
+    const servers = await addRuntime(layout, tools, { indexName: msix ? config.appId : config.name, root: root, verbose: options.verbose })
+    const layoutExecutable = join(layout, `${config.name}.exe`)
+    let artifact: string | undefined
+    if (msix) {
+      // The package manifest registers the runtime's classes, and package identity tells the host to load the runtime
+      // from the package, so the executable stays as built.
+      const assets = join(layout, 'Assets')
+      await mkdir(assets, { recursive: true })
+      const custom = join(root, 'windows', 'Assets')
+      for (const [file, size] of [[MSIX_LOGOS.store, 50], [MSIX_LOGOS.square44, 44], [MSIX_LOGOS.square150, 150]] as const) {
+        const override = join(custom, file)
+        if (await fileExists(override)) await cp(override, join(assets, file))
+        else await writeFile(join(assets, file), placeholderLogo(size))
+      }
+      await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({ config: config, servers: servers }))
+      artifact = join(dist, `${base}.msix`)
+      await rm(artifact, { force: true })
+      await runQuiet([tools.tool('makeappx.exe'), 'pack', '/o', '/d', layout, '/p', artifact], { cwd: root, verbose: options.verbose, filter: () => '' })
+      if (signer !== undefined) await sign(artifact, signer, tools, { timestampUrl: options.timestampUrl, verbose: options.verbose, root: root })
+    } else {
+      // Unpackaged: the executable's own manifest registers the runtime's classes (registration-free WinRT). It is
+      // also what tells the host the runtime ships next to it (see runtimeSource in main.cpp).
+      const manifestPath = join(layout, '..', `${basename(layout)}.exe.manifest.xml`)
+      try {
+        await runQuiet([tools.tool('mt.exe'), '-nologo', `-inputresource:${layoutExecutable};#1`, `-out:${manifestPath}`], { cwd: root, verbose: options.verbose })
+        await writeFile(manifestPath, withRegFreeWinRT((await readFile(manifestPath, 'utf8')).replace(/^\uFEFF/, ''), servers))
+        await runQuiet([tools.tool('mt.exe'), '-nologo', '-manifest', manifestPath, `-outputresource:${layoutExecutable};#1`], { cwd: root, verbose: options.verbose })
+      } finally {
+        await rm(manifestPath, { force: true })
+      }
+      if (signer !== undefined) await sign(layoutExecutable, signer, tools, { timestampUrl: options.timestampUrl, verbose: options.verbose, root: root })
+      if (options.format === 'zip') {
+        artifact = join(dist, `${base}.zip`)
+        await rm(artifact, { force: true })
+        // Windows' bsdtar writes zips (-a picks the format from the extension); the zip holds the one top-level folder.
+        try {
+          await runQuiet([tarExecutable(), '-a', '-cf', artifact, '-C', dist, base], { cwd: root, verbose: options.verbose })
+        } catch (error) {
+          if (error instanceof CommandFailedError) throw new Error(`Could not write ${displayPath(artifact)}.`)
+          throw error
+        }
+      }
+    }
+
+    const lines = [`Packaged ${config.displayName} ${config.version} (x64, Windows App Runtime included):`]
+    lines.push(`  ${msix ? 'MSIX layout' : 'Folder'}: ${displayPath(layout)} (${megabytes(await directorySize(layout))})`)
+    if (artifact !== undefined) lines.push(`  ${msix ? 'MSIX' : 'Zip'}: ${displayPath(artifact)} (${megabytes((await stat(artifact)).size)})`)
+    lines.push(`  Licences of the bundled runtime: ${displayPath(join(layout, 'licenses'))}`)
+    if (signer === undefined) {
+      lines.push(msix ? '  Not signed: Windows installs only a signed MSIX. Pass --cert, --cert-thumbprint or --test-cert.' : '  Not signed. Pass --cert or --cert-thumbprint to sign the executable.')
+    } else {
+      lines.push(`  Signed with ${signer.description}${options.timestampUrl === undefined ? ' (no timestamp: the signature expires with the certificate)' : ''}.`)
+    }
+    let testCert: PackageResult['testCertificate']
+    if (signer?.cerPath !== undefined) {
+      testCert = { cerPath: signer.cerPath, thumbprint: signer.thumbprint }
+      lines.push(`  Test certificate ${testCert.thumbprint} (Cert:\\CurrentUser\\My), public part: ${displayPath(testCert.cerPath)}.`)
+      lines.push(
+        ...(msix
+          ? [
+            '  To install the MSIX on a test PC, trust the certificate there first, from an administrator PowerShell:',
+            `    Import-Certificate -FilePath "${testCert.cerPath}" -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople`,
+          ]
+          : ['  Only for trying the signing flow: no other PC trusts this signature.']),
+        `  Remove it and its private key from this PC when done: Remove-Item Cert:\\CurrentUser\\My\\${testCert.thumbprint} -DeleteKey`,
+      )
+    }
+    console.log(lines.join('\n'))
+    return { layout: layout, artifact: artifact, testCertificate: testCert }
+  } finally {
+    if (signer !== undefined) await releaseSigner(signer, root)
   }
-  if (testCert !== undefined) {
-    lines.push(`  Test certificate ${testCert.thumbprint} (Cert:\\CurrentUser\\My), public part: ${displayPath(testCert.cerPath)}.`)
-    lines.push(
-      ...(msix
-        ? [
-          '  To install the MSIX on a test PC, trust the certificate there first, from an administrator PowerShell:',
-          `    Import-Certificate -FilePath "${testCert.cerPath}" -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople`,
-        ]
-        : ['  Only for trying the signing flow: no other PC trusts this signature.']),
-      `  Remove it and its private key from this PC when done: Remove-Item Cert:\\CurrentUser\\My\\${testCert.thumbprint} -DeleteKey`,
-    )
-  }
-  console.log(lines.join('\n'))
-  return { layout: layout, artifact: artifact, testCertificate: testCert }
 }

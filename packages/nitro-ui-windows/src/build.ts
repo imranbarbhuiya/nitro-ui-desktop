@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
@@ -13,6 +14,7 @@ import { sameWindowsPath } from './paths'
 import { prepareWindows, STAGE_DIRECTORY } from './prepare'
 import { removeStaged } from './staging'
 import { defaultJobs, findOnPath, findPython } from './toolchain'
+import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
 export type BuildArch = 'x64'
 export type BuildConfiguration = 'Debug' | 'Release'
@@ -57,6 +59,64 @@ export function configurationName(release: boolean): BuildConfiguration {
 /** Where `build` puts the executable: `windows/build/<Debug|Release>/<name>.exe`. */
 export function executablePath(root: string, config: Pick<ResolvedWindowsConfig, 'name'>, configuration: BuildConfiguration): string {
   return join(root, 'windows', 'build', configuration, `${config.name}.exe`)
+}
+
+/**
+ * What a build's output was made from: the CLI and Windows App SDK versions, the resolved config, and the executable's
+ * hash. `build` records it; `package --skip-build` refuses an executable whose record is missing or differs.
+ */
+export interface OutputStamp {
+  cli: string
+  windowsAppSdk: string
+  config: string
+  executable: string
+}
+
+/** Where `build` records the output stamp of a configuration (in the stage, so nothing extra lands next to the exe). */
+export function outputStampPath(root: string, configuration: BuildConfiguration): string {
+  return join(root, STAGE_DIRECTORY, 'build', configuration.toLowerCase(), 'nitro-output.json')
+}
+
+function sortedJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(sortedJson).join(',')}]`
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>).filter(([, item]) => item !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${sortedJson(item)}`).join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+export function outputStamp(options: { cliVersion: string; config: ResolvedWindowsConfig; executableHash: string }): OutputStamp {
+  return {
+    cli: options.cliVersion,
+    windowsAppSdk: WINDOWS_APP_SDK_VERSION,
+    config: createHash('sha256').update(sortedJson(options.config)).digest('hex'),
+    executable: options.executableHash,
+  }
+}
+
+/** Why an executable may not be packaged as it is, or undefined when its stamp matches. */
+export function outputStampProblem(recorded: unknown, current: OutputStamp, executable: string): string | undefined {
+  const stamp = recorded as Partial<OutputStamp> | undefined
+  const problems: string[] = []
+  if (stamp === undefined || typeof stamp !== 'object' || stamp === null) {
+    problems.push('it has no build record: it was built by an older nitro-ui-windows, or not by `nitro-ui-windows build`')
+  } else {
+    if (stamp.cli !== current.cli) problems.push(`it was built by nitro-ui-windows ${stamp.cli ?? '(unknown)'}, and this is ${current.cli}`)
+    if (stamp.windowsAppSdk !== current.windowsAppSdk) problems.push(`it was built against Windows App SDK ${stamp.windowsAppSdk ?? '(unknown)'}, and this packages ${current.windowsAppSdk}`)
+    if (stamp.config !== current.config) problems.push('windows/config.json or app.json changed since it was built')
+    if (stamp.executable !== current.executable) problems.push(`${executable} changed since nitro-ui-windows built it`)
+  }
+  return problems.length === 0 ? undefined : `Cannot package ${executable} with --skip-build: ${problems.join('; ')}. Run \`nitro-ui-windows package\` without --skip-build.`
+}
+
+export async function sha256File(path: string): Promise<string> {
+  return createHash('sha256').update(await readFile(path)).digest('hex')
+}
+
+export async function cliVersion(): Promise<string> {
+  const { version } = await import('../package.json')
+  return version
 }
 
 /** The `cmake` configure command for one configuration's build directory. */
@@ -354,6 +414,8 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
 
   const executable = executablePath(root, config, configuration)
   if ((await fileExists(executable)) === false) throw new Error(`Expected the built executable at ${displayPath(executable)}, but it is missing.`)
+  const record = outputStamp({ cliVersion: await cliVersion(), config: config, executableHash: await sha256File(executable) })
+  await writeFile(outputStampPath(root, configuration), `${JSON.stringify(record, null, 2)}\n`)
   console.log(`Built ${displayPath(executable)} (${configuration}, x64) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
   return { executablePath: executable, config: config, configuration: configuration }
 }
