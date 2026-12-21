@@ -536,6 +536,263 @@ jobs:
         timeout-minutes: 5
         run: bun scripts/checkPackage.ts
 
+  windows-arm64:
+    name: Windows target on ARM64, example Debug/Release self-tests
+    # GitHub's Windows 11 ARM64 runner (free for public repositories): the example built natively for arm64 and its
+    # self-tests run there. An x64 PC can cross-compile for arm64 (build --arch arm64) but not run the result, so this
+    # is the only place the ARM64 build runs. A GitHub-hosted runner, so fork pull requests run here too.
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The runtime nitro-ui-windows apps bootstrap (WINDOWS_APP_SDK_VERSION in packages/nitro-ui-windows/src/windowsAppSdk.ts), for ARM64.
+      WINDOWS_APP_RUNTIME_URL: https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-arm64.exe
+      WINDOWS_APP_RUNTIME_SHA256: 84bc06b877b72ff94cd3c8ab9b6864258cfc7d30a27989d47df712a27cd3d7d5
+    steps:
+      - name: Configure git (no line ending conversion, long paths)
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
+      - name: Enable long paths
+        shell: pwsh
+        run: New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1 -PropertyType DWord -Force | Out-Null
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # Every CPU's optional dependencies: Hermes' prebuilt compilers (nitro-hermes-windows64) are x64 only and run
+      # under Windows' x64 emulation, and an install for arm64 alone leaves them out. The typecheck and unit tests run
+      # in the windows job.
+      - run: bun install --frozen-lockfile --ignore-scripts --cpu="*"
+
+      # The ARM64 C++ tools and Visual Studio's clang; added when the runner image's Visual Studio lacks either.
+      - name: Ensure Visual Studio has the ARM64 C++ tools and the C++ Clang Compiler for Windows
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $cpp = 'Microsoft.VisualStudio.Component.VC.Tools.ARM64'
+          $clang = 'Microsoft.VisualStudio.Component.VC.Llvm.Clang'
+          $path = & $vswhere -products * -latest -property installationPath
+          if (-not $path) { throw 'No Visual Studio on this runner.' }
+          & $vswhere -products * -latest -property displayName
+          & $vswhere -products * -latest -property installationVersion
+          if (-not (& $vswhere -products * -latest -requires $cpp $clang -property installationPath)) {
+            Write-Host "Adding $cpp and $clang to $path"
+            $setup = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\setup.exe'
+            $arguments = @('modify', '--installPath', "`"$path`"", '--add', $cpp, '--add', $clang, '--add', 'Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset', '--quiet', '--norestart', '--nocache')
+            $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
+            # 3010: installed, a restart is recommended (not needed for the compiler).
+            if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) { throw "The Visual Studio Installer exited with $($process.ExitCode)." }
+            if (-not (& $vswhere -products * -latest -requires $cpp $clang -property installationPath)) { throw "$cpp or $clang is still missing." }
+          }
+
+      - name: Install the Windows App Runtime
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'WindowsAppRuntimeInstall-arm64.exe'
+          Invoke-WebRequest -Uri $env:WINDOWS_APP_RUNTIME_URL -OutFile $installer
+          $hash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash
+          if ($hash -ne $env:WINDOWS_APP_RUNTIME_SHA256) { throw "The Windows App Runtime installer has SHA-256 $hash, expected $env:WINDOWS_APP_RUNTIME_SHA256." }
+          $process = Start-Process -FilePath $installer -ArgumentList '--quiet' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "The Windows App Runtime installer exited with $($process.ExitCode)." }
+          Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.2*' | Format-Table Name, Version, Architecture
+
+      - name: Check the toolchain
+        working-directory: apps/windows-example
+        run: bun run nitro-ui-windows doctor
+
+      - name: Restore Windows App SDK packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Local/nitro-ui-windows/nuget
+          key: windows-app-sdk-${{ hashFiles('packages/nitro-ui-windows/src/windowsAppSdk.ts') }}
+
+      - name: Use a 1920x1080 display
+        # As in the windows job: the example's checks at an emulated 150% and 200% display scale need a large window.
+        # Set-DisplayResolution is a Windows Server cmdlet; on Windows 11 the display mode is set through user32.
+        shell: pwsh
+        run: |
+          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
+            Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          } else {
+            Add-Type -TypeDefinition @'
+          using System.Runtime.InteropServices;
+          public static class NitroDisplay {
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+              public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+              public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+              public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+              public short dmLogPixels;
+              public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+              public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+            }
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE devMode);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettings(ref DEVMODE devMode, int flags);
+            public static int Set(int width, int height) {
+              var mode = new DEVMODE();
+              mode.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+              if (!EnumDisplaySettings(null, -1, ref mode)) return -100;
+              mode.dmPelsWidth = width;
+              mode.dmPelsHeight = height;
+              mode.dmFields = 0x80000 | 0x100000;
+              return ChangeDisplaySettings(ref mode, 0);
+            }
+          }
+          '@
+            $result = [NitroDisplay]::Set(1920, 1080)
+            Write-Host "ChangeDisplaySettings: $result"
+          }
+          Add-Type -AssemblyName System.Windows.Forms
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          Write-Host "Display: $($bounds.Width)x$($bounds.Height)"
+          if ($bounds.Width -lt 1920 -or $bounds.Height -lt 1080) { throw "The display is still $($bounds.Width)x$($bounds.Height)." }
+
+      - name: Build Debug windows-example for arm64
+        working-directory: apps/windows-example
+        run: bun run nitro-ui-windows build --arch arm64
+
+      - name: Keep crash dumps of the Debug example
+        shell: pwsh
+        run: |
+          $dumps = Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/debug'
+          New-Item -ItemType Directory -Force -Path $dumps | Out-Null
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\NitroUIExample.exe'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpFolder -Value $dumps -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpCount -Value 2 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' -Name DontShowUI -Value 1 -PropertyType DWord -Force | Out-Null
+
+      - name: Run Debug self-test
+        id: windows-arm64-debug-self-test
+        working-directory: apps/windows-example
+        # The self-test ends itself within 720 s (12 minutes); this bounds a hang before it starts.
+        timeout-minutes: 15
+        run: |
+          NITRO_WINDOWS_SELF_TEST=1 \
+            NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-arm64-debug-selftest.json" \
+            NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-arm64-debug-screenshots" \
+            NITRO_WINDOWS_CRASH_DUMPS="$RUNNER_TEMP/windows-crash-dumps/debug" \
+            bun run nitro-ui-windows run --arch arm64 --attach --skip-build --no-dev-server
+
+      - name: Show how the Debug self-test ended
+        if: failure() && steps.windows-arm64-debug-self-test.outcome == 'failure'
+        shell: pwsh
+        run: |
+          $since = (Get-Date).AddMinutes(-30)
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', 'Windows Error Reporting'; StartTime = $since } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'NitroUIExample' } |
+            ForEach-Object { "---- $($_.TimeCreated) $($_.ProviderName) $($_.Id)"; $_.Message }
+          Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/debug') -ErrorAction SilentlyContinue | Format-Table Name, Length
+
+      - name: Fail on skipped Debug self-test checks
+        run: |
+          bun -e '
+            const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            console.log(`ARM64 Debug self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
+            if (data.checksSkipped !== 0) {
+              console.error("::error::Skipped self-test checks:\n" + data.skipped.join("\n"));
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/windows-arm64-debug-selftest.json"
+
+      - name: Build Release windows-example for arm64 with symbols
+        working-directory: apps/windows-example
+        run: bun run nitro-ui-windows build --arch arm64 --release --symbols "$RUNNER_TEMP/windows-arm64-release-symbols"
+
+      - name: Verify the Release build has no development-only code
+        working-directory: apps/windows-example
+        run: bun run check:release --arch arm64
+
+      - name: Keep crash dumps of the Release example
+        shell: pwsh
+        run: |
+          $dumps = Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/release'
+          New-Item -ItemType Directory -Force -Path $dumps | Out-Null
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\NitroUIExample.exe'
+          New-ItemProperty -Path $key -Name DumpFolder -Value $dumps -PropertyType ExpandString -Force | Out-Null
+
+      - name: Run Release self-test
+        id: windows-arm64-release-self-test
+        working-directory: apps/windows-example
+        timeout-minutes: 15
+        run: |
+          NITRO_WINDOWS_SELF_TEST=1 \
+            NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-arm64-release-selftest.json" \
+            NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-arm64-release-screenshots" \
+            NITRO_WINDOWS_CRASH_DUMPS="$RUNNER_TEMP/windows-crash-dumps/release" \
+            bun run nitro-ui-windows run --arch arm64 --attach --skip-build --release
+
+      - name: Show how the Release self-test ended
+        if: failure() && steps.windows-arm64-release-self-test.outcome == 'failure'
+        shell: pwsh
+        run: |
+          $since = (Get-Date).AddMinutes(-30)
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', 'Windows Error Reporting'; StartTime = $since } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'NitroUIExample' } |
+            ForEach-Object { "---- $($_.TimeCreated) $($_.ProviderName) $($_.Id)"; $_.Message }
+          Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/release') -ErrorAction SilentlyContinue | Format-Table Name, Length
+
+      - name: Fail on skipped Release self-test checks
+        run: |
+          bun -e '
+            const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            console.log(`ARM64 Release self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
+            if (data.checksSkipped !== 0) {
+              console.error("::error::Skipped self-test checks:\n" + data.skipped.join("\n"));
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/windows-arm64-release-selftest.json"
+
+      # The ARM64 package (package refuses a layout with an x64 DLL in it), run unzipped as the windows-packaged job
+      # runs x64's. Here on the build runner: it is the only ARM64 one.
+      - name: Package Release windows-example for arm64
+        working-directory: apps/windows-example
+        run: |
+          bun run nitro-ui-windows package --arch arm64 --skip-build
+          bun run nitro-ui-windows package --arch arm64 --skip-build --format msix
+
+      - name: Check the packaged app runs self-contained
+        working-directory: apps/windows-example
+        timeout-minutes: 5
+        run: bun scripts/checkPackage.ts --arch arm64
+
+      - name: Upload self-test results, screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-arm64-example-self-test-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/windows-arm64-*-selftest.json
+            ${{ runner.temp }}/windows-arm64-*-screenshots
+            apps/windows-example/.nitro/windows/logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload crash dumps with the exe and its symbols
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-arm64-example-crash-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/windows-crash-dumps
+            ${{ runner.temp }}/windows-arm64-release-symbols
+            apps/windows-example/windows/build/arm64/*/NitroUIExample.exe
+            apps/windows-example/windows/build/arm64/*/NitroUIExample.pdb
+          if-no-files-found: ignore
+          retention-days: 7
+
   consumer-tarballs:
     name: Pack tarballs and build fresh create-nitro-ui@0.6.1 app
     # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.

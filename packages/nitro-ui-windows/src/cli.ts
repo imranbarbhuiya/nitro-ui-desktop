@@ -4,7 +4,8 @@ import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isMissingFile } from '#tooling/files'
 import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
-import { parseArch, parseJobs } from './build'
+import { parseArch, type WindowsArch } from './arch'
+import { parseJobs } from './build'
 import { unexpectedArguments } from './runApp'
 import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
@@ -12,7 +13,9 @@ const usage = `Usage: nitro-ui-windows <command> [options]
 
 Beta: Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION}. Apps run in a WinUI 3 window; PARITY.md lists what works,
 and a class that is not there yet throws "not implemented on Windows yet".
-Running a dev build needs the Windows App Runtime ${WINDOWS_APP_SDK_VERSION.split('.').slice(0, 2).join('.')} (x64) installed; \`package\` makes builds that carry their own.
+Builds x64 and ARM64 apps, on an x64 or an ARM64 PC (an ARM64 build on x64 is a cross-compile; ARM64 Windows also runs
+x64 apps). Running a dev build needs the Windows App Runtime ${WINDOWS_APP_SDK_VERSION.split('.').slice(0, 2).join('.')} for its architecture installed; \`package\` makes builds
+that carry their own.
 
 Commands:
   doctor
@@ -27,8 +30,9 @@ Commands:
       Start the NitroUI dev server with the Windows platform transform, on 127.0.0.1 only, on --port, else the port of
       NITRO_DEV_SERVER_URL, else 8081. Debug apps' output prints here.
       In its terminal, d builds and launches the Windows app and shift+d launches the last build.
-  build [--release [--symbols <directory>]] [--arch x64] [--jobs <n>] [--clean]
-      Bundle JS and build windows/build/<Debug|Release>/<Name>.exe.
+  build [--release [--symbols <directory>]] [--arch x64|arm64] [--jobs <n>] [--clean]
+      Bundle JS and build windows/build/<Debug|Release>/<Name>.exe (x64) or windows/build/arm64/<Debug|Release>/<Name>.exe.
+      --arch defaults to this PC's architecture; arm64 needs Visual Studio's "MSVC C++ ARM64/ARM64EC build tools".
       --symbols writes a Release build's PDB (line tables, for crash dumps) to <directory>, not next to the exe.
   run [--release] [--attach] [--build-only | --skip-build] [--server <url>] [--no-dev-server] [-- <app args...>]
       Build and launch the app, replacing a running instance, and return (alias: windows).
@@ -36,9 +40,9 @@ Commands:
       which has to answer before the app launches; --no-dev-server runs the JS bundled into the build. Release apps
       always run their own bundle, so --server goes with Debug runs that launch the app only.
       --attach stays attached, streaming .nitro/windows/logs/<config>.log, and exits with the app's exit code.
-      Also takes build's --arch and --jobs.
+      Also takes build's --arch and --jobs; an x64 PC builds arm64 with --build-only but can't launch it.
   package [--format zip|msix|folder] [--skip-build] [--cert <file.pfx> | --cert-thumbprint <sha1> | --test-cert]
-          [--timestamp-url <url>] [--jobs <n>]
+          [--timestamp-url <url>] [--arch x64|arm64] [--jobs <n>]
       Build Release and lay it out with the Windows App Runtime and the C++ runtime next to the exe, so it runs on a
       PC without either installed, in windows/dist/: a zip (default) of that folder, an MSIX, or only the folder.
       --cert-thumbprint signs with a certificate in the user's store (the choice for CI); --cert with a .pfx, imported
@@ -47,6 +51,8 @@ Commands:
       Signs the exe of a zip or folder, and the .msix (Windows installs only a signed MSIX, whose "publisher" must be
       the certificate's subject). --timestamp-url keeps the signature valid after the certificate expires.
       --skip-build packages the last Release build, if this nitro-ui-windows built it from the current config.
+      --arch (default: this PC's) packages that architecture's build with that architecture's runtimes, as
+      windows/dist/<Name>-<version>-<arch>.
   create
       Coming in a later release.
 
@@ -69,9 +75,14 @@ export const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   build: ['release', 'clean', 'symbols', ...BUILD_OPTIONS],
   run: RUN_OPTIONS,
   windows: RUN_OPTIONS,
-  package: ['root', 'format', 'skip-build', 'cert', 'cert-thumbprint', 'test-cert', 'timestamp-url', 'jobs'],
+  package: ['root', 'format', 'skip-build', 'cert', 'cert-thumbprint', 'test-cert', 'timestamp-url', ...BUILD_OPTIONS],
   create: [],
   start: ['root', 'port'],
+}
+
+/** `--arch`, checked; undefined (the PC's own architecture) when left out. */
+function archOption(value: string | undefined): WindowsArch | undefined {
+  return value === undefined ? undefined : parseArch(value, 'x64')
 }
 
 function appRoot(path: string): string {
@@ -163,7 +174,7 @@ try {
         await buildWindows({
           root: root,
           release: values.release,
-          arch: parseArch(values.arch),
+          arch: archOption(values.arch),
           jobs: parseJobs(values.jobs),
           clean: values.clean,
           symbols: values.symbols === undefined ? undefined : resolve(values.symbols),
@@ -182,7 +193,7 @@ try {
         await runWindows({
           root: root,
           release: values.release,
-          arch: parseArch(values.arch),
+          arch: archOption(values.arch),
           jobs: parseJobs(values.jobs),
           attach: values.attach,
           buildOnly: values['build-only'],
@@ -203,6 +214,7 @@ try {
           skipBuild: values['skip-build'],
           signing: parseSigning({ cert: values.cert === undefined ? undefined : resolve(values.cert), certThumbprint: values['cert-thumbprint'], testCert: values['test-cert'] }),
           timestampUrl: values['timestamp-url'],
+          arch: archOption(values.arch),
           jobs: parseJobs(values.jobs),
           verbose: verbose,
         })

@@ -1,8 +1,10 @@
 import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { release, tmpdir } from 'node:os'
 import { join, win32 } from 'node:path'
+import { readFile } from 'node:fs/promises'
 import { fileExists } from '#tooling/files'
 import { runCapture } from '#tooling/run'
+import { hostArch, libraryFolder, WINDOWS_ARCHES, type WindowsArch } from './arch'
 import {
   compareVersions,
   findOnPath,
@@ -19,16 +21,21 @@ import {
   parsePythonVersion,
   readRegistryValue,
   VS_CLANG_COMPONENT,
-  VS_CPP_COMPONENT,
+  vsCppComponent,
+  vsCppComponentName,
   windowsKitsRoot,
+  type VisualStudioInstance,
 } from './toolchain'
 import { crtDirectory, visualStudioRedistDirectory } from './vcRedist'
 import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
 export const MINIMUM_BUN = '1.4.4'
 
-/** `fail` stops builds; `warn` works today but will bite later (or in some apps). */
-export type CheckStatus = 'pass' | 'warn' | 'fail'
+/**
+ `fail` stops builds; `warn` works today but will bite later (or in some apps); `info` is something only some builds
+ need (the other architecture's toolchain), which neither fails nor counts as a warning.
+ */
+export type CheckStatus = 'pass' | 'info' | 'warn' | 'fail'
 
 export interface CheckResult {
   name: string
@@ -39,7 +46,7 @@ export interface CheckResult {
 }
 
 export function formatCheck(check: CheckResult): string {
-  const label = check.status === 'pass' ? 'PASS' : check.status === 'warn' ? 'WARN' : 'FAIL'
+  const label = check.status === 'pass' ? 'PASS' : check.status === 'info' ? 'INFO' : check.status === 'warn' ? 'WARN' : 'FAIL'
   const line = `${label}  ${check.name}: ${check.detail}`
   return check.fix === undefined || check.status === 'pass' ? line : `${line}\n      ${check.fix}`
 }
@@ -64,27 +71,31 @@ export function windowsAppRuntimePackageName(sdkVersion: string): string {
   return major === '1' ? `Microsoft.WindowsAppRuntime.1.${minor ?? '0'}` : `Microsoft.WindowsAppRuntime.${major ?? sdkVersion}`
 }
 
-/** Whether an installed x64 runtime is at least the SDK release (the runtime's version is `<major>.<minor>.<patch>.0` for 2.x). */
+/**
+ Whether an installed runtime for `arch` (the PC's, which its dev builds are by default) is at least the SDK release
+ (the runtime's version is `<major>.<minor>.<patch>.0` for 2.x).
+ */
 export function checkWindowsAppRuntime(
   packages: readonly { name: string; version: string; architecture: string }[],
   sdkVersion: string = WINDOWS_APP_SDK_VERSION,
+  arch: WindowsArch = 'x64',
 ): CheckResult {
   const name = windowsAppRuntimePackageName(sdkVersion)
-  const x64 = packages.filter((item) => item.name === name && item.architecture.toLowerCase() === 'x64')
-  const newest = x64.map((item) => item.version).sort((a, b) => compareVersions(b, a))[0]
-  const fix = `Install the Windows App SDK ${sdkVersion} runtime (x64) from https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads.`
+  const matching = packages.filter((item) => item.name === name && item.architecture.toLowerCase() === arch)
+  const newest = matching.map((item) => item.version).sort((a, b) => compareVersions(b, a))[0]
+  const fix = `Install the Windows App SDK ${sdkVersion} runtime (${arch}) from https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads.`
   if (newest === undefined) {
     return {
       name: 'Windows App SDK runtime',
       status: 'warn',
-      detail: `${name} (x64) is not installed; dev builds can't start their window without it (packaged apps carry their own)`,
+      detail: `${name} (${arch}) is not installed; dev builds can't start their window without it (packaged apps carry their own)`,
       fix: fix,
     }
   }
   if (compareVersions(newest, sdkVersion) < 0) {
     return { name: 'Windows App SDK runtime', status: 'warn', detail: `${name} ${newest} is older than ${sdkVersion}`, fix: fix }
   }
-  return { name: 'Windows App SDK runtime', status: 'pass', detail: `${name} ${newest} (x64)` }
+  return { name: 'Windows App SDK runtime', status: 'pass', detail: `${name} ${newest} (${arch})` }
 }
 
 /** The Windows SDK tools `package` runs, from the SDK's x64 bin folder. */
@@ -103,14 +114,43 @@ export function checkPackagingTools(binDirectory: string | undefined, present: r
   return { name: 'Packaging tools', status: 'pass', detail: `${PACKAGING_TOOLS.join(', ')} (${binDirectory})` }
 }
 
-/** The C++ runtime DLLs `package` puts next to the app, from Visual Studio's redist folder. */
-export function checkCrtRedist(redistDirectory: string | undefined, crt: string | undefined): CheckResult {
-  if (crt !== undefined) return { name: 'C++ runtime redist', status: 'pass', detail: crt }
+/** The C++ runtime DLLs `package` puts next to the app, from Visual Studio's redist folder for `arch`. */
+export function checkCrtRedist(redistDirectory: string | undefined, crt: string | undefined, arch: WindowsArch = 'x64', required = true): CheckResult {
+  const name = arch === 'x64' ? 'C++ runtime redist' : `C++ runtime redist (${arch})`
+  if (crt !== undefined) return { name: name, status: 'pass', detail: crt }
   return {
-    name: 'C++ runtime redist',
-    status: 'warn',
-    detail: redistDirectory === undefined ? 'no VC\\Redist\\MSVC folder in Visual Studio' : `no Microsoft.VC*.CRT folder in ${win32.join(redistDirectory, 'x64')}`,
-    fix: '`nitro-ui-windows package` copies the C++ runtime DLLs from it. Add "C++ x64/x86 build tools" (with its redistributables) in the Visual Studio Installer.',
+    name: name,
+    status: required ? 'warn' : 'info',
+    detail:
+      (redistDirectory === undefined ? 'no VC\\Redist\\MSVC folder in Visual Studio' : `no Microsoft.VC*.CRT folder in ${win32.join(redistDirectory, libraryFolder(arch))}`) +
+      (required ? '' : `; only \`package --arch ${arch}\` needs it`),
+    fix: `\`nitro-ui-windows package\` copies the C++ runtime DLLs from it. Add "${vsCppComponentName(arch)}" (with its redistributables) in the Visual Studio Installer.`,
+  }
+}
+
+/**
+ The MSVC libraries (the STL and CRT clang links) for `arch`, from the Visual Studio instance that has its component:
+ `found` is the `lib\<arch>` folder of its default MSVC version, or undefined. `required` for the PC's own
+ architecture (a failure without them); the other one's are needed only for `--arch`, so their absence is a note.
+ */
+export function checkMsvcLibraries(arch: WindowsArch, instance: VisualStudioInstance | undefined, found: string | undefined, required: boolean): CheckResult {
+  const name = `MSVC ${arch === 'arm64' ? 'ARM64' : 'x64'} build tools`
+  const fix = `Add "${vsCppComponentName(arch)}" (${vsCppComponent(arch)}) in the Visual Studio Installer.`
+  if (instance !== undefined && found !== undefined) return { name: name, status: 'pass', detail: `${found} (${instance.displayName} ${instance.installationVersion})` }
+  const missing = instance === undefined ? `no Visual Studio 2022 or 2026 instance with ${vsCppComponent(arch)}` : `${vsCppComponent(arch)} is installed, but its libraries are not`
+  return { name: name, status: required ? 'fail' : 'info', detail: required ? missing : `${missing}; only \`--arch ${arch}\` builds need it`, fix: fix }
+}
+
+/** The Windows SDK's libraries for an architecture the PC does not build by default (`installed`: the SDKs that have them). */
+export function checkSdkLibraries(arch: WindowsArch, installed: readonly string[], kitsRoot: string): CheckResult {
+  const name = `Windows SDK ${arch === 'arm64' ? 'ARM64' : 'x64'} libraries`
+  const newest = installed[0]
+  if (newest !== undefined) return { name: name, status: 'pass', detail: win32.join(kitsRoot, 'Lib', newest, 'um', libraryFolder(arch)) }
+  return {
+    name: name,
+    status: 'info',
+    detail: `no Windows SDK in ${kitsRoot} has them; only \`--arch ${arch}\` builds need them`,
+    fix: `Add the Windows SDK's ${arch === 'arm64' ? 'ARM64' : 'x64'} libraries: install the Windows 11 SDK with the Visual Studio Installer, which includes them.`,
   }
 }
 
@@ -240,25 +280,32 @@ async function canCreateSymlinks(): Promise<boolean> {
   }
 }
 
+/** The default MSVC version's `lib\<arch>` folder in a Visual Studio instance, when it has the CRT there. */
+export async function msvcLibraryDirectory(installationPath: string, arch: WindowsArch): Promise<string | undefined> {
+  const version = (await readFile(win32.join(installationPath, 'VC', 'Auxiliary', 'Build', 'Microsoft.VCToolsVersion.default.txt'), 'utf8').catch(() => '')).trim()
+  if (version === '') return undefined
+  const directory = win32.join(installationPath, 'VC', 'Tools', 'MSVC', version, 'lib', libraryFolder(arch))
+  return (await fileExists(win32.join(directory, 'msvcrt.lib'))) ? directory : undefined
+}
+
 /** Runs every check on this machine. `root` is the app directory, for `core.autocrlf`. */
 export async function runDoctorChecks(root: string): Promise<CheckResult[]> {
   if (process.platform !== 'win32') {
-    return [{ name: 'Windows', status: 'fail', detail: `this is ${process.platform}`, fix: 'Run nitro-ui-windows on Windows 10 or 11 (x64).' }]
+    return [{ name: 'Windows', status: 'fail', detail: `this is ${process.platform}`, fix: 'Run nitro-ui-windows on Windows 10 or 11 (x64 or ARM64).' }]
   }
   const checks: CheckResult[] = []
-  checks.push(
-    process.arch === 'x64'
-      ? { name: 'Windows', status: 'pass', detail: `${release()} x64` }
-      : { name: 'Windows', status: 'fail', detail: `${process.arch} is not supported yet`, fix: 'Use an x64 machine; arm64 hosts come later.' },
-  )
+  // Builds are for this PC's architecture unless --arch says otherwise: its toolchain is required, the other's not.
+  const host = await hostArch()
+  const other = WINDOWS_ARCHES.find((arch) => arch !== host) ?? 'arm64'
+  checks.push({ name: 'Windows', status: 'pass', detail: `${release()} ${host}` })
 
-  const visualStudio = await findVisualStudio([VS_CPP_COMPONENT])
+  const visualStudio = await findVisualStudio([vsCppComponent(host)])
   if (visualStudio === undefined) {
     checks.push({
       name: 'Visual Studio Build Tools',
       status: 'fail',
-      detail: `no Visual Studio 2022 or 2026 instance with ${VS_CPP_COMPONENT}`,
-      fix: 'Install Visual Studio 2022 (17.14+) or 2026 Build Tools with "Desktop development with C++" and "C++ Clang Compiler for Windows".',
+      detail: `no Visual Studio 2022 or 2026 instance with ${vsCppComponent(host)}`,
+      fix: `Install Visual Studio 2022 (17.14+) or 2026 Build Tools with "Desktop development with C++"${host === 'arm64' ? `, "${vsCppComponentName('arm64')}"` : ''} and "C++ Clang Compiler for Windows".`,
     })
   } else {
     checks.push({
@@ -266,7 +313,7 @@ export async function runDoctorChecks(root: string): Promise<CheckResult[]> {
       status: compareVersions(visualStudio.installationVersion, '17.0') >= 0 ? 'pass' : 'fail',
       detail: `${visualStudio.displayName} ${visualStudio.installationVersion} (${visualStudio.installationPath})`,
     })
-    const llvmBin = llvmBinDirectory(visualStudio)
+    const llvmBin = await llvmBinDirectory(visualStudio, host)
     for (const tool of ['clang', 'clang++']) {
       const path = join(llvmBin, `${tool}.exe`)
       const output = (await fileExists(path)) ? await versionOutput([path, '--version']) : undefined
@@ -278,9 +325,17 @@ export async function runDoctorChecks(root: string): Promise<CheckResult[]> {
         ? { name: 'lld-link', status: 'pass', detail: lld }
         : { name: 'lld-link', status: 'fail', detail: `not found at ${lld}`, fix: `Add "C++ Clang Compiler for Windows" (${VS_CLANG_COMPONENT}) in the Visual Studio Installer.` },
     )
+    checks.push(checkMsvcLibraries(host, visualStudio, await msvcLibraryDirectory(visualStudio.installationPath, host), true))
     const redist = await visualStudioRedistDirectory(visualStudio.installationPath)
-    checks.push(checkCrtRedist(redist, redist === undefined ? undefined : await crtDirectory(redist)))
+    checks.push(checkCrtRedist(redist, redist === undefined ? undefined : await crtDirectory(redist, host), host))
   }
+  // The other architecture (ARM64 on an x64 PC, cross-compiled; x64 on an ARM64 one): needed only for --arch.
+  const otherStudio = await findVisualStudio([vsCppComponent(other)])
+  checks.push(checkMsvcLibraries(other, otherStudio, otherStudio === undefined ? undefined : await msvcLibraryDirectory(otherStudio.installationPath, other), false))
+  // Without its component, the redist of the PC's own Visual Studio, so the note names the folder that is missing.
+  const otherRedistStudio = otherStudio ?? visualStudio
+  const otherRedist = otherRedistStudio === undefined ? undefined : await visualStudioRedistDirectory(otherRedistStudio.installationPath)
+  checks.push(checkCrtRedist(otherRedist, otherRedist === undefined ? undefined : await crtDirectory(otherRedist, other), other, false))
 
   // CMake and Ninja from PATH, then the copies Visual Studio's "C++ CMake tools" component installs.
   const vsCMakeDirectory = visualStudio === undefined
@@ -296,8 +351,9 @@ export async function runDoctorChecks(root: string): Promise<CheckResult[]> {
   checks.push(checkPython(python === undefined ? undefined : await versionOutput([python, '--version']), python))
 
   const kitsRoot = await windowsKitsRoot()
-  const sdks = await installedWindowsSdks(kitsRoot)
+  const sdks = await installedWindowsSdks(kitsRoot, host)
   checks.push(checkWindowsSdk(sdks, kitsRoot))
+  checks.push(checkSdkLibraries(other, await installedWindowsSdks(kitsRoot, other), kitsRoot))
   const sdkBin = sdks[0] === undefined ? undefined : join(kitsRoot, 'bin', sdks[0], 'x64')
   const sdkTools: string[] = []
   for (const tool of PACKAGING_TOOLS) if (sdkBin !== undefined && (await fileExists(join(sdkBin, tool)))) sdkTools.push(tool)
@@ -310,7 +366,7 @@ export async function runDoctorChecks(root: string): Promise<CheckResult[]> {
     '-Command',
     `Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.*' | ForEach-Object { "$($_.Name)|$($_.Version)|$($_.Architecture)" }`,
   ])) ?? ''
-  checks.push(checkWindowsAppRuntime(parseAppxPackages(runtimes)))
+  checks.push(checkWindowsAppRuntime(parseAppxPackages(runtimes), WINDOWS_APP_SDK_VERSION, host))
 
   checks.push(checkLongPaths(await readRegistryValue('HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem', 'LongPathsEnabled')))
   checks.push(checkDeveloperMode(await readRegistryValue('HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock', 'AllowDevelopmentWithoutDevLicense')))

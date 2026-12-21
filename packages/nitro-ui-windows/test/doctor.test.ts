@@ -36,7 +36,7 @@ InstalledDir: C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools
 `
 
 describe('toolchain output parsing', () => {
-  test('reads vswhere JSON, newest complete instance first', () => {
+  test('reads vswhere JSON, newest complete instance first', async () => {
     const output = JSON.stringify([
       { installationPath: 'C:\\VS\\2019', installationVersion: '16.11.5', displayName: 'Build Tools 2019' },
       { installationPath: 'C:\\VS\\Broken', installationVersion: '17.15.0', isComplete: false },
@@ -44,7 +44,7 @@ describe('toolchain output parsing', () => {
     ])
     const instances = parseVswhere(output)
     expect(instances.map((instance) => instance.installationVersion)).toEqual(['17.14.37906.3', '16.11.5'])
-    expect(llvmBinDirectory(instances[0]!)).toBe('C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\Llvm\\x64\\bin')
+    expect(await llvmBinDirectory(instances[0]!)).toBe('C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\Llvm\\x64\\bin')
     expect(parseVswhere('')).toEqual([])
     expect(vswhereArguments(['A', 'B'])).toEqual(['-products', '*', '-requires', 'A', '-requires', 'B', '-format', 'json', '-utf8'])
   })

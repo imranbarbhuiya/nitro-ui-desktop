@@ -4,12 +4,25 @@ import { join, win32 } from 'node:path'
 import { z } from 'zod'
 import { fileExists, isMissingFile } from '#tooling/files'
 import { runCapture } from '#tooling/run'
+import { libraryFolder, vsDevCmdArch, type WindowsArch } from './arch'
 import { withoutCertPassword } from './signing'
 
-/** The VS component that provides clang, clang++, lld-link and llvm-rc (`VC\Tools\Llvm\x64\bin`). */
+/** The VS component that provides clang, clang++, lld-link and llvm-rc (`VC\Tools\Llvm\<x64|ARM64>\bin`). */
 export const VS_CLANG_COMPONENT = 'Microsoft.VisualStudio.Component.VC.Llvm.Clang'
 /** The VS component with the MSVC STL, CRT and x64 libraries clang compiles and links against. */
 export const VS_CPP_COMPONENT = 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
+/** The VS component with the MSVC STL, CRT and ARM64 libraries, and the ARM64 C++ runtime redist. */
+export const VS_CPP_ARM64_COMPONENT = 'Microsoft.VisualStudio.Component.VC.Tools.ARM64'
+
+/** The VS component with the MSVC libraries for `arch`. */
+export function vsCppComponent(arch: WindowsArch): string {
+  return arch === 'arm64' ? VS_CPP_ARM64_COMPONENT : VS_CPP_COMPONENT
+}
+
+/** Its name in the Visual Studio Installer. */
+export function vsCppComponentName(arch: WindowsArch): string {
+  return arch === 'arm64' ? 'MSVC C++ ARM64/ARM64EC build tools' : 'C++ x64/x86 build tools'
+}
 export const MINIMUM_CLANG_MAJOR = 19
 export const MINIMUM_CMAKE = '3.29.0'
 export const MINIMUM_WINDOWS_SDK_BUILD = 22621
@@ -84,8 +97,15 @@ export async function findVisualStudio(components: readonly string[] = [VS_CPP_C
   return parseVswhere(result.stdout)[0]
 }
 
-export function llvmBinDirectory(instance: VisualStudioInstance): string {
-  return win32.join(instance.installationPath, 'VC', 'Tools', 'Llvm', 'x64', 'bin')
+/**
+ Visual Studio's LLVM for a PC of `host`: `VC\Tools\Llvm\x64\bin`, or on an ARM64 PC its native `Llvm\ARM64\bin` when
+ installed (the x64 one runs there too, emulated). The same clang builds for either architecture.
+ */
+export async function llvmBinDirectory(instance: VisualStudioInstance, host: WindowsArch = 'x64'): Promise<string> {
+  const x64 = win32.join(instance.installationPath, 'VC', 'Tools', 'Llvm', 'x64', 'bin')
+  if (host !== 'arm64') return x64
+  const arm64 = win32.join(instance.installationPath, 'VC', 'Tools', 'Llvm', 'ARM64', 'bin')
+  return (await fileExists(win32.join(arm64, 'clang.exe'))) ? arm64 : x64
 }
 
 export interface ClangVersion extends Version {
@@ -133,8 +153,11 @@ export async function readRegistryValue(key: string, name: string): Promise<stri
   return parseRegQuery(result.stdout, name)
 }
 
-/** The installed Windows SDK versions (`10.0.x.y`) that have headers, x64 libraries, union metadata and midl, newest first. */
-export async function installedWindowsSdks(kitsRoot: string): Promise<string[]> {
+/**
+ The installed Windows SDK versions (`10.0.x.y`) that have headers, the libraries for `arch`, union metadata and midl
+ (its x64 build, which ARM64 Windows runs too), newest first.
+ */
+export async function installedWindowsSdks(kitsRoot: string, arch: WindowsArch = 'x64'): Promise<string[]> {
   let entries: string[]
   try {
     entries = await readdir(win32.join(kitsRoot, 'Include'))
@@ -146,7 +169,7 @@ export async function installedWindowsSdks(kitsRoot: string): Promise<string[]> 
   for (const version of entries.filter((entry) => /^10\.0\.\d+\.\d+$/.test(entry))) {
     const required = [
       win32.join(kitsRoot, 'Include', version, 'um', 'windows.h'),
-      win32.join(kitsRoot, 'Lib', version, 'um', 'x64', 'kernel32.lib'),
+      win32.join(kitsRoot, 'Lib', version, 'um', libraryFolder(arch), 'kernel32.lib'),
       win32.join(kitsRoot, 'UnionMetadata', version, 'Windows.winmd'),
       win32.join(kitsRoot, 'bin', version, 'x64', 'midl.exe'),
     ]
@@ -188,6 +211,8 @@ export function prependPath(environment: Record<string, string>, directories: re
 export interface DevEnvironment {
   visualStudio: VisualStudioInstance
   llvmBin: string
+  /** The architecture it builds for. */
+  arch: WindowsArch
   environment: Record<string, string>
 }
 
@@ -233,10 +258,20 @@ export function applyEnvironmentChanges(base: Record<string, string | undefined>
 }
 
 /** Bumped when what the cache holds changes, so older caches (format 1 held the whole environment, secrets too) go. */
-const DEVENV_CACHE_FORMAT = 3
+const DEVENV_CACHE_FORMAT = 4
 
-export function developerEnvironmentKey(visualStudio: Pick<VisualStudioInstance, 'installationPath' | 'installationVersion'>, path: string): string {
-  return JSON.stringify({ format: DEVENV_CACHE_FORMAT, path: visualStudio.installationPath, version: visualStudio.installationVersion, PATH: path })
+export function developerEnvironmentKey(
+  visualStudio: Pick<VisualStudioInstance, 'installationPath' | 'installationVersion'>,
+  path: string,
+  arch: WindowsArch = 'x64',
+  host: WindowsArch = 'x64',
+): string {
+  return JSON.stringify({ format: DEVENV_CACHE_FORMAT, path: visualStudio.installationPath, version: visualStudio.installationVersion, PATH: path, arch: arch, host: host })
+}
+
+/** The VsDevCmd call that sets up a build for `arch` on a PC of `host` (a cross-compile when they differ). */
+export function vsDevCmdArguments(arch: WindowsArch, host: WindowsArch): string {
+  return `-arch=${vsDevCmdArch(arch)} -host_arch=${vsDevCmdArch(host)} -no_logo`
 }
 
 /** The changes a cache file holds when it is current and holds no secret-like variable; otherwise undefined. */
@@ -252,30 +287,32 @@ export function cachedEnvironment(contents: string, key: string): Record<string,
 }
 
 /**
- * The x64 Visual Studio developer environment (`VsDevCmd.bat -arch=amd64`) with VS's LLVM first on PATH: the CLI's own
+ * The Visual Studio developer environment for `arch` on a PC of `host` (`VsDevCmd.bat -arch=amd64` for x64, `-arch=arm64`
+ * for ARM64, cross-compiling from x64) with VS's LLVM first on PATH: the CLI's own
  * environment with what VsDevCmd changes applied. Only those changes are cached, in `cachePath`, until Visual Studio
  * or PATH changes, so nothing else of the environment (a secret, say) is written to disk. VsDevCmd runs without
  * secret-like variables, and the build gets no signing certificate password. A cache in an older format is deleted.
  */
-export async function developerEnvironment(cachePath: string): Promise<DevEnvironment> {
+export async function developerEnvironment(cachePath: string, arch: WindowsArch = 'x64', host: WindowsArch = 'x64'): Promise<DevEnvironment> {
   if (process.platform !== 'win32') {
-    throw new Error('nitro-ui-windows native builds need Windows 10 or 11 (x64) with Visual Studio 2022 or 2026 (or their Build Tools). Run `nitro-ui-windows doctor` on the Windows machine.')
+    throw new Error('nitro-ui-windows native builds need Windows 10 or 11 (x64 or ARM64) with Visual Studio 2022 or 2026 (or their Build Tools). Run `nitro-ui-windows doctor` on the Windows machine.')
   }
-  const visualStudio = await findVisualStudio([VS_CPP_COMPONENT, VS_CLANG_COMPONENT])
+  const visualStudio = await findVisualStudio([vsCppComponent(arch), VS_CLANG_COMPONENT])
   if (visualStudio === undefined) {
     throw new Error(
-      'Visual Studio 2022 or 2026 (or Build Tools) with "C++ x64/x86 build tools" and "C++ Clang Compiler for Windows" was not found. ' +
-      'Run `nitro-ui-windows doctor` for details.',
+      `Visual Studio 2022 or 2026 (or Build Tools) with "${vsCppComponentName(arch)}" and "C++ Clang Compiler for Windows" was not found` +
+      `${arch === 'arm64' ? ' (ARM64 builds need the first: add it in the Visual Studio Installer)' : ''}. Run \`nitro-ui-windows doctor\` for details.`,
     )
   }
-  const llvmBin = llvmBinDirectory(visualStudio)
+  const llvmBin = await llvmBinDirectory(visualStudio, host)
   const developer = (changes: Record<string, string>): DevEnvironment => ({
     visualStudio: visualStudio,
     llvmBin: llvmBin,
+    arch: arch,
     environment: prependPath(applyEnvironmentChanges(withoutCertPassword(process.env), changes), [llvmBin]),
   })
   // A tool installed later (CMake, Ninja, Python) changes PATH, which VsDevCmd's PATH is built from.
-  const key = developerEnvironmentKey(visualStudio, process.env.PATH ?? '')
+  const key = developerEnvironmentKey(visualStudio, process.env.PATH ?? '', arch, host)
   const contents = await readFile(cachePath, 'utf8').catch(() => undefined)
   if (contents !== undefined) {
     const cached = cachedEnvironment(contents, key)
@@ -285,7 +322,7 @@ export async function developerEnvironment(cachePath: string): Promise<DevEnviro
 
   const vsDevCmd = win32.join(visualStudio.installationPath, 'Common7', 'Tools', 'VsDevCmd.bat')
   const script = join(tmpdir(), `nitro-ui-windows-devenv-${process.pid}.bat`)
-  await writeFile(script, `@echo off\r\ncall "${vsDevCmd}" -arch=amd64 -host_arch=amd64 -no_logo >nul\r\nif errorlevel 1 exit /b 1\r\nset\r\n`)
+  await writeFile(script, `@echo off\r\ncall "${vsDevCmd}" ${vsDevCmdArguments(arch, host)} >nul\r\nif errorlevel 1 exit /b 1\r\nset\r\n`)
   try {
     const inherited = withoutSecrets(process.env)
     const result = await runCapture(['cmd.exe', '/d', '/c', script], { cwd: tmpdir(), env: inherited })

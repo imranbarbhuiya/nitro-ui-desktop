@@ -89,7 +89,7 @@ describe('cmakeLists', () => {
 
   test('names the executable after the app, spaces and all', () => {
     expect(project).toContain('OUTPUT_NAME "My App"')
-    expect(project).toContain('"${NITRO_GENERATED}/app.manifest"')
+    expect(project).toContain('"${NITRO_GENERATED}/${NITRO_APP_MANIFEST}"')
     expect(project).not.toContain('/manifest:no')
   })
 

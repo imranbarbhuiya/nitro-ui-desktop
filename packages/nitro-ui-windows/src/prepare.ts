@@ -4,7 +4,8 @@ import { z } from 'zod'
 import { directoryExists, displayPath, fileExists, isMissingFile, writeChanged } from '#tooling/files'
 import { readPackageManifest, tryPackageDirectory } from '#tooling/packageDirectory'
 import { SUPPORTED_NITRO_CORE_VERSION } from '#tooling/versions'
-import { cmakeLists, modulesSource, resourceScript, toolchainFile } from './cmake'
+import { hostArch, manifestArch, stageSuffix, type WindowsArch } from './arch'
+import { appManifestFileName, cmakeLists, modulesSource, resourceScript, toolchainFile, toolchainFileName } from './cmake'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
 import { handWrittenClasses } from './implementations'
 import { APP_MANIFEST_PATH, appManifest } from './init'
@@ -26,6 +27,11 @@ import {
 
 export const STAGE_DIRECTORY = '.nitro/windows'
 
+/** Where the developer environment for `arch` is cached: `devenv.json` (x64), `devenv-arm64.json`. */
+export function devEnvironmentCachePath(stageRoot: string, arch: WindowsArch): string {
+  return join(stageRoot, `devenv${stageSuffix(arch)}.json`)
+}
+
 /** C++ sources of the app itself, compiled into its executable (with the host's AppHost API). */
 export const APP_NATIVE_DIRECTORY = 'windows/native'
 
@@ -34,8 +40,8 @@ export interface PrepareResult {
   stageRoot: string
   modules: WindowsModule[]
   stubs: StubReport[]
-  /** Only on Windows: the developer environment and Windows SDK the build uses. */
-  toolchain?: { dev: DevEnvironment; sdkVersion: string }
+  /** Only on Windows: the developer environment and Windows SDK the build uses, for `arch`. */
+  toolchain?: { dev: DevEnvironment; sdkVersion: string; arch: WindowsArch }
   /** Each staged package (STAGED_PACKAGES) as `<version> <directory>`: what the native build compiles from. */
   packages: Record<string, string>
 }
@@ -148,14 +154,45 @@ export function prepareSummary(config: Pick<ResolvedWindowsConfig, 'displayName'
 }
 
 /**
+ * An app manifest for `arch`: its own `<assemblyIdentity>` (the first, before any `<dependency>`) says that
+ * architecture, which Windows checks against the executable's; the identities of its dependencies (the common
+ * controls, `*`) are left as they are. A manifest whose identity names no architecture is returned unchanged.
+ */
+export function manifestForArch(manifest: string, arch: WindowsArch): string {
+  const identity = /<assemblyIdentity\b[^>]*>/.exec(manifest)
+  if (identity === null) return manifest
+  const dependency = manifest.search(/<dependency\b/)
+  if (dependency !== -1 && dependency < identity.index) return manifest
+  const rewritten = identity[0].replace(/(\sprocessorArchitecture\s*=\s*)(["'])[^"']*\2/, `$1$2${manifestArch(arch)}$2`)
+  return manifest.slice(0, identity.index) + rewritten + manifest.slice(identity.index + identity[0].length)
+}
+
+/**
+ * Why nitro-hermes-windows64 (hermesc and shermes, prebuilt for x64) is missing, and what to do, for a PC of `host`:
+ * Bun leaves it out on ARM64, where it runs emulated, as its package is for x64 CPUs.
+ */
+export function missingHermesCompilersMessage(host: WindowsArch): string {
+  if (host === 'arm64') {
+    return (
+      "Cannot find nitro-hermes-windows64, nitro-hermes' prebuilt hermesc and shermes. They are x64 programs (ARM64 Windows runs them " +
+      'emulated), so Bun skips them on an ARM64 PC: run `bun install --cpu="*"` to install optional dependencies for every CPU.'
+    )
+  }
+  return (
+    "Cannot find nitro-hermes-windows64, nitro-hermes' prebuilt hermesc and shermes for Windows x64. " +
+    'It installs as an optional dependency on Windows x64: run `bun install` on this machine.'
+  )
+}
+
+/**
  * Stages everything the Windows build needs in `.nitro/windows/`: junctions to the installed packages, the Windows
  * nitrogen pass and stubs for every module, the module registration and resource sources, the CMake project and (on
- * Windows) the clang toolchain file, the pinned Windows App SDK and its C++/WinRT projection. Never writes to
- * node_modules.
+ * Windows) the clang toolchain file for `arch` (the PC's own architecture by default), the pinned Windows App SDK and
+ * its C++/WinRT projection. Never writes to node_modules.
  */
 export async function prepareWindows(
   root: string,
-  options: { clean?: boolean; quiet?: boolean; verbose?: boolean; skipToolchain?: boolean } = {},
+  options: { clean?: boolean; quiet?: boolean; verbose?: boolean; skipToolchain?: boolean; arch?: WindowsArch } = {},
 ): Promise<PrepareResult> {
   const config = await readWindowsConfig(root)
   const searchRoots = resolutionRoots(root)
@@ -190,10 +227,7 @@ export async function prepareWindows(
   for (const [name, target] of Object.entries(staged)) {
     if (target === undefined) {
       if (process.platform === 'win32') {
-        throw new Error(
-          `Cannot find nitro-hermes-windows64, nitro-hermes' prebuilt hermesc and shermes for Windows x64. ` +
-          'It installs as an optional dependency on Windows x64: run `bun install` on this machine.',
-        )
+        throw new Error(missingHermesCompilersMessage(await hostArch()))
       }
       continue
     }
@@ -249,25 +283,38 @@ export async function prepareWindows(
   // windows/app.manifest, or the default one when the app has none, staged where CMakeLists.txt links it from.
   const appManifestPath = join(root, APP_MANIFEST_PATH)
   const manifest = (await fileExists(appManifestPath)) ? await readFile(appManifestPath, 'utf8') : appManifest(config.appId, config.version)
-  await writeChanged(join(generated, 'app.manifest'), manifest)
+  // One per architecture, as the executable's manifest names its architecture.
+  await writeChanged(join(generated, appManifestFileName('x64')), manifestForArch(manifest, 'x64'))
+  await writeChanged(join(generated, appManifestFileName('arm64')), manifestForArch(manifest, 'arm64'))
   await writeChanged(
     join(generated, 'app.rc'),
     resourceScript({ executableName: config.name, displayName: config.displayName, version: config.version }),
   )
   const coreVersion = resolved.get('nitro-ui-core')?.version ?? '0.0.0'
   await writeChanged(join(stageRoot, 'CMakeLists.txt'), cmakeLists({ executableName: config.name, coreVersion: coreVersion, modules: cmakeModules }))
-  const expectedGenerated = new Set([...discovery.modules.map((module) => module.lib), 'cppwinrt', 'NitroWindowsModules.cpp', 'app.rc', 'app.manifest'])
+  const expectedGenerated = new Set([
+    ...discovery.modules.map((module) => module.lib),
+    'cppwinrt',
+    'NitroWindowsModules.cpp',
+    'app.rc',
+    appManifestFileName('x64'),
+    appManifestFileName('arm64'),
+  ])
   await pruneEntries(generated, expectedGenerated, stageRoot)
 
   let toolchain: PrepareResult['toolchain']
   if (process.platform === 'win32' && options.skipToolchain !== true) {
-    const dev = await developerEnvironment(join(stageRoot, 'devenv.json'))
+    const host = await hostArch()
+    const arch = options.arch ?? host
+    const dev = await developerEnvironment(devEnvironmentCachePath(stageRoot, arch), arch, host)
     const kitsRoot = await windowsKitsRoot()
-    const sdkVersion = (await installedWindowsSdks(kitsRoot))[0]
-    if (sdkVersion === undefined) throw new Error('No complete Windows SDK is installed. Run `nitro-ui-windows doctor`.')
-    await writeChanged(join(stageRoot, 'toolchain-clang.cmake'), toolchainFile(dev.llvmBin, { root: kitsRoot, version: sdkVersion }))
+    const sdkVersion = (await installedWindowsSdks(kitsRoot, arch))[0]
+    if (sdkVersion === undefined) {
+      throw new Error(`No complete Windows SDK${arch === 'arm64' ? ' with ARM64 libraries' : ''} is installed. Run \`nitro-ui-windows doctor\`.`)
+    }
+    await writeChanged(join(stageRoot, toolchainFileName(arch)), toolchainFile(dev.llvmBin, { root: kitsRoot, version: sdkVersion }, arch))
     await prepareWindowsAppSdk({ root: root, stageRoot: stageRoot, sdkVersion: sdkVersion, verbose: options.verbose })
-    toolchain = { dev: dev, sdkVersion: sdkVersion }
+    toolchain = { dev: dev, sdkVersion: sdkVersion, arch: arch }
   } else if (options.quiet !== true && options.skipToolchain !== true) {
     console.log(`Not on Windows: wrote ${displayPath(stageRoot)} without the toolchain file or the Windows App SDK.`)
   }

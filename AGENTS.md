@@ -22,7 +22,7 @@ Bun workspace containing the native macOS (AppKit) target and desktop API packag
 ## Requirements
 
 - macOS with Xcode 27 or newer (Swift 6.4+) for native builds and self-tests
-- For the Windows target: Windows 10/11 x64 with the toolchain `nitro-ui-windows doctor` checks (see `packages/nitro-ui-windows/README.md`)
+- For the Windows target: Windows 10/11 x64 or Windows 11 ARM64 with the toolchain `nitro-ui-windows doctor` checks (see `packages/nitro-ui-windows/README.md`)
 - Bun (CI uses the version in `.github/workflows/ci.yml`)
 
 ## Commands
