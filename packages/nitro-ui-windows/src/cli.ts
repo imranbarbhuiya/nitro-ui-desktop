@@ -10,7 +10,7 @@ import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
 const usage = `Usage: nitro-ui-windows <command> [options]
 
-Preview: Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION}. Apps run in a WinUI 3 window; PARITY.md lists what works,
+Beta: Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION}. Apps run in a WinUI 3 window; PARITY.md lists what works,
 and a class that is not there yet throws "not implemented on Windows yet".
 Running a dev build needs the Windows App Runtime ${WINDOWS_APP_SDK_VERSION.split('.').slice(0, 2).join('.')} (x64) installed; \`package\` makes builds that carry their own.
 
@@ -48,7 +48,7 @@ Commands:
       the certificate's subject). --timestamp-url keeps the signature valid after the certificate expires.
       --skip-build packages the last Release build, if this nitro-ui-windows built it from the current config.
   create
-      Coming in a later preview.
+      Coming in a later release.
 
 Global options:
   --root <directory>  Run against a specific app directory instead of the current directory.
@@ -223,7 +223,7 @@ try {
       }
       case 'create':
         throw new Error(
-          'nitro-ui-windows create is coming in a later preview. Create the app with `bunx create-nitro-ui`, then run `nitro-ui-windows init` in it.',
+          'nitro-ui-windows create is coming in a later release. Create the app with `bunx create-nitro-ui`, then run `nitro-ui-windows init` in it.',
         )
       default:
         throw new Error(`Unknown command: ${command}. Run \`nitro-ui-windows --help\` for available commands.`)

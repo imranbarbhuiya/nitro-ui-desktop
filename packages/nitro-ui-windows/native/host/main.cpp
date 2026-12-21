@@ -1,4 +1,4 @@
-// nitro-ui-windows app host (preview).
+// nitro-ui-windows app host (beta).
 //
 // A WinUI 3 app: finds the Windows App SDK runtime (next to the exe in a self-contained app that `nitro-ui-windows
 // package` lays out and marks in the exe's manifest, through its MSIX package, else the installed runtime through the

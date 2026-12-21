@@ -2,7 +2,7 @@ export const site = {
 	name: 'NitroUI Desktop',
 	url: 'https://nitrodesktop.com',
 	description:
-		'Share React components across iOS, Android, macOS and Windows. NitroUI Desktop adds native AppKit views on macOS and WinUI 3 views on Windows (preview).',
+		'Share React components across iOS, Android, macOS and Windows. NitroUI Desktop adds native AppKit views on macOS and WinUI 3 views on Windows (beta).',
 	tagline: 'One codebase. Four platforms',
 	npm: {
 		windows: 'https://www.npmjs.com/package/nitro-ui-windows',

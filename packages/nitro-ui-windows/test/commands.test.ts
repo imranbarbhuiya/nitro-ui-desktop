@@ -196,7 +196,7 @@ describe('cli', () => {
   test('says create is coming later', async () => {
     const result = await cli('create')
     expect(result.exitCode).toBe(1)
-    expect(result.output).toContain('nitro-ui-windows create is coming in a later preview')
+    expect(result.output).toContain('nitro-ui-windows create is coming in a later release')
   })
 
   test('start takes a port and the root only', async () => {
@@ -274,9 +274,9 @@ describe('cli', () => {
     expect(result.output).toContain("prepare doesn't take --release")
   })
 
-  test('marks the help as a preview', async () => {
+  test('marks the help as a beta', async () => {
     const result = await cli('--help')
     expect(result.exitCode).toBe(0)
-    expect(result.output).toContain('Preview')
+    expect(result.output).toContain('Beta: Windows support')
   })
 })

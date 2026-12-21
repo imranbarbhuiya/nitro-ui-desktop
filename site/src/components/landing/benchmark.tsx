@@ -21,7 +21,7 @@ export function Benchmark() {
 				</div>
 				<p>
 					Compare app size, startup, memory and scrolling across eight frameworks on macOS
-					{windows ? ', and six in the Windows preview' : ''}. Each runs the same list in a Release build on the same
+					{windows ? ', and six in the Windows beta' : ''}. Each runs the same list in a Release build on the same
 					machine.
 				</p>
 			</div>
