@@ -13,7 +13,7 @@ nitro-ui-macos <command> [options]
 | Option | Default | What it does |
 | --- | --- | --- |
 | `--root <directory>` | Current directory | Run against this app directory. Every command but `create` takes it. Symlinks are resolved, so paths match the ones macOS reports for the running app. |
-| `--verbose` | Off | Print every tool command that `create`, `build`, `run`, and `package` run, and all of its output. |
+| `--verbose` | Off | Print every tool command that `build`, `run`, and `package` run, and all of its output; for `create`, the scaffolder and `bun install` (its `prepare` step stays quiet). |
 | `--version`, `-v` | Off | Print the `nitro-ui-macos` version. |
 | `--help`, `-h` | Off | Print usage. Running `nitro-ui-macos` with no command does the same. |
 
