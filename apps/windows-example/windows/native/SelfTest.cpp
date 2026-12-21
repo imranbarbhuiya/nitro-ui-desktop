@@ -57,6 +57,7 @@
 #pragma comment(lib, "advapi32")
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -751,6 +752,28 @@ bool gradientColor(uint32_t color) {
 bool pointReachesWindow(POINT point, HWND window) {
   const HWND hit = WindowFromPoint(point);
   return hit != nullptr && GetAncestor(hit, GA_ROOT) == window;
+}
+
+/** A top-level window as a skip reason names it: its title and its process's executable, as `"Title" (name.exe)`. */
+std::string windowDescription(HWND window) {
+  window = window == nullptr ? nullptr : GetAncestor(window, GA_ROOT);
+  if (window == nullptr) {
+    return "no window";
+  }
+  wchar_t title[256] = {};
+  GetWindowTextW(window, title, static_cast<int>(std::size(title)));
+  DWORD pid = 0;
+  GetWindowThreadProcessId(window, &pid);
+  std::wstring executable = L"?";
+  if (const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); process != nullptr) {
+    wchar_t path[MAX_PATH] = {};
+    DWORD size = MAX_PATH;
+    if (QueryFullProcessImageNameW(process, 0, path, &size)) {
+      executable = std::filesystem::path(path).filename().wstring();
+    }
+    CloseHandle(process);
+  }
+  return "\"" + winrt::to_string(title) + "\" (" + winrt::to_string(executable) + ")";
 }
 
 /** One frame of a synthetic touch contact. */
@@ -2195,7 +2218,15 @@ private:
       return;
     }
     const bool isElevated = HybridLinking::isElevated();
-    const bool hasExplorer = GetShellWindow() != nullptr;
+    // Explorer's desktop: the shell window, owned by explorer.exe. A session can have a shell window without it (a
+    // runner's session whose Explorer did not start), and Linking then has no Explorer to hand the URL to.
+    const HWND shell = GetShellWindow();
+    const std::string shellOwner = shell == nullptr ? std::string("no shell window") : windowDescription(shell);
+    std::string owner = shellOwner;
+    std::transform(owner.begin(), owner.end(), owner.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const bool hasExplorer = shell != nullptr && owner.ends_with("(explorer.exe)");
+    std::printf("SELF_TEST_NOTE links: the shell window: %s\n", shellOwner.c_str());
+    std::fflush(stdout);
     const auto finish = [this, output, done] {
       HybridLinking::setShellSchemeForTesting("");
       RegDeleteTreeW(HKEY_CURRENT_USER, kTestSchemeKey);
@@ -2242,7 +2273,7 @@ private:
     const HWND window = AppHost::rootWindow()->native().hwnd;
     for (const auto& point : script.points) {
       if (!pointReachesWindow(point, window)) {
-        done({Injection::Outcome::Covered, "the window is covered there, so no pointer input was injected", {}});
+        done({Injection::Outcome::Covered, "the window is covered there (by " + windowDescription(WindowFromPoint(point)) + "), so no pointer input was injected", {}});
         return;
       }
     }
@@ -2300,7 +2331,7 @@ private:
       SetForegroundWindow(window);
     }
     if (GetForegroundWindow() != window) {
-      done({Injection::Outcome::Covered, "the app's window is not in the foreground, so no mouse input was sent", {}});
+      done({Injection::Outcome::Covered, "the app's window is not in the foreground (" + windowDescription(GetForegroundWindow()) + " is), so no mouse input was sent", {}});
       return;
     }
     POINT cursor{};
@@ -3630,13 +3661,16 @@ private:
                      return;
                    }
                    const POINT point = pointIn(*stack->cards().back(), 0.6, 0.6);
-                   mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}}, done, [this, name](Done next) {
+                   // Home again after it, also when the press could not be sent: the checks after this one start from one
+                   // detail screen, not the two pushed here.
+                   const Done home = [this, done] { stackHome([done](bool) { done(); }); };
+                   mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}}, home, [this, name](Done next) {
                      waitUntil([] { return occurrences(routes(), "Detail") == 1 && stackSettled(); }, [this, name, next](bool met) {
                        // Time for a second pop that must not come.
                        afterMs(400, [this, name, next, met] {
                          record(name, met && occurrences(routes(), "Detail") == 1 && stackView() != nullptr && stackView()->cards().size() == 2,
                                 stackState() + waited(met));
-                         stackHome([next](bool) { next(); });
+                         next();
                        });
                      });
                    });
@@ -3920,7 +3954,8 @@ private:
                    // Near the top of the window's content: the small sheet covers only its lower part.
                    auto root = AppHost::rootView();
                    const POINT point = screenPoint(root->native().element, AppHost::rootWindow()->native().hwnd, {static_cast<float>(root->frame().width / 2), 40});
-                   mouseStep(name, mouseClick(point), done, [this, name](Done next) {
+                   // Home again after it, the sheet closed also when the click could not be sent.
+                   mouseStep(name, mouseClick(point), [this, done] { stackHome([done](bool) { done(); }); }, [this, name](Done next) {
                      waitUntil(atHome, [this, name, next](bool met) {
                        record(name, met, stackState() + waited(met));
                        next();
@@ -4435,6 +4470,10 @@ private:
       ClientToScreen(window, &stripTop);
       const LONG stripBottom = stripTop.y + static_cast<LONG>(std::lround(24.0 * GetDpiForWindow(window) / 96.0));
       const bool pushFound = push != nullptr;
+      // UI Automation hit-tests the screen: where another window covers the app's, it finds that window.
+      const std::string covered = pushFound && !pointReachesWindow(pushCenter, window)
+                                      ? "the window is covered there (by " + windowDescription(WindowFromPoint(pushCenter)) + "), so UI Automation's hit-testing finds that window"
+                                      : std::string();
       const std::string before = routes();
       auto opened = std::make_shared<std::promise<bool>>();
       runUia(
@@ -4533,9 +4572,9 @@ private:
                         dimOverTab && dimBefore.starts_with("\"Split\"") && dimPane,
                     detail};
           },
-          [this, done, home, before](UiaOutcome outcome) {
+          [this, done, home, before, covered](UiaOutcome outcome) {
             // Time for a tab change or a push that must not come.
-            afterMs(400, [this, done, home, before, outcome] {
+            afterMs(400, [this, done, home, before, outcome, covered] {
               auto* stack = stackView();
               const bool stackShown = stack != nullptr && !hiddenInTree(*stack);
               auto note = stackNote();
@@ -4545,11 +4584,18 @@ private:
               auto bar = root == nullptr ? nullptr : findXaml<winrt::Microsoft::UI::Xaml::Controls::SelectorBar>(root, [](const auto&) { return true; });
               auto selectedItem = bar == nullptr ? nullptr : bar.SelectedItem();
               const std::string selectedTab = selectedItem == nullptr ? std::string("none") : winrt::to_string(selectedItem.Text());
-              record("present: a tab selected through a UI Automation reference taken before the sheet opened goes back, and UI Automation's "
-                     "hit-testing at a covered button finds the sheet",
-                     home && outcome.ok && stackShown && selectedTab == "Stack" && routes() == before && SheetHost::openCount() == 1,
-                     outcome.detail + format("; the tab bar selects %s; Stack tab %s; routes %s -> %s; the note (XAML's own text box, a limit PARITY states) holds \"%s\"",
-                                             selectedTab.c_str(), stackShown ? "still shown" : "hidden", before.c_str(), routes().c_str(), text.c_str()));
+              const std::string name = "present: a tab selected through a UI Automation reference taken before the sheet opened goes back, and UI "
+                                       "Automation's hit-testing at a covered button finds the sheet";
+              const bool passed = home && outcome.ok && stackShown && selectedTab == "Stack" && routes() == before && SheetHost::openCount() == 1;
+              const std::string detail =
+                  (covered.empty() ? std::string() : covered + "; ") + outcome.detail +
+                  format("; the tab bar selects %s; Stack tab %s; routes %s -> %s; the note (XAML's own text box, a limit PARITY states) holds \"%s\"",
+                         selectedTab.c_str(), stackShown ? "still shown" : "hidden", before.c_str(), routes().c_str(), text.c_str());
+              if (!covered.empty() && !passed) {
+                skip(name, detail);
+              } else {
+                record(name, passed, detail);
+              }
               // A programmatic focus on a tab item under the sheet.
               auto item = root == nullptr ? nullptr : findXaml<winrt::Microsoft::UI::Xaml::Controls::SelectorBarItem>(root, [](const auto& candidate) {
                 return candidate.Text() == L"Split";
@@ -5636,7 +5682,9 @@ private:
                      return;
                    }
                    const POINT point = pointIn(*details.back(), 0.5, 0.6);
-                   mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}}, done, [this, name](Done next) {
+                   // Back at the start after it, also when the press could not be sent.
+                   mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}},
+                             [this, done] { splitStart([done](bool) { done(); }); }, [this, name](Done next) {
                      waitUntil([] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1"; }, [this, name, next](bool met) {
                        record(name, met, splitState() + waited(met));
                        next();
@@ -10869,6 +10917,8 @@ private:
     bool bar = false;
     bool expanded = false;
     bool focused = false;
+    /** Why the wheel or the click on the track could not be sent (another window in front), if it could not. */
+    std::string notSent;
   };
 
   /** The long list at the top and still, then `then`. */
@@ -10896,11 +10946,15 @@ private:
                  "track %.1f (bar %s, %s)",
                  seen->focused && seen->changed >= seen->lines ? "shown" : "NOT shown", seen->changed, seen->lines, seen->page, seen->viewport, seen->wheel,
                  seen->track, seen->bar ? "found" : "NOT found", seen->expanded ? "expanded" : "not expanded");
-      record(name,
-             ready && seen->focused && seen->lines > 0 && seen->changed >= seen->lines && std::abs(seen->page - seen->viewport) <= 1 && seen->wheel > 50 &&
-                 seen->bar && seen->track > 50 && wrapped != away,
-             measured + (away ? "; with refreshControl: " + _inputWithRefresh : std::string()) + format("; %s; ", wrapped ? "in the RefreshContainer" : "not wrapped") +
-                 listState(list));
+      const bool keyboard = seen->focused && seen->lines > 0 && seen->changed >= seen->lines && std::abs(seen->page - seen->viewport) <= 1 && wrapped != away;
+      const std::string detail = measured + (away ? "; with refreshControl: " + _inputWithRefresh : std::string()) +
+                                 format("; %s; ", wrapped ? "in the RefreshContainer" : "not wrapped") + listState(list);
+      if (!seen->notSent.empty() && keyboard) {
+        // What the keyboard does is as it should be; the mouse's part could not run here.
+        skip(name, seen->notSent + "; " + detail);
+      } else {
+        record(name, ready && keyboard && seen->wheel > 50 && seen->bar && seen->track > 50, detail);
+      }
       if (!away) {
         _inputWithRefresh = measured;
       }
@@ -10969,6 +11023,9 @@ private:
       waitUntil([still = listStill()] { return still() && bigList()->metrics().offset > 50; }, [this, seen, ready, finish, wheel](bool wheeled) {
         seen->wheel = bigList() == nullptr ? 0 : bigList()->metrics().offset;
         const bool sent = wheel.outcome == Injection::Outcome::Injected;
+        if (wheel.outcome == Injection::Outcome::Covered) {
+          seen->notSent = wheel.detail;
+        }
         listToTop([this, seen, finish, ready = ready && wheeled && sent](bool) {
           auto* list = bigList();
           auto bar = list == nullptr ? nullptr : verticalScrollBar(*list);
@@ -10992,6 +11049,9 @@ private:
           };
           sendMouse({{inList, 0, {}}, {over, 0, {}}, hover, {over, MOUSEEVENTF_LEFTDOWN, {}}, {over, MOUSEEVENTF_LEFTUP, {}}},
                     [this, seen, finish, ready](Injection click) {
+                      if (click.outcome == Injection::Outcome::Covered && seen->notSent.empty()) {
+                        seen->notSent = click.detail;
+                      }
                       waitUntil([still = listStill()] { return still() && bigList()->metrics().offset > 50; }, [seen, finish, ready, click](bool tracked) {
                         seen->track = bigList() == nullptr ? 0 : bigList()->metrics().offset;
                         finish(ready && tracked && click.outcome == Injection::Outcome::Injected);
