@@ -73,6 +73,9 @@ public:
     double cornerRadius;
     /** How long the acrylic takes to change its tint and luminosity, in seconds: 0 when not animated. */
     double tintSeconds;
+    /** The solid color the acrylic draws when it cannot draw acrylic, `0xRRGGBB`, and whether it is set to always draw it. */
+    uint32_t fallback;
+    bool alwaysFallback;
   };
   MaterialForTesting materialForTesting();
 

@@ -1758,14 +1758,22 @@ private:
   static std::string materialText(const GlassView::MaterialForTesting& m) {
     return format("opacity %.0f%s, %s, tint %08X at %.2f, luminosity %.2f (changes over %.2f s), %s, scale %.2f, highlight %.2f, corners %.1f", m.opacity,
                   m.fades ? " (fading)" : "", m.underChildren ? "under the children" : "NOT under the children", m.tint, m.tintOpacity, m.luminosityOpacity,
-                  m.tintSeconds, m.hitTestable ? "takes presses" : "passes the pointer on", m.scale, m.highlight, m.cornerRadius);
+                  m.tintSeconds, m.hitTestable ? "takes presses" : "passes the pointer on", m.scale, m.highlight, m.cornerRadius) +
+           format(", fallback #%06X%s", m.fallback, m.alwaysFallback ? " (always)" : "");
   }
 
   /**
    The Gallery's glass card (App.tsx), over colored stripes: an acrylic material under its label, which blurs the stripes;
    then its tint, its effects, its color schemes and a press (it is interactive), through the probe actions.
    */
-  void checkGlass(Done done) {
+  void checkGlass(Done finished) {
+    // The fades and the acrylic's transitions need animations to run whatever the machine's "Animation effects" setting
+    // is (off on Windows Server, which the hosted x64 CI runners use), as in checkMotion; the setting applies again after.
+    HybridAnimator::overrideAnimationsEnabled(true);
+    Done done = [finished] {
+      HybridAnimator::overrideAnimationsEnabled(std::nullopt);
+      finished();
+    };
     auto* card = glassCard();
     if (card == nullptr) {
       record("glass: the glass card draws an acrylic material under its children", false, "no glass card on screen (the gallery step shows it)");
@@ -1811,6 +1819,57 @@ private:
     });
   }
 
+  /**
+   Why the card's acrylic draws its solid fallback color rather than acrylic, if it does: transparency effects off,
+   Energy saver or high contrast on, the brush set to always use it, or, for a reason Windows does not report (no GPU
+   effects, or no backdrop, as on some CI runners), its composed pixels across the stripes behind it are one color,
+   the fallback's.
+   */
+  static std::optional<std::string> glassFallback(GlassView* card, const ClientPixels& shot) {
+    namespace vm = winrt::Windows::UI::ViewManagement;
+    const auto m = card->materialForTesting();
+    if (!vm::UISettings().AdvancedEffectsEnabled()) {
+      return "transparency effects are off, so the acrylic is its solid fallback color";
+    }
+    if (winrt::Windows::System::Power::PowerManager::EnergySaverStatus() == winrt::Windows::System::Power::EnergySaverStatus::On) {
+      return "Energy saver is on, so the acrylic is its solid fallback color";
+    }
+    if (vm::AccessibilitySettings().HighContrast()) {
+      return "high contrast is on, so the acrylic is its solid fallback color";
+    }
+    if (m.alwaysFallback) {
+      return "the brush is set to always use its fallback color";
+    }
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    POINT from = pointIn(*card, 0.2, 0.15);
+    POINT to = pointIn(*card, 0.8, 0.15);
+    ScreenToClient(window, &from);
+    ScreenToClient(window, &to);
+    int low[3]{255, 255, 255};
+    int high[3]{};
+    for (int y = from.y - 1; y <= from.y + 1; ++y) {
+      for (int x = from.x; x <= to.x; ++x) {
+        const uint32_t color = shot.at(x, y);
+        for (int c = 0; c < 3; ++c) {
+          const int value = static_cast<int>((color >> (16 - 8 * c)) & 0xff);
+          low[c] = std::min(low[c], value);
+          high[c] = std::max(high[c], value);
+        }
+      }
+    }
+    bool flat = shot.width > 0 && from.x < to.x;
+    for (int c = 0; c < 3; ++c) {
+      const int expected = static_cast<int>((m.fallback >> (16 - 8 * c)) & 0xff);
+      flat = flat && high[c] - low[c] <= 4 && std::abs((high[c] + low[c]) / 2 - expected) <= 4;
+    }
+    if (!flat) {
+      return std::nullopt;
+    }
+    return format("the acrylic draws its solid fallback color: the card is #%02X%02X%02X to #%02X%02X%02X across the stripes behind it, its fallback "
+                  "#%06X (Windows draws no acrylic here, with transparency effects on: no GPU effects, or no backdrop)",
+                  low[0], low[1], low[2], high[0], high[1], high[2], m.fallback);
+  }
+
   /** The card's composed color, averaged along a band near its top (above its label), from a fifth to four fifths across. */
   static uint32_t glassBand(GlassView* card) {
     const HWND window = AppHost::rootWindow()->native().hwnd;
@@ -1840,19 +1899,17 @@ private:
   /**
    The material blurs what is behind it: across each edge between two of the stripes behind the card (36 points
    around it, near the card's top), the color changes gradually, not in one step as a sharp translucent layer would
-   show it. Of the change across an edge, the largest share any two pixels take is small. With transparency effects off
-   or in Energy saver, the acrylic is its solid fallback color: skipped, saying which.
+   show it. Of the change across an edge, the largest share any two pixels take is small. Where the acrylic draws its
+   solid fallback color instead (see glassFallback), skipped, saying why.
    */
   void checkGlassBlur(GlassView* card) {
     const std::string name = "glass: the material shows what is behind it blurred: the stripes' edges under the card are gradients, not steps";
-    const bool effects = winrt::Windows::UI::ViewManagement::UISettings().AdvancedEffectsEnabled();
-    const bool saver = winrt::Windows::System::Power::PowerManager::EnergySaverStatus() == winrt::Windows::System::Power::EnergySaverStatus::On;
-    if (!effects || saver) {
-      skip(name, std::string(!effects ? "transparency effects are off" : "Energy saver is on") + ", so the acrylic is its solid fallback color");
-      return;
-    }
     const HWND window = AppHost::rootWindow()->native().hwnd;
     const auto shot = printClient(window);
+    if (const auto reason = glassFallback(card, shot)) {
+      skip(name, *reason);
+      return;
+    }
     POINT center = pointIn(*card, 0.5, 0.15);
     ScreenToClient(window, &center);
     const double scale = WinContext::scale();

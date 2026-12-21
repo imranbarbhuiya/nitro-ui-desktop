@@ -254,6 +254,7 @@ HybridNativeLiquidGlassView::MaterialForTesting HybridNativeLiquidGlassView::mat
   auto& glass = glassOf(native);
   const auto tint = glass.brush.TintColor();
   const auto luminosity = glass.brush.TintLuminosityOpacity();
+  const auto fallback = glass.brush.FallbackColor();
   const auto children = native.panel.Children();
   return {
       glass.opacity,
@@ -267,6 +268,8 @@ HybridNativeLiquidGlassView::MaterialForTesting HybridNativeLiquidGlassView::mat
       glass.highlight.Opacity(),
       glass.material.CornerRadius().TopLeft,
       static_cast<double>(glass.brush.TintTransitionDuration().count()) / 10'000'000,
+      (static_cast<uint32_t>(fallback.R) << 16) | (static_cast<uint32_t>(fallback.G) << 8) | fallback.B,
+      glass.brush.AlwaysUseFallback(),
   };
 }
 
