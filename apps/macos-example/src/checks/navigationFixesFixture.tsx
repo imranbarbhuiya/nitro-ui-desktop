@@ -173,9 +173,10 @@ function PivotTarget() {
   const ref = useRef<ViewRef | null>(null)
   useEffect(() => {
     pivotTarget = ref.current
+    // Long enough to be still running after the check took its pictures, which can take two seconds.
     let animator: Animator | undefined
     actions.timingTurnOfPivotTarget = () => {
-      animator = pivotTarget?.animate(3, AnimationCurve.Linear, () => {
+      animator = pivotTarget?.animate(6, AnimationCurve.Linear, () => {
         pivotTarget?.setRotation(180)
       })
       animator?.startAnimation()
@@ -187,7 +188,7 @@ function PivotTarget() {
       animator?.startAnimation()
     }
     actions.scaleOfPivotTarget = () => {
-      animator = pivotTarget?.animate(3, AnimationCurve.Linear, () => {
+      animator = pivotTarget?.animate(6, AnimationCurve.Linear, () => {
         pivotTarget?.setScale(0.4, 0.4, 1)
       })
       animator?.startAnimation()
