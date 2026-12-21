@@ -256,6 +256,302 @@ extension SelfTestRunner {
     } else {
       record("navFix.turnOfScrollTarget", passed: false, detail: "Missing scroll target on the first tab")
     }
+    await runDrawnPivotChecks(window: window, contentView: contentView)
+  }
+
+  /// The fixture's magenta view in a picture of the window: its center in points, and its area.
+  private struct DrawnTarget {
+    var center: CGPoint
+    var area: Double
+    /// Of the box around it.
+    var size: CGSize
+  }
+
+  /// Why the window server gave no picture of the window.
+  private struct CaptureUnavailable: Error {
+    let reason: String
+  }
+
+  /// Finds the magenta view in the pixels the window server draws for `window`, or returns nil when it isn't in them.
+  /// `presentation()` isn't enough here: it can disagree with what is drawn, as it does for additive transform
+  /// animations. Throws `CaptureUnavailable` when there is no picture to look at.
+  private func findDrawnPivotTarget(in window: NSWindow) throws -> DrawnTarget? {
+    // The SDK marks the function unavailable in favor of ScreenCaptureKit, which needs a permission even for the
+    // process's own windows. This one doesn't for those.
+    typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else {
+      throw CaptureUnavailable(reason: "this macOS has no CGWindowListCreateImage")
+    }
+    let createImage = unsafeBitCast(symbol, to: CreateImage.self)
+    let options: CGWindowImageOption = [.boundsIgnoreFraming, .bestResolution]
+    guard let image = createImage(
+      .null, CGWindowListOption.optionIncludingWindow.rawValue, UInt32(window.windowNumber), options.rawValue
+    )?.takeRetainedValue(), let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
+      throw CaptureUnavailable(reason: "CGWindowListCreateImage returned no image")
+    }
+    let width = image.width
+    let height = image.height
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let isDrawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let context = CGContext(
+        data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      ) else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    guard isDrawn else { throw CaptureUnavailable(reason: "no bitmap for a \(width) by \(height) image") }
+    var count = 0.0
+    var sumX = 0.0
+    var sumY = 0.0
+    var minX = Double.infinity
+    var maxX = -Double.infinity
+    var minY = Double.infinity
+    var maxY = -Double.infinity
+    for y in 0 ..< height {
+      for x in 0 ..< width {
+        let index = (y * width + x) * 4
+        guard pixels[index] > 200, pixels[index + 1] < 90, pixels[index + 2] > 200 else { continue }
+        count += 1
+        sumX += Double(x)
+        sumY += Double(y)
+        minX = min(minX, Double(x))
+        maxX = max(maxX, Double(x))
+        minY = min(minY, Double(y))
+        maxY = max(maxY, Double(y))
+      }
+    }
+    guard count > 0 else { return nil }
+    let scale = Double(width) / window.frame.width
+    return DrawnTarget(
+      center: CGPoint(x: sumX / count / scale, y: sumY / count / scale), area: count / scale / scale,
+      size: CGSize(width: (maxX - minX + 1) / scale, height: (maxY - minY + 1) / scale)
+    )
+  }
+
+  /// While a view turns or scales, the pixels on screen keep its center in place, and stopping it leaves no translation
+  /// behind. It does so under a flipped superview and under one that is not.
+  private func runDrawnPivotChecks(window: NSWindow, contentView: NSView) async {
+    func isMagenta(_ view: NSView) -> Bool {
+      guard let color = view.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB) else {
+        return false
+      }
+      return color.redComponent > 0.95 && color.greenComponent < 0.05 && color.blueComponent > 0.95
+    }
+    guard let target = allSubviews(in: contentView).first(where: isMagenta), let parent = target.superview,
+          parent.isFlipped else {
+      record("navFix.drawnPivot", passed: false, detail: "Missing pivot target on the first tab")
+      return
+    }
+    let originalFrame = target.frame
+    let wrapper = NSView(frame: parent.bounds)
+    wrapper.wantsLayer = true
+    parent.addSubview(wrapper)
+    for isFlipped in [true, false] {
+      if !isFlipped {
+        let frameInWrapper = parent.convert(originalFrame, to: wrapper)
+        wrapper.addSubview(target)
+        target.frame = frameInWrapper
+        await sleepMs(150)
+      }
+      await runTurnsLikeIOSChecks(of: target, isParentFlipped: isFlipped)
+      do {
+        try await runDrawnPivotChecks(of: target, in: window, isParentFlipped: isFlipped)
+      } catch {
+        let reason = (error as? CaptureUnavailable)?.reason ?? "\(error)"
+        await navFixRun("stopPivotTarget")
+        await navFixRun("resetPivotTarget")
+        recordSkipped(
+          "navFix.drawnPivotIn\(isFlipped ? "Flipped" : "Unflipped")Parent",
+          reason: "no picture of the window",
+          detail: "\(reason); \(DisplaySleepState.current().description)"
+        )
+      }
+    }
+    parent.addSubview(target)
+    target.frame = originalFrame
+    wrapper.removeFromSuperview()
+    await sleepMs(150)
+  }
+
+  /// Turns, scales and springs go the way they do on iOS. The expected values are those of `UIViewPropertyAnimator` for
+  /// the same changes, whose pixels were measured on iOS 27.2.
+  private func runTurnsLikeIOSChecks(of target: NSView, isParentFlipped: Bool) async {
+    guard let layer = target.layer else { return }
+    let orientation: CGFloat = isParentFlipped ? 1 : -1
+    let parentName = isParentFlipped ? "Flipped" : "Unflipped"
+    /// The transform the running animation shows after a part of its duration, with the size the view has then.
+    func transform(at progress: Double) async -> CATransform3D? {
+      let animation = (layer.animationKeys() ?? []).first { $0.hasSuffix(".transform") }.flatMap(layer.animation(forKey:))
+      guard let animation else { return nil }
+      layer.speed = 0
+      layer.timeOffset = animation.beginTime + animation.duration * progress
+      CATransaction.flush()
+      let transform = layer.presentation()?.transform
+      layer.speed = 1
+      layer.timeOffset = 0
+      return transform
+    }
+    func degrees(_ transform: CATransform3D) -> CGFloat {
+      atan2(transform.m12, transform.m11) * 180 / .pi * orientation
+    }
+
+    // Degrees after a quarter of the time, clockwise from where the turn starts.
+    let expectedTurns: [(action: String, degrees: CGFloat)] = [
+      ("halfTurnFrom0", 45), ("halfTurnFrom30", -45), ("halfTurnFrom45", 45), ("halfTurnFrom75", 45),
+      ("halfTurnFrom90", 45), ("mirroredHalfTurnFrom0", 45), ("mirroredHalfTurnFrom30", -45),
+    ]
+    for (action, expected) in expectedTurns {
+      await navFixRun("\(action)OfPivotTarget")
+      // The model already has the end of the turn, half a turn from its start.
+      let turned = await transform(at: 0.25).map { degrees($0) - degrees(layer.transform) + 180 } ?? .nan
+      let shortest = turned - (turned / 360).rounded() * 360
+      record(
+        "navFix.\(action)AsOnIOSIn\(parentName)Parent",
+        passed: abs(shortest - expected) < 0.5,
+        detail: "degrees turned after a quarter=\(shortest), on iOS=\(expected)"
+      )
+      await navFixRun("stopPivotTarget")
+      await navFixRun("resetPivotTarget")
+    }
+
+    // Changes in one block each run their own way, so their order shows. The scale is 1.4 by 0.6, the turn 90 degrees.
+    let expectedOrders: [(action: String, matrix: [CGFloat])] = [
+      ("turnThenScale", [1.320, 0.849, -0.566, 0.364]),
+      ("scaleThenTurn", [1.320, 1.320, -0.364, 0.364]),
+    ]
+    for (action, expected) in expectedOrders {
+      await navFixRun("\(action)OfPivotTarget")
+      let shown = await transform(at: 0.5).map { [$0.m11, $0.m12 * orientation, $0.m21 * orientation, $0.m22] } ?? []
+      record(
+        "navFix.\(action)AsOnIOSIn\(parentName)Parent",
+        passed: shown.count == 4 && zip(shown, expected).allSatisfy { abs($0 - $1) < 0.01 },
+        detail: "matrix halfway=\(shown), on iOS=\(expected)"
+      )
+      await navFixRun("stopPivotTarget")
+      await navFixRun("resetPivotTarget")
+    }
+
+    // The center stays on a straight line, unlike on iOS: while a view turns, shrinks and moves in one block, and while
+    // one that was moved before only turns, which keeps it in place.
+    for (action, expectedX) in [("turnShrinkAndMove", CGFloat(30)), ("halfTurnOfMovedView", 60)] {
+      await navFixRun("\(action)OfPivotTarget")
+      var farthest: CGFloat = 0
+      var halfway = CGPoint(x: CGFloat.nan, y: .nan)
+      for progress in [0.25, 0.5, 0.75] {
+        let shown = await transform(at: progress)
+        // While it turns, the layer is anchored at its center and the transform moves that from the corner's position.
+        let x = (shown?.m41 ?? .nan) - target.bounds.width / 2
+        let y = ((shown?.m42 ?? .nan) - target.bounds.height / 2) * orientation
+        if progress == 0.5 {
+          halfway = CGPoint(x: x, y: y)
+        }
+        farthest = y.isNaN ? .infinity : max(farthest, abs(y))
+      }
+      record(
+        "navFix.\(action)OnStraightPathIn\(parentName)Parent",
+        passed: abs(halfway.x - expectedX) < 0.1 && farthest < 0.1,
+        detail: "center moved by \(halfway) halfway, expected (\(expectedX), 0); farthest off the line=\(farthest)"
+      )
+      await navFixRun("stopPivotTarget")
+      await navFixRun("resetPivotTarget")
+    }
+
+    // Frequency times duration of the springs UIKit makes for these damping ratios, as measured on iOS.
+    let expectedSprings: [(action: String, frequency: CGFloat)] = [
+      ("spring02Move", 26.594), ("spring05Move", 12.717), ("spring08Move", 8.994), ("spring1Move", 9.233),
+    ]
+    for (action, expected) in expectedSprings {
+      await navFixRun("\(action)OfPivotTarget")
+      let spring = (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) as? CASpringAnimation }.first
+      let frequency = spring.map { ($0.stiffness / $0.mass).squareRoot() * $0.duration } ?? .nan
+      record(
+        "navFix.\(action)AsOnIOSIn\(parentName)Parent",
+        passed: abs(frequency - expected) < 0.01,
+        detail: "frequency times duration=\(frequency), on iOS=\(expected)"
+      )
+      await navFixRun("stopPivotTarget")
+      await navFixRun("resetPivotTarget")
+    }
+  }
+
+  /// The checks of `runDrawnPivotChecks` under one superview.
+  private func runDrawnPivotChecks(of target: NSView, in window: NSWindow, isParentFlipped: Bool) async throws {
+    guard let start = try findDrawnPivotTarget(in: window), abs(start.area - 4400) < 200 else {
+      let found = try findDrawnPivotTarget(in: window).map { "\($0)" } ?? "nothing"
+      let sleepState = DisplaySleepState.current()
+      if sleepState.isDisplayAsleepOrLocked {
+        recordSkipped("navFix.drawnPivot", detail: "\(sleepState.description); found \(found)")
+      } else {
+        record("navFix.drawnPivot", passed: false, detail: "Expected a 100 by 44 view in the window, found \(found)")
+      }
+      return
+    }
+    func distance(_ drawn: DrawnTarget) -> CGFloat {
+      hypot(drawn.center.x - start.center.x, drawn.center.y - start.center.y)
+    }
+    for action in ["timingTurn", "springTurn", "scale"] {
+      await navFixRun("\(action)OfPivotTarget")
+      var drift: CGFloat = 0
+      var area = start.area
+      for _ in 0 ..< 5 {
+        await sleepMs(80)
+        guard let drawn = try findDrawnPivotTarget(in: window) else {
+          drift = .infinity
+          break
+        }
+        drift = max(drift, distance(drawn))
+        area = drawn.area
+      }
+      // How far the view got, so a check can't pass because nothing moved.
+      let isMoving = !(target.layer?.animationKeys() ?? []).isEmpty
+      await navFixRun("stopPivotTarget")
+      let transform = target.layer?.transform ?? CATransform3DIdentity
+      let degrees = abs(atan2(transform.m12, transform.m11) * 180 / .pi)
+      let isPartWay = action == "scale" ? area < start.area * 0.9 && area > start.area * 0.17 : degrees > 5
+      let stopped = try findDrawnPivotTarget(in: window).map(distance) ?? .infinity
+      let json = evalJS("globalThis.__nitroNavigationFixesBridge.pivotTargetTranslation()") ?? "null"
+      let translation = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Double]
+      let translated = hypot(translation?["x"] ?? .nan, translation?["y"] ?? .nan)
+      record(
+        "navFix.\(action)DrawnAboutCenterIn\(isParentFlipped ? "Flipped" : "Unflipped")Parent",
+        passed: isMoving && isPartWay && drift < 1 && stopped < 1 && translated < 0.1,
+        detail: "drift=\(drift) stoppedOff=\(stopped) translation=\(translated) degrees=\(degrees) area=\(start.area)->\(area) moving=\(isMoving)"
+      )
+      await navFixRun("resetPivotTarget")
+    }
+
+    // A view that flips gets narrower at the pace it does on iOS and isn't skewed, also close to the moment it is flat.
+    guard let layer = target.layer else { return }
+    let flips: [(action: String, progress: Double, size: CGSize)] = [
+      ("flipAcross", 0.4, CGSize(width: 20, height: 44)),
+      ("flipDown", 0.4, CGSize(width: 100, height: 8.8)),
+      ("springFlipAcross", 0.09, CGSize(width: 16.3, height: 44)),
+      ("springFlipDown", 0.09, CGSize(width: 100, height: 7.2)),
+    ]
+    for (action, progress, expected) in flips {
+      await navFixRun("\(action)OfPivotTarget")
+      let animation = (layer.animationKeys() ?? []).first { $0.hasSuffix(".transform") }.flatMap(layer.animation(forKey:))
+      layer.speed = 0
+      layer.timeOffset = animation.map { $0.beginTime + $0.duration * progress } ?? 0
+      CATransaction.flush()
+      await sleepMs(150)
+      let captured = Result { try findDrawnPivotTarget(in: window) }
+      layer.speed = 1
+      layer.timeOffset = 0
+      await navFixRun("stopPivotTarget")
+      await navFixRun("resetPivotTarget")
+      let drawn = try captured.get()
+      let size = drawn?.size ?? .zero
+      // The box around a skewed view is larger than the view.
+      let isFull = (drawn?.area ?? 0) > size.width * size.height * 0.9
+      record(
+        "navFix.\(action)AsOnIOSIn\(isParentFlipped ? "Flipped" : "Unflipped")Parent",
+        passed: animation != nil && isFull && abs(size.width - expected.width) < 1.5
+          && abs(size.height - expected.height) < 1.5,
+        detail: "drawn \(size) with area \(drawn?.area ?? 0) after \(progress) of the time, on iOS \(expected)"
+      )
+    }
   }
 
   /// The window's root view is its `contentView`, and its parent, AppKit's frame view, is not flipped. With a transform

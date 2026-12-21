@@ -445,9 +445,13 @@ public extension View {
 
   var rotation: Double {
     if let transformable = view as? any TransformableView {
-      return transformable.nitroTransform.rotationRadians * 180 / .pi
+      return Self.normalizedAngle(transformable.nitroTransform.rotationRadians) * 180 / .pi
     }
     return fallbackTransformComponent("transform.rotation.z") * 180 / .pi
+  }
+
+  private static func normalizedAngle(_ radians: Double) -> Double {
+    return atan2(sin(radians), cos(radians))
   }
 
   func setRotation(degrees: Double) throws {
@@ -455,15 +459,18 @@ public extension View {
       throw RuntimeError("Invalid rotation \(degrees): expected a finite number.")
     }
     let radians = degrees.truncatingRemainder(dividingBy: 360) * .pi / 180
-    let normalized = atan2(sin(radians), cos(radians))
+    let normalized = Self.normalizedAngle(radians)
     if let transformable = view as? any TransformableView {
       let layer = backingLayer(of: view)
+      let isUnchanged = abs(Self.normalizedAngle(transformable.nitroTransform.rotationRadians) - normalized) < 1e-9
       if !NitroAnimationContext.isAnimating,
          !NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: "transform"),
-         abs(transformable.nitroTransform.rotationRadians - normalized) < 1e-9 {
+         isUnchanged {
         return
       }
-      transformable.nitroTransform.rotationRadians = normalized
+      if !isUnchanged {
+        transformable.nitroTransform.rotationRadians = radians
+      }
       transformable.applyNitroTransform()
       return
     }
@@ -560,22 +567,18 @@ public extension View {
 
       if let transformable, let fromTransformAny = fromTransformValue {
         let targetTransform = layer.transform
-        // Only animate transform from setFrame if resizing actually changed the model transform
-        // (i.e. center-pivot changed); never steal another animator's transform animation when
-        // only position changed.
-        if !CATransform3DEqualToTransform(oldModelTransform, targetTransform) {
+        // Only animate transform from setFrame if resizing moved the center it pivots about; never steal another
+        // animator's transform animation when only position changed. The model transform doesn't change with the size
+        // when it is the identity, but if this block animates the transform to it, that pivots about the center too.
+        let movedCenter = fromBounds.size != targetBounds.size
+          && session.hasRecordedChange(layer: layer, keyPath: "transform")
+        if movedCenter || !CATransform3DEqualToTransform(oldModelTransform, targetTransform) {
           let fromTransform = (fromTransformAny as? NSValue)?.caTransform3DValue ?? targetTransform
-          session.recordLayerChange(
+          transformable.recordTransformChange(
+            in: session,
             layer: layer,
-            keyPath: "transform",
             fromValue: NSValue(caTransform3D: fromTransform),
-            readToValue: { [weak layer] in NSValue(caTransform3D: layer?.transform ?? targetTransform) },
-            syncModel: { [weak transformable, weak layer] value in
-              guard let transformable, let layer, let nsValue = value as? NSValue else { return }
-              let matrix = nsValue.caTransform3DValue
-              transformable.setNitroTransform(fromLayerTransform: matrix)
-              layer.transform = matrix
-            }
+            fromSize: fromBounds.size
           )
         }
       }

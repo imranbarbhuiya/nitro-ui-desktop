@@ -44,6 +44,7 @@ const actions: Record<string, () => void> = {}
 let imageRequests = 0
 let tapTarget: ViewRef | null = null
 let tapTargetTaps = 0
+let pivotTarget: ViewRef | null = null
 
 interface StackState {
   getState: () => { routes: readonly { name: string }[] }
@@ -60,6 +61,7 @@ declare global {
         tapTargetFrame: () => string
         tapTargetTranslationY: () => number | undefined
         tapTargetTaps: () => number
+        pivotTargetTranslation: () => string
       }
     | undefined
 }
@@ -82,6 +84,7 @@ globalThis.__nitroNavigationFixesBridge = {
   tapTargetFrame: () => JSON.stringify(tapTarget?.getFrameInWindow() ?? null),
   tapTargetTranslationY: () => tapTarget?.translation.y,
   tapTargetTaps: () => tapTargetTaps,
+  pivotTargetTranslation: () => JSON.stringify(pivotTarget?.translation ?? null),
 }
 
 /** Counts presses of `key` that reach this screen's view controller. */
@@ -162,6 +165,126 @@ function ScrollTarget() {
   )
 }
 
+/**
+ * A view in a color nothing else has, so a check can find it in a picture of the window. Its animations change the
+ * rotation or the scale only, so its center has to stay in place.
+ */
+function PivotTarget() {
+  const ref = useRef<ViewRef | null>(null)
+  useEffect(() => {
+    pivotTarget = ref.current
+    // Long enough to be still running after the check took its pictures, which can take two seconds.
+    let animator: Animator | undefined
+    actions.timingTurnOfPivotTarget = () => {
+      animator = pivotTarget?.animate(6, AnimationCurve.Linear, () => {
+        pivotTarget?.setRotation(180)
+      })
+      animator?.startAnimation()
+    }
+    actions.springTurnOfPivotTarget = () => {
+      animator = pivotTarget?.animateSpring(6, 0.8, () => {
+        pivotTarget?.setRotation(120)
+      })
+      animator?.startAnimation()
+    }
+    actions.scaleOfPivotTarget = () => {
+      animator = pivotTarget?.animate(6, AnimationCurve.Linear, () => {
+        pivotTarget?.setScale(0.4, 0.4, 1)
+      })
+      animator?.startAnimation()
+    }
+    // Half turns, which could go either way round. The scale mirrors the view.
+    const addHalfTurn = (name: string, from: number, to: number, scaleX = 1) => {
+      actions[`${name}OfPivotTarget`] = () => {
+        pivotTarget?.setScale(scaleX, 1, 1)
+        pivotTarget?.setRotation(from)
+        animator = pivotTarget?.animate(6, AnimationCurve.Linear, () => {
+          pivotTarget?.setRotation(to)
+        })
+        animator?.startAnimation()
+      }
+    }
+    addHalfTurn('halfTurnFrom0', 0, 180)
+    addHalfTurn('halfTurnFrom30', 30, 210)
+    addHalfTurn('halfTurnFrom45', 45, 225)
+    addHalfTurn('halfTurnFrom75', 75, -105)
+    addHalfTurn('halfTurnFrom90', 90, 270)
+    addHalfTurn('mirroredHalfTurnFrom0', 0, 180, -1)
+    addHalfTurn('mirroredHalfTurnFrom30', 30, 210, -1)
+    const addChanges = (name: string, changes: () => void) => {
+      actions[`${name}OfPivotTarget`] = () => {
+        animator = pivotTarget?.animate(6, AnimationCurve.Linear, changes)
+        animator?.startAnimation()
+      }
+    }
+    addChanges('turnThenScale', () => {
+      pivotTarget?.setRotation(90)
+      pivotTarget?.setScale(1.4, 0.6, 1)
+    })
+    addChanges('scaleThenTurn', () => {
+      pivotTarget?.setScale(1.4, 0.6, 1)
+      pivotTarget?.setRotation(90)
+    })
+    addChanges('turnShrinkAndMove', () => {
+      pivotTarget?.setRotation(90)
+      pivotTarget?.setScale(0.1, 0.1, 1)
+      pivotTarget?.setTranslation(60, 0, 0)
+    })
+    actions.halfTurnOfMovedViewOfPivotTarget = () => {
+      pivotTarget?.setTranslation(60, 0, 0)
+      animator = pivotTarget?.animate(6, AnimationCurve.Linear, () => {
+        pivotTarget?.setRotation(180)
+      })
+      animator?.startAnimation()
+    }
+    const addFlip = (direction: string, scaleX: number, scaleY: number) => {
+      const flip = () => {
+        pivotTarget?.setScale(scaleX, scaleY, 1)
+      }
+      actions[`flip${direction}OfPivotTarget`] = () => {
+        animator = pivotTarget?.animate(6, AnimationCurve.Linear, flip)
+        animator?.startAnimation()
+      }
+      actions[`springFlip${direction}OfPivotTarget`] = () => {
+        animator = pivotTarget?.animateSpring(6, 0.5, flip)
+        animator?.startAnimation()
+      }
+    }
+    addFlip('Across', -1, 1)
+    addFlip('Down', 1, -1)
+    const addSpring = (name: string, dampingRatio: number) => {
+      actions[`${name}OfPivotTarget`] = () => {
+        animator = pivotTarget?.animateSpring(6, dampingRatio, () => {
+          pivotTarget?.setTranslation(20, 0, 0)
+        })
+        animator?.startAnimation()
+      }
+    }
+    addSpring('spring02Move', 0.2)
+    addSpring('spring05Move', 0.5)
+    addSpring('spring08Move', 0.8)
+    addSpring('spring1Move', 1)
+    actions.stopPivotTarget = () => {
+      animator?.stopAnimation(true)
+    }
+    actions.resetPivotTarget = () => {
+      pivotTarget?.setTranslation(0, 0, 0)
+      pivotTarget?.setRotation(0)
+      pivotTarget?.setScale(1, 1, 1)
+    }
+    return () => {
+      pivotTarget = null
+    }
+  }, [])
+  return (
+    <View
+      ref={ref}
+      layout={{ position: 'absolute', left: 300, top: 200, width: 100, height: 44 }}
+      style={{ background: '#ff00ff' }}
+    />
+  )
+}
+
 /** A short tappable view, for checking its frame and taps near its edges inside a tab. */
 function TapTarget() {
   const ref = useRef<ViewRef | null>(null)
@@ -237,6 +360,7 @@ function FirstHome({ navigation }: { navigation: StackNavigationProp<FirstParams
       <TapTarget />
       <Screen label="NavFix First Home" />
       <ScrollTarget />
+      <PivotTarget />
     </View>
   )
 }

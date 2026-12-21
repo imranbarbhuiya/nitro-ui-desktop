@@ -27,6 +27,8 @@ fileprivate final class ActiveLayerAnimation {
   let animationKey: String
   let fromValue: Any?
   let toValue: Any?
+  /// Set for a center-pivoted transform. `syncModel` then takes a `NitroCenteredTransform.matrix`.
+  let pivot: NitroTransformPivot?
   let syncModel: (Any?) -> Void
   var pausedPresentationValue: Any?
 
@@ -37,6 +39,7 @@ fileprivate final class ActiveLayerAnimation {
     animationKey: String,
     fromValue: Any?,
     toValue: Any?,
+    pivot: NitroTransformPivot?,
     syncModel: @escaping (Any?) -> Void
   ) {
     self.animator = animator
@@ -46,11 +49,28 @@ fileprivate final class ActiveLayerAnimation {
     self.animationKey = animationKey
     self.fromValue = fromValue
     self.toValue = toValue
+    self.pivot = pivot
     self.syncModel = syncModel
   }
 
   var targetKey: AnimationTargetKey {
     AnimationTargetKey(layerID: layerID, keyPath: keyPath)
+  }
+
+  /// The value on screen now, for `syncModel`.
+  func presentedModelValue() -> Any? {
+    let presentation = layer?.presentation()
+    guard let pivot else {
+      return presentation?.value(forKeyPath: keyPath) ?? pausedPresentationValue ?? fromValue
+    }
+    if let presentation, let centered = NitroCenteredTransform(anchoredPresentation: presentation) {
+      return NSValue(caTransform3D: centered.matrix)
+    }
+    let shown = presentation.map { NSValue(caTransform3D: $0.transform) } ?? pausedPresentationValue ?? fromValue
+    return (shown as? NSValue).map {
+      let centered = NitroCenteredTransform(layerTransform: $0.caTransform3DValue, size: pivot.fromSize)
+      return NSValue(caTransform3D: centered.matrix)
+    }
   }
 }
 
@@ -119,7 +139,7 @@ enum NitroAnimationRegistry {
   ) -> Any? {
     if let existing = activeEntry(for: layer, keyPath: keyPath) {
       if let presentation = layer.presentation() {
-        return presentation.value(forKeyPath: keyPath)
+        return presentedValue(of: presentation, in: layer, keyPath: keyPath)
       }
       if let paused = existing.pausedPresentationValue {
         return paused
@@ -127,9 +147,14 @@ enum NitroAnimationRegistry {
       return existing.fromValue ?? fallback()
     }
     if let keys = layer.animationKeys(), !keys.isEmpty, let presentation = layer.presentation() {
-      return presentation.value(forKeyPath: keyPath)
+      return presentedValue(of: presentation, in: layer, keyPath: keyPath)
     }
     return fallback()
+  }
+
+  static func presentedValue(of presentation: CALayer, in layer: CALayer, keyPath: String) -> Any? {
+    guard keyPath == "transform" else { return presentation.value(forKeyPath: keyPath) }
+    return NSValue(caTransform3D: NitroCenteredTransform.layerTransform(of: presentation, in: layer))
   }
 
   private static func pruneDeallocated() {
@@ -144,6 +169,7 @@ private struct RecordedLayerAnimation {
   weak var layer: CALayer?
   let keyPath: String
   let fromValue: Any?
+  let pivot: NitroTransformPivot?
   let readToValue: () -> Any?
   let syncModel: (Any?) -> Void
 }
@@ -174,6 +200,46 @@ enum NitroAnimatorTiming {
     switch self {
     case .curve(let duration, _): return duration
     case .spring(let duration, _): return duration
+    }
+  }
+
+  /// The spring `UIViewPropertyAnimator(duration:dampingRatio:)` uses. UIKit clamps the damping ratio to 1 and chooses
+  /// the frequency so that the spring settles to within about 0.1% at `duration`.
+  struct Spring {
+    let duration: Double
+    let dampingRatio: Double
+    let frequency: Double
+
+    init(duration: Double, dampingRatio: Double) {
+      self.duration = max(0.001, duration)
+      // Below this, UIKit's rule breaks down: it gives a frequency of 0 at 0.001.
+      self.dampingRatio = min(1.0, max(0.002, dampingRatio))
+      let ratio = self.dampingRatio
+      frequency = ratio < 1
+        ? log(1000 * ratio / (1 - ratio * ratio).squareRoot()) / (ratio * self.duration)
+        : 9.233413 / self.duration
+    }
+
+    /// How far a `CASpringAnimation` without initial velocity is at `time`. It goes past 1 when the spring overshoots.
+    func progress(at time: Double) -> Double {
+      let decay = dampingRatio * frequency
+      guard dampingRatio < 1 else {
+        return 1 - exp(-decay * time) * (1 + decay * time)
+      }
+      let oscillation = frequency * (1 - dampingRatio * dampingRatio).squareRoot()
+      return 1 - exp(-decay * time)
+        * (cos(oscillation * time) + decay / oscillation * sin(oscillation * time))
+    }
+  }
+
+  /// How far the animation is at `time`, which goes from 0 to 1. For a curve, its timing function is applied on top.
+  func progress(at time: Double) -> Double {
+    switch self {
+    case .curve:
+      return time
+    case .spring(let duration, let dampingRatio):
+      let spring = Spring(duration: duration, dampingRatio: dampingRatio)
+      return spring.progress(at: time * spring.duration)
     }
   }
 }
@@ -241,22 +307,33 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     return NitroAnimationRegistry.currentPresentedValue(for: layer, keyPath: keyPath, fallback: fallback)
   }
 
+  func hasRecordedChange(layer: CALayer, keyPath: String) -> Bool {
+    recordedIndex[AnimationTargetKey(layerID: ObjectIdentifier(layer), keyPath: keyPath)] != nil
+  }
+
   func recordLayerChange(
     layer: CALayer,
     keyPath: String,
     fromValue: Any?,
+    pivot: NitroTransformPivot?,
     readToValue: @escaping () -> Any?,
     syncModel: @escaping (Any?) -> Void
   ) {
     // Coalesce multiple updates to the same (layer, keyPath) inside one animations block,
-    // keeping the original fromValue and latest readToValue/syncModel.
+    // keeping the original fromValue and the latest readToValue/syncModel. A pivot keeps each change, because the way
+    // a view turns and scales depends on them.
     let key = AnimationTargetKey(layerID: ObjectIdentifier(layer), keyPath: keyPath)
     if let existingIndex = recordedIndex[key] {
-      let originalFrom = recorded[existingIndex].fromValue
+      let original = recorded[existingIndex]
+      var pivot = pivot
+      if let originalPivot = original.pivot {
+        pivot?.follow(originalPivot)
+      }
       recorded[existingIndex] = RecordedLayerAnimation(
         layer: layer,
         keyPath: keyPath,
-        fromValue: originalFrom,
+        fromValue: original.fromValue,
+        pivot: pivot,
         readToValue: readToValue,
         syncModel: syncModel
       )
@@ -268,6 +345,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
         layer: layer,
         keyPath: keyPath,
         fromValue: fromValue,
+        pivot: pivot,
         readToValue: readToValue,
         syncModel: syncModel
       )
@@ -318,14 +396,26 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
         NitroAnimationRegistry.unregister(entry)
         continue
       }
-      let frozenValue = layer.presentation()?.value(forKeyPath: entry.keyPath) ?? entry.fromValue
+      let presentation = layer.presentation()
+      let frozenValue = presentation.flatMap {
+        NitroAnimationRegistry.presentedValue(of: $0, in: layer, keyPath: entry.keyPath)
+      } ?? entry.fromValue
       entry.pausedPresentationValue = frozenValue
       // Hold ONLY this keyPath at its exact paused presentation value without touching `layer.speed`,
       // so other animators on the same layer continue running undisturbed.
-      let hold = CABasicAnimation(keyPath: entry.keyPath)
-      hold.fromValue = frozenValue
-      hold.toValue = frozenValue
-      hold.duration = 0.001
+      func makeHold(keyPath: String, values: [Any?]) -> CAPropertyAnimation {
+        let hold = CABasicAnimation(keyPath: keyPath)
+        hold.fromValue = values.first ?? nil
+        hold.toValue = values.last ?? nil
+        hold.duration = 0.001
+        return hold
+      }
+      let hold: CAAnimation
+      if entry.pivot != nil, let centered = presentation.flatMap(NitroCenteredTransform.init(anchoredPresentation:)) {
+        hold = Self.makeCenteredAnimation([centered], makeAnimation: makeHold)
+      } else {
+        hold = makeHold(keyPath: entry.keyPath, values: [frozenValue])
+      }
       hold.fillMode = .both
       hold.isRemovedOnCompletion = false
       hold.delegate = nil
@@ -353,16 +443,13 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     // Snapshot presentation values BEFORE removing any animations so related keyPaths
     // (e.g. position, bounds, transform) sample the same frame.
     let sampledValues: [(entry: ActiveLayerAnimation, value: Any?)] = entries.map { entry in
-      guard stopInPlace, let layer = entry.layer else {
+      guard stopInPlace, entry.layer != nil else {
         return (entry, nil)
       }
-      let value = layer.presentation()?.value(forKeyPath: entry.keyPath)
-        ?? entry.pausedPresentationValue
-        ?? entry.fromValue
-      return (entry, value)
+      return (entry, entry.presentedModelValue())
     }
 
-    // Apply position/bounds before transform so transform decomposition uses the frozen bounds size.
+    // Apply position/bounds before transform so the transform pivots about the center of the frozen bounds.
     let ordered = sampledValues.sorted { lhs, rhs in
       Self.syncPriority(for: lhs.entry.keyPath) < Self.syncPriority(for: rhs.entry.keyPath)
     }
@@ -405,11 +492,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
         continue
       }
       entry.pausedPresentationValue = nil
-      let resumed = makeAnimation(
-        keyPath: entry.keyPath,
-        fromValue: entry.fromValue,
-        toValue: entry.toValue
-      )
+      let resumed = makeAnimation(for: entry)
       if elapsedBeforeCurrentRun >= resumed.duration {
         layer.removeAnimation(forKey: entry.animationKey)
         NitroAnimationRegistry.unregister(entry)
@@ -479,10 +562,11 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
         animationKey: animationKey,
         fromValue: item.fromValue,
         toValue: toValue,
+        pivot: item.pivot,
         syncModel: item.syncModel
       )
       NitroAnimationRegistry.register(entry)
-      let animation = makeAnimation(keyPath: item.keyPath, fromValue: item.fromValue, toValue: toValue)
+      let animation = makeAnimation(for: entry)
       animation.isRemovedOnCompletion = true
       animation.delegate = NitroAnimationDelegate(animator: self, token: token, entry: entry)
       layer.add(animation, forKey: animationKey)
@@ -506,11 +590,67 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     activeEntries.removeAll { $0 === entry || $0.layer == nil }
   }
 
+  private func makeAnimation(for entry: ActiveLayerAnimation) -> CAAnimation {
+    guard let pivot = entry.pivot,
+          let from = (entry.fromValue as? NSValue)?.caTransform3DValue,
+          let keyframes = pivot.keyframes(from: from, timing: timing) else {
+      return makeAnimation(keyPath: entry.keyPath, fromValue: entry.fromValue, toValue: entry.toValue)
+    }
+    let keyTimes = keyframes.keyTimes.map { NSNumber(value: $0) }
+    let timing = timing
+    return Self.makeCenteredAnimation(keyframes.transforms) { keyPath, values in
+      let animation = CAKeyframeAnimation(keyPath: keyPath)
+      animation.values = values.compactMap { $0 }
+      // A value that stays the same has only a start and an end.
+      if values.count == keyTimes.count {
+        animation.keyTimes = keyTimes
+      }
+      switch timing {
+      case .curve(let duration, let curve):
+        animation.duration = max(0, duration)
+        // Paces the whole animation, not each keyframe.
+        animation.timingFunction = CAMediaTimingFunction(name: curve.toCAMediaTimingFunctionName())
+      case .spring(let duration, _):
+        animation.duration = max(0.001, duration)
+      }
+      return animation
+    }
+  }
+
+  /// Animates through `transforms` with the layer anchored at its center.
+  ///
+  /// UIKit adds animations of the differences to the end value instead. That can't be used here: `presentation()` and
+  /// the window server multiply additive transforms in opposite orders, on iOS too, and this renderer reads
+  /// `presentation()` for taps, frames and interrupted animations.
+  private static func makeCenteredAnimation(
+    _ transforms: [NitroCenteredTransform],
+    makeAnimation: (_ keyPath: String, _ values: [Any?]) -> CAPropertyAnimation
+  ) -> CAAnimation {
+    let anchor = NSValue(point: CGPoint(x: 0.5, y: 0.5))
+    var centers = transforms.map(\.center)
+    if let first = centers.first, centers.allSatisfy({ $0 == first }) {
+      centers = [first, first]
+    }
+    let animations = [
+      makeAnimation("anchorPoint", [anchor, anchor]),
+      makeAnimation("transform", transforms.map { NSValue(caTransform3D: $0.anchoredLayerTransform) }),
+      makeAnimation(NitroCenteredTransform.centerKey, centers.map { NSValue(point: $0) }),
+    ]
+    for animation in animations {
+      // Holds the last value for as long as the group does.
+      animation.fillMode = .both
+    }
+    let group = CAAnimationGroup()
+    group.animations = animations
+    group.duration = animations[0].duration
+    return group
+  }
+
   private func makeAnimation(
     keyPath: String,
     fromValue: Any?,
     toValue: Any?
-  ) -> CAAnimation {
+  ) -> CAPropertyAnimation {
     switch timing {
     case .curve(let duration, let curve):
       let animation = CABasicAnimation(keyPath: keyPath)
@@ -524,22 +664,12 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
       let animation = CASpringAnimation(keyPath: keyPath)
       animation.fromValue = fromValue
       animation.toValue = toValue
-      // Match UIViewPropertyAnimator(duration:dampingRatio:):
-      // UIKit clamps dampingRatio to (0, 1] and chooses natural frequency so the spring
-      // settles to within ~0.1% at `duration`, with animation.duration equal to `duration`.
-      let safeDuration = max(0.001, duration)
-      let zeta = min(1.0, max(0.01, dampingRatio))
-      let omega: Double
-      if zeta < 1.0 {
-        omega = 6.907755 / (zeta * safeDuration)
-      } else {
-        omega = 9.233 / safeDuration
-      }
+      let spring = NitroAnimatorTiming.Spring(duration: duration, dampingRatio: dampingRatio)
       animation.mass = 1.0
-      animation.stiffness = CGFloat(omega * omega)
-      animation.damping = CGFloat(2.0 * zeta * omega)
+      animation.stiffness = CGFloat(spring.frequency * spring.frequency)
+      animation.damping = CGFloat(2.0 * spring.dampingRatio * spring.frequency)
       animation.initialVelocity = 0
-      animation.duration = safeDuration
+      animation.duration = spring.duration
       return animation
     }
   }

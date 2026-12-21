@@ -122,8 +122,8 @@ final class SelfTestRunner {
     }
   }
 
-  func recordSkipped(_ name: String, detail: String) {
-    let message = "skipped: display asleep (\(detail))"
+  func recordSkipped(_ name: String, reason: String = "display asleep", detail: String) {
+    let message = "skipped: \(reason) (\(detail))"
     details[name] = message
     skipped.append("\(name): \(message)")
   }

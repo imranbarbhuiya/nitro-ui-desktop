@@ -40,9 +40,33 @@ protocol NitroAnimationSession: AnyObject {
     layer: CALayer,
     keyPath: String,
     fromValue: Any?,
+    pivot: NitroTransformPivot?,
     readToValue: @escaping () -> Any?,
     syncModel: @escaping (Any?) -> Void
   )
+
+  /// Whether this animations block already changed `keyPath`.
+  func hasRecordedChange(layer: CALayer, keyPath: String) -> Bool
+}
+
+extension NitroAnimationSession {
+  /// Records a change of any property other than a center-pivoted transform.
+  func recordLayerChange(
+    layer: CALayer,
+    keyPath: String,
+    fromValue: Any?,
+    readToValue: @escaping () -> Any?,
+    syncModel: @escaping (Any?) -> Void
+  ) {
+    recordLayerChange(
+      layer: layer,
+      keyPath: keyPath,
+      fromValue: fromValue,
+      pivot: nil,
+      readToValue: readToValue,
+      syncModel: syncModel
+    )
+  }
 }
 
 /// Lets in-process tests inspect active animations.
