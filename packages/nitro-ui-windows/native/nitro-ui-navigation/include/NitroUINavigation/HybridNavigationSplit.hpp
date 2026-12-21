@@ -52,9 +52,7 @@ public:
   SplitBehavior getPreferredSplitBehavior() override {
     return _preferredSplitBehavior;
   }
-  void setPreferredSplitBehavior(SplitBehavior behavior) override {
-    _preferredSplitBehavior = behavior;
-  }
+  void setPreferredSplitBehavior(SplitBehavior behavior) override;
   bool getShowsSidebarToggle() override {
     return _showsSidebarToggle;
   }
@@ -112,6 +110,14 @@ public:
   double sidebarWidth() const;
   double detailWidth() const;
   double inspectorWidth() const;
+  /**
+   Whether the sidebar shows over the detail, or beside it with the detail moved over (`sidebarOverDetail`, or the
+   overlay and displace behaviors); how far the detail is moved over (0 unless displaced); and whether the scrim over the
+   detail that hides the sidebar at a tap shows.
+   */
+  bool sidebarAboveDetail() const;
+  double detailShift() const;
+  bool scrimShown() const;
 
 protected:
   void frameChanged() override;
@@ -119,6 +125,7 @@ protected:
   // The split places its screens itself: in its columns, or the inspector in a sheet.
   void insertChildElement(uint32_t, WinView&) override {}
   void removeChildElement(uint32_t index, WinView& child) override;
+  void themeChanged() override;
 
 private:
   std::vector<std::shared_ptr<HybridNavigationScreen>> screens() const;
@@ -138,6 +145,9 @@ private:
   void reportDisplayMode();
   void inspectorClosedByUser();
   void notifyPop(size_t count);
+  /** How the sidebar shows when it shows: beside the detail, over it, or beside it with the detail moved over (not narrowed). */
+  enum class SidebarPlacement { Beside, Over, Displacing };
+  SidebarPlacement sidebarPlacement() const;
   double sidebarColumnWidth() const;
   double inspectorColumnWidth() const;
   double minimumDetail() const;

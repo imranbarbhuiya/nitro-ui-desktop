@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { createSplitNavigator, useNavigation, useRoute, useSplitView, type SplitDisplayMode, type SplitNavigationProp } from 'nitro-ui-navigation'
+import { createSplitNavigator, useNavigation, useRoute, useSplitView, type SplitBehavior, type SplitDisplayMode, type SplitNavigationProp } from 'nitro-ui-navigation'
 import { ScrollView, ScrollViewContent, TapGestureRecognizer, Text, TextInput, View } from 'nitro-ui-renderer'
 import { probeActions, probeState } from './probeState'
 import { useExampleTheme } from './theme'
@@ -11,7 +11,8 @@ type SplitParams = {
 
 const Split = createSplitNavigator<SplitParams>()
 
-const displayModes: SplitDisplayMode[] = ['automatic', 'detailOnly', 'sidebarBesideDetail']
+const displayModes: SplitDisplayMode[] = ['automatic', 'detailOnly', 'sidebarBesideDetail', 'sidebarOverDetail']
+const splitBehaviors: SplitBehavior[] = ['automatic', 'tile', 'overlay', 'displace']
 
 /**
  * A split navigator in the Split tab: a library in the sidebar, items opened beside it (each with an inspector), and a
@@ -21,18 +22,22 @@ const displayModes: SplitDisplayMode[] = ['automatic', 'detailOnly', 'sidebarBes
 export function SplitExample() {
   const [collapsed, setCollapsed] = useState(false)
   const [displayMode, setDisplayMode] = useState<SplitDisplayMode>('automatic')
+  const [splitBehavior, setSplitBehavior] = useState<SplitBehavior>('automatic')
   useEffect(() => {
     probeActions.splitPrefersCollapsed = (on = 1) => setCollapsed(on !== 0)
     probeActions.splitDisplayMode = (index = 0) => setDisplayMode(displayModes[index] ?? 'automatic')
+    probeActions.splitBehavior = (index = 0) => setSplitBehavior(splitBehaviors[index] ?? 'automatic')
     return () => {
       delete probeActions.splitPrefersCollapsed
       delete probeActions.splitDisplayMode
+      delete probeActions.splitBehavior
     }
   }, [])
   return (
     <Split.Navigator
       collapsed={collapsed}
       displayMode={displayMode}
+      splitBehavior={splitBehavior}
       onDisplayModeChange={(mode) => {
         probeState.split.displayModeEvents += `${mode},`
       }}

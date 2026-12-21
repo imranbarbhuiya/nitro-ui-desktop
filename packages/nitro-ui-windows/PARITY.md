@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 265 `works`, 37 `Windows equivalent`, 0 `missing`, 5 `partial`, 18 `no-op by design`.
+Totals: 265 `works`, 39 `Windows equivalent`, 0 `missing`, 3 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -179,12 +179,12 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `NavigationSplit` | `addOnPopListener()` | `works` | Called with the count after the Back button, Alt+Left, the Back key or the mouse's back button pops the top detail screen; the keys and the mouse button also pop a screen without a header, and nothing pops while a sheet covers the split |
 | `NavigationSplit` | `restoreScreens()` | `works` | Shows the screens popped natively again when JS keeps them |
 | `NavigationSplit` | `prefersCollapsed` | `works` | One column at any width |
-| `NavigationSplit` | `preferredDisplayMode` | `partial` | `detailOnly` hides the sidebar, `sidebarBesideDetail` and `automatic` show it beside the detail; `sidebarOverDetail` shows it beside the detail too (no overlay sidebar on Windows yet) |
+| `NavigationSplit` | `preferredDisplayMode` | `Windows equivalent` | `detailOnly` hides the sidebar and `sidebarBesideDetail` shows it beside the detail. `sidebarOverDetail` shows it over the detail's left edge, on the split's background with a divider: the detail keeps the split's width, dimmed under a scrim, and a tap or click on it hides the sidebar. `automatic` follows `preferredSplitBehavior`. The sidebar shows and hides without UIKit's slide |
 | `NavigationSplit` | `displayMode` | `works` | `detailOnly` or `sidebarBesideDetail`; not changed while collapsed |
 | `NavigationSplit` | `addOnDisplayModeChangedListener()` | `works` | Called when the sidebar is shown or hidden, by the toggle or `showSidebar()`/`hideSidebar()`, and on expanding |
 | `NavigationSplit` | `showSidebar()` | `works` | No effect while collapsed |
 | `NavigationSplit` | `hideSidebar()` | `works` | No effect while collapsed |
-| `NavigationSplit` | `preferredSplitBehavior` | `partial` | Stored: the sidebar is always beside the detail, never over it |
+| `NavigationSplit` | `preferredSplitBehavior` | `Windows equivalent` | `tile` and `automatic` put the sidebar beside the detail, which narrows; `overlay` puts it over the detail (as `sidebarOverDetail`, reported so); `displace` keeps the detail's width and moves it over by the sidebar's (its right part goes past the split's edge, clipped), reported as `sidebarBesideDetail`. A tap or click on the detail hides an overlaid or displacing sidebar. Only a sidebar beside the detail counts toward whether the inspector's column fits |
 | `NavigationSplit` | `showsSidebarToggle` | `works` | The toggle button in the detail's bar, named Hide sidebar or Show sidebar for UI Automation |
 | `NavigationSplit` | `preferredSidebarWidth` | `works` | The sidebar column's width within the minimum and maximum; the column cannot be dragged |
 | `NavigationSplit` | `minimumSidebarWidth` | `works` | Also sets the width the split collapses below, with `minimumDetailWidth` |

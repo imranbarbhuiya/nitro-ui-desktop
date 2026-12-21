@@ -71,6 +71,8 @@ constexpr wchar_t kMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winf
                  TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1"/>
     </Grid>
   </Grid>
+  <Border x:Name="Scrim" Grid.Column="2" Visibility="Collapsed" Canvas.ZIndex="1" Background="{ThemeResource SmokeFillColorDefaultBrush}"
+          AutomationProperties.AccessibilityView="Raw"/>
   <Border x:Name="InspectorDivider" Grid.Column="3" Visibility="Collapsed" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
   <Grid x:Name="Inspector" Grid.Column="4" Visibility="Collapsed" AutomationProperties.Name="Inspector" AutomationProperties.LandmarkType="Custom"
         AutomationProperties.LocalizedLandmarkType="Inspector">
@@ -157,6 +159,9 @@ struct SplitNative {
   controls::ColumnDefinition inspectorColumn{nullptr};
   controls::Grid sidebar{nullptr};
   controls::TextBlock sidebarTitle{nullptr};
+  /** Over the detail while the sidebar shows over it (or moved it over): a click on it hides the sidebar. */
+  controls::Border scrim{nullptr};
+  mux::UIElement::Tapped_revoker scrimTapped;
   mux::FrameworkElement sidebarDivider{nullptr};
   controls::Grid detail{nullptr};
   controls::Grid bar{nullptr};
@@ -187,6 +192,12 @@ struct SplitNative {
     }
   }
 };
+
+mux::Media::RectangleGeometry clipTo(double width, double height) {
+  mux::Media::RectangleGeometry clip;
+  clip.Rect({0, 0, static_cast<float>(std::max(0.0, width)), static_cast<float>(std::max(0.0, height))});
+  return clip;
+}
 
 SplitNative& splitNative(renderer::NativeElement& native) {
   return *std::static_pointer_cast<SplitNative>(native.extension);
@@ -329,6 +340,7 @@ HybridNavigationSplit::HybridNavigationSplit()
   state->sidebar = named<controls::Grid>(outer, L"Sidebar");
   state->sidebarTitle = named<controls::TextBlock>(outer, L"SidebarTitle");
   state->sidebarDivider = named<mux::FrameworkElement>(outer, L"SidebarDivider");
+  state->scrim = named<controls::Border>(outer, L"Scrim");
   state->detail = named<controls::Grid>(outer, L"Detail");
   state->bar = named<controls::Grid>(outer, L"Bar");
   state->toggle = named<controls::Button>(outer, L"Toggle");
@@ -365,6 +377,11 @@ HybridNavigationSplit::HybridNavigationSplit()
         self.setSidebarHidden(!self._sidebarHidden);
       }
     });
+  });
+  // As UIKit's: a sidebar over the detail (or one that moved it over) hides at a tap on the detail.
+  state->scrimTapped = state->scrim.Tapped(winrt::auto_revoke, [guarded](auto&&, mux::Input::TappedRoutedEventArgs const& args) {
+    args.Handled(true);
+    guarded([](HybridNavigationSplit& self) { self.setSidebarHidden(true); });
   });
   state->detailSizeChanged = panel.SizeChanged(winrt::auto_revoke, [guarded](auto&&, mux::SizeChangedEventArgs const& args) {
     const double width = args.NewSize().Width;
@@ -432,8 +449,26 @@ void HybridNavigationSplit::setPrefersCollapsed(bool prefersCollapsed) {
 void HybridNavigationSplit::setPreferredDisplayMode(SplitDisplayMode mode) {
   _preferredDisplayMode = mode;
   if (!_collapsed) {
+    // Also where the sidebar shows: beside the detail or over it.
     setSidebarHidden(mode == SplitDisplayMode::DETAILONLY);
   }
+}
+
+void HybridNavigationSplit::setPreferredSplitBehavior(SplitBehavior behavior) {
+  _preferredSplitBehavior = behavior;
+  updateColumns();
+  reportDisplayMode();
+  if (_inspectorVisible && inspectorFits() != _inspectorFitted) {
+    scheduleUpdate();
+  }
+}
+
+HybridNavigationSplit::SidebarPlacement HybridNavigationSplit::sidebarPlacement() const {
+  // sidebarOverDetail puts it over the detail whatever the behavior says; otherwise the behavior does (automatic: tile).
+  if (_preferredDisplayMode == SplitDisplayMode::SIDEBAROVERDETAIL || _preferredSplitBehavior == SplitBehavior::OVERLAY) {
+    return SidebarPlacement::Over;
+  }
+  return _preferredSplitBehavior == SplitBehavior::DISPLACE ? SidebarPlacement::Displacing : SidebarPlacement::Beside;
 }
 
 void HybridNavigationSplit::setShowsSidebarToggle(bool showsSidebarToggle) {
@@ -594,6 +629,20 @@ double HybridNavigationSplit::detailWidth() const {
   return splitNative(*_native).detail.ActualWidth();
 }
 
+bool HybridNavigationSplit::sidebarAboveDetail() const {
+  const auto& state = splitNative(*_native);
+  return state.sidebar.Visibility() == mux::Visibility::Visible && controls::Grid::GetColumnSpan(state.sidebar) == 3;
+}
+
+double HybridNavigationSplit::detailShift() const {
+  return splitNative(*_native).detail.Translation().x;
+}
+
+bool HybridNavigationSplit::scrimShown() const {
+  const auto& scrim = splitNative(*_native).scrim;
+  return scrim.Visibility() == mux::Visibility::Visible && scrim.Background() != nullptr;
+}
+
 double HybridNavigationSplit::inspectorWidth() const {
   const auto& state = splitNative(*_native);
   return state.inspector.Visibility() == mux::Visibility::Visible ? state.inspector.ActualWidth() : 0;
@@ -707,7 +756,8 @@ void HybridNavigationSplit::update() {
 }
 
 bool HybridNavigationSplit::inspectorFits() const {
-  const bool sidebarShown = !_collapsed && !_sidebarHidden && sidebarScreen() != nullptr;
+  // A sidebar over the detail, or one that moves it over, takes none of its width.
+  const bool sidebarShown = !_collapsed && !_sidebarHidden && sidebarScreen() != nullptr && sidebarPlacement() == SidebarPlacement::Beside;
   const double sidebar = sidebarShown ? sidebarColumnWidth() + 1 : 0;
   return _width <= 0 || _width - sidebar - inspectorColumnWidth() - 1 >= minimumDetail();
 }
@@ -777,10 +827,39 @@ void HybridNavigationSplit::updateColumns() {
   auto& state = splitNative(*_native);
   const bool sidebarShown = !_collapsed && !_sidebarHidden && sidebarScreen() != nullptr;
   const auto pixels = [](double width) { return mux::GridLengthHelper::FromPixels(width); };
+  const auto placement = sidebarPlacement();
+  // Over the detail, or moving it over: the sidebar takes no column. It lies over the detail's left edge, on the system
+  // background with a divider at its right, and the detail keeps its width (moved over by the sidebar's, displacing).
+  const bool beside = sidebarShown && placement == SidebarPlacement::Beside;
+  const bool above = sidebarShown && !beside;
+  const double width = sidebarColumnWidth();
   state.sidebar.Visibility(sidebarShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
   state.sidebarDivider.Visibility(sidebarShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
-  state.sidebarColumn.Width(pixels(sidebarShown ? sidebarColumnWidth() : 0));
-  state.sidebarDividerColumn.Width(pixels(sidebarShown ? 1 : 0));
+  state.sidebarColumn.Width(pixels(beside ? width : 0));
+  state.sidebarDividerColumn.Width(pixels(beside ? 1 : 0));
+  controls::Grid::SetColumnSpan(state.sidebar, above ? 3 : 1);
+  controls::Grid::SetColumnSpan(state.sidebarDivider, above ? 3 : 1);
+  controls::Canvas::SetZIndex(state.sidebar, above ? 2 : 0);
+  controls::Canvas::SetZIndex(state.sidebarDivider, above ? 2 : 0);
+  state.sidebar.HorizontalAlignment(above ? mux::HorizontalAlignment::Left : mux::HorizontalAlignment::Stretch);
+  state.sidebar.Width(above ? width : std::numeric_limits<double>::quiet_NaN());
+  state.sidebarDivider.HorizontalAlignment(above ? mux::HorizontalAlignment::Left : mux::HorizontalAlignment::Stretch);
+  state.sidebarDivider.Width(above ? 1 : std::numeric_limits<double>::quiet_NaN());
+  state.sidebarDivider.Margin(mux::Thickness{above ? width : 0, 0, 0, 0});
+  if (above) {
+    state.sidebar.Background(_native->surface.Background());
+  } else {
+    state.sidebar.ClearValue(controls::Panel::BackgroundProperty());
+  }
+  state.scrim.Visibility(above ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  // The scrim dims the detail under a sidebar over it; moved over, the detail is not covered, and the scrim is clear: at
+  // opacity 0, which still takes the tap (its theme brush stays, which a transparent one in its place would end).
+  const bool displacing = placement == SidebarPlacement::Displacing;
+  state.scrim.Opacity(displacing ? 0 : 1);
+  state.scrim.Margin(mux::Thickness{displacing ? width + 1 : 0, 0, 0, 0});
+  const bool displaced = above && placement == SidebarPlacement::Displacing;
+  state.detail.Translation({displaced ? static_cast<float>(width + 1) : 0.0f, 0, 0});
+  state.outer.Clip(displaced ? clipTo(_width, frame().height) : nullptr);
   const bool inspectorShown = state.inspectorPane.screen.lock() != nullptr;
   state.inspector.Visibility(inspectorShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
   state.inspectorDivider.Visibility(inspectorShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
@@ -819,6 +898,12 @@ void HybridNavigationSplit::updateBar() {
   }
 }
 
+void HybridNavigationSplit::themeChanged() {
+  WinView::themeChanged();
+  // A sidebar over the detail has the split's background, which changed with the theme.
+  updateColumns();
+}
+
 // ------------------------------------------------------------------------------------------- Collapse and display mode
 void HybridNavigationSplit::frameChanged() {
   // The frame, not the grid's size: fixed columns wider than the frame would make the grid report their width.
@@ -827,6 +912,10 @@ void HybridNavigationSplit::frameChanged() {
   state.outer.Width(frame.width);
   state.outer.Height(frame.height);
   sizeChanged(frame.width);
+  if (state.outer.Clip() != nullptr) {
+    // The detail moved over by the sidebar goes past the split's right edge: the split shows only its own frame.
+    state.outer.Clip(clipTo(frame.width, frame.height));
+  }
 }
 
 void HybridNavigationSplit::sizeChanged(double width) {
@@ -872,7 +961,8 @@ void HybridNavigationSplit::reportDisplayMode() {
   if (_collapsed) {
     return;
   }
-  const auto mode = _sidebarHidden ? SplitDisplayMode::DETAILONLY : SplitDisplayMode::SIDEBARBESIDEDETAIL;
+  const bool over = sidebarPlacement() == SidebarPlacement::Over && sidebarScreen() != nullptr;
+  const auto mode = _sidebarHidden ? SplitDisplayMode::DETAILONLY : over ? SplitDisplayMode::SIDEBAROVERDETAIL : SplitDisplayMode::SIDEBARBESIDEDETAIL;
   if (mode == _displayMode) {
     return;
   }

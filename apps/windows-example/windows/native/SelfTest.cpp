@@ -1127,6 +1127,7 @@ public:
         {"splitCollapse", [this](Done done) { checkSplitCollapse(std::move(done)); }},
         {"splitInspector", [this](Done done) { checkSplitInspector(std::move(done)); }},
         {"splitPreferences", [this](Done done) { checkSplitPreferences(std::move(done)); }},
+        {"splitOverlay", [this](Done done) { checkSplitOverlay(std::move(done)); }},
         {"splitInspectorFits", [this](Done done) { checkSplitInspectorFits(std::move(done)); }},
         {"splitToggleUnderSheet", [this](Done done) { checkSplitToggleUnderSheet(std::move(done)); }},
         {"splitHeldAltLeft", [this](Done done) { checkSplitHeldAltLeft(std::move(done)); }},
@@ -5691,6 +5692,7 @@ private:
     HybridAnimator::overrideAnimationsEnabled(true);
     actInJs("splitPrefersCollapsed", {0});
     actInJs("splitDisplayMode", {0});
+    actInJs("splitBehavior", {0});
     actInJs("splitHideInspector", {});
     resizeTo(_splitWide.width, _splitWide.height, [this, then = std::move(then)](bool) {
       actInJs("splitShowSidebar", {});
@@ -5854,6 +5856,107 @@ private:
                                     done();
                                   });
                      });
+        });
+      });
+    });
+  }
+
+  /** The topmost elements XAML hit-tests at `fx`, `fy` of the view, for a detail. */
+  static std::string hitAt(WinView& view, double fx, double fy) {
+    namespace mux = winrt::Microsoft::UI::Xaml;
+    const auto element = view.native().element;
+    const auto root = element.XamlRoot() == nullptr ? nullptr : element.XamlRoot().Content();
+    if (root == nullptr) {
+      return "no root";
+    }
+    const auto point = element.TransformToVisual(nullptr).TransformPoint({static_cast<float>(view.frame().width * fx), static_cast<float>(view.frame().height * fy)});
+    std::string text = " hit:";
+    int count = 0;
+    for (const auto& hit : mux::Media::VisualTreeHelper::FindElementsInHostCoordinates(point, root)) {
+      if (++count > 4) {
+        break;
+      }
+      const auto framework = hit.try_as<mux::FrameworkElement>();
+      text += " " + winrt::to_string(winrt::get_class_name(hit)) + (framework != nullptr && !framework.Name().empty() ? "#" + winrt::to_string(framework.Name()) : "");
+    }
+    return text + ";";
+  }
+
+  static std::string overlayState() {
+    auto* split = splitView();
+    if (split == nullptr) {
+      return "no split";
+    }
+    return format("sidebar %.0f %s, detail %.0f moved %.0f, scrim %s, reported %s; ", split->sidebarWidth(), split->sidebarAboveDetail() ? "above the detail" : "beside it",
+                  split->detailWidth(), split->detailShift(), split->scrimShown() ? "shown" : "hidden", probeString("split.displayMode").c_str());
+  }
+
+  /**
+   displayMode "sidebarOverDetail" shows the sidebar over the detail, which keeps the split's width under a scrim, and a
+   tap on the scrim hides the sidebar. The displace behavior moves the detail over by the sidebar's width instead of
+   narrowing it, overlay puts the sidebar over it again, and tile back beside it.
+   */
+  void checkSplitOverlay(Done done) {
+    splitStart([this, done](bool ready) {
+      auto* split = splitView();
+      const double width = split == nullptr ? 0 : split->frame().width;
+      const double beside = split == nullptr ? 0 : split->detailWidth();
+      const bool dark = WinContext::isDark();
+      screenshot(dark ? L"split-beside-dark.png" : L"split-beside-light.png", [this, done, ready, width, beside, dark] {
+        actAndWait("splitDisplayMode", {3}, [] { return splitView() != nullptr && splitView()->sidebarAboveDetail() && probeString("split.displayMode") == "sidebarOverDetail"; },
+                   [this, done, ready, width, beside, dark](bool met, std::string error) {
+          auto* split = splitView();
+          record("split: displayMode=\"sidebarOverDetail\" shows the sidebar over the detail, which keeps the split's width under a scrim, and reports sidebarOverDetail",
+                 ready && met && split != nullptr && std::abs(split->detailWidth() - width) <= 1 && std::abs(split->sidebarWidth() - 224) <= 1 && split->scrimShown() &&
+                     split->detailShift() == 0,
+                 format("split %.0f wide, the detail %.0f beside the sidebar; ", width, beside) + overlayState() + error);
+          screenshot(dark ? L"split-over-dark.png" : L"split-over-light.png", [this, done, width, beside, dark] {
+            // A tap on the scrim, at the detail's right: the sidebar hides, as a tap outside an overlaid sidebar does on iOS.
+            const std::string tap = "split: a tap on the detail under a sidebar over it hides the sidebar";
+            gestureStep(tap, pointerScript(PT_TOUCH, {pointIn(*splitView(), 0.85, 0.5)}, {0, 0}, 2, 0), [this, done, width, beside, dark] { checkSplitDisplace(width, beside, dark, done); },
+                        [this, tap](Done next) {
+                          waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() == 0 && probeString("split.displayMode") == "detailOnly"; },
+                                    [this, next, tap](bool met) {
+                                      record(tap, met && !splitView()->scrimShown(), overlayState() + hitAt(*splitView(), 0.85, 0.5) + waited(met));
+                                      next();
+                                    });
+                        });
+          });
+        });
+      });
+    });
+  }
+
+  void checkSplitDisplace(double width, double beside, bool dark, Done done) {
+    actInJs("splitShowSidebar", {});
+    actInJs("splitDisplayMode", {0});
+    actAndWait("splitBehavior", {3}, [] {
+      auto* split = splitView();
+      return split != nullptr && split->sidebarAboveDetail() && split->detailShift() > 0 && probeString("split.displayMode") == "sidebarBesideDetail";
+    },
+               [this, done, width, beside, dark](bool met, std::string error) {
+      auto* split = splitView();
+      record("split: splitBehavior=\"displace\" moves the detail over by the sidebar's width (and its divider's) instead of narrowing it, and reports sidebarBesideDetail",
+             met && split != nullptr && std::abs(split->detailWidth() - width) <= 1 && std::abs(split->detailShift() - (split->sidebarWidth() + 1)) <= 0.5,
+             overlayState() + error);
+      screenshot(dark ? L"split-displace-dark.png" : L"split-displace-light.png", [this, done, width, beside] {
+        actAndWait("splitBehavior", {2}, [] {
+          auto* split = splitView();
+          return split != nullptr && split->sidebarAboveDetail() && split->detailShift() == 0 && probeString("split.displayMode") == "sidebarOverDetail";
+        },
+                   [this, done, width, beside](bool overlay, std::string overlayError) {
+          const std::string overlaid = overlayState();
+          actAndWait("splitBehavior", {1}, [] {
+            auto* split = splitView();
+            return split != nullptr && !split->sidebarAboveDetail() && !split->scrimShown() && probeString("split.displayMode") == "sidebarBesideDetail";
+          },
+                     [this, done, width, beside, overlay, overlayError, overlaid](bool tiled, std::string tileError) {
+            auto* split = splitView();
+            record("split: splitBehavior=\"overlay\" puts the sidebar over the detail, and \"tile\" back beside it, the detail narrowed again",
+                   overlay && tiled && split != nullptr && std::abs(split->detailWidth() - beside) <= 1 && split->detailShift() == 0,
+                   "overlay: " + overlaid + overlayError + "tile: " + overlayState() + tileError);
+            splitStart([done](bool) { done(); });
+          });
         });
       });
     });
