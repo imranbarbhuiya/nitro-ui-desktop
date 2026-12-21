@@ -2,10 +2,16 @@
 # the app's window in front and uncovered, and whose Linking checks need Explorer's desktop.
 #
 # GitHub's windows-11-arm runner showed a "Windows Setup" window over the whole screen and no Explorer: injected input
-# was not delivered, the app's window could not come to the front, and UI Automation hit-tested that window. This lists
-# the visible top-level windows and Explorer's state, hides any "Windows Setup" window, starts Explorer if it is not
-# running and waits for its desktop, then lists them again. It never fails the job: the self-test reports, by name,
-# whatever still covers the app.
+# was not delivered, the app's window could not come to the front, and UI Automation hit-tested that window. On a later
+# run it came up at its user's first sign-in instead: Explorer's "Microsoft account" screen (WWAHost.exe, over an
+# Explorer Shell_OOBEProxy window) covered the screen and had the foreground, and Explorer's desktop was not up.
+#
+# This lists the visible top-level windows and Explorer's state, hides any "Windows Setup" window, starts Explorer if it
+# is not running and waits for its desktop. On a GitHub Actions runner (a disposable machine) it also turns the first
+# sign-in screens off for the user, ends WWAHost.exe and hides the Shell_OOBEProxy window until neither comes back,
+# and restarts Explorer once if its desktop's folder view is still not up. Then it lists the windows again and says
+# what, if anything, is over the screen. It never fails the job: the self-test reports, by name, whatever still covers
+# the app.
 
 $ErrorActionPreference = 'Continue'
 
@@ -28,6 +34,30 @@ public static class NitroDesktop {
   [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string className, string title);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int index);
+
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+
+  public static bool IsTopmost(IntPtr window) {
+    return (GetWindowLong(window, -20) & 0x8) != 0;
+  }
+
+  // Input passes through it (WS_EX_TRANSPARENT), as through overlays that only draw, or it is not shown (cloaked).
+  public static bool PassesInput(IntPtr window) {
+    int cloaked;
+    return (GetWindowLong(window, -20) & 0x20) != 0 || (DwmGetWindowAttribute(window, 14, out cloaked, 4) == 0 && cloaked != 0);
+  }
+
+  // Explorer's desktop folder view, in Progman or one of the WorkerW windows behind the desktop.
+  public static bool DesktopViewUp() {
+    var progman = FindWindow("Progman", null);
+    if (progman != IntPtr.Zero && FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) return true;
+    for (var worker = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "WorkerW", null); worker != IntPtr.Zero; worker = FindWindowEx(IntPtr.Zero, worker, "WorkerW", null)) {
+      if (FindWindowEx(worker, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) return true;
+    }
+    return false;
+  }
 
   public class Window {
     public IntPtr Handle;
@@ -74,14 +104,75 @@ function Show-Session([string] $when) {
   Write-Host "---- $when"
   $explorer = @(Get-Process -Name explorer -ErrorAction SilentlyContinue)
   Write-Host "Explorer processes: $($explorer.Count)"
+  Write-Host "WWAHost.exe processes: $(@(Get-Process -Name WWAHost -ErrorAction SilentlyContinue).Count)"
   $shell = [NitroDesktop]::GetShellWindow()
   Write-Host "Shell window: $(if ($shell -eq [IntPtr]::Zero) { 'none' } else { Format-Window ([NitroDesktop]::Describe($shell)) })"
+  Write-Host "Desktop folder view: $(if ([NitroDesktop]::DesktopViewUp()) { 'up' } else { 'none' })"
   $foreground = [NitroDesktop]::GetForegroundWindow()
   Write-Host "Foreground: $(if ($foreground -eq [IntPtr]::Zero) { 'none' } else { Format-Window ([NitroDesktop]::Describe($foreground)) })"
   Write-Host 'Visible top-level windows, front to back:'
   foreach ($window in [NitroDesktop]::Visible()) {
-    Write-Host "  $(Format-Window $window)"
+    Write-Host "  $(Format-Window $window)$(if ([NitroDesktop]::IsTopmost($window.Handle)) { ', topmost' })"
   }
+}
+
+# Windows that would stay over the app's window once it comes to the front, or keep the foreground: topmost ones and
+# ones as large as the screen (the foreground window included, which may not be listed as visible), other than
+# Explorer's desktop and taskbar and windows input passes through.
+function Get-Covering {
+  Add-Type -AssemblyName System.Windows.Forms
+  $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $windows = @([NitroDesktop]::Visible())
+  $foreground = [NitroDesktop]::GetForegroundWindow()
+  if ($foreground -ne [IntPtr]::Zero -and -not ($windows | Where-Object { $_.Handle -eq $foreground })) {
+    $windows += [NitroDesktop]::Describe($foreground)
+  }
+  foreach ($window in $windows) {
+    $rect = $window.Rect
+    $width = $rect.Right - $rect.Left
+    $height = $rect.Bottom - $rect.Top
+    if ($width -le 0 -or $height -le 0) { continue }
+    if ($window.Class -in @('Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'EdgeUiInputTopWndClass')) { continue }
+    if ([NitroDesktop]::PassesInput($window.Handle)) { continue }
+    $fullScreen = $width -ge $screen.Width -and $height -ge $screen.Height
+    if ($fullScreen -or [NitroDesktop]::IsTopmost($window.Handle)) { $window }
+  }
+}
+
+# The first sign-in's screens: WWAHost.exe shows "Microsoft account" over an Explorer Shell_OOBEProxy window. Returns
+# whether any was there.
+function Remove-FirstSignInScreens {
+  $found = $false
+  foreach ($process in @(Get-Process -Name WWAHost -ErrorAction SilentlyContinue)) {
+    Write-Host "Ending WWAHost.exe (pid $($process.Id), window `"$($process.MainWindowTitle)`")"
+    Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    $found = $true
+  }
+  foreach ($window in [NitroDesktop]::Visible() | Where-Object { $_.Class -eq 'Shell_OOBEProxy' }) {
+    Write-Host "Hiding $(Format-Window $window)"
+    [void] [NitroDesktop]::ShowWindow($window.Handle, 0)
+    $found = $true
+  }
+  $found
+}
+
+# Ends them until neither has come back for 3 s, for at most 30 s.
+function Clear-FirstSignIn {
+  $quiet = 0
+  $deadline = (Get-Date).AddSeconds(30)
+  while ($quiet -lt 3 -and (Get-Date) -lt $deadline) {
+    if (Remove-FirstSignInScreens) { $quiet = 0 } else { $quiet++ }
+    Start-Sleep -Seconds 1
+  }
+  Write-Host "First sign-in screens: $(if ($quiet -ge 3) { 'gone' } else { 'still coming back after 30 s' })"
+}
+
+function Wait-DesktopView([int] $seconds) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $deadline -and -not [NitroDesktop]::DesktopViewUp()) {
+    Start-Sleep -Milliseconds 500
+  }
+  [NitroDesktop]::DesktopViewUp()
 }
 
 Show-Session 'Before'
@@ -103,5 +194,41 @@ if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue)) {
   Start-Sleep -Seconds 5
 }
 
+if ($env:GITHUB_ACTIONS -eq 'true') {
+  # The user's "finish setting up your device" and welcome screens, off: they come back at sign-in and after updates.
+  Write-Host 'Turning the first sign-in and welcome screens off for this user'
+  $engagement = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement'
+  New-Item -Path $engagement -Force | Out-Null
+  New-ItemProperty -Path $engagement -Name ScoobeSystemSettingEnabled -Value 0 -PropertyType DWord -Force | Out-Null
+  $content = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+  New-Item -Path $content -Force | Out-Null
+  foreach ($name in @('SubscribedContent-310093Enabled', 'SoftLandingEnabled')) {
+    New-ItemProperty -Path $content -Name $name -Value 0 -PropertyType DWord -Force | Out-Null
+  }
+  Clear-FirstSignIn
+  if (-not (Wait-DesktopView 15)) {
+    # Explorer started its desktop behind the setup screens and did not finish it: a new Explorer does.
+    Write-Host 'Restarting Explorer: its desktop folder view is not up'
+    foreach ($process in @(Get-Process -Name explorer -ErrorAction SilentlyContinue)) {
+      Write-Host "Ending explorer.exe (pid $($process.Id))"
+      Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    }
+    Start-Sleep -Seconds 2
+    # Windows starts the shell again by itself; if it did not, start it.
+    if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue)) {
+      Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe')
+    }
+    Write-Host "Desktop folder view: $(if (Wait-DesktopView 60) { 'up' } else { 'not up after 60 s' })"
+    Clear-FirstSignIn
+  }
+}
+
 Show-Session 'After'
+$covering = @(Get-Covering)
+if ($covering.Count -eq 0) {
+  Write-Host 'Over the screen: nothing (no topmost or full-screen window but the desktop, the taskbar and windows input passes through)'
+} else {
+  Write-Host 'Over the screen:'
+  foreach ($window in $covering) { Write-Host "  $(Format-Window $window)" }
+}
 exit 0

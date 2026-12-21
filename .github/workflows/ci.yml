@@ -658,13 +658,6 @@ jobs:
           Write-Host "Display: $($bounds.Width)x$($bounds.Height)"
           if ($bounds.Width -lt 1920 -or $bounds.Height -lt 1080) { throw "The display is still $($bounds.Width)x$($bounds.Height)." }
 
-      - name: Ready the desktop session
-        # This runner showed a "Windows Setup" window over the screen and no Explorer: the self-test's input, UI
-        # Automation hit-testing and Explorer checks need neither there. The script lists what is on screen before and
-        # after, so a run's log says what the session looked like.
-        shell: pwsh
-        run: ./scripts/windows/desktopSession.ps1
-
       - name: Build Debug windows-example for arm64
         working-directory: apps/windows-example
         run: bun run nitro-ui-windows build --arch arm64
@@ -680,6 +673,15 @@ jobs:
           New-ItemProperty -Path $key -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
           New-ItemProperty -Path $key -Name DumpCount -Value 2 -PropertyType DWord -Force | Out-Null
           New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' -Name DontShowUI -Value 1 -PropertyType DWord -Force | Out-Null
+
+      - name: Ready the desktop session for the Debug self-test
+        # This runner showed a "Windows Setup" window over the screen and no Explorer, and on a later run its user's
+        # first sign-in screens ("Microsoft account") over the screen and no Explorer desktop: the self-test's input, UI
+        # Automation hit-testing and Explorer checks need neither there. The script clears them and lists what is on
+        # screen before and after, so a run's log says what the session looked like. Right before each self-test: a
+        # build takes minutes, in which the sign-in screens could come back.
+        shell: pwsh
+        run: ./scripts/windows/desktopSession.ps1
 
       - name: Run Debug self-test
         id: windows-arm64-debug-self-test
@@ -705,13 +707,14 @@ jobs:
 
       - name: Fail on skipped Debug self-test checks
         # Unlike the windows job: a check skipped because another window covered the app's, or kept it from the front,
-        # is a warning here, since this runner's session may not let the app come to the front (Ready the desktop
-        # session lists what was on screen). A skip for any other reason fails, as there.
+        # or because Explorer's desktop was not up for Linking's Explorer path, is a warning here, since this runner's
+        # session may come up at its first sign-in (Ready the desktop session lists what was on screen and what it
+        # cleared). A skip for any other reason fails, as there.
         run: |
           bun -e '
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
             console.log(`ARM64 Debug self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
-            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground/;
+            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view/;
             const allowed = data.skipped.filter((line) => covered.test(line));
             const other = data.skipped.filter((line) => !covered.test(line));
             if (allowed.length > 0) {
@@ -739,6 +742,10 @@ jobs:
           $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\NitroUIExample.exe'
           New-ItemProperty -Path $key -Name DumpFolder -Value $dumps -PropertyType ExpandString -Force | Out-Null
 
+      - name: Ready the desktop session for the Release self-test
+        shell: pwsh
+        run: ./scripts/windows/desktopSession.ps1
+
       - name: Run Release self-test
         id: windows-arm64-release-self-test
         working-directory: apps/windows-example
@@ -762,13 +769,14 @@ jobs:
 
       - name: Fail on skipped Release self-test checks
         # Unlike the windows job: a check skipped because another window covered the app's, or kept it from the front,
-        # is a warning here, since this runner's session may not let the app come to the front (Ready the desktop
-        # session lists what was on screen). A skip for any other reason fails, as there.
+        # or because Explorer's desktop was not up for Linking's Explorer path, is a warning here, since this runner's
+        # session may come up at its first sign-in (Ready the desktop session lists what was on screen and what it
+        # cleared). A skip for any other reason fails, as there.
         run: |
           bun -e '
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
             console.log(`ARM64 Release self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
-            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground/;
+            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view/;
             const allowed = data.skipped.filter((line) => covered.test(line));
             const other = data.skipped.filter((line) => !covered.test(line));
             if (allowed.length > 0) {
