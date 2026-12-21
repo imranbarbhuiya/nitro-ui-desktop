@@ -18,10 +18,14 @@
 // Prints `SELF_TEST_RESULT:` and a JSON report (also written to NITRO_WINDOWS_SELF_TEST_OUTPUT when set), then exits
 // 0 when every check passed and 2 otherwise. NITRO_WINDOWS_SELF_TEST_SCREENSHOTS=<directory> saves light and dark
 // screenshots rendered in-process.
+//
+// An installed MSIX gets none of its launcher's environment: there, pass these variables as launch arguments,
+// `--nitro-test-env NAME=VALUE` (TestArguments.hpp).
 #include "LayoutRequests.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include "SheetHost.hpp"
+#include "TestArguments.hpp"
 #include "TestServer.hpp"
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
@@ -44,6 +48,7 @@
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
 #include <NitroWindows/AppHost.hpp>
 #include <UIAutomation.h>
+#include <appmodel.h>
 #include <jsi/instrumentation.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
@@ -74,6 +79,7 @@
 #include <thread>
 #include <unordered_set>
 #include <vector>
+#include <winrt/Windows.Storage.h>
 
 namespace {
 
@@ -95,6 +101,7 @@ constexpr uint32_t kLightCard = 0xffffffffu;
 constexpr uint32_t kDarkCard = 0x1e293bffu;
 
 std::wstring env(const wchar_t* name) {
+  nitro_example::applyTestArguments();
   wchar_t buffer[2048];
   const DWORD length = GetEnvironmentVariableW(name, buffer, static_cast<DWORD>(std::size(buffer)));
   return length > 0 && length < std::size(buffer) ? std::wstring(buffer, length) : std::wstring();
@@ -1682,8 +1689,23 @@ private:
            format("title %.0f, paragraph %.0f (numberOfLines 3)", titleLines, paragraphLines));
 
     // Fonts.registerFont with the same bytes under another name, then an unknown name, which throws and changes nothing.
+    // The copy goes next to the executable, or, in an installed MSIX (package identity, a read-only folder), to the
+    // package's LocalState, which the label names by ms-appdata:///local/.
+    UINT32 packageNameLength = 0;
+    const bool packaged = GetCurrentPackageFullName(&packageNameLength, nullptr) != APPMODEL_ERROR_NO_PACKAGE;
+    std::filesystem::path expectedCopies;
+    try {
+      wchar_t module[MAX_PATH];
+      GetModuleFileNameW(nullptr, module, MAX_PATH);
+      expectedCopies = (packaged ? std::filesystem::path(std::wstring(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path()))
+                                 : std::filesystem::path(module).parent_path()) /
+                       L"registered-fonts";
+    } catch (const winrt::hresult_error&) {
+    }
+    const std::wstring expectedScheme = packaged ? L"ms-appdata:///local/registered-fonts/" : L"ms-appx:///registered-fonts/";
     std::string registered = "not run";
     bool registeredApplies = false;
+    bool copyInPlace = false;
     std::string unknown = "did not throw";
     if (abel != nullptr) {
       try {
@@ -1700,8 +1722,13 @@ private:
         auto text = abel->native().text;
         text.Measure({std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()});
         const float width = text.DesiredSize().Width;
-        registeredApplies = now.ends_with(L"#Abel") && now.find(L"registered-fonts/") != std::wstring::npos && width > 20 && width < systemWidth * 0.95;
+        registeredApplies = now.ends_with(L"#Abel") && now.rfind(expectedScheme, 0) == 0 && width > 20 && width < systemWidth * 0.95;
         registered = winrt::to_string(now) + format(", %.1f wide", width);
+        // The file the URI names is in the expected folder, with the font's bytes.
+        const auto copy = expectedCopies / std::filesystem::path(now.substr(expectedScheme.size(), now.rfind(L'#') - expectedScheme.size()));
+        std::error_code sizeError;
+        copyInPlace = !expectedCopies.empty() && HybridFonts::registeredFontsDirectory() == expectedCopies &&
+                      std::filesystem::file_size(copy, sizeError) == bytes.size() && !sizeError;
         try {
           abel->setFont(std::string("nitro-selftest-missing"));
         } catch (const std::exception& error) {
@@ -1715,12 +1742,14 @@ private:
     }
     record("fonts: Fonts.registerFont makes a font available to Text by name; an unknown name throws", registeredApplies && unknown.find("No font named") == 0,
            format("registered family %s; unknown name: %s", registered.c_str(), unknown.c_str()));
+    record(packaged ? "fonts: in an installed MSIX, Fonts.registerFont keeps its copy in the package's LocalState (its own folder is read-only)"
+                    : "fonts: unpackaged, Fonts.registerFont keeps its copy next to the executable",
+           copyInPlace, format("%s; copies in %s (expected %s)", packaged ? "package identity" : "no package identity",
+                               winrt::to_string(HybridFonts::registeredFontsDirectory().wstring()).c_str(), winrt::to_string(expectedCopies.wstring()).c_str()));
 
     // Through the JS bindings (App.tsx, galleryFonts): Text.font refuses names that are paths, and Fonts.registerFont
     // refuses bytes that are not a font without leaving a copy in registered-fonts.
-    wchar_t executable[MAX_PATH];
-    GetModuleFileNameW(nullptr, executable, MAX_PATH);
-    const auto copies = std::filesystem::path(executable).parent_path() / L"registered-fonts";
+    const auto copies = HybridFonts::registeredFontsDirectory();
     const auto countCopies = [copies] {
       std::error_code error;
       size_t count = 0;

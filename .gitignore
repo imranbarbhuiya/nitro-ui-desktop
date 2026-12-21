@@ -5,6 +5,7 @@ build/
 .swiftpm/
 .nitro/
 *.tgz
+**/windows/dist/
 *.tsbuildinfo
 *.xcuserstate
 xcuserdata/

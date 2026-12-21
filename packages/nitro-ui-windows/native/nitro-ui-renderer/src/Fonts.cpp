@@ -2,12 +2,14 @@
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroUIRenderer/HybridFonts.hpp>
 #include <algorithm>
+#include <appmodel.h>
 #include <cwchar>
 #include <dwrite_3.h>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <stdexcept>
+#include <winrt/Windows.Storage.h>
 
 #pragma comment(lib, "dwrite.lib")
 
@@ -26,6 +28,37 @@ std::filesystem::path executableDirectory() {
     path.resize(path.size() * 2);
   }
   return std::filesystem::path(path).parent_path();
+}
+
+/**
+ The package's LocalState folder, which XAML names `ms-appdata:///local/`, when the process has package identity (an
+ installed MSIX, whose own folder is read-only). Empty for an unpackaged app.
+ */
+const std::filesystem::path& localStateFolder() {
+  static const std::filesystem::path folder = [] {
+    UINT32 length = 0;
+    if (GetCurrentPackageFullName(&length, nullptr) == APPMODEL_ERROR_NO_PACKAGE) {
+      return std::filesystem::path();
+    }
+    try {
+      return std::filesystem::path(std::wstring(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path()));
+    } catch (const winrt::hresult_error&) {
+      return std::filesystem::path();
+    }
+  }();
+  return folder;
+}
+
+/** The URI XAML loads a font file by: under LocalState, `ms-appdata:///local/...`; else under the app, `ms-appx:///...`. */
+std::wstring fileUri(const std::filesystem::path& path) {
+  const auto absolute = std::filesystem::absolute(path);
+  if (!localStateFolder().empty()) {
+    const auto relative = absolute.lexically_relative(localStateFolder());
+    if (!relative.empty() && *relative.begin() != L"..") {
+      return L"ms-appdata:///local/" + relative.generic_wstring();
+    }
+  }
+  return L"ms-appx:///" + absolute.lexically_relative(executableDirectory()).generic_wstring();
 }
 
 /** Registered fonts by name, and the faces already read, by file. */
@@ -110,9 +143,8 @@ HybridFonts::Face readFace(const std::filesystem::path& path) {
   if (const auto style = property(DWRITE_FONT_PROPERTY_ID_STYLE); !style.empty()) {
     face.italic = std::wcstol(style.c_str(), nullptr, 10) != DWRITE_FONT_STYLE_NORMAL;
   }
-  // XAML loads a font file from a file URI, with the family to use after the `#`.
-  const auto relative = std::filesystem::absolute(path).lexically_relative(executableDirectory());
-  face.family = L"ms-appx:///" + relative.generic_wstring() + L"#" + family;
+  // XAML loads a font file from an app URI, with the family to use after the `#`.
+  face.family = fileUri(path) + L"#" + family;
   faces()[path] = face;
   return face;
 }
@@ -130,16 +162,20 @@ std::wstring digest(const uint8_t* data, size_t size) {
 
 } // namespace
 
+std::filesystem::path HybridFonts::registeredFontsDirectory() {
+  return (localStateFolder().empty() ? executableDirectory() : localStateFolder()) / L"registered-fonts";
+}
+
 void HybridFonts::registerFont(const std::string& name, const ArrayBuffer& data) {
   const auto* bytes = data.data();
   const size_t size = data.size();
   if (bytes == nullptr || size < 12) {
     throw std::invalid_argument("Fonts.registerFont(\"" + name + "\"): the data is not a TrueType or OpenType font.");
   }
-  // An unpackaged app's XAML loads font files only from under its executable's folder (ms-appx:///): keep a copy
-  // there, named by its contents.
+  // XAML loads font files only from app URIs: keep a copy, named by its contents, under the executable's folder
+  // (ms-appx:///) or, in an installed MSIX, whose folder is read-only, under the package's LocalState (ms-appdata:///).
   std::error_code error;
-  const auto directory = executableDirectory() / L"registered-fonts";
+  const auto directory = registeredFontsDirectory();
   std::filesystem::create_directories(directory, error);
   if (error) {
     throw std::runtime_error("Fonts.registerFont(\"" + name + "\"): cannot create " + directory.string() + ": " + error.message());

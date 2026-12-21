@@ -444,6 +444,29 @@ jobs:
           bun run check:crash-report
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # What an app ships: the Release build (with symbols, as the self-test ran it) with the Windows App Runtime and
+      # the C++ runtime next to it, as a zip and as an MSIX (unsigned here). The windows-packaged job checks them on
+      # another runner, away from this build tree.
+      - name: Package Release windows-example
+        working-directory: apps/windows-example
+        run: |
+          bun run nitro-ui-windows package --skip-build
+          bun run nitro-ui-windows package --skip-build --format msix
+
+      - name: Upload the packaged example
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-example-package
+          path: |
+            apps/windows-example/windows/dist/*.zip
+            apps/windows-example/windows/dist/*.msix
+            apps/windows-example/windows/dist/*-msix/AppxManifest.xml
+          if-no-files-found: error
+          # A re-run of the job replaces it.
+          overwrite: true
+          compression-level: 0
+          retention-days: 7
+
       - name: Upload self-test results, screenshots and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -471,6 +494,47 @@ jobs:
             apps/windows-example/windows/build/*/NitroUIExample.pdb
           if-no-files-found: ignore
           retention-days: 7
+
+  windows-packaged:
+    name: Run the packaged Windows example on a separate runner
+    # The packages the windows job made, unzipped and run on another runner, away from the build tree: nothing is built
+    # here, only Bun and the check script. GitHub's Windows images come with the Windows App Runtime 2.x installed
+    # (with Visual Studio's Windows App SDK support; their software lists do not name it), so this cannot show the app
+    # on a PC without it. What shows that it does not use the installed runtime are the check's hard checks: the host
+    # reports runtime=self-contained (it calls the bootstrapper only for runtime=installed), and the runtime, WinUI and
+    # every Visual C++ runtime DLL it loads come from the unzipped folder, none from WindowsApps or SystemApps. Like the
+    # windows job, a GitHub-hosted runner, so fork pull requests run here too.
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: List the Windows App Runtime packages installed on this runner
+        shell: powershell
+        run: |
+          Get-AppxPackage -AllUsers | Where-Object { $_.Name -like '*WinAppRuntime*' -or $_.Name -like 'Microsoft.WindowsAppRuntime*' } | Sort-Object Name, Architecture | Format-Table Name, Version, Architecture -AutoSize | Out-String -Width 200
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/windows-example
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Download the packaged example
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-example-package
+          path: apps/windows-example/windows/dist
+
+      - name: Check the packaged app runs self-contained
+        working-directory: apps/windows-example
+        timeout-minutes: 5
+        run: bun scripts/checkPackage.ts
 
   consumer-tarballs:
     name: Pack tarballs and build fresh create-nitro-ui@0.6.1 app

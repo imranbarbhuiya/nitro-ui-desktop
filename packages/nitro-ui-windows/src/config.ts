@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { displayPath, isMissingFile } from '#tooling/files'
+import { isPublisher, PUBLISHER_FORMAT } from './distinguishedName'
 import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
 /** The oldest Windows the template supports: Windows 10 2004 (build 19041), the Windows App SDK's own minimum for WinUI 3. */
@@ -75,7 +76,7 @@ export const windowsConfigSchema = z.strictObject({
     'appId must be 3 to 50 letters, digits, dots, or hyphens (e.g. com.example.myapp)',
   ),
   /** Publisher distinguished name, such as `CN=Example`. Must match the signing certificate's subject when packaging. */
-  publisher: z.string().regex(/^CN=[^,]+(?:,\s*[A-Za-z]+=[^,]+)*$/, 'publisher must be a distinguished name such as "CN=Example"'),
+  publisher: z.string().refine(isPublisher, PUBLISHER_FORMAT),
   /** App version, padded to four parts (`1.0.0` → `1.0.0.0`). */
   version: z.string().default('1.0.0.0').superRefine((value, ctx) => {
     if (fourPartVersion(value) === undefined) {

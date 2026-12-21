@@ -12,7 +12,7 @@ const usage = `Usage: nitro-ui-windows <command> [options]
 
 Beta: Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION}. Apps run in a WinUI 3 window; PARITY.md lists what works,
 and a class that is not there yet throws "not implemented on Windows yet".
-Running an app needs the Windows App Runtime ${WINDOWS_APP_SDK_VERSION.split('.').slice(0, 2).join('.')} (x64) installed.
+Running a dev build needs the Windows App Runtime ${WINDOWS_APP_SDK_VERSION.split('.').slice(0, 2).join('.')} (x64) installed; \`package\` makes builds that carry their own.
 
 Commands:
   doctor
@@ -37,6 +37,16 @@ Commands:
       always run their own bundle, so --server goes with Debug runs that launch the app only.
       --attach stays attached, streaming .nitro/windows/logs/<config>.log, and exits with the app's exit code.
       Also takes build's --arch and --jobs.
+  package [--format zip|msix|folder] [--skip-build] [--cert <file.pfx> | --cert-thumbprint <sha1> | --test-cert]
+          [--timestamp-url <url>] [--jobs <n>]
+      Build Release and lay it out with the Windows App Runtime and the C++ runtime next to the exe, so it runs on a
+      PC without either installed, in windows/dist/: a zip (default) of that folder, an MSIX, or only the folder.
+      --cert-thumbprint signs with a certificate in the user's store (the choice for CI); --cert with a .pfx, imported
+      into the user's store for the signing and removed after (its password in NITRO_WINDOWS_CERT_PASSWORD, never on a
+      command line); --test-cert with a self-signed certificate for "publisher" it creates in the user's store.
+      Signs the exe of a zip or folder, and the .msix (Windows installs only a signed MSIX, whose "publisher" must be
+      the certificate's subject). --timestamp-url keeps the signature valid after the certificate expires.
+      --skip-build packages the last Release build, if this nitro-ui-windows built it from the current config.
   create
       Coming in a later release.
 
@@ -59,6 +69,7 @@ export const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   build: ['release', 'clean', 'symbols', ...BUILD_OPTIONS],
   run: RUN_OPTIONS,
   windows: RUN_OPTIONS,
+  package: ['root', 'format', 'skip-build', 'cert', 'cert-thumbprint', 'test-cert', 'timestamp-url', 'jobs'],
   create: [],
   start: ['root', 'port'],
 }
@@ -98,6 +109,11 @@ try {
       server: { type: 'string' },
       'no-dev-server': { type: 'boolean', default: false },
       port: { type: 'string' },
+      format: { type: 'string' },
+      cert: { type: 'string' },
+      'cert-thumbprint': { type: 'string' },
+      'test-cert': { type: 'boolean', default: false },
+      'timestamp-url': { type: 'string' },
       verbose: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
@@ -174,6 +190,20 @@ try {
           serverURL: values.server,
           noDevServer: values['no-dev-server'],
           appArgs: passthroughArgs,
+          verbose: verbose,
+        })
+        break
+      }
+      case 'package': {
+        const { packageWindows, parsePackageFormat } = await import('./packaging')
+        const { parseSigning } = await import('./signing')
+        await packageWindows({
+          root: root,
+          format: parsePackageFormat(values.format),
+          skipBuild: values['skip-build'],
+          signing: parseSigning({ cert: values.cert === undefined ? undefined : resolve(values.cert), certThumbprint: values['cert-thumbprint'], testCert: values['test-cert'] }),
+          timestampUrl: values['timestamp-url'],
+          jobs: parseJobs(values.jobs),
           verbose: verbose,
         })
         break

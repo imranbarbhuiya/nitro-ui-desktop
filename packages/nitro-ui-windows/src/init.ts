@@ -25,9 +25,10 @@ export const WINDOWS_SCRIPTS = {
   'windows': 'nitro-ui-windows run',
   'windows:start': 'nitro-ui-windows start',
   'windows:build': 'nitro-ui-windows build',
+  'windows:package': 'nitro-ui-windows package',
 }
 
-export const WINDOWS_GITIGNORE_ENTRIES = ['.nitro/windows/', 'windows/build/']
+export const WINDOWS_GITIGNORE_ENTRIES = ['.nitro/windows/', 'windows/build/', 'windows/dist/']
 
 export const APP_MANIFEST_PATH = 'windows/app.manifest'
 

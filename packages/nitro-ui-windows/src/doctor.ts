@@ -1,6 +1,6 @@
 import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { release, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { fileExists } from '#tooling/files'
 import { runCapture } from '#tooling/run'
 import {
@@ -22,6 +22,7 @@ import {
   VS_CPP_COMPONENT,
   windowsKitsRoot,
 } from './toolchain'
+import { crtDirectory, visualStudioRedistDirectory } from './vcRedist'
 import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
 export const MINIMUM_BUN = '1.4.4'
@@ -73,12 +74,44 @@ export function checkWindowsAppRuntime(
   const newest = x64.map((item) => item.version).sort((a, b) => compareVersions(b, a))[0]
   const fix = `Install the Windows App SDK ${sdkVersion} runtime (x64) from https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads.`
   if (newest === undefined) {
-    return { name: 'Windows App SDK runtime', status: 'warn', detail: `${name} (x64) is not installed; apps can't start their window without it`, fix: fix }
+    return {
+      name: 'Windows App SDK runtime',
+      status: 'warn',
+      detail: `${name} (x64) is not installed; dev builds can't start their window without it (packaged apps carry their own)`,
+      fix: fix,
+    }
   }
   if (compareVersions(newest, sdkVersion) < 0) {
     return { name: 'Windows App SDK runtime', status: 'warn', detail: `${name} ${newest} is older than ${sdkVersion}`, fix: fix }
   }
   return { name: 'Windows App SDK runtime', status: 'pass', detail: `${name} ${newest} (x64)` }
+}
+
+/** The Windows SDK tools `package` runs, from the SDK's x64 bin folder. */
+export const PACKAGING_TOOLS = ['makeappx.exe', 'makepri.exe', 'mt.exe', 'signtool.exe'] as const
+
+export function checkPackagingTools(binDirectory: string | undefined, present: readonly string[]): CheckResult {
+  const missing = PACKAGING_TOOLS.filter((tool) => present.includes(tool) === false)
+  if (binDirectory === undefined || missing.length > 0) {
+    return {
+      name: 'Packaging tools',
+      status: 'warn',
+      detail: binDirectory === undefined ? 'no Windows SDK to take them from' : `${missing.join(', ')} not in ${binDirectory}`,
+      fix: '`nitro-ui-windows package` needs them. Install the Windows SDK with "Windows SDK Signing Tools for Desktop Apps" and "Windows App Certification Kit".',
+    }
+  }
+  return { name: 'Packaging tools', status: 'pass', detail: `${PACKAGING_TOOLS.join(', ')} (${binDirectory})` }
+}
+
+/** The C++ runtime DLLs `package` puts next to the app, from Visual Studio's redist folder. */
+export function checkCrtRedist(redistDirectory: string | undefined, crt: string | undefined): CheckResult {
+  if (crt !== undefined) return { name: 'C++ runtime redist', status: 'pass', detail: crt }
+  return {
+    name: 'C++ runtime redist',
+    status: 'warn',
+    detail: redistDirectory === undefined ? 'no VC\\Redist\\MSVC folder in Visual Studio' : `no Microsoft.VC*.CRT folder in ${win32.join(redistDirectory, 'x64')}`,
+    fix: '`nitro-ui-windows package` copies the C++ runtime DLLs from it. Add "C++ x64/x86 build tools" (with its redistributables) in the Visual Studio Installer.',
+  }
 }
 
 export function checkClang(name: string, output: string | undefined, path: string): CheckResult {
@@ -245,6 +278,8 @@ export async function runDoctorChecks(root: string): Promise<CheckResult[]> {
         ? { name: 'lld-link', status: 'pass', detail: lld }
         : { name: 'lld-link', status: 'fail', detail: `not found at ${lld}`, fix: `Add "C++ Clang Compiler for Windows" (${VS_CLANG_COMPONENT}) in the Visual Studio Installer.` },
     )
+    const redist = await visualStudioRedistDirectory(visualStudio.installationPath)
+    checks.push(checkCrtRedist(redist, redist === undefined ? undefined : await crtDirectory(redist)))
   }
 
   // CMake and Ninja from PATH, then the copies Visual Studio's "C++ CMake tools" component installs.
@@ -261,7 +296,12 @@ export async function runDoctorChecks(root: string): Promise<CheckResult[]> {
   checks.push(checkPython(python === undefined ? undefined : await versionOutput([python, '--version']), python))
 
   const kitsRoot = await windowsKitsRoot()
-  checks.push(checkWindowsSdk(await installedWindowsSdks(kitsRoot), kitsRoot))
+  const sdks = await installedWindowsSdks(kitsRoot)
+  checks.push(checkWindowsSdk(sdks, kitsRoot))
+  const sdkBin = sdks[0] === undefined ? undefined : join(kitsRoot, 'bin', sdks[0], 'x64')
+  const sdkTools: string[] = []
+  for (const tool of PACKAGING_TOOLS) if (sdkBin !== undefined && (await fileExists(join(sdkBin, tool)))) sdkTools.push(tool)
+  checks.push(checkPackagingTools(sdkBin, sdkTools))
 
   const runtimes = (await versionOutput([
     'powershell.exe',
