@@ -43,6 +43,9 @@ public:
     /** Drawn in the theme's text color (a one-color image), and the color of its most opaque pixel, `0xRRGGBB`. */
     bool tinted = false;
     uint32_t color = 0;
+    /** The theme's text color one-color icons are drawn in, `0xAARRGGBB`, and whether the app's theme resources gave it. */
+    uint32_t textColor = 0;
+    bool textColorFromTheme = false;
   };
   std::vector<TabItemForTesting> tabItemsForTesting();
   /** Selects a tab as the user would (fires the tab-selected listeners). For tests and UIA. */

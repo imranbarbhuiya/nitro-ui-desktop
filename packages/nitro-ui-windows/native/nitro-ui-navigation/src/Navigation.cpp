@@ -235,7 +235,66 @@ bool oneColor(const renderer::images::Pixels& pixels) {
  theme's text color (WinUI's TextFillColorPrimary), as iOS tints a template image with the tab's color; any other in its
  own colors.
  */
-controls::IconElement tabIconElement(const HybridNavigationScreen::TabIcon& icon, bool tint) {
+/** `key`'s Color in `dictionary`'s theme dictionary `theme`, or in a dictionary merged into it (WinUI's XamlControlsResources). */
+std::optional<winrt::Windows::UI::Color> themeColor(const mux::ResourceDictionary& dictionary, const winrt::hstring& theme, const winrt::hstring& key, int depth = 0) {
+  if (dictionary == nullptr || depth > 8) {
+    return std::nullopt;
+  }
+  const auto themes = dictionary.ThemeDictionaries();
+  if (const auto found = themes.TryLookup(winrt::box_value(theme)).try_as<mux::ResourceDictionary>()) {
+    if (const auto value = found.TryLookup(winrt::box_value(key))) {
+      if (const auto color = value.try_as<winrt::Windows::UI::Color>()) {
+        return *color;
+      }
+      if (const auto brush = value.try_as<mux::Media::SolidColorBrush>()) {
+        return brush.Color();
+      }
+    }
+  }
+  for (const auto& merged : dictionary.MergedDictionaries()) {
+    if (const auto color = themeColor(merged, theme, key, depth + 1)) {
+      return color;
+    }
+  }
+  return std::nullopt;
+}
+
+/**
+ The color a tab's title is drawn in: the theme's TextFillColorPrimary (in high contrast, which it maps to the system's
+ window text color), as `element` is themed; WinUI's values if the app's resources do not have it.
+ */
+winrt::Windows::UI::Color tabTextColor(const mux::FrameworkElement& element, bool* fromTheme = nullptr) {
+  const bool dark = element != nullptr ? element.ActualTheme() == mux::ElementTheme::Dark : renderer::WinContext::isDark();
+  bool highContrast = false;
+  try {
+    highContrast = winrt::Windows::UI::ViewManagement::AccessibilitySettings().HighContrast();
+  } catch (const winrt::hresult_error&) {
+  }
+  try {
+    // The app's resources resolve the theme's own value (high contrast's too) when their theme is the bar's.
+    const auto resources = mux::Application::Current().Resources();
+    const bool appDark = mux::Application::Current().RequestedTheme() == mux::ApplicationTheme::Dark;
+    if (highContrast || appDark == dark) {
+      if (const auto brush = resources.TryLookup(winrt::box_value(L"TextFillColorPrimaryBrush")).try_as<mux::Media::SolidColorBrush>()) {
+        if (fromTheme != nullptr) {
+          *fromTheme = true;
+        }
+        return brush.Color();
+      }
+    }
+    const winrt::hstring theme = highContrast ? L"HighContrast" : dark ? L"Dark" : L"Light";
+    if (const auto color = themeColor(resources, theme, L"TextFillColorPrimary")) {
+      if (fromTheme != nullptr) {
+        *fromTheme = true;
+      }
+      return *color;
+    }
+  } catch (const winrt::hresult_error&) {
+  }
+  return dark ? winrt::Windows::UI::Color{0xFF, 0xFF, 0xFF, 0xFF} : winrt::Windows::UI::Color{0xE4, 0x00, 0x00, 0x00};
+}
+
+controls::IconElement tabIconElement(const HybridNavigationScreen::TabIcon& icon, std::optional<winrt::Windows::UI::Color> tint) {
   namespace imaging = mux::Media::Imaging;
   const auto& pixels = *icon.pixels;
   imaging::WriteableBitmap bitmap(static_cast<int32_t>(pixels.width), static_cast<int32_t>(pixels.height));
@@ -244,18 +303,14 @@ controls::IconElement tabIconElement(const HybridNavigationScreen::TabIcon& icon
     throw std::runtime_error("The bitmap for the tab icon is smaller than the image.");
   }
   std::memcpy(buffer.data(), pixels.data.data(), pixels.data.size());
-  if (tint) {
-    // Its alpha kept, in the text color (light: black at 0xE4, dark: white), premultiplied.
-    const bool dark = renderer::WinContext::isDark();
-    const int textAlpha = dark ? 0xFF : 0xE4;
-    const int text = dark ? 0xFF : 0x00;
+  if (tint.has_value()) {
+    // Its alpha kept, in the text color (and its alpha), premultiplied; the bitmap is BGRA.
     auto* out = buffer.data();
     for (size_t at = 0; at + 3 < pixels.data.size(); at += 4) {
-      const int alpha = pixels.data[at + 3] * textAlpha / 255;
-      const auto channel = static_cast<uint8_t>(text * alpha / 255);
-      out[at] = channel;
-      out[at + 1] = channel;
-      out[at + 2] = channel;
+      const int alpha = pixels.data[at + 3] * tint->A / 255;
+      out[at] = static_cast<uint8_t>(tint->B * alpha / 255);
+      out[at + 1] = static_cast<uint8_t>(tint->G * alpha / 255);
+      out[at + 2] = static_cast<uint8_t>(tint->R * alpha / 255);
       out[at + 3] = static_cast<uint8_t>(alpha);
     }
   }
@@ -423,7 +478,8 @@ void HybridNavigationTabs::rebuildItems() {
     if (state.iconShown[index] != pixels) {
       try {
         const bool tint = icon.has_value() && oneColor(*icon->pixels);
-        items.GetAt(static_cast<uint32_t>(index)).Icon(icon.has_value() ? tabIconElement(*icon, tint) : controls::IconElement{nullptr});
+        const auto color = tint ? std::optional(tabTextColor(state.bar)) : std::nullopt;
+        items.GetAt(static_cast<uint32_t>(index)).Icon(icon.has_value() ? tabIconElement(*icon, color) : controls::IconElement{nullptr});
         state.iconShown[index] = pixels;
         state.iconTinted[index] = tint;
       } catch (...) {
@@ -470,6 +526,8 @@ std::vector<HybridNavigationTabs::TabItemForTesting> HybridNavigationTabs::tabIt
     if (const auto icon = item.Icon().try_as<controls::ImageIcon>()) {
       entry.icon = true;
       entry.tinted = result.size() < state.iconTinted.size() && state.iconTinted[result.size()];
+      const auto text = tabTextColor(state.bar, &entry.textColorFromTheme);
+      entry.textColor = (static_cast<uint32_t>(text.A) << 24) | (static_cast<uint32_t>(text.R) << 16) | (static_cast<uint32_t>(text.G) << 8) | text.B;
       entry.width = icon.ActualWidth();
       entry.height = icon.ActualHeight();
       if (const auto bitmap = icon.Source().try_as<mux::Media::Imaging::WriteableBitmap>()) {

@@ -3973,9 +3973,14 @@ private:
           const auto oneColor = actInJs("stackTabIcon", {2});
           waitUntil([] { const auto item = tabItem("Stack"); return item.has_value() && item->icon && item->tinted && closeTo(item->height, 16); }, [this, done, oneColor](bool met) {
             const auto stack = tabItem("Stack");
+            // The theme's TextFillColorPrimary, read from the app's theme resources: white in dark, black (at 0xE4) in light.
             const uint32_t expected = WinContext::isDark() ? 0xFFFFFFu : 0x000000u;
-            record("tabs: a one-color tabBarImage is drawn in the theme's text color", oneColor.empty() && met && stack.has_value() && stack->color == expected,
-                   (oneColor.empty() ? "" : oneColor + "; ") + "Stack: " + tabItemText(stack) + format(" (the text color #%06X)", expected) + waited(met));
+            const bool fromTheme = stack.has_value() && stack->textColorFromTheme && (stack->textColor & 0xFFFFFFu) == expected;
+            record("tabs: a one-color tabBarImage is drawn in the theme's text color", oneColor.empty() && met && stack.has_value() && stack->color == expected && fromTheme,
+                   (oneColor.empty() ? "" : oneColor + "; ") + "Stack: " + tabItemText(stack) +
+                       format(" (the text color #%06X; the theme's TextFillColorPrimary #%08X, %s)", expected, stack.has_value() ? stack->textColor : 0,
+                              stack.has_value() && stack->textColorFromTheme ? "from the theme resources" : "NOT found in the theme resources") +
+                       waited(met));
             screenshot(WinContext::isDark() ? L"tab-icon-one-color-dark.png" : L"tab-icon-one-color-light.png", [this, done] {
               const auto cleared = actInJs("stackTabIcon", {0});
               waitUntil([] { const auto item = tabItem("Stack"); return item.has_value() && !item->icon; }, [this, done, cleared](bool met) {
