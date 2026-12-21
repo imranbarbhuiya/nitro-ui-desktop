@@ -6,7 +6,7 @@ Out-of-tree native Windows target and CLI for NitroUI `0.6.1` apps. It builds yo
 
 What works today:
 
-- **Views**: `View` (background, border, corner radius, clipping, opacity, transforms), `MaskedView`, `Text` (with imported `.ttf` and `.otf` fonts, `Fonts.registerFont` and `lineCount`), `Image` (see **Images**).
+- **Views**: `View` (background, border, corner radius, clipping, opacity, transforms, box shadows: outset and inset, with blur, spread and offset), `MaskedView`, `Text` (with imported `.ttf` and `.otf` fonts, `Fonts.registerFont` and `lineCount`), `Image` (see **Images**).
 - **Scrolling**: `ScrollView` on a WinUI `ScrollViewer`, vertical and horizontal, with `onScroll` every frame. Mouse wheel, precision touchpad, touch, and Page Up/Down and arrow keys once focused; the Scroll pattern in UI Automation. Indicators can be hidden; WinUI has no overscroll bounce. `List` is virtualized: only the rows in and near view have cells, recycled by row type, with self-sizing rows that keep the rows in view in place, anchors, content padding, animated snapshot changes, and refresh by F5 or a touch pull. Content longer than 16,777,216 points is reported as an error: WinUI keeps positions in 32-bit floats.
 - **Text input**: `TextInput` on a WinUI `TextBox`, single-line or multiline, with placeholder, selection, focus and blur, `onBeforeTextChange` filters, and `setText` that leaves an IME composition alone. UI Automation sees an Edit with the Value and Text patterns, named by its placeholder. `Keyboard.dismiss` ends editing.
 - **Layout**: Starlight. NitroUI points are WinUI DIPs: the window lays out again when it is resized or moved to a display with another scale.

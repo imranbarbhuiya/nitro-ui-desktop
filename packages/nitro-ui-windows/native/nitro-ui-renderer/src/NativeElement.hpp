@@ -34,6 +34,10 @@ struct NativeElement {
   std::shared_ptr<GestureTracker> gestures;
   /** Subclass state that holds XAML (a tab bar, image loads), released with the rest on the UI thread. */
   std::shared_ptr<void> extension;
+  /** What `clipsToBounds` clips: `element` unless set (a container with box shadows clips its content panel). */
+  mux::UIElement clipped{nullptr};
+  /** A container's box shadows and the content panel under them (ContainerView.cpp), released with the rest. */
+  std::shared_ptr<void> shadows;
 };
 
 /**

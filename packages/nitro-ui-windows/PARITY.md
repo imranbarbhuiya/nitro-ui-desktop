@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 262 `works`, 31 `Windows equivalent`, 0 `missing`, 14 `partial`, 18 `no-op by design`.
+Totals: 264 `works`, 30 `Windows equivalent`, 0 `missing`, 13 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -214,14 +214,14 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 | `Appearance` | `getColorScheme()` | `works` | Returns `'light'` or `'dark'` |
 | `Appearance` | `addOnColorSchemeChangedListener()` | `works` | Emits after the app theme changed, on the UI thread |
 | `Appearance` | `setColorScheme()` | `works` | Sets `RequestedTheme` on every window (`light`, `dark`, or `auto` for the system setting) |
-| `Application` | `static supportsShadows` | `Windows equivalent` | Returns `false` |
+| `Application` | `static supportsShadows` | `works` | `true`, as on iOS: box shadows and image drop shadows both draw |
 | `Application` | `static createView()` | `works` | Creates a `ContainerView` |
 | `Application` | `static createTextInput()` | `works` | Creates a single-line or multiline `HybridTextInput` (a WinUI `TextBox`) |
 | `Application` | `static registerRoot()` | `works` | The host launches the root scene after the bundle ran |
 | `Application` | `static reloadRuntime()` | `works` | After the call returns, the host destroys the runtime and its root window and, once the old views released their XAML, runs the bundle again; more calls before then are the same reload, and none runs once the window closed. The new window takes the old one's frame (also when snapped) and its maximized or minimized state (a minimized one is not activated); the theme override and test scale start over. Known limit: a snapped window comes back at its snapped frame but as a normal window, so restoring it (dragging it off the edge) keeps that size instead of the size it had before it was snapped |
 | `ContainerView` | `constructor` | `works` | `NitroPanel` (a WinUI `Grid` subclass) placing children at their Starlight frames |
 | `ContainerView` | `setBackgroundGradient()` | `works` | WinUI `LinearGradientBrush` |
-| `ContainerView` | `setBoxShadows()` | `partial` | An empty list works; shadows throw |
+| `ContainerView` | `setBoxShadows()` | `works` | As iOS draws them: each shadow's offset, blur (a Gaussian of half the blur radius), spread, color and `inset`, the first one frontmost; rounded and per-corner masked corners (the shadow's radius grows with its spread by iOS's formula), the border included; an outset shadow shows only outside the view (none under a translucent fill), sits behind it and is not clipped by its `overflow: 'hidden'`; an inset one sits over the fill and under the children. Drawn with Direct2D into bitmaps shown by XAML `Image`s, again only when the shadows, size, corners, border or display scale change; the first shadow moves the view's children, fill, border and clip into an inner panel, which stays after the list is emptied |
 | `Fonts` | `static registerFont()` | `Windows equivalent` | Checks the data is a TrueType or OpenType font with DirectWrite (throws otherwise) and keeps a copy, named by its contents, in a `registered-fonts` folder: in an installed MSIX, in the package's LocalState (`ms-appdata:///local/`), as its own folder is read-only; unpackaged, next to the executable (`ms-appx:///`), as XAML loads an unpackaged app's font files only from under its own folder. Throws when that folder cannot be created (as in an app unpacked where the user cannot write), and when the font's family name has a `,`, `#`, `"` or control character (XAML's `FontFamily` source has no escapes for them); data that is refused leaves no copy |
 | `GestureRecognizer` | `numberOfTouches` | `works` | Contacts down in the current sequence: the finger count for touch, 1 for a mouse or pen, 0 between sequences |
 | `GestureRecognizer` | `isEnabled` | `works` | A disabled recognizer does not begin or fire; checked when it would, so one that already began runs to its end |

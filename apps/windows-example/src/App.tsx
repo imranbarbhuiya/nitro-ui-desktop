@@ -14,13 +14,14 @@ import { MotionScreen } from './MotionScreen'
 import { NestingScreen } from './NestingScreen'
 import { probeActions, probeState } from './probeState'
 import { ScrollScreen } from './ScrollScreen'
+import { ShadowsScreen } from './ShadowsScreen'
 import { SplitExample } from './SplitExample'
 import { StackExample } from './StackExample'
 import { useExampleTheme } from './theme'
 
 const Tab = createBottomTabNavigator()
 
-/** The Counter screen, a Gallery screen with an image and a glass card, the Scroll, Input, Gestures, Motion, Nesting and Images screens, a stack navigator, a split navigator, a list and the dev loop's probe. */
+/** The Counter screen, a Gallery screen with an image and a glass card, the Scroll, Input, Gestures, Motion, Nesting, Images and Shadows screens, a stack navigator, a split navigator, a list and the dev loop's probe. */
 export function App() {
   return (
     <NavigationContainer>
@@ -33,6 +34,7 @@ export function App() {
         <Tab.Screen name="Motion" component={MotionScreen} />
         <Tab.Screen name="Nesting" component={NestingScreen} />
         <Tab.Screen name="Images" component={ImagesScreen} />
+        <Tab.Screen name="Shadows" component={ShadowsScreen} />
         <Tab.Screen name="Stack" component={StackExample} />
         <Tab.Screen name="Split" component={SplitExample} />
         <Tab.Screen name="List" component={ListExample} />

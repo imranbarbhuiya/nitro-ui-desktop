@@ -217,6 +217,7 @@ ListCellView::~ListCellView() {
 }
 
 void ListCellView::frameChanged() {
+  HybridContainerView::frameChanged();
   const double previousWidth = seenWidth;
   const double previousHeight = seenHeight;
   seenWidth = frame().width;

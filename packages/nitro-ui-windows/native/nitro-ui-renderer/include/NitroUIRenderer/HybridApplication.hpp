@@ -20,8 +20,9 @@ public:
   static std::shared_ptr<HybridTextInputSpec> createTextInput(bool multiline);
   static void registerRoot(const RootCallback& onSceneCreated);
   static void reloadRuntime();
+  /** Box shadows (`ContainerView.setBoxShadows`) and image drop shadows (`ImageView.setDropShadows`) both draw here. */
   static bool getSupportsShadows() {
-    return false;
+    return true;
   }
 
   /**

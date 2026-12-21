@@ -171,6 +171,8 @@ protected:
   /** A child's frame changed: the panels that arrange children measure and arrange again. */
   virtual void childLayoutChanged();
   void updateBackground();
+  /** The corner radius the surface draws with: the requested one, capped for the view's size and border. */
+  double effectiveCornerRadius() const;
 
   std::unique_ptr<NativeElement> _native;
 
@@ -180,6 +182,8 @@ private:
   void updateCenterPoint();
   /** The corner radius on the surface, and on a scroll view's border overlay. */
   void applyCornerRadius();
+  /** Applies `clipsToBounds` at the current size to the element it clips. */
+  void applyClip();
   /** Removes this view from its parent, if it has one. */
   void detachFromParent();
   void updateHitTesting();

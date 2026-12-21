@@ -3,6 +3,7 @@
 #include "NitroPanel.g.h"
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 namespace margelo::nitro::renderer {
 class WinView;
@@ -29,6 +30,19 @@ struct NitroPanel : NitroPanelT<NitroPanel> {
   bool hidesChildrenFromAutomation = false;
   /** A list row: a UI Automation list item named after the text in it, with its position (AutomationProperties). */
   bool listItem = false;
+  /**
+   The panel inside a container that has box shadows (ContainerView.cpp), which holds its children: the outer panel
+   keeps the view's automation peer, so this one is never a button or a list item of its own.
+   */
+  bool content = false;
+  /** An element besides the view's children: arranged at `rect`, or over the panel's whole size when `fills`. */
+  struct Layer {
+    winrt::Microsoft::UI::Xaml::UIElement element{nullptr};
+    bool fills = true;
+    winrt::Windows::Foundation::Rect rect{};
+  };
+  /** Box shadow images and a container's content panel (ContainerView.cpp), measured and arranged after the children. */
+  std::vector<Layer> layers;
   bool arrangesChild(size_t index) const {
     return arranges == Children::All || (arranges == Children::FirstOnly) == (index == 0);
   }
