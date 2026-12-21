@@ -348,7 +348,7 @@ jobs:
         run: |
           bun -e '
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-            // The glass blur check's skip where acrylic draws its fallback (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK, set for
+            // The skip of the glass blur check where acrylic draws its fallback (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK, set for
             // this job) is expected here: that skip, by its name and reason, and no other.
             const acrylic = /^glass: the material shows what is behind it blurred: the stripes. edges under the card are gradients, not steps: the acrylic draws its solid fallback color: /;
             for (const line of data.skipped.filter((line) => acrylic.test(line))) console.log("::notice::" + line);
@@ -427,7 +427,7 @@ jobs:
         run: |
           bun -e '
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-            // The glass blur check's skip where acrylic draws its fallback (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK, set for
+            // The skip of the glass blur check where acrylic draws its fallback (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK, set for
             // this job) is expected here: that skip, by its name and reason, and no other.
             const acrylic = /^glass: the material shows what is behind it blurred: the stripes. edges under the card are gradients, not steps: the acrylic draws its solid fallback color: /;
             for (const line of data.skipped.filter((line) => acrylic.test(line))) console.log("::notice::" + line);
@@ -737,7 +737,7 @@ jobs:
         run: |
           bun -e '
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-            // The glass blur check's skip where acrylic draws its fallback (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK, set for
+            // The skip of the glass blur check where acrylic draws its fallback (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK, set for
             // this job) is expected here: that skip, by its name and reason, and no other.
             const acrylic = /^glass: the material shows what is behind it blurred: the stripes. edges under the card are gradients, not steps: the acrylic draws its solid fallback color: /;
             for (const line of data.skipped.filter((line) => acrylic.test(line))) console.log("::notice::" + line);
@@ -812,7 +812,7 @@ jobs:
         run: |
           bun -e '
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-            // The glass blur check's skip where acrylic draws its fallback (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK, set for
+            // The skip of the glass blur check where acrylic draws its fallback (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK, set for
             // this job) is expected here: that skip, by its name and reason, and no other.
             const acrylic = /^glass: the material shows what is behind it blurred: the stripes. edges under the card are gradients, not steps: the acrylic draws its solid fallback color: /;
             for (const line of data.skipped.filter((line) => acrylic.test(line))) console.log("::notice::" + line);
