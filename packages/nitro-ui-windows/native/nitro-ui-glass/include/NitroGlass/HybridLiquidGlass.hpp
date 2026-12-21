@@ -3,12 +3,15 @@
 
 namespace margelo::nitro::glass {
 
-/** Windows has no liquid glass material: `isSupported` is false, so apps take their non-glass path. */
+/**
+ Glass views draw an acrylic material on Windows (HybridNativeLiquidGlassView), so `isSupported` is true and apps take
+ their glass path. With transparency effects off, the material is its solid fallback color.
+ */
 class HybridLiquidGlass final : public HybridLiquidGlassStub {
 public:
   HybridLiquidGlass() = delete;
   static bool getIsSupported() {
-    return false;
+    return true;
   }
 };
 

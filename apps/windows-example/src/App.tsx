@@ -60,7 +60,7 @@ export function App() {
 }
 
 /**
- * An SVG image, a Liquid Glass card (a plain rounded card where glass is unsupported, as on Windows), a label in a
+ * An SVG image, a Liquid Glass card over stripes (acrylic on Windows; a plain rounded card where glass is unsupported), a label in a
  * bundled font and a paragraph cut at three lines, which the self-test checks render.
  */
 /** The gradient the Gallery's masked views show through a pill and through text. */
@@ -75,6 +75,11 @@ const maskGradient = {
 const notFontNames = ['..\\..\\nitro-selftest', 'C:\\nitro-selftest', '\\\\nitro-selftest.invalid\\share\\font', 'fonts/nitro-selftest', '..', 'Abel,nitro-selftest', 'Abel#nitro-selftest']
 /** A name too long for a path: no font has it (and looking for one must not throw a file system error). */
 const longFontName = 'n'.repeat(5000)
+
+/** What the Gallery's glass card can show, by the index the self-test's probe actions take. */
+const glassEffects = ['regular', 'clear', 'none'] as const
+const glassSchemes = ['system', 'light', 'dark'] as const
+const glassStripes = ['#ef4444', '#f59e0b', '#22c55e', '#06b6d4', '#2563eb', '#9333ea', '#ec4899']
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -116,6 +121,20 @@ function GalleryScreen() {
       delete probeActions.galleryFonts
     }
   }, [])
+  const [glass, setGlass] = useState({ effect: 0, tinted: false, scheme: 0, animated: true })
+  useEffect(() => {
+    // For the self-test: the glass card's effect, tint, color scheme and animation.
+    probeActions.glassEffect = (index = 0) => setGlass((current) => ({ ...current, effect: index }))
+    probeActions.glassTint = (on = 1) => setGlass((current) => ({ ...current, tinted: on !== 0 }))
+    probeActions.glassScheme = (index = 0) => setGlass((current) => ({ ...current, scheme: index }))
+    probeActions.glassAnimated = (on = 1) => setGlass((current) => ({ ...current, animated: on !== 0 }))
+    return () => {
+      delete probeActions.glassEffect
+      delete probeActions.glassTint
+      delete probeActions.glassScheme
+      delete probeActions.glassAnimated
+    }
+  }, [])
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', alignItems: 'center', padding: 24, gap: 16 }}>
       {/* The masked views first, from the top: the self-test samples them at an emulated 200% in a 1024x768 display's space. */}
@@ -137,11 +156,27 @@ function GalleryScreen() {
         </MaskedView>
       </View>
       <Image image={logo} layout={{ width: 112, height: 50 }} />
-      <LiquidGlassView style={{ cornerRadius: 22, background: isLiquidGlassSupported ? undefined : theme.chip }} layout={{ paddingVertical: 12, paddingHorizontal: 20 }}>
-        <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
-          Glass card
-        </Text>
-      </LiquidGlassView>
+      {/* Stripes under the glass card, which it blurs. */}
+      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', width: 280 }}>
+        <View layout={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, flexDirection: 'row' }}>
+          {glassStripes.map((color) => (
+            <View key={color} style={{ background: color }} layout={{ flex: 1 }} />
+          ))}
+        </View>
+        <LiquidGlassView
+          interactive
+          effect={glassEffects[glass.effect]}
+          tintColor={glass.tinted ? '#2563eb99' : undefined}
+          colorScheme={glassSchemes[glass.scheme]}
+          animated={glass.animated}
+          style={{ cornerRadius: 22, background: isLiquidGlassSupported ? undefined : theme.chip }}
+          layout={{ paddingVertical: 12, paddingHorizontal: 20 }}
+        >
+          <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
+            Glass card
+          </Text>
+        </LiquidGlassView>
+      </View>
       <Text ref={abelRef} font={abelFont} fontSize={22} color={theme.textStrong}>
         Abel Regular
       </Text>

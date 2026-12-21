@@ -27,6 +27,7 @@
 #include "SheetHost.hpp"
 #include "TestArguments.hpp"
 #include "TestServer.hpp"
+#include <NitroGlass/HybridNativeLiquidGlassView.hpp>
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
@@ -1063,6 +1064,7 @@ public:
         {"resize", [this](Done done) { checkResize(std::move(done)); }},
         {"tabIcons", [this](Done done) { checkTabIcons(std::move(done)); }},
         {"gallery", [this](Done done) { checkGallery(std::move(done)); }},
+        {"glass", [this](Done done) { checkGlass(std::move(done)); }},
         {"links", [this](Done done) { checkLinks(std::move(done)); }},
         {"refusals", [this](Done done) { checkRefusals(std::move(done)); }},
         {"linkLaunch", [this](Done done) { checkLinkLaunch(std::move(done)); }},
@@ -1663,6 +1665,138 @@ private:
             screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts([this, done] { checkPillRadius(); checkMasks(done); }); });
           });
     });
+  }
+
+  // ------------------------------------------------------------------------------------------- Glass
+  using GlassView = margelo::nitro::glass::HybridNativeLiquidGlassView;
+  static GlassView* glassCard() {
+    return dynamic_cast<GlassView*>(visibleView([](WinView& view) { return std::string_view(view.typeName()) == "LiquidGlassView"; }));
+  }
+  static std::string materialText(const GlassView::MaterialForTesting& m) {
+    return format("opacity %.0f%s, %s, tint %08X at %.2f, luminosity %.2f, %s, scale %.2f, highlight %.2f, corners %.1f", m.opacity, m.fades ? " (fading)" : "",
+                  m.underChildren ? "under the children" : "NOT under the children", m.tint, m.tintOpacity, m.luminosityOpacity,
+                  m.hitTestable ? "takes presses" : "passes the pointer on", m.scale, m.highlight, m.cornerRadius);
+  }
+
+  /**
+   The Gallery's glass card (App.tsx), over colored stripes: an acrylic material under its label, which blurs the stripes;
+   then its tint, its effects, its color schemes and a press (it is interactive), through the probe actions.
+   */
+  void checkGlass(Done done) {
+    auto* card = glassCard();
+    if (card == nullptr) {
+      record("glass: the glass card draws an acrylic material under its children", false, "no glass card on screen (the gallery step shows it)");
+      done();
+      return;
+    }
+    const bool dark = WinContext::isDark();
+    const auto m = card->materialForTesting();
+    const uint32_t baseTint = dark ? 0x2C2C2CFFu : 0xFCFCFCFFu;
+    const double baseLuminosity = dark ? 0.96 : 0.85;
+    const double radius = card->native().surface.CornerRadius().TopLeft;
+    // Composed pixels of the card's left and right ends, at a quarter of its height (above the label): the stripes
+    // behind them differ, and the material blurs and lightens or darkens them.
+    const auto shot = printClient(AppHost::rootWindow()->native().hwnd);
+    const auto sample = [&](double fx) {
+      const POINT point = pointIn(*card, fx, 0.25);
+      POINT client = point;
+      ScreenToClient(AppHost::rootWindow()->native().hwnd, &client);
+      return shot.at(client.x, client.y);
+    };
+    const uint32_t left = sample(0.12);
+    const uint32_t right = sample(0.88);
+    const std::array<uint32_t, 7> stripes{0xef4444, 0xf59e0b, 0x22c55e, 0x06b6d4, 0x2563eb, 0x9333ea, 0xec4899};
+    const auto isStripe = [&](uint32_t color) { return std::any_of(stripes.begin(), stripes.end(), [&](uint32_t stripe) { return similarColor(color, stripe, 6); }); };
+    const bool showsThrough = shot.width > 0 && !similarColor(left, right, 24) && !isStripe(left) && !isStripe(right);
+    record("glass: the glass card draws an acrylic material under its children, rounded with its corners, which shows what is behind it blurred",
+           m.opacity == 1 && m.underChildren && m.tint == baseTint && std::abs(m.luminosityOpacity - baseLuminosity) < 0.001 && m.hitTestable &&
+               std::abs(m.cornerRadius - radius) < 0.01 && showsThrough,
+           materialText(m) + format("; card corners %.1f; composed pixels left #%06X, right #%06X", radius, left, right));
+    screenshot(dark ? L"glass-regular-dark.png" : L"glass-regular-light.png", [this, done, card, dark, baseTint, baseLuminosity] {
+      const std::string tinted = "glass: tintColor tints the material by its alpha, and clearing it restores the plain material";
+      // #2563eb99: the tint at 0.6 alpha, so 0.75 x 0.6 of it.
+      actAndWait("glassTint", {1}, [card] { return card->materialForTesting().tint == 0x2563EBFFu; }, [this, done, card, dark, baseTint, baseLuminosity, tinted](bool met, std::string error) {
+        const auto withTint = card->materialForTesting();
+        screenshot(dark ? L"glass-tinted-dark.png" : L"glass-tinted-light.png", [this, done, card, dark, baseTint, baseLuminosity, tinted, met, error, withTint] {
+          actAndWait("glassTint", {0}, [card, baseTint] { return card->materialForTesting().tint == baseTint; }, [this, done, card, dark, baseTint, baseLuminosity, tinted, met, error, withTint](bool cleared, std::string clearError) {
+            const auto plain = card->materialForTesting();
+            record(tinted, met && cleared && std::abs(withTint.tintOpacity - 0.75 * 0x99 / 255.0) < 0.001 && withTint.luminosityOpacity == -1 && plain.tint == baseTint &&
+                               std::abs(plain.luminosityOpacity - baseLuminosity) < 0.001,
+                   "tinted: " + materialText(withTint) + error + "; cleared: " + materialText(plain) + clearError);
+            checkGlassEffects(card, dark, done);
+          });
+        });
+      });
+    });
+  }
+
+  void checkGlassEffects(GlassView* card, bool dark, Done done) {
+    const std::string effects = "glass: effect 'clear' is a thinner material, 'none' fades it out and passes the pointer on, and with animated false it comes back at once";
+    const double clearLuminosity = dark ? 0.5 : 0.4;
+    actAndWait("glassEffect", {1}, [card, clearLuminosity] { return std::abs(card->materialForTesting().luminosityOpacity - clearLuminosity) < 0.001; },
+               [this, done, card, dark, effects, clearLuminosity](bool clear, std::string clearError) {
+      const auto thin = card->materialForTesting();
+      actAndWait("glassEffect", {2}, [card] { return card->materialForTesting().opacity == 0; }, [this, done, card, dark, effects, clear, clearError, thin](bool none, std::string noneError) {
+        const auto gone = card->materialForTesting();
+        // Once faded out: the card without a material (what Windows drew before glass, less the plain card's fill).
+        AppHost::after(400, [this, done, card, dark, effects, clear, clearError, thin, none, noneError, gone] {
+        screenshot(dark ? L"glass-none-dark.png" : L"glass-none-light.png", [this, done, card, dark, effects, clear, clearError, thin, none, noneError, gone] {
+        // Once the prop is on the view: React sets `effect` before `animated` in one commit.
+        actAndWait("glassAnimated", {0}, [card] { return !card->getAnimated(); }, [this, done, card, dark, effects, clear, clearError, thin, none, noneError, gone](bool, std::string) {
+          actAndWait("glassEffect", {0}, [card] { return card->materialForTesting().opacity == 1; }, [this, done, card, dark, effects, clear, clearError, thin, none, noneError, gone](bool back, std::string backError) {
+            const auto shown = card->materialForTesting();
+            record(effects, clear && none && back && thin.opacity == 1 && !gone.hitTestable && gone.fades && !shown.fades && shown.hitTestable,
+                   "clear: " + materialText(thin) + clearError + "; none: " + materialText(gone) + noneError + "; regular, not animated: " + materialText(shown) + backError);
+            actAndWait("glassAnimated", {1}, [card] { return card->getAnimated(); }, [this, done, card, dark](bool, std::string) { checkGlassSchemes(card, dark, done); });
+          });
+        });
+        });
+        });
+      });
+    });
+  }
+
+  void checkGlassSchemes(GlassView* card, bool dark, Done done) {
+    const std::string schemes = "glass: colorScheme 'light' and 'dark' pick the material's look whatever the app's theme, and 'system' follows the theme";
+    actAndWait("glassScheme", {1}, [card] { return card->materialForTesting().tint == 0xFCFCFCFFu; }, [this, done, card, dark, schemes](bool light, std::string lightError) {
+      const auto lightLook = card->materialForTesting();
+      actAndWait("glassScheme", {2}, [card] { return card->materialForTesting().tint == 0x2C2C2CFFu; }, [this, done, card, dark, schemes, light, lightError, lightLook](bool darkSet, std::string darkError) {
+        const auto darkLook = card->materialForTesting();
+        const uint32_t system = dark ? 0x2C2C2CFFu : 0xFCFCFCFFu;
+        actAndWait("glassScheme", {0}, [card, system] { return card->materialForTesting().tint == system; }, [this, done, card, schemes, light, lightError, lightLook, darkSet, darkError, darkLook](bool back, std::string backError) {
+          record(schemes, light && darkSet && back && std::abs(lightLook.luminosityOpacity - 0.85) < 0.001 && std::abs(darkLook.luminosityOpacity - 0.96) < 0.001,
+                 "light: " + materialText(lightLook) + lightError + "; dark: " + materialText(darkLook) + darkError + "; system: " + materialText(card->materialForTesting()) + backError);
+          checkGlassPress(card, done);
+        });
+      });
+    });
+  }
+
+  void checkGlassPress(GlassView* card, Done done) {
+    // A touch held above the label, then lifted: the material swells and brightens while the finger is down.
+    const std::string name = "glass: an interactive glass view swells and brightens while pressed, and settles back once let go";
+    const POINT point = pointIn(*card, 0.12, 0.25);
+    auto held = std::make_shared<GlassView::MaterialForTesting>();
+    inject(
+        pointerScript(PT_TOUCH, {point}, {0, 0}, 20, 0),
+        [this, done, card, held, name](Injection injection) {
+          _injection = injection;
+          if (!injected(name, injection)) {
+            done();
+            return;
+          }
+          waitUntil([card] { return card->materialForTesting().scale == 1 && card->materialForTesting().highlight == 0; }, [this, done, card, held, name](bool met) {
+            record(name, met && std::abs(held->scale - 1.04) < 0.001 && held->highlight == 1,
+                   "held: " + materialText(*held) + "; lifted: " + materialText(card->materialForTesting()) + waited(met));
+            done();
+          });
+        },
+        // Well into the hold.
+        [card, held](size_t frame) {
+          if (frame == 15) {
+            *held = card->materialForTesting();
+          }
+        });
   }
 
   /** How wide `text` is at `size` in XAML's system font. */

@@ -9,7 +9,7 @@ Status legend:
 - `partial`: accepted, but only part of the behavior is there yet (the note says which part)
 - `missing`: throws `not implemented on Windows yet`
 
-Totals: 265 `works`, 32 `Windows equivalent`, 0 `missing`, 10 `partial`, 18 `no-op by design`.
+Totals: 265 `works`, 37 `Windows equivalent`, 0 `missing`, 5 `partial`, 18 `no-op by design`.
 
 ## nitro-ui-core
 
@@ -138,16 +138,16 @@ Debug builds load the dev client and the app from the dev server `nitro-ui-windo
 
 | Spec | Member | Status | Notes |
 | --- | --- | --- | --- |
-| `LiquidGlass` | `static isSupported` | `Windows equivalent` | Returns `false`, so apps use their non-glass fallback |
-| `NativeLiquidGlassContainerView` | `constructor` | `works` | A plain container |
-| `NativeLiquidGlassContainerView` | `spacing` | `partial` | Stored: no glass material on Windows yet |
-| `NativeLiquidGlassView` | `constructor` | `works` | A plain container: no glass material on Windows yet; the props are stored |
-| `NativeLiquidGlassView` | `effect` | `partial` | Stored: no glass material on Windows yet |
-| `NativeLiquidGlassView` | `interactive` | `partial` | Stored: no glass material on Windows yet |
-| `NativeLiquidGlassView` | `tintColor` | `partial` | Stored: no glass material on Windows yet |
-| `NativeLiquidGlassView` | `colorScheme` | `partial` | Stored: no glass material on Windows yet |
-| `NativeLiquidGlassView` | `animated` | `partial` | Stored: no glass material on Windows yet |
-| `NativeLiquidGlassView` | `animationDuration` | `partial` | Stored: no glass material on Windows yet |
+| `LiquidGlass` | `static isSupported` | `Windows equivalent` | Returns `true`: glass views draw an acrylic material (`NativeLiquidGlassView`), so apps take their glass path |
+| `NativeLiquidGlassContainerView` | `constructor` | `works` | A plain container; the glass views in it draw their own material |
+| `NativeLiquidGlassContainerView` | `spacing` | `partial` | Stored: each glass view draws its own acrylic, and Windows has no material that merges nearby shapes |
+| `NativeLiquidGlassView` | `constructor` | `Windows equivalent` | A container over WinUI's in-app acrylic (`AcrylicBrush`: what is behind the view, blurred and tinted), in a layer under its children, inside its border and rounded with its corners. With transparency effects off, or in Battery saver, the acrylic is its solid fallback color. Mica is a window backdrop (it samples the desktop wallpaper behind the window), so it cannot be the material of a view |
+| `NativeLiquidGlassView` | `effect` | `Windows equivalent` | `regular` is Windows' in-app acrylic (the tint, luminosity and fallback of `AcrylicInAppFillColorDefault`), `clear` a thinner one that shows more of what is behind (luminosity 0.4 light, 0.5 dark), `none` no material |
+| `NativeLiquidGlassView` | `interactive` | `Windows equivalent` | While pressed (mouse, touch or pen, on the view or a child, also a press a recognizer takes) the material grows by 4% around its center and brightens, over 0.15 s (at once with Windows' animation effects off); the children do not scale. A glass view that is not interactive passes the pointer on where it has no children, as other views without recognizers do |
+| `NativeLiquidGlassView` | `tintColor` | `Windows equivalent` | Tints the acrylic with the color at 0.75 of its alpha (0.45 for `clear`), the luminosity worked out from the tint by WinUI; the fallback color is the tint over the plain material's |
+| `NativeLiquidGlassView` | `colorScheme` | `works` | `light` and `dark` pick the material's look whatever the app's theme; `system` follows the app's theme, and changes with it |
+| `NativeLiquidGlassView` | `animated` | `partial` | Fades the material in and out when `effect` changes to or from `none` (not on a view not yet in the window, nor with Windows' animation effects off). Changes from one material to another (`effect`, `tintColor`, `colorScheme`) apply at once: an `AcrylicBrush` does not animate its properties |
+| `NativeLiquidGlassView` | `animationDuration` | `Windows equivalent` | The duration of the fade to and from `none`; 0.25 s when not set, as on macOS; zero, negative or not finite applies the change at once |
 
 ## nitro-ui-navigation
 

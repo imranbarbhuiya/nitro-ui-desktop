@@ -95,7 +95,7 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
     libraries: ['windowscodecs', 'd2d1', 'dxguid', 'shlwapi'],
   },
   NitroUINavigation: { directory: 'nitro-ui-navigation', sources: ['Navigation.cpp', 'Split.cpp', 'Stack.cpp'] },
-  NitroGlass: { directory: 'nitro-ui-glass', sources: [] },
+  NitroGlass: { directory: 'nitro-ui-glass', sources: ['LiquidGlass.cpp'] },
   NitroLinks: { directory: 'nitro-links', sources: ['HybridLinking.cpp'] },
   // WinHTTP for fetch and WebSocket; shlwapi for file: URLs in FormData.
   NitroUINetworking: { directory: 'nitro-networking', sources: ['Networking.cpp', 'WebSocket.cpp', 'WinHttp.cpp'], libraries: ['winhttp', 'shlwapi'] },
