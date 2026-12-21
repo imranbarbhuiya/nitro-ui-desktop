@@ -7,8 +7,10 @@
 // runtime's classes itself, with no dependency on the runtime's framework package.
 //
 // Usage: bun scripts/checkPackage.ts [--require-no-runtime], after `nitro-ui-windows package` (and `package --format
-// msix` for the MSIX checks). --require-no-runtime first checks that no Windows App Runtime package is installed for
-// this user, as on a clean PC (CI removes them first).
+// msix` for the MSIX checks). --require-no-runtime first checks that no Windows App Runtime 2.x package is installed for
+// this user, as on a clean PC (CI removes them first), apart from one an installed app depends on, which Windows will
+// not remove. Only 2.x, the runtime this app is built for: see windowsAppRuntime2.ps1. Either way the app must load the
+// runtime from its own folder.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,10 +39,17 @@ function powershell(command: string): { stdout: string; stderr: string } {
 
 if (!existsSync(zip)) fail(`No ${base}.zip in ${dist}: run \`nitro-ui-windows package\` first.`)
 
+const notes: string[] = []
 if (requireNoRuntime) {
-  const installed = powershell("Get-AppxPackage -Name 'Microsoft.WindowsAppRuntime.*' | ForEach-Object { $_.PackageFullName }; Get-AppxPackage -Name 'MicrosoftCorporationII.WinAppRuntime.*' | ForEach-Object { $_.PackageFullName }")
-  const packages = installed.stdout.split(/\r?\n/).filter((line) => line.trim() !== '')
-  if (packages.length > 0) fail(`--require-no-runtime: the Windows App Runtime is installed for this user:\n${packages.map((name) => `- ${name}`).join('\n')}`)
+  const listed = Bun.spawnSync(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(import.meta.dir, 'windowsAppRuntime2.ps1')])
+  if (listed.exitCode !== 0) fail(`--require-no-runtime: could not list the Windows App Runtime 2.x packages: ${listed.stderr.toString().trim()}`)
+  const left: string[] = []
+  for (const line of listed.stdout.toString().split(/\r?\n/).filter((line) => line.trim() !== '')) {
+    const [name = '', dependents = ''] = line.split('|')
+    if (dependents === '') left.push(name)
+    else notes.push(`${name} stays installed: ${dependents} depend${dependents.includes(',') ? '' : 's'} on it`)
+  }
+  if (left.length > 0) fail(`--require-no-runtime: the Windows App Runtime 2.x is installed for this user:\n${left.map((name) => `- ${name}`).join('\n')}`)
 }
 
 // Windows' own tar (bsdtar) unpacks zips; Git's GNU tar, first on PATH in CI's bash, does not.
@@ -65,10 +74,11 @@ try {
     if (!licenses.has(file.toLowerCase())) errors.push(`licenses\\${file} is missing from the zip`)
   }
 
-  // Launch it from the unpacked folder; read its modules once it shows a first frame, and let its test script end it.
+  // Launch it from the unpacked folder, read its modules once it shows a first frame, then close its window, as a user
+  // would. Its test script only ends it if that close never comes (60 s), so the read cannot race the app's exit.
   const child = Bun.spawn([join(folder, `${NAME}.exe`)], {
     cwd: folder,
-    env: { ...process.env, NITRO_TEST_SCRIPT: '5000 exit' },
+    env: { ...process.env, NITRO_TEST_SCRIPT: '60000 exit' },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -87,9 +97,10 @@ try {
   const exited = child.exited
   await Promise.race([firstFrame, exited])
   if (/^NITRO_FIRST_FRAME /m.test(log)) {
-    const probe = powershell(`(Get-Process -Id ${child.pid}).Modules | ForEach-Object { $_.FileName }`)
+    const probe = powershell(`$app = Get-Process -Id ${child.pid}; $app.Modules | ForEach-Object { $_.FileName }; if (-not $app.CloseMainWindow()) { [Console]::Error.WriteLine('no main window to close') }`)
     modules = probe.stdout.split(/\r?\n/).filter((line) => line.trim() !== '')
     if (modules.length === 0) errors.push(`could not read the packaged app's modules: ${probe.stderr.trim()}`)
+    else if (probe.stderr.trim() !== '') errors.push(`could not close the packaged app's window: ${probe.stderr.trim()}`)
   } else {
     errors.push('the packaged app showed no first frame')
   }
@@ -100,7 +111,7 @@ try {
 
   if (exitCode !== 0) errors.push(`the packaged app exited with ${exitCode}`)
   if (!/^NITRO_HOST runtime=self-contained\r?$/m.test(log)) errors.push('the packaged app did not report NITRO_HOST runtime=self-contained')
-  for (const module of modules.filter((module) => /\\WindowsApps\\(Microsoft\.WindowsAppRuntime|MicrosoftCorporationII\.WinAppRuntime)/i.test(module))) {
+  for (const module of modules.filter((module) => /\\(WindowsApps|SystemApps)\\(Microsoft\.WindowsAppRuntime|MicrosoftCorporationII\.WinAppRuntime)/i.test(module))) {
     errors.push(`the packaged app loaded ${module} from the installed runtime`)
   }
   if (modules.length > 0) {
@@ -133,7 +144,8 @@ if (errors.length > 0) {
   console.error(`Packaged app check failed:\n${errors.map((error) => `- ${error}`).join('\n')}\n\nIts output:\n${log}`)
   process.exit(1)
 }
+for (const note of notes) console.log(`Note: ${note}.`)
 console.log(
   `Packaged app OK: ${base}.zip, unpacked, ran self-contained (${modules.length} modules; the Windows App Runtime, WinUI and the C++ runtime from its folder, ` +
-  `none from an installed Windows App Runtime${requireNoRuntime ? ', and none is installed' : ''})${existsSync(manifest) ? '; its MSIX registers the runtime itself' : ''}.`,
+  `none from an installed Windows App Runtime${requireNoRuntime ? `, and no 2.x runtime is installed${notes.length > 0 ? ' but what installed apps depend on' : ''}` : ''})${existsSync(manifest) ? '; its MSIX registers the runtime itself' : ''}.`,
 )

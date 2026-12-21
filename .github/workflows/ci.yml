@@ -453,22 +453,15 @@ jobs:
           bun run nitro-ui-windows package --skip-build
           bun run nitro-ui-windows package --skip-build --format msix
 
-      # CI only, on this throwaway runner: every Windows App Runtime package goes (for all users, and its provisioning),
-      # so the packaged app cannot fall back on it. Each removal is best-effort; the check below fails if any is left for
-      # this user.
-      - name: Remove the installed Windows App Runtime
+      # CI only, on this throwaway runner: the Windows App Runtime 2.x goes (for all users, and its provisioning), so the
+      # packaged app, built with Windows App SDK 2.x, has no installed runtime it could fall back on. The 1.x runtimes stay:
+      # a 2.x app cannot use them, and Windows refuses to remove Microsoft.WindowsAppRuntime.1.8, which App Installer
+      # (winget) depends on. See scripts/windowsAppRuntime2.ps1. Each removal is best-effort; the check below fails if any
+      # 2.x runtime package is left for this user that no installed app depends on.
+      - name: Remove the installed Windows App Runtime 2.x
         shell: powershell
-        run: |
-          $patterns = 'MicrosoftCorporationII.WinAppRuntime.*', 'Microsoft.WinAppRuntime.DDLM.*', 'Microsoft.WindowsAppRuntime.*'
-          foreach ($pattern in $patterns) {
-            foreach ($name in @(Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -like $pattern } | ForEach-Object { $_.PackageName })) {
-              try { Remove-AppxProvisionedPackage -Online -PackageName $name -ErrorAction Stop | Out-Null } catch { Write-Warning "${name}: $_" }
-            }
-            foreach ($name in @(Get-AppxPackage -AllUsers -Name $pattern | ForEach-Object { $_.PackageFullName })) {
-              try { Remove-AppxPackage -Package $name -AllUsers -ErrorAction Stop } catch { Write-Warning "${name}: $_" }
-            }
-          }
-          Get-AppxPackage -AllUsers | Where-Object { $_.Name -like '*WinAppRuntime*' -or $_.Name -like 'Microsoft.WindowsAppRuntime.*' } | Format-Table Name, Version, Architecture
+        working-directory: apps/windows-example
+        run: ./scripts/windowsAppRuntime2.ps1 -Remove
 
       - name: Check the packaged app runs self-contained
         working-directory: apps/windows-example
