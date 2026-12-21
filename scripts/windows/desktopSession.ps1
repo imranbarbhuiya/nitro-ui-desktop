@@ -7,7 +7,7 @@
 # Explorer Shell_OOBEProxy window) covered the screen and had the foreground, and Explorer's desktop was not up.
 #
 # This lists the visible top-level windows and Explorer's state, hides any "Windows Setup" window, starts Explorer if it
-# is not running and waits for its desktop. On a GitHub Actions runner (a disposable machine) it also turns the first
+# is not running and waits for its desktop. On a GitHub-hosted runner (a disposable machine) it also turns the first
 # sign-in screens off for the user, ends WWAHost.exe and hides the Shell_OOBEProxy window until neither comes back,
 # and restarts Explorer once if its desktop's folder view is still not up. Then it lists the windows again and says
 # what, if anything, is over the screen. On the runner it also keeps WSL's update prompt from coming over the app (below).

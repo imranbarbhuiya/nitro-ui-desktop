@@ -223,7 +223,7 @@ struct Variant : VARIANT {
   Variant& operator=(const Variant&) = delete;
 };
 
-/** The file name of the executable whose process owns `window`, as `explorer.exe`; empty if it cannot be read. */
+/** The full path of the executable whose process owns `window`, as `C:\Windows\explorer.exe`; empty if it cannot be read. */
 std::wstring windowExecutable(HWND window) {
   DWORD pid = 0;
   if (GetWindowThreadProcessId(window, &pid) == 0) {
@@ -237,12 +237,14 @@ std::wstring windowExecutable(HWND window) {
   DWORD size = MAX_PATH;
   const bool read = QueryFullProcessImageNameW(process, 0, path, &size) != 0;
   CloseHandle(process);
-  if (!read) {
-    return {};
-  }
-  const std::wstring_view full(path, size);
-  const auto slash = full.find_last_of(L"\\/");
-  return std::wstring(slash == std::wstring_view::npos ? full : full.substr(slash + 1));
+  return read ? std::wstring(path, size) : std::wstring();
+}
+
+/** Explorer's executable, `%WINDIR%\explorer.exe`; empty if the Windows folder cannot be read. */
+std::wstring explorerExecutable() {
+  wchar_t folder[MAX_PATH] = {};
+  const UINT length = GetSystemWindowsDirectoryW(folder, MAX_PATH);
+  return length == 0 || length >= MAX_PATH ? std::wstring() : std::wstring(folder, length) + L"\\explorer.exe";
 }
 
 /**
@@ -261,7 +263,7 @@ void openThroughExplorer(const std::wstring& target, const std::string& url) {
   if (shellWindow == nullptr) {
     throw unavailable("Explorer is not running: there is no desktop shell window");
   }
-  if (const std::wstring owner = windowExecutable(shellWindow); _wcsicmp(owner.c_str(), L"explorer.exe") != 0) {
+  if (const std::wstring owner = windowExecutable(shellWindow); owner.empty() || _wcsicmp(owner.c_str(), explorerExecutable().c_str()) != 0) {
     throw unavailable("Explorer is not running: the desktop shell window belongs to " +
                       (owner.empty() ? std::string("a process whose name could not be read") : winrt::to_string(owner)));
   }

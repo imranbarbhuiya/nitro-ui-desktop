@@ -716,8 +716,8 @@ jobs:
         # Unlike the windows job: up to three checks skipped because another app's window covered the app's, kept it from
         # the front or took the foreground mid-input, or because Explorer's desktop was not up for Linking's Explorer path,
         # are a warning here, since this runner's session may come up at its first sign-in (Ready the desktop session lists
-        # what was on screen and what it cleared). A skip for any other reason, one naming a window of the app itself, or
-        # more than three, fails, as there.
+        # what was on screen and what it cleared). A skip for any other reason, one naming a window of the app itself or one it
+        # could not name, or more than three, fails, as there.
         run: |
           bun -e '
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
@@ -725,7 +725,9 @@ jobs:
             const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view|: another app.s window (\(.+\) )?(is under the pointer|took the foreground)/;
             // A window of the app itself (a popup a check left up, say) is the app's own failure, not the runner's.
             const own = /\(NitroUIExample\.exe\)/;
-            const allowed = data.skipped.filter((line) => covered.test(line) && !own.test(line));
+            // A window the self-test could not name ("no window", or a process whose name it could not read) may be the app's.
+            const unnamed = /\((by )?no window[) ]|\(\?\)/;
+            const allowed = data.skipped.filter((line) => covered.test(line) && !own.test(line) && !unnamed.test(line));
             const other = data.skipped.filter((line) => !allowed.includes(line));
             if (allowed.length > 0) {
               console.log(`::warning::${allowed.length} self-test checks skipped: another window covered the app or kept it from the front:\n` + allowed.join("\n"));
@@ -794,8 +796,8 @@ jobs:
         # Unlike the windows job: up to three checks skipped because another app's window covered the app's, kept it from
         # the front or took the foreground mid-input, or because Explorer's desktop was not up for Linking's Explorer path,
         # are a warning here, since this runner's session may come up at its first sign-in (Ready the desktop session lists
-        # what was on screen and what it cleared). A skip for any other reason, one naming a window of the app itself, or
-        # more than three, fails, as there.
+        # what was on screen and what it cleared). A skip for any other reason, one naming a window of the app itself or one it
+        # could not name, or more than three, fails, as there.
         run: |
           bun -e '
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
@@ -803,7 +805,9 @@ jobs:
             const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view|: another app.s window (\(.+\) )?(is under the pointer|took the foreground)/;
             // A window of the app itself (a popup a check left up, say) is the app's own failure, not the runner's.
             const own = /\(NitroUIExample\.exe\)/;
-            const allowed = data.skipped.filter((line) => covered.test(line) && !own.test(line));
+            // A window the self-test could not name ("no window", or a process whose name it could not read) may be the app's.
+            const unnamed = /\((by )?no window[) ]|\(\?\)/;
+            const allowed = data.skipped.filter((line) => covered.test(line) && !own.test(line) && !unnamed.test(line));
             const other = data.skipped.filter((line) => !allowed.includes(line));
             if (allowed.length > 0) {
               console.log(`::warning::${allowed.length} self-test checks skipped: another window covered the app or kept it from the front:\n` + allowed.join("\n"));
