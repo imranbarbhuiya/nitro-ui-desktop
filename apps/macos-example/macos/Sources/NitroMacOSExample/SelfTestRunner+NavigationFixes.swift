@@ -336,7 +336,6 @@ extension SelfTestRunner {
     let wrapper = NSView(frame: parent.bounds)
     wrapper.wantsLayer = true
     parent.addSubview(wrapper)
-    var directions: [String: [CGFloat]] = [:]
     for isFlipped in [true, false] {
       if !isFlipped {
         let frameInWrapper = parent.convert(originalFrame, to: wrapper)
@@ -344,7 +343,7 @@ extension SelfTestRunner {
         target.frame = frameInWrapper
         await sleepMs(150)
       }
-      await runHalfTurnDirections(of: target, isParentFlipped: isFlipped, directions: &directions)
+      await runTurnsLikeIOSChecks(of: target, isParentFlipped: isFlipped)
       do {
         try await runDrawnPivotChecks(of: target, in: window, isParentFlipped: isFlipped)
       } catch {
@@ -358,38 +357,67 @@ extension SelfTestRunner {
         )
       }
     }
-    for (action, turned) in directions.sorted(by: { $0.key < $1.key }) {
-      record(
-        "navFix.\(action)SameWayInUnflippedParent",
-        passed: turned.count == 2 && turned.allSatisfy { abs($0) > 5 && abs($0) < 175 } && turned[0] * turned[1] > 0,
-        detail: "degrees turned in flipped, unflipped parent=\(turned)"
-      )
-    }
     parent.addSubview(target)
     target.frame = originalFrame
     wrapper.removeFromSuperview()
     await sleepMs(150)
   }
 
-  /// Runs half turns, which could go either way round, and adds how far each got to `directions`. Growing angles are
-  /// clockwise, as on iOS.
-  private func runHalfTurnDirections(
-    of target: NSView,
-    isParentFlipped: Bool,
-    directions: inout [String: [CGFloat]]
-  ) async {
+  /// Turns go the way they do on iOS. A half turn could go either way round, and a view that turns while it moves
+  /// follows an arc. The expected values are those of `UIViewPropertyAnimator` between the same transforms, measured on
+  /// iOS 27.2.
+  private func runTurnsLikeIOSChecks(of target: NSView, isParentFlipped: Bool) async {
     guard let layer = target.layer else { return }
-    func angle(_ transform: CATransform3D) -> CGFloat {
-      atan2(transform.m12, transform.m11) * 180 / .pi * (isParentFlipped ? 1 : -1)
+    let orientation: CGFloat = isParentFlipped ? 1 : -1
+    let parentName = isParentFlipped ? "Flipped" : "Unflipped"
+    /// The transform the running animation shows after a part of its duration, with the size the view has then.
+    func transform(at progress: Double) async -> CATransform3D? {
+      let animation = (layer.animationKeys() ?? []).first { $0.hasSuffix(".transform") }.flatMap(layer.animation(forKey:))
+      guard let animation else { return nil }
+      layer.speed = 0
+      layer.timeOffset = animation.beginTime + animation.duration * progress
+      CATransaction.flush()
+      let transform = layer.presentation()?.transform
+      layer.speed = 1
+      layer.timeOffset = 0
+      return transform
     }
-    for action in ["halfTurnFrom0", "halfTurnFrom45", "halfTurnFrom180", "mirroredHalfTurnFrom0", "mirroredHalfTurnFrom45"] {
+    func degrees(_ transform: CATransform3D) -> CGFloat {
+      atan2(transform.m12, transform.m11) * 180 / .pi * orientation
+    }
+
+    // Degrees after a quarter of the time, clockwise from where the turn starts.
+    let expectedTurns: [(action: String, degrees: CGFloat)] = [
+      ("halfTurnFrom0", 45), ("halfTurnFrom30", -45), ("halfTurnFrom45", 45), ("halfTurnFrom75", 45),
+      ("halfTurnFrom90", 45), ("mirroredHalfTurnFrom0", 45), ("mirroredHalfTurnFrom30", -45),
+    ]
+    for (action, expected) in expectedTurns {
       await navFixRun("\(action)OfPivotTarget")
       // The model already has the end of the turn, half a turn from its start.
-      let turned = angle((layer.presentation() ?? layer).transform) - angle(layer.transform) + 180
-      directions[action, default: []].append(turned - (turned / 360).rounded() * 360)
+      let turned = await transform(at: 0.25).map { degrees($0) - degrees(layer.transform) + 180 } ?? .nan
+      let shortest = turned - (turned / 360).rounded() * 360
+      record(
+        "navFix.\(action)AsOnIOSIn\(parentName)Parent",
+        passed: abs(shortest - expected) < 0.5,
+        detail: "degrees turned after a quarter=\(shortest), on iOS=\(expected)"
+      )
       await navFixRun("stopPivotTarget")
       await navFixRun("resetPivotTarget")
     }
+
+    // A quarter turn while the view moves 60 points to the right. Halfway, iOS has it 42.4 points along and 12.4 up.
+    await navFixRun("turnAndMoveOfPivotTarget")
+    let shown = await transform(at: 0.5)
+    // While it turns, the layer is anchored at its center and the transform moves that from the corner's position.
+    let x = (shown?.m41 ?? .nan) - target.bounds.width / 2
+    let y = ((shown?.m42 ?? .nan) - target.bounds.height / 2) * orientation
+    record(
+      "navFix.turnAndMoveAsOnIOSIn\(parentName)Parent",
+      passed: abs(x - 42.43) < 0.5 && abs(y + 12.43) < 0.5,
+      detail: "center moved by (\(x), \(y)) halfway, on iOS (42.43, -12.43)"
+    )
+    await navFixRun("stopPivotTarget")
+    await navFixRun("resetPivotTarget")
   }
 
   /// The checks of `runDrawnPivotChecks` under one superview.

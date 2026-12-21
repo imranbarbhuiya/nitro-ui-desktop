@@ -194,21 +194,30 @@ function PivotTarget() {
       animator?.startAnimation()
     }
     // Half turns, which could go either way round. The scale mirrors the view.
-    const addHalfTurn = (name: string, from: number, scaleX: number) => {
+    const addHalfTurn = (name: string, from: number, to: number, scaleX = 1) => {
       actions[`${name}OfPivotTarget`] = () => {
         pivotTarget?.setScale(scaleX, 1, 1)
         pivotTarget?.setRotation(from)
         animator = pivotTarget?.animate(6, AnimationCurve.Linear, () => {
-          pivotTarget?.setRotation(from + 180)
+          pivotTarget?.setRotation(to)
         })
         animator?.startAnimation()
       }
     }
-    addHalfTurn('halfTurnFrom0', 0, 1)
-    addHalfTurn('halfTurnFrom45', 45, 1)
-    addHalfTurn('halfTurnFrom180', 180, 1)
-    addHalfTurn('mirroredHalfTurnFrom0', 0, -1)
-    addHalfTurn('mirroredHalfTurnFrom45', 45, -1)
+    addHalfTurn('halfTurnFrom0', 0, 180)
+    addHalfTurn('halfTurnFrom30', 30, 210)
+    addHalfTurn('halfTurnFrom45', 45, 225)
+    addHalfTurn('halfTurnFrom75', 75, -105)
+    addHalfTurn('halfTurnFrom90', 90, 270)
+    addHalfTurn('mirroredHalfTurnFrom0', 0, 180, -1)
+    addHalfTurn('mirroredHalfTurnFrom30', 30, 210, -1)
+    actions.turnAndMoveOfPivotTarget = () => {
+      animator = pivotTarget?.animate(6, AnimationCurve.Linear, () => {
+        pivotTarget?.setRotation(90)
+        pivotTarget?.setTranslation(60, 0, 0)
+      })
+      animator?.startAnimation()
+    }
     actions.stopPivotTarget = () => {
       animator?.stopAnimation(true)
     }
