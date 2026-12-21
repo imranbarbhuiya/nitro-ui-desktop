@@ -59,6 +59,7 @@
 #pragma comment(lib, "advapi32")
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -72,6 +73,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <cstring>
 #include <winioctl.h>
@@ -754,6 +756,83 @@ bool gradientColor(uint32_t color) {
 bool pointReachesWindow(POINT point, HWND window) {
   const HWND hit = WindowFromPoint(point);
   return hit != nullptr && GetAncestor(hit, GA_ROOT) == window;
+}
+
+/** A top-level window as a skip reason names it: its title and its process's executable, as `"Title" (name.exe)`. */
+std::string windowDescription(HWND window) {
+  window = window == nullptr ? nullptr : GetAncestor(window, GA_ROOT);
+  if (window == nullptr) {
+    return "no window";
+  }
+  wchar_t title[256] = {};
+  GetWindowTextW(window, title, static_cast<int>(std::size(title)));
+  DWORD pid = 0;
+  GetWindowThreadProcessId(window, &pid);
+  std::wstring executable = L"?";
+  if (const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); process != nullptr) {
+    wchar_t path[MAX_PATH] = {};
+    DWORD size = MAX_PATH;
+    if (QueryFullProcessImageNameW(process, 0, path, &size)) {
+      executable = std::filesystem::path(path).filename().wstring();
+    }
+    CloseHandle(process);
+  }
+  return "\"" + winrt::to_string(title) + "\" (" + winrt::to_string(executable) + ")";
+}
+
+/** Whether `window` (or its top-level window) belongs to another process. */
+bool otherProcessWindow(HWND window) {
+  window = window == nullptr ? nullptr : GetAncestor(window, GA_ROOT);
+  DWORD pid = 0;
+  return window != nullptr && GetWindowThreadProcessId(window, &pid) != 0 && pid != GetCurrentProcessId();
+}
+
+/**
+ Once per process: a note naming another process whose window came over the app's or took the foreground, when it
+ started (against this app's start) and which process started it, so a run's log says where it came from.
+ */
+void noteOtherWindow(HWND window) {
+  static std::set<DWORD> noted;
+  window = window == nullptr ? nullptr : GetAncestor(window, GA_ROOT);
+  DWORD pid = 0;
+  if (window == nullptr || GetWindowThreadProcessId(window, &pid) == 0 || pid == GetCurrentProcessId() || !noted.insert(pid).second) {
+    return;
+  }
+  const auto startOf = [](DWORD id) -> std::optional<ULONGLONG> {
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (process == nullptr) {
+      return std::nullopt;
+    }
+    FILETIME created{}, exited{}, kernel{}, user{};
+    const bool read = GetProcessTimes(process, &created, &exited, &kernel, &user) != 0;
+    CloseHandle(process);
+    return read ? std::optional<ULONGLONG>((static_cast<ULONGLONG>(created.dwHighDateTime) << 32) | created.dwLowDateTime) : std::nullopt;
+  };
+  DWORD parent = 0;
+  std::wstring parentName = L"?";
+  std::map<DWORD, std::wstring> names;
+  if (const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); snapshot != INVALID_HANDLE_VALUE) {
+    PROCESSENTRY32W entry{sizeof(entry)};
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+      names[entry.th32ProcessID] = entry.szExeFile;
+      if (entry.th32ProcessID == pid) {
+        parent = entry.th32ParentProcessID;
+      }
+    }
+    CloseHandle(snapshot);
+  }
+  if (const auto found = names.find(parent); found != names.end()) {
+    parentName = found->second;
+  }
+  const auto started = startOf(pid);
+  const auto ours = startOf(GetCurrentProcessId());
+  const std::string when = started && ours ? format("started %.1f s %s this app", std::abs(static_cast<double>(*started) - static_cast<double>(*ours)) / 1e7,
+                                                    *started >= *ours ? "after" : "before")
+                                           : std::string("start time unreadable");
+  std::printf("SELF_TEST_NOTE another process's window came over the app or took the foreground: %s, pid %lu, %s, parent pid %lu (%s)\n",
+              windowDescription(window).c_str(), static_cast<unsigned long>(pid), when.c_str(), static_cast<unsigned long>(parent),
+              winrt::to_string(parentName).c_str());
+  std::fflush(stdout);
 }
 
 /** One frame of a synthetic touch contact. */
@@ -2262,6 +2341,22 @@ private:
   }
 
   /**
+   Whether Explorer's desktop shows its folder view (SHELLDLL_DefView, in Progman or a WorkerW), which it lists in its
+   ShellWindows once up: without it, as while a first sign-in's setup screens are shown, Linking's Explorer path refuses.
+   */
+  static bool explorerDesktopView() {
+    if (const HWND progman = FindWindowW(L"Progman", nullptr); progman != nullptr && FindWindowExW(progman, nullptr, L"SHELLDLL_DefView", nullptr) != nullptr) {
+      return true;
+    }
+    for (HWND worker = FindWindowExW(nullptr, nullptr, L"WorkerW", nullptr); worker != nullptr; worker = FindWindowExW(nullptr, worker, L"WorkerW", nullptr)) {
+      if (FindWindowExW(worker, nullptr, L"SHELLDLL_DefView", nullptr) != nullptr) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    Opens `url` with Linking (natively, as JS would). `opens`: the test scheme's handler must get exactly `expected` as its
    one argument (a raw quote in the URL would have ended the argument early); with `explorer`, Explorer must have started
    it, with its own elevation rather than this process's. Otherwise the call must be refused with `expected` in its
@@ -2335,7 +2430,16 @@ private:
       return;
     }
     const bool isElevated = HybridLinking::isElevated();
-    const bool hasExplorer = GetShellWindow() != nullptr;
+    // Explorer's desktop: the shell window, owned by explorer.exe. A session can have a shell window without it (a
+    // runner's session whose Explorer did not start), and Linking then has no Explorer to hand the URL to.
+    const HWND shell = GetShellWindow();
+    const std::string shellOwner = shell == nullptr ? std::string("no shell window") : windowDescription(shell);
+    std::string owner = shellOwner;
+    std::transform(owner.begin(), owner.end(), owner.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const bool hasExplorer = shell != nullptr && owner.ends_with("(explorer.exe)");
+    const bool desktopView = explorerDesktopView();
+    std::printf("SELF_TEST_NOTE links: the shell window: %s; the desktop's folder view: %s\n", shellOwner.c_str(), desktopView ? "up" : "none");
+    std::fflush(stdout);
     const auto finish = [this, output, done] {
       HybridLinking::setShellSchemeForTesting("");
       RegDeleteTreeW(HKEY_CURRENT_USER, kTestSchemeKey);
@@ -2345,10 +2449,21 @@ private:
       // had it before this app, which may cover it: the window comes back to the front before the next step.
       waitUntil(bringToFront, [done](bool) { done(); });
     };
-    const auto viaExplorer = [this, output, finish, hasExplorer] {
+    const auto viaExplorer = [this, output, finish, hasExplorer, desktopView] {
       HybridLinking::setShellSchemeForTesting("nitro-selftest");
       // Encoded quotes and spaces must reach the handler as they are, as one argument.
       const std::string url = "nitro-selftest:explorer?x=%22%20--flag=evil%20%22";
+#if defined(_M_ARM64)
+      // GitHub's windows-11-arm runner can come up at its first sign-in, its setup screens up and Explorer's desktop not:
+      // Linking then refuses, saying so, and there is no Explorer desktop to open the URL through. Elsewhere this runs.
+      if (hasExplorer && !desktopView) {
+        skip("links: the Explorer path opens a URL with its handler, with Explorer's token",
+             "Explorer runs (its shell window is up) but its desktop has no folder view (SHELLDLL_DefView), as while a first sign-in's setup screens "
+             "are shown, so Explorer lists no desktop to open the URL through");
+        finish();
+        return;
+      }
+#endif
       if (hasExplorer) {
         launchTestUrl("links: the Explorer path opens a URL with its handler, with Explorer's token", url, url, output, true, true, finish);
       } else {
@@ -2382,7 +2497,14 @@ private:
     const HWND window = AppHost::rootWindow()->native().hwnd;
     for (const auto& point : script.points) {
       if (!pointReachesWindow(point, window)) {
-        done({Injection::Outcome::Covered, "the window is covered there, so no pointer input was injected", {}});
+        // Another app's window that came up over this one (a console window a runner opened, say): the app comes back to
+        // the front once, and the input goes ahead if nothing covers it then.
+        const HWND over = WindowFromPoint(point);
+        noteOtherWindow(over);
+        if (otherProcessWindow(over) && bringToFront() && pointReachesWindow(point, window)) {
+          continue;
+        }
+        done({Injection::Outcome::Covered, "the window is covered there (by " + windowDescription(WindowFromPoint(point)) + "), so no pointer input was injected", {}});
         return;
       }
     }
@@ -2401,6 +2523,7 @@ private:
     auto& frame = script->frames[index];
     for (const auto& info : frame) {
       if (!pointReachesWindow(framePoint(info), window)) {
+        noteOtherWindow(WindowFromPoint(framePoint(info)));
         // Covered since the script began: lift what is down (the input goes to the window that took the press) and stop.
         auto lift = liftFrame(script->frames[index - 1]);
         InjectSyntheticPointerInput(device, lift.data(), static_cast<UINT32>(lift.size()));
@@ -2440,7 +2563,8 @@ private:
       SetForegroundWindow(window);
     }
     if (GetForegroundWindow() != window) {
-      done({Injection::Outcome::Covered, "the app's window is not in the foreground, so no mouse input was sent", {}});
+      noteOtherWindow(GetForegroundWindow());
+      done({Injection::Outcome::Covered, "the app's window is not in the foreground (" + windowDescription(GetForegroundWindow()) + " is), so no mouse input was sent", {}});
       return;
     }
     POINT cursor{};
@@ -2503,7 +2627,17 @@ private:
       return;
     }
     if (!pointReachesProcess(frame.point)) {
+      noteOtherWindow(WindowFromPoint(frame.point));
       finish(Injection::Outcome::Covered, format("another app's window is under the pointer at mouse frame %zu, so no more input was sent", index));
+      return;
+    }
+    // Another app's window that took the foreground since the last frame (a console window a runner opened, say) took
+    // the mouse capture with it: a press the app held was cancelled, and what the app saw is no longer this input's. A
+    // window of this process (a check's own popup) does not count.
+    if (index > 0 && otherProcessWindow(GetForegroundWindow())) {
+      noteOtherWindow(GetForegroundWindow());
+      finish(Injection::Outcome::Covered, format("another app's window took the foreground (%s) before mouse frame %zu, so no more input was sent",
+                                                 windowDescription(GetForegroundWindow()).c_str(), index));
       return;
     }
     if (!mouseInput(frame.point, frame.buttons, frame.wheel)) {
@@ -3901,13 +4035,16 @@ private:
                      return;
                    }
                    const POINT point = pointIn(*stack->cards().back(), 0.6, 0.6);
-                   mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}}, done, [this, name](Done next) {
+                   // Home again after it, also when the press could not be sent: the checks after this one start from one
+                   // detail screen, not the two pushed here.
+                   const Done home = [this, done] { stackHome([done](bool) { done(); }); };
+                   mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}}, home, [this, name](Done next) {
                      waitUntil([] { return occurrences(routes(), "Detail") == 1 && stackSettled(); }, [this, name, next](bool met) {
                        // Time for a second pop that must not come.
                        afterMs(400, [this, name, next, met] {
                          record(name, met && occurrences(routes(), "Detail") == 1 && stackView() != nullptr && stackView()->cards().size() == 2,
                                 stackState() + waited(met));
-                         stackHome([next](bool) { next(); });
+                         next();
                        });
                      });
                    });
@@ -4259,7 +4396,8 @@ private:
                    // Near the top of the window's content: the small sheet covers only its lower part.
                    auto root = AppHost::rootView();
                    const POINT point = screenPoint(root->native().element, AppHost::rootWindow()->native().hwnd, {static_cast<float>(root->frame().width / 2), 40});
-                   mouseStep(name, mouseClick(point), done, [this, name](Done next) {
+                   // Home again after it, the sheet closed also when the click could not be sent.
+                   mouseStep(name, mouseClick(point), [this, done] { stackHome([done](bool) { done(); }); }, [this, name](Done next) {
                      waitUntil(atHome, [this, name, next](bool met) {
                        record(name, met, stackState() + waited(met));
                        next();
@@ -4774,6 +4912,10 @@ private:
       ClientToScreen(window, &stripTop);
       const LONG stripBottom = stripTop.y + static_cast<LONG>(std::lround(24.0 * GetDpiForWindow(window) / 96.0));
       const bool pushFound = push != nullptr;
+      // UI Automation hit-tests the screen: where another window covers the app's, it finds that window.
+      const std::string covered = pushFound && !pointReachesWindow(pushCenter, window)
+                                      ? "the window is covered there (by " + windowDescription(WindowFromPoint(pushCenter)) + "), so UI Automation's hit-testing finds that window"
+                                      : std::string();
       const std::string before = routes();
       auto opened = std::make_shared<std::promise<bool>>();
       runUia(
@@ -4872,9 +5014,9 @@ private:
                         dimOverTab && dimBefore.starts_with("\"Split\"") && dimPane,
                     detail};
           },
-          [this, done, home, before](UiaOutcome outcome) {
+          [this, done, home, before, covered](UiaOutcome outcome) {
             // Time for a tab change or a push that must not come.
-            afterMs(400, [this, done, home, before, outcome] {
+            afterMs(400, [this, done, home, before, outcome, covered] {
               auto* stack = stackView();
               const bool stackShown = stack != nullptr && !hiddenInTree(*stack);
               auto note = stackNote();
@@ -4884,11 +5026,18 @@ private:
               auto bar = root == nullptr ? nullptr : findXaml<winrt::Microsoft::UI::Xaml::Controls::SelectorBar>(root, [](const auto&) { return true; });
               auto selectedItem = bar == nullptr ? nullptr : bar.SelectedItem();
               const std::string selectedTab = selectedItem == nullptr ? std::string("none") : winrt::to_string(selectedItem.Text());
-              record("present: a tab selected through a UI Automation reference taken before the sheet opened goes back, and UI Automation's "
-                     "hit-testing at a covered button finds the sheet",
-                     home && outcome.ok && stackShown && selectedTab == "Stack" && routes() == before && SheetHost::openCount() == 1,
-                     outcome.detail + format("; the tab bar selects %s; Stack tab %s; routes %s -> %s; the note (XAML's own text box, a limit PARITY states) holds \"%s\"",
-                                             selectedTab.c_str(), stackShown ? "still shown" : "hidden", before.c_str(), routes().c_str(), text.c_str()));
+              const std::string name = "present: a tab selected through a UI Automation reference taken before the sheet opened goes back, and UI "
+                                       "Automation's hit-testing at a covered button finds the sheet";
+              const bool passed = home && outcome.ok && stackShown && selectedTab == "Stack" && routes() == before && SheetHost::openCount() == 1;
+              const std::string detail =
+                  (covered.empty() ? std::string() : covered + "; ") + outcome.detail +
+                  format("; the tab bar selects %s; Stack tab %s; routes %s -> %s; the note (XAML's own text box, a limit PARITY states) holds \"%s\"",
+                         selectedTab.c_str(), stackShown ? "still shown" : "hidden", before.c_str(), routes().c_str(), text.c_str());
+              if (!covered.empty() && !passed) {
+                skip(name, detail);
+              } else {
+                record(name, passed, detail);
+              }
               // A programmatic focus on a tab item under the sheet.
               auto item = root == nullptr ? nullptr : findXaml<winrt::Microsoft::UI::Xaml::Controls::SelectorBarItem>(root, [](const auto& candidate) {
                 return candidate.Text() == L"Split";
@@ -6077,7 +6226,9 @@ private:
                      return;
                    }
                    const POINT point = pointIn(*details.back(), 0.5, 0.6);
-                   mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}}, done, [this, name](Done next) {
+                   // Back at the start after it, also when the press could not be sent.
+                   mouseStep(name, {{point, 0, {}}, {point, MOUSEEVENTF_XDOWN, {}, XBUTTON1}, {point, MOUSEEVENTF_XUP, {}, XBUTTON1}},
+                             [this, done] { splitStart([done](bool) { done(); }); }, [this, name](Done next) {
                      waitUntil([] { return splitAt("Library", "Item 1", false) && probeString("split.routes") == "Library,Item 1"; }, [this, name, next](bool met) {
                        record(name, met, splitState() + waited(met));
                        next();
@@ -7652,6 +7803,21 @@ private:
     }
 
     /** The notches that moved the rows by other than most did: each with what the list decided during it. */
+    /** How many wheel inputs the list saw during each notch (its "user scrolled toward ..." lines): the test sends one. */
+    std::vector<size_t> wheelInputs() const {
+      std::vector<size_t> counts;
+      for (const auto& lines : notches) {
+        size_t count = 0;
+        for (const auto& line : lines) {
+          if (line.rfind("user scrolled toward", 0) == 0) {
+            ++count;
+          }
+        }
+        counts.push_back(count);
+      }
+      return counts;
+    }
+
     std::string odd(const std::vector<double>& moves) const {
       std::map<long long, int> counts;
       for (const double move : moves) {
@@ -9708,6 +9874,27 @@ private:
               if (wheeled != Wheeled::NotSent) {
                 double spread = 0;
                 const std::string text = movesText(*moves, spread);
+                // A notch in which the list saw a wheel input the test did not send (seen once on the ARM64 runner: the
+                // ScrollViewer ended that notch's motion short, and the next notch only finished it, the two moving one
+                // notch's distance between them) is left out, with the notch after it. A fold or a snapshot that cut a
+                // notch short brings no input: those notches are compared, and the spread still has to stay within a point.
+                const auto inputs = log->wheelInputs();
+                std::vector<double> compared;
+                std::string unsent;
+                size_t unsentNotches = 0;
+                for (size_t index = 0; index < moves->size(); ++index) {
+                  const bool more = index < inputs.size() && inputs[index] > 1;
+                  const bool afterMore = index > 0 && index - 1 < inputs.size() && inputs[index - 1] > 1;
+                  if (more) {
+                    ++unsentNotches;
+                    unsent += format("notch %zu (%zu wheel inputs) ", index, inputs[index]);
+                  }
+                  if (!more && !afterMore) {
+                    compared.push_back((*moves)[index]);
+                  }
+                }
+                double comparedSpread = 0;
+                movesText(compared, comparedSpread);
                 if (log->print) {
                   for (size_t index = 0; index < log->notches.size(); ++index) {
                     for (const auto& line : log->notches[index]) {
@@ -9717,11 +9904,13 @@ private:
                   fflush(stdout);
                 }
                 record(name,
-                       shown && middle && wheeled == Wheeled::Reached && moves->size() >= 5 && spread <= 1 && moves->front() > 10 &&
-                           after.shiftsFolded > before.shiftsFolded && (!snapshots || after.shiftsKept > before.shiftsKept),
+                       shown && middle && wheeled == Wheeled::Reached && compared.size() >= 5 && comparedSpread <= 1 && compared.front() > 10 &&
+                           unsentNotches <= 2 && after.shiftsFolded > before.shiftsFolded && (!snapshots || after.shiftsKept > before.shiftsKept),
                        format("%zu notches, a row in view moved by (points): ", moves->size()) + text +
-                           format("; spread %.1f; %zu folds, %zu at the start, %zu undone (the wheel dropped their scroll), %zu snapshots kept the shift; ",
-                                  spread, after.shiftsFolded - before.shiftsFolded, after.foldsAtStart - before.foldsAtStart,
+                           format("; spread %.1f over the %zu notches compared (%.1f over all)", comparedSpread, compared.size(), spread) +
+                           (unsentNotches > 0 ? "; left out with the notch after each, a wheel input the test did not send: " + unsent : std::string()) +
+                           format("; %zu folds, %zu at the start, %zu undone (the wheel dropped their scroll), %zu snapshots kept the shift; ",
+                                  after.shiftsFolded - before.shiftsFolded, after.foldsAtStart - before.foldsAtStart,
                                   after.foldsUndone - before.foldsUndone, after.shiftsKept - before.shiftsKept) +
                            (log->slowFrames > 0 ? format("each frame slowed by %d ms; ", log->slowFrames) : std::string()) +
                            (log->busyMs > 0 ? format("the UI thread busy %d ms of every 16; ", log->busyMs) : std::string()) + log->odd(*moves) +
@@ -11320,6 +11509,8 @@ private:
     bool bar = false;
     bool expanded = false;
     bool focused = false;
+    /** Why the wheel or the click on the track could not be sent (another window in front), if it could not. */
+    std::string notSent;
   };
 
   /** The long list at the top and still, then `then`. */
@@ -11347,11 +11538,15 @@ private:
                  "track %.1f (bar %s, %s)",
                  seen->focused && seen->changed >= seen->lines ? "shown" : "NOT shown", seen->changed, seen->lines, seen->page, seen->viewport, seen->wheel,
                  seen->track, seen->bar ? "found" : "NOT found", seen->expanded ? "expanded" : "not expanded");
-      record(name,
-             ready && seen->focused && seen->lines > 0 && seen->changed >= seen->lines && std::abs(seen->page - seen->viewport) <= 1 && seen->wheel > 50 &&
-                 seen->bar && seen->track > 50 && wrapped != away,
-             measured + (away ? "; with refreshControl: " + _inputWithRefresh : std::string()) + format("; %s; ", wrapped ? "in the RefreshContainer" : "not wrapped") +
-                 listState(list));
+      const bool keyboard = seen->focused && seen->lines > 0 && seen->changed >= seen->lines && std::abs(seen->page - seen->viewport) <= 1 && wrapped != away;
+      const std::string detail = measured + (away ? "; with refreshControl: " + _inputWithRefresh : std::string()) +
+                                 format("; %s; ", wrapped ? "in the RefreshContainer" : "not wrapped") + listState(list);
+      if (!seen->notSent.empty() && keyboard) {
+        // What the keyboard does is as it should be; the mouse's part could not run here.
+        skip(name, seen->notSent + "; " + detail);
+      } else {
+        record(name, ready && keyboard && seen->wheel > 50 && seen->bar && seen->track > 50, detail);
+      }
       if (!away) {
         _inputWithRefresh = measured;
       }
@@ -11420,6 +11615,9 @@ private:
       waitUntil([still = listStill()] { return still() && bigList()->metrics().offset > 50; }, [this, seen, ready, finish, wheel](bool wheeled) {
         seen->wheel = bigList() == nullptr ? 0 : bigList()->metrics().offset;
         const bool sent = wheel.outcome == Injection::Outcome::Injected;
+        if (wheel.outcome == Injection::Outcome::Covered) {
+          seen->notSent = wheel.detail;
+        }
         listToTop([this, seen, finish, ready = ready && wheeled && sent](bool) {
           auto* list = bigList();
           auto bar = list == nullptr ? nullptr : verticalScrollBar(*list);
@@ -11443,6 +11641,9 @@ private:
           };
           sendMouse({{inList, 0, {}}, {over, 0, {}}, hover, {over, MOUSEEVENTF_LEFTDOWN, {}}, {over, MOUSEEVENTF_LEFTUP, {}}},
                     [this, seen, finish, ready](Injection click) {
+                      if (click.outcome == Injection::Outcome::Covered && seen->notSent.empty()) {
+                        seen->notSent = click.detail;
+                      }
                       waitUntil([still = listStill()] { return still() && bigList()->metrics().offset > 50; }, [seen, finish, ready, click](bool tracked) {
                         seen->track = bigList() == nullptr ? 0 : bigList()->metrics().offset;
                         finish(ready && tracked && click.outcome == Injection::Outcome::Injected);

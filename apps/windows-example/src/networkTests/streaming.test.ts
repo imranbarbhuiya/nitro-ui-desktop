@@ -87,7 +87,10 @@ describe('Streaming - Body contents', () => {
     const { bytes, chunks } = await drain(bodyOf(res))
     expect(bytes.byteLength).toBe(16777216)
     expect(sampledPatternMismatch(bytes)).toBe(-1)
-    expect(chunks.length).toBeGreaterThan(1)
+    // Windows: no `chunks.length > 1`. What arrives before the first read is handed to it in one chunk, and over
+    // loopback the whole body can arrive first: how many chunks there are depends on that race. The paced /drip tests
+    // below check that a body is delivered as it arrives.
+    expect(chunks.every((chunk) => chunk.byteLength > 0)).toBe(true)
   }, 60_000)
 
   it('never delivers empty chunks', async () => {

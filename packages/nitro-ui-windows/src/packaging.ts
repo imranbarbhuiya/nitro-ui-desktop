@@ -3,14 +3,15 @@ import { basename, join, relative, win32 } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
+import { hostArch, isArm64X, libraryFolder, PE_MACHINES, peLoadsAs, peMachine, runtimeIdentifier, type WindowsArch } from './arch'
 import { buildOutputAllowlist, buildWindows, cliVersion, executablePath, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
 import { publisherDisplayName } from './distinguishedName'
-import { STAGE_DIRECTORY } from './prepare'
+import { devEnvironmentCachePath, STAGE_DIRECTORY } from './prepare'
 import { importedNames, inspectSigner, removeLeftoverImports, signCommand, takeCertPassword, withSigner, type Signer, type Signing } from './signing'
 import { acquireSigningLock } from './signingLock'
 import { PACKAGING_TOOLS } from './doctor'
-import { developerEnvironment, installedWindowsSdks, windowsKitsRoot } from './toolchain'
+import { developerEnvironment, installedWindowsSdks, vsCppComponentName, windowsKitsRoot } from './toolchain'
 import { crtDirectory } from './vcRedist'
 import { restorePackages, tarExecutable, WINDOWS_APP_SDK_PACKAGES } from './windowsAppSdk'
 
@@ -43,10 +44,18 @@ export const EXCLUDED_RUNTIME_FILES: ReadonlySet<string> = new Set(['deploymenta
  */
 export const CRT_FILES = ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'concrt140.dll']
 
+/**
+ * The `CRT_FILES` an `arch` app needs. ARM64 code has no use for `vcruntime140_1.dll` (x64's exception handling): the
+ * ARM64 redist's copy is ARM64EC, for x64 code in an ARM64X process, and an ARM64 process cannot load it.
+ */
+export function crtFilesFor(arch: WindowsArch = 'x64'): string[] {
+  return arch === 'arm64' ? CRT_FILES.filter((file) => file !== 'vcruntime140_1.dll') : [...CRT_FILES]
+}
+
 /** The `CRT_FILES` a C++ runtime folder lacks, given its entries (names compared as Windows does, case aside). */
-export function missingCrtFiles(entries: Iterable<string>): string[] {
+export function missingCrtFiles(entries: Iterable<string>, arch: WindowsArch = 'x64'): string[] {
   const present = new Set([...entries].map((entry) => entry.toLowerCase()))
-  return CRT_FILES.filter((file) => !present.has(file))
+  return crtFilesFor(arch).filter((file) => !present.has(file))
 }
 
 /** The DLLs of a C++ runtime redist folder, given its entries: what `package` ships, sorted. */
@@ -133,6 +142,8 @@ export const MAX_VERSION_TESTED = '10.0.26100.0'
 export function appxManifest(options: {
   config: Pick<ResolvedWindowsConfig, 'appId' | 'publisher' | 'version' | 'displayName' | 'name' | 'minimumWindows'>
   servers: readonly InProcessServer[]
+  /** x64 when left out. */
+  arch?: WindowsArch
 }): string {
   const { config } = options
   const extensions = options.servers
@@ -157,7 +168,7 @@ export function appxManifest(options: {
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap rescap">
-  <Identity Name="${escapeXml(config.appId)}" Publisher="${escapeXml(config.publisher)}" Version="${escapeXml(config.version)}" ProcessorArchitecture="x64" />
+  <Identity Name="${escapeXml(config.appId)}" Publisher="${escapeXml(config.publisher)}" Version="${escapeXml(config.version)}" ProcessorArchitecture="${options.arch ?? 'x64'}" />
   <Properties>
     <DisplayName>${displayName}</DisplayName>
     <PublisherDisplayName>${escapeXml(publisherDisplayName(config.publisher))}</PublisherDisplayName>
@@ -237,9 +248,27 @@ export function placeholderLogo(size: number, rgb: readonly [number, number, num
   ])
 }
 
-/** `<Name>-<version>-x64`: the folder, zip and MSIX base name under `windows/dist/`. */
-export function packageBaseName(config: Pick<ResolvedWindowsConfig, 'name' | 'version'>): string {
-  return `${config.name}-${config.version}-x64`
+/** `<Name>-<version>-<x64|arm64>`: the folder, zip and MSIX base name under `windows/dist/`. */
+export function packageBaseName(config: Pick<ResolvedWindowsConfig, 'name' | 'version'>, arch: WindowsArch = 'x64'): string {
+  return `${config.name}-${config.version}-${arch}`
+}
+
+/**
+ * The executables and DLLs under `layout` (relative paths) that a process of `arch` cannot load, each with the machine
+ * it is for: a self-contained layout must hold one architecture only, or Windows refuses to load the odd one out.
+ * ARM64X files count as ARM64 (see isArm64X).
+ */
+export async function foreignBinaries(layout: string, arch: WindowsArch): Promise<{ file: string; machine: string }[]> {
+  const foreign: { file: string; machine: string }[] = []
+  for (const file of (await listFiles(layout)).sort()) {
+    if (/\.(exe|dll)$/i.test(file) === false) continue
+    const bytes = new Uint8Array(await readFile(join(layout, file)))
+    if (peLoadsAs(bytes, arch)) continue
+    const machine = peMachine(bytes)
+    const name = machine === undefined ? 'not a PE file' : (PE_MACHINES[machine] ?? `0x${machine.toString(16)}`)
+    foreign.push({ file: file, machine: isArm64X(bytes) ? `${name}, ARM64X` : name })
+  }
+  return foreign
 }
 
 export function distDirectory(root: string): string {
@@ -348,6 +377,8 @@ export interface PackageOptions {
   skipBuild: boolean
   signing?: Signing
   timestampUrl?: string
+  /** The PC's own architecture when left out. */
+  arch?: WindowsArch
   jobs?: number
   verbose?: boolean
 }
@@ -390,11 +421,17 @@ interface PackagingTools {
   tool(name: (typeof PACKAGING_TOOLS)[number]): string
 }
 
-/** The Windows SDK tools and the C++ runtime `package` needs, checked before it builds (which takes minutes). */
-async function packagingTools(root: string): Promise<PackagingTools> {
-  const dev = await developerEnvironment(join(root, STAGE_DIRECTORY, 'devenv.json'))
+async function filterAsync<T>(items: readonly T[], keep: (item: T) => Promise<boolean>): Promise<T[]> {
+  const kept: T[] = []
+  for (const item of items) if (await keep(item)) kept.push(item)
+  return kept
+}
+
+/** The Windows SDK tools and the C++ runtime for `arch` `package` needs, checked before it builds (which takes minutes). */
+async function packagingTools(root: string, arch: WindowsArch): Promise<PackagingTools> {
+  const dev = await developerEnvironment(devEnvironmentCachePath(join(root, STAGE_DIRECTORY), arch), arch, await hostArch())
   const kitsRoot = await windowsKitsRoot()
-  const sdkVersion = (await installedWindowsSdks(kitsRoot))[0]
+  const sdkVersion = (await installedWindowsSdks(kitsRoot, arch))[0]
   if (sdkVersion === undefined) throw new Error('No complete Windows SDK is installed. Run `nitro-ui-windows doctor`.')
   const binDirectory = win32.join(kitsRoot, 'bin', sdkVersion, 'x64')
   const missing: string[] = []
@@ -404,16 +441,17 @@ async function packagingTools(root: string): Promise<PackagingTools> {
   }
   const redist = dev.environment.VCToolsRedistDir
   if (redist === undefined) throw new Error('The Visual Studio developer environment has no VCToolsRedistDir, so the C++ runtime DLLs cannot be found. Run `nitro-ui-windows doctor`.')
-  const crt = await crtDirectory(redist)
-  if (crt === undefined) throw new Error(`Visual Studio's C++ runtime redistributable is missing: no Microsoft.VC*.CRT folder in ${win32.join(redist, 'x64')}. Run \`nitro-ui-windows doctor\`.`)
+  const crt = await crtDirectory(redist, arch)
+  if (crt === undefined) throw new Error(`Visual Studio's C++ runtime redistributable is missing: no Microsoft.VC*.CRT folder in ${win32.join(redist, libraryFolder(arch))}. Run \`nitro-ui-windows doctor\`.`)
   // The app ships every one: one left out would be loaded from wherever Windows finds it, or not at all.
   const crtEntries = await readdir(crt)
-  const missingCrt = missingCrtFiles(crtEntries)
-  if (missingCrt.length > 0) throw new Error(`${missingCrt.join(', ')} not found in ${crt}, Visual Studio's C++ runtime redistributable. Repair "C++ x64/x86 build tools" in the Visual Studio Installer.`)
+  const missingCrt = missingCrtFiles(crtEntries, arch)
+  if (missingCrt.length > 0) throw new Error(`${missingCrt.join(', ')} not found in ${crt}, Visual Studio's C++ runtime redistributable. Repair "${vsCppComponentName(arch)}" in the Visual Studio Installer.`)
   return {
     binDirectory: binDirectory,
     crtDirectory: crt,
-    crtFiles: crtDlls(crtEntries),
+    // Only those an `arch` process loads: the ARM64 redist also has an ARM64EC vcruntime140_1.dll (see crtFilesFor).
+    crtFiles: await filterAsync(crtDlls(crtEntries), async (file) => peLoadsAs(new Uint8Array(await readFile(join(crt, file))), arch)),
     tool: (name) => win32.join(binDirectory, name),
   }
 }
@@ -423,7 +461,7 @@ async function packagingTools(root: string): Promise<PackagingTools> {
  * resources into `resources.pri` under `indexName`, and writes the licences of what it copied into `licenses\`.
  * Returns the runtime's classes.
  */
-async function addRuntime(layout: string, tools: PackagingTools, options: { indexName: string; root: string; verbose?: boolean }): Promise<InProcessServer[]> {
+async function addRuntime(layout: string, tools: PackagingTools, options: { indexName: string; root: string; arch: WindowsArch; verbose?: boolean }): Promise<InProcessServer[]> {
   const packages = await restorePackages(WINDOWS_APP_SDK_PACKAGES)
   const servers: InProcessServer[] = []
   const priFiles: string[] = []
@@ -431,7 +469,7 @@ async function addRuntime(layout: string, tools: PackagingTools, options: { inde
     const directory = packages.get(id)
     if (directory === undefined) throw new Error(`Internal error: ${id} was not restored.`)
     const framework = join(directory, 'runtimes-framework')
-    const native = join(framework, 'win-x64', 'native')
+    const native = join(framework, runtimeIdentifier(options.arch), 'native')
     await cp(native, layout, {
       recursive: true,
       filter: (source) => EXCLUDED_RUNTIME_FILES.has(basename(source).toLowerCase()) === false,
@@ -457,10 +495,10 @@ async function addRuntime(layout: string, tools: PackagingTools, options: { inde
   // WinUI's WebView2 control: the projection DLL the runtime framework package carries from the WebView2 SDK.
   const webView2 = packages.get('Microsoft.Web.WebView2')
   if (webView2 !== undefined) {
-    const core = join(webView2, 'runtimes', 'win-x64', 'native_uap', 'Microsoft.Web.WebView2.Core.dll')
+    const core = join(webView2, 'runtimes', runtimeIdentifier(options.arch), 'native_uap', 'Microsoft.Web.WebView2.Core.dll')
     if (await fileExists(core)) await cp(core, join(layout, 'Microsoft.Web.WebView2.Core.dll'))
   }
-  // packagingTools has checked that the redist holds all of CRT_FILES.
+  // packagingTools has checked that the redist holds all of crtFilesFor(arch), and kept only the DLLs an `arch` process loads.
   for (const file of tools.crtFiles) await cp(join(tools.crtDirectory, file), join(layout, file))
   await addLicenses(layout, packages, { folder: basename(tools.crtDirectory), files: tools.crtFiles })
   return presentServers(servers, await readdir(layout))
@@ -483,12 +521,12 @@ async function sign(file: string, thumbprint: string, tools: PackagingTools, opt
  * The Release executable `--skip-build` packages, refused unless `build` recorded its output (the executable, main.hbc,
  * the assets) with this CLI, this Windows App SDK and this config, and none of it has changed since.
  */
-async function builtExecutable(root: string, config: ResolvedWindowsConfig): Promise<string> {
-  const executable = executablePath(root, config, 'Release')
+async function builtExecutable(root: string, config: ResolvedWindowsConfig, arch: WindowsArch): Promise<string> {
+  const executable = executablePath(root, config, 'Release', arch)
   if ((await fileExists(executable)) === false) {
-    throw new Error(`No Release build at ${displayPath(executable)}. Run \`nitro-ui-windows package\` without --skip-build.`)
+    throw new Error(`No ${arch} Release build at ${displayPath(executable)}. Run \`nitro-ui-windows package\` without --skip-build.`)
   }
-  const recorded = await readFile(outputStampPath(root, 'Release'), 'utf8').then(
+  const recorded = await readFile(outputStampPath(root, 'Release', arch), 'utf8').then(
     (text) => {
       try {
         return JSON.parse(text) as unknown
@@ -558,7 +596,8 @@ async function removeLeftovers(root: string): Promise<void> {
 async function packageLocked(options: PackageOptions, password: string | undefined): Promise<PackageResult> {
   const { root } = options
   const msix = options.format === 'msix'
-  const tools = await packagingTools(root)
+  const arch = options.arch ?? (await hostArch())
+  const tools = await packagingTools(root, arch)
   let config = await readWindowsConfig(root)
   const dist = distDirectory(root)
   // The certificate is checked now, without importing anything: a .pfx is only read. It goes into the store just
@@ -566,7 +605,7 @@ async function packageLocked(options: PackageOptions, password: string | undefin
   const signing = options.signing
   const inspect = async (): Promise<Signer | undefined> => {
     if (signing === undefined) return undefined
-    const found = await inspectSigner(signing, { publisher: config.publisher, cerPath: join(dist, `${packageBaseName(config)}.cer`), cwd: root, password: password })
+    const found = await inspectSigner(signing, { publisher: config.publisher, cerPath: join(dist, `${packageBaseName(config, arch)}.cer`), cwd: root, password: password })
     if (msix && found.matchesPublisher === false) {
       throw new Error(
         `The certificate's subject (${found.subject}) is not the publisher in windows/config.json (${config.publisher}). ` +
@@ -586,20 +625,25 @@ async function packageLocked(options: PackageOptions, password: string | undefin
 
   let executable: string
   if (options.skipBuild) {
-    executable = await builtExecutable(root, config)
+    executable = await builtExecutable(root, config, arch)
   } else {
-    const built = await buildWindows({ root: root, release: true, jobs: options.jobs, verbose: options.verbose })
+    const built = await buildWindows({ root: root, release: true, arch: arch, jobs: options.jobs, verbose: options.verbose })
     config = built.config
     executable = built.executablePath
   }
 
-  const base = packageBaseName(config)
+  const base = packageBaseName(config, arch)
   const layout = join(dist, msix ? `${base}-msix` : base)
   await rm(layout, { recursive: true, force: true })
   await mkdir(layout, { recursive: true })
   await copyBuildOutput(join(executable, '..'), layout, config)
   // An MSIX's resource map is named after the package; an unpackaged app's after the app.
-  const servers = await addRuntime(layout, tools, { indexName: msix ? config.appId : config.name, root: root, verbose: options.verbose })
+  const servers = await addRuntime(layout, tools, { indexName: msix ? config.appId : config.name, root: root, arch: arch, verbose: options.verbose })
+  // One architecture throughout: an x64 DLL in an ARM64 app (or the reverse) would fail only when something loads it.
+  const foreign = await foreignBinaries(layout, arch)
+  if (foreign.length > 0) {
+    throw new Error(`The ${arch} layout ${displayPath(layout)} has binaries for another architecture: ${foreign.map((entry) => `${entry.file} (${entry.machine})`).join(', ')}.`)
+  }
   const layoutExecutable = join(layout, `${config.name}.exe`)
   let artifact: string | undefined
   if (msix) {
@@ -613,7 +657,7 @@ async function packageLocked(options: PackageOptions, password: string | undefin
       if (await fileExists(override)) await cp(override, join(assets, file))
       else await writeFile(join(assets, file), placeholderLogo(size))
     }
-    await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({ config: config, servers: servers }))
+    await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({ config: config, servers: servers, arch: arch }))
     artifact = join(dist, `${base}.msix`)
     await rm(artifact, { force: true })
     await runQuiet([tools.tool('makeappx.exe'), 'pack', '/o', '/d', layout, '/p', artifact], { cwd: root, verbose: options.verbose, filter: () => '' })
@@ -643,7 +687,7 @@ async function packageLocked(options: PackageOptions, password: string | undefin
     }
   }
 
-  const lines = [`Packaged ${config.displayName} ${config.version} (x64, Windows App Runtime included):`]
+  const lines = [`Packaged ${config.displayName} ${config.version} (${arch}, Windows App Runtime included):`]
   lines.push(`  ${msix ? 'MSIX layout' : 'Folder'}: ${displayPath(layout)} (${megabytes(await directorySize(layout))})`)
   if (artifact !== undefined) lines.push(`  ${msix ? 'MSIX' : 'Zip'}: ${displayPath(artifact)} (${megabytes((await stat(artifact)).size)})`)
   lines.push(`  Licences of the bundled runtime: ${displayPath(join(layout, 'licenses'))}`)

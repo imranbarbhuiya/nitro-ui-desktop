@@ -236,8 +236,15 @@ export function ListExample() {
     probeActions.listSceneShown = (shown = 1) => setScene((current) => ({ ...current, shown: shown !== 0 }))
     probeActions.listSceneRefresh = (on = 1) => setScene((current) => ({ ...current, refresh: on !== 0 }))
     probeActions.listSceneWidth = (width = viewportSize) => setSceneWidth(width)
-    probeActions.listInsert = (index = 0) => bigSource.insertItem(index, { key: `i${nextInserted}`, type: 'row', data: { n: nextInserted++ } })
-    probeActions.listRemove = (index = 0) => bigSource.removeItem(index)
+    // The data source changes without a render, so the count the self-test reads is set here too, not only after one.
+    probeActions.listInsert = (index = 0) => {
+      bigSource.insertItem(index, { key: `i${nextInserted}`, type: 'row', data: { n: nextInserted++ } })
+      probeState.list.count = bigSource.itemCount
+    }
+    probeActions.listRemove = (index = 0) => {
+      bigSource.removeItem(index)
+      probeState.list.count = bigSource.itemCount
+    }
     probeActions.listMove = (from = 0, to = 1) => bigSource.moveItem(from, to)
     probeActions.listUpdate = (index = 0) => {
       const item = bigSource.getItem(index)

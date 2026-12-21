@@ -42,6 +42,8 @@ export interface CreateTarget {
   nameIssue?: (name: string) => string | undefined
   init: (app: { root: string; name: string }) => Promise<unknown>
   prepare: (root: string) => Promise<unknown>
+  /** Extra `bun install` arguments for this machine, such as `--cpu=*`. */
+  installArguments?: string[]
   /** The commands to run in the new app once it is installed, one per line. */
   nextSteps: string[]
 }
@@ -123,10 +125,13 @@ export async function createApp(options: CreateAppOptions, target: CreateTarget)
 
   await target.init({ root: directory, name: name })
 
+  const installArguments = target.installArguments ?? []
+  // As typed in a shell: `--cpu=*` quoted so the shell doesn't expand the `*`.
+  const installCommand = ['bun', 'install', ...installArguments.map((argument) => argument.replace(/=(.*\*.*)$/, '="$1"'))].join(' ')
   if (noInstall === false) {
     await withWayForward(
-      () => runCommand(['bun', 'install'], { cwd: directory, verbose: verbose }),
-      `The app is in ${directory}; run \`bun install\` there once the problem is fixed.`,
+      () => runCommand(['bun', 'install', ...installArguments], { cwd: directory, verbose: verbose }),
+      `The app is in ${directory}; run \`${installCommand}\` there once the problem is fixed.`,
     )
     await withWayForward(
       () => target.prepare(directory),
@@ -134,6 +139,6 @@ export async function createApp(options: CreateAppOptions, target: CreateTarget)
     )
   }
 
-  const steps = [`cd ${shellPath(destination)}`, ...(noInstall ? ['bun install'] : []), ...target.nextSteps]
+  const steps = [`cd ${shellPath(destination)}`, ...(noInstall ? [installCommand] : []), ...target.nextSteps]
   console.log(`\nCreated ${name} with ${target.platform} support.\n\n${steps.map((step) => `  ${step}\n`).join('')}`)
 }

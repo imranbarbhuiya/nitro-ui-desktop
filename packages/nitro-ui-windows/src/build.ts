@@ -8,7 +8,10 @@ import { directoryExists, displayPath, fileExists, isMissingFile } from '#toolin
 import { packageDirectory } from '#tooling/packageDirectory'
 import { CommandFailedError, run, runLines } from '#tooling/run'
 import { stripAnsi } from '#tooling/toolOutput'
+import { hostArch, outputDirectoryFor, stageSuffix, type WindowsArch } from './arch'
+import { toolchainFileName } from './cmake'
 import type { ResolvedWindowsConfig } from './config'
+import { HERMES_COMPILERS_PACKAGE, HERMES_COMPILERS_VARIABLE } from './hermesCompilers'
 import { resolutionRoots } from './packageDirectory'
 import { sameWindowsPath } from './paths'
 import { prepareWindows, STAGE_DIRECTORY } from './prepare'
@@ -17,12 +20,13 @@ import { removeStaged } from './staging'
 import { defaultJobs, findOnPath, findPython } from './toolchain'
 import { WINDOWS_APP_SDK_VERSION } from './windowsAppSdk'
 
-export type BuildArch = 'x64'
+export type BuildArch = WindowsArch
 export type BuildConfiguration = 'Debug' | 'Release'
 
 export interface BuildOptions {
   root: string
   release: boolean
+  /** The PC's own architecture when left out. */
   arch?: BuildArch
   jobs?: number
   clean?: boolean
@@ -37,11 +41,7 @@ export interface BuildResult {
   executablePath: string
   config: ResolvedWindowsConfig
   configuration: BuildConfiguration
-}
-
-export function parseArch(value: string | undefined): BuildArch {
-  if (value === undefined || value === 'x64') return 'x64'
-  throw new Error(`Unsupported architecture "${value}". nitro-ui-windows builds x64 only for now.`)
+  arch: BuildArch
 }
 
 export function parseJobs(value: string | undefined): number | undefined {
@@ -57,9 +57,14 @@ export function configurationName(release: boolean): BuildConfiguration {
   return release ? 'Release' : 'Debug'
 }
 
-/** Where `build` puts the executable: `windows/build/<Debug|Release>/<name>.exe`. */
-export function executablePath(root: string, config: Pick<ResolvedWindowsConfig, 'name'>, configuration: BuildConfiguration): string {
-  return join(root, 'windows', 'build', configuration, `${config.name}.exe`)
+/** Where `build` puts the executable: `windows/build/<Debug|Release>/<name>.exe` for x64, `windows/build/arm64/<...>` for ARM64. */
+export function executablePath(root: string, config: Pick<ResolvedWindowsConfig, 'name'>, configuration: BuildConfiguration, arch: BuildArch = 'x64'): string {
+  return join(outputDirectoryFor(root, configuration, arch), `${config.name}.exe`)
+}
+
+/** A configuration's CMake build directory in the stage: `build/<debug|release>` for x64, `build/<debug|release>-arm64`. */
+export function buildDirectoryName(configuration: BuildConfiguration, arch: BuildArch = 'x64'): string {
+  return `${configuration.toLowerCase()}${stageSuffix(arch)}`
 }
 
 /**
@@ -88,8 +93,8 @@ export interface OutputStamp {
 }
 
 /** Where `build` records the output stamp of a configuration (in the stage, so nothing extra lands next to the exe). */
-export function outputStampPath(root: string, configuration: BuildConfiguration): string {
-  return join(root, STAGE_DIRECTORY, 'build', configuration.toLowerCase(), 'nitro-output.json')
+export function outputStampPath(root: string, configuration: BuildConfiguration, arch: BuildArch = 'x64'): string {
+  return join(root, STAGE_DIRECTORY, 'build', buildDirectoryName(configuration, arch), 'nitro-output.json')
 }
 
 function sortedJson(value: unknown): string {
@@ -181,6 +186,7 @@ export function configureCommand(options: {
   bundleFile: string
   frameworkSource?: string
   symbolsDirectory?: string
+  arch?: BuildArch
 }): string[] {
   return [
     options.cmake,
@@ -191,7 +197,7 @@ export function configureCommand(options: {
     '-G',
     'Ninja',
     `-DCMAKE_BUILD_TYPE=${options.configuration}`,
-    `-DCMAKE_TOOLCHAIN_FILE=${join(options.stageRoot, 'toolchain-clang.cmake')}`,
+    `-DCMAKE_TOOLCHAIN_FILE=${join(options.stageRoot, toolchainFileName(options.arch ?? 'x64'))}`,
     `-DCMAKE_MAKE_PROGRAM=${options.ninja}`,
     `-DPython_EXECUTABLE=${options.python}`,
     `-DNITRO_APP_OUTPUT_DIRECTORY=${options.outputDirectory}`,
@@ -346,7 +352,8 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   const configuration = configurationName(options.release)
   const lower = configuration.toLowerCase()
   const started = performance.now()
-  const outputDirectory = join(root, 'windows', 'build', configuration)
+  const arch = options.arch ?? (await hostArch())
+  const outputDirectory = outputDirectoryFor(root, configuration, arch)
   if (options.symbols !== undefined) {
     const problem = symbolsProblem(options.symbols, options.release, outputDirectory)
     if (problem !== undefined) throw new Error(problem)
@@ -354,11 +361,11 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
 
   // The record of the last good build goes first: a build that fails half-way (new JS and assets, the old exe) must not
   // be packaged with --skip-build as if it were that build.
-  await rm(outputStampPath(root, configuration), { force: true })
+  await rm(outputStampPath(root, configuration, arch), { force: true })
 
-  const prepared = await prepareWindows(root, { clean: options.clean, verbose: verbose })
+  const prepared = await prepareWindows(root, { clean: options.clean, verbose: verbose, arch: arch })
   if (prepared.toolchain === undefined) {
-    throw new Error('nitro-ui-windows build needs Windows 10 or 11 (x64). Run `nitro-ui-windows doctor` there.')
+    throw new Error('nitro-ui-windows build needs Windows 10 or 11 (x64 or ARM64). Run `nitro-ui-windows doctor` there.')
   }
   const { config, stageRoot } = prepared
   const environment = prepared.toolchain.dev.environment
@@ -407,15 +414,21 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   await run(workerArgs, {
     cwd: root,
     verbose: verbose,
-    env: { ...withoutCertPassword(process.env), NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts') },
+    env: {
+      ...withoutCertPassword(process.env),
+      NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts'),
+      // A Release bundle compiles with the hermesc and shermes CMake uses, on an ARM64 PC too (preload.ts).
+      [HERMES_COMPILERS_VARIABLE]: join(stageRoot, 'packages', HERMES_COMPILERS_PACKAGE, 'bin'),
+    },
   })
   console.log(`Bundled JS (${lower}) in ${((performance.now() - bundleStarted) / 1000).toFixed(1)}s`)
   await copyAssets(join(bundleDirectory, 'assets'), join(outputDirectory, 'assets'))
 
-  await options.beforeNativeBuild?.(executablePath(root, config, configuration))
+  await options.beforeNativeBuild?.(executablePath(root, config, configuration, arch))
 
   // Native: configure once per build directory (Ninja reconfigures by itself when the CMakeLists changes), then build.
-  const buildDirectory = join(stageRoot, 'build', lower)
+  const buildName = buildDirectoryName(configuration, arch)
+  const buildDirectory = join(stageRoot, 'build', buildName)
   const configure = configureCommand({
     cmake: cmake,
     stageRoot: stageRoot,
@@ -427,6 +440,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     bundleFile: bundleFile,
     frameworkSource: frameworkSource,
     symbolsDirectory: options.symbols,
+    arch: arch,
   })
   if (options.symbols !== undefined) await mkdir(options.symbols, { recursive: true })
   const stampPath = join(buildDirectory, 'nitro-configure.json')
@@ -437,16 +451,16 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
   })
   const stale = stalePackages(previous, prepared.packages, { hasFiles: await hasEntries(buildDirectory) })
   if (stale !== undefined) {
-    console.log(`Building ${lower} from scratch: ${stale}.`)
+    console.log(`Building ${buildName} from scratch: ${stale}.`)
     await removeStaged(buildDirectory, prepared.stageRoot)
     previous = undefined
   }
   const logs = join(root, STAGE_DIRECTORY, 'logs')
   if (previous !== stamp || (await fileExists(join(buildDirectory, 'CMakeCache.txt'))) === false) {
     const configureStarted = performance.now()
-    await runWithProgress(configure, { cwd: root, env: environment, label: `Configuring CMake (${lower})`, logPath: join(logs, `configure-${lower}.log`), verbose: verbose })
+    await runWithProgress(configure, { cwd: root, env: environment, label: `Configuring CMake (${lower}, ${arch})`, logPath: join(logs, `configure-${buildName}.log`), verbose: verbose })
     await writeFile(stampPath, stamp)
-    console.log(`Configured CMake (${lower}) in ${((performance.now() - configureStarted) / 1000).toFixed(1)}s`)
+    console.log(`Configured CMake (${lower}, ${arch}) in ${((performance.now() - configureStarted) / 1000).toFixed(1)}s`)
   }
   const jobs = options.jobs ?? defaultJobs(cpus().length, totalmem())
   const nativeStarted = performance.now()
@@ -454,8 +468,8 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     await runWithProgress([cmake, '--build', buildDirectory, '-j', String(jobs)], {
       cwd: root,
       env: environment,
-      label: `Compiling native code (${lower}, ${jobs} jobs)`,
-      logPath: join(logs, `build-${lower}.log`),
+      label: `Compiling native code (${lower}, ${arch}, ${jobs} jobs)`,
+      logPath: join(logs, `build-${buildName}.log`),
       verbose: verbose,
     })
   } catch (error) {
@@ -464,12 +478,12 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     const hint = appModules.length === 0 ? '' : ` If the errors are in a native module, add its package to nativeModules.exclude in windows/config.json (linked: ${appModules.join(', ')}).`
     throw new Error(`Windows native build failed. See the errors above.${hint}`, { cause: error })
   }
-  console.log(`Compiled native code (${lower}) in ${((performance.now() - nativeStarted) / 1000).toFixed(1)}s`)
+  console.log(`Compiled native code (${lower}, ${arch}) in ${((performance.now() - nativeStarted) / 1000).toFixed(1)}s`)
 
-  const executable = executablePath(root, config, configuration)
+  const executable = executablePath(root, config, configuration, arch)
   if ((await fileExists(executable)) === false) throw new Error(`Expected the built executable at ${displayPath(executable)}, but it is missing.`)
   const record = outputStamp({ cliVersion: await cliVersion(), config: config, files: await outputHashes(outputDirectory, config) })
-  await writeFile(outputStampPath(root, configuration), `${JSON.stringify(record, null, 2)}\n`)
-  console.log(`Built ${displayPath(executable)} (${configuration}, x64) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
-  return { executablePath: executable, config: config, configuration: configuration }
+  await writeFile(outputStampPath(root, configuration, arch), `${JSON.stringify(record, null, 2)}\n`)
+  console.log(`Built ${displayPath(executable)} (${configuration}, ${arch}) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
+  return { executablePath: executable, config: config, configuration: configuration, arch: arch }
 }

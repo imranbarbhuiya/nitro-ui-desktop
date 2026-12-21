@@ -8,7 +8,7 @@ import { compareVersions, parseVersion } from './toolchain'
 /** `Microsoft.VC143.CRT` (Visual Studio 2022), `Microsoft.VC145.CRT` (Visual Studio 2026): the C++ runtime's redist folder. */
 const CRT_FOLDER = /^Microsoft\.VC(\d+)\.CRT$/i
 
-/** The newest C++ runtime folder among the entries of a redist `x64` folder, by its toolset number. */
+/** The newest C++ runtime folder among the entries of a redist `x64` or `arm64` folder, by its toolset number. */
 export function pickCrtFolder(entries: readonly string[]): string | undefined {
   let best: { name: string; toolset: number } | undefined
   for (const name of entries) {
@@ -20,12 +20,12 @@ export function pickCrtFolder(entries: readonly string[]): string | undefined {
   return best?.name
 }
 
-/** The C++ runtime DLL folder under a redist directory (`VCToolsRedistDir`), or undefined when it has none. */
-export async function crtDirectory(redistDirectory: string): Promise<string | undefined> {
-  const x64 = join(redistDirectory, 'x64')
-  const entries = await readdir(x64).catch(() => [] as string[])
+/** The C++ runtime DLL folder for `arch` under a redist directory (`VCToolsRedistDir`), or undefined when it has none. */
+export async function crtDirectory(redistDirectory: string, arch: 'x64' | 'arm64' = 'x64'): Promise<string | undefined> {
+  const archDirectory = join(redistDirectory, arch)
+  const entries = await readdir(archDirectory).catch(() => [] as string[])
   const folder = pickCrtFolder(entries)
-  return folder === undefined ? undefined : join(x64, folder)
+  return folder === undefined ? undefined : join(archDirectory, folder)
 }
 
 /**

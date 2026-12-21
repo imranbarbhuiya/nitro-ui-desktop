@@ -24,16 +24,16 @@ Every other class is a generated stub that throws `<Class>.<member> is not imple
 
 To build:
 
-- Windows 10 2004 (build 19041) or later, x64
-- Visual Studio 2022 (17.14+) or 2026, or their Build Tools, with the C++ workload and **C++ Clang Compiler for Windows** (clang 19+)
-- A Windows SDK, 10.0.22621 or later, with its UWP/WinRT tools (`midl`)
+- Windows 10 2004 (build 19041) or later, x64, or Windows 11 on ARM64
+- Visual Studio 2022 (17.14+) or 2026, or their Build Tools, with the C++ workload and **C++ Clang Compiler for Windows** (clang 19+). To build for ARM64 (on an ARM64 PC, or cross-compiled with `--arch arm64` on an x64 one) also **MSVC C++ ARM64/ARM64EC build tools** (`Microsoft.VisualStudio.Component.VC.Tools.ARM64`), which brings the ARM64 C++ libraries and runtime redist
+- A Windows SDK, 10.0.22621 or later, with its UWP/WinRT tools (`midl`); its ARM64 libraries too, to build for ARM64 (the SDK installer adds them by default)
 - CMake 3.29+, Ninja, Python 3 (a real install, not the Microsoft Store alias)
-- Bun 1.4.4+
+- Bun 1.4.4+. On an ARM64 PC, install with `bun install --cpu="*"`: Hermes' prebuilt compilers (`nitro-hermes-windows64`) are x64 only and run under Windows' x64 emulation, and a plain install on ARM64 leaves them out. `nitro-hermes` itself offers no compilers on an ARM64 PC, so a Release build hands the bundler these, the ones CMake uses too
 - Recommended: long paths enabled, Developer Mode (for symlinks), and `git config core.autocrlf false`
 
-To run what `build` and `run` make, the **Windows App Runtime 2.7.2** or a later 2.x (x64) must be installed: those builds find it through the Windows App SDK bootstrapper, which `build` copies next to the executable. What `package` makes carries its own (see **Ship your app**), so your users install nothing. Install it with the official installer, `https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-x64.exe`. The `Microsoft.WindowsAppRuntime.2` winget package can lag behind and be too old.
+To run what `build` and `run` make, the **Windows App Runtime 2.7.2** or a later 2.x for the build's architecture (x64 or ARM64) must be installed: those builds find it through the Windows App SDK bootstrapper, which `build` copies next to the executable. What `package` makes carries its own (see **Ship your app**), so your users install nothing. Install it with the official installer, `https://aka.ms/windowsappsdk/2.7/2.7.2/windowsappruntimeinstall-x64.exe` (`…-arm64.exe` on ARM64). The `Microsoft.WindowsAppRuntime.2` winget package can lag behind and be too old.
 
-`nitro-ui-windows doctor` checks all of these.
+`nitro-ui-windows doctor` checks all of these for the PC's own architecture, except Hermes' compilers on an ARM64 PC: if they're missing, the first build stops and says to run `bun install --cpu="*"`.
 
 ## Start
 
@@ -84,7 +84,7 @@ bunx nitro-ui-windows doctor     # check the toolchain and the Windows App Runti
 bunx nitro-ui-windows init       # add windows/config.json, windows/app.manifest, the package.json scripts and .gitignore entries
 bunx nitro-ui-windows start      # dev server; press d in its terminal to build and launch the app
 bunx nitro-ui-windows prepare    # run the Windows nitrogen pass and stage .nitro/windows
-bunx nitro-ui-windows build      # build windows/build/Debug/<Name>.exe (--release for Release)
+bunx nitro-ui-windows build      # build windows/build/Debug/<Name>.exe (--release for Release; --arch arm64 for windows/build/arm64/Debug)
 bunx nitro-ui-windows run        # build and launch, replacing a running instance (--attach to stream its log)
 bunx nitro-ui-windows package    # build Release with the Windows App Runtime in it, as a zip or an MSIX (see Ship your app)
 ```
@@ -127,7 +127,9 @@ The zip is signed inside, so sign before zipping: use `--format folder`, sign th
 
 **SmartScreen.** An executable downloaded from the internet shows "Windows protected your PC" until its signer has built a reputation with Microsoft Defender SmartScreen: unsigned files every time, files signed with a new certificate (OV or EV alike) until enough users have run them. The warning comes from the Mark of the Web on the download, so it also shows for an executable unzipped from a downloaded zip. An MSIX installs only when its certificate is trusted, and App Installer shows its publisher; one from the Microsoft Store is signed by the Store.
 
-Known limits: x64 only. `Fonts.registerFont` keeps its copies in the package's LocalState in an installed MSIX, and next to the executable otherwise, so it throws in a zip unpacked where the user cannot write, such as `Program Files`. The Windows App SDK's deployment API and push notifications need the installed runtime and are left out.
+**ARM64.** `build`, `run` and `package` take `--arch x64|arm64`, and default to the PC's own architecture. ARM64 builds go to `windows/build/arm64/<config>` and package as `windows/dist/<Name>-<version>-arm64` (zip or MSIX) with the Windows App Runtime's and Visual C++ runtime's ARM64 DLLs; `package` refuses a layout with a DLL or executable for another architecture. An x64 PC cross-compiles for ARM64 but cannot run what it builds: `run --arch arm64` there needs `--build-only`. Hermes' compilers stay x64 and run under emulation on an ARM64 PC. This repository's CI builds the example natively on a Windows 11 ARM64 runner and runs its Debug and Release self-tests there; building x64 on an ARM64 PC is supported but not run in CI. ARM64EC and 32-bit x86 are not supported.
+
+Known limits: `Fonts.registerFont` keeps its copies in the package's LocalState in an installed MSIX, and next to the executable otherwise, so it throws in a zip unpacked where the user cannot write, such as `Program Files`. The Windows App SDK's deployment API and push notifications need the installed runtime and are left out.
 
 ## Native code in the app
 

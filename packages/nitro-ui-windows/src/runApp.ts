@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { isDesktopDevServer } from '#tooling/devServerMarker'
 import { displayPath, fileExists } from '#tooling/files'
 import { FORWARDED_SIGNALS, forwardSignals, runCapture } from '#tooling/run'
+import { hostArch, runsOn } from './arch'
 import { buildWindows, configurationName, executablePath, type BuildArch, type BuildConfiguration } from './build'
 import { readWindowsConfig } from './config'
 import { sameWindowsPath } from './paths'
@@ -347,8 +348,18 @@ async function stopInstances(executable: string): Promise<void> {
   if (stopped.length > 0) console.log(`Stopped the running ${displayPath(executable)} (pid ${stopped.join(', ')}).`)
 }
 
+/** Why an app built for `arch` can't be launched on a PC of `host`, or undefined when it can. */
+export function launchProblem(arch: BuildArch, host: BuildArch, buildOnly: boolean): string | undefined {
+  if (buildOnly || runsOn(arch, host)) return undefined
+  return `An ${arch} app runs only on ${arch === 'arm64' ? 'ARM64' : arch} Windows, and this PC is ${host}. Build it with \`nitro-ui-windows build --arch ${arch}\` (or \`run --build-only\`), or \`package --arch ${arch}\` it, and run it on an ${arch === 'arm64' ? 'ARM64' : arch} PC.`
+}
+
 export async function runWindows(options: RunOptions): Promise<void> {
   const { root } = options
+  const host = await hostArch()
+  const arch = options.arch ?? host
+  const problem = launchProblem(arch, host, options.buildOnly)
+  if (problem !== undefined) throw new Error(problem)
   const configuration = configurationName(options.release)
   const usesDevServer = options.release === false && options.noDevServer !== true && options.buildOnly === false
   const writtenURL = effectiveServerURL(options.serverURL, process.env)
@@ -356,7 +367,7 @@ export async function runWindows(options: RunOptions): Promise<void> {
   const appArgs = launchArguments({ release: options.release, noDevServer: options.noDevServer, serverURL: serverURL, appArgs: options.appArgs })
   let executable: string
   if (options.skipBuild) {
-    executable = executablePath(root, await readWindowsConfig(root), configuration)
+    executable = executablePath(root, await readWindowsConfig(root), configuration, arch)
     if ((await fileExists(executable)) === false) {
       throw new Error(`${displayPath(executable)} doesn't exist. Run without --skip-build to build it first.`)
     }
@@ -364,7 +375,7 @@ export async function runWindows(options: RunOptions): Promise<void> {
     const built = await buildWindows({
       root: root,
       release: options.release,
-      arch: options.arch,
+      arch: arch,
       jobs: options.jobs,
       verbose: options.verbose,
       // A running instance maps its bundle and locks its exe, so the build couldn't replace them.

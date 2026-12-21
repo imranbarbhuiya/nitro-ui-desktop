@@ -22,13 +22,22 @@ const NAME = 'NitroUIExample'
 // The C++ runtime DLLs `package` requires in Visual Studio's redist and ships (with the redist's other DLLs):
 // CRT_FILES in nitro-ui-windows' src/packaging.ts (this script imports nothing, so that CI can run it without
 // installing the workspace).
-const CRT_FILES = ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'concrt140.dll']
+const ALL_CRT_FILES = ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'concrt140.dll']
 // Any Visual C++ runtime DLL, by name: vcruntime140*, msvcp140* (not Windows' own msvcp_win), vccorlib140, concrt140,
 // and those of any later version.
 const CRT_MODULE = /^(vcruntime|msvcp|vccorlib|concrt)\d[\w]*\.dll$/i
 const app = join(import.meta.dir, '..')
 const version = (JSON.parse(readFileSync(join(app, 'windows', 'config.json'), 'utf8')) as { version: string }).version
-const base = `${NAME}-${version}-x64`
+// `--arch arm64` checks the ARM64 package (made by `package --arch arm64`, or by default on an ARM64 PC).
+// The PC's own architecture (an x64 Bun under emulation on ARM64 still reports ARM64 here), as `build` defaults to.
+const hostArch = (process.env.PROCESSOR_ARCHITEW6432 ?? process.env.PROCESSOR_ARCHITECTURE ?? '').toUpperCase() === 'ARM64' ? 'arm64' : 'x64'
+const archIndex = process.argv.indexOf('--arch')
+const arch = archIndex === -1 ? hostArch : process.argv[archIndex + 1]
+if (arch !== 'x64' && arch !== 'arm64') fail(`Unknown --arch "${arch}": expected x64 or arm64.`)
+const base = `${NAME}-${version}-${arch}`
+// crtFilesFor in packaging.ts: ARM64 code does not use vcruntime140_1.dll (x64's exception handling), and the ARM64
+// package leaves it out.
+const CRT_FILES = arch === 'arm64' ? ALL_CRT_FILES.filter((file) => file !== 'vcruntime140_1.dll') : ALL_CRT_FILES
 const dist = join(app, 'windows', 'dist')
 const zip = join(dist, `${base}.zip`)
 const errors: string[] = []
@@ -113,7 +122,7 @@ try {
   }
   if (modules.length > 0) {
     const loaded = new Set(modules.map((module) => module.toLowerCase()))
-    for (const file of ['Microsoft.WindowsAppRuntime.dll', 'Microsoft.UI.Xaml.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll']) {
+    for (const file of ['Microsoft.WindowsAppRuntime.dll', 'Microsoft.UI.Xaml.dll', 'vcruntime140.dll', ...(arch === 'arm64' ? [] : ['vcruntime140_1.dll']), 'msvcp140.dll']) {
       if (!loaded.has(join(folder, file).toLowerCase())) {
         const elsewhere = modules.find((module) => module.toLowerCase().endsWith(`\\${file.toLowerCase()}`))
         errors.push(`the packaged app did not load ${file} from its own folder${elsewhere === undefined ? '' : ` (it loaded ${elsewhere})`}`)
