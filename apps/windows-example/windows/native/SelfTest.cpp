@@ -7366,7 +7366,6 @@ private:
       stop();
     }
 
-    /** The notches that moved the rows by other than most did: each with what the list decided during it. */
     /** How many wheel inputs the list saw during each notch (its "user scrolled toward ..." lines): the test sends one. */
     std::vector<size_t> wheelInputs() const {
       std::vector<size_t> counts;
@@ -7382,6 +7381,7 @@ private:
       return counts;
     }
 
+    /** The notches that moved the rows by other than most did: each with what the list decided during it. */
     std::string odd(const std::vector<double>& moves) const {
       std::map<long long, int> counts;
       for (const double move : moves) {
