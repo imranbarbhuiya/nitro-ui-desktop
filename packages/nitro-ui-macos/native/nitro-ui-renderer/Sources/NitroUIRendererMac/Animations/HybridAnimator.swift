@@ -104,6 +104,14 @@ enum NitroAnimationRegistry {
     pruneDeallocated()
   }
 
+  /// Ends the animation of `keyPath`, if any, which leaves the layer at its model value.
+  static func finishAnimation(on layer: CALayer, keyPath: String) {
+    guard let existing = activeEntry(for: layer, keyPath: keyPath) else { return }
+    layer.removeAnimation(forKey: existing.animationKey)
+    unregister(existing)
+    existing.animator?.detachSupersededEntry(existing)
+  }
+
   static func currentPresentedValue(
     for layer: CALayer,
     keyPath: String,
@@ -460,11 +468,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
       let animationKey = "nitro.anim.\(animatorID).\(item.keyPath)"
 
       if duration <= 0 {
-        if let existing = NitroAnimationRegistry.activeEntry(for: layer, keyPath: item.keyPath) {
-          layer.removeAnimation(forKey: existing.animationKey)
-          NitroAnimationRegistry.unregister(existing)
-          existing.animator?.detachSupersededEntry(existing)
-        }
+        NitroAnimationRegistry.finishAnimation(on: layer, keyPath: item.keyPath)
         continue
       }
 

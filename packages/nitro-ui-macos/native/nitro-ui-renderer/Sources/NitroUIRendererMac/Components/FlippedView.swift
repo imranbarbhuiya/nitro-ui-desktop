@@ -88,6 +88,11 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
     applyNitroTransform()
   }
 
+  open override func viewWillMove(toSuperview newSuperview: NSView?) {
+    super.viewWillMove(toSuperview: newSuperview)
+    mirrorLayerTransformIfNeeded(movingTo: newSuperview)
+  }
+
   open override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     applyNitroTransform()
@@ -115,7 +120,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
       return
     }
     let layer = ensureLayer()
-    let target = nitroTransform.makeCATransform3D(for: bounds.size)
+    let target = makeLayerTransform(mirrored: isLayerTransformMirrored)
     hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
     if !nitroTransform.isIdentity && NitroScrollView.hasUnscheduledDeferredScrollViews {
       NitroScrollView.scheduleCoalescedFlush(for: self)
@@ -137,11 +142,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
         syncModel: { [weak self, weak layer] value in
           guard let self, let layer, let nsValue = value as? NSValue else { return }
           let matrix = nsValue.caTransform3DValue
-          self.nitroTransform = NitroTransformState.from(
-            caTransform3D: matrix,
-            size: self.bounds.size,
-            previous: self.nitroTransform
-          )
+          self.setNitroTransform(fromLayerTransform: matrix)
           self.hasAppliedNonIdentityTransform = !CATransform3DIsIdentity(matrix)
           layer.transform = matrix
         }

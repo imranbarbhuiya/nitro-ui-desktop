@@ -277,6 +277,11 @@ final class NitroScrollView: NitroScrollViewBase, TransformableView {
     }
   }
 
+  override func viewWillMove(toSuperview newSuperview: NSView?) {
+    super.viewWillMove(toSuperview: newSuperview)
+    mirrorLayerTransformIfNeeded(movingTo: newSuperview)
+  }
+
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     applyNitroTransform()
@@ -307,7 +312,7 @@ final class NitroScrollView: NitroScrollViewBase, TransformableView {
     }
     if !wantsLayer { wantsLayer = true }
     guard let layer = self.layer else { return }
-    let target = nitroTransform.makeCATransform3D(for: bounds.size)
+    let target = makeLayerTransform(mirrored: isLayerTransformMirrored)
     hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
     if !nitroTransform.isIdentity && Self.hasUnscheduledDeferredScrollViews {
       Self.scheduleCoalescedFlush(for: superview)
@@ -329,11 +334,7 @@ final class NitroScrollView: NitroScrollViewBase, TransformableView {
         syncModel: { [weak self, weak layer] value in
           guard let self, let layer, let nsValue = value as? NSValue else { return }
           let matrix = nsValue.caTransform3DValue
-          self.nitroTransform = NitroTransformState.from(
-            caTransform3D: matrix,
-            size: self.bounds.size,
-            previous: self.nitroTransform
-          )
+          self.setNitroTransform(fromLayerTransform: matrix)
           self.hasAppliedNonIdentityTransform = !CATransform3DIsIdentity(matrix)
           layer.transform = matrix
         }

@@ -21,6 +21,15 @@ public struct NitroTransformState: Equatable {
       && rotationRadians == 0
   }
 
+  /// The same transform seen in a space whose y axis points the other way: the vertical move and the rotation change
+  /// direction, and the scale about the center stays.
+  var mirroredVertically: NitroTransformState {
+    var state = self
+    state.translation = Point3D(x: translation.x, y: -translation.y, z: translation.z)
+    state.rotationRadians = -rotationRadians
+    return state
+  }
+
   public func makeCATransform3D(for size: CGSize) -> CATransform3D {
     if isIdentity {
       return CATransform3DIdentity
@@ -103,6 +112,43 @@ public struct NitroTransformState: Equatable {
 public protocol TransformableView: NSView {
   var nitroTransform: NitroTransformState { get set }
   func applyNitroTransform()
+}
+
+/// `nitroTransform` is in iOS's orientation, with y growing down. Core Animation applies `layer.transform` in the
+/// superview's orientation, so under a superview that is not flipped the layer gets the mirrored transform.
+extension TransformableView {
+  var isLayerTransformMirrored: Bool {
+    return superview?.isFlipped == false
+  }
+
+  func makeLayerTransform(mirrored: Bool) -> CATransform3D {
+    let state = mirrored ? nitroTransform.mirroredVertically : nitroTransform
+    return state.makeCATransform3D(for: bounds.size)
+  }
+
+  /// Reads `nitroTransform` back from a value of `layer.transform`, such as that of an interrupted animation.
+  func setNitroTransform(fromLayerTransform matrix: CATransform3D) {
+    let mirrored = isLayerTransformMirrored
+    let state = NitroTransformState.from(
+      caTransform3D: matrix,
+      size: bounds.size,
+      previous: mirrored ? nitroTransform.mirroredVertically : nitroTransform
+    )
+    nitroTransform = mirrored ? state.mirroredVertically : state
+  }
+
+  /// Call from `viewWillMove(toSuperview:)`. When the new superview has the other orientation, a running transform
+  /// animation ends, because its values are in the old one, and the layer gets the transform for the new one. That
+  /// happens before the move so that a move inside an animations block doesn't animate from one to the other.
+  func mirrorLayerTransformIfNeeded(movingTo newSuperview: NSView?) {
+    let mirrored = newSuperview?.isFlipped == false
+    guard mirrored != isLayerTransformMirrored, let layer else { return }
+    NitroAnimationRegistry.finishAnimation(on: layer, keyPath: "transform")
+    guard !nitroTransform.isIdentity else { return }
+    NitroAnimationContext.performWithoutImplicitAnimations {
+      layer.transform = self.makeLayerTransform(mirrored: mirrored)
+    }
+  }
 }
 
 /// Shared transform-aware geometry and hit testing helpers for AppKit views.
