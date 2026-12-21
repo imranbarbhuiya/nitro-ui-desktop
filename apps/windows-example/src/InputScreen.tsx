@@ -106,6 +106,7 @@ export function InputScreen() {
   const [fitWidth, setFitWidth] = useState(400)
   const [fitBorder, setFitBorder] = useState(1)
   const [manyInputs, setManyInputs] = useState(0)
+  const [manySelfSizing, setManySelfSizing] = useState(false)
   // The last row's input cleared from a layout effect (mode 0) or an effect (mode 1) of a commit: its row shrinks while
   // React commits.
   const [endClear, setEndClear] = useState({ count: 0, mode: 0 })
@@ -174,7 +175,10 @@ export function InputScreen() {
     probeActions.inputFitSetText = (words = 0) => fitInputRef.current?.setText(wordsOf(words))
     probeActions.inputFitWidth = (width = 400) => setFitWidth(width)
     probeActions.inputFitBorder = (width = 1) => setFitBorder(width)
-    probeActions.inputMany = (count = 0) => setManyInputs(count)
+    probeActions.inputMany = (count = 0, selfSizing = 0) => {
+      setManySelfSizing(selfSizing !== 0)
+      setManyInputs(count)
+    }
     return () => {
       delete probeActions.inputSelfSizingSetText
       delete probeActions.inputSelfSizingRowSetText
@@ -289,16 +293,16 @@ export function InputScreen() {
       </View>
       {manyInputs > 0
         ? // Rows of six, each input in a view of its own, as wide as the window lets it be (wider than a TextBox's least
-          // width): a resize gives every one a new width.
+          // width): a resize gives every one a new width. Fixed-height by default, or self-sizing.
           Array.from({ length: Math.ceil(manyInputs / 6) }, (_, row) => (
             <View key={row} layout={{ flexDirection: 'row', gap: 4 }}>
               {Array.from({ length: Math.min(6, manyInputs - row * 6) }, (_, column) => (
                 <View key={column} layout={{ flex: 1 }}>
                   <TextInput
                     multiline={true}
-                    placeholder={`Fixed ${row * 6 + column + 1}`}
+                    placeholder={`${manySelfSizing ? 'Sizing' : 'Fixed'} ${row * 6 + column + 1}`}
                     style={{ background: theme.card, borderColor: theme.border }}
-                    layout={{ borderWidth: 1 }}
+                    layout={manySelfSizing ? { borderWidth: 1, height: undefined } : { borderWidth: 1 }}
                   />
                 </View>
               ))}

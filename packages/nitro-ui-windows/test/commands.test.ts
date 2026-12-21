@@ -7,7 +7,7 @@ import { buildErrors, buildStamp, configureCommand, executablePath, parseArch, p
 import { windowsConfigSchema } from '../src/config'
 import { NATIVE_IMPLEMENTATION_DIRECTORIES, UPSTREAM_IMPLEMENTATIONS, WINDOWS_IMPLEMENTATIONS } from '../src/implementations'
 import { APP_MANIFEST_PATH, initWindows } from '../src/init'
-import { instancesOf, parseProcessList } from '../src/runApp'
+import { instancesOf, parseProcessList, unexpectedArguments } from '../src/runApp'
 
 const packageRoot = join(import.meta.dir, '..')
 
@@ -235,9 +235,37 @@ describe('cli', () => {
   test('prints an unexpected argument without its user name and password', async () => {
     const result = await cli('run', 'http://admin:Kq7zXv9w@127.0.0.1:7000', 'extra')
     expect(result.exitCode).toBe(1)
-    expect(result.output).toContain('Unexpected argument for run: http://***@127.0.0.1:7000 extra')
+    expect(result.output).toContain('Unexpected argument for run: http://***@127.0.0.1:7000 extra. A dev server address goes after --server.')
     expect(result.output).not.toContain('Kq7zXv9w')
     expect(result.output).not.toContain('admin')
+  })
+
+  test('says how to pass a dev server address given without --server, with the address as run takes it', async () => {
+    const result = await cli('run', 'HTTP://127.0.0.1:8081/app/')
+    expect(result.exitCode).toBe(1)
+    expect(result.output).toContain(
+      'Unexpected argument for run: HTTP://127.0.0.1:8081/app/. A dev server address goes after --server: `nitro-ui-windows run --server http://127.0.0.1:8081/app`.',
+    )
+    expect(unexpectedArguments('windows', ['127.0.0.1:7000'])).toBe(
+      'Unexpected argument for windows: 127.0.0.1:7000. A dev server address goes after --server: `nitro-ui-windows windows --server http://127.0.0.1:7000`.',
+    )
+    // Not an address, or not run or windows: as given, and no hint.
+    expect(unexpectedArguments('run', ['release'])).toBe('Unexpected argument for run: release.')
+    expect(unexpectedArguments('build', ['127.0.0.1:7000'])).toBe('Unexpected argument for build: 127.0.0.1:7000.')
+  })
+
+  test('prints no password in the path of an address given without --server, nor a command with it', async () => {
+    // run takes `admin:1234` for a host and a port, and the rest for a path, which may be a password.
+    const result = await cli('run', 'http://admin:1234/Kq7zXv9w@host:7000')
+    expect(result.exitCode).toBe(1)
+    expect(result.output).toContain('Unexpected argument for run: http://admin:1234/***. A dev server address goes after --server.')
+    expect(result.output).not.toContain('Kq7zXv9w')
+    expect(result.output).not.toContain('--server http')
+    // The same with the @ written as %40, and an @ in a path that is no password: no command either.
+    expect(unexpectedArguments('run', ['http://admin:1234/Kq7zXv9w%40host:7000'])).toBe(
+      'Unexpected argument for run: http://admin:1234/***. A dev server address goes after --server.',
+    )
+    expect(unexpectedArguments('run', ['http://127.0.0.1:8081/a@b'])).toBe('Unexpected argument for run: http://127.0.0.1:8081/***. A dev server address goes after --server.')
   })
 
   test('rejects options a command does not take', async () => {

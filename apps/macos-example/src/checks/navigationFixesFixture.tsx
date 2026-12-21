@@ -53,6 +53,7 @@ declare global {
         run: (action: string) => string
         snapshot: () => string
         tapTargetY: () => number | undefined
+        tapTargetFrame: () => string
         tapTargetTaps: () => number
       }
     | undefined
@@ -73,6 +74,7 @@ globalThis.__nitroNavigationFixesBridge = {
     return JSON.stringify({ keyPresses, routes, imageRequests })
   },
   tapTargetY: () => tapTarget?.getFrameInWindow().y,
+  tapTargetFrame: () => JSON.stringify(tapTarget?.getFrameInWindow() ?? null),
   tapTargetTaps: () => tapTargetTaps,
 }
 
@@ -138,6 +140,14 @@ function TapTarget() {
   }, [])
   useEffect(() => {
     tapTarget = ref.current
+    actions.transformTapTarget = () => {
+      tapTarget?.setTranslation(0, -12, 0)
+      tapTarget?.setRotation(3)
+    }
+    actions.resetTapTarget = () => {
+      tapTarget?.setTranslation(0, 0, 0)
+      tapTarget?.setRotation(0)
+    }
     return () => {
       tapTarget = null
     }

@@ -262,11 +262,14 @@ bool plainAuthority(std::string_view text) {
 
 /**
  What redactedServerURL hides of `input`: [from, to) becomes `***`. `afterHost` when the last `@` follows a plain host and
- port and a `/`, `?` or `#`: then everything after that delimiter goes. nullopt when there is no `@` to hide around.
+ port and a `/`, `?` or `#`: then everything after that delimiter goes. nullopt when there is no `@` to hide around. A
+ `%40` counts as an `@` (`marker` is its length): serverURL stores an `@` in the path as one, and in
+ `http://admin:1234/secret@host` the path is a password.
  */
 struct Hidden {
   size_t from = 0;
   size_t to = 0;
+  size_t marker = 1;
   bool afterHost = false;
 };
 
@@ -278,15 +281,19 @@ std::optional<Hidden> hiddenPart(const std::string& input) {
   if (start == 0 && input.starts_with("//")) {
     start = 2;
   }
-  const size_t at = input.rfind('@');
+  const size_t sign = input.rfind('@');
+  const size_t encoded = input.rfind("%40");
+  // The later of the two; npos (the largest size_t) only when there is neither.
+  const bool isEncoded = encoded != std::string::npos && (sign == std::string::npos || encoded > sign);
+  const size_t at = isEncoded ? encoded : sign;
   if (at == std::string::npos || at < start) {
     return std::nullopt;
   }
   const size_t delimiter = input.find_first_of("/?#", start);
   if (delimiter != std::string::npos && delimiter < at && plainAuthority(std::string_view(input).substr(start, delimiter - start))) {
-    return Hidden{delimiter + 1, input.size(), true};
+    return Hidden{delimiter + 1, input.size(), 1, true};
   }
-  return Hidden{start, at, false};
+  return Hidden{start, at, isEncoded ? size_t{3} : size_t{1}, false};
 }
 
 } // namespace
@@ -301,8 +308,8 @@ std::string serverURLWithoutUserInfo(const std::string& input) {
   if (!hidden.has_value()) {
     return input;
   }
-  // After a host: up to it, without the delimiter. Otherwise without the user info and its `@`.
-  return hidden->afterHost ? input.substr(0, hidden->from - 1) : input.substr(0, hidden->from) + input.substr(hidden->to + 1);
+  // After a host: up to it, without the delimiter. Otherwise without the user info and its `@` (or `%40`).
+  return hidden->afterHost ? input.substr(0, hidden->from - 1) : input.substr(0, hidden->from) + input.substr(hidden->to + hidden->marker);
 }
 
 std::optional<std::string> serverURL(const std::string& input) {
@@ -360,6 +367,16 @@ std::optional<std::string> serverURL(const std::string& input) {
   // Without a trailing slash, so paths join the same way however the server was typed.
   while (trimmed.size() > scheme.size() + 3 && trimmed.back() == '/') {
     trimmed.pop_back();
+  }
+  // An `@` in the path as `%40`, which a server reads the same: the address is stored, passed and copied in one form.
+  // redactedServerURL takes a `%40` for an `@`, so messages still hide what follows the host when the path may be a
+  // password (`http://admin:1234/secret@host:7000`).
+  if (authorityEnd != std::string::npos) {
+    std::string path;
+    for (const char c : std::string_view(trimmed).substr(authorityEnd)) {
+      path += c == '@' ? std::string("%40") : std::string(1, c);
+    }
+    trimmed = trimmed.substr(0, authorityEnd) + path;
   }
   return trimmed;
 }

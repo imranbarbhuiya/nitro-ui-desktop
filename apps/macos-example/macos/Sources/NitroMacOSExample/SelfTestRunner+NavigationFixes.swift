@@ -246,6 +246,72 @@ extension SelfTestRunner {
       passed: hasUnflippedAncestor && taps == "2",
       detail: "taps=\(taps) of 2, height=\(target.bounds.height) unflippedAncestor=\(hasUnflippedAncestor)"
     )
+
+    await runTransformedInUnflippedParentCheck(target: target, window: window, contentView: contentView)
+  }
+
+  /// Moves and rotates `target` inside a superview that is not flipped, as in a view hosted by AppKit. It still reports
+  /// the frame Core Animation draws it at, and takes clicks at both edges of it. Core Animation flips the content first
+  /// and transforms the result. The fixture has no such parent of its own, so the check puts one around the target.
+  private func runTransformedInUnflippedParentCheck(target: NSView, window: NSWindow, contentView: NSView) async {
+    guard let parent = target.superview, parent.isFlipped, target.isFlipped else {
+      record("navFix.transformedInUnflippedParentFrame", passed: false, detail: "Tap target or its parent is not flipped")
+      return
+    }
+    let originalFrame = target.frame
+    let wrapper = NSView(frame: parent.bounds)
+    wrapper.wantsLayer = true
+    parent.addSubview(wrapper, positioned: .above, relativeTo: target)
+    let frameInWrapper = parent.convert(originalFrame, to: wrapper)
+    wrapper.addSubview(target)
+    target.frame = frameInWrapper
+    let tapsBefore = evalJS("String(globalThis.__nitroNavigationFixesBridge.tapTargetTaps())").flatMap(Int.init) ?? 0
+    await navFixRun("transformTapTarget")
+
+    let isTransformed = target.layer.map { !CATransform3DIsIdentity($0.transform) } ?? false
+    let parentDisagrees = target.superview === wrapper && !wrapper.isFlipped
+    var expected = CGRect.null
+    var reported = CGRect.null
+    if let layer = target.layer, let contentLayer = contentView.layer {
+      expected = layer.convert(target.bounds, to: contentLayer)
+      let json = evalJS("globalThis.__nitroNavigationFixesBridge.tapTargetFrame()") ?? "null"
+      if let frame = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Double] {
+        reported = CGRect(
+          x: frame["x"] ?? .nan, y: frame["y"] ?? .nan, width: frame["width"] ?? .nan, height: frame["height"] ?? .nan
+        )
+      }
+      // Off the center, so a rotation the wrong way round misses too.
+      let bounds = target.bounds
+      for point in [
+        CGPoint(x: bounds.minX + bounds.width * 0.25, y: bounds.minY + 4),
+        CGPoint(x: bounds.minX + bounds.width * 0.75, y: bounds.maxY - 4),
+      ] {
+        let drawnAt = layer.convert(point, to: contentLayer)
+        sendClickAtWindowPoint(in: window, point: contentView.convert(drawnAt, to: nil))
+        await sleepMs(120)
+      }
+    }
+    let tapsAfter = evalJS("String(globalThis.__nitroNavigationFixesBridge.tapTargetTaps())").flatMap(Int.init) ?? 0
+    let taps = tapsAfter - tapsBefore
+
+    await navFixRun("resetTapTarget")
+    parent.addSubview(target, positioned: .below, relativeTo: wrapper)
+    target.frame = originalFrame
+    wrapper.removeFromSuperview()
+
+    let frameMatches = abs(reported.minX - expected.minX) < 0.5 && abs(reported.minY - expected.minY) < 0.5
+      && abs(reported.width - expected.width) < 0.5 && abs(reported.height - expected.height) < 0.5
+    let setUp = "transformed=\(isTransformed) parentDisagreesOnFlip=\(parentDisagrees)"
+    record(
+      "navFix.transformedInUnflippedParentFrame",
+      passed: isTransformed && parentDisagrees && frameMatches,
+      detail: "reported=\(reported) coreAnimation=\(expected) \(setUp)"
+    )
+    record(
+      "navFix.transformedInUnflippedParentTaps",
+      passed: isTransformed && parentDisagrees && taps == 2,
+      detail: "taps=\(taps) of 2 \(setUp)"
+    )
   }
 
   private func runStackFixtureChecks(window: NSWindow, contentView: NSView) async {

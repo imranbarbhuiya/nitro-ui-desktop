@@ -46,7 +46,7 @@ bunx nitro-ui-windows init
 bun run windows:start           # dev server: press d to build and launch the app
 ```
 
-`init` adds `windows/config.json`, `windows/app.manifest`, the `windows`, `windows:start` and `windows:build` scripts and the Windows build directories to `.gitignore`. The `d` key works only when `start`'s input is a terminal; with piped input, in CI or in a task runner without one, keep `start` running and launch the app with `bun run windows` instead (add `--server http://127.0.0.1:<port>` if `start` runs on another `--port`). The first build compiles Hermes and takes several minutes; later builds are incremental.
+`init` adds `windows/config.json`, `windows/app.manifest`, the `windows`, `windows:start` and `windows:build` scripts and the Windows build directories to `.gitignore`. The `d` key works only when `start`'s input is a terminal; with piped input, in CI or in a task runner without one, keep `start` running and launch the app with `bun run windows` instead (add `--server http://127.0.0.1:<port>` if `start` runs on another `--port`). `start` serves Windows bundles only, so its key list has no iOS or Android keys; pressing `i` or `a` there says to run those apps against `nitro-ui start`. The first build compiles Hermes and takes several minutes; later builds are incremental.
 
 ## Commands
 

@@ -542,8 +542,8 @@ jobs:
     # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
-    # Two cold iOS Release builds take 90 minutes or more on this runner.
-    timeout-minutes: 150
+    # Two cold iOS Release builds take about 40 minutes on this runner, and the simulator run about 7.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -571,30 +571,63 @@ jobs:
           TS
           printf "import './desktopImport'\n%s" "$(cat src/index.tsx)" > src/index.tsx
 
+      # On runner image 20261216.0451.1 a booted iOS 27.0 simulator keeps the machine at a load average above 400 and never
+      # settles (https://github.com/actions/runner-images/issues/15553). The iOS 27.2 runtime settles within minutes, but
+      # still slows a build beside it. So both apps build with every simulator shut down, and an iOS 27.2 simulator boots
+      # only to install, launch and check them.
+      - name: Build the tarball Release app for the simulator
+        working-directory: ${{ runner.temp }}/ConsumerApp
+        timeout-minutes: 60
+        run: bun run nitro-ui ios --release --build-only
+
+      - name: Build apps/cross-platform-example Release for the simulator
+        working-directory: apps/cross-platform-example
+        timeout-minutes: 60
+        run: bun run nitro-ui ios --release --build-only
+
       - name: Boot iOS simulator
+        timeout-minutes: 15
+        shell: bash
         run: |
           DEVICE=$(xcrun simctl list devices available -j | bun -e '
             const { devices } = JSON.parse(await Bun.stdin.text())
-            console.log(Object.values(devices).flat().find((device) => device.name.startsWith("iPhone")).udid)')
-          xcrun simctl boot "$DEVICE"
-          xcrun simctl bootstatus "$DEVICE"
+            const device = devices["com.apple.CoreSimulator.SimRuntime.iOS-27-2"]?.find(({ name }) => name.startsWith("iPhone"))
+            if (device === undefined) throw new Error("No iPhone simulator on the iOS 27.2 runtime")
+            console.log(device.udid)')
           echo "IOS_DEVICE=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$DEVICE" -b
 
-      - name: Build and run the tarball Release app on a simulator
-        working-directory: ${{ runner.temp }}/ConsumerApp
+      - name: Run both Release apps on the simulator
+        timeout-minutes: 20
+        shell: bash
         run: |
-          bun run nitro-ui ios --release --device "$IOS_DEVICE"
-          sleep 15
-          xcrun simctl spawn "$IOS_DEVICE" log show --last 5m --info --debug --predicate 'eventMessage CONTAINS "CONSUMER_CHECK"' | tee "$RUNNER_TEMP/ios.log"
-          grep -q "CONSUMER_CHECK os=ios select=ios desktop=false" "$RUNNER_TEMP/ios.log"
-          xcrun simctl spawn "$IOS_DEVICE" launchctl list | grep "com.example.consumerapp"
-          rm -rf .nitro/build
+          # Installs and launches an app, waits for its check line, then checks that it is still running 15 s after launch.
+          check_app() {
+            local app="$1/.nitro/build/Build/Products/Release-iphonesimulator/NitroUI.app" bundle_id="$2" expected="$3"
+            local log="$RUNNER_TEMP/$bundle_id.log"
+            xcrun simctl install "$IOS_DEVICE" "$app"
+            # Streaming from before the launch, because a busy simulator can drop info lines before `log show` reads them.
+            xcrun simctl spawn "$IOS_DEVICE" log stream --level debug \
+              --predicate "subsystem == \"$bundle_id\" AND eventMessage CONTAINS \"${expected%% *}\"" > "$log" &
+            local stream=$!
+            for _ in $(seq 60); do [ -s "$log" ] && break; sleep 2; done
+            xcrun simctl launch "$IOS_DEVICE" "$bundle_id"
+            local launched=$SECONDS
+            for _ in $(seq 60); do grep -q "$expected" "$log" && break; sleep 2; done
+            while (( SECONDS - launched < 15 )); do sleep 1; done
+            kill "$stream" || true
+            cat "$log"
+            grep -q "$expected" "$log"
+            # Still running: listed by launchd with a PID, not "-".
+            xcrun simctl spawn "$IOS_DEVICE" launchctl list |
+              awk -v id="UIKitApplication:$bundle_id" 'index($3, id) == 1 && $1 != "-" { found = 1; print } END { exit !found }'
+          }
+          check_app "$RUNNER_TEMP/ConsumerApp" com.example.consumerapp "CONSUMER_CHECK os=ios select=ios desktop=false"
+          check_app apps/cross-platform-example com.example.crossplatformexample "CROSS_PLATFORM_READY os=ios select=ios desktop=false"
 
-      - name: Build and run apps/cross-platform-example Release on a simulator
-        working-directory: apps/cross-platform-example
-        run: |
-          bun run nitro-ui ios --release --device "$IOS_DEVICE"
-          sleep 15
-          xcrun simctl spawn "$IOS_DEVICE" log show --last 5m --info --debug --predicate 'eventMessage CONTAINS "CROSS_PLATFORM_READY"' | tee "$RUNNER_TEMP/xplat-ios.log"
-          grep -q "CROSS_PLATFORM_READY os=ios select=ios desktop=false" "$RUNNER_TEMP/xplat-ios.log"
-          xcrun simctl spawn "$IOS_DEVICE" launchctl list | grep "com.example.crossplatformexample"
+      # Left booted, it slows the post-job cleanup from seconds to over 30 minutes.
+      - name: Shut down the simulator
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 5
+        run: xcrun simctl shutdown all

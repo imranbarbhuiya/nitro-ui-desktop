@@ -132,6 +132,13 @@ enum NitroViewGeometry {
     return affine.inverted()
   }
 
+  /// Whether `view` and its superview disagree on `isFlipped`. Core Animation then flips the view's content within
+  /// its bounds first and applies `layer.transform` to the result.
+  private static func flipsYInSuperview(_ view: NSView) -> Bool {
+    guard let superview = view.superview else { return false }
+    return superview.isFlipped != view.isFlipped
+  }
+
   /// Converts a point in `view.superview` coordinates into `view.bounds`, accounting for `layer.transform`.
   static func convertFromSuperview(_ point: NSPoint, in view: NSView) -> NSPoint? {
     let preTransform: NSPoint
@@ -146,19 +153,27 @@ enum NitroViewGeometry {
       return preTransform
     }
 
-    // `view.convert` already accounts for `bounds.origin`; undo it before inverting `layer.transform`
-    // which operates in layer coordinates `(0..width, 0..height)`.
-    let layerPoint = CGPoint(
+    // `view.convert` already applied the flip and `bounds.origin`. Undo both before inverting `layer.transform`,
+    // which Core Animation applies last, in the superview's orientation.
+    let flipsY = flipsYInSuperview(view)
+    let height = view.bounds.height
+    var point = CGPoint(
       x: preTransform.x - view.bounds.origin.x,
       y: preTransform.y - view.bounds.origin.y
     )
+    if flipsY {
+      point.y = height - point.y
+    }
     guard let inverse = invertAffine(affineTransform(from: transform)) else {
       return nil
     }
-    let unTransformed = layerPoint.applying(inverse)
+    point = point.applying(inverse)
+    if flipsY {
+      point.y = height - point.y
+    }
     return NSPoint(
-      x: unTransformed.x + view.bounds.origin.x,
-      y: unTransformed.y + view.bounds.origin.y
+      x: point.x + view.bounds.origin.x,
+      y: point.y + view.bounds.origin.y
     )
   }
 
@@ -210,14 +225,14 @@ enum NitroViewGeometry {
     for child in chain.dropLast().reversed() {
       let (bounds, origin, transform) = activeGeometry(of: child)
       var relative = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
-      if let parent = child.superview, parent.isFlipped != child.isFlipped {
-        relative.y = bounds.height - relative.y
-      }
       if !CATransform3DIsIdentity(transform) {
         guard let inverse = invertAffine(affineTransform(from: transform)) else {
           return nil
         }
         relative = relative.applying(inverse)
+      }
+      if flipsYInSuperview(child) {
+        relative.y = bounds.height - relative.y
       }
       point = NSPoint(x: relative.x + bounds.origin.x, y: relative.y + bounds.origin.y)
     }
@@ -251,14 +266,14 @@ enum NitroViewGeometry {
     while current !== targetView {
       let (bounds, origin, transform) = activeGeometry(of: current)
       let affine = CATransform3DIsIdentity(transform) ? nil : affineTransform(from: transform)
-      let flipsY = current.superview.map { $0.isFlipped != current.isFlipped } ?? false
+      let flipsY = flipsYInSuperview(current)
       for index in corners.indices {
         var pt = CGPoint(x: corners[index].x - bounds.origin.x, y: corners[index].y - bounds.origin.y)
-        if let affine {
-          pt = pt.applying(affine)
-        }
         if flipsY {
           pt.y = bounds.height - pt.y
+        }
+        if let affine {
+          pt = pt.applying(affine)
         }
         corners[index] = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
       }

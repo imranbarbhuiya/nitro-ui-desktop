@@ -170,11 +170,10 @@ export async function startWindowsDevServer(options: StartOptions): Promise<void
     NITRO_DEV_SERVER_URL: devServerURL(effectivePort),
     [SERVE_HOST_VARIABLE]: DEV_SERVER_HOST,
   }
-  // The preload adds `d` and `shift+d` to the dev server's keys when there is a Windows project to build.
-  if (hasProject) {
-    env[START_ROOT_VARIABLE] = root
-    env[START_PORT_VARIABLE] = String(effectivePort)
-  }
+  // The preload takes the iOS and Android keys out of the dev server's, and adds `d` and `shift+d` when there is a
+  // Windows project to build.
+  env[START_PORT_VARIABLE] = String(effectivePort)
+  if (hasProject) env[START_ROOT_VARIABLE] = root
 
   const server = Bun.spawn(
     [
@@ -196,10 +195,7 @@ export async function startWindowsDevServer(options: StartOptions): Promise<void
     ],
     { cwd: root, env: env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' },
   )
-  console.log(
-    `This dev server builds Windows bundles and listens on ${DEV_SERVER_HOST} only. Run iOS apps against \`nitro-ui start\`; ` +
-    'pressing `i` here would give the iOS app the Windows bundle.',
-  )
+  console.log(`This dev server builds Windows bundles and listens on ${DEV_SERVER_HOST} only. Run iOS and Android apps against \`nitro-ui start\`.`)
 
   // Ctrl+C reaches the dev server through the console it shares with this command (see awaitConsoleStop).
   const stopForwarding = process.platform === 'win32' ? awaitConsoleStop(server.pid) : forwardSignals(server)
