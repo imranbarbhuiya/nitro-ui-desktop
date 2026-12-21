@@ -3,11 +3,18 @@
 #include "NativeElement.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUIRenderer/HybridContainerView.hpp>
+#include <winrt/Microsoft.UI.Composition.h>
+#include <winrt/Microsoft.UI.Xaml.Hosting.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
 
 namespace margelo::nitro::renderer {
 
@@ -18,132 +25,306 @@ namespace {
 
   std::atomic<size_t> liveContents{0};
   std::atomic<size_t> reportedErrors{0};
+  size_t bitmapsDrawn = 0;
+  size_t bitmapsShared = 0;
 
   /**
-   A drawn shadow bitmap, shown nine-sliced: a canvas of up to nine images, a corner, an edge or the middle of the
-   bitmap each, copied straight from it. The corners keep their pixels; the edges between them and the middle stretch
-   along the sides they run along, whose pixels are all the same there (shadows::Plan). A change of size moves and
-   stretches the pieces and draws nothing. The pieces sit on whole pixels, so they meet without a seam.
+   A drawn bitmap cut into the images that show it: one per run of its columns and of its rows (shadows::Segment), each
+   holding that run's pixels as they were drawn. Shared by every view whose shadows have an equal plan.
    */
-  struct Sliced {
-    mux::Controls::Canvas holder{nullptr};
-    std::array<mux::Controls::Image, 9> pieces{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
-    bool shown = false;
-    /** Where the bitmap's top left corner is from the box's, in points, and its pixels per point. */
+  struct Pieces {
+    std::vector<media::Imaging::WriteableBitmap> sources;
+    std::vector<shadows::Segment> columns;
+    std::vector<shadows::Segment> rows;
     double left = 0;
     double top = 0;
     double scale = 1;
-    /** The pixel widths of its three columns and heights of its three rows: the margins and the stretched middle. */
-    std::array<uint32_t, 3> columns{};
-    std::array<uint32_t, 3> rows{};
+    /** The display's scale: lower than `scale` for a bitmap drawn at a lower density to stay under the caps. */
+    double screen = 1;
+    uint32_t pixelWidth = 0;
+    uint32_t pixelHeight = 0;
+  };
 
-    Sliced() {
+  /** Copies `drawn` into its pieces and lets the drawn bitmap go: from then on only the pieces hold its pixels. */
+  std::shared_ptr<const Pieces> cut(shadows::Drawn drawn, double screen) {
+    auto pieces = std::make_shared<Pieces>();
+    pieces->screen = screen;
+    pieces->columns = std::move(drawn.columns);
+    pieces->rows = std::move(drawn.rows);
+    pieces->left = drawn.left;
+    pieces->top = drawn.top;
+    pieces->scale = drawn.scale;
+    pieces->pixelWidth = drawn.pixelWidth;
+    pieces->pixelHeight = drawn.pixelHeight;
+    // Read straight from the bitmap's memory, one piece's rows at a time.
+    winrt::com_ptr<IWICBitmapLock> lock;
+    const WICRect all{0, 0, static_cast<INT>(drawn.pixelWidth), static_cast<INT>(drawn.pixelHeight)};
+    winrt::check_hresult(drawn.bitmap->Lock(&all, WICBitmapLockRead, lock.put()));
+    UINT stride = 0;
+    UINT size = 0;
+    BYTE* pixels = nullptr;
+    winrt::check_hresult(lock->GetStride(&stride));
+    winrt::check_hresult(lock->GetDataPointer(&size, &pixels));
+    uint32_t y = 0;
+    for (const auto& row : pieces->rows) {
+      uint32_t x = 0;
+      for (const auto& column : pieces->columns) {
+        media::Imaging::WriteableBitmap bitmap(static_cast<int32_t>(column.pixels), static_cast<int32_t>(row.pixels));
+        auto buffer = bitmap.PixelBuffer();
+        auto* out = buffer.data();
+        const size_t rowBytes = static_cast<size_t>(column.pixels) * 4;
+        for (uint32_t line = 0; line < row.pixels && (line + 1) * rowBytes <= buffer.Length(); ++line) {
+          std::memcpy(out + line * rowBytes, pixels + static_cast<size_t>(y + line) * stride + static_cast<size_t>(x) * 4, rowBytes);
+        }
+        bitmap.Invalidate();
+        pieces->sources.push_back(bitmap);
+        x += column.pixels;
+      }
+      y += row.pixels;
+    }
+    lock = nullptr;
+    drawn.bitmap = nullptr;
+    return pieces;
+  }
+
+  /** Bitmaps cut for a plan, outset or inset, while a view shows them. UI thread. */
+  struct Shared {
+    shadows::Plan plan;
+    bool inset = false;
+    std::weak_ptr<const Pieces> pieces;
+  };
+  std::vector<Shared>& sharedPieces() {
+    static std::vector<Shared> entries;
+    return entries;
+  }
+  std::shared_ptr<const Pieces> findShared(const shadows::Plan& plan, bool inset) {
+    auto& entries = sharedPieces();
+    std::erase_if(entries, [](const Shared& entry) { return entry.pieces.expired(); });
+    for (const auto& entry : entries) {
+      if (entry.inset == inset && entry.plan == plan) {
+        return entry.pieces.lock();
+      }
+    }
+    return nullptr;
+  }
+
+  /**
+   A canvas of images showing pieces of a bitmap: the runs of columns and rows it keeps are shown at their pixels, the
+   stretched ones stretched along the axis they run along. A change of size moves and stretches the images and draws
+   nothing. The images sit on whole pixels, so they meet without a seam; they are made when first needed.
+   */
+  /**
+   The most pixels a transformed view's shadow is joined into one image with. Past it (a huge spread, say) the pieces
+   stay, and a hairline can show where they meet while the view is transformed.
+   */
+  constexpr uint64_t kMaxJoinedPixels = 8 * 1024 * 1024;
+
+  struct Shown {
+    mux::Controls::Canvas holder{nullptr};
+    std::vector<mux::Controls::Image> images;
+    std::shared_ptr<const Pieces> pieces;
+    /**
+     The pieces put together into one image, for a view that is scaled, turned or moved by part of a pixel: drawn so,
+     the images' edges where they meet would each cover the pixels on the join in part, letting a lighter line through.
+     */
+    mux::Controls::Image whole{nullptr};
+    media::Imaging::WriteableBitmap wholeBitmap{nullptr};
+    /** What the images were last laid out for, to skip laying them out again when only the view's position changed. */
+    std::optional<std::pair<double, double>> placedFor;
+    bool placedTransformed = false;
+    winrt::Windows::Foundation::Rect placed{};
+
+    Shown() {
       holder = mux::Controls::Canvas();
       holder.IsHitTestVisible(false);
+      // The images are placed on whole pixels of the bitmap's density, from the view's origin: layout rounding would
+      // move them by what it rounds the view's position by, off the view's edges.
+      holder.UseLayoutRounding(false);
       mux::Automation::AutomationProperties::SetAccessibilityView(holder, mux::Automation::Peers::AccessibilityView::Raw);
-      for (auto& piece : pieces) {
-        piece = mux::Controls::Image();
-        piece.Stretch(media::Stretch::Fill);
-        piece.IsHitTestVisible(false);
-        piece.Visibility(mux::Visibility::Collapsed);
-        holder.Children().Append(piece);
-      }
       holder.Visibility(mux::Visibility::Collapsed);
     }
 
-    /** Shows `drawn`, or nothing. The drawn bitmap is let go once its pixels are copied. */
-    void show(std::optional<shadows::Drawn> drawn) {
-      if (!drawn.has_value()) {
-        shown = false;
-        holder.Visibility(mux::Visibility::Collapsed);
-        for (auto& piece : pieces) {
-          piece.Source(nullptr);
-        }
+    static mux::Controls::Image makeImage() {
+      mux::Controls::Image image;
+      image.Stretch(media::Stretch::Fill);
+      image.IsHitTestVisible(false);
+      image.UseLayoutRounding(false);
+      return image;
+    }
+
+    void show(std::shared_ptr<const Pieces> shown) {
+      if (shown == pieces && shown != nullptr) {
         return;
       }
-      left = drawn->left;
-      top = drawn->top;
-      scale = drawn->scale;
-      columns = {drawn->gridLeft, drawn->pixelWidth - drawn->gridLeft - drawn->gridRight, drawn->gridRight};
-      rows = {drawn->gridTop, drawn->pixelHeight - drawn->gridTop - drawn->gridBottom, drawn->gridBottom};
-      uint32_t y = 0;
-      for (size_t row = 0; row < 3; ++row) {
-        uint32_t x = 0;
-        for (size_t column = 0; column < 3; ++column) {
-          auto& piece = pieces[row * 3 + column];
-          const uint32_t width = columns[column];
-          const uint32_t height = rows[row];
-          if (width == 0 || height == 0) {
-            piece.Source(nullptr);
-            piece.Visibility(mux::Visibility::Collapsed);
-          } else {
-            media::Imaging::WriteableBitmap bitmap(static_cast<int32_t>(width), static_cast<int32_t>(height));
-            auto buffer = bitmap.PixelBuffer();
-            const WICRect rect{static_cast<INT>(x), static_cast<INT>(y), static_cast<INT>(width), static_cast<INT>(height)};
-            winrt::check_hresult(drawn->bitmap->CopyPixels(&rect, width * 4, std::min<UINT>(buffer.Length(), width * 4 * height), buffer.data()));
-            bitmap.Invalidate();
-            piece.Source(bitmap);
-            piece.Visibility(mux::Visibility::Visible);
-          }
-          x += width;
-        }
-        y += rows[row];
+      pieces = std::move(shown);
+      placedFor.reset();
+      dropWhole();
+      const size_t count = pieces == nullptr ? 0 : pieces->sources.size();
+      while (images.size() < count) {
+        auto image = makeImage();
+        holder.Children().Append(image);
+        images.push_back(image);
       }
-      drawn->bitmap = nullptr;
-      shown = true;
-      holder.Visibility(mux::Visibility::Visible);
+      for (size_t index = 0; index < images.size(); ++index) {
+        auto& image = images[index];
+        if (index < count) {
+          image.Source(pieces->sources[index]);
+          image.Visibility(mux::Visibility::Visible);
+        } else {
+          image.Source(nullptr);
+          image.Visibility(mux::Visibility::Collapsed);
+        }
+      }
+      holder.Visibility(count > 0 ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+    }
+
+    void dropWhole() {
+      if (wholeBitmap == nullptr) {
+        return;
+      }
+      wholeBitmap = nullptr;
+      whole.Source(nullptr);
+      whole.Visibility(mux::Visibility::Collapsed);
+    }
+
+    /** The pieces, stretched to `widths` by `heights` pixels, copied into one bitmap. */
+    media::Imaging::WriteableBitmap join(const std::vector<uint32_t>& widths, const std::vector<uint32_t>& heights, uint32_t width, uint32_t height) const {
+      media::Imaging::WriteableBitmap bitmap(static_cast<int32_t>(width), static_cast<int32_t>(height));
+      auto buffer = bitmap.PixelBuffer();
+      auto* out = reinterpret_cast<uint32_t*>(buffer.data());
+      const size_t columns = pieces->columns.size();
+      std::vector<const uint32_t*> sources;
+      for (const auto& source : pieces->sources) {
+        sources.push_back(reinterpret_cast<const uint32_t*>(source.PixelBuffer().data()));
+      }
+      uint32_t y = 0;
+      for (size_t row = 0; row < heights.size(); ++row) {
+        const uint32_t from = pieces->rows[row].pixels;
+        if (from == 0) {
+          y += heights[row];
+          continue;
+        }
+        for (uint32_t line = 0; line < heights[row]; ++line, ++y) {
+          // A stretch's rows (columns) are all the same: which one is copied does not matter.
+          const uint32_t sourceLine = std::min(from - 1, static_cast<uint32_t>(static_cast<uint64_t>(line) * from / heights[row]));
+          uint32_t* target = out + static_cast<size_t>(y) * width;
+          for (size_t column = 0; column < columns; ++column) {
+            const uint32_t pixels = pieces->columns[column].pixels;
+            const uint32_t* source = sources[row * columns + column] + static_cast<size_t>(sourceLine) * pixels;
+            if (widths[column] == pixels) {
+              std::memcpy(target, source, static_cast<size_t>(pixels) * 4);
+            } else {
+              for (uint32_t x = 0; x < widths[column]; ++x) {
+                target[x] = source[std::min(pixels - 1, static_cast<uint32_t>(static_cast<uint64_t>(x) * pixels / widths[column]))];
+              }
+            }
+            target += widths[column];
+          }
+        }
+      }
+      bitmap.Invalidate();
+      return bitmap;
     }
 
     /**
-     Lays the pieces out for a box `dw` by `dh` points larger than the plan's, and returns the rect to arrange the
-     holder in, in points from the box's top left corner.
+     Lays the images out for a box `dw` by `dh` points larger than the plan's, as one image if `transformed`, and returns
+     the rect to arrange the holder in, in points from the box's top left corner.
      */
-    winrt::Windows::Foundation::Rect place(double dw, double dh) {
-      if (!shown) {
+    winrt::Windows::Foundation::Rect place(double dw, double dh, bool transformed) {
+      if (pieces == nullptr) {
         return {};
       }
-      const auto middle = [&](uint32_t pixels, double grow) { return static_cast<uint32_t>(std::max(0.0, std::round(pixels + grow * scale))); };
-      const std::array<uint32_t, 3> widths{columns[0], middle(columns[1], dw), columns[2]};
-      const std::array<uint32_t, 3> heights{rows[0], middle(rows[1], dh), rows[2]};
-      uint32_t y = 0;
-      for (size_t row = 0; row < 3; ++row) {
-        uint32_t x = 0;
-        for (size_t column = 0; column < 3; ++column) {
-          auto& piece = pieces[row * 3 + column];
-          mux::Controls::Canvas::SetLeft(piece, x / scale);
-          mux::Controls::Canvas::SetTop(piece, y / scale);
-          piece.Width(widths[column] / scale);
-          piece.Height(heights[row] / scale);
-          x += widths[column];
-        }
-        y += heights[row];
+      const bool sliced = pieces->sources.size() > 1;
+      if (placedFor == std::pair{dw, dh} && placedTransformed == transformed) {
+        return placed;
       }
-      const double width = (widths[0] + widths[1] + widths[2]) / scale;
-      const double height = (heights[0] + heights[1] + heights[2]) / scale;
-      return {static_cast<float>(left), static_cast<float>(top), static_cast<float>(width), static_cast<float>(height)};
+      const double scale = pieces->scale;
+      const auto lengths = [&](const std::vector<shadows::Segment>& segments, double grow) {
+        std::vector<uint32_t> result;
+        for (const auto& segment : segments) {
+          const double extra = segment.stretched ? segment.extra + (segment.middle ? grow : 0) : 0;
+          result.push_back(static_cast<uint32_t>(std::max(0.0, std::round(segment.pixels + extra * scale))));
+        }
+        return result;
+      };
+      const auto widths = lengths(pieces->columns, dw);
+      const auto heights = lengths(pieces->rows, dh);
+      // Where the images meet, in points from the holder's origin: on the screen's pixels, which are the bitmap's
+      // unless it was drawn at a lower density. Two images meeting inside a screen pixel would each cover it in part.
+      const auto edges = [&](const std::vector<uint32_t>& lengths, double origin) {
+        std::vector<double> result{0};
+        uint32_t at = 0;
+        for (const uint32_t length : lengths) {
+          at += length;
+          const double point = at / scale;
+          result.push_back(pieces->screen == scale ? point : std::round((origin + point) * pieces->screen) / pieces->screen - origin);
+        }
+        return result;
+      };
+      const auto xs = edges(widths, pieces->left);
+      const auto ys = edges(heights, pieces->top);
+      uint32_t totalWidth = 0;
+      for (const uint32_t width : widths) {
+        totalWidth += width;
+      }
+      uint32_t totalHeight = 0;
+      for (const uint32_t height : heights) {
+        totalHeight += height;
+      }
+      const bool joined = transformed && sliced && totalWidth > 0 && totalHeight > 0 &&
+                          static_cast<uint64_t>(totalWidth) * totalHeight <= kMaxJoinedPixels;
+      if (joined) {
+        if (whole == nullptr) {
+          whole = makeImage();
+          holder.Children().Append(whole);
+        }
+        wholeBitmap = join(widths, heights, totalWidth, totalHeight);
+        whole.Source(wholeBitmap);
+        whole.Visibility(mux::Visibility::Visible);
+        mux::Controls::Canvas::SetLeft(whole, 0);
+        mux::Controls::Canvas::SetTop(whole, 0);
+        whole.Width(xs.back());
+        whole.Height(ys.back());
+      } else {
+        dropWhole();
+      }
+      size_t index = 0;
+      for (size_t row = 0; row < heights.size(); ++row) {
+        for (size_t column = 0; column < widths.size(); ++column) {
+          auto& image = images[index++];
+          image.Visibility(joined ? mux::Visibility::Collapsed : mux::Visibility::Visible);
+          mux::Controls::Canvas::SetLeft(image, xs[column]);
+          mux::Controls::Canvas::SetTop(image, ys[row]);
+          image.Width(std::max(0.0, xs[column + 1] - xs[column]));
+          image.Height(std::max(0.0, ys[row + 1] - ys[row]));
+        }
+      }
+      placedFor = std::pair{dw, dh};
+      placedTransformed = transformed;
+      placed = {static_cast<float>(pieces->left), static_cast<float>(pieces->top), static_cast<float>(xs.back()), static_cast<float>(ys.back())};
+      return placed;
     }
   };
 
   /**
-   The XAML of a container's box shadows: the panel its content moved into, and the two bitmaps the shadows are drawn
+   The XAML of a container's box shadows: the panel its content moved into, and the two canvases the shadows are shown
    in, the outset one under the content panel and the inset one at the bottom of it, over the fill and under the
    children. Released with the view's other XAML, on the UI thread.
    */
   struct ShadowContent {
     winrt::NitroWin::NitroPanel content{nullptr};
-    Sliced outset;
-    Sliced inset;
+    Shown outset;
+    Shown inset;
     /** The plan the bitmaps were last drawn for (none: nothing to draw, a view with no size), once drawn. */
     bool drawn = false;
     std::optional<shadows::Plan> drawnFor;
-    /** Set while a draw waits for the next frame: at most one draw a frame, however often the size changes. */
-    media::CompositionTarget::Rendering_revoker nextFrame;
+    /** The outset bitmap's size in pixels when it was last drawn. */
+    uint32_t outsetPixels = 0;
 
     ShadowContent() {
       ++liveContents;
     }
     ~ShadowContent() {
-      nextFrame.revoke();
       if (content != nullptr) {
         // Like the outer panel at release: a child view that outlives this one can join another parent.
         content.Children().Clear();
@@ -257,7 +438,11 @@ void HybridContainerView::themeChanged() {
 }
 
 void HybridContainerView::frameChanged() {
-  shadowsChanged();
+  // A move alone changes nothing the shadows depend on; a new size is arranged anyway.
+  if (shadowContent(native()) != nullptr && (frame().width != _shadowSize.first || frame().height != _shadowSize.second)) {
+    _shadowSize = {frame().width, frame().height};
+    shadowsChanged();
+  }
 }
 
 void HybridContainerView::scaleChanged() {
@@ -367,24 +552,22 @@ std::optional<shadows::Plan> HybridContainerView::shadowPlan() {
 }
 
 void HybridContainerView::shadowsChanged() {
-  auto* state = shadowContent(native());
-  if (state == nullptr) {
-    return;
+  // Drawn, or arranged for the new size, in the next arrange pass: once, however many changes come before it, and after
+  // the layout pass that may change the frame again (LayoutRequests run in measure).
+  if (shadowContent(native()) != nullptr) {
+    native().panel.InvalidateArrange();
   }
-  // The same bitmaps fit the new size (a nine-sliced one stretches): arrange them now, in this layout pass.
-  if (state->drawn && !_shadowsDirty && state->drawnFor == shadowPlan()) {
-    placeShadows();
-    return;
+}
+
+void HybridContainerView::arranging() {
+  if (shadowContent(native()) != nullptr) {
+    drawShadows();
   }
-  // Drawn before the next frame, once, however many changes come before it.
-  if (!state->nextFrame) {
-    std::weak_ptr<WinView> weak = sharedView();
-    state->nextFrame = media::CompositionTarget::Rendering(winrt::auto_revoke, [weak](auto&&, auto&&) {
-      if (const auto view = weak.lock(); view != nullptr) {
-        static_cast<HybridContainerView*>(view.get())->drawShadows();
-      }
-    });
-  }
+}
+
+void HybridContainerView::transformChanged() {
+  // Transformed, the shadow shows as one image; back on the pixel grid, as its pieces again.
+  shadowsChanged();
 }
 
 void HybridContainerView::drawShadows() {
@@ -392,7 +575,6 @@ void HybridContainerView::drawShadows() {
   if (state == nullptr) {
     return;
   }
-  state->nextFrame.revoke();
   const auto plan = shadowPlan();
   if (state->drawn && !_shadowsDirty && state->drawnFor == plan) {
     placeShadows();
@@ -404,23 +586,43 @@ void HybridContainerView::drawShadows() {
   ++_shadowDraws;
   const auto started = std::chrono::steady_clock::now();
   std::exception_ptr failed;
-  try {
-    // One bitmap at a time: each is copied into its image and let go before the next is drawn.
-    auto outset = plan.has_value() ? shadows::drawOutset(*plan) : std::nullopt;
-    failed = outset.has_value() ? outset->error : nullptr;
-    state->outset.show(std::move(outset));
-    auto inset = plan.has_value() ? shadows::drawInset(*plan) : std::nullopt;
-    if (failed == nullptr && inset.has_value()) {
-      failed = inset->error;
+  // Shared with the views whose plan is the same, or drawn, cut into pieces and let go before the next is drawn.
+  const auto piecesFor = [&](bool inset) -> std::shared_ptr<const Pieces> {
+    if (!plan.has_value()) {
+      return nullptr;
     }
-    state->inset.show(std::move(inset));
+    if (auto shared = findShared(*plan, inset); shared != nullptr) {
+      ++bitmapsShared;
+      return shared;
+    }
+    auto drawn = inset ? shadows::drawInset(*plan) : shadows::drawOutset(*plan);
+    if (!drawn.has_value()) {
+      return nullptr;
+    }
+    ++bitmapsDrawn;
+    if (!inset) {
+      state->outsetPixels = drawn->pixelWidth * drawn->pixelHeight;
+    }
+    const auto error = drawn->error;
+    if (failed == nullptr) {
+      failed = error;
+    }
+    auto pieces = cut(std::move(*drawn), plan->scale);
+    if (error == nullptr) {
+      sharedPieces().push_back({*plan, inset, pieces});
+    }
+    return pieces;
+  };
+  try {
+    state->outset.show(piecesFor(false));
+    state->inset.show(piecesFor(true));
   } catch (...) {
     // Not drawn at all (out of memory, say): the view is left without its shadows until what they depend on changes.
     failed = std::current_exception();
     state->drawn = false;
     state->drawnFor.reset();
-    state->outset.show(std::nullopt);
-    state->inset.show(std::nullopt);
+    state->outset.show(nullptr);
+    state->inset.show(nullptr);
   }
   placeShadows();
   const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
@@ -441,18 +643,38 @@ void HybridContainerView::placeShadows() {
   }
   const double dw = state->drawnFor.has_value() ? frame().width - state->drawnFor->width : 0;
   const double dh = state->drawnFor.has_value() ? frame().height - state->drawnFor->height : 0;
-  const auto outset = state->outset.place(dw, dh);
-  const auto inset = state->inset.place(dw, dh);
-  auto& outsetLayer = winrt::get_self<Panel>(native().panel)->layers.front();
-  auto& insetLayer = winrt::get_self<Panel>(state->content)->layers.front();
-  if (outsetLayer.rect != outset) {
-    outsetLayer.rect = outset;
-    native().panel.InvalidateMeasure();
-  }
-  if (insetLayer.rect != inset) {
+  const bool transformed = isTransformed();
+  const auto outset = state->outset.place(dw, dh, transformed);
+  const auto inset = state->inset.place(dw, dh, transformed);
+  // Called as the outer panel arranges: it arranges its layers next, the content panel among them.
+  winrt::get_self<Panel>(native().panel)->layers.front().rect = outset;
+  if (auto& insetLayer = winrt::get_self<Panel>(state->content)->layers.front(); insetLayer.rect != inset) {
     insetLayer.rect = inset;
-    state->content.InvalidateMeasure();
+    state->content.InvalidateArrange();
   }
+}
+
+uint32_t HybridContainerView::outsetShadowPixels() const {
+  auto* state = static_cast<ShadowContent*>(_native->shadows.get());
+  return state == nullptr ? 0 : state->outsetPixels;
+}
+
+bool HybridContainerView::shadowShownJoined() const {
+  auto* state = static_cast<ShadowContent*>(_native->shadows.get());
+  return state != nullptr && state->outset.wholeBitmap != nullptr;
+}
+
+size_t HybridContainerView::shadowBitmapsDrawn() {
+  return bitmapsDrawn;
+}
+
+size_t HybridContainerView::shadowBitmapsShared() {
+  return bitmapsShared;
+}
+
+std::pair<uint32_t, uint32_t> HybridContainerView::shadowCanvasPixels(double width, double height, double scale, bool blurred) {
+  const auto size = shadows::canvasSize(width, height, scale, blurred);
+  return {size.width, size.height};
 }
 
 void HybridContainerView::insertChildElement(uint32_t index, WinView& child) {

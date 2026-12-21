@@ -12,17 +12,12 @@ namespace margelo::nitro::renderer::shadows {
 
 namespace {
 
-  /**
-   A blurred bitmap past this many pixels is drawn at a lower density: blurred, it loses no detail, and memory is not
-   unlimited. Sharp ones keep the box's density. With nine-slicing only a view whose shadows cannot be sliced (a blur
-   wider than the view) comes near it.
-   */
-  constexpr double kMaxPixels = 8.0 * 1024 * 1024;
-  /** No bitmap side is longer: the largest texture Direct3D feature level 11 hardware takes. */
-  constexpr double kMaxSide = 16384;
   /** Direct2D's Gaussian blur takes a standard deviation of at most this; a larger one is drawn in several passes. */
   constexpr double kMaxDeviation = 250;
-  /** The stretched middle of a nine-sliced template, in points: wide enough for a few pixels at any density drawn. */
+  /**
+   What a uniform stretch is cut down to in a bitmap, in points: the middle of a sliced template, and what is left of
+   any other. Wide enough for a few pixels at any density drawn.
+   */
   constexpr double kMiddle = 16;
 
   void check(HRESULT result, const char* what) {
@@ -154,7 +149,62 @@ namespace {
     return std::ceil(2 * blurRadius) + 1;
   }
 
-  /** A transparent bitmap covering `extent` (in points, relative to the box), and a context drawing into it in points. */
+  /** Template points to bitmap points: the uniform stretches drawn `removed` points shorter. */
+  struct Compression {
+    const Plan& plan;
+    static double along(const std::vector<Cut>& cuts, double at) {
+      double shift = 0;
+      for (const auto& cut : cuts) {
+        if (cut.start + cut.length <= at + 1e-9) {
+          shift += cut.removed;
+        }
+      }
+      return at - shift;
+    }
+    Rect operator()(const Rect& rect) const {
+      return {along(plan.cutsX, rect.left), along(plan.cutsY, rect.top), along(plan.cutsX, rect.right), along(plan.cutsY, rect.bottom)};
+    }
+  };
+
+  /**
+   The runs of a bitmap's `pixels` columns (rows), starting at `origin` bitmap points, given the axis's cuts, and where
+   its first pixel is in template points: the uniform stretches before it were drawn shorter.
+   */
+  std::vector<Segment> segmentsOf(const std::vector<Cut>& cuts, double origin, uint32_t pixels, double scale, double& realOrigin) {
+    std::vector<Segment> segments;
+    realOrigin = origin;
+    uint32_t at = 0;
+    double shift = 0;
+    for (const auto& cut : cuts) {
+      const double start = cut.start - shift;
+      const double end = start + cut.length - cut.removed;
+      shift += cut.removed;
+      if (end <= origin + 1e-9) {
+        realOrigin += cut.removed;
+        continue;
+      }
+      // The pixels wholly inside the stretch: those at its ends are shared with the runs beside it.
+      const double first = std::max<double>(at, std::ceil((start - origin) * scale - 1e-6));
+      const double last = std::min<double>(pixels, std::floor((end - origin) * scale + 1e-6));
+      if (first >= pixels) {
+        break;
+      }
+      if (last - first < 1) {
+        continue;
+      }
+      if (first > at) {
+        segments.push_back({static_cast<uint32_t>(first) - at});
+      }
+      segments.push_back({static_cast<uint32_t>(last - first), cut.removed, true, cut.middle});
+      at = static_cast<uint32_t>(last);
+    }
+    if (at < pixels) {
+      segments.push_back({pixels - at});
+    }
+    return segments;
+  }
+
+  /** A transparent bitmap covering `extent` (in bitmap points, relative to the box), and a context drawing into it in points. */
   struct Canvas {
     winrt::com_ptr<IWICBitmap> bitmap;
     winrt::com_ptr<ID2D1DeviceContext> context;
@@ -167,25 +217,13 @@ namespace {
     D2D1_MATRIX_3X2_F placement{};
     std::exception_ptr error;
 
-    /** At `boxScale` pixels per point, less if it would pass kMaxSide a side or, `blurred`, kMaxPixels. */
+    /** At `boxScale` pixels per point, less if it would pass the limits of canvasSize(). */
     Canvas(const Rect& extent, double boxScale, bool blurred) {
-      scale = std::max(boxScale, 0.01);
-      auto pixelsOf = [&](double density) {
-        return std::pair<double, double>{std::ceil(extent.right * density) - std::floor(extent.left * density),
-                                         std::ceil(extent.bottom * density) - std::floor(extent.top * density)};
-      };
-      auto size = pixelsOf(scale);
-      double factor = std::min({1.0, kMaxSide / std::max(size.first, 1.0), kMaxSide / std::max(size.second, 1.0)});
-      if (blurred && size.first * size.second > kMaxPixels) {
-        factor = std::min(factor, std::sqrt(kMaxPixels / (size.first * size.second)));
-      }
-      if (factor < 1) {
-        // A pixel less than the share, for the rounding out at the edges.
-        scale *= factor * 0.999;
-        size = pixelsOf(scale);
-      }
-      width = static_cast<uint32_t>(std::clamp(size.first, 1.0, kMaxSide));
-      height = static_cast<uint32_t>(std::clamp(size.second, 1.0, kMaxSide));
+      const double density = std::max(boxScale, 0.01);
+      // Two pixels more than the extent: it is rounded out to whole pixels at both ends.
+      scale = canvasSize(extent.width() + 2 / density, extent.height() + 2 / density, density, blurred).scale;
+      width = static_cast<uint32_t>(std::clamp(std::ceil(extent.right * scale) - std::floor(extent.left * scale), 1.0, kMaxSide));
+      height = static_cast<uint32_t>(std::clamp(std::ceil(extent.bottom * scale) - std::floor(extent.top * scale), 1.0, kMaxSide));
       left = std::floor(extent.left * scale) / scale;
       top = std::floor(extent.top * scale) / scale;
       winrt::com_ptr<IWICImagingFactory> wic;
@@ -272,11 +310,7 @@ namespace {
       context->PopLayer();
     }
 
-    /**
-     Ends the drawing and releases the context: the bitmap is all that is left. `plan`'s zones become the grid, the
-     pixels wholly inside the stretch between them stretched; `boxLeft`/`boxTop` is where the box's corner is in the
-     canvas's points (0 for an outset bitmap's extent around it).
-     */
+    /** Ends the drawing and releases the context: the bitmap is all that is left, with the runs `plan`'s cuts make of it. */
     Drawn finish(const Plan& plan) {
       check(context->EndDraw(), "drawing");
       context->SetTarget(nullptr);
@@ -287,32 +321,84 @@ namespace {
       drawn.pixelWidth = width;
       drawn.pixelHeight = height;
       drawn.scale = scale;
-      drawn.left = left;
-      drawn.top = top;
-      drawn.width = width / scale;
-      drawn.height = height / scale;
+      drawn.columns = segmentsOf(plan.cutsX, left, width, scale, drawn.left);
+      drawn.rows = segmentsOf(plan.cutsY, top, height, scale, drawn.top);
       drawn.error = error;
-      // The grid: the pixels before the first one wholly past the near zone, and from the first one not wholly before the far one.
-      // (Not `near` and `far`: the Windows headers define both as empty macros.)
-      const auto grid = [&](bool sliced, double nearEnd, double farStart, double origin, uint32_t pixels, uint32_t& before, uint32_t& after) {
-        if (!sliced) {
-          return;
-        }
-        const double first = std::ceil((nearEnd - origin) * scale - 1e-6);
-        const double last = std::floor((farStart - origin) * scale + 1e-6);
-        if (first < 0 || last > pixels || last - first < 1) {
-          return;
-        }
-        before = static_cast<uint32_t>(first);
-        after = pixels - static_cast<uint32_t>(last);
-      };
-      grid(plan.slicedX, plan.zoneLeft, plan.width - plan.zoneRight, left, width, drawn.gridLeft, drawn.gridRight);
-      grid(plan.slicedY, plan.zoneTop, plan.height - plan.zoneBottom, top, height, drawn.gridTop, drawn.gridBottom);
       return drawn;
     }
   };
 
+  /**
+   The uniform stretches of one axis of a template `size` points long whose bitmaps vary only in `before` and `after`
+   (distances from its two sides), and the template's size: the smallest, in whole pixels, with the zones near both
+   sides and a stretch between them when the view is larger than that, otherwise the view's.
+   */
+  std::vector<Cut> cutsOf(const std::vector<std::pair<double, double>>& before, const std::vector<std::pair<double, double>>& after, double size,
+                          double scale, double& templateSize) {
+    std::vector<Cut> cuts;
+    templateSize = size;
+    if (before.empty() && after.empty()) {
+      return cuts;
+    }
+    double zoneBefore = 0;
+    double zoneAfter = 0;
+    for (const auto& span : before) {
+      zoneBefore = std::max(zoneBefore, span.second);
+    }
+    for (const auto& span : after) {
+      zoneAfter = std::max(zoneAfter, span.second);
+    }
+    const bool sliced = zoneBefore + zoneAfter + kMiddle < size;
+    if (sliced) {
+      // Whole pixels, as the view's frame is: the far side's zone then sits on the pixel grid as the view's edge does.
+      templateSize = std::min(size, std::ceil((zoneBefore + zoneAfter + kMiddle) * scale - 1e-9) / scale);
+    }
+    std::vector<std::pair<double, double>> spans;
+    for (const auto& span : before) {
+      spans.push_back(span);
+    }
+    for (const auto& span : after) {
+      spans.emplace_back(templateSize - span.second, templateSize - span.first);
+    }
+    std::sort(spans.begin(), spans.end());
+    std::vector<std::pair<double, double>> merged;
+    for (const auto& span : spans) {
+      if (!merged.empty() && span.first <= merged.back().second) {
+        merged.back().second = std::max(merged.back().second, span.second);
+      } else {
+        merged.push_back(span);
+      }
+    }
+    for (size_t index = 1; index < merged.size(); ++index) {
+      const double start = merged[index - 1].second;
+      const double length = merged[index].first - start;
+      const bool middle = sliced && start <= zoneBefore + 1e-9 && start + length >= templateSize - zoneAfter - 1e-9;
+      const double removed = std::max(0.0, std::floor((length - kMiddle) * scale + 1e-9) / scale);
+      if (middle || removed > 0) {
+        cuts.push_back({start, length, removed, middle});
+      }
+    }
+    return cuts;
+  }
+
 } // namespace
+
+CanvasSize canvasSize(double width, double height, double scale, bool blurred) {
+  double density = std::max(scale, 0.01);
+  const double pixelsWide = std::max(width * density, 1.0);
+  const double pixelsHigh = std::max(height * density, 1.0);
+  double factor = std::min({1.0, kMaxSide / pixelsWide, kMaxSide / pixelsHigh});
+  const double cap = blurred ? kMaxBlurredPixels : kMaxSharpPixels;
+  if (pixelsWide * pixelsHigh > cap) {
+    factor = std::min(factor, std::sqrt(cap / (pixelsWide * pixelsHigh)));
+  }
+  if (factor < 1) {
+    // A little less than the share, for the rounding out at the edges.
+    density *= factor * 0.999;
+  }
+  return {static_cast<uint32_t>(std::clamp(std::ceil(width * density), 1.0, kMaxSide)),
+          static_cast<uint32_t>(std::clamp(std::ceil(height * density), 1.0, kMaxSide)), density};
+}
 
 double spreadRadius(double radius, double spread) {
   const double distance = std::abs(spread);
@@ -390,43 +476,35 @@ std::optional<Plan> plan(const std::vector<BoxShadowOptions>& shadows, const Box
     }
   }
 
-  // The zones near each side where the bitmaps vary along it: a shape's corner and blur, the cut-out's and the inset
-  // clip's corners. Past them, to the far side's zone, every row (column) of pixels is the same.
-  double zones[4] = {0, 0, 0, 0};
-  const auto widen = [&](const Margins& margins, double extra) {
-    zones[0] = std::max(zones[0], margins.left + extra);
-    zones[1] = std::max(zones[1], margins.top + extra);
-    zones[2] = std::max(zones[2], margins.right + extra);
-    zones[3] = std::max(zones[3], margins.bottom + extra);
+  // Where the bitmaps vary, as spans of distances from the side each is measured from (left, top, right, bottom): near
+  // a shape's edge and its corners, as far as its blur reaches, and near the cut-out's and the inset clip's. Past them,
+  // every row (column) of pixels is the same.
+  std::array<std::vector<std::pair<double, double>>, 4> varying;
+  const auto vary = [&](const Margins& margins, double radius, double reach) {
+    const std::array<double, 4> from{margins.left, margins.top, margins.right, margins.bottom};
+    for (size_t side = 0; side < 4; ++side) {
+      varying[side].emplace_back(from[side] - reach, from[side] + radius + reach);
+    }
   };
   for (const auto& shape : result.outset) {
-    widen(shape.margins, shape.radius + shape.reach);
+    vary(shape.margins, shape.radius, shape.reach);
   }
+  // Sharp edges vary over their antialiased pixels: a point either side covers them at any density.
   if (result.knockout && !result.outset.empty()) {
-    widen({}, result.boxRadius);
+    vary({}, result.boxRadius, 1);
   }
   if (!result.inset.empty()) {
-    widen({border, border, border, border}, result.edgeRadius);
+    // The inset bitmap starts and ends at the box's sides: no stretch runs past them.
+    vary({}, 0, 1);
+    vary({border, border, border, border}, result.edgeRadius, 1);
     for (const auto& shape : result.inset) {
       if (!shape.solid) {
-        widen(shape.margins, shape.radius + shape.reach);
+        vary(shape.margins, shape.radius, shape.reach);
       }
     }
   }
-  result.zoneLeft = zones[0];
-  result.zoneTop = zones[1];
-  result.zoneRight = zones[2];
-  result.zoneBottom = zones[3];
-  result.slicedX = zones[0] + zones[2] + kMiddle < width;
-  result.slicedY = zones[1] + zones[3] + kMiddle < height;
-  result.width = result.slicedX ? zones[0] + zones[2] + kMiddle : width;
-  result.height = result.slicedY ? zones[1] + zones[3] + kMiddle : height;
-  if (!result.slicedX) {
-    result.zoneLeft = result.zoneRight = 0;
-  }
-  if (!result.slicedY) {
-    result.zoneTop = result.zoneBottom = 0;
-  }
+  result.cutsX = cutsOf(varying[0], varying[2], width, box.scale, result.width);
+  result.cutsY = cutsOf(varying[1], varying[3], height, box.scale, result.height);
   return result;
 }
 
@@ -436,21 +514,22 @@ std::optional<Drawn> drawOutset(const Plan& plan) {
   }
   const double width = plan.width;
   const double height = plan.height;
+  const Compression compressed{plan};
   std::optional<Rect> extent;
   bool blurred = false;
   for (const auto& shape : plan.outset) {
-    const Rect reached = rectIn(shape.margins, width, height).inset(-shape.reach);
+    const Rect reached = compressed(rectIn(shape.margins, width, height)).inset(-shape.reach);
     extent = extent.has_value() ? extent->united(reached) : reached;
     blurred = blurred || shape.blurRadius > 0;
   }
   Canvas canvas(*extent, plan.scale, blurred);
   // The box itself stays clear, as on iOS: a translucent background shows what is behind the view. An opaque one covers
   // it, and the shadows go on under it: two antialiased edges on one curve would leave a faint seam at the corners.
-  const auto mask = plan.knockout ? without(*extent, roundedRect({0, 0, width, height}, plan.boxRadius, plan.rounded)) : nullptr;
+  const auto mask = plan.knockout ? without(*extent, roundedRect(compressed({0, 0, width, height}), plan.boxRadius, plan.rounded)) : nullptr;
   canvas.masked(mask, [&] {
     // The first shadow is frontmost.
     for (auto shape = plan.outset.rbegin(); shape != plan.outset.rend(); ++shape) {
-      canvas.shadow(roundedRect(rectIn(shape->margins, width, height), shape->radius, plan.rounded), shape->color, shape->blurRadius);
+      canvas.shadow(roundedRect(compressed(rectIn(shape->margins, width, height)), shape->radius, plan.rounded), shape->color, shape->blurRadius);
     }
   });
   return canvas.finish(plan);
@@ -462,8 +541,9 @@ std::optional<Drawn> drawInset(const Plan& plan) {
   }
   const double width = plan.width;
   const double height = plan.height;
-  const Rect bounds{0, 0, width, height};
-  const Rect edge = bounds.inset(plan.borderWidth);
+  const Compression compressed{plan};
+  const Rect bounds = compressed({0, 0, width, height});
+  const Rect edge = compressed(Rect{0, 0, width, height}.inset(plan.borderWidth));
   bool blurred = false;
   for (const auto& shape : plan.inset) {
     blurred = blurred || shape.blurRadius > 0;
@@ -472,7 +552,7 @@ std::optional<Drawn> drawInset(const Plan& plan) {
   canvas.masked(roundedRect(edge, plan.edgeRadius, plan.rounded), [&] {
     for (auto shape = plan.inset.rbegin(); shape != plan.inset.rend(); ++shape) {
       const Rect exterior = edge.inset(-shape->reach);
-      const auto silhouette = shape->solid ? nullptr : roundedRect(rectIn(shape->margins, width, height), shape->radius, plan.rounded);
+      const auto silhouette = shape->solid ? nullptr : roundedRect(compressed(rectIn(shape->margins, width, height)), shape->radius, plan.rounded);
       canvas.shadow(without(exterior, silhouette), shape->color, shape->blurRadius);
     }
   });

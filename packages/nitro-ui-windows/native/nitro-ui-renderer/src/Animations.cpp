@@ -450,10 +450,26 @@ void HybridAnimator::finish() {
   if (_ran) {
     ++AnimationRegistry::completed;
   }
+  // The views whose transform stops animating hear of it once this run no longer counts as animating them.
+  std::vector<std::shared_ptr<WinView>> turned;
+  for (const auto& entry : _entries) {
+    if (entry->property != AnimatedProperty::Opacity) {
+      if (auto view = entry->view.lock(); view != nullptr && std::find(turned.begin(), turned.end(), view) == turned.end()) {
+        turned.push_back(std::move(view));
+      }
+    }
+  }
   _entries.clear();
   _recorded.clear();
   _animations.reset();
+  // Last: dropped, this animator may be gone.
+  const bool closed = AnimationRegistry::closed;
   AnimationRegistry::drop(*this);
+  if (!closed) {
+    for (const auto& view : turned) {
+      view->transformChanged();
+    }
+  }
 }
 
 void HybridAnimator::release(AnimationEntry* entry) {
@@ -643,6 +659,18 @@ void WinView::setAnimatedModel(AnimatedProperty property, const AnimatedValue& v
       _rotation = value.x;
       break;
   }
+  if (property != AnimatedProperty::Opacity) {
+    transformChanged();
+  }
+}
+
+bool WinView::isTransformed() {
+  const double scale = WinContext::scale();
+  const auto offGrid = [scale](double points) { return std::abs(points * scale - std::round(points * scale)) > 1e-3; };
+  HybridAnimator* owner = nullptr;
+  return _scale.x != 1 || _scale.y != 1 || _scale.z != 1 || _rotation != 0 || offGrid(_translation.x) || offGrid(_translation.y) ||
+         AnimationRegistry::find(*this, AnimatedProperty::Scale, &owner) != nullptr || AnimationRegistry::find(*this, AnimatedProperty::Rotation, &owner) != nullptr ||
+         AnimationRegistry::find(*this, AnimatedProperty::Translation, &owner) != nullptr;
 }
 
 } // namespace margelo::nitro::renderer

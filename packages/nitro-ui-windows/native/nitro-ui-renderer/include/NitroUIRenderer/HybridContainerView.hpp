@@ -1,7 +1,9 @@
 #pragma once
 #include <NitroUIRenderer/HybridContainerViewStub.hpp>
 #include <NitroUIRenderer/WinView.hpp>
+#include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace margelo::nitro::renderer::shadows {
@@ -18,8 +20,10 @@ namespace margelo::nitro::renderer {
  shadow drawn around it. The outer panel keeps the element, its transforms, gestures and automation peer. The content
  panel stays when the shadows are removed, so turning a shadow on and off does not move the children again.
 
- The shadows are drawn into bitmaps once per change of what they depend on, before the next frame: never more than
- once a frame. A change of size alone draws nothing when the shadows can be nine-sliced (BoxShadow.hpp).
+ The shadows are drawn into bitmaps once per change of what they depend on, as the view's panel arranges: after the
+ layout pass that set the frame, before the frame is drawn, and never more than once a pass. A change of size alone
+ draws nothing when the shadows can be sliced along it (BoxShadow.hpp), and views whose shadows have equal plans share
+ their bitmaps.
  */
 class HybridContainerView : public HybridContainerViewStub, public WinView {
 public:
@@ -55,6 +59,15 @@ public:
   void resetLongestShadowDraw() {
     _longestShadowDrawMs = 0;
   }
+  /** The outset bitmap's pixels when it was last drawn (not when it was shared). */
+  uint32_t outsetShadowPixels() const;
+  /** Bitmaps drawn, and bitmaps shared with another view's equal plan instead, in all views. UI thread. */
+  static size_t shadowBitmapsDrawn();
+  static size_t shadowBitmapsShared();
+  /** The pixels wide and high a shadow bitmap of `width` by `height` points gets at `scale`, after the size limits. */
+  static std::pair<uint32_t, uint32_t> shadowCanvasPixels(double width, double height, double scale, bool blurred);
+  /** Whether the outset shadow shows as one image joined from its pieces (the view is transformed). */
+  bool shadowShownJoined() const;
   /** Containers whose box shadow XAML is alive: released with the view, on the UI thread. Any thread. */
   static size_t liveShadowContents();
   /** Shadows that failed to draw and were reported, in all views. Any thread. */
@@ -68,16 +81,17 @@ protected:
   void removeChildElement(uint32_t index, WinView& child) override;
   void childLayoutChanged() override;
 
+public:
+  void arranging() override;
+  void transformChanged() override;
+
 private:
   void installShadowContent();
   /** What the shadows draw at the view's size, corners, border, fill and scale. */
   std::optional<shadows::Plan> shadowPlan();
-  /**
-   Something the shadows depend on changed: the bitmaps are arranged for the new size now if they still fit it, and
-   drawn again before the next frame otherwise.
-   */
+  /** Something the shadows depend on changed: the next arrange pass draws them again, or arranges them for the new size. */
   void shadowsChanged();
-  /** Draws the bitmaps, unless they still fit. */
+  /** Draws the bitmaps, unless they still fit, and arranges them. */
   void drawShadows();
   /** Arranges the images for the view's size. */
   void placeShadows();
@@ -87,6 +101,8 @@ private:
   bool _shadowsDirty = false;
   /** A shadow of this list failed to draw and was reported: it is not reported again until the list changes. */
   bool _shadowErrorReported = false;
+  /** The size the shadows were last asked to follow. */
+  std::pair<double, double> _shadowSize{-1, -1};
   size_t _shadowDraws = 0;
   double _shadowDrawMs = 0;
   double _longestShadowDrawMs = 0;

@@ -158,6 +158,10 @@ Size NitroPanel::ArrangeOverride(Size const& finalSize) {
   if (view == nullptr) {
     return finalSize;
   }
+  if (!content) {
+    // The view's own panel, not a container's content panel (which has the same owner).
+    view->arranging();
+  }
   const winrt::NitroWin::NitroPanel self = *this;
   const auto& children = view->children();
   for (size_t index = 0; index < children.size(); ++index) {

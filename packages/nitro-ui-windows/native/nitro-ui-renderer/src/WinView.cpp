@@ -468,6 +468,7 @@ Point3D WinView::getTranslation() {
 void WinView::setTranslation(double x, double y, double z) {
   _translation = Point3D(x, y, z);
   HybridAnimator::change(*this, AnimatedProperty::Translation, {x, y, z});
+  transformChanged();
 }
 Point3D WinView::getScale() {
   return _scale;
@@ -480,6 +481,7 @@ void WinView::setScale(double x, double y, double z) {
   _scale = Point3D(x, y, z);
   updateCenterPoint();
   HybridAnimator::change(*this, AnimatedProperty::Scale, {x, y, z});
+  transformChanged();
 }
 double WinView::getRotation() {
   return _rotation;
@@ -491,6 +493,7 @@ void WinView::setRotation(double degrees) {
   _rotation = degrees;
   updateCenterPoint();
   HybridAnimator::change(*this, AnimatedProperty::Rotation, {degrees, 0, 0});
+  transformChanged();
 }
 void WinView::updateCenterPoint() {
   // Scale and rotate around the center, like UIKit's default anchor point. Only views that are transformed need it.
