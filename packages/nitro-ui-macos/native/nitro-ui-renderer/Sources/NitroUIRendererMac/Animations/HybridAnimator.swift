@@ -203,8 +203,8 @@ enum NitroAnimatorTiming {
     }
   }
 
-  /// A spring as `UIViewPropertyAnimator(duration:dampingRatio:)` has it. UIKit clamps the damping ratio to (0, 1] and
-  /// chooses the natural frequency so that the spring settles to within about 0.1% at `duration`.
+  /// The spring `UIViewPropertyAnimator(duration:dampingRatio:)` uses. UIKit clamps the damping ratio to 1 and chooses
+  /// the frequency so that the spring settles to within about 0.1% at `duration`.
   struct Spring {
     let duration: Double
     let dampingRatio: Double
@@ -212,10 +212,12 @@ enum NitroAnimatorTiming {
 
     init(duration: Double, dampingRatio: Double) {
       self.duration = max(0.001, duration)
-      self.dampingRatio = min(1.0, max(0.01, dampingRatio))
-      frequency = self.dampingRatio < 1.0
-        ? 6.907755 / (self.dampingRatio * self.duration)
-        : 9.233 / self.duration
+      // Below this, UIKit's rule breaks down: it gives a frequency of 0 at 0.001.
+      self.dampingRatio = min(1.0, max(0.002, dampingRatio))
+      let ratio = self.dampingRatio
+      frequency = ratio < 1
+        ? log(1000 * ratio / (1 - ratio * ratio).squareRoot()) / (ratio * self.duration)
+        : 9.233413 / self.duration
     }
 
     /// How far a `CASpringAnimation` without initial velocity is at `time`. It goes past 1 when the spring overshoots.
@@ -230,18 +232,40 @@ enum NitroAnimatorTiming {
     }
   }
 
-  /// Progress at evenly spaced keyframes: along the way for a curve, whose timing function paces them, and over time for
-  /// a spring.
-  var keyframeProgress: [Double] {
+  /// Where to put keyframes so that the straight lines between them stay within about a tenth of a point of the motion.
+  /// Very bouncy springs on large views stop at 600 keyframes and stay within 1% of it.
+  ///
+  /// - Parameters:
+  ///   - turnAndScale: Radians turned plus factors scaled by.
+  ///   - reach: How far a point of the view goes for each of those, in points.
+  ///   - distance: How far the view moves besides, in points.
+  /// - Returns: How far the animation is at each keyframe, and when each is shown. Without times they are spaced evenly,
+  ///   and the timing function of the curve paces them.
+  func keyframes(
+    turnAndScale: Double,
+    reach: Double,
+    distance: Double
+  ) -> (progress: [Double], keyTimes: [Double]?) {
+    // A line over a step h misses a curve by up to h²/8 of its second derivative.
+    let stepsPerRootPoint = 1 / (8 * 0.1).squareRoot()
     switch self {
     case .curve:
-      let count = 60
-      return (0 ... count).map { Double($0) / Double(count) }
+      let steps = turnAndScale * reach.squareRoot() * stepsPerRootPoint
+      let count = Int(min(120, max(4, steps.rounded(.up))))
+      return ((0 ... count).map { Double($0) / Double(count) }, nil)
     case .spring(let duration, let dampingRatio):
       let spring = Spring(duration: duration, dampingRatio: dampingRatio)
-      // Straight lines between 75 keyframes per oscillation stay within 0.1% of the spring.
-      let count = min(2000, Int((spring.frequency * spring.duration * 12).rounded(.up)))
-      return (0 ... count).map { spring.progress(at: spring.duration * Double($0) / Double(count)) }
+      // The motion fades out, so the keyframes get further apart. Half its decay would do for a bouncy spring; near a
+      // damping ratio of 1 it fades more slowly than its exponent says.
+      let decay = spring.dampingRatio * spring.frequency * 0.35
+      let covered = 1 - exp(-decay * spring.duration)
+      let travel = turnAndScale * reach + distance
+      let steps = travel.squareRoot() * stepsPerRootPoint * spring.frequency / decay * covered
+      let count = Int(min(600, max(8, steps.rounded(.up))))
+      let times = (0 ... count).map { index -> Double in
+        index == count ? spring.duration : -log(1 - covered * Double(index) / Double(count)) / decay
+      }
+      return (times.map(spring.progress(at:)), times.map { $0 / spring.duration })
     }
   }
 }
@@ -322,13 +346,14 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     syncModel: @escaping (Any?) -> Void
   ) {
     // Coalesce multiple updates to the same (layer, keyPath) inside one animations block,
-    // keeping the original fromValue with the size it was shown at, and the latest readToValue/syncModel.
+    // keeping the original fromValue and the latest readToValue/syncModel. A pivot keeps each change, because the way
+    // a view turns and scales depends on them.
     let key = AnimationTargetKey(layerID: ObjectIdentifier(layer), keyPath: keyPath)
     if let existingIndex = recordedIndex[key] {
       let original = recorded[existingIndex]
       var pivot = pivot
       if let originalPivot = original.pivot {
-        pivot?.fromSize = originalPivot.fromSize
+        pivot?.follow(originalPivot)
       }
       recorded[existingIndex] = RecordedLayerAnimation(
         layer: layer,
@@ -592,17 +617,20 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
   }
 
   private func makeAnimation(for entry: ActiveLayerAnimation) -> CAAnimation {
-    let progress = timing.keyframeProgress
     guard let pivot = entry.pivot,
           let from = (entry.fromValue as? NSValue)?.caTransform3DValue,
-          let to = (entry.toValue as? NSValue)?.caTransform3DValue,
-          let transforms = pivot.centeredTransforms(from: from, to: to, at: progress) else {
+          let keyframes = pivot.keyframes(from: from, timing: timing) else {
       return makeAnimation(keyPath: entry.keyPath, fromValue: entry.fromValue, toValue: entry.toValue)
     }
+    let keyTimes = keyframes.keyTimes.map { $0.map { NSNumber(value: $0) } }
     let timing = timing
-    return Self.makeCenteredAnimation(transforms) { keyPath, values in
+    return Self.makeCenteredAnimation(keyframes.transforms) { keyPath, values in
       let animation = CAKeyframeAnimation(keyPath: keyPath)
       animation.values = values.compactMap { $0 }
+      // A value that stays the same has only a start and an end.
+      if values.count == keyTimes?.count {
+        animation.keyTimes = keyTimes
+      }
       switch timing {
       case .curve(let duration, let curve):
         animation.duration = max(0, duration)
@@ -617,7 +645,7 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
 
   /// Animates through `transforms` with the layer anchored at its center.
   ///
-  /// UIKit adds one animation of the difference to the end value instead. That can't be used here: `presentation()` and
+  /// UIKit adds animations of the differences to the end value instead. That can't be used here: `presentation()` and
   /// the window server multiply additive transforms in opposite orders, on iOS too, and this renderer reads
   /// `presentation()` for taps, frames and interrupted animations.
   private static func makeCenteredAnimation(
@@ -625,10 +653,14 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     makeAnimation: (_ keyPath: String, _ values: [Any?]) -> CAPropertyAnimation
   ) -> CAAnimation {
     let anchor = NSValue(point: CGPoint(x: 0.5, y: 0.5))
+    var centers = transforms.map(\.center)
+    if let first = centers.first, centers.allSatisfy({ $0 == first }) {
+      centers = [first, first]
+    }
     let animations = [
       makeAnimation("anchorPoint", [anchor, anchor]),
       makeAnimation("transform", transforms.map { NSValue(caTransform3D: $0.anchoredLayerTransform) }),
-      makeAnimation(NitroCenteredTransform.centerKey, transforms.map { NSValue(point: $0.center) }),
+      makeAnimation(NitroCenteredTransform.centerKey, centers.map { NSValue(point: $0) }),
     ]
     for animation in animations {
       // Holds the last value for as long as the group does.
