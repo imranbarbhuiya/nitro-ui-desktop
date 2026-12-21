@@ -8917,6 +8917,20 @@ private:
   }
 
   /** The scene list's view taken out of its parent panel (its ScrollViewer leaves the tree; the list stays), and put back. */
+  /** `then` on the UI thread once `count` frames have begun (CompositionTarget.Rendering), after this one. */
+  static void afterFrames(int count, std::function<void()> then) {
+    namespace media = winrt::Microsoft::UI::Xaml::Media;
+    auto state = std::make_shared<std::pair<winrt::event_token, int>>(winrt::event_token{}, count);
+    state->first = media::CompositionTarget::Rendering([state, then = std::move(then)](auto&&, auto&&) {
+      if (--state->second > 0) {
+        return;
+      }
+      media::CompositionTarget::Rendering(state->first);
+      auto next = then;
+      margelo::nitro::windows::enqueueOnUIThread(std::move(next));
+    });
+  }
+
   struct ListTakenOut {
     winrt::Microsoft::UI::Xaml::Controls::Panel parent{nullptr};
     winrt::Microsoft::UI::Xaml::UIElement element{nullptr};
@@ -9035,57 +9049,79 @@ private:
         seen->out = seen->taken.takeOut(*list);
         seen->framesSinceStart = -2;
       });
-      bringToFront();
-      const POINT from = pointIn(*list, 0.5, 0.7);
-      // Up by a third of the list over 20 frames, then held still for 60 frames before the lift.
-      const LONG up = pointIn(*list, 0.5, 0.4).y - from.y;
-      auto script = pointerScript(PT_TOUCH, {from}, {0, up}, 0, 20, false, 60);
-      inject(std::move(script), [this, done, name, shown, error, seen](Injection injection) {
-        mux::Media::CompositionTarget::Rendering(seen->frames);
-        if (!injected(name, injection)) {
-          seen->taken.putBack();
-          done();
-          return;
-        }
-        // Out of the tree for as long as a motion takes to end at rest: no rest check may run in it.
-        AppHost::after((ListView::kQuietChecks + 1) * ListView::kRestCheckMs, [this, done, name, shown, error, seen] {
-          auto* outList = listOfCount(302);
-          seen->listKept = outList != nullptr;
-          seen->checksBeforeBack = outList == nullptr ? seen->checksAtOut : outList->metrics().restChecksInMotion;
-          seen->allChecksBeforeBack = ListView::stats().restChecksInMotion;
-          seen->taken.putBack();
-          seen->back = true;
-          waitUntil(
-              [seen] { return seen->scroller.IsLoaded() && listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
-              [this, done, name, shown, error, seen](bool loaded) {
-              // Loaded and laid out: at rest, nothing held, once its handlers and a layout's ViewChanged ran. A motion that
-              // starts once it is back (a layout's ViewChanged, a late tick) ends at rest after its quiet rest checks: the
-              // wait is sized from them, as the other rest checks' waits are.
-              waitUntilFor(
-                  restChecksWithin(ListView::kQuietChecks + 2),
-                  [] {
+      // The ScrollViewer loaded and the list laid out, and a frame drawn, before the drag: a touch sent before its first
+      // Loaded starts no manipulation, so the list would never be taken out.
+      waitUntil([seen] { return seen->scroller.IsLoaded() && listSettled(listOfCount(302)); }, [this, done, name, shown, error, seen](bool ready) {
+        afterFrames(2, [this, done, name, shown, error, seen, ready] {
+          auto* list = listOfCount(302);
+          if (list == nullptr || !ready) {
+            mux::Media::CompositionTarget::Rendering(seen->frames);
+            record(name, false, std::string(list == nullptr ? "no list" : "the list's ScrollViewer did not load") + "; " + error);
+            done();
+            return;
+          }
+          // Its loads and unloads from here on: the taking out and putting back.
+          seen->loaded = 0;
+          seen->unloaded = 0;
+          bringToFront();
+          const POINT from = pointIn(*list, 0.5, 0.7);
+          // Up by a third of the list over 20 frames, then held still for 60 frames before the lift.
+          const LONG up = pointIn(*list, 0.5, 0.4).y - from.y;
+          auto script = pointerScript(PT_TOUCH, {from}, {0, up}, 0, 20, false, 60);
+          inject(std::move(script), [this, done, name, shown, error, seen](Injection injection) {
+            mux::Media::CompositionTarget::Rendering(seen->frames);
+            if (!injected(name, injection)) {
+              seen->taken.putBack();
+              done();
+              return;
+            }
+            // Out of the tree for as long as a motion takes to end at rest: no rest check may run in it.
+            AppHost::after((ListView::kQuietChecks + 1) * ListView::kRestCheckMs, [this, done, name, shown, error, seen] {
+              auto* outList = listOfCount(302);
+              seen->listKept = outList != nullptr;
+              seen->checksBeforeBack = outList == nullptr ? seen->checksAtOut : outList->metrics().restChecksInMotion;
+              seen->allChecksBeforeBack = ListView::stats().restChecksInMotion;
+              seen->taken.putBack();
+              seen->back = true;
+              waitUntil(
+                  [seen] { return seen->scroller.IsLoaded() && listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
+                  [this, done, name, shown, error, seen](bool loaded) {
+                  // Loaded and laid out: at rest, nothing held, once its handlers and a layout's ViewChanged ran. A motion that
+                  // starts once it is back (a layout's ViewChanged, a late tick) ends at rest after its quiet rest checks: the
+                  // wait is sized from them, as the other rest checks' waits are.
+                  waitUntilFor(
+                      restChecksWithin(ListView::kQuietChecks + 2),
+                      [] {
+                        auto* list = listOfCount(302);
+                        return list == nullptr || (!list->metrics().moving && !list->metrics().inputAhead);
+                      },
+                      [this, done, name, shown, error, seen, loaded](bool) {
                     auto* list = listOfCount(302);
-                    return list == nullptr || (!list->metrics().moving && !list->metrics().inputAhead);
-                  },
-                  [this, done, name, shown, error, seen, loaded](bool) {
-                auto* list = listOfCount(302);
-                seen->afterBack = list == nullptr ? ListView::Metrics{} : list->metrics();
-                record(name,
-                       shown && seen->out && seen->atOut.moving && loaded && seen->listKept && seen->checksBeforeBack == seen->checksAtOut && !seen->afterBack.moving &&
-                           !seen->afterBack.inputAhead,
-                       format("out of the tree %s, %s; its rest checks while out: %zu (every list's: %zu)%s; back: %s, %s%s; before it went out: %d manipulations started, %d "
-                              "completed, %d releases, %d captures lost; while out: %d started, %d completed, %d releases, %d captures lost; the "
-                              "ScrollViewer unloaded %d times, loaded %d; ",
-                              seen->out ? "after 5 frames of the drag" : "never (no parent panel)", seen->atOut.moving ? "moving" : "not moving",
-                              seen->checksBeforeBack - seen->checksAtOut, seen->allChecksBeforeBack - seen->allChecksAtOut,
-                              seen->listKept ? "" : " (the list was not found while out)", loaded ? "loaded" : "not loaded", seen->afterBack.moving ? "moving" : "at rest",
-                              seen->afterBack.inputAhead ? ", an input ahead" : "", seen->started[0], seen->completed[0], seen->released[0],
-                              seen->captureLost[0], seen->started[1], seen->completed[1], seen->released[1], seen->captureLost[1], seen->unloaded,
-                              seen->loaded) +
-                           listState(list) + error + waited(loaded));
-                done();
+                    seen->afterBack = list == nullptr ? ListView::Metrics{} : list->metrics();
+                    record(name,
+                           shown && seen->out && seen->atOut.moving && loaded && seen->listKept && seen->checksBeforeBack == seen->checksAtOut && !seen->afterBack.moving &&
+                               !seen->afterBack.inputAhead,
+                           format("out of the tree %s, %s; %s%s; back: %s, %s%s; before it went out: %d manipulations started, %d "
+                                  "completed, %d releases, %d captures lost; while out: %d started, %d completed, %d releases, %d captures lost; the "
+                                  "ScrollViewer unloaded %d times, loaded %d; ",
+                                  seen->out                 ? "after 5 frames of the drag"
+                                  : seen->started[0] == 0   ? "never (the drag started no manipulation)"
+                                                            : "never (no parent panel)",
+                                  seen->atOut.moving ? "moving" : "not moving",
+                                  seen->out ? format("its rest checks while out: %zu (every list's: %zu)", seen->checksBeforeBack - seen->checksAtOut,
+                                                     seen->allChecksBeforeBack - seen->allChecksAtOut)
+                                                  .c_str()
+                                            : "no rest checks counted (it never went out)",
+                                  seen->listKept ? "" : " (the list was not found while out)", loaded ? "loaded" : "not loaded", seen->afterBack.moving ? "moving" : "at rest",
+                                  seen->afterBack.inputAhead ? ", an input ahead" : "", seen->started[0], seen->completed[0], seen->released[0],
+                                  seen->captureLost[0], seen->started[1], seen->completed[1], seen->released[1], seen->captureLost[1], seen->unloaded,
+                                  seen->loaded) +
+                               listState(list) + error + waited(loaded));
+                    done();
+                      });
                   });
-              });
+            });
+          });
         });
       });
     });
