@@ -204,9 +204,9 @@ struct NitroTransformPivot {
     guard fromSize != toSize || !isOnlyMoving else { return nil }
 
     let interpolation = NitroTransformInterpolation(states: states)
-    // How far a corner of the view, or its center, goes for each radian it turns.
+    // How far a corner of the view goes for each radian it turns.
     let size = CGSize(width: max(fromSize.width, toSize.width), height: max(fromSize.height, toSize.height))
-    let reach = hypot(size.width, size.height) / 2 * interpolation.largestScale + interpolation.offset
+    let reach = hypot(size.width, size.height) / 2 * interpolation.largestScale
     let growth = hypot(toSize.width - fromSize.width, toSize.height - fromSize.height)
     let times = timing.keyframes(
       turnAndScale: interpolation.turnAndScale,
