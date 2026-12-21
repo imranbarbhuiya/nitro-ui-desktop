@@ -82,7 +82,7 @@ export function scriptVariable(name: string): string {
  * A distinguished name in one canonical form, so `CN=A,O=B`, `CN=A, O=B` and a certificate's own subject compare equal
  * (with `-ceq`: an MSIX publisher must match its certificate's subject case and all). PowerShell for `$normal`.
  */
-const NORMAL_NAME = `$normal = { param($name) (New-Object ${X509}.X500DistinguishedName($name)).${DECODE} }`
+const NORMAL_NAME = `$normal = { param($name) ([${X509}.X500DistinguishedName]::new($name)).${DECODE} }`
 
 /**
  * PowerShell that prints the thumbprint of a test code-signing certificate for the publisher (`PUBLISHER`) in the
@@ -113,7 +113,7 @@ function readPfx(flags: 'EphemeralKeySet' | 'EphemeralKeySet, Exportable'): stri
   return [
     `$plain = $env:${CERT_PASSWORD_VARIABLE}`,
     "if ($null -eq $plain) { $plain = '' }",
-    `$certs = New-Object ${X509}.X509Certificate2Collection`,
+    `$certs = [${X509}.X509Certificate2Collection]::new()`,
     `try { $certs.Import(${scriptVariable('PFX')}, $plain, [${X509}.X509KeyStorageFlags]'${flags}') } catch { throw ('Could not open it (is ${CERT_PASSWORD_VARIABLE} its password?): ' + $(if ($null -ne $_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message })) }`,
     '$signer = @($certs | Where-Object { $_.HasPrivateKey })[0]',
     "if ($null -eq $signer) { throw 'It has no certificate with a private key.' }",
@@ -148,6 +148,23 @@ export function pfxInspectScript(): string {
 }
 
 /**
+ * C# that keeps the import running to its end on Ctrl+C and Ctrl+Break, which reach every process of the console (the
+ * `package` that started it handles them, and waits for the import before it removes what it imported), and on a
+ * closed console or a logoff holds the process up to 4 s for the import to finish (Windows ends it at 5 s): stopped
+ * between storing the key and storing its certificate, it would leave a key nothing names.
+ */
+const CONSOLE_GUARD_TYPE = [
+  'delegate bool Handler(int type);',
+  '[DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(Handler handler, bool add);',
+  'static readonly Handler handler = OnEvent;',
+  'static readonly System.Threading.ManualResetEvent done = new System.Threading.ManualResetEvent(false);',
+  // CTRL_C_EVENT 0, CTRL_BREAK_EVENT 1; CTRL_CLOSE_EVENT 2, CTRL_LOGOFF_EVENT 5, CTRL_SHUTDOWN_EVENT 6.
+  'static bool OnEvent(int type) { if (type >= 2) done.WaitOne(4000); return true; }',
+  'public static void Hold() { SetConsoleCtrlHandler(handler, true); }',
+  'public static void Done() { done.Set(); }',
+].join(' ')
+
+/**
  * PowerShell that puts what `plannedImport` lists from the .pfx (`PFX`) into the current user's stores: the signing
  * certificate with its private key, not exportable, into `My` (when `SIGNER` is 1), and the intermediates named in
  * `INTERMEDIATES` (thumbprints, comma-separated) into `CA`, for signtool to put in the signature. Nothing else, so the
@@ -156,23 +173,37 @@ export function pfxInspectScript(): string {
  */
 export function pfxImportScript(): string {
   return [
+    `Add-Type -Namespace NitroUiWindows -Name ConsoleGuard -MemberDefinition '${CONSOLE_GUARD_TYPE}'`,
+    '[NitroUiWindows.ConsoleGuard]::Hold()',
     ...readPfx('EphemeralKeySet, Exportable'),
     INTERMEDIATES,
     `$wanted = @(${scriptVariable('INTERMEDIATES')} -split ',' | Where-Object { $_ -ne '' })`,
-    `$authorities = New-Object ${X509}.X509Store('CA', 'CurrentUser')`,
+    `$authorities = [${X509}.X509Store]::new('CA', [${X509}.StoreLocation]::CurrentUser)`,
     `$authorities.Open([${X509}.OpenFlags]::ReadWrite)`,
-    `try { foreach ($cert in @($intermediates | Where-Object { $wanted -contains $_.Thumbprint })) { $authorities.Add((New-Object ${X509}.X509Certificate2(,$cert.RawData))) } } finally { $authorities.Close() }`,
+    `try { foreach ($cert in @($intermediates | Where-Object { $wanted -contains $_.Thumbprint })) { $authorities.Add([${X509}.X509Certificate2]::new($cert.RawData)) } } finally { $authorities.Close() }`,
     `if (${scriptVariable('SIGNER')} -eq '1') {`,
-    // The signer alone, re-wrapped in memory, then stored. Not ConvertTo-SecureString: PowerShell's module logging
-    // records a cmdlet's parameter values.
+    // The signer alone, re-wrapped in memory, then stored. The password goes to .NET methods only, never to a cmdlet
+    // (New-Object and ConvertTo-SecureString included): PowerShell's module logging records a cmdlet's parameter values.
     `  $alone = $signer.Export([${X509}.X509ContentType]::Pkcs12, $plain)`,
-    `  $persisted = New-Object ${X509}.X509Certificate2($alone, $plain, [${X509}.X509KeyStorageFlags]'PersistKeySet, UserKeySet')`,
-    `  $store = New-Object ${X509}.X509Store('My', 'CurrentUser')`,
-    `  $store.Open([${X509}.OpenFlags]::ReadWrite)`,
-    '  try { $store.Add($persisted) } finally { $store.Close() }',
+    // Writes the key to disk; it is deleted again unless the certificate that names it is in the store.
+    `  $persisted = [${X509}.X509Certificate2]::new($alone, $plain, [${X509}.X509KeyStorageFlags]'PersistKeySet, UserKeySet')`,
+    '  $added = $false',
+    '  try {',
+    `    $store = [${X509}.X509Store]::new('My', [${X509}.StoreLocation]::CurrentUser)`,
+    `    $store.Open([${X509}.OpenFlags]::ReadWrite)`,
+    '    try { $store.Add($persisted); $added = $true } finally { $store.Close() }',
+    '  } finally {',
+    '    if (-not $added) {',
+    `      foreach ($key in @([${X509}.RSACertificateExtensions]::GetRSAPrivateKey($persisted), [${X509}.ECDsaCertificateExtensions]::GetECDsaPrivateKey($persisted))) {`,
+    '        if ($key -is [System.Security.Cryptography.RSACng] -or $key -is [System.Security.Cryptography.ECDsaCng]) { $key.Key.Delete() }',
+    '        elseif ($key -is [System.Security.Cryptography.ICspAsymmetricAlgorithm]) { $key.PersistKeyInCsp = $false; $key.Dispose() }',
+    '      }',
+    '    }',
+    '  }',
     "  $imported = Get-Item -LiteralPath ('Cert:\\CurrentUser\\My\\' + $signer.Thumbprint) -ErrorAction SilentlyContinue",
     "  if ($null -eq $imported -or -not $imported.HasPrivateKey) { throw 'The import left no certificate with a private key in Cert:\\CurrentUser\\My.' }",
     '}',
+    '[NitroUiWindows.ConsoleGuard]::Done()',
   ].join('\n')
 }
 
@@ -223,21 +254,27 @@ export function certificateRemovalScript(): string {
     "  $shared = @(Get-ChildItem Cert:\\CurrentUser\\My | Where-Object { $hex -ne '' -and (& $keyId $_) -eq $hex })",
     '  if ($null -ne $id -and $shared.Count -eq 0) { [void][NitroUiWindows.KeyIdentifier]::Delete($id) }',
     '}',
+    // An intermediate already gone is done; one that cannot be removed fails the script (after the others, and after
+    // the public parts are back), so `package` keeps its record and the next run tries again.
+    '$failures = @()',
     `foreach ($thumbprint in @(${scriptVariable('INTERMEDIATES')} -split ',' | Where-Object { $_ -ne '' })) {`,
-    "  Remove-Item -LiteralPath ('Cert:\\CurrentUser\\CA\\' + $thumbprint) -ErrorAction SilentlyContinue",
+    "  $intermediate = Get-Item -LiteralPath ('Cert:\\CurrentUser\\CA\\' + $thumbprint) -ErrorAction SilentlyContinue",
+    '  if ($null -eq $intermediate) { continue }',
+    "  try { Remove-Item -LiteralPath $intermediate.PSPath } catch { $failures += ('Cert:\\CurrentUser\\CA\\' + $thumbprint + ': ' + $_.Exception.Message) }",
     '}',
     `$publicParts = @(${scriptVariable('PUBLIC_PARTS')} -split ',' | Where-Object { $_ -ne '' })`,
     'if ($publicParts.Count -gt 0) {',
-    `  $store = New-Object ${X509}.X509Store('My', 'CurrentUser')`,
+    `  $store = [${X509}.X509Store]::new('My', [${X509}.StoreLocation]::CurrentUser)`,
     `  $store.Open([${X509}.OpenFlags]::ReadWrite)`,
-    `  try { foreach ($part in $publicParts) { $store.Add((New-Object ${X509}.X509Certificate2(,[Convert]::FromBase64String($part)))) } } finally { $store.Close() }`,
+    `  try { foreach ($part in $publicParts) { $store.Add([${X509}.X509Certificate2]::new([Convert]::FromBase64String($part))) } } finally { $store.Close() }`,
     '}',
+    "if ($failures.Count -gt 0) { throw ('Could not remove ' + ($failures -join '; ')) }",
   ].join('\n')
 }
 
 /** The PowerShell `powershell` runs: UTF-8 output, and a failure reported by its message alone, not PowerShell's error record. */
 export function wrappedScript(script: string): string {
-  return `$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\ntry {\n${script}\n} catch {\n  [Console]::Error.WriteLine($_.Exception.Message)\n  exit 1\n}`
+  return `$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\ntry {\n${script}\n} catch {\n  [Console]::Error.WriteLine($_.Exception.Message)\n  exit 1\n}`
 }
 
 /** The environment of a script: this process's, without the certificate password unless given, with `values` as NITRO_PS_<NAME>. */
@@ -367,28 +404,35 @@ export function importRecordPath(env: Record<string, string | undefined> = proce
   return join(env.LOCALAPPDATA ?? join(homedir(), '.cache'), 'nitro-ui-windows', 'imported-certificates.json')
 }
 
-export function parseImportRecord(text: string | undefined): Imported[] {
+/** An entry of the import record: what one `package` imported, and that run's process ID while it signs. */
+export interface RecordedImport extends Imported {
+  pid?: number
+}
+
+export function parseImportRecord(text: string | undefined): RecordedImport[] {
   if (text === undefined) return []
   try {
     const parsed = JSON.parse(text) as { imports?: unknown }
     if (!Array.isArray(parsed.imports)) return []
-    return parsed.imports.flatMap((entry: unknown) => {
-      const item = entry as Partial<Imported>
+    return parsed.imports.flatMap((entry: unknown): RecordedImport[] => {
+      const item = entry as Partial<RecordedImport>
       const thumbprints = Array.isArray(item.thumbprints) ? item.thumbprints.flatMap((value) => (typeof value === 'string' ? (normalizedThumbprint(value) ?? []) : [])) : []
       const intermediates = Array.isArray(item.intermediates) ? item.intermediates.flatMap((value) => (typeof value === 'string' ? (normalizedThumbprint(value) ?? []) : [])) : []
       const publicParts = Array.isArray(item.publicParts) ? item.publicParts.filter((value): value is string => typeof value === 'string' && /^[A-Za-z0-9+/=]+$/.test(value)) : []
-      return thumbprints.length === 0 && intermediates.length === 0 && publicParts.length === 0 ? [] : [{ thumbprints: thumbprints, intermediates: intermediates, publicParts: publicParts }]
+      if (thumbprints.length === 0 && intermediates.length === 0 && publicParts.length === 0) return []
+      const pid = typeof item.pid === 'number' && Number.isSafeInteger(item.pid) && item.pid > 0 ? { pid: item.pid } : {}
+      return [{ ...pid, thumbprints: thumbprints, intermediates: intermediates, publicParts: publicParts }]
     })
   } catch {
     return []
   }
 }
 
-async function readImportRecord(path: string): Promise<Imported[]> {
+async function readImportRecord(path: string): Promise<RecordedImport[]> {
   return parseImportRecord(await readFile(path, 'utf8').catch(() => undefined))
 }
 
-async function writeImportRecord(path: string, imports: readonly Imported[]): Promise<void> {
+async function writeImportRecord(path: string, imports: readonly RecordedImport[]): Promise<void> {
   if (imports.length === 0) {
     await rm(path, { force: true })
     return
@@ -405,13 +449,46 @@ async function removeImported(imported: Imported, cwd: string): Promise<void> {
   })
 }
 
-/** Removes what an earlier `package` imported and could not remove (it was killed, say). Returns what it removed. */
-export async function removeLeftoverImports(cwd: string, recordPath = importRecordPath()): Promise<Imported[]> {
-  const leftovers = await readImportRecord(recordPath)
-  for (const imported of leftovers) await removeImported(imported, cwd)
-  if (leftovers.length > 0) await writeImportRecord(recordPath, [])
-  return leftovers
+function sameEntry(a: RecordedImport, b: RecordedImport): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
 }
+
+/** Whether a process with this ID is running (`process.kill` with signal 0 only checks; EPERM means it runs as someone else). */
+export function processRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/**
+ * The record's entries an earlier `package` left: those of a run that has ended (killed, say) before it removed what it
+ * imported. A running `package` (another build under the same user) is still signing with what its entry names.
+ */
+export function leftoverImports(imports: readonly RecordedImport[], running: (pid: number) => boolean = processRunning, self = process.pid): RecordedImport[] {
+  return imports.filter((entry) => entry.pid === undefined || entry.pid === self || !running(entry.pid))
+}
+
+/** Removes what an earlier `package` imported and could not remove (it was killed, say). Returns what it removed. */
+export async function removeLeftoverImports(cwd: string, recordPath = importRecordPath()): Promise<RecordedImport[]> {
+  const leftovers = leftoverImports(await readImportRecord(recordPath))
+  const removed: RecordedImport[] = []
+  try {
+    for (const imported of leftovers) {
+      await removeImported(imported, cwd)
+      removed.push(imported)
+    }
+  } finally {
+    // Read again: another `package` may have added or removed its own entry meanwhile.
+    if (removed.length > 0) await writeImportRecord(recordPath, (await readImportRecord(recordPath)).filter((entry) => !removed.some((done) => sameEntry(done, entry))))
+  }
+  return removed
+}
+
+/** Never settles: `withSigner` waits on it once a signal's handler has taken over the cleanup and the exit. */
+const STOPPED = new Promise<never>(() => undefined)
 
 /** The signals `withSigner` cleans up on: Ctrl+C, Ctrl+Break (Windows), termination, and a closed console or terminal. */
 export const CLEANUP_SIGNALS: readonly NodeJS.Signals[] = process.platform === 'win32' ? ['SIGINT', 'SIGBREAK', 'SIGTERM', 'SIGHUP'] : ['SIGINT', 'SIGTERM', 'SIGHUP']
@@ -419,27 +496,32 @@ export const CLEANUP_SIGNALS: readonly NodeJS.Signals[] = process.platform === '
 /**
  * Runs `sign` with the signer's certificate in the store. What a .pfx needs there (its signing certificate, its
  * intermediates) goes in just before and comes out just after (the private key and the store's record of it included,
- * a public-only copy put back): on failure too, on the `CLEANUP_SIGNALS`, and after anything else (the process killed)
- * by the next `package`, from the record written before the import. A cleanup that fails is reported without hiding
- * the error that ended `sign`.
+ * a public-only copy put back): on failure too, on the `CLEANUP_SIGNALS` (once the import has exited, when one comes
+ * during it), and after anything else (the process killed) by the next `package`, from the record written before the
+ * import. A cleanup that fails is reported without hiding the error that ended `sign`.
  */
 export async function withSigner<T>(signer: Signer, cwd: string, sign: (thumbprint: string) => Promise<T>, recordPath = importRecordPath()): Promise<T> {
-  const planned = plannedImport(signer)
-  if (planned === undefined || signer.pfx === undefined) return sign(signer.thumbprint)
+  const imported = plannedImport(signer)
+  if (imported === undefined || signer.pfx === undefined) return sign(signer.thumbprint)
 
+  const planned: RecordedImport = { pid: process.pid, ...imported }
   await writeImportRecord(recordPath, [...(await readImportRecord(recordPath)), planned])
   let released: Promise<void> | undefined
   const release = (): Promise<void> => {
     released ??= (async () => {
       await removeImported(planned, cwd)
-      const remaining = (await readImportRecord(recordPath)).filter((entry) => JSON.stringify(entry) !== JSON.stringify(planned))
-      await writeImportRecord(recordPath, remaining)
+      await writeImportRecord(recordPath, (await readImportRecord(recordPath)).filter((entry) => !sameEntry(entry, planned)))
     })()
     return released
   }
+  // The import runs to its end on a signal (see CONSOLE_GUARD_TYPE); what it stored is removed once it has exited.
+  let importing: Promise<unknown> = Promise.resolve()
+  let stopping = false
   const onSignal = (signal: NodeJS.Signals): void => {
+    if (stopping) return
+    stopping = true
     console.error(`\n${signal}: removing the imported certificate from Cert:\\CurrentUser\\My before exiting.`)
-    release().then(
+    importing.catch(() => undefined).then(release).then(
       () => process.exit(130),
       (error: unknown) => {
         console.error(`${error instanceof Error ? error.message : String(error)}\nThe next nitro-ui-windows package removes it.`)
@@ -451,14 +533,18 @@ export async function withSigner<T>(signer: Signer, cwd: string, sign: (thumbpri
 
   let failed = false
   try {
-    await powershell(pfxImportScript(), {
+    importing = powershell(pfxImportScript(), {
       cwd: cwd,
       what: `Could not import ${displayPath(signer.pfx.path)}`,
-      values: { PFX: signer.pfx.path, SIGNER: planned.thumbprints.length > 0 ? '1' : '', INTERMEDIATES: planned.intermediates.join(',') },
+      values: { PFX: signer.pfx.path, SIGNER: imported.thumbprints.length > 0 ? '1' : '', INTERMEDIATES: imported.intermediates.join(',') },
       password: signer.pfx.password,
     })
+    await importing
+    if (stopping) return await STOPPED
     return await sign(signer.thumbprint)
   } catch (error) {
+    // A signal ends signing tools too; the signal's handler reports it and exits.
+    if (stopping) return await STOPPED
     failed = true
     throw error
   } finally {

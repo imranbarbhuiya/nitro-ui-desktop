@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import {
   certificateRemovalScript,
   importRecordPath,
+  leftoverImports,
   parseImportRecord,
   parseInspection,
   parseSigning,
@@ -104,7 +105,7 @@ describe('certificate scripts', () => {
     expect(pfxImportScript()).toContain("'PersistKeySet, UserKeySet'")
     expect(pfxImportScript()).not.toMatch(/PersistKeySet[^']*Exportable/)
     expect(pfxImportScript()).toContain('$store.Add($persisted)')
-    expect(pfxImportScript()).toContain("X509Store('CA', 'CurrentUser')")
+    expect(pfxImportScript()).toContain("X509Store]::new('CA', [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser)")
     expect(pfxImportScript()).toContain('$env:NITRO_PS_INTERMEDIATES')
     // Never a self-signed root: adding one to CurrentUser\Root asks the user.
     expect(pfxImportScript()).toContain('-ne [Convert]::ToBase64String($_.IssuerName.RawData)')
@@ -112,17 +113,46 @@ describe('certificate scripts', () => {
     for (const script of scripts) expect(script).not.toContain('ConvertTo-SecureString')
   })
 
+  test('pass the password, and what it protects, to .NET methods only, never to a cmdlet that module logging records', () => {
+    // A cmdlet's parameter values (New-Object's -ArgumentList included) go to the PowerShell logs; a method call's do not.
+    const secret = /\$plain\b|\$alone\b|NITRO_WINDOWS_CERT_PASSWORD/
+    const cmdlet = /\b[A-Z][a-z]+-[A-Z][A-Za-z]+\b/
+    for (const script of scripts) {
+      expect(script).not.toContain('New-Object')
+      for (const line of script.split('\n').filter((line) => secret.test(line))) {
+        // The error message names the variable, not a cmdlet; what is left is code.
+        const code = line.replace(/'[^']*'/g, "''")
+        expect({ line: line, cmdlet: cmdlet.exec(code)?.[0], piped: code.includes('|') }).toEqual({ line: line, cmdlet: undefined, piped: false })
+      }
+    }
+    expect(wrappedScript('Write-Output 1')).not.toContain('New-Object')
+  })
+
+  test('finish the import on a console signal, and delete a stored key whose certificate did not go into the store', () => {
+    const script = pfxImportScript()
+    expect(script.indexOf('[NitroUiWindows.ConsoleGuard]::Hold()')).toBeLessThan(script.indexOf('PersistKeySet'))
+    expect(script.trimEnd().endsWith('[NitroUiWindows.ConsoleGuard]::Done()')).toBe(true)
+    expect(script).toContain('try { $store.Add($persisted); $added = $true } finally { $store.Close() }')
+    expect(script).toContain('if (-not $added) {')
+    expect(script).toContain('$key.Key.Delete()')
+    expect(script).toContain('$key.PersistKeyInCsp = $false; $key.Dispose()')
+    expect(script.split('-MemberDefinition ')[1]?.split('\n')[0]?.slice(1, -1)).not.toContain("'")
+  })
+
   test('remove imported certificates with their keys and the store\'s record of the key, and put public-only copies back', () => {
     expect(certificateRemovalScript()).toContain('Remove-Item -LiteralPath $cert.PSPath -DeleteKey')
     expect(certificateRemovalScript()).toContain('[NitroUiWindows.KeyIdentifier]::Delete($id)')
-    expect(certificateRemovalScript()).toContain("Remove-Item -LiteralPath ('Cert:\\CurrentUser\\CA\\' + $thumbprint)")
+    expect(certificateRemovalScript()).toContain("try { Remove-Item -LiteralPath $intermediate.PSPath } catch { $failures += ")
+    // An intermediate that will not go fails the removal, so its record stays for the next run.
+    expect(certificateRemovalScript()).toContain("if ($failures.Count -gt 0) { throw ")
+    expect(certificateRemovalScript()).not.toMatch(/Remove-Item[^\n]*SilentlyContinue/)
     expect(certificateRemovalScript()).toContain('$store.Add(')
     // The C# sits in a single-quoted PowerShell string.
     expect(certificateRemovalScript().split('-MemberDefinition ')[1]?.split('\n')[0]?.slice(1, -1)).not.toContain("'")
   })
 
   test('print UTF-8 and report a failure by its message', () => {
-    expect(wrappedScript('Write-Output 1')).toContain('[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)')
+    expect(wrappedScript('Write-Output 1')).toContain('[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)')
     expect(wrappedScript('Write-Output 1')).toContain('[Console]::Error.WriteLine($_.Exception.Message)')
   })
 })
@@ -178,6 +208,17 @@ describe('import record', () => {
     ])
     // A record written before intermediates were recorded.
     expect(parseImportRecord(JSON.stringify({ imports: [{ thumbprints: [SIGNER], publicParts: [] }] }))).toEqual([{ thumbprints: [SIGNER], intermediates: [], publicParts: [] }])
+    expect(parseImportRecord(JSON.stringify({ imports: [{ pid: 42, thumbprints: [SIGNER] }, { pid: 'x', thumbprints: [SIGNER] }, { pid: -1, thumbprints: [SIGNER] }] }))).toEqual([
+      { pid: 42, thumbprints: [SIGNER], intermediates: [], publicParts: [] },
+      { thumbprints: [SIGNER], intermediates: [], publicParts: [] },
+      { thumbprints: [SIGNER], intermediates: [], publicParts: [] },
+    ])
+  })
+
+  test('leave the entries of a package that is still running, for it to remove', () => {
+    const entry = (pid?: number) => ({ ...(pid === undefined ? {} : { pid: pid }), thumbprints: [SIGNER], intermediates: [], publicParts: [] })
+    const running = (pid: number) => pid === 7
+    expect(leftoverImports([entry(7), entry(8), entry(), entry(9)], running, 9)).toEqual([entry(8), entry(), entry(9)])
   })
 
   test('touch neither the store nor the record when there is nothing to import', async () => {
