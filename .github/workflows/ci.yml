@@ -713,23 +713,31 @@ jobs:
           Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/debug') -ErrorAction SilentlyContinue | Format-Table Name, Length
 
       - name: Fail on skipped Debug self-test checks
-        # Unlike the windows job: a check skipped because another app's window covered the app's, kept it from the front
-        # or took the foreground mid-input, or because Explorer's desktop was not up for Linking's Explorer path, is a
-        # warning here, since this runner's
-        # session may come up at its first sign-in (Ready the desktop session lists what was on screen and what it
-        # cleared). A skip for any other reason fails, as there.
+        # Unlike the windows job: up to three checks skipped because another app's window covered the app's, kept it from
+        # the front or took the foreground mid-input, or because Explorer's desktop was not up for Linking's Explorer path,
+        # are a warning here, since this runner's session may come up at its first sign-in (Ready the desktop session lists
+        # what was on screen and what it cleared). A skip for any other reason, one naming a window of the app itself, or
+        # more than three, fails, as there.
         run: |
           bun -e '
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
             console.log(`ARM64 Debug self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
-            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view|: another app.s window (is under the pointer|took the foreground)/;
-            const allowed = data.skipped.filter((line) => covered.test(line));
-            const other = data.skipped.filter((line) => !covered.test(line));
+            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view|: another app.s window (\(.+\) )?(is under the pointer|took the foreground)/;
+            // A window of the app itself (a popup a check left up, say) is the app's own failure, not the runner's.
+            const own = /\(NitroUIExample\.exe\)/;
+            const allowed = data.skipped.filter((line) => covered.test(line) && !own.test(line));
+            const other = data.skipped.filter((line) => !allowed.includes(line));
             if (allowed.length > 0) {
               console.log(`::warning::${allowed.length} self-test checks skipped: another window covered the app or kept it from the front:\n` + allowed.join("\n"));
             }
             if (other.length > 0) {
               console.error("::error::Skipped self-test checks:\n" + other.join("\n"));
+              process.exit(1);
+            }
+            // The runner's session comes up clear now: a few covered checks are a stray window, more are a real problem.
+            const maxCovered = 3;
+            if (allowed.length > maxCovered) {
+              console.error(`::error::${allowed.length} self-test checks skipped as covered, more than the ${maxCovered} allowed`);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/windows-arm64-debug-selftest.json"
@@ -783,23 +791,31 @@ jobs:
           Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'windows-crash-dumps/release') -ErrorAction SilentlyContinue | Format-Table Name, Length
 
       - name: Fail on skipped Release self-test checks
-        # Unlike the windows job: a check skipped because another app's window covered the app's, kept it from the front
-        # or took the foreground mid-input, or because Explorer's desktop was not up for Linking's Explorer path, is a
-        # warning here, since this runner's
-        # session may come up at its first sign-in (Ready the desktop session lists what was on screen and what it
-        # cleared). A skip for any other reason fails, as there.
+        # Unlike the windows job: up to three checks skipped because another app's window covered the app's, kept it from
+        # the front or took the foreground mid-input, or because Explorer's desktop was not up for Linking's Explorer path,
+        # are a warning here, since this runner's session may come up at its first sign-in (Ready the desktop session lists
+        # what was on screen and what it cleared). A skip for any other reason, one naming a window of the app itself, or
+        # more than three, fails, as there.
         run: |
           bun -e '
             const data = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
             console.log(`ARM64 Release self-test: passed=${data.checksPassed} failed=${data.checksFailed} skipped=${data.checksSkipped}`);
-            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view|: another app.s window (is under the pointer|took the foreground)/;
-            const allowed = data.skipped.filter((line) => covered.test(line));
-            const other = data.skipped.filter((line) => !covered.test(line));
+            const covered = /: the window (is covered there|was covered at frame)|: the app.s window is not in the foreground|: Explorer runs \(its shell window is up\) but its desktop has no folder view|: another app.s window (\(.+\) )?(is under the pointer|took the foreground)/;
+            // A window of the app itself (a popup a check left up, say) is the app's own failure, not the runner's.
+            const own = /\(NitroUIExample\.exe\)/;
+            const allowed = data.skipped.filter((line) => covered.test(line) && !own.test(line));
+            const other = data.skipped.filter((line) => !allowed.includes(line));
             if (allowed.length > 0) {
               console.log(`::warning::${allowed.length} self-test checks skipped: another window covered the app or kept it from the front:\n` + allowed.join("\n"));
             }
             if (other.length > 0) {
               console.error("::error::Skipped self-test checks:\n" + other.join("\n"));
+              process.exit(1);
+            }
+            // The runner's session comes up clear now: a few covered checks are a stray window, more are a real problem.
+            const maxCovered = 3;
+            if (allowed.length > maxCovered) {
+              console.error(`::error::${allowed.length} self-test checks skipped as covered, more than the ${maxCovered} allowed`);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/windows-arm64-release-selftest.json"

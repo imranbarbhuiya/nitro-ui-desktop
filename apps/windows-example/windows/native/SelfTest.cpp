@@ -2385,12 +2385,14 @@ private:
     auto& frame = script->frames[index];
     for (const auto& info : frame) {
       if (!pointReachesWindow(framePoint(info), window)) {
-        noteOtherWindow(WindowFromPoint(framePoint(info)));
+        const HWND over = WindowFromPoint(framePoint(info));
+        noteOtherWindow(over);
         // Covered since the script began: lift what is down (the input goes to the window that took the press) and stop.
         auto lift = liftFrame(script->frames[index - 1]);
         InjectSyntheticPointerInput(device, lift.data(), static_cast<UINT32>(lift.size()));
         DestroySyntheticPointerDevice(device);
-        done({Injection::Outcome::Covered, format("the window was covered at frame %zu, so the contacts lifted there", index), injection->sent});
+        done({Injection::Outcome::Covered, format("the window was covered at frame %zu (by %s), so the contacts lifted there", index, windowDescription(over).c_str()),
+              injection->sent});
         return;
       }
     }
@@ -2490,7 +2492,8 @@ private:
     }
     if (!pointReachesProcess(frame.point)) {
       noteOtherWindow(WindowFromPoint(frame.point));
-      finish(Injection::Outcome::Covered, format("another app's window is under the pointer at mouse frame %zu, so no more input was sent", index));
+      finish(Injection::Outcome::Covered, format("another app's window (%s) is under the pointer at mouse frame %zu, so no more input was sent",
+                                                 windowDescription(WindowFromPoint(frame.point)).c_str(), index));
       return;
     }
     // Another app's window that took the foreground since the last frame (a console window a runner opened, say) took
