@@ -114,21 +114,10 @@ public protocol TransformableView: NSView {
   func applyNitroTransform()
 }
 
-/// `nitroTransform` is in iOS's orientation, with y growing down. Core Animation applies `layer.transform` in the
-/// superview's orientation, so under a superview that is not flipped the layer gets the mirrored transform.
 extension TransformableView {
-  var isLayerTransformMirrored: Bool {
-    return superview?.isFlipped == false
-  }
-
-  func makeLayerTransform(mirrored: Bool) -> CATransform3D {
-    let state = mirrored ? nitroTransform.mirroredVertically : nitroTransform
-    return state.makeCATransform3D(for: bounds.size)
-  }
-
   /// Reads `nitroTransform` back from a value of `layer.transform`, such as that of an interrupted animation.
   func setNitroTransform(fromLayerTransform matrix: CATransform3D) {
-    let mirrored = isLayerTransformMirrored
+    let mirrored = (self as? any LayerTransformMirroringView)?.isLayerTransformMirrored ?? false
     let state = NitroTransformState.from(
       caTransform3D: matrix,
       size: bounds.size,
@@ -136,17 +125,36 @@ extension TransformableView {
     )
     nitroTransform = mirrored ? state.mirroredVertically : state
   }
+}
+
+/// `nitroTransform` is in iOS's orientation, with y growing down. Core Animation applies `layer.transform` in the
+/// superview's orientation, so under a superview that is not flipped the renderer's views give the layer the mirrored
+/// transform.
+protocol LayerTransformMirroringView: TransformableView {
+  /// Whether `layer.transform` is for a superview that is not flipped. It keeps its value while the view has no
+  /// superview. `mirrorLayerTransformIfNeeded(movingTo:)` sets it.
+  var isLayerTransformMirrored: Bool { get set }
+}
+
+extension LayerTransformMirroringView {
+  func makeLayerTransform() -> CATransform3D {
+    let state = isLayerTransformMirrored ? nitroTransform.mirroredVertically : nitroTransform
+    return state.makeCATransform3D(for: bounds.size)
+  }
 
   /// Call from `viewWillMove(toSuperview:)`. When the new superview has the other orientation, a running transform
   /// animation ends, because its values are in the old one, and the layer gets the transform for the new one. That
   /// happens before the move so that a move inside an animations block doesn't animate from one to the other.
+  /// A view that leaves its superview keeps the orientation, so if it returns to one like it in the same update, its
+  /// animation keeps running.
   func mirrorLayerTransformIfNeeded(movingTo newSuperview: NSView?) {
-    let mirrored = newSuperview?.isFlipped == false
-    guard mirrored != isLayerTransformMirrored, let layer else { return }
+    guard let newSuperview, newSuperview.isFlipped == isLayerTransformMirrored else { return }
+    isLayerTransformMirrored = !newSuperview.isFlipped
+    guard let layer else { return }
     NitroAnimationRegistry.finishAnimation(on: layer, keyPath: "transform")
     guard !nitroTransform.isIdentity else { return }
     NitroAnimationContext.performWithoutImplicitAnimations {
-      layer.transform = self.makeLayerTransform(mirrored: mirrored)
+      layer.transform = self.makeLayerTransform()
     }
   }
 }
@@ -247,10 +255,57 @@ enum NitroViewGeometry {
     return view.bounds.contains(localPoint) ? view : nil
   }
 
-  /// Converts a window-space `NSEvent.locationInWindow` into `view.bounds`, accounting for all
-  /// ancestor/self transforms and scroll offsets.
+  /// How a view's bounds map to its superview's coordinates.
+  private struct Placement {
+    let bounds: CGRect
+    let origin: CGPoint
+    let transform: CATransform3D
+    let flipsY: Bool
+
+    /// The placement as the view is drawn, including running animations.
+    init(of view: NSView) {
+      (bounds, origin, transform) = NitroViewGeometry.activeGeometry(of: view)
+      flipsY = NitroViewGeometry.flipsYInSuperview(view)
+    }
+
+    /// The placement AppKit gives the view, without `layer.transform`.
+    init(untransformed view: NSView) {
+      bounds = view.bounds
+      origin = view.frame.origin
+      transform = CATransform3DIdentity
+      flipsY = NitroViewGeometry.flipsYInSuperview(view)
+    }
+
+    func convertToSuperview(_ point: CGPoint) -> CGPoint {
+      var result = CGPoint(x: point.x - bounds.origin.x, y: point.y - bounds.origin.y)
+      if flipsY {
+        result.y = bounds.height - result.y
+      }
+      if !CATransform3DIsIdentity(transform) {
+        result = result.applying(NitroViewGeometry.affineTransform(from: transform))
+      }
+      return CGPoint(x: result.x + origin.x, y: result.y + origin.y)
+    }
+
+    func convertFromSuperview(_ point: CGPoint) -> CGPoint? {
+      var result = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+      if !CATransform3DIsIdentity(transform) {
+        guard let inverse = NitroViewGeometry.invertAffine(NitroViewGeometry.affineTransform(from: transform)) else {
+          return nil
+        }
+        result = result.applying(inverse)
+      }
+      if flipsY {
+        result.y = bounds.height - result.y
+      }
+      return CGPoint(x: result.x + bounds.origin.x, y: result.y + bounds.origin.y)
+    }
+  }
+
+  /// Converts a window-space `NSEvent.locationInWindow` into `view.bounds`, accounting for the transforms of the view
+  /// and all its ancestors, the window's `contentView` included, and for scroll offsets.
   static func convertWindowPoint(_ windowPoint: NSPoint, to view: NSView) -> NSPoint? {
-    guard let contentView = view.window?.contentView else {
+    guard let contentView = view.window?.contentView, let windowFrameView = contentView.superview else {
       return nil
     }
     var chain: [NSView] = []
@@ -266,40 +321,23 @@ enum NitroViewGeometry {
       return nil
     }
 
-    var point = contentView.convert(windowPoint, from: nil)
-    // Walk from child of contentView down to `view`.
-    for child in chain.dropLast().reversed() {
-      let (bounds, origin, transform) = activeGeometry(of: child)
-      var relative = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
-      if !CATransform3DIsIdentity(transform) {
-        guard let inverse = invertAffine(affineTransform(from: transform)) else {
-          return nil
-        }
-        relative = relative.applying(inverse)
+    var point = windowFrameView.convert(windowPoint, from: nil)
+    // Walk from `contentView` down to `view`.
+    for node in chain.reversed() {
+      guard let converted = Placement(of: node).convertFromSuperview(point) else {
+        return nil
       }
-      if flipsYInSuperview(child) {
-        relative.y = bounds.height - relative.y
-      }
-      point = NSPoint(x: relative.x + bounds.origin.x, y: relative.y + bounds.origin.y)
+      point = converted
     }
     return point
   }
 
   /// Computes `view`'s axis-aligned bounding box in window content coordinates, or relative to
   /// its topmost ancestor when detached from a window, including transforms, scroll offsets, and
-  /// active presentation layers.
+  /// active presentation layers. Window content coordinates are those of the `contentView` before its own transform,
+  /// so they don't move with it.
   static func frameInWindow(of view: NSView) -> Frame {
-    let targetView: NSView
-    if let contentView = view.window?.contentView {
-      targetView = contentView
-    } else {
-      var top: NSView = view
-      while let parent = top.superview {
-        top = parent
-      }
-      targetView = top
-    }
-
+    let contentView = view.window?.contentView
     let initialBounds = activeGeometry(of: view).bounds
     var corners = [
       CGPoint(x: initialBounds.minX, y: initialBounds.minY),
@@ -309,21 +347,11 @@ enum NitroViewGeometry {
     ]
 
     var current: NSView = view
-    while current !== targetView {
-      let (bounds, origin, transform) = activeGeometry(of: current)
-      let affine = CATransform3DIsIdentity(transform) ? nil : affineTransform(from: transform)
-      let flipsY = flipsYInSuperview(current)
-      for index in corners.indices {
-        var pt = CGPoint(x: corners[index].x - bounds.origin.x, y: corners[index].y - bounds.origin.y)
-        if flipsY {
-          pt.y = bounds.height - pt.y
-        }
-        if let affine {
-          pt = pt.applying(affine)
-        }
-        corners[index] = CGPoint(x: pt.x + origin.x, y: pt.y + origin.y)
-      }
-      guard let parent = current.superview else {
+    while let parent = current.superview {
+      let placement = Placement(of: current)
+      corners = corners.map(placement.convertToSuperview)
+      if current === contentView {
+        corners = corners.compactMap(Placement(untransformed: current).convertFromSuperview)
         break
       }
       current = parent

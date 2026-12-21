@@ -1,7 +1,7 @@
 public import AppKit
 internal import QuartzCore
 
-open class FlippedView: NSView, InteractionControllableView, TransformableView {
+open class FlippedView: NSView, InteractionControllableView, TransformableView, LayerTransformMirroringView {
   public var isUserInteractionEnabled: Bool = true
   public var nitroTransform = NitroTransformState() {
     didSet {
@@ -10,6 +10,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
       }
     }
   }
+  var isLayerTransformMirrored = false
   var onFrameSizeChanged: ((CGSize) -> Void)?
 
   /// The fill of this view's own layer. Subclasses with shadows override `nitroBackgroundColor`
@@ -120,7 +121,7 @@ open class FlippedView: NSView, InteractionControllableView, TransformableView {
       return
     }
     let layer = ensureLayer()
-    let target = makeLayerTransform(mirrored: isLayerTransformMirrored)
+    let target = makeLayerTransform()
     hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
     if !nitroTransform.isIdentity && NitroScrollView.hasUnscheduledDeferredScrollViews {
       NitroScrollView.scheduleCoalescedFlush(for: self)

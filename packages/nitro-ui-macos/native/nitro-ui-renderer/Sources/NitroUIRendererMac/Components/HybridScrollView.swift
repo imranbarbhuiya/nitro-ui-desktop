@@ -12,7 +12,7 @@ private struct WeakNitroScrollView {
   weak var scrollView: NitroScrollView?
 }
 
-final class NitroScrollView: NitroScrollViewBase, TransformableView {
+final class NitroScrollView: NitroScrollViewBase, LayerTransformMirroringView {
   // Accessed on the main thread by AppKit views inside NitroUIRendererMac.
   nonisolated(unsafe) private static var unscheduledDeferredScrollViewCount: Int = 0
   nonisolated(unsafe) private static var activeDeferredScrollViews: [WeakNitroScrollView] = []
@@ -62,6 +62,7 @@ final class NitroScrollView: NitroScrollViewBase, TransformableView {
       }
     }
   }
+  var isLayerTransformMirrored = false
   private var hasAppliedNonIdentityTransform = false
   private var deferredLabels: [WeakDeferredLabel] = []
   private var deferredBoundsObserver: NSObjectProtocol?
@@ -312,7 +313,7 @@ final class NitroScrollView: NitroScrollViewBase, TransformableView {
     }
     if !wantsLayer { wantsLayer = true }
     guard let layer = self.layer else { return }
-    let target = makeLayerTransform(mirrored: isLayerTransformMirrored)
+    let target = makeLayerTransform()
     hasAppliedNonIdentityTransform = !nitroTransform.isIdentity
     if !nitroTransform.isIdentity && Self.hasUnscheduledDeferredScrollViews {
       Self.scheduleCoalescedFlush(for: superview)

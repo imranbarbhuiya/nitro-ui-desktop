@@ -180,6 +180,8 @@ final class HybridSegments: HybridSegmentsSpec {
 }
 ```
 
+Subclass `FlippedView` for every native view that takes transforms. `setTranslation`, `setScale`, `setRotation`, and `getFrameInWindow` then match iOS at rest: transforms turn and scale the view about its center and go the same way under any parent, and they run in `View.animate`. While a rotation animates, the center can drift and a half turn's direction depends on the parent; see [PARITY.md](../PARITY.md). On a plain `NSView` they turn and scale it about a corner, `y` points up when the parent isn't flipped, and changes inside `View.animate` apply at once.
+
 The node keeps the measure function for as long as it lives, so capture the AppKit control in it, not the hybrid view that owns the node. To place content inside the padding, read `layoutNode.contentInsets` in `setFrame`.
 
 The engine keeps a measured size until the node is marked dirty. Call `layoutNode.markDirty()` in each prop setter that changes the content's size; the renderer runs layout at the end of the React update and measures the view again. `nitro-ui-desktop`'s controls measure themselves this way. The same `LayoutNode` API exists on iOS since NitroUI 0.5.0, with `UIEdgeInsets` for `contentInsets`.

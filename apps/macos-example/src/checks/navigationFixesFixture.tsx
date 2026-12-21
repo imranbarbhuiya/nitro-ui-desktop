@@ -11,6 +11,8 @@ import {
   AnimationCurve,
   type Animator,
   Image,
+  ScrollView,
+  ScrollViewContent,
   TapGestureRecognizer,
   Text,
   TextInput,
@@ -19,7 +21,7 @@ import {
   ViewController,
   type ViewRef,
 } from 'nitro-ui-renderer'
-import { ImageFactory, ImageLoader } from 'nitro-ui-renderer/hybrids'
+import { ImageFactory, ImageLoader, type ScrollView as ScrollViewRef } from 'nitro-ui-renderer/hybrids'
 
 type FirstParams = { FirstHome: undefined; FirstDetail: undefined; FirstSheet: undefined }
 type SecondParams = { SecondHome: undefined; SecondDetail: undefined }
@@ -132,6 +134,34 @@ function CountedImage() {
   return <Image image={loader} layout={{ width: 64, height: 64 }} />
 }
 
+/** Adds actions that turn a view half way round, slowly enough that a check can look at it on the way. */
+function addTurnActions(name: 'TapTarget' | 'ScrollTarget', view: ViewRef | ScrollViewRef | null) {
+  let animator: Animator | undefined
+  actions[`animateTurnOf${name}`] = () => {
+    animator = view?.animate(20, AnimationCurve.Linear, () => {
+      view.setRotation(180)
+    })
+    animator?.startAnimation()
+  }
+  actions[`resetTurnOf${name}`] = () => {
+    animator?.stopAnimation(false)
+    view?.setRotation(0)
+  }
+}
+
+/** A scroll view, which applies its transform in code of its own. */
+function ScrollTarget() {
+  const ref = useRef<ScrollViewRef | null>(null)
+  useEffect(() => addTurnActions('ScrollTarget', ref.current), [])
+  return (
+    <ScrollView ref={ref} layout={{ width: 160, height: 40 }}>
+      <ScrollViewContent>
+        <Text fontSize={14}>NavFix Scroll Target</Text>
+      </ScrollViewContent>
+    </ScrollView>
+  )
+}
+
 /** A short tappable view, for checking its frame and taps near its edges inside a tab. */
 function TapTarget() {
   const ref = useRef<ViewRef | null>(null)
@@ -144,6 +174,7 @@ function TapTarget() {
   }, [])
   useEffect(() => {
     tapTarget = ref.current
+    addTurnActions('TapTarget', tapTarget)
     // Down and counterclockwise keeps the points the check clicks inside the parent and clear of the view below.
     actions.transformTapTarget = () => {
       tapTarget?.setTranslation(0, 12, 0)
@@ -205,6 +236,7 @@ function FirstHome({ navigation }: { navigation: StackNavigationProp<FirstParams
     <View layout={{ flex: 1 }}>
       <TapTarget />
       <Screen label="NavFix First Home" />
+      <ScrollTarget />
     </View>
   )
 }

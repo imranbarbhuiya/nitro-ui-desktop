@@ -249,6 +249,132 @@ extension SelfTestRunner {
 
     await runTransformedInUnflippedParentCheck(target: target, window: window, contentView: contentView)
     await runTransformDirectionInUnflippedParentCheck(target: target, contentView: contentView)
+    await runTransformedWindowRootCheck(target: target, window: window, contentView: contentView)
+    await runTurnAcrossSuperviewsChecks(target: target, name: "TapTarget")
+    if let scrollTarget = findTextView(in: contentView, prefix: "NavFix Scroll Target")?.enclosingScrollView {
+      await runTurnAcrossSuperviewsChecks(target: scrollTarget, name: "ScrollTarget")
+    } else {
+      record("navFix.turnOfScrollTarget", passed: false, detail: "Missing scroll target on the first tab")
+    }
+  }
+
+  /// The window's root view is its `contentView`, and its parent, AppKit's frame view, is not flipped. With a transform
+  /// on it, the views inside report the frame they are drawn at and take clicks there.
+  private func runTransformedWindowRootCheck(target: NSView, window: NSWindow, contentView: NSView) async {
+    guard window.contentView === contentView, let root = contentView as? any TransformableView,
+          let frameView = contentView.superview, let frameLayer = frameView.layer, let layer = target.layer else {
+      record("navFix.transformedWindowRootFrame", passed: false, detail: "The content view takes no transform, or has no layer")
+      return
+    }
+    let original = root.nitroTransform
+    let tapsBefore = evalJS("String(globalThis.__nitroNavigationFixesBridge.tapTargetTaps())").flatMap(Int.init) ?? 0
+    // Down by more than the target's height, so a click that misses the transform misses the target.
+    root.nitroTransform.translation = Point3D(x: 0, y: 60, z: 0)
+    root.nitroTransform.rotationRadians = 0.02
+    root.applyNitroTransform()
+    await sleepMs(150)
+
+    // The window's content coordinates start at the top left of the content view, and y grows down.
+    let drawn = layer.convert(target.bounds, to: frameLayer)
+    let content = contentView.frame
+    let expected = CGRect(
+      x: drawn.minX - content.minX, y: content.maxY - drawn.maxY, width: drawn.width, height: drawn.height
+    )
+    var reported = CGRect.null
+    let json = evalJS("globalThis.__nitroNavigationFixesBridge.tapTargetFrame()") ?? "null"
+    if let frame = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Double] {
+      reported = CGRect(
+        x: frame["x"] ?? .nan, y: frame["y"] ?? .nan, width: frame["width"] ?? .nan, height: frame["height"] ?? .nan
+      )
+    }
+    for fraction in [0.25, 0.75] {
+      let point = CGPoint(x: target.bounds.width * fraction, y: target.bounds.height * fraction)
+      let drawnAt = layer.convert(point, to: frameLayer)
+      sendClickAtWindowPoint(in: window, point: frameView.convert(drawnAt, to: nil))
+      await sleepMs(120)
+    }
+    let tapsAfter = evalJS("String(globalThis.__nitroNavigationFixesBridge.tapTargetTaps())").flatMap(Int.init) ?? 0
+
+    root.nitroTransform = original
+    root.applyNitroTransform()
+    await sleepMs(150)
+
+    let movedDown = !frameView.isFlipped && contentView.isFlipped && expected.minY > 40
+    record(
+      "navFix.transformedWindowRootFrame",
+      passed: movedDown && abs(reported.minX - expected.minX) < 0.5 && abs(reported.minY - expected.minY) < 0.5
+        && abs(reported.width - expected.width) < 0.5 && abs(reported.height - expected.height) < 0.5,
+      detail: "reported=\(reported) coreAnimation=\(expected)"
+    )
+    record(
+      "navFix.transformedWindowRootTaps",
+      passed: movedDown && tapsAfter - tapsBefore == 2,
+      detail: "taps=\(tapsAfter - tapsBefore) of 2, drawn at \(expected)"
+    )
+  }
+
+  /// A running transform animation goes on when the view leaves its superview and comes back, under a flipped superview
+  /// and under one that is not. It ends when the view moves between the two.
+  private func runTurnAcrossSuperviewsChecks(target: NSView, name: String) async {
+    guard let parent = target.superview, parent.isFlipped, let layer = target.layer else {
+      record("navFix.turnOf\(name)", passed: false, detail: "The view's parent is not flipped, or it has no layer")
+      return
+    }
+    let originalFrame = target.frame
+    let siblingAbove = parent.subviews.drop { $0 !== target }.dropFirst().first
+    let wrapper = NSView(frame: parent.bounds)
+    wrapper.wantsLayer = true
+    parent.addSubview(wrapper)
+
+    func degrees() -> CGFloat {
+      let transform = (layer.presentation() ?? layer).transform
+      return abs(atan2(transform.m12, transform.m11) * 180 / .pi)
+    }
+    func isTurning() -> Bool {
+      (layer.animationKeys() ?? []).contains { $0.hasSuffix(".transform") }
+    }
+
+    for isFlipped in [true, false] {
+      if !isFlipped {
+        let frameInWrapper = parent.convert(originalFrame, to: wrapper)
+        wrapper.addSubview(target)
+        target.frame = frameInWrapper
+        // AppKit moves the layer some time after the view.
+        await sleepMs(150)
+      }
+      await navFixRun("animateTurnOf\(name)")
+      let before = degrees()
+      let superview = target.superview
+      target.removeFromSuperview()
+      superview?.addSubview(target)
+      await sleepMs(300)
+      let after = degrees()
+      record(
+        "navFix.turnContinuesAfterReturnOf\(name)In\(isFlipped ? "Flipped" : "Unflipped")Parent",
+        passed: isTurning() && before > 1 && after > before && after < 170,
+        detail: "from=\(before)° to=\(after)° turning=\(isTurning())"
+      )
+      if isFlipped {
+        await navFixRun("resetTurnOf\(name)")
+      }
+    }
+
+    // A superview with the other orientation needs other values, so the turn ends there and the view shows its end.
+    target.removeFromSuperview()
+    if let siblingAbove {
+      parent.addSubview(target, positioned: .below, relativeTo: siblingAbove)
+    } else {
+      parent.addSubview(target)
+    }
+    target.frame = originalFrame
+    await sleepMs(150)
+    record(
+      "navFix.turnEndsInOtherOrientationOf\(name)",
+      passed: !isTurning() && abs(degrees() - 180) < 0.1,
+      detail: "at=\(degrees())° turning=\(isTurning())"
+    )
+    await navFixRun("resetTurnOf\(name)")
+    wrapper.removeFromSuperview()
   }
 
   /// Moves and rotates `target` inside a superview that is not flipped, as in a view hosted by AppKit. It still reports
