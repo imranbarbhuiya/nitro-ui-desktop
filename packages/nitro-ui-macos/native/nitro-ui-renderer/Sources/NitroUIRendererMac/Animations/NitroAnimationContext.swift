@@ -45,8 +45,8 @@ protocol NitroAnimationSession: AnyObject {
     syncModel: @escaping (Any?) -> Void
   )
 
-  /// Whether this block already changed `keyPath`, or an earlier animation of it is still running.
-  func isAnimating(layer: CALayer, keyPath: String) -> Bool
+  /// Whether this animations block already changed `keyPath`.
+  func hasRecordedChange(layer: CALayer, keyPath: String) -> Bool
 }
 
 extension NitroAnimationSession {

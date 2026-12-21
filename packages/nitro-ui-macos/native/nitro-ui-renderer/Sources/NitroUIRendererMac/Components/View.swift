@@ -562,8 +562,9 @@ public extension View {
         let targetTransform = layer.transform
         // Only animate transform from setFrame if resizing moved the center it pivots about; never steal another
         // animator's transform animation when only position changed. The model transform doesn't change with the size
-        // when it is the identity, but an animation that is on its way there pivots about the center too.
-        let movedCenter = fromBounds.size != targetBounds.size && session.isAnimating(layer: layer, keyPath: "transform")
+        // when it is the identity, but if this block animates the transform to it, that pivots about the center too.
+        let movedCenter = fromBounds.size != targetBounds.size
+          && session.hasRecordedChange(layer: layer, keyPath: "transform")
         if movedCenter || !CATransform3DEqualToTransform(oldModelTransform, targetTransform) {
           let fromTransform = (fromTransformAny as? NSValue)?.caTransform3DValue ?? targetTransform
           transformable.recordTransformChange(

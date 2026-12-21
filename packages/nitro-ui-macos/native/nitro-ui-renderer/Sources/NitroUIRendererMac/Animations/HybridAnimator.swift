@@ -267,9 +267,8 @@ final class HybridAnimator: HybridAnimatorSpec, NitroAnimationSession {
     return NitroAnimationRegistry.currentPresentedValue(for: layer, keyPath: keyPath, fallback: fallback)
   }
 
-  func isAnimating(layer: CALayer, keyPath: String) -> Bool {
+  func hasRecordedChange(layer: CALayer, keyPath: String) -> Bool {
     recordedIndex[AnimationTargetKey(layerID: ObjectIdentifier(layer), keyPath: keyPath)] != nil
-      || NitroAnimationRegistry.hasActiveAnimation(on: layer, keyPath: keyPath)
   }
 
   func recordLayerChange(
