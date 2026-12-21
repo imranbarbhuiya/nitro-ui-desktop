@@ -76,6 +76,10 @@ public:
     /** The solid color the acrylic draws when it cannot draw acrylic, `0xRRGGBB`, and whether it is set to always draw it. */
     uint32_t fallback;
     bool alwaysFallback;
+    /** Presses and releases the view has seen, and the event that ended the last press (PointerReleased, ...). */
+    size_t presses;
+    size_t releases;
+    const char* lastRelease;
   };
   MaterialForTesting materialForTesting();
 

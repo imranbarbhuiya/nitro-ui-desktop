@@ -2,6 +2,7 @@
 #include <NitroGlass/HybridNativeLiquidGlassView.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace margelo::nitro::glass {
@@ -55,26 +56,43 @@ struct Glass {
   media::AcrylicBrush brush;
   mux::UIElement owner{nullptr};
   winrt::Windows::Foundation::IInspectable pressedHandler{nullptr};
-  winrt::Windows::Foundation::IInspectable releasedHandler{nullptr};
+  /** One for each event that ends a press (kReleaseEvents), so the tests can tell which did. */
+  std::array<winrt::Windows::Foundation::IInspectable, 4> releasedHandlers;
   bool interactive = false;
   bool pressed = false;
   double opacity = 1;
+  /** For the tests: presses and releases seen, and the event of the last release. */
+  size_t presses = 0;
+  size_t releases = 0;
+  const char* lastRelease = "";
+
+  static std::array<mux::RoutedEvent, 4> releaseEvents() {
+    return {mux::UIElement::PointerReleasedEvent(), mux::UIElement::PointerCanceledEvent(), mux::UIElement::PointerCaptureLostEvent(),
+            mux::UIElement::PointerExitedEvent()};
+  }
+  static constexpr std::array<const char*, 4> kReleaseNames{"PointerReleased", "PointerCanceled", "PointerCaptureLost", "PointerExited"};
 
   ~Glass() {
     if (owner != nullptr) {
       owner.RemoveHandler(mux::UIElement::PointerPressedEvent(), pressedHandler);
-      for (const auto& event : {mux::UIElement::PointerReleasedEvent(), mux::UIElement::PointerCanceledEvent(), mux::UIElement::PointerCaptureLostEvent(),
-                                mux::UIElement::PointerExitedEvent()}) {
-        owner.RemoveHandler(event, releasedHandler);
+      const auto events = releaseEvents();
+      for (size_t index = 0; index < events.size(); ++index) {
+        owner.RemoveHandler(events[index], releasedHandlers[index]);
       }
     }
   }
 
-  void press(bool down) {
+  void press(bool down, const char* release = "") {
     if (down == pressed || (down && !interactive)) {
       return;
     }
     pressed = down;
+    if (down) {
+      ++presses;
+    } else {
+      ++releases;
+      lastRelease = release;
+    }
     const bool animates = renderer::HybridAnimator::animationsEnabled();
     const winrt::Windows::Foundation::TimeSpan duration = std::chrono::milliseconds(static_cast<int64_t>(kPressSeconds * 1000));
     if (animates) {
@@ -117,11 +135,13 @@ HybridNativeLiquidGlassView::HybridNativeLiquidGlassView() : WinView(Kind::Conta
   Glass* raw = glass.get();
   glass->owner = native.panel;
   glass->pressedHandler = winrt::box_value(mux::Input::PointerEventHandler([raw](winrt::Windows::Foundation::IInspectable const&, mux::Input::PointerRoutedEventArgs const&) { raw->press(true); }));
-  glass->releasedHandler = winrt::box_value(mux::Input::PointerEventHandler([raw](winrt::Windows::Foundation::IInspectable const&, mux::Input::PointerRoutedEventArgs const&) { raw->press(false); }));
   native.panel.AddHandler(mux::UIElement::PointerPressedEvent(), glass->pressedHandler, true);
-  for (const auto& event : {mux::UIElement::PointerReleasedEvent(), mux::UIElement::PointerCanceledEvent(), mux::UIElement::PointerCaptureLostEvent(),
-                            mux::UIElement::PointerExitedEvent()}) {
-    native.panel.AddHandler(event, glass->releasedHandler, true);
+  const auto events = Glass::releaseEvents();
+  for (size_t index = 0; index < events.size(); ++index) {
+    const char* name = Glass::kReleaseNames[index];
+    glass->releasedHandlers[index] = winrt::box_value(
+        mux::Input::PointerEventHandler([raw, name](winrt::Windows::Foundation::IInspectable const&, mux::Input::PointerRoutedEventArgs const&) { raw->press(false, name); }));
+    native.panel.AddHandler(events[index], glass->releasedHandlers[index], true);
   }
   native.extension = std::move(glass);
   updateMaterial(false);
@@ -190,7 +210,7 @@ void HybridNativeLiquidGlassView::updateMaterial(bool animate) {
   // Hit-testable only to take presses: a plain glass view passes the pointer on, as a view without recognizers does.
   glass.layer.IsHitTestVisible(glass.interactive);
   if (!glass.interactive) {
-    glass.press(false);
+    glass.press(false, "the material went away");
   }
   const double opacity = shown ? 1 : 0;
   if (opacity != glass.opacity) {
@@ -270,6 +290,9 @@ HybridNativeLiquidGlassView::MaterialForTesting HybridNativeLiquidGlassView::mat
       static_cast<double>(glass.brush.TintTransitionDuration().count()) / 10'000'000,
       (static_cast<uint32_t>(fallback.R) << 16) | (static_cast<uint32_t>(fallback.G) << 8) | fallback.B,
       glass.brush.AlwaysUseFallback(),
+      glass.presses,
+      glass.releases,
+      glass.lastRelease,
   };
 }
 

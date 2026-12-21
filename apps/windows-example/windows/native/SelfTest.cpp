@@ -1466,7 +1466,13 @@ private:
       done();
       return;
     }
-    AppHost::saveScreenshot((std::filesystem::path(_screenshots) / name).wstring(), [done](bool) { done(); });
+    // A capture that came out empty (or failed) is a failure: the screenshots go into reviews.
+    AppHost::saveScreenshot((std::filesystem::path(_screenshots) / name).wstring(), [this, done, name](bool saved) {
+      if (!saved) {
+        record("screenshots: " + winrt::to_string(name) + " is captured with something in it", false, "see NITRO_SHOT_FAILED in the output");
+      }
+      done();
+    });
   }
 
   static bool nearSize(const Frame& frame, double width, double height) {
@@ -2021,28 +2027,49 @@ private:
   }
 
   void checkGlassPress(GlassView* card, Done done) {
-    // A touch held above the label, then lifted: the material swells and brightens while the finger is down.
+    // A touch held above the label, then lifted: the material swells and brightens while the finger is down. The most
+    // pressed look seen while the touch is held counts (a press can reach the view a few frames late on a slow runner),
+    // and the presses and releases the view saw, and what is under the touch, say where one went missing.
     const std::string name = "glass: an interactive glass view swells and brightens while pressed, and settles back once let go";
     const POINT point = pointIn(*card, 0.12, 0.25);
-    auto held = std::make_shared<GlassView::MaterialForTesting>();
+    const auto before = card->materialForTesting();
+    struct Held {
+      GlassView::MaterialForTesting most{};
+      int firstFrame = -1;
+    };
+    auto held = std::make_shared<Held>();
+    held->most = before;
     inject(
         pointerScript(PT_TOUCH, {point}, {0, 0}, 20, 0),
-        [this, done, card, held, name](Injection injection) {
+        [this, done, card, held, name, before](Injection injection) {
           _injection = injection;
           if (!injected(name, injection)) {
             done();
             return;
           }
-          waitUntil([card] { return card->materialForTesting().scale == 1 && card->materialForTesting().highlight == 0; }, [this, done, card, held, name](bool met) {
-            record(name, met && std::abs(held->scale - 1.04) < 0.001 && held->highlight == 1,
-                   "held: " + materialText(*held) + "; lifted: " + materialText(card->materialForTesting()) + waited(met));
+          waitUntil([card] { return card->materialForTesting().scale == 1 && card->materialForTesting().highlight == 0; }, [this, done, card, held, name, before](bool met) {
+            const auto after = card->materialForTesting();
+            const bool pressed = std::abs(held->most.scale - 1.04) < 0.001 && held->most.highlight == 1;
+            std::string detail = "held: " + materialText(held->most) +
+                                 (held->firstFrame >= 0 ? format(" (pressed from frame %d)", held->firstFrame) : std::string(" (never seen pressed)")) +
+                                 "; lifted: " + materialText(after) +
+                                 format("; the view saw %zu presses and %zu releases (the last by %s)", after.presses - before.presses, after.releases - before.releases,
+                                        after.releases > before.releases ? after.lastRelease : "none");
+            if (!pressed) {
+              detail += ";" + hitAt(*card, 0.12, 0.25);
+            }
+            record(name, met && pressed, detail + waited(met));
             done();
           });
         },
-        // Well into the hold.
+        // Through the hold: the most pressed look, and from which frame.
         [card, held](size_t frame) {
-          if (frame == 15) {
-            *held = card->materialForTesting();
+          const auto now = card->materialForTesting();
+          if (frame >= 2 && frame <= 20 && now.scale > held->most.scale + 0.0001) {
+            if (held->firstFrame < 0) {
+              held->firstFrame = static_cast<int>(frame);
+            }
+            held->most = now;
           }
         });
   }
