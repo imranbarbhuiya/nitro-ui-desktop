@@ -744,6 +744,9 @@ void HybridListView::setRefreshControl(const Callback<void()>& onRefresh, bool r
       }
       const auto keep = keepThroughReparent();
       surface.Children().RemoveAt(at);
+      // Known issue (PARITY.md, setRefreshControl): WinUI's adapter for this container hands every touch press on the
+      // ScrollViewer to its own InteractionTracker (position range 0 to 0). Until the mouse wheel is used the ScrollViewer
+      // keeps the touch; after a wheel, touch drags move the list only a few points, for as long as it is in the container.
       state.refresh.Content(state.scroller);
       surface.Children().InsertAt(at, state.refresh);
       restoreAfterReparent(keep);
