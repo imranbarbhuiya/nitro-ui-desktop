@@ -35,15 +35,26 @@ To run what `build` and `run` make, the **Windows App Runtime 2.7.2** or a later
 
 `nitro-ui-windows doctor` checks all of these.
 
-## Add it to an app
+## Start
 
-In a NitroUI 0.6.1 app, on Windows:
+On Windows, create a new app:
+
+```sh
+bunx nitro-ui-windows create MyApp
+cd MyApp
+bunx nitro-ui-windows doctor   # check the toolchain in Requirements above
+bun run windows:start           # dev server: press d to build and launch the app
+```
+
+`create` runs `create-nitro-ui@0.6.1`, adds `nitro-ui-windows` to the app's dependencies, runs `init`, then `bun install` and `prepare`. The last segment of the path you give names the app and must be letters and digits, starting with a letter (and not a Windows device name such as `CON` or `COM1`). A name it can't use stops `create` before anything is downloaded or written. The folder must be new or empty: `create-nitro-ui` stops on one with files in it. `--no-install` stops after `init`, for a `bun install` of your own; `--package <spec>` writes another spec for `nitro-ui-windows`, such as a tarball's full path. `create` needs the network for `create-nitro-ui` and the install, and stops with the failing command when either fails.
+
+Or add it to an existing NitroUI 0.6.1 app:
 
 ```sh
 bun add nitro-ui-windows
-bunx nitro-ui-windows doctor   # check the toolchain in Requirements above
+bunx nitro-ui-windows doctor
 bunx nitro-ui-windows init
-bun run windows:start           # dev server: press d to build and launch the app
+bun run windows:start
 ```
 
 `init` adds `windows/config.json`, `windows/app.manifest`, the `windows`, `windows:start`, `windows:build` and `windows:package` scripts and the Windows build directories to `.gitignore`. The `d` key works only when `start`'s input is a terminal; with piped input, in CI or in a task runner without one, keep `start` running and launch the app with `bun run windows` instead (add `--server http://127.0.0.1:<port>` if `start` runs on another `--port`). `start` serves Windows bundles only, so its key list has no iOS or Android keys; pressing `i` or `a` there says to run those apps against `nitro-ui start`. The first build compiles Hermes and takes several minutes; later builds are incremental.
@@ -51,6 +62,7 @@ bun run windows:start           # dev server: press d to build and launch the ap
 ## Commands
 
 ```sh
+bunx nitro-ui-windows create     # create a new NitroUI app ready for Windows (see Start)
 bunx nitro-ui-windows doctor     # check the toolchain and the Windows App Runtime
 bunx nitro-ui-windows init       # add windows/config.json, windows/app.manifest, the package.json scripts and .gitignore entries
 bunx nitro-ui-windows start      # dev server; press d in its terminal to build and launch the app
@@ -60,7 +72,7 @@ bunx nitro-ui-windows run        # build and launch, replacing a running instanc
 bunx nitro-ui-windows package    # build Release with the Windows App Runtime in it, as a zip or an MSIX (see Ship your app)
 ```
 
-Debug builds load the app from the dev server `nitro-ui-windows start` runs on 127.0.0.1 (on `--port`, else the port of `NITRO_DEV_SERVER_URL`, else 8081), with Fast Refresh, the error sheet symbolicated by the server, a dev menu (Ctrl+D), and Ctrl+R to reload. `run` loads from `--server`, else `NITRO_DEV_SERVER_URL`, else `http://127.0.0.1:8081`, and launches only once that server answers. The dev menu's launcher window picks another server or a bundle saved from an earlier session; it also opens when the executable is started on its own and its server cannot be reached. `run --no-dev-server` runs the `main.js` bundled next to the executable instead. Release builds load Hermes bytecode (`main.hbc`) and compile the NitroUI framework into the executable with Static Hermes, with none of the dev tools. A Release build has no PDB next to it; `build --release --symbols <directory>` writes one (line tables only, for reading crash dumps) to that directory, and the executable names it by its file name alone. `create` is not available yet.
+Debug builds load the app from the dev server `nitro-ui-windows start` runs on 127.0.0.1 (on `--port`, else the port of `NITRO_DEV_SERVER_URL`, else 8081), with Fast Refresh, the error sheet symbolicated by the server, a dev menu (Ctrl+D), and Ctrl+R to reload. `run` loads from `--server`, else `NITRO_DEV_SERVER_URL`, else `http://127.0.0.1:8081`, and launches only once that server answers. The dev menu's launcher window picks another server or a bundle saved from an earlier session; it also opens when the executable is started on its own and its server cannot be reached. `run --no-dev-server` runs the `main.js` bundled next to the executable instead. Release builds load Hermes bytecode (`main.hbc`) and compile the NitroUI framework into the executable with Static Hermes, with none of the dev tools. A Release build has no PDB next to it; `build --release --symbols <directory>` writes one (line tables only, for reading crash dumps) to that directory, and the executable names it by its file name alone.
 
 The executable's output (`.nitro/windows/logs/<config>.log` with `run`) has machine-readable lines such as `NITRO_LAUNCHED`, `NITRO_FIRST_FRAME`, `NITRO_RUNTIME_DESTROYED` and `NITRO_EXIT` (with `undelivered_ui_tasks`, UI-thread tasks refused after shutdown, whose captures are leaked rather than released off the UI thread). For tests, `NITRO_TEST_SCRIPT="<ms> <step> [argument]; ..."` runs these steps after launch: `dump <file.json>` (the view tree with native and Starlight frames), `shot <file.png>` (a screenshot rendered in-process), `scale <factor>` (emulates a display scale), `resize <width>x<height>`, `theme light|dark|auto`, `tap` (the first tappable view), `stats`, and `exit`.
 
