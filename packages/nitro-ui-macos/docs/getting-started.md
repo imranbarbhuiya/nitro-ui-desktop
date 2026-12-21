@@ -61,7 +61,7 @@ The app name must start with a letter and contain only ASCII letters and digits.
 
 `create` runs these steps:
 
-1. `bunx create-nitro-ui@0.6.1 <dir> --no-install` to scaffold the NitroUI app.
+1. `bun x create-nitro-ui@0.6.1 <dir> --no-install` to scaffold the NitroUI app.
 2. Adds `nitro-ui-macos` to `dependencies` in the new `package.json`.
 3. Runs [`init`](#what-init-creates).
 4. Runs `bun install` and [`prepare`](cli.md#prepare), unless you pass `--no-install`.

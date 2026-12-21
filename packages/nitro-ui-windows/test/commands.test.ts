@@ -198,10 +198,23 @@ describe('cli', () => {
     return { exitCode: exitCode, output: `${stdout}${stderr}` }
   }
 
-  test('says create is coming later', async () => {
-    const result = await cli('create')
-    expect(result.exitCode).toBe(1)
-    expect(result.output).toContain('nitro-ui-windows create is coming in a later release')
+  test('create takes an app name, --no-install and --package', async () => {
+    const missing = await cli('create')
+    expect(missing.exitCode).toBe(1)
+    expect(missing.output).toContain('Specify a project name or directory, for example: bunx nitro-ui-windows create MyApp')
+    const root = await cli('create', 'MyApp', '--root', '.')
+    expect(root.exitCode).toBe(1)
+    expect(root.output).toContain("create doesn't take --root.")
+    const two = await cli('create', 'MyApp', 'Other')
+    expect(two.exitCode).toBe(1)
+    expect(two.output).toContain('Other')
+    // Checked before anything is scaffolded or downloaded.
+    const invalid = await cli('create', 'my-app', '--no-install', '--package', '1.0.0')
+    expect(invalid.exitCode).toBe(1)
+    expect(invalid.output).toContain('Cannot create an app named "my-app". Use a name containing only letters and numbers, starting with a letter.')
+    const help = await cli('--help')
+    expect(help.output).toContain('create <AppName> [--no-install] [--package <spec>]')
+    expect(help.output).not.toContain('later release')
   })
 
   test('start takes a port and the root only', async () => {

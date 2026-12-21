@@ -18,6 +18,12 @@ x64 apps). Running a dev build needs the Windows App Runtime ${WINDOWS_APP_SDK_V
 that carry their own.
 
 Commands:
+  create <AppName> [--no-install] [--package <spec>]
+      Create a new NitroUI ${SUPPORTED_NITRO_UI_VERSION} app initialized for Windows: create-nitro-ui, the nitro-ui-windows
+      dependency, init, then bun install and prepare (not with --no-install).
+      The last segment of <AppName> names the app: ASCII letters and numbers, starting with a letter.
+      --package sets the dependency's spec: a version, a URL, or a path to a tarball or folder. Start a relative path
+      with ./ or ../: Bun reads dist/folder as a GitHub repository.
   doctor
       Check this machine's Windows build toolchain. Exits 1 when a required check fails.
   init [--name <Name>] [--app-id <id>] [--publisher <CN=...>]
@@ -53,11 +59,9 @@ Commands:
       --skip-build packages the last Release build, if this nitro-ui-windows built it from the current config.
       --arch (default: this PC's) packages that architecture's build with that architecture's runtimes, as
       windows/dist/<Name>-<version>-<arch>.
-  create
-      Coming in a later release.
 
 Global options:
-  --root <directory>  Run against a specific app directory instead of the current directory.
+  --root <directory>  Run against a specific app directory instead of the current directory (all but create).
   --verbose           Print each tool command and all of its output.
   --version, -v       Print the nitro-ui-windows version.
   --help, -h          Show this help message.
@@ -76,7 +80,7 @@ export const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   run: RUN_OPTIONS,
   windows: RUN_OPTIONS,
   package: ['root', 'format', 'skip-build', 'cert', 'cert-thumbprint', 'test-cert', 'timestamp-url', ...BUILD_OPTIONS],
-  create: [],
+  create: ['no-install', 'package'],
   start: ['root', 'port'],
 }
 
@@ -125,6 +129,8 @@ try {
       'cert-thumbprint': { type: 'string' },
       'test-cert': { type: 'boolean', default: false },
       'timestamp-url': { type: 'string' },
+      'no-install': { type: 'boolean', default: false },
+      package: { type: 'string' },
       verbose: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
@@ -140,7 +146,9 @@ try {
         throw new Error(`${command} doesn't take ${token.rawName}. Run \`nitro-ui-windows --help\` for each command's options.`)
       }
     }
-    if (extra.length > 0 && command !== 'create') throw new Error(unexpectedArguments(command, extra))
+    // create takes the destination.
+    const unexpected = command === 'create' ? extra.slice(1) : extra
+    if (unexpected.length > 0) throw new Error(unexpectedArguments(command, unexpected))
     if (passthroughArgs.length > 0 && command !== 'run' && command !== 'windows') {
       throw new Error('Only run takes app arguments after --.')
     }
@@ -152,7 +160,7 @@ try {
   } else if (values.help || command === undefined) {
     console.log(usage)
   } else {
-    const root = appRoot(resolve(values.root ?? process.cwd()))
+    const root = command === 'create' ? '' : appRoot(resolve(values.root ?? process.cwd()))
     switch (command) {
       case 'doctor': {
         const { doctor } = await import('./doctor')
@@ -233,10 +241,15 @@ try {
         await startWindowsDevServer({ root: root, port: port })
         break
       }
-      case 'create':
-        throw new Error(
-          'nitro-ui-windows create is coming in a later release. Create the app with `bunx create-nitro-ui`, then run `nitro-ui-windows init` in it.',
-        )
+      case 'create': {
+        const [destination] = extra
+        if (destination === undefined) {
+          throw new Error('Specify a project name or directory, for example: bunx nitro-ui-windows create MyApp')
+        }
+        const { createWindowsApp } = await import('./create')
+        await createWindowsApp({ destination: destination, noInstall: values['no-install'], packageSpec: values.package, verbose: verbose })
+        break
+      }
       default:
         throw new Error(`Unknown command: ${command}. Run \`nitro-ui-windows --help\` for available commands.`)
     }
