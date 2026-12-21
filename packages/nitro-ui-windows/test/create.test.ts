@@ -18,7 +18,7 @@ afterEach(async () => {
 
 /** Runs create in the sandbox and returns what it printed. */
 function create(options: Partial<CreateOptions> & { destination: string }): Promise<string> {
-  return printedBy(() => createWindowsApp({ noInstall: false, run: sandbox.run, prepare: sandbox.prepare, ...options }))
+  return printedBy(() => createWindowsApp({ noInstall: false, run: sandbox.run, prepare: sandbox.prepare, arch: 'x64', ...options }))
 }
 
 const scaffold = (app: string) => ['bun', 'x', `create-nitro-ui@${SUPPORTED_NITRO_UI_VERSION}`, app, '--no-install']
@@ -37,6 +37,17 @@ describe('create', () => {
       { prepare: app, options: { skipToolchain: true, verbose: false } },
     ])
     expect(printed).toEndWith(`\nCreated MyApp with Windows support.\n\n  cd MyApp\n${doctorAndStart}`)
+  })
+
+  test('installs with --cpu=* on an ARM64 PC, so the x64-only Hermes compilers are installed', async () => {
+    await create({ destination: 'MyApp', arch: 'arm64' })
+    const app = join(sandbox.directory, 'MyApp')
+    expect(sandbox.steps[1]).toEqual({ command: ['bun', 'install', '--cpu=*'], cwd: app, verbose: false })
+  })
+
+  test('on an ARM64 PC, --no-install says to install with --cpu="*"', async () => {
+    const printed = await create({ destination: 'MyApp', noInstall: true, arch: 'arm64' })
+    expect(printed).toContain('\n  bun install --cpu="*"\n')
   })
 
   test('--no-install stops after init, and says to install', async () => {

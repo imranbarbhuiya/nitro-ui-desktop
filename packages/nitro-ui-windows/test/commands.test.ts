@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildErrors, buildStamp, configureCommand, executablePath, parseArch, parseJobs, stalePackages, symbolsProblem } from '../src/build'
+import { parseArch } from '../src/arch'
+import { buildErrors, buildStamp, configureCommand, executablePath, parseJobs, stalePackages, symbolsProblem } from '../src/build'
 import { windowsConfigSchema } from '../src/config'
 import { NATIVE_IMPLEMENTATION_DIRECTORIES, UPSTREAM_IMPLEMENTATIONS, WINDOWS_IMPLEMENTATIONS } from '../src/implementations'
 import { APP_MANIFEST_PATH, initWindows } from '../src/init'
@@ -13,8 +14,12 @@ const packageRoot = join(import.meta.dir, '..')
 
 describe('build options', () => {
   test('take x64 and positive job counts only', () => {
-    expect(parseArch(undefined)).toBe('x64')
-    expect(() => parseArch('arm64')).toThrow(/x64 only/)
+    expect(parseArch(undefined, 'x64')).toBe('x64')
+    expect(parseArch(undefined, 'arm64')).toBe('arm64')
+    expect(parseArch('arm64', 'x64')).toBe('arm64')
+    expect(parseArch('ARM64', 'x64')).toBe('arm64')
+    expect(parseArch('x64', 'arm64')).toBe('x64')
+    expect(() => parseArch('x86', 'x64')).toThrow(/x64 and arm64/)
     expect(parseJobs('6')).toBe(6)
     expect(() => parseJobs('0')).toThrow(/--jobs/)
     expect(() => parseJobs('two')).toThrow(/--jobs/)

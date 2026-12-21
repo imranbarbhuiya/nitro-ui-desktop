@@ -1,4 +1,4 @@
-// Checks that windows/build/Release holds a release build: Hermes bytecode instead of the JS source, no debug database,
+// Checks that windows/build/Release (or with --arch arm64, windows/build/arm64/Release) holds a release build: Hermes bytecode instead of the JS source, no debug database,
 // and none of the strings only development builds carry (nitro-core's NITRO_DEBUG checks, React's development warnings).
 // The dev loop (nitro-ui-dev: the dev server loader, error sheet, dev menu) is compiled into Debug only, so its strings
 // must not be in the Release exe either. When windows/build/Debug exists, its exe must contain all of those strings, so
@@ -9,7 +9,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const NAME = 'NitroUIExample'
-const root = join(import.meta.dir, '..', 'windows', 'build')
+// `--arch arm64` checks the ARM64 build (windows/build/arm64/<config>); x64's is in windows/build/<config>.
+// The PC's own architecture (an x64 Bun under emulation on ARM64 still reports ARM64 here), as `build` defaults to.
+const hostArch = (process.env.PROCESSOR_ARCHITEW6432 ?? process.env.PROCESSOR_ARCHITECTURE ?? '').toUpperCase() === 'ARM64' ? 'arm64' : 'x64'
+const archIndex = process.argv.indexOf('--arch')
+const arch = archIndex === -1 ? hostArch : process.argv[archIndex + 1]
+if (arch !== 'x64' && arch !== 'arm64') throw new Error(`Unknown --arch "${arch}": expected x64 or arm64.`)
+const root = arch === 'x64' ? join(import.meta.dir, '..', 'windows', 'build') : join(import.meta.dir, '..', 'windows', 'build', arch)
 const release = join(root, 'Release')
 const debug = join(root, 'Debug')
 

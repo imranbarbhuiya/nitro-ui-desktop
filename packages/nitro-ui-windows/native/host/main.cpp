@@ -962,10 +962,15 @@ int runApp() {
     const PACKAGE_VERSION minimum{nitroWindowsAppSdkRuntimeVersion};
     const HRESULT bootstrap = MddBootstrapInitialize2(nitroWindowsAppSdkMajorMinor, L"", minimum, MddBootstrapInitializeOptions_None);
     if (FAILED(bootstrap)) {
+#if defined(_M_ARM64)
+      constexpr const char* runtimeArch = "arm64";
+#else
+      constexpr const char* runtimeArch = "x64";
+#endif
       std::fprintf(stderr,
-                   "NITRO_BOOTSTRAP_ERROR: MddBootstrapInitialize2 failed (0x%08lx). Install the Windows App SDK %u.%u runtime (x64); "
-                   "`nitro-ui-windows doctor` checks it. An app that `nitro-ui-windows package` lays out carries its own.\n",
-                   static_cast<unsigned long>(bootstrap), nitroWindowsAppSdkMajorMinor >> 16, nitroWindowsAppSdkMajorMinor & 0xffff);
+                   "NITRO_BOOTSTRAP_ERROR: MddBootstrapInitialize2 failed (0x%08lx). Install the Windows App SDK %u.%u runtime (%s); "
+                   "`nitro-ui-windows doctor` checks the runtime for the PC's own architecture. An app that `nitro-ui-windows package` lays out carries its own.\n",
+                   static_cast<unsigned long>(bootstrap), nitroWindowsAppSdkMajorMinor >> 16, nitroWindowsAppSdkMajorMinor & 0xffff, runtimeArch);
       return 1;
     }
   } else {
