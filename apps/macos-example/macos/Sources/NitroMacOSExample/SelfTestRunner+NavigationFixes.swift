@@ -421,19 +421,30 @@ extension SelfTestRunner {
       await navFixRun("resetPivotTarget")
     }
 
-    // A view that turns, shrinks and moves in one block stays on a straight path, unlike on iOS.
-    await navFixRun("turnShrinkAndMoveOfPivotTarget")
-    let shown = await transform(at: 0.5)
-    // While it turns, the layer is anchored at its center and the transform moves that from the corner's position.
-    let x = (shown?.m41 ?? .nan) - target.bounds.width / 2
-    let y = ((shown?.m42 ?? .nan) - target.bounds.height / 2) * orientation
-    record(
-      "navFix.turnShrinkAndMoveOnStraightPathIn\(parentName)Parent",
-      passed: abs(x - 30) < 0.1 && abs(y) < 0.1,
-      detail: "center moved by (\(x), \(y)) halfway, expected (30, 0)"
-    )
-    await navFixRun("stopPivotTarget")
-    await navFixRun("resetPivotTarget")
+    // The center stays on a straight line, unlike on iOS: while a view turns, shrinks and moves in one block, and while
+    // one that was moved before only turns, which keeps it in place.
+    for (action, expectedX) in [("turnShrinkAndMove", CGFloat(30)), ("halfTurnOfMovedView", 60)] {
+      await navFixRun("\(action)OfPivotTarget")
+      var farthest: CGFloat = 0
+      var halfway = CGPoint(x: CGFloat.nan, y: .nan)
+      for progress in [0.25, 0.5, 0.75] {
+        let shown = await transform(at: progress)
+        // While it turns, the layer is anchored at its center and the transform moves that from the corner's position.
+        let x = (shown?.m41 ?? .nan) - target.bounds.width / 2
+        let y = ((shown?.m42 ?? .nan) - target.bounds.height / 2) * orientation
+        if progress == 0.5 {
+          halfway = CGPoint(x: x, y: y)
+        }
+        farthest = y.isNaN ? .infinity : max(farthest, abs(y))
+      }
+      record(
+        "navFix.\(action)OnStraightPathIn\(parentName)Parent",
+        passed: abs(halfway.x - expectedX) < 0.1 && farthest < 0.1,
+        detail: "center moved by \(halfway) halfway, expected (\(expectedX), 0); farthest off the line=\(farthest)"
+      )
+      await navFixRun("stopPivotTarget")
+      await navFixRun("resetPivotTarget")
+    }
 
     // Frequency times duration of the springs UIKit makes for these damping ratios, as measured on iOS.
     let expectedSprings: [(action: String, frequency: CGFloat)] = [

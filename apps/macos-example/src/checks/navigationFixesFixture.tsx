@@ -230,6 +230,13 @@ function PivotTarget() {
       pivotTarget?.setScale(0.1, 0.1, 1)
       pivotTarget?.setTranslation(60, 0, 0)
     })
+    actions.halfTurnOfMovedViewOfPivotTarget = () => {
+      pivotTarget?.setTranslation(60, 0, 0)
+      animator = pivotTarget?.animate(6, AnimationCurve.Linear, () => {
+        pivotTarget?.setRotation(180)
+      })
+      animator?.startAnimation()
+    }
     const addSpring = (name: string, dampingRatio: number) => {
       actions[`${name}OfPivotTarget`] = () => {
         animator = pivotTarget?.animateSpring(6, dampingRatio, () => {
