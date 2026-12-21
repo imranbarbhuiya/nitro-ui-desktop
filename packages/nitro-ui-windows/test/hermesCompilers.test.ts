@@ -37,6 +37,16 @@ describe('nitro-hermes in the bundle worker', () => {
     expect(exported.toSorted()).toEqual([...HERMES_MODULE_EXPORTS].toSorted())
   })
 
+  test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')('on x64 Windows, the stand-in gives what the installed nitro-hermes gives', async () => {
+    const real: Record<string, unknown> = await import(hermesIndex)
+    const file = join(await scratch(), 'index.ts')
+    await writeFile(file, hermesModuleSource(hermesPackage, hermesBinDirectory(hermesPackage, {}), 'unused'))
+    const standIn: Record<string, unknown> = await import(file)
+    const values = (module: Record<string, unknown>) => Object.fromEntries(HERMES_MODULE_EXPORTS.map((name) => [name, module[name]]))
+    expect(values(standIn)).toEqual(values(real))
+    for (const name of HERMES_MODULE_EXPORTS) expect(typeof real[name]).toBe('string')
+  })
+
   test('gives the compilers in the folder it is passed', async () => {
     const bin = await compilersFolder()
     const file = join(await scratch(), 'index.ts')
