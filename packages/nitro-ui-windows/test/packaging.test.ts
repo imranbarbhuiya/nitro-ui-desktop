@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import { cliVersion, outputStamp, outputStampProblem } from '../src/build'
 import type { ResolvedWindowsConfig } from '../src/config'
@@ -194,7 +194,7 @@ describe('C++ runtime', () => {
       mkdirSync(join(vs2026, 'VC', 'Auxiliary', 'Build'), { recursive: true })
       writeFileSync(join(vs2026, 'VC', 'Auxiliary', 'Build', 'Microsoft.VCRedistVersion.default.txt'), '14.52.37025\r\n')
       // VsDevCmd's VCToolsRedistDir ends with a backslash.
-      expect(await crtDirectory(`${redist2026}\\`)).toBe(join(redist2026, 'x64', 'Microsoft.VC145.CRT'))
+      expect(await crtDirectory(`${redist2026}${sep}`)).toBe(join(redist2026, 'x64', 'Microsoft.VC145.CRT'))
       expect(await visualStudioRedistDirectory(vs2026)).toBe(redist2026)
 
       const redist2022 = join(root, '2022', 'VC', 'Redist', 'MSVC', '14.44.35112')

@@ -1,6 +1,9 @@
 import { readdir, readFile } from 'node:fs/promises'
-import { win32 } from 'node:path'
+import { join } from 'node:path'
 import { compareVersions, parseVersion } from './toolchain'
+
+// Paths are joined with the platform's own path module: on Windows, where this runs, that is win32; elsewhere the unit
+// tests lay out the same tree with it.
 
 /** `Microsoft.VC143.CRT` (Visual Studio 2022), `Microsoft.VC145.CRT` (Visual Studio 2026): the C++ runtime's redist folder. */
 const CRT_FOLDER = /^Microsoft\.VC(\d+)\.CRT$/i
@@ -19,10 +22,10 @@ export function pickCrtFolder(entries: readonly string[]): string | undefined {
 
 /** The C++ runtime DLL folder under a redist directory (`VCToolsRedistDir`), or undefined when it has none. */
 export async function crtDirectory(redistDirectory: string): Promise<string | undefined> {
-  const x64 = win32.join(redistDirectory, 'x64')
+  const x64 = join(redistDirectory, 'x64')
   const entries = await readdir(x64).catch(() => [] as string[])
   const folder = pickCrtFolder(entries)
-  return folder === undefined ? undefined : win32.join(x64, folder)
+  return folder === undefined ? undefined : join(x64, folder)
 }
 
 /**
@@ -37,9 +40,9 @@ export function pickRedistVersion(defaultFile: string | undefined, folders: read
 
 /** `VCToolsRedistDir` for a Visual Studio instance, without running VsDevCmd (for `doctor`). */
 export async function visualStudioRedistDirectory(installationPath: string): Promise<string | undefined> {
-  const msvc = win32.join(installationPath, 'VC', 'Redist', 'MSVC')
+  const msvc = join(installationPath, 'VC', 'Redist', 'MSVC')
   const folders = await readdir(msvc).catch(() => [] as string[])
-  const defaultFile = await readFile(win32.join(installationPath, 'VC', 'Auxiliary', 'Build', 'Microsoft.VCRedistVersion.default.txt'), 'utf8').catch(() => undefined)
+  const defaultFile = await readFile(join(installationPath, 'VC', 'Auxiliary', 'Build', 'Microsoft.VCRedistVersion.default.txt'), 'utf8').catch(() => undefined)
   const version = pickRedistVersion(defaultFile, folders)
-  return version === undefined ? undefined : win32.join(msvc, version)
+  return version === undefined ? undefined : join(msvc, version)
 }
