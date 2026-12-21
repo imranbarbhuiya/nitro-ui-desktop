@@ -124,13 +124,26 @@ export function MotionScreen() {
   // What the buttons do, for the native self-test: pausing or stopping a run partway through UI Automation can land late on a slow machine.
   probeActions.motionFade = (duration, delay) => fade(duration, delay)
   probeActions.motionSpring = (duration) => spring(duration)
+  // A linear spin to `degrees` that does not throw, to see the box at the moment its run completes.
+  probeActions.motionSpinTo = (duration, degrees) => {
+    const box = boxRef.current
+    if (box == null) {
+      return
+    }
+    const next = box.animate(duration, AnimationCurve.Linear, () => {
+      box.setRotation(degrees)
+    })
+    next.startAnimation()
+    animator.current = next
+    report()
+  }
   probeActions.motionPause = () => animator.current?.pauseAnimation()
   probeActions.motionResume = () => animator.current?.startAnimation()
   probeActions.motionStop = (keepPosition) => stop(keepPosition !== 0)
   probeActions.motionStopInside = (keepPosition) => stopInside(keepPosition !== 0)
   useEffect(
     () => () => {
-      for (const name of ['motionFade', 'motionSpring', 'motionPause', 'motionResume', 'motionStop', 'motionStopInside']) {
+      for (const name of ['motionFade', 'motionSpring', 'motionSpinTo', 'motionPause', 'motionResume', 'motionStop', 'motionStopInside']) {
         delete probeActions[name]
       }
     },

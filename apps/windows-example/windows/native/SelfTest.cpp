@@ -3271,7 +3271,7 @@ private:
             done();
             return;
           }
-          checkMotionFade(done);
+          checkMotionEnd(done);
         });
   }
 
@@ -3285,6 +3285,74 @@ private:
       record("motion: the probe action " + name + " runs", false, error);
     }
     return error.empty();
+  }
+
+  /** The box's bounds in the window as XAML has them, which while it animates are Composition's current values. */
+  static winrt::Windows::Foundation::Rect motionBounds() {
+    auto* box = motionBox();
+    if (box == nullptr) {
+      return {NAN, NAN, NAN, NAN};
+    }
+    const auto element = box->native().element.as<winrt::Microsoft::UI::Xaml::FrameworkElement>();
+    return element.TransformToVisual(nullptr).TransformBounds({0, 0, static_cast<float>(element.ActualWidth()), static_cast<float>(element.ActualHeight())});
+  }
+
+  struct MotionEnd {
+    int run = 0;
+    bool ok = true;
+    double worst = 0;
+    HybridAnimator::Stats before;
+    std::string text;
+    winrt::Windows::Foundation::Rect atEnd{NAN, NAN, NAN, NAN};
+  };
+
+  /**
+   A run completes once its end is drawn, not when its duration is up: Composition starts the animations at its next
+   frame, so their end is drawn a frame or so after the duration. Six linear 0.2 s spins between 0 and 90 degrees (about
+   7 degrees a frame): as each completes, the box's bounds are already where they end, and each ended on Composition's
+   report, not at the grace period's end (no report a second after its duration).
+   */
+  void checkMotionEnd(Done done) {
+    auto seen = std::make_shared<MotionEnd>();
+    seen->before = HybridAnimator::stats();
+    HybridAnimator::onRunEndedForTesting([seen] { seen->atEnd = motionBounds(); });
+    checkMotionEndRun(seen, done);
+  }
+
+  void checkMotionEndRun(std::shared_ptr<MotionEnd> seen, Done done) {
+    if (seen->run == 6) {
+      HybridAnimator::onRunEndedForTesting(nullptr);
+      const auto now = HybridAnimator::stats();
+      const size_t grace = now.endedByGrace - seen->before.endedByGrace;
+      record("motion: a run completes once its end is drawn: as each of six short spins completes, the box is where it ends",
+             seen->ok && seen->worst < 0.5 && grace == 0,
+             format("off by at most %.2f points (", seen->worst) + seen->text +
+                 format("); ended on Composition's report %zu, at the grace period's end %zu", now.endedByBatch - seen->before.endedByBatch, grace));
+      checkMotionFade(done);
+      return;
+    }
+    const double degrees = seen->run % 2 == 0 ? 90 : 0;
+    ++seen->run;
+    const auto before = HybridAnimator::stats();
+    seen->atEnd = {NAN, NAN, NAN, NAN};
+    if (!motionAction("motionSpinTo", {0.2, degrees})) {
+      seen->ok = false;
+      seen->run = 6;
+      checkMotionEndRun(seen, done);
+      return;
+    }
+    waitUntil([before] { return countsAre(before, 1, 1, 0); }, [this, seen, done](bool met) {
+      // Well after the end: where it stays.
+      afterMs(150, [this, seen, done, met] {
+        const auto end = motionBounds();
+        const auto& at = seen->atEnd;
+        const double off = std::max({std::abs(at.X - end.X), std::abs(at.Y - end.Y), std::abs(at.Width - end.Width), std::abs(at.Height - end.Height)});
+        seen->ok = seen->ok && met && !std::isnan(off);
+        seen->worst = std::isnan(off) ? INFINITY : std::max(seen->worst, off);
+        seen->text += format("%s%.2f, %.0f ms after the duration", seen->text.empty() ? "" : "; ", off, HybridAnimator::stats().lastEndLateMs) + (met ? "" : " (not completed)");
+        checkMotionEndRun(seen, done);
+      });
+    });
   }
 
   void checkMotionFade(Done done) {
