@@ -39,8 +39,9 @@ struct AnimatedValue {
  A run finishes after its end is drawn, as on iOS, where the completion follows the last frame: Composition starts the
  animations at its next frame, a frame or so after the run started, so the end is drawn after the duration is up. The
  run finishes when Composition reports its animations done (a scoped batch around them), and not before its duration
- is over; XAML draws every frame from then on (a Rendering handler), so the report comes within a frame or two. Without
- a report, the run finishes a second after its duration.
+ is over; XAML draws every frame from then on (a Rendering handler), so the report comes within a frame or two. A report
+ before the duration is over (the animations were stopped early) finishes the run at its duration's end; without a
+ report, the run finishes a second after its duration.
  */
 class HybridAnimator final : public HybridAnimatorSpec {
 public:

@@ -299,7 +299,7 @@ struct AnimationRegistry {
     if (waiting == drawing) {
       return;
     }
-    drawing = waiting;
+    // Set once the handler is added or removed: a failed removal leaves it there, to be removed again next time.
     try {
       if (waiting) {
         renderingToken = mux::Media::CompositionTarget::Rendering([](auto&&, auto&&) {
@@ -312,6 +312,7 @@ struct AnimationRegistry {
       } else {
         mux::Media::CompositionTarget::Rendering(renderingToken);
       }
+      drawing = waiting;
     } catch (const winrt::hresult_error&) {
       report();
     }
@@ -576,11 +577,12 @@ void HybridAnimator::batchCompleted(uint64_t generation) {
   if (generation != _generation || _phase != Phase::Running) {
     return;
   }
+  _batchDone = true;
   if (nowMs() + 0.5 < _runEnd) {
-    // Done before the duration could be over: the batch did not get the animations, and tells nothing.
+    // Done before the duration is over: something stopped the animations early, or the batch did not get them. Nothing
+    // more is drawn for them, and the run ends with its duration, not at the grace period's end.
     return;
   }
-  _batchDone = true;
   reachedEnd();
   AnimationRegistry::schedule();
   AnimationRegistry::keepDrawing();

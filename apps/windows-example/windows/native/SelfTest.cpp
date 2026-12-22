@@ -3526,7 +3526,8 @@ private:
   }
 
   void checkMotionRemove(Done done) {
-    // Fade, then the box is removed mid-run: the run still completes exactly once.
+    // Fade, then the box is removed mid-run: the run still completes exactly once, and with its duration, not at the
+    // grace period's end a second later (the removed view's animations still run to their end, and are reported).
     const auto before = HybridAnimator::stats();
     press(L"Fade", [this, done, before](bool faded) {
       press(L"Remove box", [this, done, before, faded](bool removed) {
@@ -3534,6 +3535,14 @@ private:
           record("motion: the run of a view removed mid-animation completes once", faded && removed && met,
                  format("pressed %s, %s; box %s; ", faded ? "yes" : "no", removed ? "yes" : "no", motionBox() == nullptr ? "gone" : "still there") +
                      animationCounts(before) + waited(met));
+          const auto now = HybridAnimator::stats();
+          const bool byBatch = now.endedByBatch > before.endedByBatch;
+          const bool byGrace = now.endedByGrace > before.endedByGrace;
+          record("motion: the run of a view removed mid-animation completes with its duration, not a second later",
+                 faded && removed && met && (byBatch || byGrace) && now.lastEndLateMs < 300,
+                 (byBatch || byGrace ? format("ended %.0f ms after its duration, ", now.lastEndLateMs) + (byBatch ? "on Composition's report" : "at the grace period's end")
+                                     : std::string("did not end at its duration")) +
+                     waited(met));
           press(L"Show box", [this, done](bool) {
             waitUntil([] { return motionBox() != nullptr && motionBox()->frame().width > 0; }, [this, done](bool) { checkMotionOff(done); });
           });
