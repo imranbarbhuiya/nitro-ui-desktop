@@ -1,12 +1,20 @@
+#include "ImagePixels.hpp"
 #include "NativeElement.hpp"
 #include "SheetHost.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSplit.hpp>
 #include <NitroUINavigation/HybridNavigationStack.hpp>
 #include <NitroUINavigation/HybridNavigationTabs.hpp>
+#include <NitroUIRenderer/HybridImageLoaderSpec.hpp>
 #include <NitroUIRenderer/HandlerOwner.hpp>
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <cmath>
+#include <cstring>
+#include <optional>
 
 namespace margelo::nitro::navigation {
 
@@ -36,6 +44,46 @@ void HybridNavigationScreen::setTitle(const std::optional<std::string>& title) {
   }
   _title = title;
   metadataChanged();
+}
+
+void HybridNavigationScreen::setTabBarImage(const std::optional<TabBarImage>& image) {
+  _tabBarImage = image;
+  const auto request = ++_tabIconRequest;
+  if (!image.has_value()) {
+    if (_tabIcon.has_value()) {
+      _tabIcon.reset();
+      metadataChanged();
+    }
+    return;
+  }
+  if (const auto* decoded = std::get_if<std::shared_ptr<renderer::HybridImageSpec>>(&*image)) {
+    const auto windowsImage = renderer::HybridImage::from(*decoded);
+    _tabIcon = TabIcon{windowsImage->pixels(), windowsImage->scale()};
+    metadataChanged();
+    return;
+  }
+  // A loader: the icon it had stays until its image has loaded, as on iOS.
+  const auto& loader = std::get<std::shared_ptr<renderer::HybridImageLoaderSpec>>(*image);
+  std::weak_ptr<WinView> weak = sharedView();
+  auto loaded = loader->loadImage();
+  loaded.addOnResolvedListener([weak, request](const std::shared_ptr<renderer::HybridImageSpec>& result) {
+    windows::enqueueOnUIThread([weak, request, result] {
+      try {
+        auto screen = std::dynamic_pointer_cast<HybridNavigationScreen>(weak.lock());
+        if (screen == nullptr || screen->_tabIconRequest != request) {
+          return;
+        }
+        const auto windowsImage = renderer::HybridImage::from(result);
+        screen->_tabIcon = TabIcon{windowsImage->pixels(), windowsImage->scale()};
+        screen->metadataChanged();
+      } catch (...) {
+        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      }
+    });
+  });
+  loaded.addOnRejectedListener([](const std::exception_ptr& error) {
+    windows::enqueueOnUIThread([error] { GlobalErrorHandler::reportError(ErrorSource::UICallback, error); });
+  });
 }
 
 void HybridNavigationScreen::setTabBarBadge(const std::optional<std::string>& badge) {
@@ -111,6 +159,20 @@ std::optional<double> HybridNavigationScreen::sheetDetent() const {
   return detents[static_cast<size_t>(index)];
 }
 
+std::vector<double> HybridNavigationScreen::sheetDetents() const {
+  std::vector<double> detents;
+  if (_sheetAllowedDetents.has_value()) {
+    for (const double detent : *_sheetAllowedDetents) {
+      if (std::isfinite(detent) && detent > 0) {
+        detents.push_back(std::min(detent, 1.0));
+      }
+    }
+  }
+  std::sort(detents.begin(), detents.end());
+  detents.erase(std::unique(detents.begin(), detents.end()), detents.end());
+  return detents;
+}
+
 void HybridNavigationScreen::metadataChanged() {
   const auto parent = parentView();
   if (auto tabs = std::dynamic_pointer_cast<HybridNavigationTabs>(parent)) {
@@ -131,12 +193,136 @@ struct TabsNative {
   controls::SelectorBar bar{nullptr};
   controls::SelectorBar::SelectionChanged_revoker selectionChanged;
   mux::FrameworkElement::SizeChanged_revoker contentSizeChanged;
+  /** The pixels each item's icon shows (null for none), so an item gets a new icon only when its image changed. */
+  std::vector<const void*> iconShown;
+  /** Whether each item's icon is drawn in the theme's text color. */
+  std::vector<bool> iconTinted;
   /** Cleared by `~HybridNavigationTabs` (any thread), so handlers stop reaching the view. */
   renderer::HandlerOwner<HybridNavigationTabs> owner;
 };
 
 TabsNative& tabsNative(renderer::NativeElement& native) {
   return *std::static_pointer_cast<TabsNative>(native.extension);
+}
+
+/** At most this many points a side, as a tab item's icon: Windows' icon size in tab bars, which keeps the bar's height. */
+constexpr double kTabIconSize = 16;
+
+/**
+ Whether an image is template-style: one color (whatever it is) with its shape in its alpha, as iOS draws a tab image
+ in the tab's color. Its pixels that are at least an eighth opaque, unpremultiplied, are all within 32 of each other in
+ every channel. Premultiplied BGRA.
+ */
+bool oneColor(const renderer::images::Pixels& pixels) {
+  std::optional<std::array<int, 3>> first;
+  for (size_t at = 0; at + 3 < pixels.data.size(); at += 4) {
+    const int alpha = pixels.data[at + 3];
+    if (alpha < 32) {
+      continue;
+    }
+    const std::array<int, 3> color{pixels.data[at] * 255 / alpha, pixels.data[at + 1] * 255 / alpha, pixels.data[at + 2] * 255 / alpha};
+    if (!first.has_value()) {
+      first = color;
+    } else if (std::abs(color[0] - (*first)[0]) > 32 || std::abs(color[1] - (*first)[1]) > 32 || std::abs(color[2] - (*first)[2]) > 32) {
+      return false;
+    }
+  }
+  return first.has_value();
+}
+
+/** `key`'s Color in `dictionary`'s theme dictionary `theme`, or in a dictionary merged into it (WinUI's XamlControlsResources). */
+std::optional<winrt::Windows::UI::Color> themeColor(const mux::ResourceDictionary& dictionary, const winrt::hstring& theme, const winrt::hstring& key, int depth = 0) {
+  if (dictionary == nullptr || depth > 8) {
+    return std::nullopt;
+  }
+  const auto themes = dictionary.ThemeDictionaries();
+  if (const auto found = themes.TryLookup(winrt::box_value(theme)).try_as<mux::ResourceDictionary>()) {
+    if (const auto value = found.TryLookup(winrt::box_value(key))) {
+      if (const auto color = value.try_as<winrt::Windows::UI::Color>()) {
+        return *color;
+      }
+      if (const auto brush = value.try_as<mux::Media::SolidColorBrush>()) {
+        return brush.Color();
+      }
+    }
+  }
+  for (const auto& merged : dictionary.MergedDictionaries()) {
+    if (const auto color = themeColor(merged, theme, key, depth + 1)) {
+      return color;
+    }
+  }
+  return std::nullopt;
+}
+
+/**
+ The color a tab's title is drawn in: the theme's TextFillColorPrimary (in high contrast, which it maps to the system's
+ window text color), as `element` is themed; WinUI's values if the app's resources do not have it.
+ */
+winrt::Windows::UI::Color tabTextColor(const mux::FrameworkElement& element, bool* fromTheme = nullptr) {
+  const bool dark = element != nullptr ? element.ActualTheme() == mux::ElementTheme::Dark : renderer::WinContext::isDark();
+  bool highContrast = false;
+  try {
+    highContrast = winrt::Windows::UI::ViewManagement::AccessibilitySettings().HighContrast();
+  } catch (const winrt::hresult_error&) {
+  }
+  try {
+    // The app's resources resolve the theme's own value (high contrast's too) when their theme is the bar's.
+    const auto resources = mux::Application::Current().Resources();
+    const bool appDark = mux::Application::Current().RequestedTheme() == mux::ApplicationTheme::Dark;
+    if (highContrast || appDark == dark) {
+      if (const auto brush = resources.TryLookup(winrt::box_value(L"TextFillColorPrimaryBrush")).try_as<mux::Media::SolidColorBrush>()) {
+        if (fromTheme != nullptr) {
+          *fromTheme = true;
+        }
+        return brush.Color();
+      }
+    }
+    const winrt::hstring theme = highContrast ? L"HighContrast" : dark ? L"Dark" : L"Light";
+    if (const auto color = themeColor(resources, theme, L"TextFillColorPrimary")) {
+      if (fromTheme != nullptr) {
+        *fromTheme = true;
+      }
+      return *color;
+    }
+  } catch (const winrt::hresult_error&) {
+  }
+  return dark ? winrt::Windows::UI::Color{0xFF, 0xFF, 0xFF, 0xFF} : winrt::Windows::UI::Color{0xE4, 0x00, 0x00, 0x00};
+}
+
+/**
+ A tab item's icon at its size in points, made smaller to fit `kTabIconSize`: a one-color (template-style) image in the
+ theme's text color (WinUI's TextFillColorPrimary), as iOS tints a template image with the tab's color; any other in its
+ own colors.
+ */
+controls::IconElement tabIconElement(const HybridNavigationScreen::TabIcon& icon, std::optional<winrt::Windows::UI::Color> tint) {
+  namespace imaging = mux::Media::Imaging;
+  const auto& pixels = *icon.pixels;
+  imaging::WriteableBitmap bitmap(static_cast<int32_t>(pixels.width), static_cast<int32_t>(pixels.height));
+  auto buffer = bitmap.PixelBuffer();
+  if (buffer.Length() < pixels.data.size()) {
+    throw std::runtime_error("The bitmap for the tab icon is smaller than the image.");
+  }
+  std::memcpy(buffer.data(), pixels.data.data(), pixels.data.size());
+  if (tint.has_value()) {
+    // Its alpha kept, in the text color (and its alpha), premultiplied; the bitmap is BGRA.
+    auto* out = buffer.data();
+    for (size_t at = 0; at + 3 < pixels.data.size(); at += 4) {
+      const int alpha = pixels.data[at + 3] * tint->A / 255;
+      out[at] = static_cast<uint8_t>(tint->B * alpha / 255);
+      out[at + 1] = static_cast<uint8_t>(tint->G * alpha / 255);
+      out[at + 2] = static_cast<uint8_t>(tint->R * alpha / 255);
+      out[at + 3] = static_cast<uint8_t>(alpha);
+    }
+  }
+  bitmap.Invalidate();
+  controls::ImageIcon element;
+  element.Source(bitmap);
+  const double width = pixels.width / icon.scale;
+  const double height = pixels.height / icon.scale;
+  const double fit = std::min(1.0, kTabIconSize / std::max({width, height, 1.0}));
+  element.Width(width * fit);
+  element.Height(height * fit);
+  return element;
 }
 
 } // namespace
@@ -249,6 +435,18 @@ void HybridNavigationTabs::screenMetadataChanged() {
   rebuildItems();
 }
 
+void HybridNavigationTabs::themeChanged() {
+  WinView::themeChanged();
+  auto& state = tabsNative(*_native);
+  // The tinted icons are made again, in the new theme's text color.
+  for (size_t index = 0; index < state.iconShown.size(); ++index) {
+    if (index < state.iconTinted.size() && state.iconTinted[index]) {
+      state.iconShown[index] = nullptr;
+    }
+  }
+  rebuildItems();
+}
+
 void HybridNavigationTabs::rebuildItems() {
   auto& state = tabsNative(*_native);
   _programmaticUpdates++;
@@ -258,6 +456,8 @@ void HybridNavigationTabs::rebuildItems() {
   while (items.Size() > current.size()) {
     items.RemoveAtEnd();
   }
+  state.iconShown.resize(items.Size());
+  state.iconTinted.resize(items.Size());
   for (size_t index = 0; index < current.size(); ++index) {
     const auto label = renderer::toHString(current[index]->tabLabel());
     if (index < items.Size()) {
@@ -269,6 +469,22 @@ void HybridNavigationTabs::rebuildItems() {
       controls::SelectorBarItem item;
       item.Text(label);
       items.Append(item);
+      state.iconShown.push_back(nullptr);
+      state.iconTinted.push_back(false);
+    }
+    // The icon goes before the title: a one-color image in the theme's text color, any other in its own colors.
+    const auto& icon = current[index]->tabIcon();
+    const void* pixels = icon.has_value() ? icon->pixels.get() : nullptr;
+    if (state.iconShown[index] != pixels) {
+      try {
+        const bool tint = icon.has_value() && oneColor(*icon->pixels);
+        const auto color = tint ? std::optional(tabTextColor(state.bar)) : std::nullopt;
+        items.GetAt(static_cast<uint32_t>(index)).Icon(icon.has_value() ? tabIconElement(*icon, color) : controls::IconElement{nullptr});
+        state.iconShown[index] = pixels;
+        state.iconTinted[index] = tint;
+      } catch (...) {
+        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      }
     }
   }
   _programmaticUpdates--;
@@ -299,6 +515,42 @@ void HybridNavigationTabs::contentSizeChanged(double width, double height) {
   for (const auto& screen : screens()) {
     screen->controller()->setSize(width, height);
   }
+}
+
+std::vector<HybridNavigationTabs::TabItemForTesting> HybridNavigationTabs::tabItemsForTesting() {
+  std::vector<TabItemForTesting> result;
+  auto& state = tabsNative(*_native);
+  for (const auto& item : state.bar.Items()) {
+    TabItemForTesting entry;
+    entry.label = winrt::to_string(item.Text());
+    if (const auto icon = item.Icon().try_as<controls::ImageIcon>()) {
+      entry.icon = true;
+      entry.tinted = result.size() < state.iconTinted.size() && state.iconTinted[result.size()];
+      const auto text = tabTextColor(state.bar, &entry.textColorFromTheme);
+      entry.textColor = (static_cast<uint32_t>(text.A) << 24) | (static_cast<uint32_t>(text.R) << 16) | (static_cast<uint32_t>(text.G) << 8) | text.B;
+      entry.width = icon.ActualWidth();
+      entry.height = icon.ActualHeight();
+      if (const auto bitmap = icon.Source().try_as<mux::Media::Imaging::WriteableBitmap>()) {
+        entry.pixelWidth = bitmap.PixelWidth();
+        entry.pixelHeight = bitmap.PixelHeight();
+        // Its most opaque pixel, unpremultiplied.
+        auto buffer = bitmap.PixelBuffer();
+        const uint8_t* data = buffer.data();
+        size_t best = 0;
+        for (size_t at = 0; at + 3 < buffer.Length(); at += 4) {
+          if (data[at + 3] > data[best + 3]) {
+            best = at;
+          }
+        }
+        if (buffer.Length() >= 4 && data[best + 3] > 0) {
+          const auto plain = [&](size_t offset) { return static_cast<uint32_t>(data[best + offset] * 255 / data[best + 3]); };
+          entry.color = (plain(2) << 16) | (plain(1) << 8) | plain(0);
+        }
+      }
+    }
+    result.push_back(std::move(entry));
+  }
+  return result;
 }
 
 void HybridNavigationTabs::selectTabAsUser(size_t index) {

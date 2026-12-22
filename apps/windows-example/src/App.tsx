@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
 import { createBottomTabNavigator, NavigationContainer } from 'nitro-ui-navigation'
 import { Application, Image, MaskedView, TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
-import { Fonts, type Label } from 'nitro-ui-renderer/hybrids'
+import { Fonts, type Image as NativeImage, type Label } from 'nitro-ui-renderer/hybrids'
 import abelFont from './assets/Abel-Regular.ttf'
 import logo from './assets/logo.svg'
+import counterIcon from './assets/tab-counter.svg'
+import templateIcon from './assets/tab-template.svg'
 import { DevLoopProbe } from './DevLoopProbe'
 import { GesturesScreen } from './GesturesScreen'
 import { ImagesScreen } from './ImagesScreen'
@@ -23,10 +25,26 @@ const Tab = createBottomTabNavigator()
 
 /** The Counter screen, a Gallery screen with an image and a glass card, the Scroll, Input, Gestures, Motion, Nesting, Images and Shadows screens, a stack navigator, a split navigator, a list and the dev loop's probe. */
 export function App() {
+  // The Stack tab's icon, a decoded image the self-test sets (1: the logo, 2: a one-color icon) and takes away (the Counter
+  // tab's is a bundled image's loader).
+  const [stackIcon, setStackIcon] = useState<NativeImage | undefined>(undefined)
+  useEffect(() => {
+    probeActions.stackTabIcon = (shown) => {
+      if (shown === 0) {
+        setStackIcon(undefined)
+        return
+      }
+      const image = shown === 2 ? templateIcon : logo
+      image.loadImage().then(setStackIcon, (error: unknown) => console.error(error))
+    }
+    return () => {
+      delete probeActions.stackTabIcon
+    }
+  }, [])
   return (
     <NavigationContainer>
       <Tab.Navigator>
-        <Tab.Screen name="Counter" component={CounterScreen} />
+        <Tab.Screen name="Counter" component={CounterScreen} options={{ tabBarIcon: counterIcon }} />
         <Tab.Screen name="Gallery" component={GalleryScreen} />
         <Tab.Screen name="Scroll" component={ScrollScreen} />
         <Tab.Screen name="Input" component={InputScreen} />
@@ -35,7 +53,7 @@ export function App() {
         <Tab.Screen name="Nesting" component={NestingScreen} />
         <Tab.Screen name="Images" component={ImagesScreen} />
         <Tab.Screen name="Shadows" component={ShadowsScreen} />
-        <Tab.Screen name="Stack" component={StackExample} />
+        <Tab.Screen name="Stack" component={StackExample} options={{ tabBarIcon: stackIcon }} />
         <Tab.Screen name="Split" component={SplitExample} />
         <Tab.Screen name="List" component={ListExample} />
         <Tab.Screen name="Dev" component={DevLoopProbe} />
@@ -45,7 +63,7 @@ export function App() {
 }
 
 /**
- * An SVG image, a Liquid Glass card (a plain rounded card where glass is unsupported, as on Windows), a label in a
+ * An SVG image, a Liquid Glass card over stripes (acrylic on Windows; a plain rounded card where glass is unsupported), a label in a
  * bundled font and a paragraph cut at three lines, which the self-test checks render.
  */
 /** The gradient the Gallery's masked views show through a pill and through text. */
@@ -60,6 +78,11 @@ const maskGradient = {
 const notFontNames = ['..\\..\\nitro-selftest', 'C:\\nitro-selftest', '\\\\nitro-selftest.invalid\\share\\font', 'fonts/nitro-selftest', '..', 'Abel,nitro-selftest', 'Abel#nitro-selftest']
 /** A name too long for a path: no font has it (and looking for one must not throw a file system error). */
 const longFontName = 'n'.repeat(5000)
+
+/** What the Gallery's glass card can show, by the index the self-test's probe actions take. */
+const glassEffects = ['regular', 'clear', 'none'] as const
+const glassSchemes = ['system', 'light', 'dark'] as const
+const glassStripes = ['#ef4444', '#f59e0b', '#22c55e', '#06b6d4', '#2563eb', '#9333ea', '#ec4899']
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -101,6 +124,20 @@ function GalleryScreen() {
       delete probeActions.galleryFonts
     }
   }, [])
+  const [glass, setGlass] = useState({ effect: 0, tinted: false, scheme: 0, animated: true })
+  useEffect(() => {
+    // For the self-test: the glass card's effect, tint, color scheme and animation.
+    probeActions.glassEffect = (index = 0) => setGlass((current) => ({ ...current, effect: index }))
+    probeActions.glassTint = (on = 1) => setGlass((current) => ({ ...current, tinted: on !== 0 }))
+    probeActions.glassScheme = (index = 0) => setGlass((current) => ({ ...current, scheme: index }))
+    probeActions.glassAnimated = (on = 1) => setGlass((current) => ({ ...current, animated: on !== 0 }))
+    return () => {
+      delete probeActions.glassEffect
+      delete probeActions.glassTint
+      delete probeActions.glassScheme
+      delete probeActions.glassAnimated
+    }
+  }, [])
   return (
     <View style={{ background: theme.canvas }} layout={{ flex: 1, flexDirection: 'column', alignItems: 'center', padding: 24, gap: 16 }}>
       {/* The masked views first, from the top: the self-test samples them at an emulated 200% in a 1024x768 display's space. */}
@@ -122,11 +159,27 @@ function GalleryScreen() {
         </MaskedView>
       </View>
       <Image image={logo} layout={{ width: 112, height: 50 }} />
-      <LiquidGlassView style={{ cornerRadius: 22, background: isLiquidGlassSupported ? undefined : theme.chip }} layout={{ paddingVertical: 12, paddingHorizontal: 20 }}>
-        <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
-          Glass card
-        </Text>
-      </LiquidGlassView>
+      {/* Stripes under the glass card, which it blurs. */}
+      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', width: 280 }}>
+        <View layout={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, flexDirection: 'row' }}>
+          {glassStripes.map((color) => (
+            <View key={color} style={{ background: color }} layout={{ flex: 1 }} />
+          ))}
+        </View>
+        <LiquidGlassView
+          interactive
+          effect={glassEffects[glass.effect]}
+          tintColor={glass.tinted ? '#2563eb99' : undefined}
+          colorScheme={glassSchemes[glass.scheme]}
+          animated={glass.animated}
+          style={{ cornerRadius: 22, background: isLiquidGlassSupported ? undefined : theme.chip }}
+          layout={{ paddingVertical: 12, paddingHorizontal: 20 }}
+        >
+          <Text fontSize={14} fontWeight="semibold" color={theme.textStrong}>
+            Glass card
+          </Text>
+        </LiquidGlassView>
+      </View>
       <Text ref={abelRef} font={abelFont} fontSize={22} color={theme.textStrong}>
         Abel Regular
       </Text>

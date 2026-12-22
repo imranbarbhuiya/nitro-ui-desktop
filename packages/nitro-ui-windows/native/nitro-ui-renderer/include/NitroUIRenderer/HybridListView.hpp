@@ -159,6 +159,8 @@ public:
     int quietChecks = 0;
     /** An input whose motion has shown no frame yet (no ViewChanging since it). */
     bool inputAhead = false;
+    /** Rest checks this list ran in a motion with the view still for a whole interval (Stats counts every list's). */
+    size_t restChecksInMotion = 0;
     /** The offset a programmatic scroll asked for that has not landed, or NaN. */
     double pendingOffset = NAN;
     /** A fold's scroll on its way: where it goes, and the shift it folded (NaN and 0 when none). */
@@ -491,6 +493,7 @@ private:
   int _quietChecks = 0;
   /** The user's input came and its motion has shown no frame yet (userScrolled, until a ViewChanging). */
   bool _inputAhead = false;
+  size_t _restChecksInMotion = 0;
   /** Which way the user's last input went, and whether one came since the last rest check ran. */
   ScrollInput _lastInput = ScrollInput::Unknown;
   bool _inputSinceRestCheck = false;

@@ -1,5 +1,6 @@
 #include "NativeElement.hpp"
 #include "BackInput.hpp"
+#include "EscapeScope.hpp"
 #include "SheetHost.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
@@ -47,6 +48,10 @@ constexpr wchar_t kMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winf
     <TextBlock x:Name="SidebarTitle" Margin="16,14,16,10" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                AutomationProperties.HeadingLevel="Level1"/>
     <Grid x:Name="SidebarPane" Grid.Row="1"/>
+    <Button x:Name="CloseSidebar" Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,8,0" Width="40" Height="36" Padding="0"
+            Background="Transparent" BorderThickness="0" Visibility="Collapsed" AutomationProperties.Name="Hide sidebar" ToolTipService.ToolTip="Hide sidebar">
+      <FontIcon FontFamily="{ThemeResource SymbolThemeFontFamily}" Glyph="&#xE711;" FontSize="12"/>
+    </Button>
   </Grid>
   <Border x:Name="SidebarDivider" Grid.Column="1" Visibility="Collapsed" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
   <Grid x:Name="Detail" Grid.Column="2" AutomationProperties.Name="Detail">
@@ -71,6 +76,8 @@ constexpr wchar_t kMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winf
                  TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1"/>
     </Grid>
   </Grid>
+  <Border x:Name="Scrim" Grid.Column="2" Visibility="Collapsed" Canvas.ZIndex="1" Background="{ThemeResource SmokeFillColorDefaultBrush}"
+          AutomationProperties.AccessibilityView="Raw"/>
   <Border x:Name="InspectorDivider" Grid.Column="3" Visibility="Collapsed" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
   <Grid x:Name="Inspector" Grid.Column="4" Visibility="Collapsed" AutomationProperties.Name="Inspector" AutomationProperties.LandmarkType="Custom"
         AutomationProperties.LocalizedLandmarkType="Inspector">
@@ -157,6 +164,14 @@ struct SplitNative {
   controls::ColumnDefinition inspectorColumn{nullptr};
   controls::Grid sidebar{nullptr};
   controls::TextBlock sidebarTitle{nullptr};
+  /** In the sidebar's header while it shows over the detail: hides it (for the keyboard and UI Automation too). */
+  controls::Button closeSidebar{nullptr};
+  controls::Primitives::ButtonBase::Click_revoker closeSidebarClicked;
+  /** Keeps focus out of the detail while a sidebar is over it. */
+  mux::UIElement::GettingFocus_revoker detailGettingFocus;
+  /** Over the detail while the sidebar shows over it (or moved it over): a click on it hides the sidebar. */
+  controls::Border scrim{nullptr};
+  mux::UIElement::Tapped_revoker scrimTapped;
   mux::FrameworkElement sidebarDivider{nullptr};
   controls::Grid detail{nullptr};
   controls::Grid bar{nullptr};
@@ -187,6 +202,12 @@ struct SplitNative {
     }
   }
 };
+
+mux::Media::RectangleGeometry clipTo(double width, double height) {
+  mux::Media::RectangleGeometry clip;
+  clip.Rect({0, 0, static_cast<float>(std::max(0.0, width)), static_cast<float>(std::max(0.0, height))});
+  return clip;
+}
 
 SplitNative& splitNative(renderer::NativeElement& native) {
   return *std::static_pointer_cast<SplitNative>(native.extension);
@@ -328,7 +349,9 @@ HybridNavigationSplit::HybridNavigationSplit()
   state->inspectorColumn = named<controls::ColumnDefinition>(outer, L"InspectorColumn");
   state->sidebar = named<controls::Grid>(outer, L"Sidebar");
   state->sidebarTitle = named<controls::TextBlock>(outer, L"SidebarTitle");
+  state->closeSidebar = named<controls::Button>(outer, L"CloseSidebar");
   state->sidebarDivider = named<mux::FrameworkElement>(outer, L"SidebarDivider");
+  state->scrim = named<controls::Border>(outer, L"Scrim");
   state->detail = named<controls::Grid>(outer, L"Detail");
   state->bar = named<controls::Grid>(outer, L"Bar");
   state->toggle = named<controls::Button>(outer, L"Toggle");
@@ -365,6 +388,41 @@ HybridNavigationSplit::HybridNavigationSplit()
         self.setSidebarHidden(!self._sidebarHidden);
       }
     });
+  });
+  state->closeSidebarClicked =
+      state->closeSidebar.Click(winrt::auto_revoke, [guarded](auto&&, auto&&) { guarded([](HybridNavigationSplit& self) { self.setSidebarHidden(true); }); });
+  // Esc with focus in a sidebar over the detail hides it, before the app's key listeners hear it (as a sheet takes it).
+  // It holds the split's state weakly, not a pointer to it: the sidebar's XAML can outlive both.
+  renderer::EscapeScope::add(state->sidebar, [weakState = std::weak_ptr<SplitNative>(state)] {
+    const auto held = weakState.lock();
+    auto self = held == nullptr ? nullptr : held->owner.lock();
+    if (self == nullptr || !self->sidebarAboveDetail() || SheetHost::covered(self->_native->element)) {
+      return false;
+    }
+    try {
+      self->setSidebarHidden(true);
+    } catch (...) {
+      report();
+    }
+    return true;
+  });
+  // The detail under a sidebar over it takes no focus (Tab, a click that reached it, a programmatic focus): it goes to the
+  // sidebar instead, as it would stay in a dialog.
+  state->detailGettingFocus = state->detail.GettingFocus(winrt::auto_revoke, [guarded, raw](auto&&, mux::Input::GettingFocusEventArgs const& args) {
+    guarded([&args, raw](HybridNavigationSplit& self) {
+      if (!self.sidebarAboveDetail() || args.Cancel()) {
+        return;
+      }
+      auto first = mux::Input::FocusManager::FindFirstFocusableElement(raw->sidebar).try_as<mux::DependencyObject>();
+      if (first == nullptr || !args.TrySetNewFocusedElement(first)) {
+        args.TryCancel();
+      }
+    });
+  });
+  // As UIKit's: a sidebar over the detail (or one that moved it over) hides at a tap on the detail.
+  state->scrimTapped = state->scrim.Tapped(winrt::auto_revoke, [guarded](auto&&, mux::Input::TappedRoutedEventArgs const& args) {
+    args.Handled(true);
+    guarded([](HybridNavigationSplit& self) { self.setSidebarHidden(true); });
   });
   state->detailSizeChanged = panel.SizeChanged(winrt::auto_revoke, [guarded](auto&&, mux::SizeChangedEventArgs const& args) {
     const double width = args.NewSize().Width;
@@ -406,8 +464,20 @@ HybridNavigationSplit::HybridNavigationSplit()
         });
       }));
   state->detail.AddHandler(mux::UIElement::PointerPressedEvent(), state->pointerPressed, true);
-  // The inspector's sheet needs the window.
-  state->loaded = outer.Loaded(winrt::auto_revoke, [guarded](auto&&, auto&&) { guarded([](HybridNavigationSplit& self) { self.updateInspector(); }); });
+  // The inspector's sheet needs the window. And a sidebar that is over the detail as the split comes into the window
+  // (mounted with sidebarOverDetail) takes focus, as when it comes over. The details there then are the ones it mounts
+  // over, even when no update ran in the window: the next one shown takes the sidebar's place.
+  state->loaded = outer.Loaded(winrt::auto_revoke, [guarded](auto&&, auto&&) {
+    guarded([](HybridNavigationSplit& self) {
+      if (!self._placedInWindow) {
+        const auto details = self.detailScreens();
+        self._shownDetails.assign(details.begin(), details.end());
+        self._placedInWindow = true;
+      }
+      self.updateInspector();
+      self.moveSidebarFocus({false, false});
+    });
+  });
 
   _native->element = outer;
   _native->surface = outer;
@@ -432,8 +502,28 @@ void HybridNavigationSplit::setPrefersCollapsed(bool prefersCollapsed) {
 void HybridNavigationSplit::setPreferredDisplayMode(SplitDisplayMode mode) {
   _preferredDisplayMode = mode;
   if (!_collapsed) {
+    // Also where the sidebar shows: beside the detail or over it.
     setSidebarHidden(mode == SplitDisplayMode::DETAILONLY);
   }
+}
+
+void HybridNavigationSplit::setPreferredSplitBehavior(SplitBehavior behavior) {
+  _preferredSplitBehavior = behavior;
+  const auto focus = sidebarFocus();
+  updateColumns();
+  moveSidebarFocus(focus);
+  reportDisplayMode();
+  if (_inspectorVisible && inspectorFits() != _inspectorFitted) {
+    scheduleUpdate();
+  }
+}
+
+HybridNavigationSplit::SidebarPlacement HybridNavigationSplit::sidebarPlacement() const {
+  // sidebarOverDetail puts it over the detail whatever the behavior says; otherwise the behavior does (automatic: tile).
+  if (_preferredDisplayMode == SplitDisplayMode::SIDEBAROVERDETAIL || _preferredSplitBehavior == SplitBehavior::OVERLAY) {
+    return SidebarPlacement::Over;
+  }
+  return _preferredSplitBehavior == SplitBehavior::DISPLACE ? SidebarPlacement::Displacing : SidebarPlacement::Beside;
 }
 
 void HybridNavigationSplit::setShowsSidebarToggle(bool showsSidebarToggle) {
@@ -594,6 +684,20 @@ double HybridNavigationSplit::detailWidth() const {
   return splitNative(*_native).detail.ActualWidth();
 }
 
+bool HybridNavigationSplit::sidebarAboveDetail() const {
+  const auto& state = splitNative(*_native);
+  return state.sidebar.Visibility() == mux::Visibility::Visible && controls::Grid::GetColumnSpan(state.sidebar) == 3;
+}
+
+double HybridNavigationSplit::detailShift() const {
+  return splitNative(*_native).detail.Translation().x;
+}
+
+bool HybridNavigationSplit::scrimShown() const {
+  const auto& scrim = splitNative(*_native).scrim;
+  return scrim.Visibility() == mux::Visibility::Visible && scrim.Background() != nullptr;
+}
+
 double HybridNavigationSplit::inspectorWidth() const {
   const auto& state = splitNative(*_native);
   return state.inspector.Visibility() == mux::Visibility::Visible ? state.inspector.ActualWidth() : 0;
@@ -660,10 +764,26 @@ void HybridNavigationSplit::update() {
   auto panel = _native->panel;
   // Moving a screen between columns takes its focused element out of the tree: focus goes back to it afterwards.
   const auto focused = focusedIn(state.outer);
+  // And a sidebar that comes over the detail here (expanding from collapsed with sidebarOverDetail) takes focus.
+  const auto sidebarFocused = sidebarFocus();
   const auto sidebar = sidebarScreen();
   const auto details = detailScreens();
   const auto all = screens();
   const auto inspector = all.size() > 1 ? all[1] : nullptr;
+  // As iOS (and UIKit's showDetailViewController): a screen newly shown in the detail column, one opened from the sidebar
+  // or pushed in the detail, takes the place of a sidebar over the detail. Not one a pop shows (UIKit's pop leaves the
+  // primary column alone), not the placeholder, and not the ones there when the split was first placed in the window
+  // (it mounts with its sidebar over them).
+  const auto top = details.empty() ? nullptr : details.back();
+  const bool shownBefore = std::any_of(_shownDetails.begin(), _shownDetails.end(), [&](const auto& shown) { return shown.lock() == top; });
+  const bool inWindow = SheetHost::inWindow(_native->element);
+  const bool hideOver = !_collapsed && !_sidebarHidden && sidebar != nullptr && routes().size() > 1 && top != nullptr && !shownBefore &&
+                        sidebarPlacement() == SidebarPlacement::Over && inWindow && _placedInWindow;
+  _shownDetails.assign(details.begin(), details.end());
+  _placedInWindow = _placedInWindow || inWindow;
+  if (hideOver) {
+    _sidebarHidden = true;
+  }
 
   // Out of the detail column first: what moved to the sidebar or the inspector, and what left.
   auto children = panel.Children();
@@ -704,10 +824,15 @@ void HybridNavigationSplit::update() {
   updateColumns();
   updateBar();
   restoreFocus(*this, focused);
+  moveSidebarFocus(sidebarFocused);
+  // Also where the sidebar first comes over the detail: preferredDisplayMode set before the split had its screens
+  // (on mount) reported the mode without them.
+  reportDisplayMode();
 }
 
 bool HybridNavigationSplit::inspectorFits() const {
-  const bool sidebarShown = !_collapsed && !_sidebarHidden && sidebarScreen() != nullptr;
+  // A sidebar over the detail, or one that moves it over, takes none of its width.
+  const bool sidebarShown = !_collapsed && !_sidebarHidden && sidebarScreen() != nullptr && sidebarPlacement() == SidebarPlacement::Beside;
   const double sidebar = sidebarShown ? sidebarColumnWidth() + 1 : 0;
   return _width <= 0 || _width - sidebar - inspectorColumnWidth() - 1 >= minimumDetail();
 }
@@ -777,10 +902,46 @@ void HybridNavigationSplit::updateColumns() {
   auto& state = splitNative(*_native);
   const bool sidebarShown = !_collapsed && !_sidebarHidden && sidebarScreen() != nullptr;
   const auto pixels = [](double width) { return mux::GridLengthHelper::FromPixels(width); };
+  const auto placement = sidebarPlacement();
+  // Over the detail, or moving it over: the sidebar takes no column. It lies over the detail's left edge, on the system
+  // background with a divider at its right, and the detail keeps its width (moved over by the sidebar's, displacing).
+  const bool beside = sidebarShown && placement == SidebarPlacement::Beside;
+  const bool above = sidebarShown && !beside;
+  const double width = sidebarColumnWidth();
   state.sidebar.Visibility(sidebarShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
   state.sidebarDivider.Visibility(sidebarShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
-  state.sidebarColumn.Width(pixels(sidebarShown ? sidebarColumnWidth() : 0));
-  state.sidebarDividerColumn.Width(pixels(sidebarShown ? 1 : 0));
+  state.sidebarColumn.Width(pixels(beside ? width : 0));
+  state.sidebarDividerColumn.Width(pixels(beside ? 1 : 0));
+  controls::Grid::SetColumnSpan(state.sidebar, above ? 3 : 1);
+  controls::Grid::SetColumnSpan(state.sidebarDivider, above ? 3 : 1);
+  controls::Canvas::SetZIndex(state.sidebar, above ? 2 : 0);
+  controls::Canvas::SetZIndex(state.sidebarDivider, above ? 2 : 0);
+  state.sidebar.HorizontalAlignment(above ? mux::HorizontalAlignment::Left : mux::HorizontalAlignment::Stretch);
+  state.sidebar.Width(above ? width : std::numeric_limits<double>::quiet_NaN());
+  state.sidebarDivider.HorizontalAlignment(above ? mux::HorizontalAlignment::Left : mux::HorizontalAlignment::Stretch);
+  state.sidebarDivider.Width(above ? 1 : std::numeric_limits<double>::quiet_NaN());
+  state.sidebarDivider.Margin(mux::Thickness{above ? width : 0, 0, 0, 0});
+  if (above) {
+    state.sidebar.Background(_native->surface.Background());
+  } else {
+    state.sidebar.ClearValue(controls::Panel::BackgroundProperty());
+  }
+  state.scrim.Visibility(above ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  // Over the detail: the sidebar's own close button, and the detail bar's buttons under the scrim out of the tab order.
+  state.closeSidebar.Visibility(above ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  state.sidebarTitle.Margin(mux::Thickness{16, 14, above ? 56.0 : 16.0, 10});
+  state.toggle.IsTabStop(!above);
+  state.back.IsTabStop(!above);
+  // Tab goes round the sidebar over the detail, as in a dialog.
+  state.sidebar.TabFocusNavigation(above ? mux::Input::KeyboardNavigationMode::Cycle : mux::Input::KeyboardNavigationMode::Local);
+  // The scrim dims the detail under a sidebar over it; moved over, the detail is not covered, and the scrim is clear: at
+  // opacity 0, which still takes the tap (its theme brush stays, which a transparent one in its place would end).
+  const bool displacing = placement == SidebarPlacement::Displacing;
+  state.scrim.Opacity(displacing ? 0 : 1);
+  state.scrim.Margin(mux::Thickness{displacing ? width + 1 : 0, 0, 0, 0});
+  const bool displaced = above && placement == SidebarPlacement::Displacing;
+  state.detail.Translation({displaced ? static_cast<float>(width + 1) : 0.0f, 0, 0});
+  state.outer.Clip(displaced ? clipTo(_width, frame().height) : nullptr);
   const bool inspectorShown = state.inspectorPane.screen.lock() != nullptr;
   state.inspector.Visibility(inspectorShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
   state.inspectorDivider.Visibility(inspectorShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
@@ -819,6 +980,12 @@ void HybridNavigationSplit::updateBar() {
   }
 }
 
+void HybridNavigationSplit::themeChanged() {
+  WinView::themeChanged();
+  // A sidebar over the detail has the split's background, which changed with the theme.
+  updateColumns();
+}
+
 // ------------------------------------------------------------------------------------------- Collapse and display mode
 void HybridNavigationSplit::frameChanged() {
   // The frame, not the grid's size: fixed columns wider than the frame would make the grid report their width.
@@ -827,6 +994,10 @@ void HybridNavigationSplit::frameChanged() {
   state.outer.Width(frame.width);
   state.outer.Height(frame.height);
   sizeChanged(frame.width);
+  if (state.outer.Clip() != nullptr) {
+    // The detail moved over by the sidebar goes past the split's right edge: the split shows only its own frame.
+    state.outer.Clip(clipTo(frame.width, frame.height));
+  }
 }
 
 void HybridNavigationSplit::sizeChanged(double width) {
@@ -859,12 +1030,50 @@ void HybridNavigationSplit::setSidebarHidden(bool hidden) {
   if (_collapsed) {
     return;
   }
+  const auto focus = sidebarFocus();
   _sidebarHidden = hidden;
   updateColumns();
   updateBar();
+  moveSidebarFocus(focus);
   reportDisplayMode();
   if (_inspectorVisible && inspectorFits() != _inspectorFitted) {
     scheduleUpdate();
+  }
+}
+
+HybridNavigationSplit::SidebarFocus HybridNavigationSplit::sidebarFocus() const {
+  const auto& state = splitNative(*_native);
+  const auto focused = focusedIn(state.outer);
+  return {sidebarAboveDetail(), focused != nullptr && within(focused, state.sidebar)};
+}
+
+void HybridNavigationSplit::moveSidebarFocus(const SidebarFocus& before) {
+  auto& state = splitNative(*_native);
+  const bool over = sidebarAboveDetail();
+  if (over && !before.over) {
+    // Shown over the detail (or put over it): focus goes into it, as into a dialog, once it is laid out.
+    std::weak_ptr<HybridNavigationSplit> weak = std::dynamic_pointer_cast<HybridNavigationSplit>(shared_from_this());
+    state.outer.DispatcherQueue().TryEnqueue([weak] {
+      auto self = weak.lock();
+      if (self == nullptr || !self->sidebarAboveDetail()) {
+        return;
+      }
+      auto& state = splitNative(*self->_native);
+      if (auto first = mux::Input::FocusManager::FindFirstFocusableElement(state.sidebar).try_as<mux::UIElement>()) {
+        first.Focus(mux::FocusState::Programmatic);
+      }
+    });
+  } else if (before.over && !over && before.inSidebar && !_collapsed) {
+    // Hidden with focus in it: focus goes to the toggle that shows it again, or else into the detail's top screen.
+    if (state.toggle.Visibility() == mux::Visibility::Visible && state.toggle.Focus(mux::FocusState::Programmatic)) {
+      return;
+    }
+    const auto details = detailScreens();
+    if (!details.empty()) {
+      if (auto first = mux::Input::FocusManager::FindFirstFocusableElement(details.back()->native().element).try_as<mux::UIElement>()) {
+        first.Focus(mux::FocusState::Programmatic);
+      }
+    }
   }
 }
 
@@ -872,7 +1081,8 @@ void HybridNavigationSplit::reportDisplayMode() {
   if (_collapsed) {
     return;
   }
-  const auto mode = _sidebarHidden ? SplitDisplayMode::DETAILONLY : SplitDisplayMode::SIDEBARBESIDEDETAIL;
+  const bool over = sidebarPlacement() == SidebarPlacement::Over && sidebarScreen() != nullptr;
+  const auto mode = _sidebarHidden ? SplitDisplayMode::DETAILONLY : over ? SplitDisplayMode::SIDEBAROVERDETAIL : SplitDisplayMode::SIDEBARBESIDEDETAIL;
   if (mode == _displayMode) {
     return;
   }
@@ -887,7 +1097,8 @@ bool HybridNavigationSplit::goBack() {
   if (details.size() < 2 || SheetHost::covered(_native->element)) {
     return false;
   }
-  // Popped here first, as iOS pops before telling JS; JS then removes the screen, or asks to restore it.
+  // Popped here first, as iOS pops before telling JS; JS then removes the screen, or asks to restore it. The screen
+  // under it is shown already, as UIKit's pop leaves it: going back hides no sidebar.
   _popped.push_back(details.back());
   update();
   notifyPop(1);

@@ -27,12 +27,14 @@
 #include "SheetHost.hpp"
 #include "TestArguments.hpp"
 #include "TestServer.hpp"
+#include <NitroGlass/HybridNativeLiquidGlassView.hpp>
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSharedElement.hpp>
 #include <NitroUINavigation/HybridNavigationSplit.hpp>
 #include <NitroUINavigation/HybridNavigationStack.hpp>
+#include <NitroUINavigation/HybridNavigationTabs.hpp>
 #include <NitroUINetworking/NetworkingDiagnostics.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/HybridContainerView.hpp>
@@ -82,6 +84,8 @@
 #include <unordered_set>
 #include <vector>
 #include <winrt/Windows.Storage.h>
+#include <winrt/Windows.System.Power.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 
 namespace {
 
@@ -1142,7 +1146,9 @@ public:
         {"appearance", [this](Done done) { checkAppearance(std::move(done)); }},
         {"scale", [this](Done done) { checkScale(std::move(done)); }},
         {"resize", [this](Done done) { checkResize(std::move(done)); }},
+        {"tabIcons", [this](Done done) { checkTabIcons(std::move(done)); }},
         {"gallery", [this](Done done) { checkGallery(std::move(done)); }},
+        {"glass", [this](Done done) { checkGlass(std::move(done)); }},
         {"links", [this](Done done) { checkLinks(std::move(done)); }},
         {"refusals", [this](Done done) { checkRefusals(std::move(done)); }},
         {"linkLaunch", [this](Done done) { checkLinkLaunch(std::move(done)); }},
@@ -1176,7 +1182,9 @@ public:
         {"stackSharedElement", [this](Done done) { checkStackSharedElement(std::move(done)); }},
         {"stackSheet", [this](Done done) { checkStackSheet(std::move(done)); }},
         {"stackSheetLightDismiss", [this](Done done) { checkStackSheetLightDismiss(std::move(done)); }},
+        {"stackSheetDetents", [this](Done done) { checkStackSheetDetents(std::move(done)); }},
         {"sheetRadiusCap", [this](Done done) { checkSheetRadiusCap(std::move(done)); }},
+        {"sheetOptionsWhileOpen", [this](Done done) { checkSheetOptionsWhileOpen(std::move(done)); }},
         {"stackSheetsStacked", [this](Done done) { checkStackSheetsStacked(std::move(done)); }},
         {"stackFirstState", [this](Done done) { checkStackFirstState(std::move(done), 1); }},
         {"stackSheetEscapeTyping", [this](Done done) { checkStackSheetEscapeTyping(std::move(done)); }},
@@ -1204,6 +1212,7 @@ public:
         {"splitCollapse", [this](Done done) { checkSplitCollapse(std::move(done)); }},
         {"splitInspector", [this](Done done) { checkSplitInspector(std::move(done)); }},
         {"splitPreferences", [this](Done done) { checkSplitPreferences(std::move(done)); }},
+        {"splitOverlay", [this](Done done) { checkSplitOverlay(std::move(done)); }},
         {"splitInspectorFits", [this](Done done) { checkSplitInspectorFits(std::move(done)); }},
         {"splitToggleUnderSheet", [this](Done done) { checkSplitToggleUnderSheet(std::move(done)); }},
         {"splitHeldAltLeft", [this](Done done) { checkSplitHeldAltLeft(std::move(done)); }},
@@ -1460,7 +1469,13 @@ private:
       done();
       return;
     }
-    AppHost::saveScreenshot((std::filesystem::path(_screenshots) / name).wstring(), [done](bool) { done(); });
+    // A capture that came out empty (or failed) is a failure: the screenshots go into reviews.
+    AppHost::saveScreenshot((std::filesystem::path(_screenshots) / name).wstring(), [this, done, name](bool saved) {
+      if (!saved) {
+        record("screenshots: " + winrt::to_string(name) + " is captured with something in it", false, "see NITRO_SHOT_FAILED in the output");
+      }
+      done();
+    });
   }
 
   static bool nearSize(const Frame& frame, double width, double height) {
@@ -1761,6 +1776,372 @@ private:
             screenshot(WinContext::isDark() ? L"gallery-dark.png" : L"gallery-light.png", [this, done] { checkFonts([this, done] { checkPillRadius(); checkMasks(done); }); });
           });
     });
+  }
+
+  // ------------------------------------------------------------------------------------------- Glass
+  using GlassView = margelo::nitro::glass::HybridNativeLiquidGlassView;
+  static GlassView* glassCard() {
+    return dynamic_cast<GlassView*>(visibleView([](WinView& view) { return std::string_view(view.typeName()) == "LiquidGlassView"; }));
+  }
+  static std::string materialText(const GlassView::MaterialForTesting& m) {
+    return format("opacity %.0f%s, %s, tint %08X at %.2f, luminosity %.2f (changes over %.2f s), %s, scale %.2f, highlight %.2f, corners %.1f", m.opacity,
+                  m.fades ? " (fading)" : "", m.underChildren ? "under the children" : "NOT under the children", m.tint, m.tintOpacity, m.luminosityOpacity,
+                  m.tintSeconds, m.hitTestable ? "takes presses" : "passes the pointer on", m.scale, m.highlight, m.cornerRadius) +
+           format(", fallback #%06X%s", m.fallback, m.alwaysFallback ? " (always)" : "");
+  }
+
+  /**
+   The Gallery's glass card (App.tsx), over colored stripes: an acrylic material under its label, which blurs the stripes;
+   then its tint, its effects, its color schemes and a press (it is interactive), through the probe actions.
+   */
+  void checkGlass(Done finished) {
+    // The fades and the acrylic's transitions need animations to run whatever the machine's "Animation effects" setting
+    // is (off on Windows Server, which the hosted x64 CI runners use), as in checkMotion; the setting applies again after.
+    HybridAnimator::overrideAnimationsEnabled(true);
+    Done done = [finished] {
+      HybridAnimator::overrideAnimationsEnabled(std::nullopt);
+      finished();
+    };
+    auto* card = glassCard();
+    if (card == nullptr) {
+      record("glass: the glass card draws an acrylic material under its children", false, "no glass card on screen (the gallery step shows it)");
+      done();
+      return;
+    }
+    const bool dark = WinContext::isDark();
+    const auto m = card->materialForTesting();
+    const uint32_t baseTint = dark ? 0x2C2C2CFFu : 0xFCFCFCFFu;
+    const double baseLuminosity = dark ? 0.96 : 0.85;
+    const double radius = card->native().surface.CornerRadius().TopLeft;
+    record("glass: the glass card draws an acrylic material under its children, rounded with its corners",
+           m.opacity == 1 && m.underChildren && m.tint == baseTint && std::abs(m.luminosityOpacity - baseLuminosity) < 0.001 && m.hitTestable &&
+               std::abs(m.cornerRadius - radius) < 0.01,
+           materialText(m) + format("; card corners %.1f", radius));
+    checkGlassBlur(card);
+    const auto plain = glassBand(card);
+    screenshot(dark ? L"glass-regular-dark.png" : L"glass-regular-light.png", [this, done, card, dark, baseTint, baseLuminosity, plain] {
+      const std::string tinted = "glass: tintColor tints the material by its alpha, over animationDuration, and clearing it restores the plain material";
+      // #2563eb99: the tint at 0.6 alpha, so 0.75 x 0.6 of it.
+      actAndWait("glassTint", {1}, [card] { return card->materialForTesting().tint == 0x2563EBFFu; }, [this, done, card, dark, baseTint, baseLuminosity, tinted, plain](bool met, std::string error) {
+        const auto withTint = card->materialForTesting();
+        // Composed once the acrylic's transition to the tint is over.
+        AppHost::after(withTint.tintSeconds * 1000 + 250, [this, done, card, dark, baseTint, baseLuminosity, tinted, plain, met, error, withTint] {
+          const auto blue = glassBand(card);
+          screenshot(dark ? L"glass-tinted-dark.png" : L"glass-tinted-light.png", [this, done, card, dark, baseTint, baseLuminosity, tinted, plain, met, error, withTint, blue] {
+            actAndWait("glassTint", {0}, [card, baseTint] { return card->materialForTesting().tint == baseTint; }, [this, done, card, dark, baseTint, baseLuminosity, tinted, plain, met, error, withTint, blue](bool cleared, std::string clearError) {
+              const auto cleaned = card->materialForTesting();
+              // Bluer than the plain material where the card is: its blue over its green and red grew.
+              const auto channel = [](uint32_t color, int shift) { return static_cast<int>((color >> shift) & 0xff); };
+              const int bluer = (channel(blue, 0) - channel(blue, 8)) - (channel(plain, 0) - channel(plain, 8));
+              const int overRed = (channel(blue, 0) - channel(blue, 16)) - (channel(plain, 0) - channel(plain, 16));
+              record(tinted, met && cleared && std::abs(withTint.tintOpacity - 0.75 * 0x99 / 255.0) < 0.001 && withTint.luminosityOpacity == -1 &&
+                                 std::abs(withTint.tintSeconds - 0.25) < 0.001 && bluer >= 20 && overRed >= 20 && cleaned.tint == baseTint &&
+                                 std::abs(cleaned.luminosityOpacity - baseLuminosity) < 0.001,
+                     "tinted: " + materialText(withTint) + error + format("; composed across the card #%06X, untinted #%06X (blue over green +%d, over red +%d)", blue, plain, bluer, overRed) +
+                         "; cleared: " + materialText(cleaned) + clearError);
+              checkGlassEffects(card, dark, done);
+            });
+          });
+        });
+      });
+    });
+  }
+
+  /** Why the card's acrylic draws its solid fallback color, and whether Windows reported the reason. */
+  struct GlassFallback {
+    std::string reason;
+    /** Seen only in the pixels: Windows reports no reason for it (no GPU effects, or no backdrop). */
+    bool unreported = false;
+  };
+
+  /**
+   Why the card's acrylic draws its solid fallback color rather than acrylic, if it does: transparency effects off,
+   Energy saver or high contrast on, or the brush set to always use it, which Windows reports; or, for a reason it does
+   not report (no GPU effects, or no backdrop, as on GitHub's hosted runners), its composed pixels across the stripes
+   behind it are one color, the fallback's.
+   */
+  static std::optional<GlassFallback> glassFallback(GlassView* card, const ClientPixels& shot) {
+    namespace vm = winrt::Windows::UI::ViewManagement;
+    const auto m = card->materialForTesting();
+    if (!vm::UISettings().AdvancedEffectsEnabled()) {
+      return GlassFallback{"transparency effects are off, so the acrylic is its solid fallback color"};
+    }
+    if (winrt::Windows::System::Power::PowerManager::EnergySaverStatus() == winrt::Windows::System::Power::EnergySaverStatus::On) {
+      return GlassFallback{"Energy saver is on, so the acrylic is its solid fallback color"};
+    }
+    if (vm::AccessibilitySettings().HighContrast()) {
+      return GlassFallback{"high contrast is on, so the acrylic is its solid fallback color"};
+    }
+    if (m.alwaysFallback) {
+      return GlassFallback{"the brush is set to always use its fallback color"};
+    }
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    POINT from = pointIn(*card, 0.2, 0.15);
+    POINT to = pointIn(*card, 0.8, 0.15);
+    ScreenToClient(window, &from);
+    ScreenToClient(window, &to);
+    int low[3]{255, 255, 255};
+    int high[3]{};
+    for (int y = from.y - 1; y <= from.y + 1; ++y) {
+      for (int x = from.x; x <= to.x; ++x) {
+        const uint32_t color = shot.at(x, y);
+        for (int c = 0; c < 3; ++c) {
+          const int value = static_cast<int>((color >> (16 - 8 * c)) & 0xff);
+          low[c] = std::min(low[c], value);
+          high[c] = std::max(high[c], value);
+        }
+      }
+    }
+    bool flat = shot.width > 0 && from.x < to.x;
+    for (int c = 0; c < 3; ++c) {
+      const int expected = static_cast<int>((m.fallback >> (16 - 8 * c)) & 0xff);
+      flat = flat && high[c] - low[c] <= 4 && std::abs((high[c] + low[c]) / 2 - expected) <= 4;
+    }
+    if (!flat) {
+      return std::nullopt;
+    }
+    return GlassFallback{format("the acrylic draws its solid fallback color: the card is #%02X%02X%02X to #%02X%02X%02X across the stripes behind it, its "
+                                "fallback #%06X (Windows draws no acrylic here, with transparency effects on: no GPU effects, or no backdrop)",
+                                low[0], low[1], low[2], high[0], high[1], high[2], m.fallback),
+                         true};
+  }
+
+  /** The card's composed color, averaged along a band near its top (above its label), from a fifth to four fifths across. */
+  static uint32_t glassBand(GlassView* card) {
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    const auto shot = printClient(window);
+    POINT from = pointIn(*card, 0.2, 0.15);
+    POINT to = pointIn(*card, 0.8, 0.15);
+    ScreenToClient(window, &from);
+    ScreenToClient(window, &to);
+    double sum[3]{};
+    int count = 0;
+    for (int y = from.y - 1; y <= from.y + 1; ++y) {
+      for (int x = from.x; x <= to.x; ++x) {
+        const uint32_t color = shot.at(x, y);
+        sum[0] += (color >> 16) & 0xff;
+        sum[1] += (color >> 8) & 0xff;
+        sum[2] += color & 0xff;
+        ++count;
+      }
+    }
+    if (count == 0) {
+      return 0;
+    }
+    const auto mean = [&](int index) { return static_cast<uint32_t>(std::lround(sum[index] / count)); };
+    return (mean(0) << 16) | (mean(1) << 8) | mean(2);
+  }
+
+  /**
+   The material blurs what is behind it: across each edge between two of the stripes behind the card (36 points
+   around it, near the card's top), the color changes gradually, not in one step as a sharp translucent layer would
+   show it. Of the change across an edge, the largest share any two pixels take is small. Where the acrylic draws its
+   solid fallback color instead (see glassFallback) for a reason Windows reports, skipped, saying why. For a reason it
+   does not report, seen only in the pixels, skipped only where NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK=1 says acrylic is
+   not drawn there (the hosted CI runners); anywhere else that fails, as acrylic that stopped working would.
+   */
+  void checkGlassBlur(GlassView* card) {
+    const std::string name = "glass: the material shows what is behind it blurred: the stripes' edges under the card are gradients, not steps";
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    const auto shot = printClient(window);
+    if (const auto fallback = glassFallback(card, shot)) {
+      if (!fallback->unreported || env(L"NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK") == L"1") {
+        skip(name, fallback->reason);
+      } else {
+        record(name, false, fallback->reason + "; with transparency effects on, that is a failure here (NITRO_SELFTEST_ALLOW_ACRYLIC_FALLBACK=1 allows it "
+                                               "where acrylic is not drawn, as on the hosted CI runners)");
+      }
+      return;
+    }
+    POINT center = pointIn(*card, 0.5, 0.15);
+    ScreenToClient(window, &center);
+    const double scale = WinContext::scale();
+    const int half = static_cast<int>(std::lround(18 * scale));
+    // A column's color, averaged over 5 rows: the acrylic's noise averages out.
+    const auto column = [&](int x) {
+      std::array<double, 3> mean{};
+      for (int y = center.y - 2; y <= center.y + 2; ++y) {
+        const uint32_t color = shot.at(x, y);
+        mean[0] += ((color >> 16) & 0xff) / 5.0;
+        mean[1] += ((color >> 8) & 0xff) / 5.0;
+        mean[2] += (color & 0xff) / 5.0;
+      }
+      return mean;
+    };
+    std::string detail;
+    double sharpest = 0;
+    double weakest = 1e9;
+    int edges = 0;
+    // The stripes: seven of 40 points across a 280-point row centred on the card.
+    for (int k = 1; k < 7; ++k) {
+      const double offset = -140 + 40.0 * k;
+      if (std::abs(offset) + 18 > card->frame().width / 2 - 8) {
+        continue;
+      }
+      const int x = center.x + static_cast<int>(std::lround(offset * scale));
+      const auto first = column(x - half);
+      const auto last = column(x + half);
+      int pick = 0;
+      for (int c = 1; c < 3; ++c) {
+        if (std::abs(last[c] - first[c]) > std::abs(last[pick] - first[pick])) {
+          pick = c;
+        }
+      }
+      const double change = std::abs(last[pick] - first[pick]);
+      double step = 0;
+      for (int i = x - half; i + 2 <= x + half; ++i) {
+        step = std::max(step, std::abs(column(i + 2)[pick] - column(i)[pick]));
+      }
+      const double share = change > 0 ? step / change : 1;
+      sharpest = std::max(sharpest, share);
+      weakest = std::min(weakest, change);
+      ++edges;
+      std::string samples;
+      for (int i = x - half; i <= x + half; i += std::max(1, half / 4)) {
+        const auto mean = column(i);
+        samples += format(" %02X%02X%02X", static_cast<int>(mean[0]), static_cast<int>(mean[1]), static_cast<int>(mean[2]));
+      }
+      detail += format("edge at %+.0f (x %d, y %ld):%s; %.1f across, at most %.1f in two pixels (%.2f); ", offset, x, center.y, samples.c_str(), change, step, share);
+    }
+    record(name, shot.width > 0 && edges > 0 && weakest >= 6 && sharpest <= 0.5, format("%d stripe edges under the card; ", edges) + detail);
+  }
+
+  void checkGlassEffects(GlassView* card, bool dark, Done done) {
+    const std::string effects = "glass: effect 'clear' is a thinner material, 'none' fades it out and passes the pointer on, and with animated false it comes back at once";
+    const double clearLuminosity = dark ? 0.5 : 0.4;
+    actAndWait("glassEffect", {1}, [card, clearLuminosity] { return std::abs(card->materialForTesting().luminosityOpacity - clearLuminosity) < 0.001; },
+               [this, done, card, dark, effects, clearLuminosity](bool clear, std::string clearError) {
+      const auto thin = card->materialForTesting();
+      actAndWait("glassEffect", {2}, [card] { return card->materialForTesting().opacity == 0; }, [this, done, card, dark, effects, clear, clearError, thin](bool none, std::string noneError) {
+        const auto gone = card->materialForTesting();
+        // Once faded out: the card without a material (what Windows drew before glass, less the plain card's fill).
+        AppHost::after(400, [this, done, card, dark, effects, clear, clearError, thin, none, noneError, gone] {
+        screenshot(dark ? L"glass-none-dark.png" : L"glass-none-light.png", [this, done, card, dark, effects, clear, clearError, thin, none, noneError, gone] {
+        // Once the prop is on the view: React sets `effect` before `animated` in one commit.
+        actAndWait("glassAnimated", {0}, [card] { return !card->getAnimated(); }, [this, done, card, dark, effects, clear, clearError, thin, none, noneError, gone](bool, std::string) {
+          actAndWait("glassEffect", {0}, [card] { return card->materialForTesting().opacity == 1; }, [this, done, card, dark, effects, clear, clearError, thin, none, noneError, gone](bool back, std::string backError) {
+            const auto shown = card->materialForTesting();
+            record(effects, clear && none && back && thin.opacity == 1 && !gone.hitTestable && gone.fades && !shown.fades && shown.tintSeconds == 0 && shown.hitTestable,
+                   "clear: " + materialText(thin) + clearError + "; none: " + materialText(gone) + noneError + "; regular, not animated: " + materialText(shown) + backError);
+            actAndWait("glassAnimated", {1}, [card] { return card->getAnimated(); }, [this, done, card, dark](bool, std::string) { checkGlassSchemes(card, dark, done); });
+          });
+        });
+        });
+        });
+      });
+    });
+  }
+
+  void checkGlassSchemes(GlassView* card, bool dark, Done done) {
+    const std::string schemes = "glass: colorScheme 'light' and 'dark' pick the material's look whatever the app's theme, and 'system' follows the theme";
+    actAndWait("glassScheme", {1}, [card] { return card->materialForTesting().tint == 0xFCFCFCFFu; }, [this, done, card, dark, schemes](bool light, std::string lightError) {
+      const auto lightLook = card->materialForTesting();
+      actAndWait("glassScheme", {2}, [card] { return card->materialForTesting().tint == 0x2C2C2CFFu; }, [this, done, card, dark, schemes, light, lightError, lightLook](bool darkSet, std::string darkError) {
+        const auto darkLook = card->materialForTesting();
+        const uint32_t system = dark ? 0x2C2C2CFFu : 0xFCFCFCFFu;
+        actAndWait("glassScheme", {0}, [card, system] { return card->materialForTesting().tint == system; }, [this, done, card, schemes, light, lightError, lightLook, darkSet, darkError, darkLook](bool back, std::string backError) {
+          record(schemes, light && darkSet && back && std::abs(lightLook.luminosityOpacity - 0.85) < 0.001 && std::abs(darkLook.luminosityOpacity - 0.96) < 0.001,
+                 "light: " + materialText(lightLook) + lightError + "; dark: " + materialText(darkLook) + darkError + "; system: " + materialText(card->materialForTesting()) + backError);
+          checkGlassPress(card, done);
+        });
+      });
+    });
+  }
+
+  void checkGlassPress(GlassView* card, Done done) {
+    // A touch held above the label, then lifted: the material swells and brightens while the finger is down. The most
+    // pressed look seen while the touch is held counts (a press can reach the view a few frames late on a slow runner),
+    // and the presses and releases the view saw, and what is under the touch, say where one went missing.
+    const std::string name = "glass: an interactive glass view swells and brightens while pressed, and settles back once let go";
+    const POINT point = pointIn(*card, 0.12, 0.25);
+    const auto before = card->materialForTesting();
+    struct Held {
+      GlassView::MaterialForTesting most{};
+      int firstFrame = -1;
+      /** The look at the last frame of the hold. */
+      GlassView::MaterialForTesting last{};
+    };
+    auto held = std::make_shared<Held>();
+    held->most = before;
+    // Where the touch went, if not to the card: the presses and releases the window's XAML saw, with handled ones, and
+    // the element and pointer type of the first press. Taken out once the check is done.
+    namespace mux = winrt::Microsoft::UI::Xaml;
+    struct RootSeen {
+      int presses = 0;
+      int releases = 0;
+      std::string first;
+    };
+    auto seen = std::make_shared<RootSeen>();
+    const auto root = card->native().element.XamlRoot() == nullptr ? nullptr : card->native().element.XamlRoot().Content();
+    const auto onPressed = winrt::box_value(mux::Input::PointerEventHandler([seen](const winrt::Windows::Foundation::IInspectable&, const mux::Input::PointerRoutedEventArgs& args) {
+      if (seen->presses++ == 0) {
+        const auto source = args.OriginalSource();
+        const auto at = args.GetCurrentPoint(nullptr).Position();
+        seen->first = format("%s at %.1f,%.1f by %s", source == nullptr ? "nothing" : winrt::to_string(winrt::get_class_name(source)).c_str(), at.X, at.Y,
+                             args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Touch ? "touch" : "another device");
+      }
+    }));
+    const auto onReleased = winrt::box_value(mux::Input::PointerEventHandler([seen](const winrt::Windows::Foundation::IInspectable&, const mux::Input::PointerRoutedEventArgs&) { ++seen->releases; }));
+    if (root != nullptr) {
+      root.AddHandler(mux::UIElement::PointerPressedEvent(), onPressed, true);
+      root.AddHandler(mux::UIElement::PointerReleasedEvent(), onReleased, true);
+    }
+    const std::string foreground = windowDescription(GetForegroundWindow());
+    inject(
+        pointerScript(PT_TOUCH, {point}, {0, 0}, 20, 0),
+        [this, done, card, held, name, before, seen, root, onPressed, onReleased, foreground, point](Injection injection) {
+          _injection = injection;
+          const auto unhook = [root, onPressed, onReleased] {
+            if (root != nullptr) {
+              root.RemoveHandler(mux::UIElement::PointerPressedEvent(), onPressed);
+              root.RemoveHandler(mux::UIElement::PointerReleasedEvent(), onReleased);
+            }
+          };
+          if (!injected(name, injection)) {
+            unhook();
+            done();
+            return;
+          }
+          waitUntil([card] { return card->materialForTesting().scale == 1 && card->materialForTesting().highlight == 0; }, [this, done, card, held, name, before, seen, unhook, foreground, point](bool met) {
+            unhook();
+            const auto after = card->materialForTesting();
+            // And it stayed pressed until the lift: still pressed on the hold's last frame, and let go by the lift itself
+            // (not a PointerExited or a lost capture partway through the hold). Not one press only: with another app's
+            // window in front (Windows Search, on the ARM64 runner) Windows delivers the contact to the app twice.
+            const auto isPressed = [](const GlassView::MaterialForTesting& look) { return std::abs(look.scale - 1.04) < 0.001 && look.highlight == 1; };
+            const bool pressed = isPressed(held->most) && isPressed(held->last) && after.presses > before.presses &&
+                                 std::string(after.lastRelease) == "PointerReleased";
+            std::string detail = "held: " + materialText(held->most) +
+                                 (held->firstFrame >= 0 ? format(" (pressed from frame %d)", held->firstFrame) : std::string(" (never seen pressed)")) +
+                                 "; at the end of the hold: " + materialText(held->last) +
+                                 "; lifted: " + materialText(after) +
+                                 format("; the view saw %zu presses and %zu releases (the last by %s)", after.presses - before.presses, after.releases - before.releases,
+                                        after.releases > before.releases ? after.lastRelease : "none");
+            if (!pressed) {
+              detail += ";" + hitAt(*card, 0.12, 0.25) +
+                        format(" the window's XAML saw %d presses and %d releases", seen->presses, seen->releases) +
+                        (seen->first.empty() ? std::string() : " (the first on " + seen->first + ")") +
+                        format("; the touch at %ld,%ld on screen, over ", point.x, point.y) + windowDescription(WindowFromPoint(point)) +
+                        "; in front before it: " + foreground;
+            }
+            record(name, met && pressed, detail + waited(met));
+            done();
+          });
+        },
+        // Through the hold: the most pressed look, and from which frame.
+        [card, held](size_t frame) {
+          const auto now = card->materialForTesting();
+          // Frame 21 is the hold's last (1 down, 20 held), sent before the lift.
+          if (frame == 21) {
+            held->last = now;
+          }
+          if (frame >= 2 && frame <= 20 && now.scale > held->most.scale + 0.0001) {
+            if (held->firstFrame < 0) {
+              held->firstFrame = static_cast<int>(frame);
+            }
+            held->most = now;
+          }
+        });
   }
 
   /** How wide `text` is at `size` in XAML's system font. */
@@ -2661,6 +3042,11 @@ private:
     return {{point, 0, {}}, {point, MOUSEEVENTF_LEFTDOWN, {}}, {point, 0, {}}, {point, MOUSEEVENTF_LEFTUP, {}}};
   }
   /** A press at `from`, `steps` moves to `to` and a release there. */
+  /** A touch from `from` to `to` over `steps` frames, lifted there at once. */
+  static PointerScript touchDragScript(POINT from, POINT to, int steps) {
+    return pointerScript(PT_TOUCH, {from}, {to.x - from.x, to.y - from.y}, 0, steps);
+  }
+
   static std::vector<MouseFrame> mouseDrag(POINT from, POINT to, int steps) {
     std::vector<MouseFrame> frames{{from, 0, {}}, {from, MOUSEEVENTF_LEFTDOWN, {}}};
     for (int step = 1; step <= steps; ++step) {
@@ -3273,6 +3659,38 @@ private:
     auto* box = motionBox();
     return box == nullptr ? std::nan("") : box->native().element.Rotation();
   }
+  static std::string frameText(const Frame& frame) {
+    return format("(%.1f, %.1f) %.1fx%.1f", frame.x, frame.y, frame.width, frame.height);
+  }
+  static bool sameFrame(const Frame& a, const Frame& b, double tolerance = 0.75) {
+    return std::abs(a.x - b.x) <= tolerance && std::abs(a.y - b.y) <= tolerance && std::abs(a.width - b.width) <= tolerance &&
+           std::abs(a.height - b.height) <= tolerance;
+  }
+  /** XAML's own bounding box of `view` in the window: its corners through TransformToVisual (the values it ends up with). */
+  static Frame xamlFrameInWindow(WinView& view) {
+    const auto transform = view.native().element.TransformToVisual(nullptr);
+    const auto w = static_cast<float>(view.frame().width);
+    const auto h = static_cast<float>(view.frame().height);
+    float minX = INFINITY, minY = INFINITY, maxX = -INFINITY, maxY = -INFINITY;
+    for (const auto corner : {winrt::Windows::Foundation::Point{0, 0}, {w, 0}, {0, h}, {w, h}}) {
+      const auto point = transform.TransformPoint(corner);
+      minX = std::min(minX, point.X), maxX = std::max(maxX, point.X), minY = std::min(minY, point.Y), maxY = std::max(maxY, point.Y);
+    }
+    return Frame(minX, minY, maxX - minX, maxY - minY);
+  }
+  /** Where `view`'s top-left corner is in the window with no transform of its own: its parent's placement of its layout offset. */
+  static winrt::Windows::Foundation::Point layoutOrigin(WinView& view) {
+    const auto& element = view.native().element;
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    const auto parent = xaml::Media::VisualTreeHelper::GetParent(element).as<xaml::UIElement>();
+    const auto offset = element.ActualOffset();
+    return parent.TransformToVisual(nullptr).TransformPoint({offset.x, offset.y});
+  }
+  /** The frame in the window of a `width` x `height` box at `origin` (untransformed), scaled by `scale` around its center and moved by `x`, `y`. */
+  static Frame movedFrame(winrt::Windows::Foundation::Point origin, double width, double height, double x, double y, double scale) {
+    return Frame(origin.X + x + width / 2 * (1 - scale), origin.Y + y + height / 2 * (1 - scale), width * scale, height * scale);
+  }
+
   static std::string animationCounts(const HybridAnimator::Stats& before) {
     const auto now = HybridAnimator::stats();
     return format("runs %zu -> %zu, completed %zu -> %zu, held %zu -> %zu", before.started, now.started, before.completed, now.completed, before.active,
@@ -3436,6 +3854,27 @@ private:
       const bool model = box != nullptr && box->getTranslation().x == 160 && box->getScale().x == 1.25;
       // The spring overshoots: mid-way is anywhere off both ends.
       const bool midway = held.x > 0.5 && std::abs(held.x - 160) > 0.5 && held.x < 240 && heldScale > 1.001 && std::abs(heldScale - 1.25) > 0.001;
+      if (box != nullptr && !box->children().empty()) {
+        // getFrameInWindow reports where the box is on screen, held mid-way, not where it ends up; its label (not
+        // animated itself) moves with it.
+        const auto origin = layoutOrigin(*box);
+        const double width = box->frame().width;
+        const double height = box->frame().height;
+        const auto reported = box->getFrameInWindow();
+        const auto expected = movedFrame(origin, width, height, held.x, held.y, heldScale);
+        const auto end = movedFrame(origin, width, height, 160, 0, 1.25);
+        auto& label = *box->children().front();
+        const auto labelReported = label.getFrameInWindow();
+        const double labelX = origin.X + held.x + width / 2 + (label.frame().x - width / 2) * heldScale;
+        const double labelY = origin.Y + held.y + height / 2 + (label.frame().y - height / 2) * heldScale;
+        const bool labelThere = std::abs(labelReported.x - labelX) <= 0.75 && std::abs(labelReported.y - labelY) <= 0.75 &&
+                                std::abs(labelReported.width - label.frame().width * heldScale) <= 0.75;
+        record("motion: getFrameInWindow() mid-animation is where the view is on screen, and its children's move with it",
+               midway && sameFrame(reported, expected) && !sameFrame(reported, end, 5) && labelThere,
+               format("held at x %.1f, scale %.3f: the box reports %s, on screen %s, where it ends up %s; its label reports %s, on screen at (%.1f, %.1f)",
+                      held.x, heldScale, frameText(reported).c_str(), frameText(expected).c_str(), frameText(end).c_str(), frameText(labelReported).c_str(), labelX,
+                      labelY));
+      }
       afterMs(300, [this, done, before, sprung, paused, holding, model, midway, held, heldScale] {
         // Still where it was after a while.
         const bool stayed = std::abs(shownTranslation().x - held.x) < 0.01 && std::abs(shownScale() - heldScale) < 0.0001;
@@ -3450,6 +3889,15 @@ private:
                  resumed && met && closeTo(shownTranslation().x, 160) && closeTo(shownScale() * 100, 125),
                  format("resumed %s, shown at x %.1f, scale %.3f, ", resumed ? "yes" : "no", shownTranslation().x, shownScale()) + animationCounts(before) +
                      waited(met));
+          if (auto* box = motionBox()) {
+            // At rest, moved and scaled: the bounding box XAML gives for its transforms.
+            const auto reported = box->getFrameInWindow();
+            const auto xaml = xamlFrameInWindow(*box);
+            const auto expected = movedFrame(layoutOrigin(*box), box->frame().width, box->frame().height, 160, 0, 1.25);
+            record("motion: getFrameInWindow() of a moved, scaled view at rest is its bounding box in the window",
+                   met && sameFrame(reported, xaml) && sameFrame(reported, expected),
+                   format("reports %s, XAML's %s, expected %s", frameText(reported).c_str(), frameText(xaml).c_str(), frameText(expected).c_str()));
+          }
           screenshot(WinContext::isDark() ? L"motion-dark.png" : L"motion-light.png", [this, done] { checkMotionStop(done); });
         });
       });
@@ -3542,7 +3990,36 @@ private:
                pressed && met && model == 45 && closeTo(shownRotation(), 45),
                format("pressed %s, rotation %.1f at once, %.1f shown at the end, ", pressed ? "yes" : "no", model, shownRotation()) + animationCounts(before) +
                    waited(met));
-        checkMotionRemove(done);
+        if (motionBox() == nullptr) {
+          checkMotionRemove(done);
+          return;
+        }
+        // Rotated 45 degrees (and moved and scaled as it is): the bounding box, as wide as the rotated corners reach. The
+        // box is 96x72, so the box is square only at 45 degrees. A run completes once Composition reports its end drawn;
+        // the frame is still read once it is there, for a run that ends by the grace period without that report.
+        const auto side = [] {
+          auto* box = motionBox();
+          return box == nullptr ? std::nan("") : (box->frame().width + box->frame().height) * shownScale() * std::sqrt(0.5);
+        };
+        const auto completed = GetTickCount64();
+        waitUntilFor(500, [side] {
+          auto* box = motionBox();
+          if (box == nullptr) {
+            return false;
+          }
+          const auto reported = box->getFrameInWindow();
+          return std::abs(reported.width - side()) <= 0.75 && std::abs(reported.height - side()) <= 0.75;
+        }, [this, done, met, side, completed](bool square) {
+          if (auto* box = motionBox()) {
+            const auto reported = box->getFrameInWindow();
+            const auto xaml = xamlFrameInWindow(*box);
+            record("motion: getFrameInWindow() of a rotated view is its bounding box in the window",
+                   met && square && sameFrame(reported, xaml),
+                   format("rotation %.1f, scale %.3f: reports %s, XAML's %s, a side of %.1f expected; %llu ms after the run completed", shownRotation(),
+                          shownScale(), frameText(reported).c_str(), frameText(xaml).c_str(), side(), GetTickCount64() - completed));
+          }
+          checkMotionRemove(done);
+        });
       });
     });
   }
@@ -3622,6 +4099,77 @@ private:
                                         : format("not found (0x%08lx) %s", static_cast<unsigned long>(result.status), result.error.c_str()));
                     waitUntil(std::move(ready), std::move(then));
                   });
+  }
+
+  // ------------------------------------------------------------------------------------------- Tab icons
+  using NavigationTabs = margelo::nitro::navigation::HybridNavigationTabs;
+
+  static std::optional<NavigationTabs::TabItemForTesting> tabItem(const std::string& label) {
+    auto* tabs = dynamic_cast<NavigationTabs*>(findView([](WinView& view) { return std::string_view(view.typeName()) == "NavigationTabs"; }));
+    if (tabs == nullptr) {
+      return std::nullopt;
+    }
+    for (auto& item : tabs->tabItemsForTesting()) {
+      if (item.label == label) {
+        return item;
+      }
+    }
+    return std::nullopt;
+  }
+  static std::string tabItemText(const std::optional<NavigationTabs::TabItemForTesting>& item) {
+    if (!item.has_value()) {
+      return "no such tab";
+    }
+    if (!item->icon) {
+      return "no icon";
+    }
+    return format("an icon %.1fx%.1f points, %dx%d pixels, %s, #%06X", item->width, item->height, item->pixelWidth, item->pixelHeight,
+                  item->tinted ? "in the text color" : "in its own colors", item->color);
+  }
+
+  void checkTabIcons(Done done) {
+    // Counter's tabBarIcon is a bundled 16x16 SVG's loader: once it has loaded, it shows before the title at its size.
+    waitUntil([] { const auto item = tabItem("Counter"); return item.has_value() && item->icon && item->width > 0; }, [this, done](bool met) {
+      const auto counter = tabItem("Counter");
+      const auto gallery = tabItem("Gallery");
+      record("tabs: a tab's tabBarImage (a bundled image's loader) shows before its title, at its size in points, a full-color one in its own colors; a "
+             "tab without one shows none",
+             met && counter->icon && closeTo(counter->width, 16) && closeTo(counter->height, 16) && counter->pixelWidth >= 16 && !counter->tinted && gallery.has_value() &&
+                 !gallery->icon,
+             "Counter: " + tabItemText(counter) + "; Gallery: " + tabItemText(gallery) + waited(met));
+      screenshot(WinContext::isDark() ? L"tab-icons-dark.png" : L"tab-icons-light.png", [this, done] {
+        // Stack's is a decoded image set from JS (the 384x176 logo): fitted to 16 points, its aspect kept; then taken away.
+        const auto error = actInJs("stackTabIcon", {1});
+        waitUntil([] { const auto item = tabItem("Stack"); return item.has_value() && item->icon && item->width > 0; }, [this, done, error](bool met) {
+          const auto stack = tabItem("Stack");
+          const bool fitted = stack.has_value() && stack->icon && closeTo(stack->width, 16) && std::abs(stack->height - 16.0 * 176 / 384) <= 0.6;
+          record("tabs: a decoded Image as tabBarImage shows, fitted to 16 points with its aspect kept", error.empty() && met && fitted,
+                 (error.empty() ? "" : error + "; ") + "Stack: " + tabItemText(stack) + waited(met));
+          // A one-color (template-style) black icon: drawn in the theme's text color, as iOS tints a template image, so it
+          // shows on a dark tab bar too.
+          const auto oneColor = actInJs("stackTabIcon", {2});
+          waitUntil([] { const auto item = tabItem("Stack"); return item.has_value() && item->icon && item->tinted && closeTo(item->height, 16); }, [this, done, oneColor](bool met) {
+            const auto stack = tabItem("Stack");
+            // The theme's TextFillColorPrimary, read from the app's theme resources: white in dark, black (at 0xE4) in light.
+            const uint32_t expected = WinContext::isDark() ? 0xFFFFFFu : 0x000000u;
+            const bool fromTheme = stack.has_value() && stack->textColorFromTheme && (stack->textColor & 0xFFFFFFu) == expected;
+            record("tabs: a one-color tabBarImage is drawn in the theme's text color", oneColor.empty() && met && stack.has_value() && stack->color == expected && fromTheme,
+                   (oneColor.empty() ? "" : oneColor + "; ") + "Stack: " + tabItemText(stack) +
+                       format(" (the text color #%06X; the theme's TextFillColorPrimary #%08X, %s)", expected, stack.has_value() ? stack->textColor : 0,
+                              stack.has_value() && stack->textColorFromTheme ? "from the theme resources" : "NOT found in the theme resources") +
+                       waited(met));
+            screenshot(WinContext::isDark() ? L"tab-icon-one-color-dark.png" : L"tab-icon-one-color-light.png", [this, done] {
+              const auto cleared = actInJs("stackTabIcon", {0});
+              waitUntil([] { const auto item = tabItem("Stack"); return item.has_value() && !item->icon; }, [this, done, cleared](bool met) {
+                record("tabs: taking tabBarImage away takes the icon away", cleared.empty() && met,
+                       (cleared.empty() ? "" : cleared + "; ") + "Stack: " + tabItemText(tabItem("Stack")) + waited(met));
+                done();
+              });
+            });
+          });
+        });
+      });
+    });
   }
 
   // ------------------------------------------------------------------------------------------- Stack
@@ -4148,6 +4696,166 @@ private:
     });
   }
 
+  /**
+   The small sheet allows the detents 0.4 and 1 and opens at 0.4: a touch drag of its grabber strip moves it between
+   them, the nearest one to where it is let go of; a flick down from the lowest one dismisses it.
+   */
+  void checkStackSheetDetents(Done done) {
+    stackHome([this, done](bool home) {
+      actAndWait("stackSmallSheet", {}, [] { return routes() == "StackHome,SmallSheet" && SheetHost::openCount() == 1 && stackSettled(); },
+                 [this, done, home](bool open, std::string error) {
+                   auto sheet = SheetHost::topmostOf(AppHost::rootView()->native().element);
+                   if (!home || !open || sheet == nullptr) {
+                     record("stack: a drag of a sheet's grabber strip moves it between its detents", false, "the small sheet did not open: " + stackState() + error);
+                     done();
+                     return;
+                   }
+                   const auto sheetHeight = [sheet] { return sheet->sheetElement().Height(); };
+                   const double low = sheet->heightFor(0.4);
+                   const double high = sheet->heightFor(1);
+                   const auto handle = sheet->dragHandle();
+                   const bool opened = std::abs(sheetHeight() - low) < 0.5 && sheet->currentDetent() == 0.4 && handle.ActualHeight() == 20;
+                   const double contentLow = sheet->contentSize().second;
+                   // Points on the strip: its middle, and `up` points above it (below it for a negative `up`).
+                   const auto strip = [this, handle](double up) {
+                     return screenPoint(handle, AppHost::rootWindow()->native().hwnd, {static_cast<float>(handle.ActualWidth() / 2), static_cast<float>(10 - up)});
+                   };
+                   const std::string name = "stack: a drag up of a sheet's grabber strip moves it to its higher detent, and its content area grows with it";
+                   screenshot(WinContext::isDark() ? L"sheet-detent-low-dark.png" : L"sheet-detent-low-light.png", [this, done, sheet, sheetHeight, low, high, opened, contentLow, strip, name] {
+                     gestureStep(name, touchDragScript(strip(0), strip(high - low - 40), 12), done, [this, sheet, sheetHeight, low, high, opened, contentLow, strip, name](Done next) {
+                       waitUntil([sheet] { return !sheet->dragging(); }, [this, next, sheet, sheetHeight, low, high, opened, contentLow, strip, name](bool met) {
+                         const double grown = sheet->contentSize().second - contentLow;
+                         record(name, opened && met && sheet->currentDetent() == 1 && std::abs(sheetHeight() - high) < 0.5 && std::abs(grown - (high - low)) < 1,
+                                format("opened at %.1f points (detent 0.4: %.1f) %s; after the drag: detent %.2f, %.1f points (detent 1: %.1f), the content area %.1f points taller",
+                                       low, sheet->heightFor(0.4), opened ? "with a 20-point strip" : "not as expected", sheet->currentDetent().value_or(NAN), sheetHeight(), high, grown) +
+                                    waited(met));
+                         screenshot(WinContext::isDark() ? L"sheet-detent-high-dark.png" : L"sheet-detent-high-light.png", [this, next, sheet, sheetHeight, low, high, strip] {
+                           // A short drag down goes back up to where it was; one down to about the lower detent's height stays there.
+                           const std::string back = "stack: a short drag down of a sheet goes back to its detent, and one to about the lower detent moves it there";
+                           gestureStep(back, touchDragScript(strip(0), strip(-30), 6), next, [this, sheet, sheetHeight, low, high, strip, back](Done next) {
+                             waitUntil([sheet] { return !sheet->dragging(); }, [this, next, sheet, sheetHeight, low, high, strip, back](bool met) {
+                               const bool stayed = met && sheet->currentDetent() == 1 && std::abs(sheetHeight() - high) < 0.5;
+                               const double afterShort = sheetHeight();
+                               // Let go about 30 points above the lower detent, its speed downward: it settles there, nearest to where
+                               // its speed carries it (not let go of exactly at the detent, where a threshold would decide).
+                               gestureStep(back, touchDragScript(strip(0), strip(-(high - low - 30)), 12), next, [this, sheet, sheetHeight, low, high, strip, back, stayed, afterShort](Done next) {
+                                 waitUntil([sheet] { return !sheet->dragging(); }, [this, next, sheet, sheetHeight, low, high, strip, back, stayed, afterShort](bool met) {
+                                   record(back, stayed && met && sheet->currentDetent() == 0.4 && std::abs(sheetHeight() - low) < 0.5,
+                                          format("after 30 points down: %.1f points; after the long drag: detent %.2f, %.1f points (detent 0.4: %.1f)", afterShort,
+                                                 sheet->currentDetent().value_or(NAN), sheetHeight(), low) +
+                                              waited(met));
+                                   checkSheetDetentsOtherWays(sheet, low, high, strip, next);
+                                 });
+                               });
+                             });
+                           });
+                         });
+                       });
+                     });
+                   });
+                 });
+    });
+  }
+
+  /**
+   The small sheet at its lower detent: a drag of its header's empty part moves it as the grabber strip does; the
+   keyboard (Up and Down on the strip's Resize button) and UI Automation (Invoke on it, from the highest detent back to
+   the lowest) move it between its detents; then a flick down dismisses it, sliding out from where the finger left it.
+   */
+  void checkSheetDetentsOtherWays(std::shared_ptr<SheetHost> sheet, double low, double high, std::function<POINT(double)> strip, Done done) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    const auto handle = sheet->dragHandle();
+    // The header's middle row, three quarters across (clear of its title and its Close button at the right).
+    const HWND window = AppHost::rootWindow()->native().hwnd;
+    const auto across = static_cast<float>(handle.ActualWidth() * 0.7);
+    const POINT headerFrom = screenPoint(handle, window, {across, 20 + 24});
+    const POINT headerTo = screenPoint(handle, window, {across, static_cast<float>(20 + 24 - (high - low - 40))});
+    const std::string header = "stack: a drag of a sheet's header (its empty part) moves it between its detents, as its grabber strip does";
+    gestureStep(header, touchDragScript(headerFrom, headerTo, 12), done, [this, sheet, low, high, strip, header](Done next) {
+      waitUntil([sheet] { return !sheet->dragging() && sheet->currentDetent() == 1; }, [this, next, sheet, low, high, strip, header](bool met) {
+        record(header, met && std::abs(sheet->sheetElement().Height() - high) < 0.5,
+               format("detent %.2f, %.1f points (detent 1: %.1f)", sheet->currentDetent().value_or(NAN), sheet->sheetElement().Height(), high) + waited(met));
+        // The keyboard: Down, Up, Down on the Resize button.
+        auto resize = xaml::Media::VisualTreeHelper::GetChildrenCount(sheet->dragHandle()) > 0
+                          ? xaml::Media::VisualTreeHelper::GetChild(sheet->dragHandle(), 0).try_as<xaml::Controls::Button>()
+                          : nullptr;
+        bringToFront();
+        const bool focused = resize != nullptr && resize.IsTabStop() && resize.Focus(xaml::FocusState::Keyboard);
+        auto seen = std::make_shared<std::vector<double>>();
+        const auto key = [this, sheet, seen](UINT vk, double expected, std::function<void(bool)> then) {
+          postKey(inputSite(AppHost::rootWindow()->native().hwnd), vk);
+          waitUntil([sheet, expected] { return !sheet->dragging() && sheet->currentDetent() == expected; }, [sheet, seen, then](bool met) {
+            seen->push_back(sheet->currentDetent().value_or(NAN));
+            then(met);
+          });
+        };
+        key(VK_DOWN, 0.4, [this, next, sheet, low, high, strip, focused, seen, key](bool down) {
+          key(VK_UP, 1, [this, next, sheet, low, high, strip, focused, seen, key, down](bool up) {
+            key(VK_DOWN, 0.4, [this, next, sheet, low, high, strip, focused, seen, down, up](bool downAgain) {
+              record("stack: Up and Down on a sheet's Resize button (its grabber strip, in the tab order) move it a detent up and down",
+                     focused && down && up && downAgain && std::abs(sheet->sheetElement().Height() - low) < 0.5,
+                     format("the button %s; detents after Down, Up, Down: %s", focused ? "focused" : "NOT focused", joined(*seen).c_str()));
+              checkSheetDetentsUia(sheet, strip, next);
+            });
+          });
+        });
+      });
+    });
+  }
+
+  static std::string joined(const std::vector<double>& values) {
+    std::string text;
+    for (const double value : values) {
+      text += (text.empty() ? "" : ", ") + format("%.2f", value);
+    }
+    return text;
+  }
+
+  void checkSheetDetentsUia(std::shared_ptr<SheetHost> sheet, std::function<POINT(double)> strip, Done done) {
+    runUia(
+        AppHost::rootWindow()->native().hwnd,
+        [this, sheet](IUIAutomation& automation, IUIAutomationElement& root) -> UiaOutcome {
+          VARIANT name{};
+          name.vt = VT_BSTR;
+          name.bstrVal = SysAllocString(L"Sheet size");
+          const auto found = findAll(automation, root, UIA_NamePropertyId, name);
+          if (found.empty()) {
+            return {false, "no \"Sheet size\" element"};
+          }
+          std::string detail;
+          bool ok = true;
+          for (const double expected : {1.0, 0.4}) {
+            winrt::com_ptr<IUIAutomationInvokePattern> invoke;
+            HRESULT invoked = E_NOINTERFACE;
+            if (SUCCEEDED(found.front()->GetCurrentPatternAs(UIA_InvokePatternId, __uuidof(IUIAutomationInvokePattern), invoke.put_void())) && invoke != nullptr) {
+              invoked = invoke->Invoke();
+            }
+            const bool moved = stepOnUIThread([this, sheet, expected](std::function<void(bool)> then) {
+              waitUntil([sheet, expected] { return !sheet->dragging() && sheet->currentDetent() == expected; }, then);
+            });
+            ok = ok && invoked == S_OK && moved;
+            detail += format("Invoke 0x%08lx -> %s; ", static_cast<unsigned long>(invoked), moved ? format("detent %.2f", expected).c_str() : "NOT moved");
+          }
+          return {ok, detail};
+        },
+        [this, sheet, strip, done](UiaOutcome outcome) {
+          record("stack: Invoke on a sheet's \"Sheet size\" button through UI Automation moves it a detent up, from the highest back to the lowest",
+                 outcome.ok, outcome.detail);
+          // A flick: 60 points down in 3 frames, let go at once, which its speed carries below 0.6 of the lowest detent's
+          // height: it asks to dismiss and the stack pops it, the sheet sliding out from where the finger left it (moved
+          // down whole below the detent, not back up first). Short, so the touch stays clear of the window's bottom edge
+          // (which a taskbar can cover).
+          const std::string dismiss = "stack: a flick down of a sheet at its lowest detent dismisses it, sliding out from where the finger left it";
+          gestureStep(dismiss, touchDragScript(strip(0), strip(-60), 3), done, [this, sheet, dismiss](Done next) {
+            waitUntil(atHome, [this, next, sheet, dismiss](bool met) {
+              record(dismiss, met && sheet->closingFrom() > 30 && sheet->closingFrom() < 70,
+                     format("it slid out from %.1f points down; ", sheet->closingFrom()) + stackState() + waited(met));
+              next();
+            });
+          });
+        });
+  }
+
   void checkStackSheetLightDismiss(Done done) {
     stackHome([this, done](bool home) {
       actAndWait("stackSmallSheet", {}, [] { return routes() == "StackHome,SmallSheet" && SheetHost::openCount() == 1 && stackSettled(); },
@@ -4169,6 +4877,115 @@ private:
                      });
                    });
                  });
+    });
+  }
+
+  /**
+   A sheet's options set again while it is open, as iOS does it: a new initial detent does not move it (the initial one
+   applies when it is presented), and new detents that leave out the one it is at put it at the lowest of them.
+   */
+  void checkSheetOptionsWhileOpen(Done done) {
+    using margelo::nitro::renderer::SheetOptions;
+    const std::string name = "sheet: options set again while it is open keep its detent; new detents without it put it at the lowest, as on iOS";
+    auto sheet = SheetHost::create(AppHost::rootView()->native().element);
+    if (sheet == nullptr) {
+      record(name, false, "no window to show a sheet in");
+      done();
+      return;
+    }
+    SheetOptions options;
+    options.detent = 0.4;
+    options.detents = {0.4, 1};
+    sheet->setOptions(options);
+    winrt::Microsoft::UI::Xaml::Controls::Grid content;
+    sheet->show(content, [](double, double) {}, false, [] {});
+    waitUntil([sheet] { return sheet->isOpen() && SheetHost::transitionCount() == 0; }, [this, done, name, sheet, options](bool open) {
+      const auto at = [sheet] { return format("detent %.2f, %.1f points", sheet->currentDetent().value_or(NAN), sheet->sheetElement().Height()); };
+      const std::string opened = at();
+      auto other = options;
+      other.detent = 1;
+      sheet->setOptions(other);
+      const bool kept = sheet->currentDetent() == 0.4 && std::abs(sheet->sheetElement().Height() - sheet->heightFor(0.4)) < 0.5;
+      const std::string afterInitial = at();
+      auto fewer = other;
+      fewer.detents = {0.6, 1};
+      sheet->setOptions(fewer);
+      const bool lowest = sheet->currentDetent() == 0.6 && std::abs(sheet->sheetElement().Height() - sheet->heightFor(0.6)) < 0.5;
+      record(name, open && kept && lowest,
+             "opened at " + opened + "; a new initial detent 1: " + afterInitial + "; detents 0.6 and 1: " + at() + waited(open));
+      checkSheetOptionsMidDrag(sheet, fewer, done);
+    });
+  }
+
+  /**
+   New detents set while the sheet is dragged below its lowest one, where the whole sheet moves down under the finger:
+   the drag ends, and the sheet goes back up, at the new lowest detent.
+   */
+  void checkSheetOptionsMidDrag(std::shared_ptr<SheetHost> sheet, margelo::nitro::renderer::SheetOptions options, Done done) {
+    const std::string name = "sheet: new detents set mid-drag, with the sheet dragged below its lowest detent, end the drag and put the whole sheet back up";
+    // 8 frames down 80 points, then held 15 frames: the detents change while it is held.
+    struct Seen {
+      bool changed = false;
+      bool dragging = false;
+      double movedDown = 0;
+      bool draggingAfter = true;
+      double movedAfter = -1;
+      double height = 0;
+      int firstDragging = -1;
+      int lastDragging = -1;
+    };
+    auto seen = std::make_shared<Seen>();
+    auto next = options;
+    next.detents = {0.5, 1};
+    // Once the sheet is laid out at the last options' lowest detent (its handle moved up with it), and not settling.
+    const double lowest = sheet->heightFor(options.detents.front());
+    waitUntil([sheet, lowest] { return !sheet->dragging() && std::abs(sheet->sheetElement().ActualHeight() - lowest) < 0.5; }, [this, done, name, sheet, seen, next](bool) {
+      const auto handle = sheet->dragHandle();
+      const HWND window = AppHost::rootWindow()->native().hwnd;
+      const POINT from = screenPoint(handle, window, {static_cast<float>(handle.ActualWidth() / 2), 10.0f});
+      const POINT to = screenPoint(handle, window, {static_cast<float>(handle.ActualWidth() / 2), 90.0f});
+      const std::string under = hitAt(handle, static_cast<float>(handle.ActualWidth() / 2), 10.0f);
+      inject(
+          pointerScript(PT_TOUCH, {from}, {to.x - from.x, to.y - from.y}, 0, 8, false, 15),
+          [this, done, name, sheet, seen, under](Injection injection) {
+            const auto finish = [sheet, done] {
+              // The completion holds the sheet until it ran: nothing else here does.
+              sheet->close(false, [sheet, done] { done(); });
+            };
+            if (injection.outcome == Injection::Outcome::Covered && !seen->changed) {
+              skip(name, injection.detail);
+              finish();
+              return;
+            }
+            record(name,
+                   injection.outcome == Injection::Outcome::Injected && seen->changed && seen->dragging && seen->movedDown > 40 && !seen->draggingAfter &&
+                       seen->movedAfter == 0 && sheet->currentDetent() == 0.5 && std::abs(seen->height - sheet->heightFor(0.5)) < 0.5 &&
+                       sheet->sheetElement().Translation().y == 0,
+                   format("held %.1f points below the lowest detent (%s); after detents 0.5 and 1: %s, %.1f points down, detent %.2f, %.1f points high "
+                          "(detent 0.5: %.1f); once let go: %.1f down",
+                          seen->movedDown, seen->dragging ? "dragging" : "NOT dragging", seen->draggingAfter ? "still dragging" : "not dragging",
+                          seen->movedAfter, sheet->currentDetent().value_or(NAN), seen->height, sheet->heightFor(0.5),
+                          sheet->sheetElement().Translation().y) +
+                       (seen->dragging ? "" : format("; dragging from frame %d to %d; under the press:", seen->firstDragging, seen->lastDragging) + under) +
+                       (injection.detail.empty() ? "" : "; " + injection.detail));
+            finish();
+          },
+          [sheet, seen, next](size_t sent) {
+            if (!seen->changed && sheet->dragging()) {
+              seen->firstDragging = seen->firstDragging < 0 ? static_cast<int>(sent) : seen->firstDragging;
+              seen->lastDragging = static_cast<int>(sent);
+            }
+            if (seen->changed || sent < 12) {
+              return;
+            }
+            seen->changed = true;
+            seen->dragging = sheet->dragging();
+            seen->movedDown = sheet->sheetElement().Translation().y;
+            sheet->setOptions(next);
+            seen->draggingAfter = sheet->dragging();
+            seen->movedAfter = sheet->sheetElement().Translation().y;
+            seen->height = sheet->sheetElement().Height();
+          });
     });
   }
 
@@ -5615,6 +6432,7 @@ private:
     HybridAnimator::overrideAnimationsEnabled(true);
     actInJs("splitPrefersCollapsed", {0});
     actInJs("splitDisplayMode", {0});
+    actInJs("splitBehavior", {0});
     actInJs("splitHideInspector", {});
     resizeTo(_splitWide.width, _splitWide.height, [this, then = std::move(then)](bool) {
       actInJs("splitShowSidebar", {});
@@ -5778,6 +6596,279 @@ private:
                                     done();
                                   });
                      });
+        });
+      });
+    });
+  }
+
+  /** The topmost elements XAML hit-tests at `fx`, `fy` of the view, for a detail. */
+  static std::string hitAt(WinView& view, double fx, double fy) {
+    return hitAt(view.native().element, static_cast<float>(view.frame().width * fx), static_cast<float>(view.frame().height * fy));
+  }
+
+  /** The topmost elements XAML hit-tests at `x`, `y` points into `element`, for a detail. */
+  static std::string hitAt(const winrt::Microsoft::UI::Xaml::UIElement& element, float x, float y) {
+    namespace mux = winrt::Microsoft::UI::Xaml;
+    const auto root = element.XamlRoot() == nullptr ? nullptr : element.XamlRoot().Content();
+    if (root == nullptr) {
+      return " no root";
+    }
+    const auto point = element.TransformToVisual(nullptr).TransformPoint({x, y});
+    std::string text = " hit:";
+    int count = 0;
+    for (const auto& hit : mux::Media::VisualTreeHelper::FindElementsInHostCoordinates(point, root)) {
+      if (++count > 4) {
+        break;
+      }
+      const auto framework = hit.try_as<mux::FrameworkElement>();
+      text += " " + winrt::to_string(winrt::get_class_name(hit)) + (framework != nullptr && !framework.Name().empty() ? "#" + winrt::to_string(framework.Name()) : "");
+    }
+    return text + ";";
+  }
+
+  static std::string overlayState() {
+    auto* split = splitView();
+    if (split == nullptr) {
+      return "no split";
+    }
+    return format("sidebar %.0f %s, detail %.0f moved %.0f, scrim %s, reported %s; ", split->sidebarWidth(), split->sidebarAboveDetail() ? "above the detail" : "beside it",
+                  split->detailWidth(), split->detailShift(), split->scrimShown() ? "shown" : "hidden", probeString("split.displayMode").c_str());
+  }
+
+  /**
+   displayMode "sidebarOverDetail" shows the sidebar over the detail, which keeps the split's width under a scrim, and a
+   tap on the scrim hides the sidebar. The displace behavior moves the detail over by the sidebar's width instead of
+   narrowing it, overlay puts the sidebar over it again, and tile back beside it.
+   */
+  void checkSplitOverlay(Done done) {
+    splitStart([this, done](bool ready) {
+      auto* split = splitView();
+      const double width = split == nullptr ? 0 : split->frame().width;
+      const double beside = split == nullptr ? 0 : split->detailWidth();
+      const bool dark = WinContext::isDark();
+      screenshot(dark ? L"split-beside-dark.png" : L"split-beside-light.png", [this, done, ready, width, beside, dark] {
+        actAndWait("splitDisplayMode", {3}, [] { return splitView() != nullptr && splitView()->sidebarAboveDetail() && probeString("split.displayMode") == "sidebarOverDetail"; },
+                   [this, done, ready, width, beside, dark](bool met, std::string error) {
+          auto* split = splitView();
+          record("split: displayMode=\"sidebarOverDetail\" shows the sidebar over the detail, which keeps the split's width under a scrim, and reports sidebarOverDetail",
+                 ready && met && split != nullptr && std::abs(split->detailWidth() - width) <= 1 && std::abs(split->sidebarWidth() - 224) <= 1 && split->scrimShown() &&
+                     split->detailShift() == 0,
+                 format("split %.0f wide, the detail %.0f beside the sidebar; ", width, beside) + overlayState() + error);
+          screenshot(dark ? L"split-over-dark.png" : L"split-over-light.png", [this, done, width, beside, dark] {
+            checkSplitOverlayNewDetail([this, done, width, beside, dark] {
+              checkSplitOverlayKeyboard([this, done, width, beside, dark] {
+                checkSplitOverlayTap(width, beside, dark, [this, done] { checkSplitOverlayPopAndMount(done); });
+              });
+            });
+          });
+        });
+      });
+    });
+  }
+
+  /** A new detail screen, opened from the sidebar, hides a sidebar over the detail (as iOS's split does); then it shows again. */
+  void checkSplitOverlayNewDetail(Done done) {
+    actAndWait("splitShowDetail", {2}, [] {
+      auto* split = splitView();
+      return split != nullptr && probeString("split.routes") == "Library,Item 2" && splitTopPlaced() && split->sidebarWidth() == 0 &&
+             probeString("split.displayMode") == "detailOnly";
+    },
+               [this, done](bool met, std::string error) {
+      auto* split = splitView();
+      record("split: a detail screen opened from a sidebar over the detail takes its place: the sidebar hides, and detailOnly is reported, as on iOS",
+             met && split != nullptr && !split->scrimShown(), overlayState() + "; routes " + probeString("split.routes") + error + waited(met));
+      actAndWait("splitShowDetail", {1}, [] { return probeString("split.routes") == "Library,Item 1" && splitTopPlaced(); }, [this, done](bool, std::string) {
+        actAndWait("splitShowSidebar", {}, [] {
+          auto* split = splitView();
+          return split != nullptr && split->sidebarAboveDetail() && split->scrimShown() && probeString("split.displayMode") == "sidebarOverDetail";
+        },
+                   [this, done](bool shown, std::string error) {
+          record("split: the sidebar over the detail shows again after a new detail hid it", shown, overlayState() + error);
+          done();
+        });
+      });
+    });
+  }
+
+  /**
+   A sidebar over the detail stays over it when a pop from JS shows the screen under the top one (UIKit's pop leaves the
+   primary column alone), and takes focus when it comes over the detail without being shown: on expanding from
+   collapsed with sidebarOverDetail, and when the split is mounted in that mode.
+   */
+  void checkSplitOverlayPopAndMount(Done done) {
+    splitStart([this, done](bool ready) {
+      actAndWait("splitDisplayMode", {3}, [] { return splitView() != nullptr && splitView()->sidebarAboveDetail(); }, [this, done, ready](bool over, std::string overError) {
+        // Pushed in the detail: the sidebar gives way. Shown again, then popped from JS: it stays.
+        actAndWait("splitPush", {}, [] { return splitView() != nullptr && !splitView()->sidebarAboveDetail() && [] { const auto routes = probeString("split.routes"); return std::count(routes.begin(), routes.end(), ',') == 2; }(); },
+                   [this, done, ready, over, overError](bool pushed, std::string pushError) {
+          actAndWait("splitShowSidebar", {}, [] { return splitView() != nullptr && splitView()->sidebarAboveDetail(); }, [this, done, ready, over, overError, pushed, pushError](bool shown, std::string) {
+            actAndWait("splitPop", {}, [] { return probeString("split.routes") == "Library,Item 1" && SheetHost::transitionCount() == 0; },
+                       [this, done, ready, over, overError, pushed, pushError, shown](bool popped, std::string popError) {
+              // A frame for anything the pop set off.
+              afterFrames(2, [this, done, ready, over, overError, pushed, pushError, shown, popped, popError] {
+                const bool stayed = splitView() != nullptr && splitView()->sidebarAboveDetail() && probeString("split.displayMode") == "sidebarOverDetail";
+                record("split: a pop from JS leaves a sidebar over the detail where it is, as UIKit's pop does",
+                       ready && over && pushed && shown && popped && stayed,
+                       format("pushed %s (the sidebar gave way), shown again %s, popped %s; ", pushed ? "yes" : "no", shown ? "yes" : "no", popped ? "yes" : "no") +
+                           overlayState() + "routes " + probeString("split.routes") + overError + pushError + popError);
+                checkSplitOverlayExpandFocus(done);
+              });
+            });
+          });
+        });
+      });
+    });
+  }
+
+  void checkSplitOverlayExpandFocus(Done done) {
+    const std::string name = "split: a sidebar over the detail takes focus when expanding from collapsed brings it over";
+    // Focus in the detail first, so where it goes is the split's doing.
+    if (auto* split = splitView()) {
+      if (auto toggle = splitRoot().FindName(L"Toggle").try_as<winrt::Microsoft::UI::Xaml::Controls::Control>()) {
+        toggle.Focus(winrt::Microsoft::UI::Xaml::FocusState::Programmatic);
+      }
+    }
+    actAndWait("splitPrefersCollapsed", {1}, [] { return splitView() != nullptr && splitView()->getIsCollapsed(); }, [this, done, name](bool collapsed, std::string collapseError) {
+      actAndWait("splitPrefersCollapsed", {0}, [] { return splitView() != nullptr && !splitView()->getIsCollapsed() && splitView()->sidebarAboveDetail(); },
+                 [this, done, name, collapsed, collapseError](bool expanded, std::string expandError) {
+        waitUntil([] { return splitFocusIn(L"Sidebar"); }, [this, done, name, collapsed, collapseError, expanded, expandError](bool focused) {
+          record(name, collapsed && expanded && focused,
+                 format("collapsed %s, expanded with the sidebar over %s; ", collapsed ? "yes" : "no", expanded ? "yes" : "no") + focusDescription() + "; " + overlayState() +
+                     collapseError + expandError);
+          checkSplitOverlayMountFocus(done);
+        });
+      });
+    });
+  }
+
+  void checkSplitOverlayMountFocus(Done done) {
+    const std::string name = "split: a split mounted with sidebarOverDetail puts focus in its sidebar, and reports sidebarOverDetail";
+    auto* before = splitView();
+    actAndWait("splitRemount", {}, [before] {
+      return splitView() != nullptr && splitView() != before && splitView()->sidebarAboveDetail() && probeString("split.displayMode") == "sidebarOverDetail";
+    },
+               [this, done, name](bool mounted, std::string error) {
+      waitUntil([] { return splitFocusIn(L"Sidebar"); }, [this, done, name, mounted, error](bool focused) {
+        record(name, mounted && focused, format("mounted again %s; ", mounted ? "yes" : "no") + focusDescription() + "; " + overlayState() + error);
+        actInJs("splitDisplayMode", {0});
+        waitUntil([] { return splitView() != nullptr && !splitView()->sidebarAboveDetail(); }, [done](bool) { done(); });
+      });
+    });
+  }
+
+  /** Whether keyboard focus is in the split's element named `name` (Sidebar, Detail, Toggle). */
+  static bool splitFocusIn(const wchar_t* name) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
+    auto root = splitRoot();
+    auto part = root == nullptr ? nullptr : root.FindName(name).try_as<xaml::DependencyObject>();
+    auto xamlRoot = root == nullptr ? nullptr : root.XamlRoot();
+    auto focused = xamlRoot == nullptr ? nullptr : xaml::Input::FocusManager::GetFocusedElement(xamlRoot).try_as<xaml::DependencyObject>();
+    for (auto node = focused; part != nullptr && node != nullptr; node = xaml::Media::VisualTreeHelper::GetParent(node)) {
+      if (node == part) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   The keyboard with a sidebar over the detail: focus went into it when it came over; Tab goes round it and never into
+   the dimmed detail (the detail bar's toggle and Back out of the tab order); its header has a "Hide sidebar" button (for
+   the keyboard and UI Automation); and Esc hides it, focus going to the toggle. Then it shows again.
+   */
+  void checkSplitOverlayKeyboard(Done done) {
+    waitUntil([] { return splitFocusIn(L"Sidebar"); }, [this, done](bool focusedIn) {
+      namespace xaml = winrt::Microsoft::UI::Xaml;
+      auto root = splitRoot();
+      auto toggle = root == nullptr ? nullptr : root.FindName(L"Toggle").try_as<xaml::Controls::Button>();
+      auto close = root == nullptr ? nullptr : root.FindName(L"CloseSidebar").try_as<xaml::Controls::Button>();
+      const bool closeShown = close != nullptr && splitNamedShown(L"CloseSidebar") &&
+                              xaml::Automation::AutomationProperties::GetName(close) == L"Hide sidebar";
+      const bool toggleOut = toggle != nullptr && !toggle.IsTabStop();
+      const std::string opened = format("focus %s the sidebar when it came over (%s); its \"Hide sidebar\" button %s; the covered toggle %s the tab order; ",
+                                        focusedIn ? "moved into" : "NOT in", focusDescription().c_str(), closeShown ? "shown" : "NOT shown",
+                                        toggleOut ? "out of" : "STILL in");
+      bringToFront();
+      auto tabs = std::make_shared<std::pair<int, int>>(0, 0);
+      tabAround(tabs, 8, [this, done, opened, focusedIn, closeShown, toggleOut, tabs] {
+        record("split: focus moves into a sidebar shown over the detail, Tab goes round it and not into the dimmed detail, and it has a \"Hide sidebar\" "
+               "button",
+               focusedIn && closeShown && toggleOut && tabs->first == tabs->second,
+               opened + format("%d of %d Tab presses left focus in the sidebar; ", tabs->first, tabs->second) + overlayState());
+        postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_ESCAPE);
+        waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() == 0 && probeString("split.displayMode") == "detailOnly" && splitFocusIn(L"Toggle"); },
+                  [this, done](bool hidden) {
+          record("split: Esc in a sidebar over the detail hides it, and focus goes to the sidebar toggle", hidden,
+                 overlayState() + focusDescription() + waited(hidden));
+          actAndWait("splitShowSidebar", {}, [] {
+            auto* split = splitView();
+            return split != nullptr && split->sidebarAboveDetail() && split->scrimShown() && splitFocusIn(L"Sidebar");
+          },
+                     [done](bool, std::string) { done(); });
+        });
+      });
+    });
+  }
+
+  /** `count` Tab presses, one at a time: in `tabs`, how many left focus in the sidebar, and how many were pressed. */
+  void tabAround(std::shared_ptr<std::pair<int, int>> tabs, int count, std::function<void()> then) {
+    if (count == 0) {
+      then();
+      return;
+    }
+    postKey(inputSite(AppHost::rootWindow()->native().hwnd), VK_TAB);
+    afterMs(150, [this, tabs, count, then = std::move(then)] {
+      ++tabs->second;
+      if (splitFocusIn(L"Sidebar")) {
+        ++tabs->first;
+      }
+      tabAround(tabs, count - 1, then);
+    });
+  }
+
+  void checkSplitOverlayTap(double width, double beside, bool dark, Done done) {
+    // A tap on the scrim, at the detail's right: the sidebar hides, as a tap outside an overlaid sidebar does on iOS.
+    const std::string tap = "split: a tap on the detail under a sidebar over it hides the sidebar";
+    gestureStep(tap, pointerScript(PT_TOUCH, {pointIn(*splitView(), 0.85, 0.5)}, {0, 0}, 2, 0), [this, done, width, beside, dark] { checkSplitDisplace(width, beside, dark, done); },
+                [this, tap](Done next) {
+                  waitUntil([] { return splitView() != nullptr && splitView()->sidebarWidth() == 0 && probeString("split.displayMode") == "detailOnly"; },
+                            [this, next, tap](bool met) {
+                              record(tap, met && !splitView()->scrimShown(), overlayState() + hitAt(*splitView(), 0.85, 0.5) + waited(met));
+                              next();
+                            });
+                });
+  }
+
+  void checkSplitDisplace(double width, double beside, bool dark, Done done) {
+    actInJs("splitShowSidebar", {});
+    actInJs("splitDisplayMode", {0});
+    actAndWait("splitBehavior", {3}, [] {
+      auto* split = splitView();
+      return split != nullptr && split->sidebarAboveDetail() && split->detailShift() > 0 && probeString("split.displayMode") == "sidebarBesideDetail";
+    },
+               [this, done, width, beside, dark](bool met, std::string error) {
+      auto* split = splitView();
+      record("split: splitBehavior=\"displace\" moves the detail over by the sidebar's width (and its divider's) instead of narrowing it, and reports sidebarBesideDetail",
+             met && split != nullptr && std::abs(split->detailWidth() - width) <= 1 && std::abs(split->detailShift() - (split->sidebarWidth() + 1)) <= 0.5,
+             overlayState() + error);
+      screenshot(dark ? L"split-displace-dark.png" : L"split-displace-light.png", [this, done, width, beside] {
+        actAndWait("splitBehavior", {2}, [] {
+          auto* split = splitView();
+          return split != nullptr && split->sidebarAboveDetail() && split->detailShift() == 0 && probeString("split.displayMode") == "sidebarOverDetail";
+        },
+                   [this, done, width, beside](bool overlay, std::string overlayError) {
+          const std::string overlaid = overlayState();
+          actAndWait("splitBehavior", {1}, [] {
+            auto* split = splitView();
+            return split != nullptr && !split->sidebarAboveDetail() && !split->scrimShown() && probeString("split.displayMode") == "sidebarBesideDetail";
+          },
+                     [this, done, width, beside, overlay, overlayError, overlaid](bool tiled, std::string tileError) {
+            auto* split = splitView();
+            record("split: splitBehavior=\"overlay\" puts the sidebar over the detail, and \"tile\" back beside it, the detail narrowed again",
+                   overlay && tiled && split != nullptr && std::abs(split->detailWidth() - beside) <= 1 && split->detailShift() == 0,
+                   "overlay: " + overlaid + overlayError + "tile: " + overlayState() + tileError);
+            splitStart([done](bool) { done(); });
+          });
         });
       });
     });
@@ -5966,7 +7057,7 @@ private:
                           const double offset = scroller == nullptr ? -1 : scroller.VerticalOffset();
                           record("split: a field being edited in the sidebar has focus again once the split collapsed and expanded",
                                  ready && focused && collapsed && met,
-                                 format("focused before %s; while collapsed focus on %s; now ", focused ? "yes" : "no", whileCollapsed.c_str()) + focusDescription() +
+                                 format("focused before %s; while collapsed %s; now ", focused ? "yes" : "no", whileCollapsed.c_str()) + focusDescription() +
                                      "; " + splitState() + waited(met));
                           record("split: the sidebar's scroll offset survives collapsing and expanding", ready && scrolled && collapsed && std::abs(offset - 120) < 1,
                                  format("offset 120 -> %.0f (scrolled %s)", offset, scrolled ? "yes" : "no"));
@@ -8589,6 +9680,20 @@ private:
   }
 
   /** The scene list's view taken out of its parent panel (its ScrollViewer leaves the tree; the list stays), and put back. */
+  /** `then` on the UI thread once `count` frames have begun (CompositionTarget.Rendering), after this one. */
+  static void afterFrames(int count, std::function<void()> then) {
+    namespace media = winrt::Microsoft::UI::Xaml::Media;
+    auto state = std::make_shared<std::pair<winrt::event_token, int>>(winrt::event_token{}, count);
+    state->first = media::CompositionTarget::Rendering([state, then = std::move(then)](auto&&, auto&&) {
+      if (--state->second > 0) {
+        return;
+      }
+      media::CompositionTarget::Rendering(state->first);
+      auto next = then;
+      margelo::nitro::windows::enqueueOnUIThread(std::move(next));
+    });
+  }
+
   struct ListTakenOut {
     winrt::Microsoft::UI::Xaml::Controls::Panel parent{nullptr};
     winrt::Microsoft::UI::Xaml::UIElement element{nullptr};
@@ -8643,6 +9748,10 @@ private:
         ListView::Metrics atOut;
         size_t checksAtOut = 0;
         size_t checksBeforeBack = 0;
+        /** Every list's, for the detail. */
+        size_t allChecksAtOut = 0;
+        size_t allChecksBeforeBack = 0;
+        bool listKept = false;
         ListView::Metrics afterBack;
         ListTakenOut taken;
         winrt::event_token frames{};
@@ -8697,57 +9806,85 @@ private:
           return;
         }
         seen->atOut = list->metrics();
-        seen->checksAtOut = ListView::stats().restChecksInMotion;
+        // This list's own count: another list still settling from an earlier step may run rest checks meanwhile.
+        seen->checksAtOut = seen->atOut.restChecksInMotion;
+        seen->allChecksAtOut = ListView::stats().restChecksInMotion;
         seen->out = seen->taken.takeOut(*list);
         seen->framesSinceStart = -2;
       });
-      bringToFront();
-      const POINT from = pointIn(*list, 0.5, 0.7);
-      // Up by a third of the list over 20 frames, then held still for 60 frames before the lift.
-      const LONG up = pointIn(*list, 0.5, 0.4).y - from.y;
-      auto script = pointerScript(PT_TOUCH, {from}, {0, up}, 0, 20, false, 60);
-      inject(std::move(script), [this, done, name, shown, error, seen](Injection injection) {
-        mux::Media::CompositionTarget::Rendering(seen->frames);
-        if (!injected(name, injection)) {
-          seen->taken.putBack();
-          done();
-          return;
-        }
-        // Out of the tree for as long as a motion takes to end at rest: no rest check may run in it.
-        AppHost::after((ListView::kQuietChecks + 1) * ListView::kRestCheckMs, [this, done, name, shown, error, seen] {
-          seen->checksBeforeBack = ListView::stats().restChecksInMotion;
-          seen->taken.putBack();
-          seen->back = true;
-          waitUntil(
-              [seen] { return seen->scroller.IsLoaded() && listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
-              [this, done, name, shown, error, seen](bool loaded) {
-              // Loaded and laid out: at rest, nothing held, once its handlers and a layout's ViewChanged ran. A motion that
-              // starts once it is back (a layout's ViewChanged, a late tick) ends at rest after its quiet rest checks: the
-              // wait is sized from them, as the other rest checks' waits are.
-              waitUntilFor(
-                  restChecksWithin(ListView::kQuietChecks + 2),
-                  [] {
+      // The ScrollViewer loaded and the list laid out, and a frame drawn, before the drag: a touch sent before its first
+      // Loaded starts no manipulation, so the list would never be taken out.
+      waitUntil([seen] { return seen->scroller.IsLoaded() && listSettled(listOfCount(302)); }, [this, done, name, shown, error, seen](bool ready) {
+        afterFrames(2, [this, done, name, shown, error, seen, ready] {
+          auto* list = listOfCount(302);
+          if (list == nullptr || !ready) {
+            mux::Media::CompositionTarget::Rendering(seen->frames);
+            record(name, false, std::string(list == nullptr ? "no list" : "the list's ScrollViewer did not load") + "; " + error);
+            done();
+            return;
+          }
+          // Its loads and unloads from here on: the taking out and putting back.
+          seen->loaded = 0;
+          seen->unloaded = 0;
+          bringToFront();
+          const POINT from = pointIn(*list, 0.5, 0.7);
+          // Up by a third of the list over 20 frames, then held still for 60 frames before the lift.
+          const LONG up = pointIn(*list, 0.5, 0.4).y - from.y;
+          auto script = pointerScript(PT_TOUCH, {from}, {0, up}, 0, 20, false, 60);
+          inject(std::move(script), [this, done, name, shown, error, seen](Injection injection) {
+            mux::Media::CompositionTarget::Rendering(seen->frames);
+            if (!injected(name, injection)) {
+              seen->taken.putBack();
+              done();
+              return;
+            }
+            // Out of the tree for as long as a motion takes to end at rest: no rest check may run in it.
+            AppHost::after((ListView::kQuietChecks + 1) * ListView::kRestCheckMs, [this, done, name, shown, error, seen] {
+              auto* outList = listOfCount(302);
+              seen->listKept = outList != nullptr;
+              seen->checksBeforeBack = outList == nullptr ? seen->checksAtOut : outList->metrics().restChecksInMotion;
+              seen->allChecksBeforeBack = ListView::stats().restChecksInMotion;
+              seen->taken.putBack();
+              seen->back = true;
+              waitUntil(
+                  [seen] { return seen->scroller.IsLoaded() && listOfCount(302) != nullptr && listSettled(listOfCount(302)); },
+                  [this, done, name, shown, error, seen](bool loaded) {
+                  // Loaded and laid out: at rest, nothing held, once its handlers and a layout's ViewChanged ran. A motion that
+                  // starts once it is back (a layout's ViewChanged, a late tick) ends at rest after its quiet rest checks: the
+                  // wait is sized from them, as the other rest checks' waits are.
+                  waitUntilFor(
+                      restChecksWithin(ListView::kQuietChecks + 2),
+                      [] {
+                        auto* list = listOfCount(302);
+                        return list == nullptr || (!list->metrics().moving && !list->metrics().inputAhead);
+                      },
+                      [this, done, name, shown, error, seen, loaded](bool) {
                     auto* list = listOfCount(302);
-                    return list == nullptr || (!list->metrics().moving && !list->metrics().inputAhead);
-                  },
-                  [this, done, name, shown, error, seen, loaded](bool) {
-                auto* list = listOfCount(302);
-                seen->afterBack = list == nullptr ? ListView::Metrics{} : list->metrics();
-                record(name,
-                       shown && seen->out && seen->atOut.moving && loaded && seen->checksBeforeBack == seen->checksAtOut && !seen->afterBack.moving &&
-                           !seen->afterBack.inputAhead,
-                       format("out of the tree %s, %s; rest checks while out: %zu; back: %s, %s%s; before it went out: %d manipulations started, %d "
-                              "completed, %d releases, %d captures lost; while out: %d started, %d completed, %d releases, %d captures lost; the "
-                              "ScrollViewer unloaded %d times, loaded %d; ",
-                              seen->out ? "after 5 frames of the drag" : "never (no parent panel)", seen->atOut.moving ? "moving" : "not moving",
-                              seen->checksBeforeBack - seen->checksAtOut, loaded ? "loaded" : "not loaded", seen->afterBack.moving ? "moving" : "at rest",
-                              seen->afterBack.inputAhead ? ", an input ahead" : "", seen->started[0], seen->completed[0], seen->released[0],
-                              seen->captureLost[0], seen->started[1], seen->completed[1], seen->released[1], seen->captureLost[1], seen->unloaded,
-                              seen->loaded) +
-                           listState(list) + error + waited(loaded));
-                done();
+                    seen->afterBack = list == nullptr ? ListView::Metrics{} : list->metrics();
+                    record(name,
+                           shown && seen->out && seen->atOut.moving && loaded && seen->listKept && seen->checksBeforeBack == seen->checksAtOut && !seen->afterBack.moving &&
+                               !seen->afterBack.inputAhead,
+                           format("out of the tree %s, %s; %s%s; back: %s, %s%s; before it went out: %d manipulations started, %d "
+                                  "completed, %d releases, %d captures lost; while out: %d started, %d completed, %d releases, %d captures lost; the "
+                                  "ScrollViewer unloaded %d times, loaded %d; ",
+                                  seen->out                 ? "after 5 frames of the drag"
+                                  : seen->started[0] == 0   ? "never (the drag started no manipulation)"
+                                                            : "never (no parent panel)",
+                                  seen->atOut.moving ? "moving" : "not moving",
+                                  seen->out ? format("its rest checks while out: %zu (every list's: %zu)", seen->checksBeforeBack - seen->checksAtOut,
+                                                     seen->allChecksBeforeBack - seen->allChecksAtOut)
+                                                  .c_str()
+                                            : "no rest checks counted (it never went out)",
+                                  seen->listKept ? "" : " (the list was not found while out)", loaded ? "loaded" : "not loaded", seen->afterBack.moving ? "moving" : "at rest",
+                                  seen->afterBack.inputAhead ? ", an input ahead" : "", seen->started[0], seen->completed[0], seen->released[0],
+                                  seen->captureLost[0], seen->started[1], seen->completed[1], seen->released[1], seen->captureLost[1], seen->unloaded,
+                                  seen->loaded) +
+                               listState(list) + error + waited(loaded));
+                    done();
+                      });
                   });
-              });
+            });
+          });
         });
       });
     });

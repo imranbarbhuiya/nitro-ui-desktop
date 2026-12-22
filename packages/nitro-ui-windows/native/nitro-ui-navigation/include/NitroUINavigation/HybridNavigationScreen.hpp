@@ -1,5 +1,6 @@
 #pragma once
 #include <NitroUINavigation/HybridNavigationScreenStub.hpp>
+#include <NitroUIRenderer/HybridImage.hpp>
 #include <NitroUIRenderer/HybridViewController.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 
@@ -52,9 +53,7 @@ public:
   std::optional<TabBarImage> getTabBarImage() override {
     return _tabBarImage;
   }
-  void setTabBarImage(const std::optional<TabBarImage>& image) override {
-    _tabBarImage = image;
-  }
+  void setTabBarImage(const std::optional<TabBarImage>& image) override;
   std::optional<std::string> getTabBarSFSymbol() override {
     return _tabBarSFSymbol;
   }
@@ -89,8 +88,18 @@ public:
   const std::shared_ptr<renderer::HybridViewController>& controller();
   /** The tab title: the title, with the badge in parentheses. */
   std::string tabLabel() const;
+  /** The tab icon's pixels, and their density, once `tabBarImage` is decoded (a loader's image when it has loaded). */
+  struct TabIcon {
+    std::shared_ptr<const renderer::images::Pixels> pixels;
+    double scale = 1;
+  };
+  const std::optional<TabIcon>& tabIcon() const {
+    return _tabIcon;
+  }
   /** The height a modal sheet opens at, as a fraction of the window's: the initial detent, or the large one. */
   std::optional<double> sheetDetent() const;
+  /** The heights a modal sheet can be dragged to, as fractions of the window's: the allowed detents, lowest first. */
+  std::vector<double> sheetDetents() const;
 
 private:
   void metadataChanged();
@@ -103,6 +112,9 @@ private:
   std::optional<double> _headerTintColor;
   std::optional<std::string> _sharedElementId;
   std::optional<TabBarImage> _tabBarImage;
+  std::optional<TabIcon> _tabIcon;
+  /** Moves on with every `tabBarImage`: a loader's image that comes after another was set is not shown. */
+  uint64_t _tabIconRequest = 0;
   std::optional<std::string> _tabBarSFSymbol;
   std::optional<std::string> _tabBarBadge;
   std::optional<std::vector<double>> _sheetAllowedDetents;

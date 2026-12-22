@@ -52,9 +52,7 @@ public:
   SplitBehavior getPreferredSplitBehavior() override {
     return _preferredSplitBehavior;
   }
-  void setPreferredSplitBehavior(SplitBehavior behavior) override {
-    _preferredSplitBehavior = behavior;
-  }
+  void setPreferredSplitBehavior(SplitBehavior behavior) override;
   bool getShowsSidebarToggle() override {
     return _showsSidebarToggle;
   }
@@ -112,6 +110,14 @@ public:
   double sidebarWidth() const;
   double detailWidth() const;
   double inspectorWidth() const;
+  /**
+   Whether the sidebar shows over the detail, or beside it with the detail moved over (`sidebarOverDetail`, or the
+   overlay and displace behaviors); how far the detail is moved over (0 unless displaced); and whether the scrim over the
+   detail that hides the sidebar at a tap shows.
+   */
+  bool sidebarAboveDetail() const;
+  double detailShift() const;
+  bool scrimShown() const;
 
 protected:
   void frameChanged() override;
@@ -119,6 +125,7 @@ protected:
   // The split places its screens itself: in its columns, or the inspector in a sheet.
   void insertChildElement(uint32_t, WinView&) override {}
   void removeChildElement(uint32_t index, WinView& child) override;
+  void themeChanged() override;
 
 private:
   std::vector<std::shared_ptr<HybridNavigationScreen>> screens() const;
@@ -135,9 +142,20 @@ private:
   bool inspectorFits() const;
   void setCollapsed(bool collapsed);
   void setSidebarHidden(bool hidden);
+  /** Whether the sidebar is over the detail, and whether focus is in it: taken before a change, for moveSidebarFocus. */
+  struct SidebarFocus {
+    bool over = false;
+    bool inSidebar = false;
+  };
+  SidebarFocus sidebarFocus() const;
+  /** After a change: focus into a sidebar that came over the detail, or out of one over it that hid with focus in it. */
+  void moveSidebarFocus(const SidebarFocus& before);
   void reportDisplayMode();
   void inspectorClosedByUser();
   void notifyPop(size_t count);
+  /** How the sidebar shows when it shows: beside the detail, over it, or beside it with the detail moved over (not narrowed). */
+  enum class SidebarPlacement { Beside, Over, Displacing };
+  SidebarPlacement sidebarPlacement() const;
   double sidebarColumnWidth() const;
   double inspectorColumnWidth() const;
   double minimumDetail() const;
@@ -164,6 +182,13 @@ private:
   double _width = 0;
   /** Route screens the user popped, until React removes them or asks to restore them. */
   std::vector<std::weak_ptr<HybridNavigationScreen>> _popped;
+  /**
+   The detail column's screens as the last update left them: a top screen not among them (pushed, or shown in their
+   place) hides a sidebar over the detail; a pop, from JS or from Back, shows one of them and leaves it.
+   */
+  std::vector<std::weak_ptr<HybridNavigationScreen>> _shownDetails;
+  /** Whether the screens were placed with the split in the window: the details there on mount are not newly shown. */
+  bool _placedInWindow = false;
   std::shared_ptr<renderer::SheetHost> _inspectorSheet;
   std::shared_ptr<std::map<int, Callback<void(double)>>> _popListeners;
   std::shared_ptr<std::map<int, Callback<void(bool)>>> _collapsedListeners;

@@ -6,6 +6,7 @@
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <mutex>
@@ -36,6 +37,19 @@ constexpr double kTopGap = 24;
 constexpr double kMaxWidth = 720;
 /** The sheet's border (kMarkup's BorderThickness), on every side but the bottom. */
 constexpr double kBorderWidth = 1;
+/** The strip at the top of a sheet with detents to drag between: tall enough to take hold of, the grabber in it or not. */
+constexpr double kDragHandleHeight = 20;
+/** The strip that only shows the grabber: its top margin and its height. */
+constexpr double kGrabberHandleHeight = 11;
+constexpr double kSettleSeconds = 0.25;
+/** A drag let go of below this much of the lowest detent's height asks to dismiss, as does a flick down from it. */
+constexpr double kDismissFraction = 0.6;
+/** How far ahead a drag's speed carries it when let go of, in seconds of that speed. */
+constexpr double kProjectionSeconds = 0.15;
+
+double nowMs() {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 void report() {
   GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
@@ -57,9 +71,24 @@ constexpr wchar_t kMarkup[] = LR"(<Grid xmlns="http://schemas.microsoft.com/winf
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
-    <Border x:Name="Grabber" Width="36" Height="5" CornerRadius="2.5" Margin="0,6,0,0" HorizontalAlignment="Center"
-            Background="{ThemeResource ControlStrongFillColorDefaultBrush}" Visibility="Collapsed"/>
-    <Grid x:Name="Header" Grid.Row="1" Height="48" Padding="16,0,8,0" Visibility="Collapsed">
+    <Grid x:Name="Handle" Height="11" Background="Transparent" Visibility="Collapsed">
+      <Button x:Name="Resize" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" HorizontalContentAlignment="Center"
+              VerticalContentAlignment="Top" Padding="0" MinWidth="0" MinHeight="0" BorderThickness="0" CornerRadius="0"
+              Background="Transparent" IsTabStop="False" IsHitTestVisible="False" AutomationProperties.Name="Sheet size"
+              AutomationProperties.AccessibilityView="Raw">
+        <Button.Resources>
+          <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="Transparent"/>
+          <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="Transparent"/>
+          <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent"/>
+          <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent"/>
+          <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="Transparent"/>
+          <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="Transparent"/>
+        </Button.Resources>
+        <Border x:Name="Grabber" Width="36" Height="5" CornerRadius="2.5" Margin="0,6,0,0" HorizontalAlignment="Center"
+                VerticalAlignment="Top" Background="{ThemeResource ControlStrongFillColorDefaultBrush}" Visibility="Collapsed"/>
+      </Button>
+    </Grid>
+    <Grid x:Name="Header" Grid.Row="1" Height="48" Padding="16,0,8,0" Background="Transparent" Visibility="Collapsed">
       <TextBlock x:Name="Title" VerticalAlignment="Center" Margin="0,0,48,0" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
       <Button x:Name="Close" HorizontalAlignment="Right" VerticalAlignment="Center" Width="36" Height="32" Padding="0"
               Background="Transparent" BorderThickness="0" AutomationProperties.Name="Close">
@@ -122,6 +151,10 @@ SheetHost::SheetHost(controls::Grid host) : _host(std::move(host)) {}
 SheetHost::~SheetHost() {
   // An owner let go of an open sheet (its view controller is gone): take it out of the window, without callbacks.
   _transitionDone = nullptr;
+  if (_settleTimer != nullptr) {
+    _settleTimer.Stop();
+    _settleTimer = nullptr;
+  }
   if (_timer != nullptr) {
     _timer.Stop();
     _timer = nullptr;
@@ -143,7 +176,9 @@ void SheetHost::build() {
   _overlay = mux::Markup::XamlReader::Load(kMarkup).as<controls::Grid>();
   _dim = part<controls::Border>(_overlay, L"Dim");
   _sheet = part<controls::Grid>(_overlay, L"Sheet");
+  _handle = part<controls::Grid>(_overlay, L"Handle");
   _grabber = part<controls::Border>(_overlay, L"Grabber");
+  _resize = part<controls::Button>(_overlay, L"Resize");
   _header = part<controls::Grid>(_overlay, L"Header");
   _title = part<controls::TextBlock>(_overlay, L"Title");
   _closeButton = part<controls::Button>(_overlay, L"Close");
@@ -154,6 +189,37 @@ void SheetHost::build() {
     if (auto self = weak.lock()) {
       args.Handled(true);
       self->requestDismiss();
+    }
+  });
+  // The sheet's top moves it between its detents: the grabber's strip (its Resize button takes no pointer input: the
+  // strip has it), and the header (its empty part and title; not its Close button, which handles its own presses).
+  listenForDrags(_handle, _handleEvents);
+  listenForDrags(_header, _headerEvents);
+  // The keyboard's and UI Automation's way between the detents: the grabber strip's button. Up and Down move a detent
+  // up or down; Enter, Space and Invoke go to the next one up, from the highest back to the lowest (as UIKit's grabber
+  // does for VoiceOver).
+  _resizeClicked = _resize.Click(winrt::auto_revoke, [weak](auto&&, auto&&) {
+    if (auto self = weak.lock()) {
+      try {
+        self->stepDetent(1, true);
+      } catch (...) {
+        report();
+      }
+    }
+  });
+  _resizeKeyDown = _resize.KeyDown(winrt::auto_revoke, [weak](auto&&, mux::Input::KeyRoutedEventArgs const& args) {
+    using winrt::Windows::System::VirtualKey;
+    const auto key = args.Key();
+    if (key != VirtualKey::Up && key != VirtualKey::Down) {
+      return;
+    }
+    if (auto self = weak.lock()) {
+      try {
+        self->stepDetent(key == VirtualKey::Up ? 1 : -1, false);
+        args.Handled(true);
+      } catch (...) {
+        report();
+      }
     }
   });
   _closeClicked = _closeButton.Click(winrt::auto_revoke, [weak](auto&&, auto&&) {
@@ -220,8 +286,11 @@ void SheetHost::layout() {
     transform.ScaleY(scale);
     _overlay.RenderTransform(transform);
   }
-  const double fraction = std::clamp(_options.detent.value_or(1.0), 0.1, 1.0);
-  const double sheetHeight = std::max(std::min(120.0, height), std::min(height - kTopGap, std::round(height * fraction)));
+  // Its detent's height; while a drag moves it, the drag's; while it settles, as tall as it is on its way.
+  // Below the lowest detent a drag moves the whole sheet down (its Translation) at that detent's height.
+  const double sheetHeight = _drag.has_value()    ? std::max(_drag->height, heightFor(_options.detents.front()))
+                             : _settleTimer != nullptr ? _settleHeight
+                                                       : heightFor(_detent.value_or(1.0));
   const double sheetWidth = std::max(0.0, std::min(width, kMaxWidth));
   _sheet.Width(sheetWidth);
   _sheet.Height(std::max(0.0, sheetHeight));
@@ -233,11 +302,27 @@ void SheetHost::layout() {
   _sheet.CornerRadius(mux::CornerRadius{radius, radius, 0, 0});
 }
 
+double SheetHost::heightFor(double fraction) const {
+  const double height = _host.ActualHeight() / WinContext::testScale();
+  return std::max(std::min(120.0, height), std::min(height - kTopGap, std::round(height * std::clamp(fraction, 0.1, 1.0))));
+}
+
+bool SheetHost::draggable() const {
+  return _options.detents.size() >= 2;
+}
+
 void SheetHost::applyOptions() {
   if (_overlay == nullptr) {
     return;
   }
+  const bool canDrag = draggable();
+  _handle.Visibility(_options.grabberVisible || canDrag ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  _handle.Height(canDrag ? kDragHandleHeight : kGrabberHandleHeight);
   _grabber.Visibility(_options.grabberVisible ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+  _resize.IsTabStop(canDrag);
+  mux::Automation::AutomationProperties::SetAccessibilityView(_resize, canDrag ? mux::Automation::Peers::AccessibilityView::Content
+                                                                              : mux::Automation::Peers::AccessibilityView::Raw);
+  updateResizeStatus();
   _header.Visibility(_options.headerShown ? mux::Visibility::Visible : mux::Visibility::Collapsed);
   _title.Text(toHString(_options.title));
   if (_options.headerTint.has_value()) {
@@ -253,8 +338,269 @@ void SheetHost::applyOptions() {
 }
 
 void SheetHost::setOptions(const SheetOptions& options) {
+  // As iOS: the initial detent applies when the sheet is presented. Open, the sheet stays at the detent it is at (the
+  // user's); new detents that leave it out put it at the lowest of them, as UIKit's sheet with no selected detent. A
+  // sheet with no detents to move between takes its one height.
+  const bool detentsChanged = options.detents != _options.detents;
+  std::optional<double> detent = _detent;
+  if (!_open || !_detent.has_value() || options.detents.size() < 2) {
+    detent = options.detent;
+  } else if (detentsChanged && std::find(options.detents.begin(), options.detents.end(), *_detent) == options.detents.end()) {
+    detent = options.detents.front();
+  }
+  if (detent != _detent || detentsChanged) {
+    if (_drag.has_value()) {
+      _drag.reset();
+      _handle.ReleasePointerCaptures();
+      _header.ReleasePointerCaptures();
+      // Dragged below the lowest detent, the whole sheet was moved down: it goes back up (finishSettling clears that
+      // only for a settle).
+      _sheet.Translation({0, 0, 0});
+    }
+    finishSettling();
+  }
   _options = options;
+  _detent = detent;
   applyOptions();
+}
+
+bool SheetHost::stepDetent(int direction, bool wrap) {
+  if (!draggable() || !_open || _closing || _timer != nullptr || _drag.has_value() || topmost(_host).get() != this) {
+    return false;
+  }
+  const auto& detents = _options.detents;
+  // Where it is: the detent nearest its own.
+  size_t index = 0;
+  for (size_t candidate = 1; candidate < detents.size(); ++candidate) {
+    if (std::abs(detents[candidate] - _detent.value_or(1.0)) < std::abs(detents[index] - _detent.value_or(1.0))) {
+      index = candidate;
+    }
+  }
+  const auto last = static_cast<ptrdiff_t>(detents.size()) - 1;
+  ptrdiff_t next = static_cast<ptrdiff_t>(index) + direction;
+  next = wrap && next > last ? 0 : std::clamp<ptrdiff_t>(next, 0, last);
+  if (static_cast<size_t>(next) == index && _detent == detents[index]) {
+    return false;
+  }
+  finishSettling();
+  const double from = _sheet.Height();
+  _detent = detents[static_cast<size_t>(next)];
+  settle(from, *_detent);
+  updateResizeStatus();
+  return true;
+}
+
+void SheetHost::updateResizeStatus() {
+  if (_resize == nullptr) {
+    return;
+  }
+  const auto& detents = _options.detents;
+  size_t index = 0;
+  for (size_t candidate = 1; candidate < detents.size(); ++candidate) {
+    if (std::abs(detents[candidate] - _detent.value_or(1.0)) < std::abs(detents[index] - _detent.value_or(1.0))) {
+      index = candidate;
+    }
+  }
+  const winrt::hstring status{detents.size() < 2 ? std::wstring() : L"Height " + std::to_wstring(index + 1) + L" of " + std::to_wstring(detents.size())};
+  const auto previous = mux::Automation::AutomationProperties::GetItemStatus(_resize);
+  if (previous == status) {
+    return;
+  }
+  mux::Automation::AutomationProperties::SetItemStatus(_resize, status);
+  // Narrator, on the button, says the new height.
+  if (auto peer = mux::Automation::Peers::FrameworkElementAutomationPeer::FromElement(_resize)) {
+    peer.RaisePropertyChangedEvent(mux::Automation::AutomationElementIdentifiers::ItemStatusProperty(), winrt::box_value(previous), winrt::box_value(status));
+  }
+}
+
+std::shared_ptr<SheetHost> SheetHost::topmostOf(const mux::UIElement& element) {
+  auto host = hostOf(element);
+  return host == nullptr ? nullptr : topmost(host);
+}
+
+mux::FrameworkElement SheetHost::dragHandle() const {
+  return _handle;
+}
+
+void SheetHost::listenForDrags(const mux::UIElement& element, DragEvents& events) {
+  std::weak_ptr<SheetHost> weak = weak_from_this();
+  events.pressed = element.PointerPressed(winrt::auto_revoke, [weak](winrt::Windows::Foundation::IInspectable const& sender, mux::Input::PointerRoutedEventArgs const& args) {
+    if (auto self = weak.lock()) {
+      try {
+        self->dragStarted(sender.as<mux::UIElement>(), args);
+      } catch (...) {
+        report();
+      }
+    }
+  });
+  events.moved = element.PointerMoved(winrt::auto_revoke, [weak](auto&&, mux::Input::PointerRoutedEventArgs const& args) {
+    if (auto self = weak.lock()) {
+      try {
+        self->dragMoved(args);
+      } catch (...) {
+        report();
+      }
+    }
+  });
+  const auto ended = [weak](bool cancelled) {
+    return [weak, cancelled](auto&&, mux::Input::PointerRoutedEventArgs const& args) {
+      auto self = weak.lock();
+      if (self == nullptr || !self->_drag.has_value() || args.Pointer().PointerId() != self->_drag->pointer) {
+        return;
+      }
+      try {
+        args.Handled(true);
+        self->dragEnded(cancelled);
+      } catch (...) {
+        report();
+      }
+    };
+  };
+  events.released = element.PointerReleased(winrt::auto_revoke, ended(false));
+  events.lost = element.PointerCaptureLost(winrt::auto_revoke, ended(true));
+  events.canceled = element.PointerCanceled(winrt::auto_revoke, ended(true));
+}
+
+void SheetHost::dragStarted(const mux::UIElement& source, const mux::Input::PointerRoutedEventArgs& args) {
+  // Only the topmost sheet, open and not moving in or out, with detents to move between; a mouse with its left button.
+  if (!draggable() || !_open || _closing || _timer != nullptr || _drag.has_value() || topmost(_host).get() != this) {
+    return;
+  }
+  const auto point = args.GetCurrentPoint(nullptr);
+  if (args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse && !point.Properties().IsLeftButtonPressed()) {
+    return;
+  }
+  finishSettling();
+  if (!source.CapturePointer(args.Pointer())) {
+    return;
+  }
+  const double y = point.Position().Y / WinContext::testScale();
+  Drag drag;
+  drag.pointer = args.Pointer().PointerId();
+  drag.startY = y;
+  drag.startHeight = _sheet.Height();
+  drag.height = drag.startHeight;
+  drag.lastY = y;
+  drag.lastTime = nowMs();
+  _drag = drag;
+  args.Handled(true);
+}
+
+void SheetHost::dragMoved(const mux::Input::PointerRoutedEventArgs& args) {
+  if (!_drag.has_value() || args.Pointer().PointerId() != _drag->pointer) {
+    return;
+  }
+  const double y = args.GetCurrentPoint(nullptr).Position().Y / WinContext::testScale();
+  const double now = nowMs();
+  const double highest = heightFor(_options.detents.back());
+  const double windowHeight = _host.ActualHeight() / WinContext::testScale();
+  // Up past the highest detent the sheet follows a third of the way; down, as far as the pointer goes.
+  double height = _drag->startHeight + (_drag->startY - y);
+  if (height > highest) {
+    height = highest + (height - highest) / 3;
+  }
+  height = std::clamp(height, 0.0, windowHeight);
+  if (now > _drag->lastTime) {
+    // Points a second, upward positive, smoothed over the latest moves.
+    const double velocity = (_drag->lastY - y) / (now - _drag->lastTime) * 1000;
+    _drag->velocity = _drag->velocity * 0.4 + velocity * 0.6;
+  }
+  _drag->lastY = y;
+  _drag->lastTime = now;
+  _drag->height = height;
+  // Below the lowest detent the sheet keeps that height and moves down, as an iOS sheet does under the finger.
+  _sheet.Translation({0, static_cast<float>(std::max(0.0, heightFor(_options.detents.front()) - height)), 0});
+  layout();
+  args.Handled(true);
+}
+
+void SheetHost::dragEnded(bool cancelled) {
+  if (!_drag.has_value()) {
+    return;
+  }
+  const Drag drag = *_drag;
+  _drag.reset();
+  // Its capture goes too (the capture-lost event this raises finds no drag).
+  _handle.ReleasePointerCaptures();
+  _header.ReleasePointerCaptures();
+  // A pointer that rested before it let go carries no speed.
+  const double velocity = nowMs() - drag.lastTime > 100 ? 0 : drag.velocity;
+  const double projected = drag.height + velocity * kProjectionSeconds;
+  const double lowest = heightFor(_options.detents.front());
+  if (!cancelled && (drag.height < lowest * kDismissFraction || (drag.height < lowest && projected < lowest * kDismissFraction))) {
+    // Down past the lowest detent: asked to dismiss (as a swipe down on an iOS sheet), from where the drag left it. A close
+    // slides it out from there; refused, it rises back to the lowest detent.
+    _detent = _options.detents.front();
+    updateResizeStatus();
+    requestDismiss();
+    if (_open && !_closing) {
+      settle(drag.height, *_detent);
+    }
+    return;
+  }
+  double nearest = _options.detents.front();
+  for (const double detent : _options.detents) {
+    if (std::abs(heightFor(detent) - projected) < std::abs(heightFor(nearest) - projected)) {
+      nearest = detent;
+    }
+  }
+  _detent = nearest;
+  updateResizeStatus();
+  settle(drag.height, nearest);
+}
+
+void SheetHost::settle(double from, double detent) {
+  finishSettling();
+  const double to = heightFor(detent);
+  if (!HybridAnimator::animationsEnabled() || std::abs(to - from) < 0.5 || !_open || _closing) {
+    _sheet.Translation({0, 0, 0});
+    layout();
+    return;
+  }
+  // Growing, it takes its new height at once and rises from where the drag left its top; shrinking, it moves down as
+  // tall as it is, and takes its height at the end (its bottom goes out of the window on the way, not up from it).
+  const bool grows = to > from;
+  _settleHeight = grows ? to : from;
+  const float offset = static_cast<float>(std::abs(to - from));
+  const auto compositor = mux::Media::CompositionTarget::GetCompositorForCurrentThread();
+  auto slide = compositor.CreateVector3KeyFrameAnimation();
+  const auto ease = compositor.CreateCubicBezierEasingFunction({0.1f, 0.9f}, {0.2f, 1.0f});
+  slide.InsertKeyFrame(0, {0, grows ? offset : 0.0f, 0});
+  slide.InsertKeyFrame(1, {0, grows ? 0.0f : offset, 0}, ease);
+  slide.Duration(winrt::Windows::Foundation::TimeSpan(static_cast<int64_t>(kSettleSeconds * 10'000'000)));
+  slide.Target(L"Translation");
+  _settleTimer = winrt::Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread().CreateTimer();
+  _sheet.Translation({0, grows ? 0.0f : offset, 0});
+  layout();
+  _sheet.StartAnimation(slide);
+  _settleAnimation = slide;
+  _settleTimer.Interval(std::chrono::milliseconds(static_cast<int64_t>(kSettleSeconds * 1000)));
+  _settleTimer.IsRepeating(false);
+  std::weak_ptr<SheetHost> weak = weak_from_this();
+  _settleTimer.Tick([weak](auto&&, auto&&) {
+    if (auto self = weak.lock()) {
+      try {
+        self->finishSettling();
+      } catch (...) {
+        report();
+      }
+    }
+  });
+  _settleTimer.Start();
+}
+
+void SheetHost::finishSettling() {
+  if (_settleTimer == nullptr) {
+    return;
+  }
+  _settleTimer.Stop();
+  _settleTimer = nullptr;
+  if (_settleAnimation != nullptr) {
+    _sheet.StopAnimation(_settleAnimation);
+    _settleAnimation = nullptr;
+  }
+  _sheet.Translation({0, 0, 0});
+  layout();
 }
 
 void SheetHost::setOnDismissRequest(std::function<void()> onDismissRequest) {
@@ -360,6 +706,13 @@ void SheetHost::keepFocus(const mux::Input::GettingFocusEventArgs& args) {
 }
 
 void SheetHost::close(bool animated, std::function<void()> closed) {
+  // A drag or its settling ends where it is: the sheet closes from its detent.
+  if (_drag.has_value()) {
+    _drag.reset();
+    _handle.ReleasePointerCaptures();
+    _header.ReleasePointerCaptures();
+  }
+  finishSettling();
   if (_open && !_closing) {
     // An opening still running ends first (its completion runs); the sheet then closes from where it is, animated.
     finishTransition();
@@ -414,6 +767,11 @@ void SheetHost::startTransition(bool opening, bool animated, std::function<void(
   const float offscreen = static_cast<float>(std::max(_sheet.Height(), 0.0) + 1);
   const float shownY = 0;
   const float hiddenY = offscreen;
+  // Closing, from where it is: down from where a drag to dismiss left it.
+  const float closingFrom = opening ? shownY : std::clamp(_sheet.Translation().y, shownY, hiddenY);
+  if (!opening) {
+    _closingFrom = closingFrom;
+  }
   // The element's own values are the final ones at once; the animations show the way there on top of them.
   _dim.Opacity(opening ? 1.0 : 0.0);
   _sheet.Translation({0, opening ? shownY : hiddenY, 0});
@@ -428,7 +786,7 @@ void SheetHost::startTransition(bool opening, bool animated, std::function<void(
     fade.Target(L"Opacity");
     _dim.StartAnimation(fade);
     auto slide = compositor.CreateVector3KeyFrameAnimation();
-    slide.InsertKeyFrame(0, {0, opening ? hiddenY : shownY, 0});
+    slide.InsertKeyFrame(0, {0, opening ? hiddenY : closingFrom, 0});
     slide.InsertKeyFrame(1, {0, opening ? shownY : hiddenY, 0}, ease);
     slide.Duration(duration);
     slide.Target(L"Translation");

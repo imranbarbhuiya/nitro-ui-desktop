@@ -338,6 +338,14 @@ struct AnimationRegistry {
 };
 
 // ------------------------------------------------------------------------------------------- animator
+std::optional<AnimatedValue> HybridAnimator::presentedWhileAnimating(WinView& view, AnimatedProperty property) {
+  HybridAnimator* owner = nullptr;
+  if (AnimationRegistry::find(view, property, &owner) == nullptr) {
+    return std::nullopt;
+  }
+  return AnimationRegistry::presented(view, property);
+}
+
 HybridAnimator::HybridAnimator(double duration, AnimationCurve curve, std::optional<double> dampingRatio, const Callback<void()>& animations)
     : _duration(duration), _curve(curve), _dampingRatio(dampingRatio), _animations(animations) {}
 

@@ -194,13 +194,32 @@ void dumpView(renderer::WinView& view, std::ostringstream& out, int depth) {
   out << "}";
 }
 
-/** Renders `element` with RenderTargetBitmap (in-process, at its raster scale) to a PNG. */
+/**
+ Renders `element` with RenderTargetBitmap (in-process, at its raster scale) to a PNG. A capture with nothing in it
+ (every pixel transparent) is taken again at the next render, a few times: it reports failure if it stays empty.
+ */
 winrt::fire_and_forget savePng(mux::UIElement element, std::wstring path, std::function<void(bool)> done) {
   bool succeeded = false;
   try {
     mux::Media::Imaging::RenderTargetBitmap bitmap;
-    co_await bitmap.RenderAsync(element);
-    auto pixels = co_await bitmap.GetPixelsAsync();
+    winrt::Windows::Storage::Streams::IBuffer pixels{nullptr};
+    int blank = 0;
+    constexpr int kTries = 10;
+    for (;;) {
+      co_await bitmap.RenderAsync(element);
+      pixels = co_await bitmap.GetPixelsAsync();
+      bool drawn = false;
+      for (uint32_t at = 3; at < pixels.Length() && !drawn; at += 4) {
+        drawn = pixels.data()[at] != 0;
+      }
+      if (drawn) {
+        break;
+      }
+      if (++blank == kTries) {
+        throw std::runtime_error("the capture of " + std::to_string(bitmap.PixelWidth()) + "x" + std::to_string(bitmap.PixelHeight()) + " pixels stayed empty " +
+                                 std::to_string(kTries) + " renders in a row");
+      }
+    }
     winrt::Windows::Storage::Streams::InMemoryRandomAccessStream stream;
     namespace imaging = winrt::Windows::Graphics::Imaging;
     auto encoder = co_await imaging::BitmapEncoder::CreateAsync(imaging::BitmapEncoder::PngEncoderId(), stream);
@@ -215,7 +234,8 @@ winrt::fire_and_forget savePng(mux::UIElement element, std::wstring path, std::f
     co_await stream.ReadAsync(buffer, size, winrt::Windows::Storage::Streams::InputStreamOptions::None);
     std::filesystem::create_directories(std::filesystem::path(path).parent_path());
     std::ofstream(std::filesystem::path(path), std::ios::binary).write(reinterpret_cast<const char*>(buffer.data()), buffer.Length());
-    std::printf("NITRO_SHOT %s %dx%d\n", utf8(path).c_str(), bitmap.PixelWidth(), bitmap.PixelHeight());
+    std::printf("NITRO_SHOT %s %dx%d%s\n", utf8(path).c_str(), bitmap.PixelWidth(), bitmap.PixelHeight(),
+                blank == 0 ? "" : (" (empty " + std::to_string(blank) + (blank == 1 ? " time" : " times") + " first)").c_str());
     succeeded = true;
   } catch (const winrt::hresult_error& error) {
     std::printf("NITRO_SHOT_FAILED 0x%08lx %s\n", static_cast<unsigned long>(error.code()), utf8(std::wstring(error.message())).c_str());

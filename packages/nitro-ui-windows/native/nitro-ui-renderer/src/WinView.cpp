@@ -9,11 +9,13 @@
 #include <NitroUIRenderer/HybridTapGestureRecognizer.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <numbers>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -523,14 +525,93 @@ Frame WinView::getFrame() {
   return _frame;
 }
 
-Frame WinView::getFrameInWindow() {
-  try {
-    const auto point = _native->element.TransformToVisual(nullptr).TransformPoint({0, 0});
-    return Frame(point.X, point.Y, _frame.width, _frame.height);
-  } catch (const winrt::hresult_error&) {
-    // Not in a live visual tree.
-    return _frame;
+namespace {
+using Corners = std::array<winrt::Windows::Foundation::Point, 4>;
+
+void transformCorners(Corners& corners, const mux::Media::GeneralTransform& transform) {
+  for (auto& corner : corners) {
+    corner = transform.TransformPoint(corner);
   }
+}
+
+/**
+ Takes `corners` from `element`'s own coordinates to its parent's, as XAML places it but with the translation, scale and
+ rotation given (the ones shown mid-animation): scale, then rotation, both around its center point, then translation,
+ then its layout offset.
+ */
+void placeInParent(Corners& corners, const mux::UIElement& element, const AnimatedValue& translation, const AnimatedValue& scale, double degrees) {
+  const auto center = element.CenterPoint();
+  const auto offset = element.ActualOffset();
+  const double radians = degrees * std::numbers::pi / 180;
+  const double cosine = std::cos(radians);
+  const double sine = std::sin(radians);
+  for (auto& corner : corners) {
+    const double x = (corner.X - center.x) * scale.x;
+    const double y = (corner.Y - center.y) * scale.y;
+    corner.X = static_cast<float>(x * cosine - y * sine + center.x + translation.x + offset.x);
+    corner.Y = static_cast<float>(x * sine + y * cosine + center.y + translation.y + offset.y);
+  }
+}
+
+AnimatedValue asValue(winrt::Windows::Foundation::Numerics::float3 value) {
+  return {value.x, value.y, value.z};
+}
+
+mux::UIElement parentElement(const mux::UIElement& element) {
+  const auto parent = mux::Media::VisualTreeHelper::GetParent(element);
+  return parent == nullptr ? nullptr : parent.try_as<mux::UIElement>();
+}
+} // namespace
+
+Frame WinView::getFrameInWindow() {
+  // The view's corners, through its own transforms and its ancestors': XAML's transforms have the values the views end
+  // up with, so each view whose translation, scale or rotation is animating is placed with the values it shows now.
+  const auto width = static_cast<float>(_frame.width);
+  const auto height = static_cast<float>(_frame.height);
+  Corners corners{{{0, 0}, {width, 0}, {0, height}, {width, height}}};
+  // The element whose own coordinates the corners are in.
+  mux::UIElement current = _native->element;
+  for (auto view = sharedView(); view != nullptr; view = view->parentView()) {
+    const auto translation = HybridAnimator::presentedWhileAnimating(*view, AnimatedProperty::Translation);
+    const auto scale = HybridAnimator::presentedWhileAnimating(*view, AnimatedProperty::Scale);
+    const auto rotation = HybridAnimator::presentedWhileAnimating(*view, AnimatedProperty::Rotation);
+    if (!translation.has_value() && !scale.has_value() && !rotation.has_value()) {
+      continue;
+    }
+    const auto& element = view->_native->element;
+    if (current != element) {
+      try {
+        transformCorners(corners, current.TransformToVisual(element));
+      } catch (const winrt::hresult_error&) {
+        // Not in the same tree (a view taken out, or in another window's): its animated ancestors are not its own.
+        break;
+      }
+    }
+    placeInParent(corners, element, translation.value_or(asValue(element.Translation())), scale.value_or(asValue(element.Scale())),
+                  rotation.has_value() ? rotation->x : element.Rotation());
+    current = parentElement(element);
+    if (current == nullptr) {
+      break;
+    }
+  }
+  if (current != nullptr) {
+    try {
+      transformCorners(corners, current.TransformToVisual(nullptr));
+    } catch (const winrt::hresult_error&) {
+      // Not in a live visual tree: relative to its topmost ancestor, placed in that one's parent.
+      auto topmost = current;
+      for (auto parent = parentElement(topmost); parent != nullptr; parent = parentElement(parent)) {
+        topmost = parent;
+      }
+      if (topmost != current) {
+        transformCorners(corners, current.TransformToVisual(topmost));
+      }
+      placeInParent(corners, topmost, asValue(topmost.Translation()), asValue(topmost.Scale()), topmost.Rotation());
+    }
+  }
+  auto [minX, maxX] = std::minmax({corners[0].X, corners[1].X, corners[2].X, corners[3].X});
+  auto [minY, maxY] = std::minmax({corners[0].Y, corners[1].Y, corners[2].Y, corners[3].Y});
+  return Frame(minX, minY, maxX - minX, maxY - minY);
 }
 
 void WinView::setFrame(const Frame& frame) {
