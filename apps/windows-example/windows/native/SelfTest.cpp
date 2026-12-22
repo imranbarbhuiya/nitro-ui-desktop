@@ -1127,6 +1127,9 @@ public:
         teardown.seen = true;
       }
     });
+    // The display stays on for the run: once it turns off for want of input (a minute, on some PCs) the window is no
+    // longer composed, and the pixel checks would read its last frame. Asked of this thread, until the run finishes.
+    SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED);
     _screenshots = env(L"NITRO_WINDOWS_SELF_TEST_SCREENSHOTS");
     // NITRO_WINDOWS_SELF_TEST_ONLY=<names, comma-separated> runs only those steps (and the launch and test server ones),
     // to repeat a few checks while working on them; CI runs every step.
@@ -15857,6 +15860,7 @@ private:
       return;
     }
     _finished = true;
+    SetThreadExecutionState(ES_CONTINUOUS);
     printTiming();
     // A reload queued just before the window closes does not run: the host shuts down instead (checkTeardown).
     _reloadsAtExit = AppHost::reloadCount();
