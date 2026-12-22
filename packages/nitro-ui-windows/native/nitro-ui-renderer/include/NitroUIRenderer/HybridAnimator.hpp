@@ -2,6 +2,8 @@
 
 #include <NitroUIRenderer/AnimationCurve.hpp>
 #include <NitroUIRenderer/HybridAnimatorSpec.hpp>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -11,6 +13,7 @@ namespace margelo::nitro::renderer {
 class WinView;
 struct AnimationEntry;
 struct AnimationRegistry;
+struct AnimationBatch;
 
 /** A view property `View.animate` and `View.animateSpring` animate: opacity, translation, scale and rotation. */
 enum class AnimatedProperty { Opacity, Translation, Scale, Rotation };
@@ -32,6 +35,13 @@ struct AnimatedValue {
  the renderer, so JS may drop it; it completes exactly once (it finished, was stopped, lost all its views to newer
  animations, or the app shut down) and is then released. With Windows' animation effects off, the changes apply at
  once.
+
+ A run finishes after its end is drawn, as on iOS, where the completion follows the last frame: Composition starts the
+ animations at its next frame, a frame or so after the run started, so the end is drawn after the duration is up. The
+ run finishes when Composition reports its animations done (a scoped batch around them), and not before its duration
+ is over; XAML draws every frame from then on (a Rendering handler), so the report comes within a frame or two. A report
+ before the duration is over (the animations were stopped early) finishes the run at its duration's end; without a
+ report, the run finishes a second after its duration.
  */
 class HybridAnimator final : public HybridAnimatorSpec {
 public:
@@ -56,13 +66,21 @@ public:
    */
   static void finishAll(bool reopen = false);
 
-  /** Runs started, runs completed and animators still held. */
+  /**
+   Runs started, runs completed and animators still held. For the runs that reached their end: how long after the end
+   of its duration the last one finished, and how many finished on Composition's report and at the grace period's end.
+   */
   struct Stats {
     size_t started = 0;
     size_t completed = 0;
     size_t active = 0;
+    double lastEndLateMs = 0;
+    size_t endedByBatch = 0;
+    size_t endedByGrace = 0;
   };
   static Stats stats();
+  /** Called as a run that reached its end finishes, before anything hears of it. Tests read the screen there. */
+  static void onRunEndedForTesting(std::function<void()> hook);
   /** Replaces Windows' "Animation effects" setting in tests; nullopt reads the setting again. */
   static void overrideAnimationsEnabled(std::optional<bool> enabled);
   /** Whether animations run: Windows' "Animation effects" setting, or the test override. UI thread. */
@@ -74,6 +92,12 @@ private:
 
   void run();
   void finish();
+  /** Starts collecting the Composition animations `play` starts; `endBatch` asks Composition to report them done. */
+  void beginBatch();
+  void endBatch();
+  void batchCompleted(uint64_t generation);
+  /** At or after the end of the duration: finishes once Composition reported, or the grace period is over. */
+  void reachedEnd();
   double progress(double seconds) const;
   AnimatedValue sample(const AnimationEntry& entry, double seconds) const;
   bool play(AnimationEntry& entry, double fromSeconds);
@@ -91,6 +115,12 @@ private:
   /** When the delayed start or the end of the run is due (steady-clock milliseconds). */
   double _deadline = 0;
   double _runStart = 0;
+  /** When the duration of the running part is over (steady-clock milliseconds). */
+  double _runEnd = 0;
+  /** The scoped batch of the running part, and which part it is: a pause or a stop makes its report stale. */
+  std::shared_ptr<AnimationBatch> _batch;
+  uint64_t _generation = 0;
+  bool _batchDone = false;
   double _elapsedBefore = 0;
   std::vector<std::unique_ptr<AnimationEntry>> _entries;
   std::vector<std::unique_ptr<AnimationEntry>> _recorded;

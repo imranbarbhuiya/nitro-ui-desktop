@@ -447,14 +447,30 @@ std::optional<Plan> plan(const std::vector<BoxShadowOptions>& shadows, const Box
     shape.radius = shape.solid ? 0 : std::max(0.0, std::min(radius, std::min(rect.width(), rect.height()) / 2));
     return shape;
   };
+  // A sharp shape's edges on whole pixels of the view, as XAML's layout rounding puts a view's own. An edge inside a pixel
+  // is drawn half covered in the bitmap, and where the view sits at a fraction of a pixel, composing it spreads that half
+  // over two pixels: a smeared edge. The edge's distance from the view (`base`: the spread, and the border for an inset
+  // shadow) and the offset are each rounded to device pixels, half away from zero, so the shape is the same size at any
+  // offset and moves by whole pixels.
+  const auto marginsFor = [&](const BoxShadowOptions& options, double base) {
+    double edge = base;
+    double offsetX = options.offsetX;
+    double offsetY = options.offsetY;
+    if (box.scale > 0 && options.blurRadius * box.scale < 1) {
+      const auto snap = [&](double length) { return std::round(length * box.scale) / box.scale; };
+      edge = snap(edge);
+      offsetX = snap(offsetX);
+      offsetY = snap(offsetY);
+    }
+    return Margins{edge + offsetX, edge + offsetY, edge - offsetX, edge - offsetY};
+  };
   for (const auto& options : shadows) {
     if (options.inset) {
       continue;
     }
     const double spread = options.spreadDistance;
-    const Margins margins{-spread + options.offsetX, -spread + options.offsetY, -spread - options.offsetX, -spread - options.offsetY};
     // An outset shadow whose silhouette is empty draws nothing.
-    if (auto shape = shapeFor(options, margins, spreadRadius(box.radius, spread)); shape.has_value() && !shape->solid) {
+    if (auto shape = shapeFor(options, marginsFor(options, -spread), spreadRadius(box.radius, spread)); shape.has_value() && !shape->solid) {
       result.outset.push_back(*shape);
     }
   }
@@ -470,9 +486,7 @@ std::optional<Plan> plan(const std::vector<BoxShadowOptions>& shadows, const Box
       }
       // The shadow is cast by everything around the edge shrunk by the spread and moved by the offset.
       const double spread = options.spreadDistance;
-      const Margins margins{border + spread + options.offsetX, border + spread + options.offsetY, border + spread - options.offsetX,
-                            border + spread - options.offsetY};
-      if (auto shape = shapeFor(options, margins, spreadRadius(edgeRadius, -spread)); shape.has_value()) {
+      if (auto shape = shapeFor(options, marginsFor(options, border + spread), spreadRadius(edgeRadius, -spread)); shape.has_value()) {
         result.inset.push_back(*shape);
       }
     }

@@ -1131,6 +1131,9 @@ public:
         teardown.seen = true;
       }
     });
+    // The display stays on for the run: once it turns off for want of input (a minute, on some PCs) the window is no
+    // longer composed, and the pixel checks would read its last frame. Asked of this thread, until the run finishes.
+    SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED);
     _screenshots = env(L"NITRO_WINDOWS_SELF_TEST_SCREENSHOTS");
     // NITRO_WINDOWS_SELF_TEST_ONLY=<names, comma-separated> runs only those steps (and the launch and test server ones),
     // to repeat a few checks while working on them; CI runs every step.
@@ -3711,7 +3714,7 @@ private:
             done();
             return;
           }
-          checkMotionFade(done);
+          checkMotionEnd(done);
         });
   }
 
@@ -3725,6 +3728,74 @@ private:
       record("motion: the probe action " + name + " runs", false, error);
     }
     return error.empty();
+  }
+
+  /** The box's bounds in the window as XAML has them, which while it animates are Composition's current values. */
+  static winrt::Windows::Foundation::Rect motionBounds() {
+    auto* box = motionBox();
+    if (box == nullptr) {
+      return {NAN, NAN, NAN, NAN};
+    }
+    const auto element = box->native().element.as<winrt::Microsoft::UI::Xaml::FrameworkElement>();
+    return element.TransformToVisual(nullptr).TransformBounds({0, 0, static_cast<float>(element.ActualWidth()), static_cast<float>(element.ActualHeight())});
+  }
+
+  struct MotionEnd {
+    int run = 0;
+    bool ok = true;
+    double worst = 0;
+    HybridAnimator::Stats before;
+    std::string text;
+    winrt::Windows::Foundation::Rect atEnd{NAN, NAN, NAN, NAN};
+  };
+
+  /**
+   A run completes once its end is drawn, not when its duration is up: Composition starts the animations at its next
+   frame, so their end is drawn a frame or so after the duration. Six linear 0.2 s spins between 0 and 90 degrees (about
+   7 degrees a frame): as each completes, the box's bounds are already where they end, and each ended on Composition's
+   report, not at the grace period's end (no report a second after its duration).
+   */
+  void checkMotionEnd(Done done) {
+    auto seen = std::make_shared<MotionEnd>();
+    seen->before = HybridAnimator::stats();
+    HybridAnimator::onRunEndedForTesting([seen] { seen->atEnd = motionBounds(); });
+    checkMotionEndRun(seen, done);
+  }
+
+  void checkMotionEndRun(std::shared_ptr<MotionEnd> seen, Done done) {
+    if (seen->run == 6) {
+      HybridAnimator::onRunEndedForTesting(nullptr);
+      const auto now = HybridAnimator::stats();
+      const size_t grace = now.endedByGrace - seen->before.endedByGrace;
+      record("motion: a run completes once its end is drawn: as each of six short spins completes, the box is where it ends",
+             seen->ok && seen->worst < 0.5 && grace == 0,
+             format("off by at most %.2f points (", seen->worst) + seen->text +
+                 format("); ended on Composition's report %zu, at the grace period's end %zu", now.endedByBatch - seen->before.endedByBatch, grace));
+      checkMotionFade(done);
+      return;
+    }
+    const double degrees = seen->run % 2 == 0 ? 90 : 0;
+    ++seen->run;
+    const auto before = HybridAnimator::stats();
+    seen->atEnd = {NAN, NAN, NAN, NAN};
+    if (!motionAction("motionSpinTo", {0.2, degrees})) {
+      seen->ok = false;
+      seen->run = 6;
+      checkMotionEndRun(seen, done);
+      return;
+    }
+    waitUntil([before] { return countsAre(before, 1, 1, 0); }, [this, seen, done](bool met) {
+      // Well after the end: where it stays.
+      afterMs(150, [this, seen, done, met] {
+        const auto end = motionBounds();
+        const auto& at = seen->atEnd;
+        const double off = std::max({std::abs(at.X - end.X), std::abs(at.Y - end.Y), std::abs(at.Width - end.Width), std::abs(at.Height - end.Height)});
+        seen->ok = seen->ok && met && !std::isnan(off);
+        seen->worst = std::isnan(off) ? INFINITY : std::max(seen->worst, off);
+        seen->text += format("%s%.2f, %.0f ms after the duration", seen->text.empty() ? "" : "; ", off, HybridAnimator::stats().lastEndLateMs) + (met ? "" : " (not completed)");
+        checkMotionEndRun(seen, done);
+      });
+    });
   }
 
   void checkMotionFade(Done done) {
@@ -3954,7 +4025,8 @@ private:
   }
 
   void checkMotionRemove(Done done) {
-    // Fade, then the box is removed mid-run: the run still completes exactly once.
+    // Fade, then the box is removed mid-run: the run still completes exactly once, and with its duration, not at the
+    // grace period's end a second later (the removed view's animations still run to their end, and are reported).
     const auto before = HybridAnimator::stats();
     press(L"Fade", [this, done, before](bool faded) {
       press(L"Remove box", [this, done, before, faded](bool removed) {
@@ -3962,6 +4034,14 @@ private:
           record("motion: the run of a view removed mid-animation completes once", faded && removed && met,
                  format("pressed %s, %s; box %s; ", faded ? "yes" : "no", removed ? "yes" : "no", motionBox() == nullptr ? "gone" : "still there") +
                      animationCounts(before) + waited(met));
+          const auto now = HybridAnimator::stats();
+          const bool byBatch = now.endedByBatch > before.endedByBatch;
+          const bool byGrace = now.endedByGrace > before.endedByGrace;
+          record("motion: the run of a view removed mid-animation completes with its duration, not a second later",
+                 faded && removed && met && (byBatch || byGrace) && now.lastEndLateMs < 300,
+                 (byBatch || byGrace ? format("ended %.0f ms after its duration, ", now.lastEndLateMs) + (byBatch ? "on Composition's report" : "at the grace period's end")
+                                     : std::string("did not end at its duration")) +
+                     waited(met));
           press(L"Show box", [this, done](bool) {
             waitUntil([] { return motionBox() != nullptr && motionBox()->frame().width > 0; }, [this, done](bool) { checkMotionOff(done); });
           });
@@ -12958,7 +13038,9 @@ private:
   void checkShadowFractional(Done done, HWND hwnd, std::vector<double> scales) {
     // At display scales whose pixels do not fit whole points, the bitmaps' edges stay on the view's pixels: the sharp
     // spread around a translucent view starts at the pixel past its edge, its inside shows what is behind it, and an
-    // inset shadow ends at the view's last pixel. And a blur still falls off as the Gaussian.
+    // inset shadow ends at the view's last pixel. And a blur still falls off as the Gaussian. At each scale the fixtures
+    // are moved by 0 to 3 points: the layout rounds each to whole points on its own, which puts sh:drop at every quarter
+    // of a pixel at 1.25, and at 0, 1/2 and 3/4 at 1.75 (measured). Then a sharp shadow keeps its size at another offset.
     if (scales.empty()) {
       auto* snap = shadowFixture("sh:snap");
       const size_t before = snap == nullptr ? 0 : snap->shadowDraws();
@@ -12973,7 +13055,56 @@ private:
     const size_t before = snap == nullptr ? 0 : snap->shadowDraws();
     AppHost::rootWindow()->setTestScale(scale);
     waitUntil([before] { return shadowFixture("sh:snap") != nullptr && shadowFixture("sh:snap")->shadowDraws() > before; }, [this, done, hwnd, scale, scales](bool met) {
-      AppHost::after(300, [this, done, hwnd, scale, scales, met] {
+      auto result = std::make_shared<ShadowPhases>();
+      result->met = met;
+      AppHost::after(300, [this, done, hwnd, scale, scales, result] { checkShadowPhase(done, hwnd, scale, scales, 0, result); });
+    });
+  }
+
+  struct ShadowPhases {
+    bool met = true;
+    bool edges = true;
+    std::string detail;
+    std::string falloff;
+    /** Where in its pixel sh:drop's top fell (quarters, 0 to 3) at each shift. */
+    std::set<int> dropPhases;
+  };
+
+  void checkShadowPhase(Done done, HWND hwnd, double scale, std::vector<double> scales, int shift, std::shared_ptr<ShadowPhases> result) {
+    if (shift == 4) {
+      const std::string error = actInJs("shadowsShift", {0});
+      waitUntil([] { return probeNumber("shadows.shift") == 0; }, [this, done, hwnd, scale, scales, result, error](bool back) {
+        result->met = result->met && back;
+        std::string phases;
+        for (const int phase : result->dropPhases) {
+          phases += format("%s%.2f", phases.empty() ? "" : ", ", phase / 4.0);
+        }
+        // The phases measured with these fixtures: all four at 1.25, and three at 1.75 (never a quarter). Fewer would
+        // mean the shift no longer moves them across a pixel.
+        const size_t expectedPhases = std::abs(scale - 1.25) < 0.01 ? 4 : 3;
+        result->edges = result->edges && result->dropPhases.size() >= expectedPhases;
+        result->detail += format("; sh:drop's top at %s of a pixel (%zu phases, expected %zu)", phases.c_str(), result->dropPhases.size(), expectedPhases);
+        AppHost::after(300, [this, done, hwnd, scale, scales, result, error] {
+          checkShadowOffsetSize(hwnd, [this, done, hwnd, scale, scales, result, error](bool fits, std::string sizes) {
+            record(format("box shadows: at a display scale of %.2f the shadows' edges sit on the view's pixels wherever the view falls in a pixel, a sharp "
+                          "shadow keeps its size at any offset, and a blur falls off as the Gaussian",
+                          scale),
+                   result->met && result->edges && fits && error.empty(),
+                   format("at scale %.2f: ", WinContext::scale()) + result->detail + "; " + sizes + "; " + result->falloff + error + waited(result->met));
+            checkShadowFractional(done, hwnd, scales);
+          });
+        });
+      });
+      return;
+    }
+    // The layout puts the fixtures on whole points, each rounded on its own (centered in its column, after text): one
+    // point more or less than the shift. Where they fall in a pixel is read, not assumed.
+    const std::string error = actInJs("shadowsShift", {static_cast<double>(shift)});
+    // Once JS committed the render that moved them, and the next frames composed them there (the shadows are not drawn
+    // again for a move).
+    waitUntil([shift] { return probeNumber("shadows.shift") == shift; }, [this, done, hwnd, scale, scales, shift, result, error](bool moved) {
+      result->met = result->met && moved;
+      AppHost::after(300, [this, done, hwnd, scale, scales, shift, result, error] {
         const auto shot = printClient(hwnd);
         const auto snap = shadowPlace("sh:snap");
         const auto inset = shadowPlace("sh:inset");
@@ -12981,9 +13112,12 @@ private:
         const auto border = shadowPlace("sh:border");
         // Where the view's edge falls in the composed window (the emulated scale leaves it inside a pixel), the
         // pixel it splits is shadow for the part on the shadow's side and clear for the rest; the pixels either side
-        // are wholly shadow and wholly clear. A shadow half a pixel off the edge misses that by half the range.
-        bool edges = snap.found && inset.found && drop.found && border.found;
-        std::string detail;
+        // are wholly shadow and wholly clear. A shadow half a pixel off the edge misses that by half the range, and an edge
+        // smeared over two pixels leaves a pixel either side neither wholly shadow nor wholly clear.
+        bool edges = error.empty() && snap.found && inset.found && drop.found && border.found;
+        std::string detail = format("shift %d (sh:drop at %.2f, %.2f in its pixel):", shift, drop.x - std::floor(drop.x), drop.y - std::floor(drop.y));
+        result->dropPhases.insert(static_cast<int>(std::lround((drop.y - std::floor(drop.y)) * 4)) % 4);
+        bool first = true;
         const auto edge = [&](const char* name, double at, double across, bool vertical, bool darkBefore) {
           const int pixel = static_cast<int>(std::floor(at));
           const double split = at - pixel;
@@ -12997,28 +13131,34 @@ private:
           const int after = read(1);
           const bool fits = std::abs(seen - expected) <= 48 && (darkBefore ? before < 40 && after > 225 : before > 225 && after < 40);
           edges = edges && fits;
-          detail += format("%s%s %d/%d/%d (expected %.0f at %.2f)", detail.empty() ? "" : ", ", name, before, seen, after, expected, split);
+          detail += format("%s %s %d/%d/%d (expected %.0f at %.2f)%s", first ? "" : ",", name, before, seen, after, expected, split, fits ? "" : " WRONG");
+          first = false;
         };
-        // A translucent view's spread of 2: shadow outside the edge, the white behind it inside.
+        // A translucent view's spread of 2: shadow outside the edge, the white behind it inside; the spread itself ends
+        // on whole pixels of the view (2.5 pixels at 1.25 drawn as 3, 3.5 at 1.75 as 4).
         edge("right", snap.x + 60 * snap.scale, snap.y + 20 * snap.scale, false, false);
         edge("left", snap.x, snap.y + 20 * snap.scale, false, true);
         edge("bottom", snap.y + 40 * snap.scale, snap.x + 30 * snap.scale, true, false);
         edge("top", snap.y, snap.x + 30 * snap.scale, true, true);
+        edge("spread right", snap.x + 60 * snap.scale + std::round(2 * snap.scale), snap.y + 20 * snap.scale, false, true);
+        edge("spread top", snap.y - std::round(2 * snap.scale), snap.x + 30 * snap.scale, true, false);
         // An inset spread of 5 on white: shadow inside the edge, white past it.
         edge("inset right", inset.x + 60 * inset.scale, inset.y + 20 * inset.scale, false, true);
         edge("inset bottom", inset.y + 40 * inset.scale, inset.x + 30 * inset.scale, true, true);
         // A view 2 points high with no fill whose shadow is moved 22 points down, clear of it: the 20 points between
-        // the view and the shadow are drawn shorter, and the shadow must still start where it should, here inside a
-        // pixel, and end as far below that as the view is high (its frame snapped to whole pixels: 2.4 points at 1.25).
-        edge("moved top", drop.y + 22 * drop.scale, drop.x + 10 * drop.scale, true, false);
-        edge("moved bottom", drop.y + (22 + drop.height) * drop.scale, drop.x + 10 * drop.scale, true, true);
+        // the view and the shadow are drawn shorter, and the shadow must still start where it should, on a whole pixel of
+        // the view (22 points are 27.5 pixels at 1.25, drawn at 28), and end as far below that as the view is high (its
+        // frame snapped to whole pixels: 2.4 points at 1.25).
+        const double moved = std::round(22 * drop.scale);
+        edge("moved top", drop.y + moved, drop.x + 10 * drop.scale, true, false);
+        edge("moved bottom", drop.y + moved + drop.height * drop.scale, drop.x + 10 * drop.scale, true, true);
         // A blue border of 4 with an outset and an inset spread of 4, across its middle row: the outset shadow's outer
         // edge and the inset shadow's inner edge, and where the shadows meet the border no white shows through: the red
         // channel stays dark in the whole pixels either side. Not in the pixel the edge splits, where XAML antialiases
         // the view's fill and its border each on its own (a quarter of the white behind them shows at a half pixel).
         const double row = border.y + 20 * border.scale;
-        edge("border's shadow", border.x - 4 * border.scale, row, false, false);
-        edge("border's inset shadow", border.x + 8 * border.scale, row, false, true);
+        edge("border's shadow", border.x - std::round(4 * border.scale), row, false, false);
+        edge("border's inset shadow", border.x + std::round(8 * border.scale), row, false, true);
         const auto meets = [&](const char* name, double at) {
           int lightest = 0;
           for (const int offset : {-1, 1}) {
@@ -13029,10 +13169,75 @@ private:
         };
         meets("border's outer edge", border.x);
         meets("border's inner edge", border.x + 4 * border.scale);
-        const auto [fits, falloff] = blurFalloff(shot);
-        record(format("box shadows: at a display scale of %.2f the shadows' edges sit on the view's pixels, and a blur falls off as the Gaussian", scale),
-               met && edges && fits, format("at scale %.2f: ", WinContext::scale()) + detail + "; " + falloff + waited(met));
-        checkShadowFractional(done, hwnd, scales);
+        result->edges = result->edges && edges;
+        result->detail += (result->detail.empty() ? "" : "; ") + detail + error;
+        if (shift == 0) {
+          // Where its samples were chosen: the falloff is read at fixed pixels from the blurred view's edge.
+          const auto [fits, falloff] = blurFalloff(shot);
+          result->edges = result->edges && fits;
+          result->falloff = falloff;
+        }
+        checkShadowPhase(done, hwnd, scale, scales, shift + 1, result);
+      });
+    });
+  }
+
+  /**
+   How much of the middle row and column across `place`'s box (`width` by `height` points) is shadow, in pixels: each
+   pixel counts by how dark it is, so an edge inside a pixel counts by its part.
+   */
+  static std::pair<double, double> shadowAcross(const ClientPixels& shot, const ShadowPlace& place, double width, double height) {
+    const int margin = 14;
+    double across = 0;
+    const int row = static_cast<int>(std::floor(place.y + height / 2 * place.scale));
+    for (int x = static_cast<int>(std::floor(place.x)) - margin; x <= static_cast<int>(std::floor(place.x + width * place.scale)) + margin; ++x) {
+      across += (255 - grayOf(shot.at(x, row))) / 255.0;
+    }
+    double down = 0;
+    const int column = static_cast<int>(std::floor(place.x + width / 2 * place.scale));
+    for (int y = static_cast<int>(std::floor(place.y)) - margin; y <= static_cast<int>(std::floor(place.y + height * place.scale)) + margin; ++y) {
+      down += (255 - grayOf(shot.at(column, y))) / 255.0;
+    }
+    return {across, down};
+  }
+
+  void checkShadowOffsetSize(HWND hwnd, std::function<void(bool, std::string)> then) {
+    // sh:snap (a spread of 2 around a view with no fill) and sh:inset (an inset spread of 5 on white) at an offset of 0,
+    // then of 1 point: a sharp shadow is as large at either. Across the middle row (and down the middle column) the
+    // spread shows its width on both sides, 2 * 2.5 points rounded to 3 pixels at 1.25; rounding each edge with its
+    // offset made one side 1 pixel and the other 4, a pixel short.
+    const auto measure = [](const ClientPixels& shot) {
+      const auto snap = shadowAcross(shot, shadowPlace("sh:snap"), 60, 40);
+      const auto inset = shadowAcross(shot, shadowPlace("sh:inset"), 60, 40);
+      return std::array<double, 4>{snap.first, snap.second, inset.first, inset.second};
+    };
+    const auto at0 = measure(printClient(hwnd));
+    const auto draws = [] {
+      auto* snap = shadowFixture("sh:snap");
+      auto* inset = shadowFixture("sh:inset");
+      return std::pair<size_t, size_t>{snap == nullptr ? 0 : snap->shadowDraws(), inset == nullptr ? 0 : inset->shadowDraws()};
+    };
+    const auto before = draws();
+    const std::string error = actInJs("shadowsOffset", {1});
+    waitUntil([draws, before] { return draws().first > before.first && draws().second > before.second; }, [this, hwnd, then, measure, draws, at0, error](bool met) {
+      AppHost::after(300, [this, hwnd, then, measure, draws, at0, error, met] {
+        const auto at1 = measure(printClient(hwnd));
+        const double scale = shadowPlace("sh:snap").scale;
+        const double spread = 2 * std::round(2 * scale);
+        const double inset = 2 * std::round(5 * scale);
+        const std::array<double, 4> expected{spread, spread, inset, inset};
+        bool fits = met && error.empty();
+        std::string sizes = "shadow across and down at offsets 0 and 1 (expected):";
+        const char* names[] = {"sh:snap across", "sh:snap down", "sh:inset across", "sh:inset down"};
+        for (size_t index = 0; index < 4; ++index) {
+          fits = fits && std::abs(at0[index] - expected[index]) <= 0.5 && std::abs(at1[index] - expected[index]) <= 0.5;
+          sizes += format("%s %s %.2f, %.2f (%.0f)", index == 0 ? "" : ",", names[index], at0[index], at1[index], expected[index]);
+        }
+        const auto moved = draws();
+        actInJs("shadowsOffset", {0});
+        waitUntil([draws, moved] { return draws().first > moved.first && draws().second > moved.second; }, [then, fits, sizes, error, met](bool back) {
+          AppHost::after(300, [then, fits, sizes, error, met, back] { then(fits && back, sizes + error + waited(met && back)); });
+        });
       });
     });
   }
@@ -16930,6 +17135,7 @@ private:
       return;
     }
     _finished = true;
+    SetThreadExecutionState(ES_CONTINUOUS);
     printTiming();
     // A reload queued just before the window closes does not run: the host shuts down instead (checkTeardown).
     _reloadsAtExit = AppHost::reloadCount();
