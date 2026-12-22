@@ -54,9 +54,12 @@ export function ShadowsScreen() {
   // Two equal cards (0: hidden, 1: shown, 2: the second one's shadow changed), and a card drawn while drawing fails.
   const [twins, setTwins] = useState(0)
   const [failRadius, setFailRadius] = useState(-1)
-  // Moves the fixtures down and right by whole points without changing their width (so they wrap the same): at a
-  // display scale of 1.25 or 1.75, 0 to 3 points put them at every quarter of a pixel.
+  // Moves the fixtures down and right by whole points without changing their width (so they wrap the same). The layout
+  // rounds each fixture to whole points on its own: 0 to 3 points put sh:drop at every quarter of a pixel at a display
+  // scale of 1.25, and at 0, 1/2 and 3/4 at 1.75.
   const [shift, setShift] = useState(0)
+  // The offset of sh:snap's and sh:inset's shadows (both axes): a sharp shadow keeps its size at any offset.
+  const [nudge, setNudge] = useState(0)
   useEffect(() => {
     probeState.shadows.shift = shift
   }, [shift])
@@ -80,6 +83,7 @@ export function ShadowsScreen() {
     probeActions.shadowsResize = (width = 100) => setBlurWidth(width)
     probeActions.shadowsRadius = (radius = 2) => setSpreadRadius(radius)
     probeActions.shadowsShift = (points = 0) => setShift(points)
+    probeActions.shadowsOffset = (points = 0) => setNudge(points)
     probeActions.shadowsClear = () => setOffsetShadows([])
     probeActions.shadowsAddLate = () => setLateShadows([{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }])
     probeActions.shadowsUnmount = () => setFixturesShown(false)
@@ -160,6 +164,7 @@ export function ShadowsScreen() {
         'shadowsNudge',
         'shadowsMany',
         'shadowsShift',
+        'shadowsOffset',
       ]) {
         delete probeActions[name]
       }
@@ -197,7 +202,7 @@ export function ShadowsScreen() {
           </Fixture>
           <Fixture tag="sh:inset">
             <View
-              style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 5, color: black, inset: true }] }}
+              style={{ background: '#ffffff', boxShadow: [{ offsetX: nudge, offsetY: nudge, blurRadius: 0, spreadDistance: 5, color: black, inset: true }] }}
               layout={{ width: 60, height: 40 }}
             >
               <View style={{ background: '#00c000' }} layout={{ position: 'absolute', left: 0, top: 0, width: 10, height: 10 }} />
@@ -243,7 +248,7 @@ export function ShadowsScreen() {
             />
           </Fixture>
           <Fixture tag="sh:snap">
-            <View style={{ cornerRadius: 8, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 2, color: black }] }} layout={{ width: 60, height: 40 }} />
+            <View style={{ cornerRadius: 8, boxShadow: [{ offsetX: nudge, offsetY: nudge, blurRadius: 0, spreadDistance: 2, color: black }] }} layout={{ width: 60, height: 40 }} />
           </Fixture>
           <Fixture tag="sh:opaque">
             <View

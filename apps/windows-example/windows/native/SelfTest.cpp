@@ -11834,7 +11834,8 @@ private:
     // At display scales whose pixels do not fit whole points, the bitmaps' edges stay on the view's pixels: the sharp
     // spread around a translucent view starts at the pixel past its edge, its inside shows what is behind it, and an
     // inset shadow ends at the view's last pixel. And a blur still falls off as the Gaussian. At each scale the fixtures
-    // are moved by 0 to 3 points, which puts them at every quarter of a pixel at 1.25 and 1.75.
+    // are moved by 0 to 3 points: the layout rounds each to whole points on its own, which puts sh:drop at every quarter
+    // of a pixel at 1.25, and at 0, 1/2 and 3/4 at 1.75 (measured). Then a sharp shadow keeps its size at another offset.
     if (scales.empty()) {
       auto* snap = shadowFixture("sh:snap");
       const size_t before = snap == nullptr ? 0 : snap->shadowDraws();
@@ -11873,11 +11874,20 @@ private:
         for (const int phase : result->dropPhases) {
           phases += format("%s%.2f", phases.empty() ? "" : ", ", phase / 4.0);
         }
-        result->detail += "; sh:drop's top at " + phases + " of a pixel";
+        // The phases measured with these fixtures: all four at 1.25, and three at 1.75 (never a quarter). Fewer would
+        // mean the shift no longer moves them across a pixel.
+        const size_t expectedPhases = std::abs(scale - 1.25) < 0.01 ? 4 : 3;
+        result->edges = result->edges && result->dropPhases.size() >= expectedPhases;
+        result->detail += format("; sh:drop's top at %s of a pixel (%zu phases, expected %zu)", phases.c_str(), result->dropPhases.size(), expectedPhases);
         AppHost::after(300, [this, done, hwnd, scale, scales, result, error] {
-          record(format("box shadows: at a display scale of %.2f the shadows' edges sit on the view's pixels wherever the view falls in a pixel, and a blur falls off as the Gaussian", scale),
-                 result->met && result->edges && error.empty(), format("at scale %.2f: ", WinContext::scale()) + result->detail + "; " + result->falloff + error + waited(result->met));
-          checkShadowFractional(done, hwnd, scales);
+          checkShadowOffsetSize(hwnd, [this, done, hwnd, scale, scales, result, error](bool fits, std::string sizes) {
+            record(format("box shadows: at a display scale of %.2f the shadows' edges sit on the view's pixels wherever the view falls in a pixel, a sharp "
+                          "shadow keeps its size at any offset, and a blur falls off as the Gaussian",
+                          scale),
+                   result->met && result->edges && fits && error.empty(),
+                   format("at scale %.2f: ", WinContext::scale()) + result->detail + "; " + sizes + "; " + result->falloff + error + waited(result->met));
+            checkShadowFractional(done, hwnd, scales);
+          });
         });
       });
       return;
@@ -11963,6 +11973,66 @@ private:
           result->falloff = falloff;
         }
         checkShadowPhase(done, hwnd, scale, scales, shift + 1, result);
+      });
+    });
+  }
+
+  /**
+   How much of the middle row and column across `place`'s box (`width` by `height` points) is shadow, in pixels: each
+   pixel counts by how dark it is, so an edge inside a pixel counts by its part.
+   */
+  static std::pair<double, double> shadowAcross(const ClientPixels& shot, const ShadowPlace& place, double width, double height) {
+    const int margin = 14;
+    double across = 0;
+    const int row = static_cast<int>(std::floor(place.y + height / 2 * place.scale));
+    for (int x = static_cast<int>(std::floor(place.x)) - margin; x <= static_cast<int>(std::floor(place.x + width * place.scale)) + margin; ++x) {
+      across += (255 - grayOf(shot.at(x, row))) / 255.0;
+    }
+    double down = 0;
+    const int column = static_cast<int>(std::floor(place.x + width / 2 * place.scale));
+    for (int y = static_cast<int>(std::floor(place.y)) - margin; y <= static_cast<int>(std::floor(place.y + height * place.scale)) + margin; ++y) {
+      down += (255 - grayOf(shot.at(column, y))) / 255.0;
+    }
+    return {across, down};
+  }
+
+  void checkShadowOffsetSize(HWND hwnd, std::function<void(bool, std::string)> then) {
+    // sh:snap (a spread of 2 around a view with no fill) and sh:inset (an inset spread of 5 on white) at an offset of 0,
+    // then of 1 point: a sharp shadow is as large at either. Across the middle row (and down the middle column) the
+    // spread shows its width on both sides, 2 * 2.5 points rounded to 3 pixels at 1.25; rounding each edge with its
+    // offset made one side 1 pixel and the other 4, a pixel short.
+    const auto measure = [](const ClientPixels& shot) {
+      const auto snap = shadowAcross(shot, shadowPlace("sh:snap"), 60, 40);
+      const auto inset = shadowAcross(shot, shadowPlace("sh:inset"), 60, 40);
+      return std::array<double, 4>{snap.first, snap.second, inset.first, inset.second};
+    };
+    const auto at0 = measure(printClient(hwnd));
+    const auto draws = [] {
+      auto* snap = shadowFixture("sh:snap");
+      auto* inset = shadowFixture("sh:inset");
+      return std::pair<size_t, size_t>{snap == nullptr ? 0 : snap->shadowDraws(), inset == nullptr ? 0 : inset->shadowDraws()};
+    };
+    const auto before = draws();
+    const std::string error = actInJs("shadowsOffset", {1});
+    waitUntil([draws, before] { return draws().first > before.first && draws().second > before.second; }, [this, hwnd, then, measure, draws, at0, error](bool met) {
+      AppHost::after(300, [this, hwnd, then, measure, draws, at0, error, met] {
+        const auto at1 = measure(printClient(hwnd));
+        const double scale = shadowPlace("sh:snap").scale;
+        const double spread = 2 * std::round(2 * scale);
+        const double inset = 2 * std::round(5 * scale);
+        const std::array<double, 4> expected{spread, spread, inset, inset};
+        bool fits = met && error.empty();
+        std::string sizes = "shadow across and down at offsets 0 and 1 (expected):";
+        const char* names[] = {"sh:snap across", "sh:snap down", "sh:inset across", "sh:inset down"};
+        for (size_t index = 0; index < 4; ++index) {
+          fits = fits && std::abs(at0[index] - expected[index]) <= 0.5 && std::abs(at1[index] - expected[index]) <= 0.5;
+          sizes += format("%s %s %.2f, %.2f (%.0f)", index == 0 ? "" : ",", names[index], at0[index], at1[index], expected[index]);
+        }
+        const auto moved = draws();
+        actInJs("shadowsOffset", {0});
+        waitUntil([draws, moved] { return draws().first > moved.first && draws().second > moved.second; }, [then, fits, sizes, error, met](bool back) {
+          AppHost::after(300, [then, fits, sizes, error, met, back] { then(fits && back, sizes + error + waited(met && back)); });
+        });
       });
     });
   }
