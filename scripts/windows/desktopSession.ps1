@@ -9,10 +9,10 @@
 # This lists the visible top-level windows and Explorer's state, hides any "Windows Setup" window, starts Explorer if it
 # is not running and waits for its desktop. On a GitHub-hosted runner (a disposable machine) it also turns the first
 # sign-in screens off for the user, ends WWAHost.exe and hides the Shell_OOBEProxy window until neither comes back,
-# and restarts Explorer once if its desktop's folder view is still not up. Then it lists the windows again and says
-# what, if anything, is over the screen. On the runner it also keeps WSL's update prompt from coming over the app (below).
-# It never fails the job: the self-test reports, by name, whatever still covers
-# the app. It records when it finished (NITRO_SESSION_READY_AT, for the steps after it).
+# restarts Explorer once if its desktop's folder view is still not up, and closes Windows Search's flyout if it is in
+# front. Then it lists the windows again and says what, if anything, is over the screen. On the runner it also keeps
+# WSL's update prompt from coming over the app (below). It never fails the job: the self-test reports, by name, whatever
+# still covers the app. It records when it finished (NITRO_SESSION_READY_AT, for the steps after it).
 #
 # With -Report (after a self-test) it lists instead the processes started since then, each with its parent and command
 # line, and the console and terminal windows on screen: a window that came over the app during the self-test (a
@@ -43,6 +43,13 @@ public static class NitroDesktop {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string className, string title);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
   [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int index);
+  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+
+  // Escape, down and up, to the foreground window.
+  public static void PressEscape() {
+    keybd_event(0x1B, 0, 0, UIntPtr.Zero);
+    keybd_event(0x1B, 0, 2, UIntPtr.Zero);
+  }
 
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
 
@@ -174,6 +181,22 @@ function Clear-FirstSignIn {
   Write-Host "First sign-in screens: $(if ($quiet -ge 3) { 'gone' } else { 'still coming back after 30 s' })"
 }
 
+# Windows Search's flyout (SearchHost.exe) is the foreground window once the first sign-in's screens are gone, on the
+# windows-11-arm image, and the app's first touch then landed twice or not at all. Escape closes it, as it does for a
+# user; ending SearchHost.exe instead only had Windows start it again and bring up the Start menu over the app.
+function Close-SearchFlyout {
+  for ($attempt = 1; $attempt -le 3; $attempt++) {
+    $foreground = [NitroDesktop]::GetForegroundWindow()
+    if ($foreground -eq [IntPtr]::Zero) { return }
+    $window = [NitroDesktop]::Describe($foreground)
+    if ((Get-ProcessName $window.Process) -ne 'SearchHost.exe') { return }
+    Write-Host "Pressing Escape to close $(Format-Window $window)"
+    [NitroDesktop]::PressEscape()
+    Start-Sleep -Milliseconds 750
+  }
+  Write-Host 'Windows Search: still in front after three presses of Escape'
+}
+
 # The windows-11-arm image starts `wsl.exe --update --confirm --prompt-before-exit` at sign-in and again every three
 # minutes or so, from a launcher that exits at once. Its console (Windows Terminal, which svchost.exe starts for it with
 # -Embedding) comes over the app and takes the foreground mid-check. The job does not use WSL: wsl.exe is kept from
@@ -280,6 +303,7 @@ if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-host
     Write-Host "Desktop folder view: $(if (Wait-DesktopView 60) { 'up' } else { 'not up after 60 s' })"
     Clear-FirstSignIn
   }
+  Close-SearchFlyout
 }
 
 Show-Session 'After'
