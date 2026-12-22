@@ -2036,6 +2036,8 @@ private:
     struct Held {
       GlassView::MaterialForTesting most{};
       int firstFrame = -1;
+      /** The look at the last frame of the hold. */
+      GlassView::MaterialForTesting last{};
     };
     auto held = std::make_shared<Held>();
     held->most = before;
@@ -2081,12 +2083,15 @@ private:
           waitUntil([card] { return card->materialForTesting().scale == 1 && card->materialForTesting().highlight == 0; }, [this, done, card, held, name, before, seen, unhook, foreground, point](bool met) {
             unhook();
             const auto after = card->materialForTesting();
-            // And it stayed pressed until the lift: one press, let go by the lift itself (not a PointerExited or a lost
-            // capture partway through the hold).
-            const bool pressed = std::abs(held->most.scale - 1.04) < 0.001 && held->most.highlight == 1 && after.presses - before.presses == 1 &&
-                                 after.releases - before.releases == 1 && std::string(after.lastRelease) == "PointerReleased";
+            // And it stayed pressed until the lift: still pressed on the hold's last frame, and let go by the lift itself
+            // (not a PointerExited or a lost capture partway through the hold). Not one press only: with another app's
+            // window in front (Windows Search, on the ARM64 runner) Windows delivers the contact to the app twice.
+            const auto isPressed = [](const GlassView::MaterialForTesting& look) { return std::abs(look.scale - 1.04) < 0.001 && look.highlight == 1; };
+            const bool pressed = isPressed(held->most) && isPressed(held->last) && after.presses > before.presses &&
+                                 std::string(after.lastRelease) == "PointerReleased";
             std::string detail = "held: " + materialText(held->most) +
                                  (held->firstFrame >= 0 ? format(" (pressed from frame %d)", held->firstFrame) : std::string(" (never seen pressed)")) +
+                                 "; at the end of the hold: " + materialText(held->last) +
                                  "; lifted: " + materialText(after) +
                                  format("; the view saw %zu presses and %zu releases (the last by %s)", after.presses - before.presses, after.releases - before.releases,
                                         after.releases > before.releases ? after.lastRelease : "none");
@@ -2104,6 +2109,10 @@ private:
         // Through the hold: the most pressed look, and from which frame.
         [card, held](size_t frame) {
           const auto now = card->materialForTesting();
+          // Frame 21 is the hold's last (1 down, 20 held), sent before the lift.
+          if (frame == 21) {
+            held->last = now;
+          }
           if (frame >= 2 && frame <= 20 && now.scale > held->most.scale + 0.0001) {
             if (held->firstFrame < 0) {
               held->firstFrame = static_cast<int>(frame);
