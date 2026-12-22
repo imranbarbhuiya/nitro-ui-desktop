@@ -54,6 +54,15 @@ export function ShadowsScreen() {
   // Two equal cards (0: hidden, 1: shown, 2: the second one's shadow changed), and a card drawn while drawing fails.
   const [twins, setTwins] = useState(0)
   const [failRadius, setFailRadius] = useState(-1)
+  // Moves the fixtures down and right by whole points without changing their width (so they wrap the same). The layout
+  // rounds each fixture to whole points on its own: 0 to 3 points put sh:drop at every quarter of a pixel at a display
+  // scale of 1.25, and at 0, 1/2 and 3/4 at 1.75.
+  const [shift, setShift] = useState(0)
+  // The offset of sh:snap's and sh:inset's shadows (both axes): a sharp shadow keeps its size at any offset.
+  const [nudge, setNudge] = useState(0)
+  useEffect(() => {
+    probeState.shadows.shift = shift
+  }, [shift])
   const turnRef = useRef<ViewRef | null>(null)
   const [blurHeight, setBlurHeight] = useState(40)
   const [opaque, setOpaque] = useState<{ background: string; radius: number; border: number; shadows: BoxShadow[] }>({
@@ -73,6 +82,8 @@ export function ShadowsScreen() {
   useEffect(() => {
     probeActions.shadowsResize = (width = 100) => setBlurWidth(width)
     probeActions.shadowsRadius = (radius = 2) => setSpreadRadius(radius)
+    probeActions.shadowsShift = (points = 0) => setShift(points)
+    probeActions.shadowsOffset = (points = 0) => setNudge(points)
     probeActions.shadowsClear = () => setOffsetShadows([])
     probeActions.shadowsAddLate = () => setLateShadows([{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 4, color: black }])
     probeActions.shadowsUnmount = () => setFixturesShown(false)
@@ -152,6 +163,8 @@ export function ShadowsScreen() {
         'shadowsTurn',
         'shadowsNudge',
         'shadowsMany',
+        'shadowsShift',
+        'shadowsOffset',
       ]) {
         delete probeActions[name]
       }
@@ -162,7 +175,10 @@ export function ShadowsScreen() {
     <View style={{ background: theme.canvas }} layout={{ flex: 1, padding: 20, gap: 14 }}>
       {/* The fixtures first: the self-test samples them in the window as earlier steps leave it, which may be shorter. */}
       {fixturesShown && (
-        <View style={{ background: '#ffffff' }} layout={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 30, paddingVertical: 24, gap: 44 }}>
+        <View
+          style={{ background: '#ffffff' }}
+          layout={{ flexDirection: 'row', flexWrap: 'wrap', paddingLeft: 30 + shift, paddingRight: 30 - shift, paddingTop: 24 + shift, paddingBottom: 24 - shift, gap: 44 }}
+        >
           {/* First, near the top of the window: the self-test presses it with the real pointer. */}
           <Fixture tag="sh:press">
             <View style={{ background: '#ffffff', boxShadow: pressShadows }} layout={{ width: 60, height: 40 }}>
@@ -186,7 +202,7 @@ export function ShadowsScreen() {
           </Fixture>
           <Fixture tag="sh:inset">
             <View
-              style={{ background: '#ffffff', boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 5, color: black, inset: true }] }}
+              style={{ background: '#ffffff', boxShadow: [{ offsetX: nudge, offsetY: nudge, blurRadius: 0, spreadDistance: 5, color: black, inset: true }] }}
               layout={{ width: 60, height: 40 }}
             >
               <View style={{ background: '#00c000' }} layout={{ position: 'absolute', left: 0, top: 0, width: 10, height: 10 }} />
@@ -232,7 +248,7 @@ export function ShadowsScreen() {
             />
           </Fixture>
           <Fixture tag="sh:snap">
-            <View style={{ cornerRadius: 8, boxShadow: [{ offsetX: 0, offsetY: 0, blurRadius: 0, spreadDistance: 2, color: black }] }} layout={{ width: 60, height: 40 }} />
+            <View style={{ cornerRadius: 8, boxShadow: [{ offsetX: nudge, offsetY: nudge, blurRadius: 0, spreadDistance: 2, color: black }] }} layout={{ width: 60, height: 40 }} />
           </Fixture>
           <Fixture tag="sh:opaque">
             <View

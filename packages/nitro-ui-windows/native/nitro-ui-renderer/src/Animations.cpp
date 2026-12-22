@@ -29,7 +29,19 @@ struct AnimationEntry {
   mc::CompositionAnimation animation{nullptr};
 };
 
+/** A run's scoped batch, kept until it reports. */
+struct AnimationBatch {
+  mc::CompositionScopedBatch batch{nullptr};
+};
+
 namespace {
+
+/**
+ How long after the end of its duration a run waits at most for Composition to report its animations done. Composition
+ can start a run's animations late (the frame that starts them drawn late, a few hundred milliseconds when a screen has
+ just been shown), and the report comes after their end; this is only for a report that does not come.
+ */
+constexpr double kBatchGraceMs = 1000;
 
 double nowMs() {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -173,6 +185,16 @@ struct AnimationRegistry {
   static inline HybridAnimator* recording = nullptr;
   static inline size_t started = 0;
   static inline size_t completed = 0;
+  static inline double lastEndLateMs = 0;
+  static inline size_t endedByBatch = 0;
+  static inline size_t endedByGrace = 0;
+  /**
+   A Rendering handler while a run is past its duration and waits for Composition's report: XAML then draws every
+   frame, and the report comes with the next one (without it, it can wait for whatever draws next).
+   */
+  static inline winrt::event_token renderingToken{};
+  static inline bool drawing = false;
+  static inline std::function<void()> endedHook;
   static inline std::optional<bool> enabledOverride;
   /** Set at shutdown: from then on changes apply at once, and no timer is created again. */
   static inline bool closed = false;
@@ -269,6 +291,33 @@ struct AnimationRegistry {
     instance.Start();
   }
 
+  /** Keeps XAML drawing while a run is past its duration and waits for Composition's report, and stops after. */
+  static void keepDrawing() {
+    const bool waiting = !closed && std::any_of(held().begin(), held().end(), [](const auto& animator) {
+      return animator->_phase == HybridAnimator::Phase::Running && nowMs() + 0.5 >= animator->_runEnd;
+    });
+    if (waiting == drawing) {
+      return;
+    }
+    // Set once the handler is added or removed: a failed removal leaves it there, to be removed again next time.
+    try {
+      if (waiting) {
+        renderingToken = mux::Media::CompositionTarget::Rendering([](auto&&, auto&&) {
+          try {
+            keepDrawing();
+          } catch (...) {
+            report();
+          }
+        });
+      } else {
+        mux::Media::CompositionTarget::Rendering(renderingToken);
+      }
+      drawing = waiting;
+    } catch (const winrt::hresult_error&) {
+      report();
+    }
+  }
+
   static void tick() {
     const double now = nowMs() + 0.5;
     // A copy: starting or finishing one may add, finish or release others.
@@ -280,10 +329,11 @@ struct AnimationRegistry {
       if (animator->_phase == HybridAnimator::Phase::Pending) {
         animator->run();
       } else if (animator->_phase == HybridAnimator::Phase::Running) {
-        animator->finish();
+        animator->reachedEnd();
       }
     }
     schedule();
+    keepDrawing();
   }
 };
 
@@ -307,6 +357,7 @@ void HybridAnimator::startAnimation(const std::optional<double>& afterDelay) {
     case Phase::Paused: {
       // Resumes from where it paused, on the same curve.
       _runStart = nowMs();
+      beginBatch();
       std::vector<std::unique_ptr<AnimationEntry>> playing;
       for (auto& entry : _entries) {
         if (play(*entry, _elapsedBefore)) {
@@ -315,11 +366,13 @@ void HybridAnimator::startAnimation(const std::optional<double>& afterDelay) {
       }
       _entries = std::move(playing);
       _phase = Phase::Running;
+      endBatch();
       if (_entries.empty()) {
         finish();
         return;
       }
-      _deadline = _runStart + (_duration - _elapsedBefore) * 1000;
+      _runEnd = _runStart + (_duration - _elapsedBefore) * 1000;
+      _deadline = _runEnd;
       AnimationRegistry::schedule();
       return;
     }
@@ -351,6 +404,9 @@ void HybridAnimator::pauseAnimation() {
   }
   _elapsedBefore = elapsed;
   _phase = Phase::Paused;
+  // The stopped animations' batch reports now: not the end of the run.
+  ++_generation;
+  _batch.reset();
   AnimationRegistry::schedule();
 }
 
@@ -420,6 +476,9 @@ void HybridAnimator::run() {
   const bool animates = _phase == Phase::Running && _duration > 0 && !AnimationRegistry::closed && AnimationRegistry::enabled();
   _runStart = nowMs();
   _elapsedBefore = 0;
+  if (animates) {
+    beginBatch();
+  }
   for (auto& entry : recorded) {
     auto view = entry->view.lock();
     if (view == nullptr) {
@@ -432,12 +491,14 @@ void HybridAnimator::run() {
     }
     _entries.push_back(std::move(entry));
   }
+  endBatch();
   if (_phase != Phase::Running || _entries.empty()) {
     // Stopped from its own callback, nothing to animate, animation effects off or a zero duration.
     finish();
     return;
   }
-  _deadline = _runStart + _duration * 1000;
+  _runEnd = _runStart + _duration * 1000;
+  _deadline = _runEnd;
   AnimationRegistry::hold(*this);
   AnimationRegistry::schedule();
 }
@@ -447,6 +508,8 @@ void HybridAnimator::finish() {
     return;
   }
   _phase = Phase::Done;
+  ++_generation;
+  _batch.reset();
   if (_ran) {
     ++AnimationRegistry::completed;
   }
@@ -470,6 +533,74 @@ void HybridAnimator::finish() {
       view->transformChanged();
     }
   }
+}
+
+void HybridAnimator::beginBatch() {
+  ++_generation;
+  _batchDone = false;
+  _batch.reset();
+  try {
+    auto holder = std::make_shared<AnimationBatch>();
+    holder->batch = mux::Media::CompositionTarget::GetCompositorForCurrentThread().CreateScopedBatch(mc::CompositionBatchTypes::Animation);
+    _batch = std::move(holder);
+  } catch (const winrt::hresult_error&) {
+    // No report to wait for: the run ends at its duration's end.
+    report();
+    _batchDone = true;
+  }
+}
+
+void HybridAnimator::endBatch() {
+  if (_batch == nullptr) {
+    return;
+  }
+  try {
+    std::weak_ptr<HybridAnimator> weak = std::dynamic_pointer_cast<HybridAnimator>(shared_from_this());
+    _batch->batch.Completed([weak, generation = _generation](auto&&, auto&&) {
+      if (auto self = weak.lock()) {
+        try {
+          self->batchCompleted(generation);
+        } catch (...) {
+          report();
+        }
+      }
+    });
+    _batch->batch.End();
+  } catch (const winrt::hresult_error&) {
+    report();
+    _batch.reset();
+    _batchDone = true;
+  }
+}
+
+void HybridAnimator::batchCompleted(uint64_t generation) {
+  if (generation != _generation || _phase != Phase::Running) {
+    return;
+  }
+  _batchDone = true;
+  if (nowMs() + 0.5 < _runEnd) {
+    // Done before the duration is over: something stopped the animations early, or the batch did not get them. Nothing
+    // more is drawn for them, and the run ends with its duration, not at the grace period's end.
+    return;
+  }
+  reachedEnd();
+  AnimationRegistry::schedule();
+  AnimationRegistry::keepDrawing();
+}
+
+void HybridAnimator::reachedEnd() {
+  const double now = nowMs();
+  if (!_batchDone && now + 0.5 < _runEnd + kBatchGraceMs) {
+    // The duration is over, but Composition has not drawn the end yet: it started a frame or so after the run.
+    _deadline = _runEnd + kBatchGraceMs;
+    return;
+  }
+  AnimationRegistry::lastEndLateMs = now - _runEnd;
+  ++(_batchDone ? AnimationRegistry::endedByBatch : AnimationRegistry::endedByGrace);
+  if (AnimationRegistry::endedHook) {
+    AnimationRegistry::endedHook();
+  }
+  finish();
 }
 
 void HybridAnimator::release(AnimationEntry* entry) {
@@ -611,6 +742,7 @@ void HybridAnimator::finishAll(bool reopen) {
     timer.Tick(AnimationRegistry::tickToken());
     timer = nullptr;
   }
+  AnimationRegistry::keepDrawing();
   AnimationRegistry::closed = !reopen;
 }
 
@@ -618,8 +750,13 @@ bool HybridAnimator::animationsEnabled() {
   return AnimationRegistry::enabled();
 }
 
+void HybridAnimator::onRunEndedForTesting(std::function<void()> hook) {
+  AnimationRegistry::endedHook = std::move(hook);
+}
+
 HybridAnimator::Stats HybridAnimator::stats() {
-  return {AnimationRegistry::started, AnimationRegistry::completed, AnimationRegistry::held().size()};
+  return {AnimationRegistry::started, AnimationRegistry::completed, AnimationRegistry::held().size(), AnimationRegistry::lastEndLateMs,
+          AnimationRegistry::endedByBatch, AnimationRegistry::endedByGrace};
 }
 
 void HybridAnimator::overrideAnimationsEnabled(std::optional<bool> enabled) {

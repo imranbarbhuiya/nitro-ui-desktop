@@ -63,6 +63,8 @@ export const probeState = {
     dragFrames: 0,
     dragDone: false,
     dragMs: 0,
+    /** The shift of the fixtures (shadowsShift) that the last committed render laid out. */
+    shift: 0,
   },
   gestures: {
     /** The states each recognizer reported, comma-separated (`began,changed,ended`). */
