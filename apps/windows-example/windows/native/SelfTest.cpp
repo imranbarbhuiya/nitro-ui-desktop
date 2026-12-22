@@ -1569,8 +1569,27 @@ private:
     waitUntil([] { return findLabel("Count: 1") != nullptr; },
               [this, done](bool met) {
                 record("tap: Increment Counter increments the count", findLabel("Count: 1") != nullptr, labelText("Count: ") + waited(met));
-                done();
+                touchCountLabel(done);
               });
+  }
+
+  /**
+   The run's first touch, on the count label, which takes no presses. On the ARM64 runner the first touch the app got
+   went astray on most runs (a press seen twice or not at all, a drag that reported its scrolling in two steps) while
+   every later one arrived as sent, so the checks that test touch come after this one. The count stays as it was.
+   */
+  void touchCountLabel(Done done) {
+    auto* label = findLabel("Count: 1");
+    if (label == nullptr) {
+      done();
+      return;
+    }
+    inject(pointerScript(PT_TOUCH, {pointIn(*label, 0.5, 0.5)}, {0, 0}, 3, 0), [this, done](Injection) {
+      AppHost::after(300, [this, done] {
+        record("tap: a touch on the count label changes nothing", findLabel("Count: 1") != nullptr, labelText("Count: "));
+        done();
+      });
+    });
   }
 
   void checkUia(Done done) {
