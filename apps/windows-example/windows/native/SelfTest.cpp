@@ -3995,8 +3995,8 @@ private:
           return;
         }
         // Rotated 45 degrees (and moved and scaled as it is): the bounding box, as wide as the rotated corners reach. The
-        // box is 96x72, so the box is square only at 45 degrees. The run can complete about a frame before XAML's rotation
-        // transition draws its end (a 0.4 s spin is then about 2 degrees short): the frame is read once it is there.
+        // box is 96x72, so the box is square only at 45 degrees. A run completes once Composition reports its end drawn;
+        // the frame is still read once it is there, for a run that ends by the grace period without that report.
         const auto side = [] {
           auto* box = motionBox();
           return box == nullptr ? std::nan("") : (box->frame().width + box->frame().height) * shownScale() * std::sqrt(0.5);
