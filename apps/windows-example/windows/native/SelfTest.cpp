@@ -2729,6 +2729,12 @@ private:
   /** `sent`, if given, is called after each frame went out with how many have. */
   void inject(PointerScript script, std::function<void(Injection)> done, std::function<void(size_t)> sent = {}) {
     const HWND window = AppHost::rootWindow()->native().hwnd;
+    // Touch and pen need no foreground, but another app's window in front (Windows Search, up on the ARM64 runner) makes
+    // a contact land twice, or not at all, in the app: the app comes to the front first, as for the mouse.
+    if (GetForegroundWindow() != window) {
+      noteOtherWindow(GetForegroundWindow());
+      bringToFront();
+    }
     for (const auto& point : script.points) {
       if (!pointReachesWindow(point, window)) {
         // Another app's window that came up over this one (a console window a runner opened, say): the app comes back to
