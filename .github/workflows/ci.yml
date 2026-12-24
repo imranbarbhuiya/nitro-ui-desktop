@@ -24,7 +24,7 @@ env:
 jobs:
   checks:
     name: Typecheck and unit tests
-    # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
+    # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 20
@@ -54,7 +54,7 @@ jobs:
 
   macos-example:
     name: Build and test macOS example app
-    # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
+    # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 90
@@ -203,7 +203,7 @@ jobs:
 
   windows:
     name: Windows target, example Debug/Release self-tests
-    # A GitHub-hosted runner, so fork pull requests run here too.
+    # A standard GitHub-hosted runner, free for public repositories, so fork pull requests run here too.
     runs-on: windows-2025
     timeout-minutes: 90
     defaults:
@@ -516,7 +516,7 @@ jobs:
     # on a PC without it. What shows that it does not use the installed runtime are the check's hard checks: the host
     # reports runtime=self-contained (it calls the bootstrapper only for runtime=installed), and the runtime, WinUI and
     # every Visual C++ runtime DLL it loads come from the unzipped folder, none from WindowsApps or SystemApps. Like the
-    # windows job, a GitHub-hosted runner, so fork pull requests run here too.
+    # windows job, a standard GitHub-hosted runner, free for public repositories, so fork pull requests run here too.
     needs: windows
     runs-on: windows-2025
     timeout-minutes: 15
@@ -553,7 +553,7 @@ jobs:
     name: Windows target on ARM64, example Debug/Release self-tests
     # GitHub's Windows 11 ARM64 runner (free for public repositories): the example built natively for arm64 and its
     # self-tests run there. An x64 PC can cross-compile for arm64 (build --arch arm64) but not run the result, so this
-    # is the only place the ARM64 build runs. A GitHub-hosted runner, so fork pull requests run here too.
+    # is the only place the ARM64 build runs. Free, so fork pull requests run here too.
     runs-on: windows-11-arm
     timeout-minutes: 90
     defaults:
@@ -890,7 +890,7 @@ jobs:
 
   consumer-tarballs:
     name: Pack tarballs and build fresh create-nitro-ui@0.6.1 app
-    # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
+    # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 90
@@ -955,7 +955,7 @@ jobs:
 
   ios-consumer:
     name: Run the same app on iOS
-    # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
+    # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     # Two cold iOS Release builds take about 40 minutes on this runner, and the simulator run about 7.
