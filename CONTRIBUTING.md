@@ -34,4 +34,4 @@ If the tag was pushed before `CI` passed, re-run the failed release workflow onc
 
 ## Pull requests from forks
 
-CI runs on a self-hosted Mac, so it doesn't run automatically for pull requests from forks. A maintainer reviews the change, pushes it to a branch in this repository, and runs the `CI` workflow on that branch with "Run workflow".
+CI's macOS jobs run on GitHub-hosted larger runners (`xcode-27`), which are billed by the minute, so CI doesn't run automatically for pull requests from forks. A maintainer reviews the change, pushes it to a branch in this repository, and runs the `CI` workflow on that branch with "Run workflow".

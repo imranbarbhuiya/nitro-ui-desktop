@@ -24,7 +24,7 @@ env:
 jobs:
   checks:
     name: Typecheck and unit tests
-    # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
+    # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 20
@@ -54,7 +54,7 @@ jobs:
 
   macos-example:
     name: Build and test macOS example app
-    # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
+    # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 90
@@ -890,7 +890,7 @@ jobs:
 
   consumer-tarballs:
     name: Pack tarballs and build fresh create-nitro-ui@0.6.1 app
-    # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
+    # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 90
@@ -955,7 +955,7 @@ jobs:
 
   ios-consumer:
     name: Run the same app on iOS
-    # Pull requests from forks would run untrusted code on the self-hosted Mac. A maintainer runs CI for them with workflow_dispatch after review.
+    # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     # Two cold iOS Release builds take about 40 minutes on this runner, and the simulator run about 7.

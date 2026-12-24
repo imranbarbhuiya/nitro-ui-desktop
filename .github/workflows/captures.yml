@@ -18,7 +18,7 @@ env:
 jobs:
   captures:
     name: Capture the macOS demo app
-    # Pull requests from forks would run untrusted code on the self-hosted Mac. This workflow has no pull_request
+    # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. This workflow has no pull_request
     # trigger; the condition keeps it that way if one is ever added.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
