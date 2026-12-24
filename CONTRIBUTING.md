@@ -26,9 +26,9 @@ Read [packages/nitro-ui-macos/CONTRIBUTING.md](packages/nitro-ui-macos/CONTRIBUT
 
 ## Release
 
-1. Set the same version in `packages/nitro-ui-macos/package.json` and `packages/nitro-ui-desktop/package.json` and in `nitro-ui-desktop`'s `peerDependencies["nitro-ui-macos"]`, and push to `main`.
-2. Wait for the `CI` workflow to pass.
-3. Push the tag `v<version>`. GitHub Actions checks the versions, that the tagged commit is on `main`, and that `CI` passed for it, then publishes both packages with provenance.
+1. Set the same version in `packages/nitro-ui-macos/package.json`, `packages/nitro-ui-desktop/package.json` and `packages/nitro-ui-windows/package.json` and in `nitro-ui-desktop`'s `peerDependencies["nitro-ui-macos"]`, run `bun install`, and push the change and its `bun.lock` update to `main`.
+2. Wait for the `CI` workflow to pass for that commit, and merge nothing else until the tag is pushed.
+3. Push the tag `v<version>` on that commit. GitHub Actions checks the versions, that the tagged commit is on `main`, and that `CI` passed for it, then publishes all three packages with provenance.
 
 If the tag was pushed before `CI` passed, re-run the failed release workflow once it has.
 

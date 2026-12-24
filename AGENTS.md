@@ -77,13 +77,14 @@ bun run build            # checks the guides (sidebar, links, anchors), then pre
 bun run preview          # serves the build through wrangler dev
 ```
 
-A new guide in `packages/nitro-ui-macos/docs/` must be added to the sidebar in `site/src/lib/guides.ts`, or the site build fails.
+A new guide in `packages/nitro-ui-macos/docs/` must be added to the sidebar in `site/src/lib/guides.ts`, or the site build fails. The site deploys from `main` but takes the guides from the latest `v*` tag, so a sidebar entry for a guide no tag has yet breaks the deploy: land the entry with the release that ships the guide.
 
 Inspect what will ship on npm before releasing:
 
 ```sh
 bun scripts/pack.ts packages/nitro-ui-macos --dry-run
 bun scripts/pack.ts packages/nitro-ui-desktop --dry-run
+bun scripts/pack.ts packages/nitro-ui-windows --dry-run
 ```
 
 ## How the native renderer relates to upstream
@@ -99,13 +100,17 @@ bun scripts/pack.ts packages/nitro-ui-desktop --dry-run
 
 ## Release flow
 
-1. Set the same `"version"` in both `packages/nitro-ui-macos/package.json` and `packages/nitro-ui-desktop/package.json`, and set `peerDependencies["nitro-ui-macos"]` in `packages/nitro-ui-desktop/package.json` to that version (`prepare` refuses a mismatched pair; `test/desktopVersion.test.ts` checks the workspace). Commit and push to `main`.
-2. Wait for the `CI` workflow on `main` to pass.
-3. Push the tag `v<version>`. `.github/workflows/continuous-delivery.yml` checks that both `package.json` versions and the peer dependency match the tag, that the tagged commit is on `main` with a passing `CI` run, then (in the protected `release` environment) stages each package with `scripts/pack.ts --stage` and runs `npm publish <stage> --access public --provenance`, creates a GitHub Release with generated notes, and deploys the website to Cloudflare.
+Every release publishes all three packages, `nitro-ui-macos`, `nitro-ui-desktop` and `nitro-ui-windows`, at one version.
+
+1. Set the same `"version"` in `packages/nitro-ui-macos/package.json`, `packages/nitro-ui-desktop/package.json` and `packages/nitro-ui-windows/package.json`, and set `peerDependencies["nitro-ui-macos"]` in `packages/nitro-ui-desktop/package.json` to that version (`prepare` refuses a mismatched pair; `test/desktopVersion.test.ts` checks the workspace). Run `bun install` and commit the `bun.lock` change with them (it records the workspace versions). Commit and push to `main`.
+2. Wait for the `CI` workflow to pass for that commit. A push run can end as `startup_failure` even though its jobs pass; then run `ci.yml` on `main` with `workflow_dispatch`, as the release needs a run marked `success` for the commit. `ci.yml` cancels an older run on the same ref, so merge nothing to `main` until the tag is pushed.
+3. Push the tag `v<version>` on the release commit (its SHA, not whatever `main` points at later). `.github/workflows/continuous-delivery.yml` checks that all three `package.json` versions and the peer dependency match the tag, that the tagged commit is on `main` with a passing `CI` run, then (in the protected `release` environment) stages each package with `scripts/pack.ts --stage` and runs `npm publish <stage> --access public --provenance`, skipping a package whose version is already on npm, creates a GitHub Release with generated notes, and deploys the website to Cloudflare. If the tag was pushed before `CI` passed, re-run the failed release workflow once it has.
+4. npm can take a few minutes to serve a new version after the job logs it as published; check `https://registry.npmjs.org/<package>` rather than `npm view`, which lags longer.
 
 ## Rules
 
 - Keep new benchmarks and throwaway experiments out of the repository.
+- Code that runs inside a React commit (a layout pass, on either platform) must never bind list rows: binding uses `flushSync`, which React does not allow there, and the row is left stale.
 - Never commit anything from upstream's test suite. `apps/macos-example/upstream/` is fetched and gitignored, and nothing from it goes into an npm tarball.
 - The upstream suite is code CI runs on the self-hosted Mac: its test servers as host processes, its tests inside the Debug app. Fetch it only by a full commit SHA in `UPSTREAM_SUITE_COMMITS`, never by tag or branch name, and add a release's commit only after reading the suite's and the test servers' diff.
 - A test of the upstream suite goes on the skip list only for a by-design AppKit difference or an assumption of the test, with the reason. Fix a bug of ours instead of skipping its test.
