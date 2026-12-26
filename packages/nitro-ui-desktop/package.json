@@ -19,7 +19,12 @@
     "react": "19.3.0"
   },
   "peerDependencies": {
-    "nitro-ui-macos": "0.0.11"
+    "nitro-ui-macos": "0.0.11",
+    "nitro-ui-windows": "0.0.11"
+  },
+  "peerDependenciesMeta": {
+    "nitro-ui-macos": { "optional": true },
+    "nitro-ui-windows": { "optional": true }
   },
   "devDependencies": {
     "@types/react": "19.3.0",
@@ -43,6 +48,7 @@
     "macos",
     "nitrogen/generated",
     "nitro-macos.json",
+    "PARITY.md",
     "LICENSE",
     "README.md"
   ],

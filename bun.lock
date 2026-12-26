@@ -73,6 +73,7 @@
         "nitro-links": "0.6.1",
         "nitro-networking": "0.6.1",
         "nitro-ui-core": "0.6.1",
+        "nitro-ui-desktop": "workspace:*",
         "nitro-ui-glass": "0.6.1",
         "nitro-ui-navigation": "0.6.1",
         "nitro-ui-renderer": "0.6.1",
@@ -113,7 +114,12 @@
       },
       "peerDependencies": {
         "nitro-ui-macos": "0.0.11",
+        "nitro-ui-windows": "0.0.11",
       },
+      "optionalPeers": [
+        "nitro-ui-macos",
+        "nitro-ui-windows",
+      ],
     },
     "packages/nitro-ui-macos": {
       "name": "nitro-ui-macos",
