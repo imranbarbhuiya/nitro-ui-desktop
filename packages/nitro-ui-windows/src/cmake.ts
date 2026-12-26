@@ -99,6 +99,9 @@ export function cmakeLists(options: CMakeProjectOptions): string {
   const winuiDebug = winuiAll.filter((entry) => entry.debugOnly === true)
   const sourceLines = (entries: typeof winuiAll) => entries.flatMap((entry) => entry.sources.map((source) => `  "\${NITRO_WINDOWS}/${entry.directory}/src/${source}"`))
   const winuiSources = sourceLines(winui)
+  const desktop = winui.some((entry) => entry.lib === 'NitroDesktop')
+  // Linking and DesktopShell use the same URL policy and Explorer launcher, even when installed separately.
+  if (desktop || winui.some((entry) => entry.lib === 'NitroLinks')) winuiSources.push('  "${NITRO_WINDOWS}/src/ShellLauncher.cpp"')
   const winuiLibrariesToLink = [...new Set(winui.flatMap((entry) => entry.libraries ?? []))].map((library) => ` ${library}`).join('')
   const moduleTargets = options.modules.filter((module) => module.debugOnly !== true).map((module) => cmakeTargetName(module.lib))
   const otherModules = others
@@ -394,7 +397,9 @@ add_dependencies(${APP_TARGET} NitroWinComponent)
 set_target_properties(${APP_TARGET} PROPERTIES
   OUTPUT_NAME ${cmakeQuote(options.executableName)}
   RUNTIME_OUTPUT_DIRECTORY "\${NITRO_APP_OUTPUT_DIRECTORY}")
-target_include_directories(${APP_TARGET} PRIVATE "\${NITRO_WINDOWS}/host/include")
+target_include_directories(${APP_TARGET} PRIVATE "\${NITRO_WINDOWS}/host/include")${desktop ? `
+target_include_directories(NitroWindowsUI PRIVATE "\${NITRO_WINDOWS}/host/include")
+target_compile_definitions(${APP_TARGET} PRIVATE NITRO_WINDOWS_DESKTOP)` : ''}
 if(NITRO_SYMBOLS_DIRECTORY AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
   # The PDB in the symbols directory, named in the executable by its file name only (no path of this machine). /DEBUG
   # alone would also keep unreferenced code and identical functions apart: the same /OPT as without it.
@@ -479,7 +484,7 @@ export function windowsAppSdkVersionNumbers(version: string): { majorMinor: stri
  * `.nitro/windows/generated/NitroWindowsModules.cpp`: registers every module's hybrid classes once, and gives the host
  * the app's display name and the Windows App SDK release it was built against.
  */
-export function modulesSource(modules: readonly CMakeModule[], app: { displayName: string; windowsAppSdk: string }): string {
+export function modulesSource(modules: readonly CMakeModule[], app: { appId: string; displayName: string; windowsAppSdk: string }): string {
   // NITRO_WINDOWS_DEV_TOOLS is defined where the debug-only modules are built (see the Debug section of cmakeLists).
   const debugOnly = (module: CMakeModule, line: string) => (module.debugOnly === true ? `#if defined(NITRO_WINDOWS_DEV_TOOLS)\n${line}\n#endif` : line)
   const includes = modules.map((module) => debugOnly(module, `#include <${module.lib}/private/${module.lib}OnLoad.hpp>`))
@@ -499,6 +504,10 @@ ${calls.join('\n')}
 
 const wchar_t* nitroWindowsAppDisplayName() {
   return ${cppWideString(app.displayName)};
+}
+
+const wchar_t* nitroWindowsAppId() {
+  return ${cppWideString(app.appId)};
 }
 
 // Windows App SDK ${app.windowsAppSdk}: MddBootstrapInitialize2's majorMinorVersion and minVersion.

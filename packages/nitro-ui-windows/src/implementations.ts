@@ -40,6 +40,7 @@ export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>
   NitroUINavigation: ['HybridNavigationScreen', 'HybridNavigationSharedElement', 'HybridNavigationSplit', 'HybridNavigationStack', 'HybridNavigationTabs'],
   NitroGlass: ['HybridLiquidGlass', 'HybridNativeLiquidGlassContainerView', 'HybridNativeLiquidGlassView'],
   NitroLinks: ['HybridLinking'],
+  NitroDesktop: ['HybridDesktopApp', 'HybridDesktopClipboard', 'HybridDesktopShell', 'HybridDesktopShortcuts'],
   NitroUINetworking: ['HybridFetchCancellation', 'HybridNetworking', 'HybridResponse', 'HybridWebSocket'],
   // Debug builds only (see DEBUG_MODULES).
   NitroUIDev: ['HybridDevBundles', 'HybridDevErrors', 'HybridDevLoadingView', 'HybridDevMenu', 'HybridDevToast'],
@@ -52,6 +53,7 @@ export const NATIVE_IMPLEMENTATION_DIRECTORIES: Readonly<Record<string, string>>
   NitroUINavigation: 'nitro-ui-navigation/include/NitroUINavigation',
   NitroGlass: 'nitro-ui-glass/include/NitroGlass',
   NitroLinks: 'nitro-links/include/NitroLinks',
+  NitroDesktop: 'nitro-desktop/include/NitroDesktop',
   NitroUINetworking: 'nitro-networking/include/NitroUINetworking',
   NitroUIDev: 'nitro-ui-dev/include/NitroUIDev',
 }
@@ -97,6 +99,11 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
   NitroUINavigation: { directory: 'nitro-ui-navigation', sources: ['Navigation.cpp', 'Split.cpp', 'Stack.cpp'] },
   NitroGlass: { directory: 'nitro-ui-glass', sources: ['LiquidGlass.cpp'] },
   NitroLinks: { directory: 'nitro-links', sources: ['HybridLinking.cpp'] },
+  NitroDesktop: {
+    directory: 'nitro-desktop',
+    sources: ['App.cpp', 'AppActivation.cpp', 'AppSystem.cpp', 'Clipboard.cpp', 'Shell.cpp', 'Shortcuts.cpp'],
+    libraries: ['advapi32', 'ole32', 'shell32', 'shlwapi', 'shcore', 'wtsapi32', 'gdi32', 'comctl32', 'uuid'],
+  },
   // WinHTTP for fetch and WebSocket; shlwapi for file: URLs in FormData.
   NitroUINetworking: { directory: 'nitro-networking', sources: ['Networking.cpp', 'WebSocket.cpp', 'WinHttp.cpp'], libraries: ['winhttp', 'shlwapi'] },
   // Debug builds only: the dev loader, launcher, loading indicator, toast, dev menu and error sheet.

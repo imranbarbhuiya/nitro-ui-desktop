@@ -11,27 +11,27 @@ import type {
 import { NativeDesktopApp } from './specs/NativeDesktopApp.nitro'
 
 export const DesktopApp = {
-  /** macOS-only: sets the Dock icon badge text (empty string clears it). */
+  /** Sets the Dock badge or Windows taskbar overlay. An empty string clears it. */
   setDockBadge(label: string): void {
-    assertMacOSSupported('DesktopApp.setDockBadge')
+    assertDesktopSupported('DesktopApp.setDockBadge')
     NativeDesktopApp.setDockBadge(label)
   },
 
-  /** macOS-only: returns the current Dock icon badge text. */
+  /** Returns the current Dock badge or Windows taskbar overlay text. */
   getDockBadge(): string {
-    assertMacOSSupported('DesktopApp.getDockBadge')
+    assertDesktopSupported('DesktopApp.getDockBadge')
     return NativeDesktopApp.getDockBadge()
   },
 
-  /** macOS-only: requests Dock attention bounce and returns the request ID. */
+  /** Bounces the Dock icon or flashes the Windows taskbar button and returns the request ID. */
   bounceDock(type: BounceType = 'informational'): number {
-    assertMacOSSupported('DesktopApp.bounceDock')
+    assertDesktopSupported('DesktopApp.bounceDock')
     return NativeDesktopApp.bounceDock(type)
   },
 
-  /** macOS-only: cancels an active Dock attention bounce request. */
+  /** Cancels a Dock bounce or taskbar flash. */
   cancelBounceDock(requestId: number): void {
-    assertMacOSSupported('DesktopApp.cancelBounceDock')
+    assertDesktopSupported('DesktopApp.cancelBounceDock')
     NativeDesktopApp.cancelBounceDock(requestId)
   },
 

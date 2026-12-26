@@ -258,7 +258,7 @@ export async function prepareWindows(
   const cmakeModules = discovery.modules.map((module) => ({ lib: module.lib, namespace: module.namespace, debugOnly: module.debugOnly }))
   await writeChanged(
     join(generated, 'NitroWindowsModules.cpp'),
-    modulesSource(cmakeModules, { displayName: config.displayName, windowsAppSdk: WINDOWS_APP_SDK_VERSION }),
+    modulesSource(cmakeModules, { appId: config.appId, displayName: config.displayName, windowsAppSdk: WINDOWS_APP_SDK_VERSION }),
   )
   // The app's own native sources (windows/native/**/*.cpp), compiled into the executable.
   const appNative = join(root, APP_NATIVE_DIRECTORY)
