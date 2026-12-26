@@ -22,6 +22,40 @@ env:
   BUN_VERSION: 1.4.4
 
 jobs:
+  apple-inputs:
+    name: Check for Windows-only changes
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      windows-only: ${{ steps.diff.outputs.windows-only }}
+    steps:
+      # Compare the PR merge commit with its base. Missing history or a failed checkout leaves all builds on.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: diff
+        if: steps.checkout.outcome == 'success'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --quiet "$BASE" HEAD; then exit 0; fi
+          if git diff --quiet --no-renames "$BASE" HEAD -- . \
+            ':(exclude)apps/windows-example/src/' \
+            ':(exclude)apps/windows-example/windows/' \
+            ':(exclude)packages/nitro-ui-windows/native/' \
+            ':(exclude)packages/nitro-ui-windows/src/' \
+            ':(exclude)packages/nitro-ui-windows/test/' \
+            ':(exclude)packages/nitro-ui-windows/PARITY.md' \
+            ':(exclude)packages/nitro-ui-windows/README.md' \
+            ':(exclude)scripts/windows/'; then
+            echo 'windows-only=true' >> "$GITHUB_OUTPUT"
+          fi
+
   checks:
     name: Typecheck and unit tests
     # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
@@ -54,8 +88,10 @@ jobs:
 
   macos-example:
     name: Build and test macOS example app
-    # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: apple-inputs
+    if: &build-apple >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && needs.apple-inputs.outputs.windows-only != 'true')) }}
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
@@ -890,8 +926,8 @@ jobs:
 
   consumer-tarballs:
     name: Pack tarballs and build fresh create-nitro-ui@0.6.1 app
-    # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: apple-inputs
+    if: *build-apple
     runs-on: xcode-27
     timeout-minutes: 90
     steps:
@@ -955,8 +991,8 @@ jobs:
 
   ios-consumer:
     name: Run the same app on iOS
-    # Pull requests from forks would run on xcode-27, GitHub-hosted larger runners billed by the minute. A maintainer runs CI for them with workflow_dispatch after review.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: apple-inputs
+    if: *build-apple
     runs-on: xcode-27
     # Two cold iOS Release builds take about 40 minutes on this runner, and the simulator run about 7.
     timeout-minutes: 120
