@@ -64,7 +64,7 @@ export function DesktopApis() {
 				</div>
 				<p>
 					Choose an API and try it in the demo. Import <code>nitro-ui-desktop</code> in shared code and guard macOS
-					calls with <code>isDesktopSupported()</code>.
+					calls with <code>isMacOS()</code>.
 				</p>
 			</div>
 			<div className="api">

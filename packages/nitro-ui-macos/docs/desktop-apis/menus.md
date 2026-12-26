@@ -8,7 +8,7 @@ Set the app's menu bar, update menu items as state changes, show context menus, 
 
 ```tsx
 import { useEffect } from 'react'
-import { DesktopMenu, isDesktopSupported, type MenuItem } from 'nitro-ui-desktop'
+import { DesktopMenu, isMacOS, type MenuItem } from 'nitro-ui-desktop'
 
 function buildMenu(actions: { newNote: () => void; save: () => void; toggleSidebar: () => void }): MenuItem[] {
   return [
@@ -50,7 +50,7 @@ function buildMenu(actions: { newNote: () => void; save: () => void; toggleSideb
 
 export function useAppMenu(actions: { newNote: () => void; save: () => void; toggleSidebar: () => void }) {
   useEffect(() => {
-    if (!isDesktopSupported()) return
+    if (!isMacOS()) return
     DesktopMenu.setApplicationMenu(buildMenu(actions))
   }, [actions])
 }

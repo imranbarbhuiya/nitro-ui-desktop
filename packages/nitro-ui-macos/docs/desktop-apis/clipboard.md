@@ -7,15 +7,15 @@ Read and write plain text, HTML, images, and file references on the system clipb
 ## Copy and paste text
 
 ```ts
-import { getDesktopClipboard, isDesktopSupported } from 'nitro-ui-desktop'
+import { getDesktopClipboard, isMacOS } from 'nitro-ui-desktop'
 
 export function copyNoteLink(noteId: string) {
-  if (!isDesktopSupported()) return
+  if (!isMacOS()) return
   getDesktopClipboard().setText(`fieldnotes://note/${noteId}`)
 }
 
 export function pastedText(): string {
-  if (!isDesktopSupported()) return ''
+  if (!isMacOS()) return ''
   return getDesktopClipboard().getText() ?? ''
 }
 ```

@@ -8,11 +8,11 @@ Run code when someone presses a key combination, even while another app is in fr
 
 ```tsx
 import { useEffect } from 'react'
-import { DesktopApp, DesktopShortcuts, isDesktopSupported } from 'nitro-ui-desktop'
+import { DesktopApp, DesktopShortcuts, isMacOS } from 'nitro-ui-desktop'
 
 export function useQuickCaptureShortcut(openQuickCapture: () => void) {
   useEffect(() => {
-    if (!isDesktopSupported()) return
+    if (!isMacOS()) return
     const accelerator = 'CmdOrCtrl+Shift+Space'
     if (DesktopShortcuts.isRegistered(accelerator)) return
 

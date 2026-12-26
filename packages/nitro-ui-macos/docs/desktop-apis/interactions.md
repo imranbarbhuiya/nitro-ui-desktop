@@ -37,7 +37,7 @@ export function NoteCard({ title, onOpen }: { title: string; onOpen: () => void 
 }
 ```
 
-Only call `useDesktopInteraction` on desktop. In a component shared with iOS and Android, render a desktop-only child component that calls the hook behind `isDesktopSupported()`, or attach it outside React with [`attachDesktopInteraction`](#outside-react).
+In shared code, call `useDesktopInteraction` in a child component that only renders when `isMacOS()` is true. You can also attach the interaction outside React with [`attachDesktopInteraction`](#outside-react).
 
 ### When options apply
 
@@ -149,9 +149,9 @@ Dragged items are offered as copies. `onDragEnd` receives `true` when the drop t
 `attachDesktopInteraction(view, options)` does the same thing without a hook. It returns a `DesktopViewAttachment` that you update and detach yourself:
 
 ```ts
-import { attachDesktopInteraction, isDesktopSupported } from 'nitro-ui-desktop'
+import { attachDesktopInteraction, isMacOS } from 'nitro-ui-desktop'
 
-if (isDesktopSupported() && view !== null) {
+if (isMacOS() && view !== null) {
   const attachment = attachDesktopInteraction(view, { cursor: 'grab', tooltip: 'Drag to reorder' })
   attachment.update({ cursor: 'grabbing', tooltip: 'Drag to reorder' })
   attachment.detach()

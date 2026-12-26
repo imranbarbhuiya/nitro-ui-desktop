@@ -7,10 +7,10 @@ Open URLs and files in their default apps, show files in Finder, and move files 
 ## Open a URL or a file
 
 ```ts
-import { DesktopShell, isDesktopSupported } from 'nitro-ui-desktop'
+import { DesktopShell, isMacOS } from 'nitro-ui-desktop'
 
 export async function openHelp() {
-  if (!isDesktopSupported()) return
+  if (!isMacOS()) return
   await DesktopShell.openUrl('https://example.com/help')
 }
 

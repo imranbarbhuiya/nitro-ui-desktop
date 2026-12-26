@@ -25,7 +25,7 @@ You can import `nitro-ui-desktop` in shared code on iOS, Android, macOS and Wind
 
 ### Windows preview
 
-`isDesktopSupported()` returns `true` on both desktop targets. The Windows build currently links throwing stubs. Use `isMacOS()` for the APIs and AppKit controls in this guide. See [platform coverage](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md) for individual methods.
+`isDesktopSupported()` returns `true` on both desktop targets. The Windows build currently links throwing stubs. When upgrading, replace `isDesktopSupported()` with `isMacOS()` wherever you guard AppKit controls or macOS-only calls. See [platform coverage](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md) for individual methods.
 
 ## Guides
 

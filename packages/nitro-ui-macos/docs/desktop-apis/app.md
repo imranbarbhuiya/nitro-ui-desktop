@@ -2,7 +2,7 @@
 
 Control the app as a whole, including its Dock icon, quitting, login items, and single-instance behavior, and read system information such as paths, displays, and power events.
 
-`DesktopApp` is a set of functions around `NSApplication`, `NSWorkspace`, and related system services. Most calls work on any desktop platform `nitro-ui-desktop` supports; the Dock and activation policy calls are macOS-only and need `isMacOS()`.
+`DesktopApp` is a set of functions around `NSApplication`, `NSWorkspace`, and related system services. Guard these calls with `isMacOS()` when sharing code with other platforms.
 
 ## Dock and activation policy
 
@@ -105,11 +105,11 @@ Opening an app from Finder or the Dock normally activates the copy that's alread
 
 ```tsx
 import { useEffect } from 'react'
-import { DesktopApp, isDesktopSupported } from 'nitro-ui-desktop'
+import { DesktopApp, isMacOS } from 'nitro-ui-desktop'
 
 export function useSingleInstance(openArgs: (args: string[]) => void) {
   useEffect(() => {
-    if (!isDesktopSupported()) return
+    if (!isMacOS()) return
     const isPrimary = DesktopApp.requestSingleInstanceLock('com.example.fieldnotes')
     if (!isPrimary) {
       DesktopApp.quit()

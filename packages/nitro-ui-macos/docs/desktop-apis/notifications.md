@@ -12,10 +12,10 @@ Ask for permission, show local notifications with action buttons, and respond wh
 ## Show a notification
 
 ```ts
-import { DesktopNotifications, isDesktopSupported } from 'nitro-ui-desktop'
+import { DesktopNotifications, isMacOS } from 'nitro-ui-desktop'
 
 export async function notifyExportFinished(fileName: string): Promise<void> {
-  if (!isDesktopSupported()) return
+  if (!isMacOS()) return
 
   let permission = await DesktopNotifications.getPermissionStatus()
   if (permission === 'notDetermined') {
@@ -50,11 +50,11 @@ Register one listener at startup. It runs when someone clicks a notification or 
 
 ```tsx
 import { useEffect } from 'react'
-import { DesktopNotifications, DesktopShell, isDesktopSupported } from 'nitro-ui-desktop'
+import { DesktopNotifications, DesktopShell, isMacOS } from 'nitro-ui-desktop'
 
 export function useNotificationClicks(exportPath: () => string | undefined) {
   useEffect(() => {
-    if (!isDesktopSupported()) return
+    if (!isMacOS()) return
     const sub = DesktopNotifications.onClick(({ id, actionId }) => {
       const path = exportPath()
       if (actionId === 'reveal' && path !== undefined) {
@@ -71,9 +71,9 @@ Clicking an action button brings the app to the front.
 A click that arrives while no `onClick` listener is registered is queued and delivered to the next listener. To receive the click that launched the app, register `onClick` while the bundle first runs, at module scope, so the notification delegate is installed before the app finishes launching:
 
 ```ts
-import { DesktopNotifications, isDesktopSupported } from 'nitro-ui-desktop'
+import { DesktopNotifications, isMacOS } from 'nitro-ui-desktop'
 
-if (isDesktopSupported()) {
+if (isMacOS()) {
   DesktopNotifications.onClick(({ id, actionId }) => {
     openNoteFromNotification(id, actionId)
   })
