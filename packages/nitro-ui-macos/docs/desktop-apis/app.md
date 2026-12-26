@@ -2,22 +2,22 @@
 
 Control the app as a whole, including its Dock icon, quitting, login items, and single-instance behavior, and read system information such as paths, displays, and power events.
 
-`DesktopApp` is a set of functions around `NSApplication`, `NSWorkspace`, and related system services. Guard these calls with `isMacOS()` when sharing code with other platforms.
+`DesktopApp` works on macOS and Windows. Use `isDesktopSupported()` in shared code and `isMacOS()` for the two activation policy calls.
 
 ## Dock and activation policy
 
 ```ts
-import { DesktopApp, isMacOS } from 'nitro-ui-desktop'
+import { DesktopApp, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
 
 export function showUnreadCount(count: number) {
-  if (!isMacOS()) return
+  if (!isDesktopSupported()) return
   DesktopApp.setDockBadge(count > 0 ? String(count) : '')
 }
 ```
 
-`setDockBadge('')` removes the badge. `getDockBadge()` returns the current text, or `''`.
+`setDockBadge('')` removes the badge. `getDockBadge()` returns the current text, or `''`. On Windows the taskbar overlay shows up to two characters or an ellipsis for longer labels. The accessible description retains the full label.
 
-`bounceDock` asks for attention by bouncing the Dock icon while the app is in the background:
+`bounceDock` asks for attention by bouncing the Dock icon or flashing the Windows taskbar button.
 
 ```ts
 const requestId = DesktopApp.bounceDock('critical')
@@ -25,9 +25,9 @@ const requestId = DesktopApp.bounceDock('critical')
 DesktopApp.cancelBounceDock(requestId)
 ```
 
-`'informational'` (default) bounces once. `'critical'` bounces until the app becomes active. When the app is already active, nothing bounces.
+`'informational'` (default) requests one bounce or flash. `'critical'` asks for attention until the app becomes active.
 
-The activation policy decides whether the app has a Dock icon and a menu bar:
+On macOS the activation policy decides whether the app has a Dock icon and a menu bar.
 
 | Policy | Dock icon | Menu bar | Use for |
 | --- | --- | --- | --- |
@@ -49,15 +49,15 @@ If your app also uses [notifications](notifications.md), macOS may hide the Dock
 ## Show, hide, and quit
 
 ```ts
-DesktopApp.activate() // Bring the app to the front, even if another app is active
-DesktopApp.hide() // Hide all of the app's windows, like Cmd+H
-DesktopApp.show() // Unhide them
+DesktopApp.activate() // Ask the system to bring the app to the front
+DesktopApp.hide() // Hide the main window on Windows or all app windows on macOS
+DesktopApp.show() // Show the app
 DesktopApp.quit() // Quit, asking the quit handler first
 ```
 
 ### Confirm before quitting
 
-`setShouldQuitHandler` runs before the app quits, whether from Cmd+Q, the Quit menu item, `quit()`, or logging out. Return `false` to keep the app running:
+`setShouldQuitHandler` runs before `quit()`, a normal quit on macOS, closing the Windows main window or a request to end the session. Return `false` to keep the app running. This example uses a macOS-only dialog. On Windows show an in-app confirmation instead.
 
 ```ts
 DesktopApp.setShouldQuitHandler(() => {
@@ -84,20 +84,20 @@ The handler must answer synchronously, so show any dialog after returning `false
 
 ```ts
 const status = DesktopApp.getLaunchAtLoginStatus()
-if (status !== 'unsupported') {
+if (status !== 'unsupported' && status !== 'notFound') {
   DesktopApp.setLaunchAtLogin(true)
 }
 ```
 
-This registers the app itself as a login item with `SMAppService`. `setLaunchAtLogin(true)` returns `true` when the app is registered or waiting for approval, and `setLaunchAtLogin(false)` returns `true` once it's removed. Both throw the system's error when registration fails, which can happen for apps that aren't signed.
+On macOS the app registers as a login item with `SMAppService`. On Windows an unpackaged app uses its own entry in the current user's `Run` registry key. An MSIX uses the `NitroDesktopStartup` startup task in its manifest. `setLaunchAtLogin(true)` can return `true` while approval is pending. Check the status again after the user responds.
 
 | Status | Meaning |
 | --- | --- |
-| `'enabled'` | The app opens at login. |
+| `'enabled'` | The app is registered to open at login. |
 | `'disabled'` | The app isn't registered. |
-| `'requiresApproval'` | Registered, but the person has to allow it in System Settings > General > Login Items. |
-| `'notFound'` | macOS can't find the app to register. |
-| `'unsupported'` | The status isn't one the API recognizes. |
+| `'requiresApproval'` | Approval is pending or the person needs to enable the app in Login Items on macOS or Startup apps on Windows. |
+| `'notFound'` | macOS can't find the app or Windows can't find the startup task. |
+| `'unsupported'` | The status is unknown or system policy prevents registration. |
 
 ## Single instance
 
@@ -105,11 +105,11 @@ Opening an app from Finder or the Dock normally activates the copy that's alread
 
 ```tsx
 import { useEffect } from 'react'
-import { DesktopApp, isMacOS } from 'nitro-ui-desktop'
+import { DesktopApp, isDesktopSupported } from 'nitro-ui-desktop'
 
 export function useSingleInstance(openArgs: (args: string[]) => void) {
   useEffect(() => {
-    if (!isMacOS()) return
+    if (!isDesktopSupported()) return
     const isPrimary = DesktopApp.requestSingleInstanceLock('com.example.fieldnotes')
     if (!isPrimary) {
       DesktopApp.quit()
@@ -129,7 +129,7 @@ export function useSingleInstance(openArgs: (args: string[]) => void) {
 - Characters other than letters, digits, `.`, `_`, and `-` in the lock name are replaced with `_`. An empty name throws `Single-instance lockName must be non-empty.`, and a lock file that can't be opened throws `Failed to open single-instance lock file at '<path>' (errno=<n>).`
 - `releaseSingleInstanceLock()` gives up the lock. Quitting releases it too.
 
-The lock is a file in your user's temporary directory, and the later process sends its arguments to the first through a distributed notification. Any process in the same login session can post that notification, so treat the `onSecondInstance` arguments as untrusted input. In sandboxed apps macOS drops the arguments, and the listener receives an empty array.
+Treat `onSecondInstance` arguments as untrusted input. On Windows the app registers a key with `AppInstance` and later launches redirect their activation to the primary instance. On macOS the lock is a temporary file and arguments arrive through a distributed notification that any process in the session can post. In sandboxed apps macOS drops the arguments, and the listener receives an empty array.
 
 ## Files and URLs opened with the app
 
@@ -146,7 +146,7 @@ const urls = DesktopApp.onOpenUrl((url) => {
 })
 ```
 
-File URLs go to `onOpenFiles` as paths; every other URL goes to `onOpenUrl`, one call per URL. Files and URLs that arrive before the first listener is registered, such as the ones the app was launched with, are queued in order and delivered to the first listener when it registers. Up to 64 of each are kept; older ones are dropped. The queue is cleared when the runtime reloads.
+File URLs go to `onOpenFiles` as paths. Other URLs go to `onOpenUrl`, one call per URL. Each queue holds up to 64 events until a listener registers and clears on reload. Windows delivers queued events on the next UI turn. It handles file and protocol activations as well as absolute paths and URLs passed at launch. Register your file types and protocols separately with Windows.
 
 To receive links, declare the URL scheme in `macos/Info.plist`. See [`Info.plist` and entitlements](../building-and-distributing.md#infoplist-and-entitlements). To open documents, including files dropped on the Dock icon, and to appear in Finder's Open With menu, declare document types (`CFBundleDocumentTypes`) there too: the Dock only takes files of types the app declares.
 
@@ -157,7 +157,7 @@ DesktopApp.addRecentDocument('/Users/me/Documents/Walk notes.md')
 DesktopApp.clearRecentDocuments()
 ```
 
-Recent documents appear in the Dock icon's menu, and in an Open Recent menu when your menu bar has one.
+Recent documents appear in the Dock icon's menu and Open Recent menu on macOS or the app's Jump List on Windows. Clearing the list on Windows affects only this app.
 
 ## System paths
 
@@ -166,7 +166,9 @@ const support = DesktopApp.getPath('appData') // ~/Library/Application Support
 const notesFolder = `${support}/com.example.fieldnotes`
 ```
 
-| Name | Path |
+On Windows `home`, `desktop`, `documents` and `downloads` use Windows known folders. `appData` is roaming app data. `cache` and `logs` are `Cache` and `Logs` under the app ID in local app data. `temp` is the user's temporary directory.
+
+| Name | macOS path |
 | --- | --- |
 | `'home'` | The home folder. |
 | `'desktop'` | `~/Desktop` |
@@ -187,11 +189,11 @@ DesktopApp.getPreferredLanguages() // ['en-US', 'de-DE']
 DesktopApp.isReducedMotionEnabled() // true when Reduce motion is on
 ```
 
-`isReducedMotionEnabled()` reads the current setting each time you call it. Check it before starting large animations.
+`isReducedMotionEnabled()` reads the current setting each time you call it. On Windows it reports whether animation effects are off. Windows locale names use a hyphen, for example `en-US`.
 
 ## Accent color
 
-`getAccentColor()` returns the accent color chosen in System Settings > Appearance as a packed `0xRRGGBBAA` number, the same format NitroUI views take for colors:
+`getAccentColor()` returns the system accent color as a packed `0xRRGGBBAA` number, the same format NitroUI views take for colors.
 
 ```tsx
 const accent = DesktopApp.getAccentColor()
@@ -201,11 +203,11 @@ const hex = `#${accent.toString(16).padStart(8, '0')}` // '#007affff'
 
 ## Displays
 
-`getScreens()` lists the connected displays. Frames use points from the top-left of the primary display, like [window positions](windows.md#size-and-position). `visibleFrame` leaves out the menu bar and the Dock.
+`getScreens()` lists the connected displays. macOS frames use points from the top-left of the primary display, like [window positions](windows.md#size-and-position). Windows divides each monitor's coordinates and size by its own scale factor. `visibleFrame` excludes the menu bar and Dock or the Windows taskbar.
 
 ```ts
 const main = DesktopApp.getScreens().find((screen) => screen.isPrimary)
-if (main !== undefined) {
+if (isMacOS() && main !== undefined) {
   const { x, y, width } = main.visibleFrame
   win.setPosition(x + width - 400, y + 20) // Top-right corner of the usable area
 }
@@ -228,26 +230,26 @@ const sub = DesktopApp.onPowerEvent((event) => {
 
 | Event | When |
 | --- | --- |
-| `'willSleep'` | The Mac is about to sleep. |
-| `'didWake'` | The Mac woke from sleep. |
+| `'willSleep'` | The computer is about to sleep. |
+| `'didWake'` | The computer woke from sleep. |
 | `'screensDidSleep'` | The displays turned off. |
 | `'screensDidWake'` | The displays turned on. |
-| `'sessionDidResignActive'` | Another user took over the screen with fast user switching. |
-| `'sessionDidBecomeActive'` | This user's session is active again. |
+| `'sessionDidResignActive'` | The user switched away or the Windows session locked or disconnected. |
+| `'sessionDidBecomeActive'` | The session became active again, including a Windows unlock or reconnect. |
 
 ## On iOS and Android
 
-Every `DesktopApp` call throws when `isDesktopSupported()` is `false`. The Dock and activation policy calls (`setDockBadge`, `getDockBadge`, `bounceDock`, `cancelBounceDock`, `getActivationPolicy`, `setActivationPolicy`) throw when `isMacOS()` is `false`.
+Every `DesktopApp` call throws when `isDesktopSupported()` is `false`. `getActivationPolicy` and `setActivationPolicy` throw when `isMacOS()` is `false`.
 
 ## Types
 
 ```ts
 const DesktopApp: {
-  // macOS only
   setDockBadge(label: string): void
   getDockBadge(): string
   bounceDock(type?: BounceType): number
   cancelBounceDock(requestId: number): void
+  // macOS only
   getActivationPolicy(): ActivationPolicy
   setActivationPolicy(policy: ActivationPolicy): boolean
 
@@ -296,9 +298,9 @@ type DisplayInfo = {
 | `id` | `string` | The display's ID, stable while it stays connected. |
 | `name` | `string` | The display's name, such as `Built-in Retina Display`. |
 | `frame` | `WindowFrame` | The whole display. |
-| `visibleFrame` | `WindowFrame` | The area not covered by the menu bar and the Dock. |
+| `visibleFrame` | `WindowFrame` | The display's usable work area. |
 | `scaleFactor` | `number` | Pixels per point, such as `2` on Retina displays. |
-| `isPrimary` | `boolean` | `true` for the display with the menu bar. |
+| `isPrimary` | `boolean` | `true` for the primary display. |
 
 ```ts
 type ActivationPolicy = 'regular' | 'accessory' | 'prohibited'

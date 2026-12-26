@@ -2,17 +2,17 @@
 
 Run code when someone presses a key combination, even while another app is in front.
 
-`DesktopShortcuts` registers system-wide hot keys with Carbon's `RegisterEventHotKey`. They work without Accessibility permission. For shortcuts that should only work while your app is active, use [menu item shortcuts](menus.md#shortcuts) instead.
+`DesktopShortcuts` uses `RegisterEventHotKey` on macOS and `RegisterHotKey` on Windows. On macOS these shortcuts work without Accessibility permission. For shortcuts that should only work while your macOS app is active, use [menu item shortcuts](menus.md#shortcuts).
 
 ## Register a shortcut
 
 ```tsx
 import { useEffect } from 'react'
-import { DesktopApp, DesktopShortcuts, isMacOS } from 'nitro-ui-desktop'
+import { DesktopApp, DesktopShortcuts, isDesktopSupported } from 'nitro-ui-desktop'
 
 export function useQuickCaptureShortcut(openQuickCapture: () => void) {
   useEffect(() => {
-    if (!isMacOS()) return
+    if (!isDesktopSupported()) return
     const accelerator = 'CmdOrCtrl+Shift+Space'
     if (DesktopShortcuts.isRegistered(accelerator)) return
 
@@ -33,12 +33,14 @@ Pressing the shortcut doesn't bring your app to the front. Call `DesktopApp.acti
 
 An accelerator is modifiers and exactly one key joined with `+`, such as `'CmdOrCtrl+Shift+K'`. Names are not case-sensitive, and spaces around them are ignored.
 
-| Modifier | Names |
-| --- | --- |
-| Command | `Cmd`, `Command`, `Meta`, `Super`, `CmdOrCtrl`, `CommandOrControl` |
-| Control | `Ctrl`, `Control` |
-| Option | `Alt`, `Option`, `Opt` |
-| Shift | `Shift` |
+| Names | macOS | Windows |
+| --- | --- | --- |
+| `CmdOrCtrl`, `CommandOrControl` | Command | Ctrl |
+| `Cmd`, `Command`, `Meta`, `Super` | Command | Windows key |
+| `Win`, `Windows` | Unsupported | Windows key |
+| `Ctrl`, `Control` | Control | Ctrl |
+| `Alt`, `Option`, `Opt` | Option | Alt |
+| `Shift` | Shift | Shift |
 
 | Keys | Names |
 | --- | --- |
@@ -49,7 +51,7 @@ An accelerator is modifiers and exactly one key joined with `+`, such as `'CmdOr
 | Editing | `space`, `return`, `enter`, `tab`, `escape`, `esc`, `backspace`, `delete` |
 | Punctuation | `-` (or `minus`), `=`, `[`, `]`, `;`, `'`, `,`, `.`, `/`, `\`, `` ` `` |
 
-`backspace` is the key labeled Delete on Mac keyboards (⌫); `delete` is Forward Delete (⌦). Keys are matched by their position on a US keyboard layout.
+On Mac keyboards `backspace` is the key labeled Delete (⌫) and `delete` is Forward Delete (⌦). macOS matches keys by position on a US keyboard layout. Windows uses virtual keys, so punctuation depends on the keyboard layout. Windows reserves F12 for the debugger.
 
 [Menu shortcuts](menus.md#shortcuts) use the same syntax and also accept `+` (`'Cmd++'` or `'Cmd+Plus'`). `+` has no fixed key, since it is Shift+= on a US keyboard, so it can't be a global shortcut.
 
@@ -57,7 +59,7 @@ The same combination is treated as one shortcut whatever order or alias you writ
 
 ## Errors
 
-`register` throws when it can't register the shortcut:
+`register` throws when it can't register the shortcut. On macOS the errors include
 
 ```text
 Accelerator must not be empty.
@@ -70,7 +72,7 @@ Global shortcut '<accelerator>' is already registered.
 Failed to register global shortcut '<accelerator>' (OSStatus=<status>). The shortcut may be reserved by the system.
 ```
 
-"Already registered" means your app registered the same combination before. "Reserved by the system" means macOS or another app holds it; choose another combination, or let people pick their own.
+"Already registered" means your app registered the same combination before. If the system or another app holds a shortcut, choose another combination or let people pick their own.
 
 `isRegistered(accelerator)` returns `true` when your app has registered that combination, and `false` for combinations it hasn't, including ones it can't parse.
 

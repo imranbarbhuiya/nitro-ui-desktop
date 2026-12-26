@@ -1,21 +1,19 @@
 # Clipboard
 
-Read and write plain text, HTML, images, and file references on the system clipboard or on a private pasteboard.
-
-`DesktopClipboard` wraps an `NSPasteboard`. `getDesktopClipboard()` returns one shared instance for the general pasteboard, the one Cmd+C and Cmd+V use.
+Read and write plain text, HTML, images and file references on macOS and Windows. `getDesktopClipboard()` returns the shared system clipboard. Only macOS supports named pasteboards.
 
 ## Copy and paste text
 
 ```ts
-import { getDesktopClipboard, isMacOS } from 'nitro-ui-desktop'
+import { getDesktopClipboard, isDesktopSupported } from 'nitro-ui-desktop'
 
 export function copyNoteLink(noteId: string) {
-  if (!isMacOS()) return
+  if (!isDesktopSupported()) return
   getDesktopClipboard().setText(`fieldnotes://note/${noteId}`)
 }
 
 export function pastedText(): string {
-  if (!isMacOS()) return ''
+  if (!isDesktopSupported()) return ''
   return getDesktopClipboard().getText() ?? ''
 }
 ```
@@ -36,7 +34,7 @@ const text = clipboard.getText() // 'Heron at the north pond'
 
 ## Images
 
-`getImage()` reads PNG, then TIFF, then any other image type macOS can read. `setImage` writes PNG and TIFF. Both use the `Image` type from `nitro-ui-renderer/hybrids`, the same image objects NitroUI's `Image` view displays.
+`getImage()` and `setImage()` use the `Image` type from `nitro-ui-renderer/hybrids`. macOS reads PNG, TIFF, then any other image type it can read, and writes PNG and TIFF. Windows reads PNG, DIBV5 or DIB and writes PNG and a bitmap.
 
 ```ts
 const image = clipboard.getImage()
@@ -47,7 +45,7 @@ if (image !== undefined) {
 
 ## Files
 
-`setFiles` puts file references on the clipboard, like copying files in Finder. Pasting in Finder copies the files. `getFiles` returns the paths of copied files.
+`setFiles` puts absolute paths on the clipboard, like copying files in Finder or File Explorer. `getFiles` returns the paths of copied files.
 
 ```ts
 clipboard.setFiles(['/Users/me/Documents/Walk notes.md'])
@@ -56,7 +54,7 @@ const paths = clipboard.getFiles() // ['/Users/me/Documents/Walk notes.md']
 
 ## Detect changes
 
-macOS has no clipboard change event. Read `changeCount` and compare it with the value you saw last; it increases whenever any app changes the clipboard.
+Compare `changeCount` with its last value to detect clipboard changes. Windows returns the system clipboard sequence number.
 
 ```ts
 let lastCount = clipboard.changeCount
@@ -71,16 +69,18 @@ setInterval(() => {
 
 ## Private pasteboards
 
-Pass a name to the constructor to use a named pasteboard. Use it for drag data or an internal clipboard that shouldn't replace what people copied:
+On macOS, pass a name to the constructor to use a separate pasteboard for drag data or internal copies. Windows rejects a nonempty name and `release()`.
 
 ```ts
-import { DesktopClipboard } from 'nitro-ui-desktop'
+import { DesktopClipboard, isMacOS } from 'nitro-ui-desktop'
 
-const scratch = new DesktopClipboard('com.example.fieldnotes.scratch')
-scratch.setText('Draft paragraph')
+if (isMacOS()) {
+  const scratch = new DesktopClipboard('com.example.fieldnotes.scratch')
+  scratch.setText('Draft paragraph')
 
-// Later, when nothing needs it anymore:
-scratch.release()
+  // Later, when nothing needs it anymore:
+  scratch.release()
+}
 ```
 
 A named pasteboard is shared by every `DesktopClipboard`, and every app, that uses the same name, so pick a name unique to your app. It stays until you call `release()`, which releases it for all of them; don't use the object afterwards. An empty name means the general pasteboard. The general pasteboard and other system pasteboards can't be released: `release()` throws `'<name>' is a system pasteboard and cannot be released.`
