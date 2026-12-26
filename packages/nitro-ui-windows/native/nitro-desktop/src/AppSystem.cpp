@@ -1,4 +1,5 @@
 #include "AppEvents.hpp"
+#include "DesktopPaths.hpp"
 #include <NitroDesktop/AppHostHooks.hpp>
 #include <appmodel.h>
 #include <shellscalingapi.h>
@@ -21,6 +22,7 @@ using Status = LaunchAtLoginStatus;
 bool packaged = false;
 StartupTask startupTask{nullptr};
 bool enabling = false;
+uint64_t loginGeneration = 0;
 
 void checkStatus(LSTATUS status) {
   if (status != ERROR_SUCCESS) winrt::throw_hresult(HRESULT_FROM_WIN32(status));
@@ -48,12 +50,13 @@ winrt::fire_and_forget discoverStartupTask(std::function<void()> ready) {
 }
 
 winrt::fire_and_forget requestEnable(winrt::Windows::Foundation::IAsyncOperation<StartupTaskState> request) {
+  const auto runtime = loginGeneration;
   try {
     co_await request;
     enabling = false;
   } catch (...) {
     enabling = false;
-    GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    if (runtime == loginGeneration) GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
   }
 }
 
@@ -98,6 +101,24 @@ bool setStartupRegistration(bool enabled) {
     checkStatus(RegDeleteKeyValueW(HKEY_CURRENT_USER, runKey, name.c_str()));
   }
   return true;
+}
+
+Status unpackagedStartupStatus() {
+  const auto name = startupValue();
+  if (registration(name, startupCommand()) != Registration::Ours) return Status::DISABLED;
+  // Disabling a Run item in Startup Apps leaves the command intact. Read only this app's approval record.
+  // Its format is not a public contract, so avoid guessing about other sizes or state values.
+  constexpr auto approvals = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+  DWORD record[3]{};
+  DWORD size = sizeof(record);
+  const auto result = RegGetValueW(HKEY_CURRENT_USER, approvals, name.c_str(), RRF_RT_REG_BINARY, nullptr, record, &size);
+  if (result == ERROR_FILE_NOT_FOUND || result == ERROR_PATH_NOT_FOUND) return Status::ENABLED;
+  if (result != ERROR_SUCCESS || size != sizeof(record)) return Status::UNSUPPORTED;
+  switch (record[0]) {
+    case 2: return Status::ENABLED;
+    case 3: return Status::REQUIRESAPPROVAL;
+    default: return Status::UNSUPPORTED;
+  }
 }
 
 std::wstring knownFolder(REFKNOWNFOLDERID id) {
@@ -172,16 +193,15 @@ void app::prepare(std::function<void()> ready) {
   observeLifecycle();
   observeActivations();
   if (packaged) {
+    windows::addRuntimeTeardownHook([] { ++loginGeneration; });
     discoverStartupTask(std::move(ready));
   } else {
     ready();
   }
 }
 
-LaunchAtLoginStatus HybridDesktopApp::getLaunchAtLoginStatus() {
-  if (!packaged) {
-    return registration(startupValue(), startupCommand()) == Registration::Ours ? Status::ENABLED : Status::DISABLED;
-  }
+LaunchAtLoginStatus HybridDesktopApp::getLaunchAtLoginStatus() try {
+  if (!packaged) return unpackagedStartupStatus();
   if (!startupTask) return Status::NOTFOUND;
   if (enabling) return Status::REQUIRESAPPROVAL;
   switch (startupTask.State()) {
@@ -191,9 +211,11 @@ LaunchAtLoginStatus HybridDesktopApp::getLaunchAtLoginStatus() {
     case StartupTaskState::DisabledByUser: return Status::REQUIRESAPPROVAL;
     default: return Status::UNSUPPORTED;
   }
+} catch (const winrt::hresult_error& error) {
+  throw std::runtime_error("DesktopApp.getLaunchAtLoginStatus: " + winrt::to_string(error.message()));
 }
 
-bool HybridDesktopApp::setLaunchAtLogin(bool enabled) {
+bool HybridDesktopApp::setLaunchAtLogin(bool enabled) try {
   if (!packaged) return setStartupRegistration(enabled);
   if (!startupTask) throw std::runtime_error("DesktopApp: missing NitroDesktopStartup task in the MSIX manifest.");
   if (enabling) return enabled;
@@ -209,38 +231,48 @@ bool HybridDesktopApp::setLaunchAtLogin(bool enabled) {
   const auto status = getLaunchAtLoginStatus();
   return enabled ? (status == Status::ENABLED || status == Status::REQUIRESAPPROVAL)
                  : (status == Status::DISABLED || status == Status::REQUIRESAPPROVAL);
+} catch (const winrt::hresult_error& error) {
+  throw std::runtime_error("DesktopApp.setLaunchAtLogin: " + winrt::to_string(error.message()));
 }
 
-void HybridDesktopApp::addRecentDocument(const std::string& path) {
-  if (path.empty() || path.find('\0') != std::string::npos) throw std::invalid_argument("DesktopApp: invalid document path.");
+void HybridDesktopApp::addRecentDocument(const std::string& path) try {
+  const auto target = existingLocalPath(path);
   const auto id = applicationId();
   winrt::com_ptr<IShellItem> item;
-  winrt::check_hresult(SHCreateItemFromParsingName(winrt::to_hstring(path).c_str(), nullptr, IID_PPV_ARGS(item.put())));
+  winrt::check_hresult(SHCreateItemFromParsingName(target.c_str(), nullptr, IID_PPV_ARGS(item.put())));
   SHARDAPPIDINFO recent{item.get(), id.c_str()};
   SHAddToRecentDocs(SHARD_APPIDINFO, &recent);
+} catch (const winrt::hresult_error& error) {
+  throw std::runtime_error("DesktopApp.addRecentDocument: " + winrt::to_string(error.message()));
 }
 
-void HybridDesktopApp::clearRecentDocuments() {
+void HybridDesktopApp::clearRecentDocuments() try {
   // SHAddToRecentDocs(..., nullptr) would clear the entire user's history.
   winrt::com_ptr<IApplicationDestinations> destinations;
   winrt::check_hresult(CoCreateInstance(CLSID_ApplicationDestinations, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(destinations.put())));
   winrt::check_hresult(destinations->SetAppID(applicationId().c_str()));
   winrt::check_hresult(destinations->RemoveAllDestinations());
+} catch (const winrt::hresult_error& error) {
+  throw std::runtime_error("DesktopApp.clearRecentDocuments: " + winrt::to_string(error.message()));
 }
 
-std::string HybridDesktopApp::getPath(SystemPathName name) {
+std::string HybridDesktopApp::getPath(SystemPathName name) try {
   auto path = systemPath(name);
   while (path.size() > 3 && path.back() == L'\\') path.pop_back();
   return winrt::to_string(path);
+} catch (const winrt::hresult_error& error) {
+  throw std::runtime_error("DesktopApp.getPath: " + winrt::to_string(error.message()));
 }
 
-std::string HybridDesktopApp::getLocale() {
+std::string HybridDesktopApp::getLocale() try {
   wchar_t name[LOCALE_NAME_MAX_LENGTH]{};
   winrt::check_bool(GetUserDefaultLocaleName(name, LOCALE_NAME_MAX_LENGTH));
   return winrt::to_string(name);
+} catch (const winrt::hresult_error& error) {
+  throw std::runtime_error("DesktopApp.getLocale: " + winrt::to_string(error.message()));
 }
 
-std::vector<std::string> HybridDesktopApp::getPreferredLanguages() {
+std::vector<std::string> HybridDesktopApp::getPreferredLanguages() try {
   ULONG count = 0, size = 0;
   winrt::check_bool(GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, nullptr, &size));
   std::vector<wchar_t> names(size);
@@ -248,24 +280,32 @@ std::vector<std::string> HybridDesktopApp::getPreferredLanguages() {
   std::vector<std::string> languages;
   for (auto name = names.data(); *name; name += std::wcslen(name) + 1) languages.push_back(winrt::to_string(name));
   return languages;
+} catch (const winrt::hresult_error& error) {
+  throw std::runtime_error("DesktopApp.getPreferredLanguages: " + winrt::to_string(error.message()));
 }
 
-bool HybridDesktopApp::isReducedMotionEnabled() {
+bool HybridDesktopApp::isReducedMotionEnabled() try {
   return !winrt::Windows::UI::ViewManagement::UISettings().AnimationsEnabled();
+} catch (const winrt::hresult_error& error) {
+  throw std::runtime_error("DesktopApp.isReducedMotionEnabled: " + winrt::to_string(error.message()));
 }
 
-double HybridDesktopApp::getAccentColor() {
+double HybridDesktopApp::getAccentColor() try {
   using namespace winrt::Windows::UI::ViewManagement;
   const auto accent = UISettings().GetColorValue(UIColorType::Accent);
   return (uint32_t{accent.R} << 24) | (uint32_t{accent.G} << 16) | (uint32_t{accent.B} << 8) | accent.A;
+} catch (const winrt::hresult_error& error) {
+  throw std::runtime_error("DesktopApp.getAccentColor: " + winrt::to_string(error.message()));
 }
 
-std::vector<DisplayInfo> HybridDesktopApp::getScreens() {
+std::vector<DisplayInfo> HybridDesktopApp::getScreens() try {
   MonitorEnumeration enumeration;
   const auto result = EnumDisplayMonitors(nullptr, nullptr, MonitorEnumeration::visit, reinterpret_cast<LPARAM>(&enumeration));
   if (enumeration.error) std::rethrow_exception(enumeration.error);
   winrt::check_bool(result);
   return std::move(enumeration.screens);
+} catch (const winrt::hresult_error& error) {
+  throw std::runtime_error("DesktopApp.getScreens: " + winrt::to_string(error.message()));
 }
 
 } // namespace margelo::nitro::desktop

@@ -1,4 +1,4 @@
-import { DesktopApp, DesktopClipboard, DesktopShell, DesktopShortcuts, getDesktopClipboard } from 'nitro-ui-desktop'
+import { DesktopApp, DesktopClipboard, DesktopShell, DesktopShortcuts, type DesktopSubscription, getDesktopClipboard } from 'nitro-ui-desktop'
 import { ImageFactory } from 'nitro-ui-renderer/hybrids'
 import { probeState } from './probeState'
 
@@ -43,7 +43,11 @@ function checkApp(): void {
   const lock = `nitro-example-${Date.now()}`
   for (let attempt = 0; attempt < 2; attempt++) {
     check(DesktopApp.requestSingleInstanceLock(lock), 'failed to acquire instance lock')
-    DesktopApp.releaseSingleInstanceLock()
+    try {
+      mustThrow(() => DesktopApp.requestSingleInstanceLock(''), 'must be non-empty')
+    } finally {
+      DesktopApp.releaseSingleInstanceLock()
+    }
   }
   try {
     DesktopApp.setDockBadge('7')
@@ -81,6 +85,22 @@ export function checkDesktop(): void {
   checkShortcuts()
 }
 
+const listeners: DesktopSubscription[] = []
+
+export function listenForSecondInstance(pid = 0): void {
+  if (!pid) {
+    for (const listener of listeners.splice(0)) listener.remove()
+    DesktopApp.releaseSingleInstanceLock()
+    return
+  }
+  check(DesktopApp.requestSingleInstanceLock(`nitro-self-test-${pid}`), 'another instance owns the test lock')
+  listeners.push(
+    DesktopApp.onSecondInstance((args) => { probeState.desktop.second += args.slice(1).join('|') }),
+    DesktopApp.onOpenFiles((paths) => { probeState.desktop.files += paths.join('|') }),
+    DesktopApp.onOpenUrl((url) => { probeState.desktop.urls += url }),
+  )
+}
+
 // Explicitly enabled on disposable runners. A normal self-test never reads or writes clipboard data.
 export function checkClipboard(): void {
   const clipboard = getDesktopClipboard()
@@ -92,8 +112,8 @@ export function checkClipboard(): void {
     const html = `<b>${text}</b>`
     clipboard.setHtml(html, text)
     check(clipboard.getHtml() === html && clipboard.getText() === text, 'HTML fragment offsets or fallback')
-    const files = ['C:\\one.txt', 'C:\\two 東京.txt']
-    clipboard.setFiles(files)
+    const files = ['C:\\one.txt', 'C:\\two 東京.txt'] as const
+    clipboard.setFiles(['C:/one.txt', files[1]])
     check(JSON.stringify(clipboard.getFiles()) === JSON.stringify(files) && clipboard.getHtml() === undefined, 'file list or stale HTML')
     clipboard.setImage(ImageFactory.createBlankImage(3, 2, true, { r: 0, g: 0, b: 1, a: 1 }))
     const image = clipboard.getImage()

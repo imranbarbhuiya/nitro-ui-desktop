@@ -3,6 +3,7 @@
 #include <ShlObj.h>
 #include <Shellapi.h>
 
+#include "DesktopPaths.hpp"
 #include "ImagePixels.hpp"
 #include <NitroDesktop/HybridDesktopShell.hpp>
 #include <NitroWindows/ShellLauncher.hpp>
@@ -16,22 +17,20 @@
 
 namespace margelo::nitro::desktop {
 
-namespace {
-
 /**
  A drive-qualified local path. Reject shell names, URLs, devices, alternate data streams and ambiguous components
  before giving the path to either Win32 or the shell. In particular a trailing dot or space could name another file.
  */
-std::wstring existingPath(const std::string& path) {
+std::wstring existingLocalPath(const std::string& path) {
   if (path.size() < 3 || path.size() > 4 * 32767 || !((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) ||
       path[1] != ':' || (path[2] != '\\' && path[2] != '/') || path.find_first_of(":<>\"|?*", 2) != std::string::npos ||
       std::any_of(path.begin(), path.end(), [](unsigned char c) { return c < 0x20; })) {
-    throw std::invalid_argument("DesktopShell needs an absolute local path such as C:\\Documents\\notes.txt.");
+    throw std::invalid_argument("Expected an absolute local path such as C:\\Documents\\notes.txt.");
   }
 
   const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(), static_cast<int>(path.size()), nullptr, 0);
   if (size <= 0 || size >= 32767) {
-    throw std::invalid_argument("DesktopShell needs a valid UTF-8 path within the Windows path length limit.");
+    throw std::invalid_argument("Expected a valid UTF-8 path within the Windows path length limit.");
   }
   std::wstring target(size, L'\0');
   MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(), static_cast<int>(path.size()), target.data(), size);
@@ -43,13 +42,13 @@ std::wstring existingPath(const std::string& path) {
     const auto end = target.find(L'\\', start);
     const auto name = target.substr(start, end - start);
     if (name.empty() || name.back() == L'.' || name.back() == L' ' || renderer::images::isDeviceName(name)) {
-      throw std::invalid_argument("DesktopShell does not accept empty, ambiguous or reserved device names.");
+      throw std::invalid_argument("A path cannot include empty, ambiguous or reserved device names.");
     }
     if (end == std::wstring::npos) break;
     start = end + 1;
   }
   if (GetDriveTypeW(target.substr(0, 3).c_str()) == DRIVE_REMOTE) {
-    throw std::invalid_argument("DesktopShell requires a local drive.");
+    throw std::invalid_argument("Expected a path on a local drive.");
   }
   if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) {
     const auto error = GetLastError();
@@ -60,6 +59,8 @@ std::wstring existingPath(const std::string& path) {
   }
   return target;
 }
+
+namespace {
 
 /** The shell runs file operations on a single-threaded COM apartment. Keep file access and handlers off the UI thread. */
 template <typename Result, typename Task>
@@ -164,7 +165,7 @@ Promise<bool> HybridDesktopShell::openUrl(const std::string& url) {
 
 Promise<bool> HybridDesktopShell::openPath(const std::string& path) {
   return runInShell<bool>([path] {
-    const auto target = existingPath(path);
+    const auto target = existingLocalPath(path);
     if (windows::shell::isElevated()) {
       windows::shell::openThroughExplorer(target, path);
       return true;
@@ -181,7 +182,7 @@ Promise<bool> HybridDesktopShell::openPath(const std::string& path) {
 
 void HybridDesktopShell::revealInFileManager(const std::string& path) {
   try {
-    const auto target = existingPath(path);
+    const auto target = existingLocalPath(path);
     PIDLIST_ABSOLUTE id = nullptr;
     winrt::check_hresult(SHParseDisplayName(target.c_str(), nullptr, &id, 0, nullptr));
     const std::unique_ptr<std::remove_pointer_t<PIDLIST_ABSOLUTE>, decltype(&CoTaskMemFree)> owned(id, &CoTaskMemFree);
@@ -193,7 +194,7 @@ void HybridDesktopShell::revealInFileManager(const std::string& path) {
 }
 
 Promise<std::string> HybridDesktopShell::moveToTrash(const std::string& path) {
-  return runInShell<std::string>([path] { return recycle(existingPath(path)); });
+  return runInShell<std::string>([path] { return recycle(existingLocalPath(path)); });
 }
 
 } // namespace margelo::nitro::desktop

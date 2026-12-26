@@ -6,6 +6,7 @@
 #include <wtsapi32.h>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
@@ -22,6 +23,10 @@ bool quitting = false;
 
 HWND root = nullptr;
 HPOWERNOTIFY displayNotification = nullptr;
+bool sessionRegistered = false;
+bool retryingSession = false;
+unsigned sessionRetries = 0;
+const UINT_PTR sessionTimerId = reinterpret_cast<UINT_PTR>(&sessionRetries);
 std::optional<bool> displayOn;
 std::optional<bool> sessionActive;
 Screens lastScreens;
@@ -116,16 +121,23 @@ HICON badgeIcon(const std::wstring& text) {
   return icon;
 }
 
-void applyBadge(const std::string& label) {
+// Explorer may not have created this window's taskbar button yet. Keep the requested text for TaskbarButtonCreated.
+void applyBadge() noexcept {
   if (!root) return;
-  winrt::com_ptr<ITaskbarList3> taskbar;
-  winrt::check_hresult(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(taskbar.put())));
-  winrt::check_hresult(taskbar->HrInit());
-  const auto description = std::wstring(winrt::to_hstring(label));
-  auto icon = label.empty() ? nullptr : badgeIcon(description);
-  const auto hr = taskbar->SetOverlayIcon(root, icon, description.c_str());
-  if (icon) DestroyIcon(icon);
-  winrt::check_hresult(hr);
+  try {
+    winrt::com_ptr<ITaskbarList3> taskbar;
+    winrt::check_hresult(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(taskbar.put())));
+    winrt::check_hresult(taskbar->HrInit());
+    const auto description = std::wstring(winrt::to_hstring(badge));
+    auto icon = badge.empty() ? nullptr : badgeIcon(description);
+    const auto hr = taskbar->SetOverlayIcon(root, icon, description.c_str());
+    if (icon) DestroyIcon(icon);
+    winrt::check_hresult(hr);
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "DesktopApp: taskbar badge unavailable: %s\n", error.what());
+  } catch (...) {
+    std::fprintf(stderr, "DesktopApp: taskbar badge unavailable (HRESULT 0x%08lx).\n", static_cast<unsigned long>(winrt::to_hresult()));
+  }
 }
 
 void flash() {
@@ -150,24 +162,54 @@ void checkScreens() {
   });
 }
 
-void observePower() {
-  if (!root || displayNotification) return;
-  auto notification = RegisterPowerSettingNotification(root, &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
-  if (!notification) winrt::throw_last_error();
-  if (!WTSRegisterSessionNotification(root, NOTIFY_FOR_THIS_SESSION)) {
-    const auto error = GetLastError();
-    UnregisterPowerSettingNotification(notification);
-    winrt::throw_hresult(HRESULT_FROM_WIN32(error));
-  }
-  displayNotification = notification;
+void stopSessionRetry() noexcept {
+  if (std::exchange(retryingSession, false)) KillTimer(root, sessionTimerId);
+  sessionRetries = 0;
 }
 
-void detach(HWND hwnd) {
+void observeSession() noexcept {
+  if (WTSRegisterSessionNotification(root, NOTIFY_FOR_THIS_SESSION)) {
+    sessionRegistered = true;
+    stopSessionRetry();
+    return;
+  }
+  const auto error = GetLastError();
+  // During login the Remote Desktop Services dependencies may still be starting. Retry once a second for ten seconds.
+  if (error == RPC_S_INVALID_BINDING && sessionRetries < 10) {
+    if (retryingSession) return;
+    retryingSession = SetTimer(root, sessionTimerId, 1000, nullptr) != 0;
+    if (retryingSession) {
+      std::fprintf(stderr, "DesktopApp: session service not ready, retrying notification registration.\n");
+      return;
+    }
+  }
+  stopSessionRetry();
+  std::fprintf(stderr, "DesktopApp: session notifications unavailable (Windows error %lu).\n", error);
+}
+
+void observePower() noexcept {
+  if (!root || powerListeners.empty()) return;
+  // Display power, session changes, and ordinary suspend/resume broadcasts work independently.
+  displayNotification = RegisterPowerSettingNotification(root, &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
+  if (!displayNotification) {
+    std::fprintf(stderr, "DesktopApp: display notifications unavailable (Windows error %lu).\n", GetLastError());
+  }
+  observeSession();
+}
+
+void stopObservingPower() noexcept {
+  stopSessionRetry();
+  if (std::exchange(sessionRegistered, false)) WTSUnRegisterSessionNotification(root);
   if (displayNotification) {
     UnregisterPowerSettingNotification(displayNotification);
-    WTSUnRegisterSessionNotification(hwnd);
     displayNotification = nullptr;
   }
+  displayOn.reset();
+  sessionActive.reset();
+}
+
+void detach() noexcept {
+  stopObservingPower();
   root = nullptr;
 }
 
@@ -200,7 +242,13 @@ LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
   try {
     if (message == WM_NCDESTROY) {
       RemoveWindowSubclass(hwnd, windowProcedure, id);
-      detach(hwnd);
+      detach();
+    } else if (message == WM_TIMER && wParam == sessionTimerId) {
+      if (retryingSession && !powerListeners.empty()) {
+        ++sessionRetries;
+        observeSession();
+      }
+      return 0;
     } else if (message == WM_CLOSE || message == WM_QUERYENDSESSION) {
       if (!shouldQuit()) return 0;
     } else if (message == WM_DISPLAYCHANGE || message == WM_DPICHANGED || message == WM_SETTINGCHANGE) {
@@ -209,8 +257,8 @@ LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
       powerBroadcast(wParam, lParam);
     } else if (message == WM_WTSSESSION_CHANGE) {
       sessionChanged(wParam);
-    } else if (message == taskbarCreated && !badge.empty()) {
-      applyBadge(badge);
+    } else if (taskbarCreated && message == taskbarCreated && !badge.empty()) {
+      applyBadge();
     }
   } catch (...) {
     GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
@@ -222,18 +270,17 @@ LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
 
 void app::observeLifecycle() {
   taskbarCreated = RegisterWindowMessageW(L"TaskbarButtonCreated");
+  if (!taskbarCreated) std::fprintf(stderr, "DesktopApp: taskbar notifications unavailable (Windows error %lu).\n", GetLastError());
   windows::addRuntimeTeardownHook([] {
     if (root) {
       RemoveWindowSubclass(root, windowProcedure, 1);
-      detach(root);
+      detach();
     }
     ++generation;
     screenCheckPending = false;
     screenListeners.clear();
     powerListeners.clear();
     lastScreens.clear();
-    displayOn.reset();
-    sessionActive.reset();
     quitHandler.reset();
     quitting = false;
     visibility = Visibility::Default;
@@ -245,16 +292,16 @@ void app::observeLifecycle() {
 void app::windowShown(HWND hwnd) {
   winrt::check_bool(SetWindowSubclass(hwnd, windowProcedure, 1, 0));
   root = hwnd;
-  if (!powerListeners.empty()) observePower();
-  if (!badge.empty()) applyBadge(badge);
+  observePower();
+  if (!badge.empty()) applyBadge();
   if (flashRequest) flash();
   setVisibility(visibility);
 }
 
 void HybridDesktopApp::setDockBadge(const std::string& label) {
   if (label.find('\0') != std::string::npos) throw std::invalid_argument("DesktopApp: invalid badge text.");
-  applyBadge(label);
   badge = label;
+  applyBadge();
 }
 
 std::string HybridDesktopApp::getDockBadge() { return badge; }
@@ -299,8 +346,13 @@ DesktopSubscription HybridDesktopApp::addOnScreensChangedListener(const Callback
 }
 
 DesktopSubscription HybridDesktopApp::addOnPowerEventListener(const Callback<void(PowerEventType)>& listener) {
-  observePower();
-  return powerListeners.add(listener);
+  const bool first = powerListeners.empty();
+  auto subscription = powerListeners.add(listener);
+  if (first) observePower();
+  return DesktopSubscription(Callback<void()>::make([remove = std::move(subscription.remove)] {
+    remove.callSync();
+    if (powerListeners.empty()) stopObservingPower();
+  }));
 }
 
 } // namespace margelo::nitro::desktop

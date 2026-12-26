@@ -1,5 +1,6 @@
 #include "AppEvents.hpp"
 #include <NitroDesktop/AppHostHooks.hpp>
+#include <appmodel.h>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <winrt/Microsoft.Windows.AppLifecycle.h>
@@ -100,6 +101,19 @@ struct Activation {
   }
 };
 
+bool launchIncludesExecutable(const wchar_t* first) {
+  // Unpackaged AppInstance launch activations contain GetCommandLineW(), even when argv[0] was relative
+  // to the other process's working directory. Packaged activation data can omit the executable.
+  UINT32 length = 0;
+  if (GetCurrentPackageFullName(&length, nullptr) == APPMODEL_ERROR_NO_PACKAGE) return true;
+  if (_wcsicmp(first, __wargv[0]) == 0) return true;
+  std::wstring binary(32768, L'\0'), path(32768, L'\0');
+  const DWORD binaryLength = GetModuleFileNameW(nullptr, binary.data(), static_cast<DWORD>(binary.size()));
+  const DWORD pathLength = GetFullPathNameW(first, static_cast<DWORD>(path.size()), path.data(), nullptr);
+  return binaryLength && binaryLength < binary.size() && pathLength && pathLength < path.size() &&
+         _wcsicmp(binary.c_str(), path.c_str()) == 0;
+}
+
 Activation decode(const AppActivationArguments& event, bool redirected) {
   Activation result;
   result.args.emplace_back(winrt::to_string(__wargv[0]));
@@ -121,9 +135,13 @@ Activation decode(const AppActivationArguments& event, bool redirected) {
       int count = 0;
       std::unique_ptr<LPWSTR, decltype(&LocalFree)> args(CommandLineToArgvW(arguments.c_str(), &count), LocalFree);
       if (!args) winrt::throw_last_error();
-      for (int i = 0; i < count; ++i) {
+      const int start = count && launchIncludesExecutable(args.get()[0]) ? 1 : 0;
+      for (int i = start; i < count; ++i) {
         const auto argument = args.get()[i];
-        if (i == 0 && _wcsicmp(argument, __wargv[0]) == 0) continue;
+        if (_wcsicmp(argument, L"-NitroUIDevServerURL") == 0) {
+          ++i;
+          continue;
+        }
         result.args.push_back(winrt::to_string(argument));
         result.addArgument(argument);
       }
@@ -167,13 +185,19 @@ void app::observeActivations() {
     urls.reset();
     HybridDesktopApp::releaseSingleInstanceLock();
   });
+  // Run just once for this process. A reload must not reopen the launch documents.
   try {
     launch = AppInstance::GetCurrent().GetActivatedEventArgs();
-  } catch (const winrt::hresult_error& error) {
-    std::fprintf(stderr, "DesktopApp: rich activation unavailable: %s\n", winrt::to_string(error.message()).c_str());
+    decode(launch, false).dispatch(false);
+  } catch (...) {
+    // The shell's activation data can be unavailable, for example when a launch file is no longer accessible.
+    std::fprintf(stderr, "DesktopApp: rich activation unavailable (HRESULT 0x%08lx).\n", static_cast<long>(winrt::to_hresult()));
+    try {
+      decode(AppActivationArguments{nullptr}, false).dispatch(false);
+    } catch (...) {
+      std::fprintf(stderr, "DesktopApp: could not decode launch arguments. Starting without open events.\n");
+    }
   }
-  // Run just once for this process. A reload must not reopen the launch documents.
-  decode(launch, false).dispatch(false);
 }
 
 void app::exitWhenReady(std::function<void()> exit) {
@@ -190,9 +214,9 @@ void app::exitWhenReady(std::function<void()> exit) {
   exitTimeout.Start();
 }
 
-bool HybridDesktopApp::requestSingleInstanceLock(const std::string& lockName) {
-  if (primary) return true;
+bool HybridDesktopApp::requestSingleInstanceLock(const std::string& lockName) try {
   if (lockName.empty()) throw std::invalid_argument("Single-instance lockName must be non-empty.");
+  if (primary) return true;
   auto key = std::wstring(winrt::to_hstring(lockName));
   for (auto& c : key) {
     if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') ||
@@ -210,7 +234,9 @@ bool HybridDesktopApp::requestSingleInstanceLock(const std::string& lockName) {
       });
     } catch (...) {
       const auto error = std::current_exception();
-      windows::enqueueOnUIThread([error] { GlobalErrorHandler::reportError(ErrorSource::UICallback, error); });
+      windows::enqueueOnUIThread([id, error] {
+        if (id == registrationId && primary) GlobalErrorHandler::reportError(ErrorSource::UICallback, error);
+      });
     }
   });
   AppInstance instance{nullptr};
@@ -231,14 +257,18 @@ bool HybridDesktopApp::requestSingleInstanceLock(const std::string& lockName) {
   ++redirects;
   finishRedirect(std::move(redirect));
   return false;
+} catch (const winrt::hresult_error& error) {
+  throw std::runtime_error("DesktopApp.requestSingleInstanceLock: " + winrt::to_string(error.message()));
 }
 
-void HybridDesktopApp::releaseSingleInstanceLock() {
+void HybridDesktopApp::releaseSingleInstanceLock() try {
   if (!primary) return;
   ++registrationId;
   auto instance = std::exchange(primary, nullptr);
   instance.Activated(activated);
   instance.UnregisterKey();
+} catch (const winrt::hresult_error& error) {
+  throw std::runtime_error("DesktopApp.releaseSingleInstanceLock: " + winrt::to_string(error.message()));
 }
 
 DesktopSubscription HybridDesktopApp::addOnSecondInstanceListener(const Callback<void(const Arguments&)>& listener) {

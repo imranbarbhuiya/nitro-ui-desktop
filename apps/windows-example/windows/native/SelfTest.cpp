@@ -28,6 +28,7 @@
 #include "TestArguments.hpp"
 #include "TestServer.hpp"
 #include <NitroGlass/HybridNativeLiquidGlassView.hpp>
+#include <NitroDesktop/HybridDesktopApp.hpp>
 #include <NitroDesktop/HybridDesktopShortcuts.hpp>
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
@@ -1168,6 +1169,7 @@ public:
         {"motion", [this](Done done) { checkMotion(std::move(done)); }},
         {"js", [this](Done done) { checkJs(std::move(done)); }},
         {"desktop", [this](Done done) { checkDesktop(std::move(done)); }},
+        {"desktopInstance", [this](Done done) { checkDesktopInstance(std::move(done)); }},
         {"networking", [this](Done done) { checkNetworking(std::move(done)); }},
         {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
@@ -17158,6 +17160,55 @@ private:
     });
   }
 
+  void checkDesktopInstance(Done done) {
+    const auto pid = GetCurrentProcessId();
+    const auto error = actInJs("desktopInstance", {static_cast<double>(pid)});
+    const std::string name = "desktop: another process forwards its arguments, file and URL exactly once";
+    if (!error.empty()) {
+      record(name, false, error);
+      done();
+      return;
+    }
+    // Start this executable with a relative argv[0]. Its onStarted hook redirects the launch and exits before
+    // loading the bundle or showing a window. Neither argv[0] nor the dev server address is an open event.
+    wchar_t path[32768]{};
+    const auto size = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+    const std::filesystem::path exe(path);
+    auto args = L"\".\\" + exe.filename().wstring() + L"\" --nitro-test-secondary " + std::to_wstring(pid) +
+                L" \"C:\\Nitro example\\missing.txt\" nitro-example://activation -NitroUIDevServerURL https://unused.invalid";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!size || size >= std::size(path) ||
+        !CreateProcessW(path, args.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, exe.parent_path().c_str(), &startup, &process)) {
+      const auto code = GetLastError();
+      actInJs("desktopInstance", {});
+      record(name, false, "cannot start secondary, Windows error " + std::to_string(code));
+      done();
+      return;
+    }
+    CloseHandle(process.hThread);
+    const auto child = process.hProcess;
+    waitUntilFor(15000, [child] {
+      return WaitForSingleObject(child, 0) == WAIT_OBJECT_0 && !probeString("desktop.second").empty() &&
+             !probeString("desktop.files").empty() && !probeString("desktop.urls").empty();
+    }, [this, child, pid, name, done](bool met) {
+      DWORD code = STILL_ACTIVE;
+      GetExitCodeProcess(child, &code);
+      if (!met && code == STILL_ACTIVE) TerminateProcess(child, 1);
+      CloseHandle(child);
+      const auto cleanup = actInJs("desktopInstance", {});
+      const std::string file = "C:\\Nitro example\\missing.txt";
+      const std::string url = "nitro-example://activation";
+      const auto expected = "--nitro-test-secondary|" + std::to_string(pid) + "|" + file + "|" + url;
+      record(name, met && code == 0 && cleanup.empty() && probeString("desktop.second") == expected &&
+                       probeString("desktop.files") == file && probeString("desktop.urls") == url,
+             "secondary exit " + std::to_string(code) + ", args " + probeString("desktop.second") + ", files " + probeString("desktop.files") +
+                 ", URLs " + probeString("desktop.urls") + cleanup + waited(met));
+      done();
+    });
+  }
+
   void checkJs(Done done) {
     const auto report = readJsReport();
     if (!report.error.empty()) {
@@ -17455,6 +17506,14 @@ const bool linkHandler = [] {
 const bool registered = [] {
   if (env(L"NITRO_WINDOWS_SELF_TEST") != L"1") {
     return false;
+  }
+  if (__argc > 2 && std::wstring_view(__wargv[1]) == L"--nitro-test-secondary") {
+    AppHost::onStarted([] {
+      const auto key = "nitro-self-test-" + winrt::to_string(__wargv[2]);
+      const bool primary = margelo::nitro::desktop::HybridDesktopApp::requestSingleInstanceLock(key);
+      AppHost::exit(primary ? 3 : 0);
+    });
+    return true;
   }
   AppHost::onLaunched([] {
     // Lives until the process exits: the teardown hook runs after everything else is gone.

@@ -153,11 +153,11 @@ To receive links, declare the URL scheme in `macos/Info.plist`. See [`Info.plist
 ### Recent documents
 
 ```ts
-DesktopApp.addRecentDocument('/Users/me/Documents/Walk notes.md')
+DesktopApp.addRecentDocument(`${DesktopApp.getPath('documents')}/Walk notes.md`)
 DesktopApp.clearRecentDocuments()
 ```
 
-Recent documents appear in the Dock icon's menu and Open Recent menu on macOS or the app's Jump List on Windows. Clearing the list on Windows affects only this app.
+Recent documents appear in the Dock icon's menu and Open Recent menu on macOS or the app's Jump List on Windows. Windows requires an absolute path to an existing local document. Clearing the list affects only this app.
 
 ## System paths
 

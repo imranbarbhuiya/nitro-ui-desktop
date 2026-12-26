@@ -37,8 +37,11 @@ UINT registeredFormat(const wchar_t* name) {
 
 struct ClipboardScope {
   explicit ClipboardScope(HWND owner = nullptr) {
-    if (!OpenClipboard(owner)) {
-      failed("OpenClipboard");
+    // Clipboard history and other readers can briefly own it immediately after a write. Never wait indefinitely
+    // on the UI thread, and propagate unrelated failures immediately.
+    for (DWORD delay = 1; !OpenClipboard(owner); delay *= 2) {
+      if (GetLastError() != ERROR_ACCESS_DENIED || delay > 8) failed("OpenClipboard");
+      Sleep(delay);
     }
   }
   ~ClipboardScope() { CloseClipboard(); }
@@ -400,10 +403,11 @@ void HybridDesktopClipboard::setFiles(const std::vector<std::string>& paths) {
   std::wstring names;
   for (const auto& path : paths) {
     checkString(path);
-    const auto name = winrt::to_hstring(path);
-    if (!std::filesystem::path(name.c_str()).is_absolute()) {
+    auto file = std::filesystem::path(winrt::to_hstring(path).c_str());
+    if (!file.is_absolute()) {
       throw std::invalid_argument("DesktopClipboard.setFiles requires absolute paths.");
     }
+    const auto& name = file.make_preferred().native();
     if (sizeof(drop) + (names.size() + name.size() + 2) * sizeof(wchar_t) > kMaxTextBytes) {
       throw std::invalid_argument("DesktopClipboard: the file list exceeds 64 MiB.");
     }
