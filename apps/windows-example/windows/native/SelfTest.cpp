@@ -17509,6 +17509,13 @@ const bool registered = [] {
   }
   if (__argc > 2 && std::wstring_view(__wargv[1]) == L"--nitro-test-secondary") {
     AppHost::onStarted([] {
+      // The secondary has no console. Keep its diagnostics next to the primary process's report.
+      const auto report = env(L"NITRO_WINDOWS_SELF_TEST_OUTPUT");
+      if (!report.empty()) {
+        FILE* redirected = nullptr;
+        _wfreopen_s(&redirected, (report + L".secondary.log").c_str(), L"w", stdout);
+        _wfreopen_s(&redirected, (report + L".secondary.stderr.log").c_str(), L"w", stderr);
+      }
       const auto key = "nitro-self-test-" + winrt::to_string(__wargv[2]);
       const bool primary = margelo::nitro::desktop::HybridDesktopApp::requestSingleInstanceLock(key);
       AppHost::exit(primary ? 3 : 0);
