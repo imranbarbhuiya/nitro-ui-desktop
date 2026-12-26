@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { directoryExists, fileExists, isMissingFile } from '#tooling/files'
 import { readPackageManifest, tryPackageDirectory } from '#tooling/packageDirectory'
 import { parseConfigContents } from './config'
+import { verifyDesktopPackageVersion } from './versions'
 
 const identifier = z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/)
 
@@ -50,12 +51,17 @@ export const DEBUG_MODULES = ['nitro-ui-dev'] as const
 
 /**
  * Packages with a nitro.json that the Windows build doesn't link as app modules: the Debug-only dev tools (linked as
- * DEBUG_MODULES instead), and the desktop packages for other platforms.
+ * DEBUG_MODULES instead), and the CLI packages.
  */
-export const NEVER_LINKED = new Set(['nitro-ui-dev', 'nitro-ui-macos', 'nitro-ui-desktop', 'nitro-ui-windows'])
+export const NEVER_LINKED = new Set(['nitro-ui-dev', 'nitro-ui-macos', 'nitro-ui-windows'])
 
-export async function readNitroJson(directory: string): Promise<NitroJson | undefined> {
-  const path = join(directory, 'nitro.json')
+// The desktop package keeps its config out of mobile autolinking. Only its staged Windows copy gets a nitro.json.
+function nitroConfigName(packageName: string): string {
+  return packageName === 'nitro-ui-desktop' ? 'nitro-macos.json' : 'nitro.json'
+}
+
+async function readNitroJson(directory: string, packageName: string): Promise<NitroJson | undefined> {
+  const path = join(directory, nitroConfigName(packageName))
   let contents: string
   try {
     contents = await readFile(path, 'utf8')
@@ -73,7 +79,7 @@ export function cxxLibName(nitroJson: NitroJson): string {
 }
 
 async function toModule(packageName: string, directory: string, framework: boolean): Promise<WindowsModule | undefined> {
-  const nitroJson = await readNitroJson(directory)
+  const nitroJson = await readNitroJson(directory, packageName)
   if (nitroJson === undefined) return undefined
   return {
     packageName: packageName,
@@ -104,7 +110,7 @@ async function localModuleDirectories(root: string, patterns: readonly string[])
 
 /**
  * The packages the Windows nitrogen pass runs on: NitroUI's own, then the app's direct dependencies and local modules
- * that have a nitro.json, adjusted by `nativeModules` in windows/config.json. Every app module links on Windows: classes
+ * that have a Nitro config, adjusted by `nativeModules` in windows/config.json. Every app module links on Windows: classes
  * without a Windows implementation get throwing stubs, so a module only fails when JS calls it.
  */
 export async function discoverModules(options: {
@@ -161,7 +167,7 @@ export async function discoverModules(options: {
     seen.add(candidate.packageName)
     if ((await directoryExists(candidate.directory)) === false) continue
     if (excluded.has(candidate.packageName)) {
-      if ((await readNitroJson(candidate.directory)) !== undefined) {
+      if (await fileExists(join(candidate.directory, nitroConfigName(candidate.packageName)))) {
         skipped.push({ packageName: candidate.packageName, reason: 'listed in nativeModules.exclude' })
       }
       continue
@@ -169,17 +175,18 @@ export async function discoverModules(options: {
     if (NEVER_LINKED.has(candidate.packageName) && candidate.forced === false) continue
     const module = await toModule(candidate.packageName, candidate.directory, false)
     if (module === undefined) {
-      if (candidate.forced) throw new Error(`windows/config.json nativeModules.include lists "${candidate.packageName}", which has no nitro.json.`)
+      if (candidate.forced) throw new Error(`windows/config.json nativeModules.include lists "${candidate.packageName}", which has no ${nitroConfigName(candidate.packageName)}.`)
       continue
     }
     if (module.nitroJson.environment !== 'bare') {
-      skipped.push({ packageName: candidate.packageName, reason: 'its nitro.json is not a bare (React Native free) module' })
+      skipped.push({ packageName: candidate.packageName, reason: `its ${nitroConfigName(candidate.packageName)} is not a bare (React Native free) module` })
       continue
     }
     if (modules.some((existing) => existing.lib === module.lib)) {
       skipped.push({ packageName: candidate.packageName, reason: `another module already uses the C++ library name ${module.lib}` })
       continue
     }
+    if (module.packageName === 'nitro-ui-desktop') await verifyDesktopPackageVersion(module.directory)
     modules.push(module)
   }
   return { modules: modules, skipped: skipped }

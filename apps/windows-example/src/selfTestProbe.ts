@@ -1,5 +1,6 @@
 import { Linking } from 'nitro-links'
 import { Platform } from 'nitro-ui-core'
+import { DesktopApp, DesktopClipboard, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
 import { createElement } from 'react'
 import { Appearance, Application, Keyboard, renderRoot, Text, TextInput, View, ViewController, type TextInputRef } from 'nitro-ui-renderer'
 import { dismissFirstStateStack, presentFirstStateStack } from './FirstStateStack'
@@ -12,6 +13,18 @@ export interface ProbeCheck {
   name: string
   passed: boolean
   detail: string
+}
+
+/** Only the generated stub error proves that the class was linked and the call reached native code. */
+function desktopStub(member: string, call: () => unknown): ProbeCheck {
+  const name = `desktop: ${member} reaches its Windows stub`
+  try {
+    call()
+    return { name: name, passed: false, detail: 'did not throw' }
+  } catch (error) {
+    const message = String(error)
+    return { name: name, passed: message.includes(`${member} is not implemented on Windows yet`), detail: message }
+  }
 }
 
 export interface ProbeReport {
@@ -105,6 +118,9 @@ export function installSelfTestProbe(controller: ViewController): void {
     return {
       checks: [
         { name: 'Platform.OS is windows', passed: os === 'windows', detail: os },
+        { name: 'Windows is a desktop platform', passed: isDesktopSupported() && !isMacOS(), detail: os },
+        desktopStub('NativeDesktopApp.isReducedMotionEnabled', () => DesktopApp.isReducedMotionEnabled()),
+        desktopStub('NativeDesktopClipboard.constructor', () => new DesktopClipboard()),
         { name: 'requestAnimationFrame ticks', passed: animationFrames >= 3, detail: `${animationFrames} frames` },
         { name: 'setTimeout fires', passed: timerFired, detail: String(timerFired) },
         { name: 'Appearance.getColorScheme is light or dark', passed: colorScheme === 'light' || colorScheme === 'dark', detail: colorScheme },
