@@ -17175,7 +17175,10 @@ private:
     const auto size = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
     const std::filesystem::path exe(path);
     auto args = L"\".\\" + exe.filename().wstring() + L"\" --nitro-test-secondary " + std::to_wstring(pid) +
-                L" \"C:\\Nitro example\\missing.txt\" nitro-example://activation -NitroUIDevServerURL https://unused.invalid";
+                L" \"C:\\Nitro example\\missing.txt\" nitro-example://activation";
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
+    args += L" -NitroUIDevServerURL https://unused.invalid";
+#endif
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -17204,7 +17207,7 @@ private:
       record(name, met && code == 0 && cleanup.empty() && probeString("desktop.second") == expected &&
                        probeString("desktop.files") == file && probeString("desktop.urls") == url,
              "secondary exit " + std::to_string(code) + ", args " + probeString("desktop.second") + ", files " + probeString("desktop.files") +
-                 ", URLs " + probeString("desktop.urls") + cleanup + waited(met));
+                 ", URLs " + probeString("desktop.urls") + cleanup + (met ? "" : " (after 15 s)"));
       done();
     });
   }

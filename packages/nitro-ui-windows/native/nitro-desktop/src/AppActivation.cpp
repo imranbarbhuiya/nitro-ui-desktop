@@ -1,5 +1,6 @@
 #include "AppEvents.hpp"
 #include <NitroDesktop/AppHostHooks.hpp>
+#include <NitroModules/NitroDefines.hpp>
 #include <appmodel.h>
 #include <shellapi.h>
 #include <shlwapi.h>
@@ -111,6 +112,19 @@ struct Activation {
     }
   }
 
+  void addArguments(int start, int count, wchar_t** values, bool redirected) {
+    for (int i = start; i < count; ++i) {
+#if defined(NITRO_DEBUG)
+      if (_wcsicmp(values[i], L"-NitroUIDevServerURL") == 0) {
+        ++i;
+        continue;
+      }
+#endif
+      if (redirected) args.push_back(winrt::to_string(values[i]));
+      addArgument(values[i]);
+    }
+  }
+
   void dispatch(bool redirected) {
     if (redirected) secondInstances.emit(args);
     if (!paths.empty()) files.push(std::move(paths));
@@ -153,24 +167,10 @@ Activation decode(const AppActivationArguments& event, bool redirected) {
       std::unique_ptr<LPWSTR, decltype(&LocalFree)> args(CommandLineToArgvW(arguments.c_str(), &count), LocalFree);
       if (!args) winrt::throw_last_error();
       const int start = count && launchIncludesExecutable(args.get()[0]) ? 1 : 0;
-      for (int i = start; i < count; ++i) {
-        const auto argument = args.get()[i];
-        if (_wcsicmp(argument, L"-NitroUIDevServerURL") == 0) {
-          ++i;
-          continue;
-        }
-        result.args.push_back(winrt::to_string(argument));
-        result.addArgument(argument);
-      }
+      result.addArguments(start, count, args.get(), true);
     }
   } else if (!redirected && (!event || event.Kind() == ExtendedActivationKind::Launch)) {
-    for (int i = 1; i < __argc; ++i) {
-      if (_wcsicmp(__wargv[i], L"-NitroUIDevServerURL") == 0) {
-        ++i;
-        continue;
-      }
-      result.addArgument(__wargv[i]);
-    }
+    result.addArguments(1, __argc, __wargv, false);
   }
   return result;
 }
@@ -258,12 +258,12 @@ bool HybridDesktopApp::requestSingleInstanceLock(const std::string& lockName) tr
   });
   AppInstance instance{nullptr};
   try {
-    instance = AppInstance::FindOrRegisterForKey(key);
-    if (!instance) instance = registeredOwner(key);
-    if (!instance) {
-      // The previous owner may have exited between the failed registration and the lookup.
+    // Another process may just be publishing its marker or releasing the key. Only retry on a missing owner.
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+      if (attempt != 0) Sleep(1);
       instance = AppInstance::FindOrRegisterForKey(key);
       if (!instance) instance = registeredOwner(key);
+      if (instance) break;
     }
     if (!instance) throw std::runtime_error("DesktopApp: unable to locate the owner of the single-instance lock.");
     if (instance.IsCurrent()) {
