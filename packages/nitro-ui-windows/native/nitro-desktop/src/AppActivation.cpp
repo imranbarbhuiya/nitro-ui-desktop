@@ -67,12 +67,29 @@ OpenEvents<Arguments> files;
 OpenEvents<std::string> urls;
 app::Listeners<const Arguments&> secondInstances;
 AppInstance primary{nullptr};
+winrt::handle ownerMarker;
 winrt::event_token activated{};
 uint64_t registrationId = 0;
 AppActivationArguments launch{nullptr};
 size_t redirects = 0;
 std::function<void()> deferredExit;
 winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer exitTimeout{nullptr};
+
+// After UnregisterKey followed by another registration, App SDK 2.7.2 can report the key as taken yet
+// return null from FindOrRegisterForKey. The SDK still lists the process. Keep a marker only for the
+// lifetime of the registration so we can identify it among this app's instances without guessing.
+std::wstring markerName(const std::wstring& key, DWORD pid) {
+  return L"Local\\NitroDesktop.Instance." + std::to_wstring(pid) + L"." + key;
+}
+
+AppInstance registeredOwner(const std::wstring& key) {
+  for (const auto& candidate : AppInstance::GetInstances()) {
+    if (candidate.IsCurrent()) continue;
+    winrt::handle marker{OpenEventW(SYNCHRONIZE, FALSE, markerName(key, candidate.ProcessId()).c_str())};
+    if (marker) return candidate;
+  }
+  return nullptr;
+}
 
 struct Activation {
   Arguments args;
@@ -242,7 +259,20 @@ bool HybridDesktopApp::requestSingleInstanceLock(const std::string& lockName) tr
   AppInstance instance{nullptr};
   try {
     instance = AppInstance::FindOrRegisterForKey(key);
+    if (!instance) instance = registeredOwner(key);
+    if (!instance) {
+      // The previous owner may have exited between the failed registration and the lookup.
+      instance = AppInstance::FindOrRegisterForKey(key);
+      if (!instance) instance = registeredOwner(key);
+    }
+    if (!instance) throw std::runtime_error("DesktopApp: unable to locate the owner of the single-instance lock.");
     if (instance.IsCurrent()) {
+      ownerMarker.attach(CreateEventW(nullptr, TRUE, FALSE, markerName(key, GetCurrentProcessId()).c_str()));
+      if (!ownerMarker) {
+        const auto error = GetLastError();
+        instance.UnregisterKey();
+        winrt::throw_hresult(HRESULT_FROM_WIN32(error));
+      }
       activated = token;
       primary = instance;
       return true;
@@ -266,6 +296,7 @@ void HybridDesktopApp::releaseSingleInstanceLock() try {
   ++registrationId;
   auto instance = std::exchange(primary, nullptr);
   instance.Activated(activated);
+  ownerMarker.close();
   instance.UnregisterKey();
 } catch (const winrt::hresult_error& error) {
   throw std::runtime_error("DesktopApp.releaseSingleInstanceLock: " + winrt::to_string(error.message()));
