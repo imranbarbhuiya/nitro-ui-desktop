@@ -54,7 +54,7 @@ export function expectedVersionForPackage(name: string): string | undefined {
     name === 'nitro-networking' ||
     name.startsWith('nitro-ui-')
   ) {
-    if (name === 'nitro-ui-macos' || name === 'nitro-ui-desktop') {
+    if (name === 'nitro-ui-macos' || name === 'nitro-ui-windows' || name === 'nitro-ui-desktop') {
       return undefined
     }
     return SUPPORTED_NITRO_UI_VERSION

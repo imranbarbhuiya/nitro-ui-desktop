@@ -2,7 +2,9 @@
 
 `nitro-ui-desktop` gives a NitroUI app what a desktop app needs beyond its views: windows, menus, a menu bar icon, dialogs, the clipboard, notifications, and more.
 
-Every API is a plain JavaScript call into AppKit. They run synchronously on the main thread, like the rest of NitroUI, except the few that wait for the user or the system and return a `Promise`.
+This guide covers macOS. The Windows preview links stubs that throw when called. Use `isMacOS()` to guard these examples in a Windows app.
+
+On macOS, these APIs call AppKit synchronously on the main thread. Calls that wait for the user or the system return a `Promise`.
 
 ## Install
 
@@ -27,7 +29,7 @@ import {
   Button,
   createDesktopWindow,
   DesktopMenu,
-  isDesktopSupported,
+  isMacOS,
   type DesktopWindow,
 } from 'nitro-ui-desktop'
 import { Text, View } from 'nitro-ui-renderer'
@@ -50,7 +52,7 @@ function openAbout() {
 
 export function App() {
   useEffect(() => {
-    if (!isDesktopSupported()) return
+    if (!isMacOS()) return
     DesktopMenu.setApplicationMenu([
       {
         label: 'Field Notes',
@@ -76,13 +78,13 @@ export function App() {
 > [!WARNING]
 > Importing `nitro-ui-desktop` is safe in code shared with iOS and Android. Calling it there throws.
 
-Check the platform before each call, and render [native controls](../controls/index.md) only on desktop:
+Check the platform before each call, and render [native controls](../controls/index.md) only on macOS.
 
 ```ts
 import { DesktopApp, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
 
 if (isDesktopSupported()) {
-  // Windows, menus, dialogs, clipboard, notifications, shell, shortcuts, interactions
+  // The app is running on macOS or Windows. Check support for the API you use.
 }
 
 if (isMacOS()) {
@@ -120,7 +122,7 @@ type DesktopSubscription = {
 
 ```tsx
 useEffect(() => {
-  if (!isDesktopSupported()) return
+  if (!isMacOS()) return
   const sub = DesktopApp.onOpenFiles((paths) => openDocuments(paths))
   return () => sub.remove()
 }, [])

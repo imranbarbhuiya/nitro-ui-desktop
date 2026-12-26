@@ -12,7 +12,7 @@ The controls ship in `nitro-ui-desktop`. See [Desktop APIs](../desktop-apis/inde
 
 ```tsx
 import { useState } from 'react'
-import { Button, Checkbox, PopUpButton, Slider, isDesktopSupported } from 'nitro-ui-desktop'
+import { Button, Checkbox, PopUpButton, Slider, isMacOS } from 'nitro-ui-desktop'
 import { Text, View } from 'nitro-ui-renderer'
 
 export function ExportSettings({ onExport }: { onExport: (settings: { format: string; quality: number; includeImages: boolean }) => void }) {
@@ -20,7 +20,7 @@ export function ExportSettings({ onExport }: { onExport: (settings: { format: st
   const [quality, setQuality] = useState(80)
   const [includeImages, setIncludeImages] = useState(true)
 
-  if (!isDesktopSupported()) return null
+  if (!isMacOS()) return null
 
   return (
     <View layout={{ padding: 20, gap: 12, alignItems: 'flex-start' }}>
@@ -109,23 +109,23 @@ Props named `symbolName` take an [SF Symbol](https://developer.apple.com/sf-symb
 ## On iOS and Android
 
 > [!WARNING]
-> The native classes behind these components only exist in the macOS app. Rendering one on iOS or Android fails when NitroUI creates the view.
+> These controls require AppKit. Rendering one on Windows, iOS or Android fails when NitroUI creates the view.
 
-Render them only on desktop, and render a shared NitroUI component on mobile:
+Use `isMacOS()` to choose between an AppKit control and a shared NitroUI component.
 
 ```tsx
-import { Switch, isDesktopSupported } from 'nitro-ui-desktop'
+import { Switch, isMacOS } from 'nitro-ui-desktop'
 import { Text, View } from 'nitro-ui-renderer'
-import { MobileToggle } from './MobileToggle' // Your component for iOS and Android
+import { SharedToggle } from './SharedToggle' // Your cross-platform component
 
 export function SyncSetting({ enabled, onChange }: { enabled: boolean; onChange: (next: boolean) => void }) {
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       <Text>Sync notes</Text>
-      {isDesktopSupported() ? (
+      {isMacOS() ? (
         <Switch value={enabled} onValueChange={onChange} accessibilityLabel="Sync notes" />
       ) : (
-        <MobileToggle value={enabled} onChange={onChange} />
+        <SharedToggle value={enabled} onChange={onChange} />
       )}
     </View>
   )

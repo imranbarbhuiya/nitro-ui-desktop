@@ -7,7 +7,7 @@ Upstream `create-nitro-ui` app initialized with `nitro-ui-macos init`, sharing o
 - **Shared screens** (`src/screens.tsx`, `src/App.tsx`): Overview, Checklist, and Platform screens rendered from the same React tree with shared state and light/dark theme support.
 - **Adaptive navigation** (`src/AdaptiveShell.tsx`): native AppKit `createSplitNavigator` with `SourceList` sidebar on macOS, native `createBottomTabNavigator` on iOS and Android.
 - **Platform branching**: `Platform.OS` and `Platform.select` imported from `nitro-ui-macos` (compile-time replacement on macOS, runtime delegation to `nitro-ui-core` on mobile).
-- **Guarded desktop APIs** (`src/desktop.tsx`, `src/ActionButton.tsx`): `DesktopMenu.setApplicationMenu` (`Cmd+1`..`Cmd+3`, `Cmd+N`, `Cmd+Shift+N`), `createDesktopWindow` companion window, `DesktopApp.setDockBadge`, and native AppKit `Button`, all guarded behind `isDesktopSupported()` and `isMacOS()`.
+- **Guarded desktop APIs** (`src/desktop.tsx`, `src/ActionButton.tsx`): `DesktopMenu.setApplicationMenu` (`Cmd+1`..`Cmd+3`, `Cmd+N`, `Cmd+Shift+N`), `createDesktopWindow` companion window, `DesktopApp.setDockBadge`, and native AppKit `Button`, all guarded by `isMacOS()`.
 - **Liquid Glass fallback**: uses `LiquidGlassView` when `isLiquidGlassSupported` is `true` and plain card/button surfaces otherwise.
 
 ## Commands

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { stageNodeModules } from '../src/nitrogenPass'
+import { dependencyDirectory, stageNodeModules } from '../src/nitrogenPass'
 import { sameWindowsPath } from '../src/paths'
 import { assertInsideStage, assertNotInNodeModules, directoryLinkType, linkDirectory, pruneEntries, removeStaged } from '../src/staging'
 import type { WindowsModule } from '../src/modules'
@@ -86,6 +86,16 @@ describe('stage checks', () => {
     await linkDirectory(join(stage, 'packages', 'nitro-ui-core'), target, stage)
     await expect(assertNotInNodeModules(join(stage, 'packages', 'nitro-ui-core'), root)).rejects.toThrow(/node_modules/)
   })
+})
+
+test("a workspace module uses its own nitro-core when installed, otherwise the app's dependencies", async () => {
+  const directory = join(root, 'Modules', 'Desktop')
+  const module = { directory: directory, packageName: 'nitro-ui-desktop' }
+  await mkdir(directory, { recursive: true })
+  await packageDirectory('nitro-core')
+  expect(await dependencyDirectory(module, root)).toBe(join(root, 'node_modules'))
+  await mkdir(join(directory, 'node_modules', 'nitro-core'), { recursive: true })
+  expect(await dependencyDirectory(module, root)).toBe(join(directory, 'node_modules'))
 })
 
 describe('stageNodeModules', () => {

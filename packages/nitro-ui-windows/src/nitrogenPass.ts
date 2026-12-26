@@ -44,7 +44,10 @@ export async function dependencyDirectory(module: Pick<WindowsModule, 'packageNa
   let parent = real
   for (let level = 0; level < levels; level++) parent = dirname(parent)
   if (basename(parent) === 'node_modules') return parent
-  // A local module (Modules/Foo, linked into node_modules by the workspace) resolves through the app's node_modules.
+  // In an isolated workspace install a linked package (such as nitro-ui-desktop) can see nitro-core even when
+  // the app cannot. A local module without its own copy still resolves through the app's node_modules.
+  const local = join(real, 'node_modules')
+  if (await directoryExists(join(local, 'nitro-core'))) return local
   return join(await realpath(appRoot), 'node_modules')
 }
 

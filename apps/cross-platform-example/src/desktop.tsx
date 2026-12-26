@@ -4,7 +4,6 @@ import {
   DesktopApp,
   DesktopMenu,
   DesktopWindowManager,
-  isDesktopSupported,
   isMacOS,
   type DesktopWindow,
   type MenuItem,
@@ -32,7 +31,7 @@ function CompanionWindowContent({
         Companion Window
       </Text>
       <Text fontSize={13} color={theme.textMuted}>
-        Opened via createDesktopWindow from shared src/ code, guarded by isDesktopSupported().
+        Opened via createDesktopWindow from shared src/ code, guarded by isMacOS().
       </Text>
       <View
         style={{ background: theme.card, cornerRadius: 10, borderColor: theme.cardBorder }}
@@ -57,7 +56,7 @@ export function installDesktopMenu(options: {
   onAddTask: () => void
   onOpenCompanion: () => void
 }): void {
-  if (!isDesktopSupported()) return
+  if (!isMacOS()) return
 
   const menu: MenuItem[] = [
     {
@@ -145,7 +144,7 @@ export function openCompanionWindow(
   totalCount: number,
   onWindowCountChange: (count: number) => void,
 ): void {
-  if (!isDesktopSupported()) return
+  if (!isMacOS()) return
   const win = createDesktopWindow(
     {
       title: 'Companion',
@@ -170,6 +169,6 @@ export function openCompanionWindow(
 }
 
 export function getOpenWindowCount(): number {
-  if (!isDesktopSupported()) return 0
+  if (!isMacOS()) return 0
   return DesktopWindowManager.getOpenWindowCount()
 }

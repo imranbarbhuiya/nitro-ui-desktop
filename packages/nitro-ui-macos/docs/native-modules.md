@@ -43,7 +43,7 @@ Native module <path>/nitro.json must have a unique module name and C++ namespace
 | `nitro-ui-glass` | Links when it is installed, unless you list it in `nativeModules.exclude`, using the AppKit implementation that ships in `nitro-ui-macos`. |
 | `nitro-links` | Links with an AppKit replacement for its `ios/HybridLinking.swift`, which opens URLs with `NSWorkspace`. See [Open links with `Linking.openURL`](macos-only-code.md#open-links-with-linkingopenurl). |
 | `nitro-mmkv` | Links with a replacement for its `ios/MMKVPlatform.mm`. Data goes to `~/Library/Application Support/<bundleId>/mmkv`, or a folder named after the process when the app has no bundle ID, instead of `Documents`. |
-| `nitro-ui-desktop` | Links on macOS only. It ships `nitro-macos.json`, so `nitro-ui prepare` ignores it on iOS and Android. |
+| `nitro-ui-desktop` | Both desktop CLIs read its `nitro-macos.json`. Upstream `nitro-ui prepare` ignores it on iOS and Android. |
 
 ### Nitrogen code generation
 

@@ -53,7 +53,11 @@ const stackBindings = `#include <NitroUINavigation/HybridNavigationStackSpec.hpp
       static double getCount() {
         return ::margelo::nitro::navigation::HybridNavigationStack::getCount();
       }
+      static std::string getLocale() {
+        return ::margelo::nitro::navigation::HybridNavigationStack::getLocale();
+      }
     };
+    clazz.registerStaticHybridMethod("getLocale", &HybridNavigationStackSpecBindings::getLocale);
 `
 
 const renderer: GeneratedLibrary = {
@@ -86,14 +90,32 @@ function file(files: Map<string, { path: string; contents: string }[]>, lib: str
 
 describe('memberName', () => {
   test('names accessors by their JS property', () => {
-    expect(memberName('getWidth')).toBe('width')
-    expect(memberName('setIsHidden')).toBe('isHidden')
-    expect(memberName('removeFromParent')).toBe('removeFromParent')
-    expect(memberName('get')).toBe('get')
+    const bindings = 'clazz.registerHybridProperty("width", &HybridViewSpec::getWidth, &HybridViewSpec::setWidth);'
+    expect(memberName('getWidth', bindings)).toBe('width')
+    expect(memberName('setIsHidden', bindings)).toBe('isHidden')
+    expect(memberName('removeFromParent', bindings)).toBe('removeFromParent')
+    expect(memberName('get', bindings)).toBe('get')
   })
 })
 
 describe('generateStubs', () => {
+  test('keeps the get and set prefixes of instance methods in stub errors', () => {
+    const source = labelBindings + `
+      clazz.registerHybridMethod("getText", &HybridLabelSpec::getText);
+      clazz.registerHybridMethod("setText", &HybridLabelSpec::setText);
+    `
+    const spec = labelSpec.replace('getText() = 0;', 'getText() = 0;\n      virtual void setText(const std::string& text) = 0;')
+    const result = generateStubs([{
+      ...renderer,
+      specHeaders: new Map([['HybridLabelSpec.hpp', spec]]),
+      bindings: new Map([['HybridLabelSpecClass.cpp', source]]),
+    }])
+    const stub = file(result.files, 'NitroUIRenderer', 'NitroUIRenderer/HybridLabelStub.hpp')
+    expect(stub).toContain('notImplemented("Label.getText")')
+    expect(stub).toContain('notImplemented("Label.setText")')
+  })
+
+
   const { files, reports } = generateStubs([renderer, navigation])
 
   test('writes a throwing mixin for every spec', () => {
@@ -150,6 +172,7 @@ public:
     const stack = file(files, 'NitroUINavigation', 'NitroUINavigation/HybridNavigationStack.hpp')
     expect(stack).toContain('  explicit HybridNavigationStack(const std::string& title) {')
     expect(stack).toContain('  static double getCount() {\n    ::margelo::nitro::windows::notImplemented("NavigationStack.count");\n  }')
+    expect(stack).toContain('notImplemented("NavigationStack.getLocale")')
   })
 
   test('skips implementations the Windows target writes itself', () => {

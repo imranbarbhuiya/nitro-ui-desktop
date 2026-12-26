@@ -5,7 +5,8 @@ function currentPlatformOS(): string {
 }
 
 export function isDesktopSupported(): boolean {
-  return currentPlatformOS() === 'macos'
+  const os = currentPlatformOS()
+  return os === 'macos' || os === 'windows'
 }
 
 export function isMacOS(): boolean {

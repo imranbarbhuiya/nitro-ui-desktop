@@ -94,12 +94,12 @@ DesktopMenu.setApplicationMenu is not supported on platform 'ios'.
 DesktopApp.setDockBadge is only supported on macOS (current platform: 'android').
 ```
 
-Rendering a [native control](controls/index.md) such as `Button` on iOS or Android fails when NitroUI creates the view, because the native class only exists in the macOS build.
+Rendering a [native control](controls/index.md) such as `Button` on Windows, iOS or Android fails when NitroUI creates the view. These controls require AppKit.
 
-Guard calls and controls with `isDesktopSupported()` or `isMacOS()`:
+Guard AppKit controls and macOS features with `isMacOS()`.
 
 ```tsx
-import { Button, DesktopApp, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
+import { Button, DesktopApp, isMacOS } from 'nitro-ui-desktop'
 import { Text, View } from 'nitro-ui-renderer'
 
 export function updateDockBadge(unread: number) {
@@ -111,7 +111,7 @@ export function InboxHeader({ onRefresh }: { onRefresh: () => void }) {
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       <Text fontWeight="semibold">Inbox</Text>
-      {isDesktopSupported() ? <Button title="Refresh" symbolName="arrow.clockwise" onPress={onRefresh} /> : null}
+      {isMacOS() ? <Button title="Refresh" symbolName="arrow.clockwise" onPress={onRefresh} /> : null}
     </View>
   )
 }
@@ -128,12 +128,12 @@ function assertMacOSSupported(feature: string): void
 
 | Function | Returns or does |
 | --- | --- |
-| `isDesktopSupported()` | `true` when the app runs on a desktop platform that `nitro-ui-desktop` supports. Today that is macOS. |
+| `isDesktopSupported()` | `true` on macOS and Windows. |
 | `isMacOS()` | `true` on macOS. Use it for features that only exist on macOS, such as the Dock badge, Dock menu, Dock bounce, activation policy, and SF Symbol icons. |
 | `assertDesktopSupported(feature)` | Throws `` `${feature} is not supported on platform '<os>'.` `` when `isDesktopSupported()` is `false`. |
 | `assertMacOSSupported(feature)` | Throws `` `${feature} is only supported on macOS (current platform: '<os>').` `` when `isMacOS()` is `false`. |
 
-Use `isDesktopSupported()` for APIs that are meant to work on every desktop platform, such as windows, menus, and dialogs. Use `isMacOS()` for macOS-only APIs. Today both return the same value; keeping them apart means your guards stay correct when another desktop platform is added.
+`isDesktopSupported()` checks the platform. A particular method may still be unavailable. The Windows preview currently links stubs that throw when called, so use `isMacOS()` for the APIs shown here.
 
 ## Guard native modules that macOS skips
 

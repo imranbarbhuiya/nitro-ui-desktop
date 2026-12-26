@@ -16,7 +16,7 @@ import {
   Button,
   createDesktopWindow,
   DesktopWindowManager,
-  isDesktopSupported,
+  isMacOS,
   type DesktopWindow,
 } from 'nitro-ui-desktop'
 import { Text, View, type ViewRef } from 'nitro-ui-renderer'
@@ -46,7 +46,7 @@ function InspectorWindow({ win }: { win: DesktopWindow }) {
 let inspector: DesktopWindow | undefined
 
 export function toggleInspector() {
-  if (!isDesktopSupported()) return
+  if (!isMacOS()) return
   if (inspector !== undefined) {
     inspector.close()
     return
@@ -129,14 +129,14 @@ When the content extends under the title bar, leave room for the window buttons 
 
 ```tsx
 import { useEffect, useRef } from 'react'
-import { addWindowDragRegion, isDesktopSupported } from 'nitro-ui-desktop'
+import { addWindowDragRegion, isMacOS } from 'nitro-ui-desktop'
 import { Text, View, type ViewRef } from 'nitro-ui-renderer'
 
 export function MainTitleBar() {
   const barRef = useRef<ViewRef | null>(null)
 
   useEffect(() => {
-    if (!isDesktopSupported() || barRef.current === null) return
+    if (!isMacOS() || barRef.current === null) return
     const drag = addWindowDragRegion(barRef.current)
     return () => drag.remove()
   }, [])
