@@ -17,11 +17,15 @@ bun run macos:prepare
 
 `macos:prepare` is one of the scripts `nitro-ui-macos init` adds; run `bunx nitro-ui-macos init` first in an app without a macOS target.
 
-Both packages are released together with the same version; `prepare` stops with an error on a mismatched pair.
+Install the renderer for each target you build. Both `nitro-ui-macos` and `nitro-ui-windows` are optional peers. Each renderer must match the version of `nitro-ui-desktop` or its `prepare` command will stop.
 
-`nitro-ui-desktop` ships `nitro-macos.json` instead of `nitro.json`, so `nitro-ui-macos prepare` autolinks it on macOS while upstream `nitro-ui prepare` ignores it on iOS and Android.
+`nitro-ui-desktop` ships `nitro-macos.json` instead of `nitro.json`, so the two desktop CLIs can link it while upstream `nitro-ui prepare` ignores it on iOS and Android.
 
-Importing `nitro-ui-desktop` in shared iOS, Android, and macOS code is safe: module initialization does not look up native HybridObjects. Guard desktop calls and controls with `isDesktopSupported()` or `isMacOS()`.
+You can import `nitro-ui-desktop` in shared code on iOS, Android, macOS and Windows. The package waits until you use an API to look up its native implementation.
+
+### Windows preview
+
+`isDesktopSupported()` returns `true` on both desktop targets. The Windows build currently links throwing stubs. Use `isMacOS()` for the APIs and AppKit controls in this guide. See [platform coverage](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md) for individual methods.
 
 ## Guides
 
@@ -46,7 +50,7 @@ Full documentation ships inside `node_modules/nitro-ui-macos/docs/` and on GitHu
 
 ## Limitations
 
-- macOS only; Windows and Linux backends are not implemented. On iOS and Android, `isDesktopSupported()` and `isMacOS()` return `false` and calling desktop APIs throws a descriptive error without touching native modules.
+- On iOS and Android, `isDesktopSupported()` and `isMacOS()` return `false` and calling desktop APIs throws a descriptive error without touching native modules.
 - `DesktopNotifications` requires a bundled `.app` with a non-empty `CFBundleIdentifier` and user authorization (`getPermissionStatus()` returns `'unavailable'` without a bundle identifier, and `'notDetermined'` or `'denied'` until the user authorizes).
 - `DesktopShortcuts` uses Carbon hotkeys (`RegisterEventHotKey`), requires a non-modifier key, and cannot override shortcuts reserved by macOS.
 

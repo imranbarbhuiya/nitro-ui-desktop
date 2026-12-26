@@ -150,7 +150,7 @@ A `'menu'` item opens a menu of [`SelectOption`](pop-up-button.md#props) items. 
 
 ## On iOS and Android
 
-Render `WindowToolbar` only on desktop. On mobile, put the same commands in your navigation header.
+Render `WindowToolbar` only on macOS. On mobile, put the same commands in your navigation header.
 
 ## Props
 

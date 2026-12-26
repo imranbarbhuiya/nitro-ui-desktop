@@ -26,7 +26,7 @@ Read [packages/nitro-ui-macos/CONTRIBUTING.md](packages/nitro-ui-macos/CONTRIBUT
 
 ## Release
 
-1. Set the same version in `packages/nitro-ui-macos/package.json`, `packages/nitro-ui-desktop/package.json` and `packages/nitro-ui-windows/package.json` and in `nitro-ui-desktop`'s `peerDependencies["nitro-ui-macos"]`, run `bun install`, and push the change and its `bun.lock` update to `main`.
+1. Set the same version in `packages/nitro-ui-macos/package.json`, `packages/nitro-ui-desktop/package.json` and `packages/nitro-ui-windows/package.json` and in both optional peer dependencies of `nitro-ui-desktop` (`nitro-ui-macos` and `nitro-ui-windows`). Run `bun install` and push the change and its `bun.lock` update to `main`.
 2. Wait for the `CI` workflow to pass for that commit, and merge nothing else until it has.
 3. Push the tag `v<version>` on that commit. GitHub Actions checks the versions, that the tagged commit is on `main`, and that `CI` passed for it, then publishes all three packages with provenance.
 

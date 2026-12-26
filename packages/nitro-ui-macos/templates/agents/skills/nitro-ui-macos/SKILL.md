@@ -58,7 +58,7 @@ Debug shortcuts inside the running app: `Cmd+R` reloads JS, `Cmd+D` (or `m` in t
 - Do **not** create `.macos.ts` or `.macos.tsx` files. `nitro-ui-bundler` does not resolve platform-specific file extensions.
 - Import `Platform` from `nitro-ui-macos` (not `nitro-ui-core`) when checking `'macos'` so TypeScript accepts `'macos'`. On macOS, `Platform.select` falls back to `ios` if `macos` is omitted. On iOS and Android it delegates to `nitro-ui-core`.
 - Do not put `Platform.OS` inside `Platform.select(...)` and do not nest `Platform.select(...)` calls; the `inlinePlatform` plugin rejects both at bundle time.
-- Importing `nitro-ui-desktop` is safe on iOS and Android (no eager native lookup), but always guard calls and rendered controls with `isDesktopSupported()` or `isMacOS()`.
+- Importing `nitro-ui-desktop` is safe on iOS and Android. Guard AppKit controls and macOS-only calls with `isMacOS()`. `isDesktopSupported()` also returns true on Windows.
 - Guard JS imports/calls to native modules that `prepare` skips on macOS using `Platform.OS`.
 - Check `isLiquidGlassSupported` from `nitro-ui-glass` before assuming Liquid Glass rendering (macOS 26+, interactive on macOS 27+).
 

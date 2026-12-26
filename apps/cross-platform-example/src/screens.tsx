@@ -151,7 +151,7 @@ export function OverviewScreen({
         </Text>
         <KeyValueRow label="Platform.OS" value={Platform.OS} theme={theme} />
         <KeyValueRow label="Navigation" value={navigationLabel} theme={theme} />
-        <KeyValueRow label="Desktop APIs" value={isDesktopSupported() ? 'Enabled' : 'Guarded off'} theme={theme} />
+        <KeyValueRow label="Desktop APIs" value={isMacOS() ? 'Enabled' : 'Guarded off'} theme={theme} />
         <KeyValueRow label="Liquid Glass" value={isLiquidGlassSupported ? 'Available' : 'Fallback'} theme={theme} />
         <KeyValueRow
           label="Checklist"
@@ -160,7 +160,7 @@ export function OverviewScreen({
         />
       </Card>
 
-      {isDesktopSupported() ? (
+      {isMacOS() ? (
         <Card theme={theme}>
           <Text fontSize={12} fontWeight="semibold" color={theme.textMuted}>
             DESKTOP FEATURES (NITRO-UI-DESKTOP)
@@ -196,7 +196,7 @@ export function OverviewScreen({
             CROSS-PLATFORM GUARD
           </Text>
           <Text fontSize={13} color={theme.textMuted}>
-            nitro-ui-desktop is imported by this same bundle without touching desktop HybridObjects on mobile. Desktop windows, menus, and Dock badge stay guarded behind isDesktopSupported() and isMacOS().
+            nitro-ui-desktop is imported by this same bundle without touching desktop HybridObjects on mobile. This example uses isMacOS() for windows, menus, and the Dock badge.
           </Text>
           <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
             <ActionButton

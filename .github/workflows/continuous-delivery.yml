@@ -30,11 +30,13 @@ jobs:
               exit 1
             fi
           done
-          PEER=$(node -p "require('./packages/nitro-ui-desktop/package.json').peerDependencies['nitro-ui-macos']")
-          if [ "$PEER" != "$TAG_VERSION" ]; then
-            echo "::error::nitro-ui-desktop requires nitro-ui-macos $PEER, but the tag is $GITHUB_REF_NAME."
-            exit 1
-          fi
+          for TARGET in nitro-ui-macos nitro-ui-windows; do
+            PEER=$(node -p "require('./packages/nitro-ui-desktop/package.json').peerDependencies['$TARGET']")
+            if [ "$PEER" != "$TAG_VERSION" ]; then
+              echo "::error::nitro-ui-desktop requires $TARGET $PEER, but the tag is $GITHUB_REF_NAME."
+              exit 1
+            fi
+          done
       - name: Check the tag is on main and CI passed for it
         env:
           GH_TOKEN: ${{ github.token }}

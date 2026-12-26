@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { Button, isDesktopSupported } from 'nitro-ui-desktop'
+import { Button, isMacOS } from 'nitro-ui-desktop'
 import { isLiquidGlassSupported, LiquidGlassView } from 'nitro-ui-glass'
 import { TapGestureRecognizer, Text, View } from 'nitro-ui-renderer'
 import type { AppTheme } from './theme'
@@ -32,7 +32,7 @@ export function ActionButton({
     return [tap]
   }, [])
 
-  if (isDesktopSupported()) {
+  if (isMacOS()) {
     return (
       <Button
         title={title}
