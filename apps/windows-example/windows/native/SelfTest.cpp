@@ -28,6 +28,7 @@
 #include "TestArguments.hpp"
 #include "TestServer.hpp"
 #include <NitroGlass/HybridNativeLiquidGlassView.hpp>
+#include <NitroDesktop/HybridDesktopShortcuts.hpp>
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
@@ -1166,6 +1167,7 @@ public:
         {"nesting", [this](Done done) { checkNesting(std::move(done)); }},
         {"motion", [this](Done done) { checkMotion(std::move(done)); }},
         {"js", [this](Done done) { checkJs(std::move(done)); }},
+        {"desktop", [this](Done done) { checkDesktop(std::move(done)); }},
         {"networking", [this](Done done) { checkNetworking(std::move(done)); }},
         {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
@@ -16586,6 +16588,8 @@ private:
           const auto releasedBefore = WinContext::releaseStats();
           const HWND hwnd = window->native().hwnd;
           window.reset();
+          const auto shortcutError = actInJs("desktopShortcuts", {});
+          record("reload: a global shortcut is registered in the old runtime", shortcutError.empty(), shortcutError);
           actThroughUia(hwnd, L"Reload Runtime", true, UiaAction::Invoke, [this, done, old, placement, reloads, releasedBefore](UiaResult result) {
             record("reload: Reload Runtime is a Button with the Invoke pattern", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
                    result.found ? format("Invoke returned 0x%08lx", static_cast<unsigned long>(result.invoked))
@@ -16621,6 +16625,11 @@ private:
   }
 
   void checkAfterReload(Done done) {
+    using margelo::nitro::desktop::HybridDesktopShortcuts;
+    const bool released = !HybridDesktopShortcuts::isRegistered("Ctrl+Shift+Alt+F19");
+    const auto error = actInJs("desktopShortcuts", {});
+    record("reload: the new runtime can reclaim the old shortcut", released && error.empty(), error);
+    HybridDesktopShortcuts::unregisterAll();
     // The new runtime is live: its probe registered its key listeners again, from zero.
     auto window = AppHost::rootWindow();
     if (window == nullptr) {
@@ -17117,6 +17126,36 @@ private:
                  format("%zu abandoned, %zu running", stats.abandoned - _imageStatsBefore.abandoned, stats.running) + (met ? "" : " (after 30 s)"));
           done();
         });
+  }
+
+  void checkDesktop(Done done) {
+    using margelo::nitro::desktop::HybridDesktopShortcuts;
+    const auto error = actInJs("desktop", {});
+    record("desktop: system APIs, instance lock, clipboard restrictions and global shortcut registration", error.empty(), error);
+    if (error.empty()) {
+      const auto id = probeString("desktop.id");
+      const bool delivered = HybridDesktopShortcuts::dispatchShortcutForTesting(id);
+      record("desktop: WM_HOTKEY invokes JS once and can unregister itself",
+             delivered && probeNumber("desktop.triggers") == 1 && !HybridDesktopShortcuts::isRegistered("Ctrl+Shift+Alt+F19") &&
+                 !HybridDesktopShortcuts::dispatchShortcutForTesting(id),
+             "registration " + id);
+    }
+    HybridDesktopShortcuts::unregisterAll();
+    if (env(L"NITRO_WINDOWS_SELF_TEST_CLIPBOARD") == L"1") {
+      const auto clipboard = actInJs("desktopClipboard", {});
+      record("desktop: clipboard text, HTML, file list, image and clear", clipboard.empty(), clipboard);
+    }
+    const auto shell = actInJs("desktopShell", {});
+    if (!shell.empty()) {
+      record("desktop: shell refuses invalid URLs and paths", false, shell);
+      done();
+      return;
+    }
+    waitUntil([] { return !probeString("desktop.shell").empty(); }, [this, done](bool met) {
+      const auto result = probeString("desktop.shell");
+      record("desktop: shell refuses invalid URLs and paths", met && result == "passed", result + waited(met));
+      done();
+    });
   }
 
   void checkJs(Done done) {
