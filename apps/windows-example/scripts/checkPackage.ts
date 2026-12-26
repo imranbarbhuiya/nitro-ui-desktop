@@ -166,6 +166,7 @@ if (existsSync(join(dist, `${base}.msix`))) {
   else {
     if (!/<Path>Microsoft\.UI\.Xaml\.dll<\/Path>/i.test(xml)) errors.push('the MSIX manifest does not register the WinUI classes')
     if (/<PackageDependency\b/.test(xml)) errors.push('the MSIX manifest depends on a framework package')
+    if (!xml.includes('<desktop:StartupTask TaskId="NitroDesktopStartup" Enabled="false"')) errors.push('the MSIX must declare the opt-in desktop startup task')
   }
 }
 

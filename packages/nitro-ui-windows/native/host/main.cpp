@@ -33,6 +33,9 @@
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
 #include <NitroWindows/AppHost.hpp>
+#if defined(NITRO_WINDOWS_DESKTOP)
+#include <NitroDesktop/AppHostHooks.hpp>
+#endif
 #if defined(NITRO_WINDOWS_DEV_TOOLS)
 #include <DevHost.hpp>
 #endif
@@ -349,6 +352,16 @@ struct Host {
       consoleTornDown = CreateEventW(nullptr, TRUE, FALSE, nullptr);
       SetConsoleCtrlHandler(onConsoleControl, TRUE);
     }
+#if defined(NITRO_WINDOWS_DESKTOP)
+    margelo::nitro::desktop::app::prepare([this] {
+      if (!closing && !shutDown) startRuntime();
+    });
+#else
+    startRuntime();
+#endif
+  }
+
+  void startRuntime() {
     // requestAnimationFrame ticks on CompositionTarget::Rendering.
     auto source = std::make_shared<margelo::nitro::core::FrameSource>();
     auto revoker = std::make_shared<mux::Media::CompositionTarget::Rendering_revoker>();
@@ -479,6 +492,9 @@ struct Host {
         return false;
       }
       window = std::dynamic_pointer_cast<renderer::HybridWindow>(root);
+#if defined(NITRO_WINDOWS_DESKTOP)
+      if (window) margelo::nitro::desktop::app::windowShown(window->native().hwnd);
+#endif
     } catch (const std::exception& error) {
       if (closing) {
         noteErrorAfterExit(error.what());
@@ -553,6 +569,9 @@ struct Host {
         return false;
       }
       window = std::dynamic_pointer_cast<renderer::HybridWindow>(root);
+#if defined(NITRO_WINDOWS_DESKTOP)
+      if (window) margelo::nitro::desktop::app::windowShown(window->native().hwnd);
+#endif
       std::printf("NITRO_LAUNCHED js_ms=%.1f since_process_start_ms=%.1f\n", millisecondsSinceProcessStart() - launchStarted,
                   millisecondsSinceProcessStart());
       std::fflush(stdout);
@@ -775,7 +794,11 @@ struct Host {
     }
     queue.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [this] {
       report();
+#if defined(NITRO_WINDOWS_DESKTOP)
+      margelo::nitro::desktop::app::exitWhenReady([] { mux::Application::Current().Exit(); });
+#else
       mux::Application::Current().Exit();
+#endif
     });
   }
 

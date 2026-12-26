@@ -5,6 +5,7 @@ import { NativeDesktopClipboard } from './specs/NativeDesktopClipboard.nitro'
 export class DesktopClipboard {
   private readonly nativeClipboard: NativeDesktopClipboard
 
+  /** Omit the name for the system clipboard. Only macOS supports named pasteboards. */
   constructor(pasteboardName?: string) {
     assertDesktopSupported('DesktopClipboard')
     this.nativeClipboard = new NativeDesktopClipboard(pasteboardName)

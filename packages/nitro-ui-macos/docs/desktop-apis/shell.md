@@ -1,37 +1,39 @@
 # Shell
 
-Open URLs and files in their default apps, show files in Finder, and move files to the Trash.
-
-`DesktopShell` calls `NSWorkspace` and `FileManager`. Use it for links in your UI, for opening exported files, and for deleting files in a way people can undo.
+Use `DesktopShell` on macOS and Windows to open links and exported files, select items in the file manager, or move them to the Trash or Recycle Bin.
 
 ## Open a URL or a file
 
 ```ts
-import { DesktopShell, isMacOS } from 'nitro-ui-desktop'
+import { DesktopShell, isDesktopSupported } from 'nitro-ui-desktop'
 
 export async function openHelp() {
-  if (!isMacOS()) return
+  if (!isDesktopSupported()) return
   await DesktopShell.openUrl('https://example.com/help')
 }
 
 export async function openExport(path: string) {
+  if (!isDesktopSupported()) return
   const opened = await DesktopShell.openPath(path)
   if (!opened) console.warn(`No app could open ${path}`)
 }
 ```
 
-`openUrl` opens the URL with the app registered for its scheme: the default browser for `https:`, Mail for `mailto:`, and so on. It accepts absolute URLs with any scheme except `file:`; use `openPath` for local files. `openPath` opens a file in its default app, or a folder in Finder. Both resolve to `true` when macOS opened it and `false` otherwise.
+`openUrl` opens an absolute URL in the registered app, such as the default browser for `https:`. Both platforms reject `file:` URLs. Use `openPath` to open a file in its default app or a folder in Finder or File Explorer. Both methods return `true` when the system accepts the request and can return `false` when no app opens it.
+
+Windows applies the same URL checks as `Linking.openURL`. It rejects `shell:`, known dangerous system schemes, `mailto:` attachments and URLs with raw quotes, spaces or control characters. An elevated app hands paths and `http:`, `https:` and `mailto:` URLs to Explorer. Other schemes are unavailable when elevated. In this case `true` means Explorer accepted the request.
 
 ### Validate untrusted input
 
-Any scheme other than `file:` reaches the app registered for it, and `openPath` launches app bundles and scripts. Apps built with `nitro-ui-macos` aren't sandboxed unless you add the App Sandbox entitlement, so those handlers run with your user's privileges. Before passing links from documents, messages, or the network, allow only the schemes and folders your app expects:
+Custom schemes can launch other apps, and `openPath` can start programs and scripts. For links and paths from documents, messages or the network, allow only the schemes and folders your app expects.
 
 ```ts
-import { DesktopShell } from 'nitro-ui-desktop'
+import { DesktopShell, isDesktopSupported } from 'nitro-ui-desktop'
 
 const allowedSchemes = new Set(['https:', 'mailto:'])
 
 export async function openUntrustedLink(href: string) {
+  if (!isDesktopSupported()) return
   let url: URL
   try {
     url = new URL(href)
@@ -43,25 +45,25 @@ export async function openUntrustedLink(href: string) {
 }
 ```
 
-## Show a file in Finder
+## Show a file in the file manager
 
 ```ts
-DesktopShell.revealInFileManager('/Users/me/Downloads/Walk notes.md')
+DesktopShell.revealInFileManager(exportPath)
 ```
 
-Finder opens the enclosing folder with the file selected.
+Finder or File Explorer opens the enclosing folder with the file selected.
 
-## Move a file to the Trash
+## Move a file to the Trash or Recycle Bin
 
 ```ts
-const trashedPath = await DesktopShell.moveToTrash('/Users/me/Documents/old-draft.md')
+const trashedPath = await DesktopShell.moveToTrash(draftPath)
 ```
 
-The promise resolves with the file's new path inside the Trash, so you can offer to put it back. It rejects with the system's error when the file can't be moved, for example because it's on a volume without a Trash.
+The promise resolves with the item's new path, or an empty string if the system supplies no path. It rejects when the move fails. Windows accepts only files and folders on local fixed drives and refuses a direct delete when recycling is unavailable.
 
 ## Errors
 
-`openUrl`, `openPath`, and `moveToTrash` report every failure as a rejected promise, so `await` them inside `try`. `revealInFileManager` throws.
+`openUrl`, `openPath` and `moveToTrash` reject invalid input, so `await` them inside `try`. `revealInFileManager` throws. For example, on macOS you may see
 
 ```text
 DesktopShell.openUrl needs an absolute URL with a scheme, such as 'https://example.com' (got '<url>').
@@ -69,7 +71,7 @@ DesktopShell.openUrl does not open file: URLs. Use DesktopShell.openPath for loc
 Path does not exist: '<path>'.
 ```
 
-`openUrl` needs a URL with a scheme, such as `https://example.com` rather than `example.com`. `openPath`, `revealInFileManager`, and `moveToTrash` need a path that exists. Paths are absolute file system paths; `~` isn't expanded. Use [`DesktopApp.getPath`](app.md#system-paths) to build them.
+`openPath`, `revealInFileManager` and `moveToTrash` need an existing absolute file system path. Windows requires a local drive path such as `C:\Documents\notes.txt`. Network drives, UNC paths and device names are rejected. Neither platform expands `~`. Use [`DesktopApp.getPath`](app.md#system-paths) to build paths.
 
 ## On iOS and Android
 

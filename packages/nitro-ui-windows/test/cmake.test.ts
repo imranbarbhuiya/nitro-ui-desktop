@@ -69,6 +69,19 @@ describe('cmakeLists', () => {
     expect(project).toContain('target_precompile_headers(NitroWindowsUI PRIVATE "${NITRO_WINDOWS}/nitro-ui-renderer/src/WinUI.hpp")')
   })
 
+  test('links one URL launcher with either desktop or links and enables host hooks only for desktop apps', () => {
+    const links = { lib: 'NitroLinks', namespace: 'links' }
+    const desktop = { lib: 'NitroDesktop', namespace: 'desktop' }
+    expect(project).not.toContain('ShellLauncher.cpp')
+    for (const optional of [[desktop], [links], [desktop, links]]) {
+      const built = cmakeLists({ executableName: 'App', coreVersion: '0.6.1', modules: [...modules, ...optional] })
+      expect(built.match(/ShellLauncher\.cpp/g)).toHaveLength(1)
+      expect(built.includes('nitro-links/src/HybridLinking.cpp')).toBe(optional.includes(links))
+      expect(built.includes('nitro-desktop/src/App.cpp')).toBe(optional.includes(desktop))
+      expect(built.includes('NITRO_WINDOWS_DESKTOP')).toBe(optional.includes(desktop))
+    }
+  })
+
   test('builds the WinRT panel from IDL and ships the bootstrapper', () => {
     expect(project).toContain('COMMAND "${NITRO_MIDL}" /nologo /winrt')
     expect(project).toContain('-component "${NITRO_WINUI_COMPONENT}"')
@@ -133,7 +146,7 @@ describe('the Debug-only dev tools', () => {
   })
 
   test('are registered under the same definition', () => {
-    const source = modulesSource(withDevTools, { displayName: 'App', windowsAppSdk: '2.7.2' })
+    const source = modulesSource(withDevTools, { appId: 'com.example.app', displayName: 'App', windowsAppSdk: '2.7.2' })
     expect(source).toContain('#if defined(NITRO_WINDOWS_DEV_TOOLS)\n#include <NitroUIDev/private/NitroUIDevOnLoad.hpp>\n#endif\n')
     expect(source).toContain('#if defined(NITRO_WINDOWS_DEV_TOOLS)\n    margelo::nitro::dev::registerAllNatives();\n#endif\n')
     expect(source).toContain('#include <NitroGlass/private/NitroGlassOnLoad.hpp>\n#if defined(NITRO_WINDOWS_DEV_TOOLS)')
@@ -143,7 +156,7 @@ describe('the Debug-only dev tools', () => {
 
 describe('generated sources', () => {
   test('register every module once', () => {
-    expect(modulesSource(modules, { displayName: 'My "Ünïcode" App', windowsAppSdk: '2.7.2' })).toMatchSnapshot()
+    expect(modulesSource(modules, { appId: 'com.example.app', displayName: 'My "Ünïcode" App', windowsAppSdk: '2.7.2' })).toMatchSnapshot()
   })
 
   test('encode the Windows App SDK release for the bootstrapper', () => {

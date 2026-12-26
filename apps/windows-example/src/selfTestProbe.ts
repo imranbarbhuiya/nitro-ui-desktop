@@ -1,9 +1,10 @@
 import { Linking } from 'nitro-links'
 import { Platform } from 'nitro-ui-core'
-import { DesktopApp, DesktopClipboard, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
+import { DesktopMenu, DesktopTray, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
 import { createElement } from 'react'
 import { Appearance, Application, Keyboard, renderRoot, Text, TextInput, View, ViewController, type TextInputRef } from 'nitro-ui-renderer'
 import { dismissFirstStateStack, presentFirstStateStack } from './FirstStateStack'
+import { checkClipboard, checkDesktop, checkShell, checkShortcuts, listenForSecondInstance } from './desktopTests'
 import { runNetworkTests, startInFlightNetworking } from './networkTests'
 import { runWindowsNetworkChecks, startFetchLifetimes } from './networkTests/windowsChecks'
 import { probeActions, probeState } from './probeState'
@@ -119,8 +120,8 @@ export function installSelfTestProbe(controller: ViewController): void {
       checks: [
         { name: 'Platform.OS is windows', passed: os === 'windows', detail: os },
         { name: 'Windows is a desktop platform', passed: isDesktopSupported() && !isMacOS(), detail: os },
-        desktopStub('NativeDesktopApp.getLocale', () => DesktopApp.getLocale()),
-        desktopStub('NativeDesktopClipboard.constructor', () => new DesktopClipboard()),
+        desktopStub('NativeDesktopMenu.resetApplicationMenu', () => DesktopMenu.resetApplicationMenu()),
+        desktopStub('NativeDesktopTray.constructor', () => new DesktopTray()),
         { name: 'requestAnimationFrame ticks', passed: animationFrames >= 3, detail: `${animationFrames} frames` },
         { name: 'setTimeout fires', passed: timerFired, detail: String(timerFired) },
         { name: 'Appearance.getColorScheme is light or dark', passed: colorScheme === 'light' || colorScheme === 'dark', detail: colorScheme },
@@ -134,6 +135,16 @@ export function installSelfTestProbe(controller: ViewController): void {
       colorScheme: colorScheme,
       links: links.map((entry) => ({ ...entry })),
     }
+  }
+  probeActions.desktop = checkDesktop
+  probeActions.desktopClipboard = checkClipboard
+  probeActions.desktopShortcuts = checkShortcuts
+  probeActions.desktopInstance = listenForSecondInstance
+  probeActions.desktopShell = () => {
+    checkShell().then(
+      () => { probeState.desktop.shell = 'passed' },
+      (error: unknown) => { probeState.desktop.shell = String(error) },
+    )
   }
   // Application.reloadRuntime through its JS binding: twice in one call is one reload.
   probeActions.reload = () => {
