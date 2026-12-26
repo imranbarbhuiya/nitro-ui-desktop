@@ -53,7 +53,11 @@ const stackBindings = `#include <NitroUINavigation/HybridNavigationStackSpec.hpp
       static double getCount() {
         return ::margelo::nitro::navigation::HybridNavigationStack::getCount();
       }
+      static std::string getLocale() {
+        return ::margelo::nitro::navigation::HybridNavigationStack::getLocale();
+      }
     };
+    clazz.registerStaticHybridMethod("getLocale", &HybridNavigationStackSpecBindings::getLocale);
 `
 
 const renderer: GeneratedLibrary = {
@@ -150,6 +154,7 @@ public:
     const stack = file(files, 'NitroUINavigation', 'NitroUINavigation/HybridNavigationStack.hpp')
     expect(stack).toContain('  explicit HybridNavigationStack(const std::string& title) {')
     expect(stack).toContain('  static double getCount() {\n    ::margelo::nitro::windows::notImplemented("NavigationStack.count");\n  }')
+    expect(stack).toContain('notImplemented("NavigationStack.getLocale")')
   })
 
   test('skips implementations the Windows target writes itself', () => {

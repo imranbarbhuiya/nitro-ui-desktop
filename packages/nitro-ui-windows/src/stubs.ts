@@ -182,7 +182,9 @@ ${members}
           const explicit = (params ?? '').trim() === '' ? '' : 'explicit '
           constructors.push(`  ${explicit}${implementation}(${params ?? ''}) {\n    ${notImplemented(`${name}.constructor`)}\n  }`)
         } else {
-          statics.push(`  static ${returnType} ${member}(${params ?? ''}) {\n    ${notImplemented(`${name}.${memberName(member)}`)}\n  }`)
+          // A static method named getLocale or setLaunchAtLogin is not a property getter or setter.
+          const jsName = source.includes(`registerStaticHybridMethod("${member}",`) ? member : memberName(member)
+          statics.push(`  static ${returnType} ${member}(${params ?? ''}) {\n    ${notImplemented(`${name}.${jsName}`)}\n  }`)
         }
       }
       const chain = ancestors(spec)

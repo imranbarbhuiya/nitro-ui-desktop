@@ -119,7 +119,7 @@ export function installSelfTestProbe(controller: ViewController): void {
       checks: [
         { name: 'Platform.OS is windows', passed: os === 'windows', detail: os },
         { name: 'Windows is a desktop platform', passed: isDesktopSupported() && !isMacOS(), detail: os },
-        desktopStub('NativeDesktopApp.isReducedMotionEnabled', () => DesktopApp.isReducedMotionEnabled()),
+        desktopStub('NativeDesktopApp.getLocale', () => DesktopApp.getLocale()),
         desktopStub('NativeDesktopClipboard.constructor', () => new DesktopClipboard()),
         { name: 'requestAnimationFrame ticks', passed: animationFrames >= 3, detail: `${animationFrames} frames` },
         { name: 'setTimeout fires', passed: timerFired, detail: String(timerFired) },
