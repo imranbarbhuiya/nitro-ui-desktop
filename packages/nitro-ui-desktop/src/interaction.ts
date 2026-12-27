@@ -33,13 +33,20 @@ export interface DesktopInteractionOptions {
 
 export class DesktopViewAttachment {
   private readonly nativeAttachment: NativeDesktopViewAttachment
-  private options: DesktopInteractionOptions = {}
+  // Native listeners can outlive their JS wrapper. Capture just this box in their callbacks
+  // so the native attachment can still be collected when the caller drops the wrapper.
+  private readonly optionsRef: { current: DesktopInteractionOptions } = { current: {} }
 
   constructor(view: ViewSpec, options?: DesktopInteractionOptions) {
     assertDesktopSupported('DesktopViewAttachment')
     this.nativeAttachment = new NativeDesktopViewAttachment(view)
     if (options !== undefined) {
-      this.update(options)
+      try {
+        this.update(options)
+      } catch (error) {
+        this.nativeAttachment.detach()
+        throw error
+      }
     }
   }
 
@@ -48,8 +55,8 @@ export class DesktopViewAttachment {
   }
 
   set cursor(value: CursorStyle) {
-    this.options = { ...this.options, cursor: value }
     this.nativeAttachment.cursor = value
+    this.optionsRef.current = { ...this.optionsRef.current, cursor: value }
   }
 
   get tooltip(): string | undefined {
@@ -57,7 +64,7 @@ export class DesktopViewAttachment {
   }
 
   set tooltip(value: string | undefined) {
-    this.options = { ...this.options, tooltip: value }
+    this.optionsRef.current = { ...this.optionsRef.current, tooltip: value }
     this.nativeAttachment.tooltip = value
   }
 
@@ -66,7 +73,7 @@ export class DesktopViewAttachment {
   }
 
   set focusable(value: boolean) {
-    this.options = { ...this.options, focusable: value }
+    this.optionsRef.current = { ...this.optionsRef.current, focusable: value }
     this.nativeAttachment.focusable = value
   }
 
@@ -75,7 +82,7 @@ export class DesktopViewAttachment {
   }
 
   set showsFocusRing(value: boolean) {
-    this.options = { ...this.options, showsFocusRing: value }
+    this.optionsRef.current = { ...this.optionsRef.current, showsFocusRing: value }
     this.nativeAttachment.showsFocusRing = value
   }
 
@@ -88,7 +95,7 @@ export class DesktopViewAttachment {
   }
 
   set acceptsDrop(value: boolean) {
-    this.options = { ...this.options, acceptsDrop: value }
+    this.optionsRef.current = { ...this.optionsRef.current, acceptsDrop: value }
     this.nativeAttachment.acceptsDrop = value
   }
 
@@ -106,10 +113,11 @@ export class DesktopViewAttachment {
    * render costs nothing; only adding or removing a callback reaches native code.
    */
   update(options: DesktopInteractionOptions): void {
-    const previous = this.options
-    this.options = options
+    const optionsRef = this.optionsRef
+    const previous = optionsRef.current
     const native = this.nativeAttachment
     if (options.cursor !== previous.cursor) native.cursor = options.cursor ?? 'default'
+    optionsRef.current = options
     if (options.tooltip !== previous.tooltip) native.tooltip = options.tooltip
     if (options.focusable !== previous.focusable) native.focusable = options.focusable ?? false
     if (options.showsFocusRing !== previous.showsFocusRing) native.showsFocusRing = options.showsFocusRing ?? true
@@ -120,33 +128,33 @@ export class DesktopViewAttachment {
       const has = options[key] !== undefined
       return has === (previous[key] !== undefined) ? undefined : has
     }
-    const latest = (): DesktopInteractionOptions => this.options
     let has = added('onHoverChange')
-    if (has !== undefined) native.setOnHoverChange(has ? (hovered, x, y) => latest().onHoverChange?.(hovered, x, y) : undefined)
+    if (has !== undefined) native.setOnHoverChange(has ? (hovered, x, y) => optionsRef.current.onHoverChange?.(hovered, x, y) : undefined)
     has = added('onPointerMove')
-    if (has !== undefined) native.setOnPointerMove(has ? (x, y) => latest().onPointerMove?.(x, y) : undefined)
+    if (has !== undefined) native.setOnPointerMove(has ? (x, y) => optionsRef.current.onPointerMove?.(x, y) : undefined)
     has = added('onSecondaryClick')
-    if (has !== undefined) native.setOnSecondaryClick(has ? (event) => latest().onSecondaryClick?.(event) : undefined)
+    if (has !== undefined) native.setOnSecondaryClick(has ? (event) => optionsRef.current.onSecondaryClick?.(event) : undefined)
     has = added('onMiddleClick')
-    if (has !== undefined) native.setOnMiddleClick(has ? (event) => latest().onMiddleClick?.(event) : undefined)
+    if (has !== undefined) native.setOnMiddleClick(has ? (event) => optionsRef.current.onMiddleClick?.(event) : undefined)
     has = added('onFocusChange')
-    if (has !== undefined) native.setOnFocusChange(has ? (focused) => latest().onFocusChange?.(focused) : undefined)
+    if (has !== undefined) native.setOnFocusChange(has ? (focused) => optionsRef.current.onFocusChange?.(focused) : undefined)
     has = added('onKeyDown')
-    if (has !== undefined) native.setOnKeyDown(has ? (event) => latest().onKeyDown?.(event) ?? false : undefined)
+    if (has !== undefined) native.setOnKeyDown(has ? (event) => optionsRef.current.onKeyDown?.(event) ?? false : undefined)
     has = added('onKeyUp')
-    if (has !== undefined) native.setOnKeyUp(has ? (event) => latest().onKeyUp?.(event) : undefined)
+    if (has !== undefined) native.setOnKeyUp(has ? (event) => optionsRef.current.onKeyUp?.(event) : undefined)
     has = added('onDragHoverChange')
-    if (has !== undefined) native.setOnDragHoverChange(has ? (over) => latest().onDragHoverChange?.(over) : undefined)
+    if (has !== undefined) native.setOnDragHoverChange(has ? (over) => optionsRef.current.onDragHoverChange?.(over) : undefined)
     has = added('onDrop')
-    if (has !== undefined) native.setOnDrop(has ? (event) => latest().onDrop?.(event) : undefined)
+    if (has !== undefined) native.setOnDrop(has ? (event) => optionsRef.current.onDrop?.(event) : undefined)
     has = added('onDragStart')
-    if (has !== undefined) native.setOnDragStart(has ? () => latest().onDragStart?.() : undefined)
+    if (has !== undefined) native.setOnDragStart(has ? () => optionsRef.current.onDragStart?.() : undefined)
     has = added('onDragEnd')
-    if (has !== undefined) native.setOnDragEnd(has ? (succeeded) => latest().onDragEnd?.(succeeded) : undefined)
+    if (has !== undefined) native.setOnDragEnd(has ? (succeeded) => optionsRef.current.onDragEnd?.(succeeded) : undefined)
   }
 
   detach(): void {
     this.nativeAttachment.detach()
+    this.optionsRef.current = {}
   }
 }
 

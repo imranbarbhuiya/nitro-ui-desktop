@@ -45,6 +45,7 @@ void setCursor(renderer::NativeElement& native, const input::InputCursor& cursor
 struct AttachmentPointer {
   std::weak_ptr<renderer::WinView> view;
   wf::IInspectable pressed{nullptr}, entered{nullptr}, exited{nullptr}, moved{nullptr};
+  wf::IInspectable ended{nullptr};
   wf::IInspectable previousTooltip{nullptr};
   bool hasTooltip = false;
   bool hasCursor = false;
@@ -65,6 +66,10 @@ struct AttachmentPointer {
       auto& native = target->native();
       const auto element = native.element;
       if (pressed) element.RemoveHandler(mux::UIElement::PointerPressedEvent(), pressed);
+      if (ended) {
+        element.RemoveHandler(mux::UIElement::PointerReleasedEvent(), ended);
+        element.RemoveHandler(mux::UIElement::PointerCanceledEvent(), ended);
+      }
       if (entered) element.RemoveHandler(mux::UIElement::PointerEnteredEvent(), entered);
       if (exited) element.RemoveHandler(mux::UIElement::PointerExitedEvent(), exited);
       if (moved) element.RemoveHandler(mux::UIElement::PointerMovedEvent(), moved);
@@ -112,11 +117,15 @@ void press(ViewAttachmentState& state, const mux::FrameworkElement& element, con
   const auto point = args.GetCurrentPoint(nullptr);
   const auto kind = point.Properties().PointerUpdateKind();
   using Kind = input::PointerUpdateKind;
-  state.dragPress = kind == Kind::LeftButtonPressed && state.ownsPress(args.OriginalSource().try_as<mux::DependencyObject>());
-  if (state.dragPress) {
-    state.focus(true);
+  const bool touch = args.Pointer().PointerDeviceType() == input::PointerDeviceType::Touch;
+  if (touch || kind == Kind::LeftButtonPressed) {
+    const bool owned = state.ownsPress(args.OriginalSource().try_as<mux::DependencyObject>());
+    state.dragPress = owned && state.dragSource.has_value();
+    state.pointerState->clicks = 0;
+    if (owned && !touch) state.focus(true);
     return;
   }
+  state.dragPress = false;
   if (kind != Kind::RightButtonPressed && kind != Kind::MiddleButtonPressed) return;
   const bool right = kind == Kind::RightButtonPressed;
   const auto listener = right ? state.onSecondaryClick : state.onMiddleClick;
@@ -153,11 +162,11 @@ void ViewAttachmentState::installPointer() {
   if (!target) return;
   pointerState = std::make_shared<AttachmentPointer>(target);
   const auto element = target->native().element;
-  const auto listen = [weak = weak_from_this(), element](const mux::RoutedEvent& event, auto action) {
-    auto handler = winrt::box_value(mux::Input::PointerEventHandler([weak, action](auto&&, const PointerArgs& args) {
+  const auto listen = [weak = weak_from_this(), element](const mux::RoutedEvent& event, auto action, bool includeTouch = false) {
+    auto handler = winrt::box_value(mux::Input::PointerEventHandler([weak, action, includeTouch](auto&&, const PointerArgs& args) {
       try {
         const auto state = weak.lock();
-        if (!state || state->detached || args.Pointer().PointerDeviceType() == input::PointerDeviceType::Touch) return;
+        if (!state || state->detached || (!includeTouch && args.Pointer().PointerDeviceType() == input::PointerDeviceType::Touch)) return;
         if (const auto view = state->view.lock()) action(*state, view->native().element, args);
       } catch (...) {
         GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
@@ -167,7 +176,12 @@ void ViewAttachmentState::installPointer() {
     element.AddHandler(event, handler, true);
     return handler;
   };
-  pointerState->pressed = listen(mux::UIElement::PointerPressedEvent(), press);
+  // A touch can initiate a WinUI drag, but must never reuse a previous mouse press or synthesize hover.
+  pointerState->pressed = listen(mux::UIElement::PointerPressedEvent(), press, true);
+  pointerState->ended = listen(mux::UIElement::PointerReleasedEvent(), [](auto& state, auto&&, auto&&) {
+    state.dragPress = false;
+  }, true);
+  element.AddHandler(mux::UIElement::PointerCanceledEvent(), pointerState->ended, true);
   pointerState->moved = listen(mux::UIElement::PointerMovedEvent(), move);
   pointerState->entered = listen(mux::UIElement::PointerEnteredEvent(), [](auto& state, auto& element, auto& args) {
     hover(state, element, args, true);
