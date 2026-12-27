@@ -208,7 +208,7 @@ export type NotificationClickEvent = {
 /** macOS-only activation policy; unsupported on other platforms. */
 export type ActivationPolicy = 'regular' | 'accessory' | 'prohibited'
 
-/** macOS-only dock attention bounce type; unsupported on other platforms. */
+/** Attention request for the Dock icon or Windows taskbar button. */
 export type BounceType = 'informational' | 'critical'
 
 export type LaunchAtLoginStatus =

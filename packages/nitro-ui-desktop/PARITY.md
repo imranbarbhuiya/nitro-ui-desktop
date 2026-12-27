@@ -1,43 +1,50 @@
 # Desktop API parity
 
-`isDesktopSupported()` identifies a desktop target. On Windows the package links, but the native APIs and controls below are still stubs. Use `isMacOS()` before calling them or rendering controls.
+`isDesktopSupported()` returns `true` on macOS and Windows. Both support app and system calls, the shell, the system clipboard and global shortcuts, with the exceptions below. Use `isMacOS()` for macOS-only calls, extra windows, menus, tray icons, dialogs, notifications, view interactions and AppKit controls.
 
-The tables use the class and member names in [the Nitrogen specs](src/specs). Each status applies to every member in its row. `works` means the platform implements the member. A `stub` throws when called or constructed. A JavaScript platform guard can reject the call first.
+The tables use the class and member names in [the Nitrogen specs](src/specs). Each status applies to every member in its row. `works` means the platform implements the member. `Windows equivalent` uses the corresponding Windows feature, and `partial` has the limits described below. An `unsupported` member or a generated `stub` throws when called or constructed. A JavaScript platform guard can reject the call first.
 
 ## App and system
 
 `DesktopApp` exposes `addOn…Listener()` as `on…()`. For example, `onOpenFiles()` subscribes to file opens. On macOS the file, URL and quit handlers need a host that adopts `NitroDesktopHostDelegate`.
 
+On Windows the Dock badge and bounce methods set a taskbar overlay and flash the taskbar button. Recent documents use the app's Jump List. Only macOS supports activation policy. See [App and system](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/app.md) for platform differences.
+
 | Spec | Members | macOS | Windows |
 | --- | --- | --- | --- |
-| `NativeDesktopApp` | `static setDockBadge()`, `static getDockBadge()` | works | stub |
-| `NativeDesktopApp` | `static bounceDock()`, `static cancelBounceDock()` | works | stub |
-| `NativeDesktopApp` | `static hide()`, `static show()`, `static activate()` | works | stub |
-| `NativeDesktopApp` | `static getActivationPolicy()`, `static setActivationPolicy()` | works | stub |
-| `NativeDesktopApp` | `static quit()`, `static setShouldQuitHandler()` | works | stub |
-| `NativeDesktopApp` | `static getLaunchAtLoginStatus()`, `static setLaunchAtLogin()` | works | stub |
-| `NativeDesktopApp` | `static requestSingleInstanceLock()`, `static releaseSingleInstanceLock()` | works | stub |
-| `NativeDesktopApp` | `static addOnSecondInstanceListener()` | works | stub |
-| `NativeDesktopApp` | `static addOnOpenFilesListener()`, `static addOnOpenUrlListener()` | works | stub |
-| `NativeDesktopApp` | `static addRecentDocument()`, `static clearRecentDocuments()` | works | stub |
-| `NativeDesktopApp` | `static getPath()`, `static getLocale()`, `static getPreferredLanguages()` | works | stub |
-| `NativeDesktopApp` | `static isReducedMotionEnabled()`, `static getAccentColor()` | works | stub |
-| `NativeDesktopApp` | `static getScreens()`, `static addOnScreensChangedListener()` | works | stub |
-| `NativeDesktopApp` | `static addOnPowerEventListener()` | works | stub |
+| `NativeDesktopApp` | `static setDockBadge()`, `static getDockBadge()` | works | Windows equivalent |
+| `NativeDesktopApp` | `static bounceDock()`, `static cancelBounceDock()` | works | Windows equivalent |
+| `NativeDesktopApp` | `static hide()`, `static show()`, `static activate()` | works | Windows equivalent |
+| `NativeDesktopApp` | `static getActivationPolicy()`, `static setActivationPolicy()` | works | unsupported |
+| `NativeDesktopApp` | `static quit()`, `static setShouldQuitHandler()` | works | works |
+| `NativeDesktopApp` | `static getLaunchAtLoginStatus()`, `static setLaunchAtLogin()` | works | Windows equivalent |
+| `NativeDesktopApp` | `static requestSingleInstanceLock()`, `static releaseSingleInstanceLock()` | works | works |
+| `NativeDesktopApp` | `static addOnSecondInstanceListener()` | works | works |
+| `NativeDesktopApp` | `static addOnOpenFilesListener()`, `static addOnOpenUrlListener()` | works | Windows equivalent |
+| `NativeDesktopApp` | `static addRecentDocument()`, `static clearRecentDocuments()` | works | Windows equivalent |
+| `NativeDesktopApp` | `static getPath()`, `static getLocale()`, `static getPreferredLanguages()` | works | Windows equivalent |
+| `NativeDesktopApp` | `static isReducedMotionEnabled()`, `static getAccentColor()` | works | works |
+| `NativeDesktopApp` | `static getScreens()`, `static addOnScreensChangedListener()` | works | Windows equivalent |
+| `NativeDesktopApp` | `static addOnPowerEventListener()` | works | Windows equivalent |
 
 ## Shell, clipboard and shortcuts
 
-`DesktopShell.openUrl()` rejects file URLs. Use `openPath()` for files and folders. `getDesktopClipboard()` returns the shared clipboard. On macOS, only a named, non-system pasteboard can be released. The public shortcut methods are `DesktopShortcuts.register()` and `unregister()`.
+`DesktopShell.openUrl()` rejects file URLs. Use `openPath()` for files and folders. Windows requires an absolute local path and only recycles items on fixed drives. An elevated app opens only `http:`, `https:` and `mailto:` URLs through Explorer.
+
+`getDesktopClipboard()` returns the shared clipboard. Only macOS supports named pasteboards, and only a non-system pasteboard can be released. `DesktopShortcuts.register()` and `unregister()` use system hotkeys. `CmdOrCtrl` selects Command on macOS and Ctrl on Windows.
 
 | Spec | Members | macOS | Windows |
 | --- | --- | --- | --- |
-| `NativeDesktopShell` | `static openUrl()`, `static openPath()` | works | stub |
-| `NativeDesktopShell` | `static revealInFileManager()`, `static moveToTrash()` | works | stub |
-| `NativeDesktopClipboard` | `constructor`, `changeCount`, `clear()`, `release()` | works | stub |
-| `NativeDesktopClipboard` | `getText()`, `setText()`, `getHtml()`, `setHtml()` | works | stub |
-| `NativeDesktopClipboard` | `getImage()`, `setImage()`, `getFiles()`, `setFiles()` | works | stub |
-| `NativeDesktopShortcuts` | `static registerShortcut()`, `static unregisterShortcut()` | works | stub |
-| `NativeDesktopShortcuts` | `static unregisterAll()`, `static isRegistered()` | works | stub |
+| `NativeDesktopShell` | `static openUrl()`, `static openPath()` | works | Windows equivalent |
+| `NativeDesktopShell` | `static revealInFileManager()` | works | Windows equivalent |
+| `NativeDesktopShell` | `static moveToTrash()` | works | partial |
+| `NativeDesktopClipboard` | `constructor` | works | partial |
+| `NativeDesktopClipboard` | `changeCount`, `clear()` | works | works |
+| `NativeDesktopClipboard` | `release()` | works | unsupported |
+| `NativeDesktopClipboard` | `getText()`, `setText()`, `getHtml()`, `setHtml()` | works | works |
+| `NativeDesktopClipboard` | `getImage()`, `setImage()`, `getFiles()`, `setFiles()` | works | Windows equivalent |
+| `NativeDesktopShortcuts` | `static registerShortcut()`, `static unregisterShortcut()` | works | Windows equivalent |
+| `NativeDesktopShortcuts` | `static unregisterAll()`, `static isRegistered()` | works | works |
 
 ## Windows
 

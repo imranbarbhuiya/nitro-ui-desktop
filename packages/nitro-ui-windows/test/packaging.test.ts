@@ -109,6 +109,17 @@ describe('executable manifest', () => {
 describe('appxManifest', () => {
   const manifest = appxManifest({ config: config, servers: parseFragment(fragment) })
 
+  test('only desktop builds declare a startup task, initially disabled', () => {
+    expect(manifest).not.toContain('desktop:')
+    expect(manifest).not.toContain('xmlns:desktop')
+    const desktop = appxManifest({ config: config, servers: parseFragment(fragment), desktop: true })
+    expect(desktop).toContain('xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"')
+    expect(desktop).toContain('IgnorableNamespaces="uap rescap desktop"')
+    expect(desktop).toContain('<desktop:Extension Category="windows.startupTask" Executable="ExampleApp.exe" EntryPoint="Windows.FullTrustApplication">')
+    expect(desktop).toContain('<desktop:StartupTask TaskId="NitroDesktopStartup" Enabled="false" DisplayName="Example &lt;App&gt;" />')
+    expect(desktop.indexOf('<desktop:Extension')).toBeLessThan(desktop.indexOf('</Application>'))
+  })
+
   test('describe a full-trust x64 desktop app with the config identity', () => {
     expect(manifest).toContain('<Identity Name="com.example.app" Publisher="CN=Example &amp; Co, O=Example" Version="1.2.3.0" ProcessorArchitecture="x64" />')
     expect(manifest).toContain('<PublisherDisplayName>Example &amp; Co</PublisherDisplayName>')

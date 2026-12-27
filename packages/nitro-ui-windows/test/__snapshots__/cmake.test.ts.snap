@@ -74,6 +74,10 @@ const wchar_t* nitroWindowsAppDisplayName() {
   return L"My \\x22" L"\\xdc" L"n\\xef" L"code\\x22" L" App";
 }
 
+const wchar_t* nitroWindowsAppId() {
+  return L"com.example.app";
+}
+
 // Windows App SDK 2.7.2: MddBootstrapInitialize2's majorMinorVersion and minVersion.
 extern const uint32_t nitroWindowsAppSdkMajorMinor = 0x00020007;
 extern const uint64_t nitroWindowsAppSdkRuntimeVersion = 0x0002000700020000ull;

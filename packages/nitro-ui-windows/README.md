@@ -1,6 +1,6 @@
 # nitro-ui-windows
 
-> **Beta.** Commands and files may still change between releases. The desktop APIs in `nitro-ui-desktop` (windows, menus, tray, dialogs and the rest) are macOS-only for now.
+> **Beta.** Commands and files may still change between releases.
 
 Out-of-tree native Windows target and CLI for NitroUI `0.6.1` apps. It builds your app into a WinUI 3 executable that runs the JavaScript on Hermes and renders NitroUI's views with XAML, and packages it as a zip or an MSIX that carries its own Windows App Runtime. A fresh `create-nitro-ui@0.6.1` app shows its default screen: the tab navigator (as a WinUI `SelectorBar`), views, text and bundled images.
 
@@ -18,7 +18,13 @@ What works today:
 - **Navigation**: `createBottomTabNavigator`, and `createStackNavigator` with a navigation bar, push and pop transitions (following Windows' animation effects setting), back by the Back button, Alt+Left, the Back key or the mouse's back button, and `modal` screens in sheets over the window. `ViewController.present` and `dismiss` show controllers in the same sheets. `createSplitNavigator` shows a sidebar, the detail and an inspector, and collapses to one column when narrow; stack screens with a `sharedElementId` move their `SharedElement` between screens.
 - **Also**: `Application.reloadRuntime` (a new runtime and root window in the old window's place), `Linking.openURL` (refuses file URLs like macOS, and `shell:` and other dangerous Windows schemes, a best-effort list, so allowlist the schemes you expect in untrusted input; an elevated app opens only web and mail URLs, through Explorer so they open unelevated), timers, `requestAnimationFrame`, `performance`, URL.
 
-Every other class is a generated stub that throws `<Class>.<member> is not implemented on Windows yet`. [PARITY.md](PARITY.md) lists every spec member.
+Other framework classes are generated stubs that throw `<Class>.<member> is not implemented on Windows yet`. [PARITY.md](PARITY.md) lists every framework spec member.
+
+### Desktop APIs
+
+Install the matching release of `nitro-ui-desktop` and run `bunx nitro-ui-windows prepare`. Windows supports `DesktopApp`, `DesktopShell`, the system clipboard (`getDesktopClipboard()`) and `DesktopShortcuts`. See [desktop API coverage](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md) for platform differences.
+
+`isDesktopSupported()` returns `true` on Windows. The Dock badge and bounce methods use the taskbar. Use `isMacOS()` for activation policy, named pasteboards, additional windows, menus, tray icons, dialogs, notifications, view interactions and AppKit controls.
 
 ## Requirements
 

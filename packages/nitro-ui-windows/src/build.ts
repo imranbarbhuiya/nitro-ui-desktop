@@ -39,6 +39,7 @@ export interface BuildOptions {
 
 export interface BuildResult {
   executablePath: string
+  desktop: boolean
   config: ResolvedWindowsConfig
   configuration: BuildConfiguration
   arch: BuildArch
@@ -87,6 +88,8 @@ export function buildOutputAllowlist(config: Pick<ResolvedWindowsConfig, 'name'>
  */
 export interface OutputStamp {
   cli: string
+  /** Package the features actually linked into this executable, even if dependencies have since changed. */
+  desktop: boolean
   windowsAppSdk: string
   config: string
   files: Record<string, string>
@@ -106,9 +109,10 @@ function sortedJson(value: unknown): string {
   return JSON.stringify(value)
 }
 
-export function outputStamp(options: { cliVersion: string; config: ResolvedWindowsConfig; files: Record<string, string> }): OutputStamp {
+export function outputStamp(options: { cliVersion: string; config: ResolvedWindowsConfig; files: Record<string, string>; desktop?: boolean }): OutputStamp {
   return {
     cli: options.cliVersion,
+    desktop: options.desktop === true,
     windowsAppSdk: WINDOWS_APP_SDK_VERSION,
     config: createHash('sha256').update(sortedJson(options.config)).digest('hex'),
     files: options.files,
@@ -482,8 +486,9 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
 
   const executable = executablePath(root, config, configuration, arch)
   if ((await fileExists(executable)) === false) throw new Error(`Expected the built executable at ${displayPath(executable)}, but it is missing.`)
-  const record = outputStamp({ cliVersion: await cliVersion(), config: config, files: await outputHashes(outputDirectory, config) })
+  const desktop = prepared.modules.some((module) => module.packageName === 'nitro-ui-desktop')
+  const record = outputStamp({ cliVersion: await cliVersion(), config: config, files: await outputHashes(outputDirectory, config), desktop: desktop })
   await writeFile(outputStampPath(root, configuration, arch), `${JSON.stringify(record, null, 2)}\n`)
   console.log(`Built ${displayPath(executable)} (${configuration}, ${arch}) in ${((performance.now() - started) / 1000).toFixed(1)}s`)
-  return { executablePath: executable, config: config, configuration: configuration, arch: arch }
+  return { executablePath: executable, desktop: desktop, config: config, configuration: configuration, arch: arch }
 }

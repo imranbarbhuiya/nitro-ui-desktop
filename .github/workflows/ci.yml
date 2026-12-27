@@ -363,6 +363,7 @@ jobs:
         timeout-minutes: 15
         run: |
           NITRO_WINDOWS_SELF_TEST=1 \
+            NITRO_WINDOWS_SELF_TEST_CLIPBOARD=1 \
             NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-debug-selftest.json" \
             NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-debug-screenshots" \
             NITRO_WINDOWS_CRASH_DUMPS="$RUNNER_TEMP/windows-crash-dumps/debug" \
@@ -442,6 +443,7 @@ jobs:
         timeout-minutes: 15
         run: |
           NITRO_WINDOWS_SELF_TEST=1 \
+            NITRO_WINDOWS_SELF_TEST_CLIPBOARD=1 \
             NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-release-selftest.json" \
             NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-release-screenshots" \
             NITRO_WINDOWS_CRASH_DUMPS="$RUNNER_TEMP/windows-crash-dumps/release" \
@@ -742,6 +744,7 @@ jobs:
         timeout-minutes: 15
         run: |
           NITRO_WINDOWS_SELF_TEST=1 \
+            NITRO_WINDOWS_SELF_TEST_CLIPBOARD=1 \
             NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-arm64-debug-selftest.json" \
             NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-arm64-debug-screenshots" \
             NITRO_WINDOWS_CRASH_DUMPS="$RUNNER_TEMP/windows-crash-dumps/debug" \
@@ -827,6 +830,7 @@ jobs:
         timeout-minutes: 15
         run: |
           NITRO_WINDOWS_SELF_TEST=1 \
+            NITRO_WINDOWS_SELF_TEST_CLIPBOARD=1 \
             NITRO_WINDOWS_SELF_TEST_OUTPUT="$RUNNER_TEMP/windows-arm64-release-selftest.json" \
             NITRO_WINDOWS_SELF_TEST_SCREENSHOTS="$RUNNER_TEMP/windows-arm64-release-screenshots" \
             NITRO_WINDOWS_CRASH_DUMPS="$RUNNER_TEMP/windows-crash-dumps/release" \

@@ -87,23 +87,23 @@ Keep platform branches in regular `.ts` and `.tsx` files with `Platform.OS`, `Pl
 
 ## Guard `nitro-ui-desktop`
 
-Importing `nitro-ui-desktop` in shared code is safe on iOS and Android: loading the package doesn't look up any native object. Calling it is not. Every API checks the platform first and throws on iOS and Android:
+Importing `nitro-ui-desktop` in shared code is safe on iOS and Android. Loading the package doesn't look up any native object. Native calls check the platform and throw or return a rejected promise on mobile.
 
 ```text
 DesktopMenu.setApplicationMenu is not supported on platform 'ios'.
-DesktopApp.setDockBadge is only supported on macOS (current platform: 'android').
+DesktopApp.getActivationPolicy is only supported on macOS (current platform: 'android').
 ```
 
 Rendering a [native control](controls/index.md) such as `Button` on Windows, iOS or Android fails when NitroUI creates the view. These controls require AppKit.
 
-Guard AppKit controls and macOS features with `isMacOS()`.
+Guard AppKit controls and macOS features with `isMacOS()`. These include activation policy, named pasteboards, additional windows, menus, tray icons, dialogs, notifications and view interactions.
 
 ```tsx
-import { Button, DesktopApp, isMacOS } from 'nitro-ui-desktop'
+import { Button, DesktopApp, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
 import { Text, View } from 'nitro-ui-renderer'
 
-export function updateDockBadge(unread: number) {
-  if (!isMacOS()) return
+export function updateBadge(unread: number) {
+  if (!isDesktopSupported()) return
   DesktopApp.setDockBadge(unread > 0 ? String(unread) : '')
 }
 
@@ -129,11 +129,11 @@ function assertMacOSSupported(feature: string): void
 | Function | Returns or does |
 | --- | --- |
 | `isDesktopSupported()` | `true` on macOS and Windows. |
-| `isMacOS()` | `true` on macOS. Use it for features that only exist on macOS, such as the Dock badge, Dock menu, Dock bounce, activation policy, and SF Symbol icons. |
+| `isMacOS()` | `true` on macOS. Use it for features that only exist on macOS, such as the Dock menu, activation policy and SF Symbol icons. |
 | `assertDesktopSupported(feature)` | Throws `` `${feature} is not supported on platform '<os>'.` `` when `isDesktopSupported()` is `false`. |
 | `assertMacOSSupported(feature)` | Throws `` `${feature} is only supported on macOS (current platform: '<os>').` `` when `isMacOS()` is `false`. |
 
-`isDesktopSupported()` checks the platform. A particular method may still be unavailable. The Windows preview currently links stubs that throw when called, so use `isMacOS()` for the APIs shown here.
+Use `isDesktopSupported()` for calls shared by macOS and Windows, such as `DesktopApp.getLocale()`, `DesktopShell.openUrl()`, `getDesktopClipboard()` and `DesktopShortcuts.register()`. See [Desktop APIs](desktop-apis/index.md) for platform differences.
 
 ## Guard native modules that macOS skips
 

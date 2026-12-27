@@ -66,6 +66,8 @@ bun run self-test:release
 bun run check:release    # after both builds
 ```
 
+Only set `NITRO_WINDOWS_SELF_TEST_CLIPBOARD=1` on a disposable Windows runner. Those checks replace the system clipboard and clear it afterwards. The default self-test leaves clipboard contents alone.
+
 Work on the website from `site/`:
 
 ```sh

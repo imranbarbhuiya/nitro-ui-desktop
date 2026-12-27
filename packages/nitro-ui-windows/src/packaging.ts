@@ -4,7 +4,7 @@ import { deflateSync } from 'node:zlib'
 import { directoryExists, displayPath, fileExists, isMissingFile } from '#tooling/files'
 import { CommandFailedError, runCapture, runQuiet } from '#tooling/run'
 import { hostArch, isArm64X, libraryFolder, PE_MACHINES, peLoadsAs, peMachine, runtimeIdentifier, type WindowsArch } from './arch'
-import { buildOutputAllowlist, buildWindows, cliVersion, executablePath, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
+import { buildOutputAllowlist, type BuildResult, buildWindows, cliVersion, executablePath, outputHashes, outputStamp, outputStampPath, outputStampProblem } from './build'
 import { readWindowsConfig, type ResolvedWindowsConfig } from './config'
 import { publisherDisplayName } from './distinguishedName'
 import { devEnvironmentCachePath, STAGE_DIRECTORY } from './prepare'
@@ -142,6 +142,8 @@ export const MAX_VERSION_TESTED = '10.0.26100.0'
 export function appxManifest(options: {
   config: Pick<ResolvedWindowsConfig, 'appId' | 'publisher' | 'version' | 'displayName' | 'name' | 'minimumWindows'>
   servers: readonly InProcessServer[]
+  /** Only apps linked with nitro-ui-desktop can opt into launch at login. */
+  desktop?: boolean
   /** x64 when left out. */
   arch?: WindowsArch
 }): string {
@@ -162,12 +164,18 @@ export function appxManifest(options: {
     })
     .join('\n')
   const displayName = escapeXml(config.displayName)
+  const startup = options.desktop ? `
+      <Extensions>
+        <desktop:Extension Category="windows.startupTask" Executable="${escapeXml(config.name)}.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="NitroDesktopStartup" Enabled="false" DisplayName="${displayName}" />
+        </desktop:Extension>
+      </Extensions>` : ''
   return `<?xml version="1.0" encoding="utf-8"?>
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap rescap">
+  ${options.desktop ? 'xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"\n  ' : ''}IgnorableNamespaces="uap rescap${options.desktop ? ' desktop' : ''}">
   <Identity Name="${escapeXml(config.appId)}" Publisher="${escapeXml(config.publisher)}" Version="${escapeXml(config.version)}" ProcessorArchitecture="${options.arch ?? 'x64'}" />
   <Properties>
     <DisplayName>${displayName}</DisplayName>
@@ -182,7 +190,7 @@ export function appxManifest(options: {
   </Resources>
   <Applications>
     <Application Id="App" Executable="${escapeXml(config.name)}.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="${displayName}" Description="${displayName}" BackgroundColor="transparent" Square150x150Logo="Assets\\${MSIX_LOGOS.square150}" Square44x44Logo="Assets\\${MSIX_LOGOS.square44}" />
+      <uap:VisualElements DisplayName="${displayName}" Description="${displayName}" BackgroundColor="transparent" Square150x150Logo="Assets\\${MSIX_LOGOS.square150}" Square44x44Logo="Assets\\${MSIX_LOGOS.square44}" />${startup}
     </Application>
   </Applications>
   <Capabilities>
@@ -521,7 +529,7 @@ async function sign(file: string, thumbprint: string, tools: PackagingTools, opt
  * The Release executable `--skip-build` packages, refused unless `build` recorded its output (the executable, main.hbc,
  * the assets) with this CLI, this Windows App SDK and this config, and none of it has changed since.
  */
-async function builtExecutable(root: string, config: ResolvedWindowsConfig, arch: WindowsArch): Promise<string> {
+async function builtExecutable(root: string, config: ResolvedWindowsConfig, arch: WindowsArch): Promise<BuildResult> {
   const executable = executablePath(root, config, 'Release', arch)
   if ((await fileExists(executable)) === false) {
     throw new Error(`No ${arch} Release build at ${displayPath(executable)}. Run \`nitro-ui-windows package\` without --skip-build.`)
@@ -542,7 +550,8 @@ async function builtExecutable(root: string, config: ResolvedWindowsConfig, arch
   const current = outputStamp({ cliVersion: await cliVersion(), config: config, files: await outputHashes(join(executable, '..'), config) })
   const problem = outputStampProblem(recorded, current, displayPath(executable))
   if (problem !== undefined) throw new Error(problem)
-  return executable
+  const desktop = recorded !== null && typeof recorded === 'object' && 'desktop' in recorded && recorded.desktop === true
+  return { executablePath: executable, desktop: desktop, config: config, configuration: 'Release', arch: arch }
 }
 
 /**
@@ -623,14 +632,11 @@ async function packageLocked(options: PackageOptions, password: string | undefin
     await withSigner(signer, root, (thumbprint) => sign(file, thumbprint, tools, { timestampUrl: options.timestampUrl, verbose: options.verbose, root: root }))
   }
 
-  let executable: string
-  if (options.skipBuild) {
-    executable = await builtExecutable(root, config, arch)
-  } else {
-    const built = await buildWindows({ root: root, release: true, arch: arch, jobs: options.jobs, verbose: options.verbose })
-    config = built.config
-    executable = built.executablePath
-  }
+  const built = options.skipBuild
+    ? await builtExecutable(root, config, arch)
+    : await buildWindows({ root: root, release: true, arch: arch, jobs: options.jobs, verbose: options.verbose })
+  config = built.config
+  const executable = built.executablePath
 
   const base = packageBaseName(config, arch)
   const layout = join(dist, msix ? `${base}-msix` : base)
@@ -657,7 +663,7 @@ async function packageLocked(options: PackageOptions, password: string | undefin
       if (await fileExists(override)) await cp(override, join(assets, file))
       else await writeFile(join(assets, file), placeholderLogo(size))
     }
-    await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({ config: config, servers: servers, arch: arch }))
+    await writeFile(join(layout, 'AppxManifest.xml'), appxManifest({ config: config, servers: servers, arch: arch, desktop: built.desktop }))
     artifact = join(dist, `${base}.msix`)
     await rm(artifact, { force: true })
     await runQuiet([tools.tool('makeappx.exe'), 'pack', '/o', '/d', layout, '/p', artifact], { cwd: root, verbose: options.verbose, filter: () => '' })

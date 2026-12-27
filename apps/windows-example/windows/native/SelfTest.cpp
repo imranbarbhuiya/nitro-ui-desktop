@@ -28,6 +28,8 @@
 #include "TestArguments.hpp"
 #include "TestServer.hpp"
 #include <NitroGlass/HybridNativeLiquidGlassView.hpp>
+#include <NitroDesktop/HybridDesktopApp.hpp>
+#include <NitroDesktop/HybridDesktopShortcuts.hpp>
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
@@ -1166,6 +1168,8 @@ public:
         {"nesting", [this](Done done) { checkNesting(std::move(done)); }},
         {"motion", [this](Done done) { checkMotion(std::move(done)); }},
         {"js", [this](Done done) { checkJs(std::move(done)); }},
+        {"desktop", [this](Done done) { checkDesktop(std::move(done)); }},
+        {"desktopInstance", [this](Done done) { checkDesktopInstance(std::move(done)); }},
         {"networking", [this](Done done) { checkNetworking(std::move(done)); }},
         {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
@@ -16586,6 +16590,8 @@ private:
           const auto releasedBefore = WinContext::releaseStats();
           const HWND hwnd = window->native().hwnd;
           window.reset();
+          const auto shortcutError = actInJs("desktopShortcuts", {});
+          record("reload: a global shortcut is registered in the old runtime", shortcutError.empty(), shortcutError);
           actThroughUia(hwnd, L"Reload Runtime", true, UiaAction::Invoke, [this, done, old, placement, reloads, releasedBefore](UiaResult result) {
             record("reload: Reload Runtime is a Button with the Invoke pattern", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
                    result.found ? format("Invoke returned 0x%08lx", static_cast<unsigned long>(result.invoked))
@@ -16621,6 +16627,11 @@ private:
   }
 
   void checkAfterReload(Done done) {
+    using margelo::nitro::desktop::HybridDesktopShortcuts;
+    const bool released = !HybridDesktopShortcuts::isRegistered("Ctrl+Shift+Alt+F19");
+    const auto error = actInJs("desktopShortcuts", {});
+    record("reload: the new runtime can reclaim the old shortcut", released && error.empty(), error);
+    HybridDesktopShortcuts::unregisterAll();
     // The new runtime is live: its probe registered its key listeners again, from zero.
     auto window = AppHost::rootWindow();
     if (window == nullptr) {
@@ -17119,6 +17130,88 @@ private:
         });
   }
 
+  void checkDesktop(Done done) {
+    using margelo::nitro::desktop::HybridDesktopShortcuts;
+    const auto error = actInJs("desktop", {});
+    record("desktop: system APIs, instance lock, clipboard restrictions and global shortcut registration", error.empty(), error);
+    if (error.empty()) {
+      const auto id = probeString("desktop.id");
+      const bool delivered = HybridDesktopShortcuts::dispatchShortcutForTesting(id);
+      record("desktop: WM_HOTKEY invokes JS once and can unregister itself",
+             delivered && probeNumber("desktop.triggers") == 1 && !HybridDesktopShortcuts::isRegistered("Ctrl+Shift+Alt+F19") &&
+                 !HybridDesktopShortcuts::dispatchShortcutForTesting(id),
+             "registration " + id);
+    }
+    HybridDesktopShortcuts::unregisterAll();
+    if (env(L"NITRO_WINDOWS_SELF_TEST_CLIPBOARD") == L"1") {
+      const auto clipboard = actInJs("desktopClipboard", {});
+      record("desktop: clipboard text, HTML, file list, image and clear", clipboard.empty(), clipboard);
+    }
+    const auto shell = actInJs("desktopShell", {});
+    if (!shell.empty()) {
+      record("desktop: shell refuses invalid URLs and paths", false, shell);
+      done();
+      return;
+    }
+    waitUntil([] { return !probeString("desktop.shell").empty(); }, [this, done](bool met) {
+      const auto result = probeString("desktop.shell");
+      record("desktop: shell refuses invalid URLs and paths", met && result == "passed", result + waited(met));
+      done();
+    });
+  }
+
+  void checkDesktopInstance(Done done) {
+    const auto pid = GetCurrentProcessId();
+    const auto error = actInJs("desktopInstance", {static_cast<double>(pid)});
+    const std::string name = "desktop: another process forwards its arguments, file and URL exactly once";
+    if (!error.empty()) {
+      record(name, false, error);
+      done();
+      return;
+    }
+    // Start this executable with a relative argv[0]. Its onStarted hook redirects the launch and exits before
+    // loading the bundle or showing a window. Neither argv[0] nor the dev server address is an open event.
+    wchar_t path[32768]{};
+    const auto size = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+    const std::filesystem::path exe(path);
+    auto args = L"\".\\" + exe.filename().wstring() + L"\" --nitro-test-secondary " + std::to_wstring(pid) +
+                L" \"C:\\Nitro example\\missing.txt\" nitro-example://activation";
+#if defined(NITRO_WINDOWS_DEV_TOOLS)
+    args += L" -NitroUIDevServerURL https://unused.invalid";
+#endif
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!size || size >= std::size(path) ||
+        !CreateProcessW(path, args.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, exe.parent_path().c_str(), &startup, &process)) {
+      const auto code = GetLastError();
+      actInJs("desktopInstance", {});
+      record(name, false, "cannot start secondary, Windows error " + std::to_string(code));
+      done();
+      return;
+    }
+    CloseHandle(process.hThread);
+    const auto child = process.hProcess;
+    waitUntilFor(15000, [child] {
+      return WaitForSingleObject(child, 0) == WAIT_OBJECT_0 && !probeString("desktop.second").empty() &&
+             !probeString("desktop.files").empty() && !probeString("desktop.urls").empty();
+    }, [this, child, pid, name, done](bool met) {
+      DWORD code = STILL_ACTIVE;
+      GetExitCodeProcess(child, &code);
+      if (!met && code == STILL_ACTIVE) TerminateProcess(child, 1);
+      CloseHandle(child);
+      const auto cleanup = actInJs("desktopInstance", {});
+      const std::string file = "C:\\Nitro example\\missing.txt";
+      const std::string url = "nitro-example://activation";
+      const auto expected = "--nitro-test-secondary|" + std::to_string(pid) + "|" + file + "|" + url;
+      record(name, met && code == 0 && cleanup.empty() && probeString("desktop.second") == expected &&
+                       probeString("desktop.files") == file && probeString("desktop.urls") == url,
+             "secondary exit " + std::to_string(code) + ", args " + probeString("desktop.second") + ", files " + probeString("desktop.files") +
+                 ", URLs " + probeString("desktop.urls") + cleanup + (met ? "" : " (after 15 s)"));
+      done();
+    });
+  }
+
   void checkJs(Done done) {
     const auto report = readJsReport();
     if (!report.error.empty()) {
@@ -17416,6 +17509,21 @@ const bool linkHandler = [] {
 const bool registered = [] {
   if (env(L"NITRO_WINDOWS_SELF_TEST") != L"1") {
     return false;
+  }
+  if (__argc > 2 && std::wstring_view(__wargv[1]) == L"--nitro-test-secondary") {
+    AppHost::onStarted([] {
+      // The secondary has no console. Keep its diagnostics next to the primary process's report.
+      const auto report = env(L"NITRO_WINDOWS_SELF_TEST_OUTPUT");
+      if (!report.empty()) {
+        FILE* redirected = nullptr;
+        _wfreopen_s(&redirected, (report + L".secondary.log").c_str(), L"w", stdout);
+        _wfreopen_s(&redirected, (report + L".secondary.stderr.log").c_str(), L"w", stderr);
+      }
+      const auto key = "nitro-self-test-" + winrt::to_string(__wargv[2]);
+      const bool primary = margelo::nitro::desktop::HybridDesktopApp::requestSingleInstanceLock(key);
+      AppHost::exit(primary ? 3 : 0);
+    });
+    return true;
   }
   AppHost::onLaunched([] {
     // Lives until the process exits: the teardown hook runs after everything else is gone.
