@@ -29,6 +29,7 @@
 #include "TestServer.hpp"
 #include <NitroGlass/HybridNativeLiquidGlassView.hpp>
 #include <NitroDesktop/HybridDesktopApp.hpp>
+#include <NitroDesktop/HybridDesktopMenu.hpp>
 #include <NitroDesktop/HybridDesktopShortcuts.hpp>
 #include <NitroDesktop/HybridDesktopWindow.hpp>
 #include <NitroLinks/HybridLinking.hpp>
@@ -54,6 +55,7 @@
 #include <NitroWindows/AppHost.hpp>
 #include <UIAutomation.h>
 #include <appmodel.h>
+#include <commctrl.h>
 #include <jsi/instrumentation.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
@@ -1172,6 +1174,9 @@ public:
         {"desktop", [this](Done done) { checkDesktop(std::move(done)); }},
         {"desktopInstance", [this](Done done) { checkDesktopInstance(std::move(done)); }},
         {"desktopWindow", [this](Done done) { checkDesktopWindow(std::move(done)); }},
+        {"desktopMenu", [this](Done done) { checkDesktopMenu(std::move(done)); }},
+        {"desktopPopup", [this](Done done) { checkPopup(false, std::move(done)); }},
+        {"desktopTray", [this](Done done) { checkPopup(true, std::move(done)); }},
         {"networking", [this](Done done) { checkNetworking(std::move(done)); }},
         {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
@@ -16596,6 +16601,10 @@ private:
           record("reload: a global shortcut is registered in the old runtime", shortcutError.empty(), shortcutError);
           const auto childError = actInJs("desktopWindowBeforeReload", {});
           record("reload: the old runtime owns a hidden desktop window", childError.empty() && desktopTestWindow(L"Nitro test reload"), childError);
+          const bool explorer = FindWindowW(L"Shell_TrayWnd", nullptr) != nullptr;
+          const auto menuError = actInJs("desktopMenuBeforeReload", {explorer ? 1.0 : 0.0});
+          record("reload: the old runtime installs a menu and a tray when Explorer is present",
+                 menuError.empty() && (!explorer || trayReceiver()), menuError);
           actThroughUia(hwnd, L"Reload Runtime", true, UiaAction::Invoke, [this, done, old, placement, reloads, releasedBefore](UiaResult result) {
             record("reload: Reload Runtime is a Button with the Invoke pattern", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
                    result.found ? format("Invoke returned 0x%08lx", static_cast<unsigned long>(result.invoked))
@@ -16633,6 +16642,8 @@ private:
   void checkAfterReload(Done done) {
     using margelo::nitro::desktop::HybridDesktopShortcuts;
     const auto childError = actInJs("desktopWindowAfterReload", {});
+    const auto menuError = actInJs("desktopMenuAfterReload", {});
+    record("reload: menu registrations and the tray receiver are gone", menuError.empty() && !trayReceiver(), menuError);
     record("reload: the old desktop window is gone and the last-window policy reset",
            childError.empty() && !desktopTestWindow(L"Nitro test reload"), childError);
     const bool released = !HybridDesktopShortcuts::isRegistered("Ctrl+Shift+Alt+F19");
@@ -17318,6 +17329,177 @@ private:
           });
         });
       });
+    });
+  }
+
+  static bool desktopMenuLayout(HWND hwnd, bool visible) {
+    namespace renderer = margelo::nitro::renderer;
+    const auto host = renderer::windowHost(hwnd);
+    if (!host || !host.Children().Size()) return false;
+    const auto slot = renderer::windowMenuSlot(host);
+    if (!slot || (slot.Content() != nullptr) != visible) return false;
+    const auto root = host.Children().GetAt(0).try_as<winrt::Microsoft::UI::Xaml::FrameworkElement>();
+    if (!root || root.ActualHeight() <= 0) return false;
+    const auto origin = root.TransformToVisual(host).TransformPoint({0, 0});
+    const double top = slot.ActualHeight();
+    return (top > 0) == visible && std::abs(origin.Y - top) <= kTolerance &&
+           std::abs(root.ActualHeight() * renderer::windowTestScale(host) + top - host.ActualHeight()) <= kTolerance;
+  }
+
+  static winrt::Microsoft::UI::Xaml::Controls::MenuBar desktopMenuBar(HWND hwnd) {
+    namespace controls = winrt::Microsoft::UI::Xaml::Controls;
+    namespace renderer = margelo::nitro::renderer;
+    const auto slot = renderer::windowMenuSlot(renderer::windowHost(hwnd));
+    if (!slot || !slot.Content()) return nullptr;
+    const auto panel = slot.Content().try_as<controls::StackPanel>();
+    if (!panel || !panel.Children().Size()) return nullptr;
+    return panel.Children().GetAt(0).try_as<controls::MenuBar>();
+  }
+
+  static bool desktopMenuItems(HWND hwnd, const wchar_t* label, bool enabled, bool checked) {
+    namespace controls = winrt::Microsoft::UI::Xaml::Controls;
+    const auto bar = desktopMenuBar(hwnd);
+    if (!bar || bar.Items().Size() != 2) return false;
+    const auto file = bar.Items().GetAt(0);
+    const auto edit = bar.Items().GetAt(1);
+    if (file.Title() != L"File" || file.Items().Size() != 4 || edit.Title() != L"Edit" || !edit.Items().Size()) return false;
+    const auto undo = edit.Items().GetAt(0).try_as<controls::MenuFlyoutItem>();
+    const auto save = file.Items().GetAt(0).try_as<controls::MenuFlyoutItem>();
+    return undo && undo.Text() == L"Undo" && undo.KeyboardAcceleratorTextOverride() == L"Ctrl+Z" &&
+           save && save.Text() == label && save.IsEnabled() == enabled && (save.Icon() != nullptr) == checked &&
+           save.KeyboardAcceleratorTextOverride() == L"Ctrl+S" && file.Items().GetAt(2).try_as<controls::MenuFlyoutSeparator>();
+  }
+
+  void checkDesktopMenu(Done done) {
+    const auto root = AppHost::rootWindow();
+    const auto main = root ? root->native().hwnd : nullptr;
+    const auto error = actInJs("desktopMenuOpen", {});
+    const auto child = desktopTestWindow(L"Nitro menu test");
+    if (!error.empty() || !main || !child) {
+      record("desktop menu: install a menu and open a second window", false,
+             error + format(" main %p child %p", static_cast<void*>(main), static_cast<void*>(child)));
+      actInJs("desktopMenuCleanup", {});
+      done();
+      return;
+    }
+    waitUntil([main, child] {
+      return desktopMenuLayout(main, true) && desktopMenuLayout(child, true);
+    }, [this, done, main, child](bool ready) {
+      // Exercise the native accelerator lookup and dispatch without sending any keyboard input.
+      const auto dispatch = [](HWND window, const char* shortcut) {
+        return margelo::nitro::desktop::HybridDesktopMenu::dispatchShortcutForTesting(reinterpret_cast<uint64_t>(window), shortcut);
+      };
+      record("desktop menu: both windows lay out their content below File and the default Edit menu",
+             ready && desktopMenuItems(main, L"Save", true, false) && desktopMenuItems(child, L"Save", true, false), waited(ready));
+      record("desktop menu: Ctrl+S runs the command once and a disabled submenu blocks its shortcut",
+             dispatch(main, "Ctrl+S") && !dispatch(child, "Ctrl+E") && probeNumber("desktopMenu.clicks") == 1 &&
+                 probeString("desktopMenu.last") == "save", "");
+      const auto patch = actInJs("desktopMenuPatch", {});
+      record("desktop menu: invalid shortcuts and roles leave the menu intact and label, disabled and checked updates reach both windows",
+             patch.empty() && desktopMenuItems(main, L"Save As", false, true) && desktopMenuItems(child, L"Save As", false, true) &&
+                 !dispatch(main, "Ctrl+S") && !dispatch(child, "Ctrl+S") && probeNumber("desktopMenu.clicks") == 1, patch);
+      const auto enable = actInJs("desktopMenuEnable", {});
+      record("desktop menu: the re-enabled child command runs and the quit role bypasses onClick but honors the app veto",
+             enable.empty() && desktopMenuItems(child, L"Save As", true, false) && dispatch(child, "Ctrl+S") && dispatch(child, "Ctrl+Q") &&
+                 probeNumber("desktopMenu.clicks") == 2 && probeNumber("desktopMenu.quits") == 1 && probeString("desktopMenu.last") == "save", enable);
+      const auto replace = actInJs("desktopMenuReplace", {});
+      const auto replaced = [dispatch](HWND hwnd) {
+        const auto bar = desktopMenuBar(hwnd);
+        return bar && bar.Items().Size() == 1 && bar.Items().GetAt(0).Title() == L"File" && !dispatch(hwnd, "Ctrl+S") && !dispatch(hwnd, "Ctrl+Q");
+      };
+      record("desktop menu: replacement removes the old command and can omit Edit and the default quit shortcut",
+             replace.empty() && replaced(main) && replaced(child) && probeNumber("desktopMenu.quits") == 1, replace);
+      const auto reset = actInJs("desktopMenuReset", {});
+      waitUntil([main, child] {
+        return desktopMenuLayout(main, false) && desktopMenuLayout(child, false);
+      }, [this, done, reset](bool restored) {
+        const auto cleanup = actInJs("desktopMenuCleanup", {});
+        record("desktop menu: reset restores the full content area in both windows",
+               reset.empty() && restored && cleanup.empty(), reset + waited(restored) + cleanup);
+        done();
+      });
+    });
+  }
+
+  static HWND trayReceiver() {
+    HWND result = nullptr;
+    EnumThreadWindows(GetCurrentThreadId(), [](HWND hwnd, LPARAM value) -> BOOL {
+      wchar_t name[96]{};
+      if (!GetClassNameW(hwnd, name, 96) || wcscmp(name, L"NitroDesktopTray") != 0) return TRUE;
+      *reinterpret_cast<HWND*>(value) = hwnd;
+      return FALSE;
+    }, reinterpret_cast<LPARAM>(&result));
+    return result;
+  }
+
+  // Inspect the real popup as it opens and cancel it without sending any keyboard or pointer input.
+  struct PopupProbe {
+    bool entered = false;
+    bool exited = false;
+    bool structure = false;
+    wchar_t label[96]{};
+    static LRESULT CALLBACK observe(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data) {
+      auto& probe = *reinterpret_cast<PopupProbe*>(data);
+      if (message == WM_INITMENUPOPUP) {
+        probe.entered = true;
+        const auto menu = reinterpret_cast<HMENU>(wParam);
+        const auto state = GetMenuState(menu, 0, MF_BYPOSITION);
+        const auto group = GetSubMenu(menu, 2);
+        probe.structure = GetMenuItemCount(menu) == 3 && (state & MF_CHECKED) && (state & MF_GRAYED) &&
+                          (GetMenuState(menu, 1, MF_BYPOSITION) & MF_SEPARATOR) && group && GetMenuItemCount(group) == 1;
+        GetMenuStringW(menu, 0, probe.label, 96, MF_BYPOSITION);
+        PostMessageW(hwnd, WM_CANCELMODE, 0, 0);
+        EndMenu();
+      } else if (message == WM_EXITMENULOOP) {
+        probe.exited = true;
+      } else if (message == WM_TIMER && wParam == id) {
+        EndMenu();
+      }
+      return DefSubclassProc(hwnd, message, wParam, lParam);
+    }
+  };
+
+  void checkPopup(bool tray, Done done) {
+    const bool explorer = FindWindowW(L"Shell_TrayWnd", nullptr) != nullptr;
+    const auto error = tray ? actInJs("desktopTray", {explorer ? 1.0 : 0.0}) : std::string();
+    const auto hwnd = tray ? trayReceiver() : AppHost::rootWindow()->native().hwnd;
+    if (tray && !explorer) {
+      record("tray: a missing notification area reports an error without leaking a window", error.empty() && !hwnd, error);
+      actInJs("desktopTrayCleanup", {});
+      done();
+      return;
+    }
+    const auto probe = std::make_shared<PopupProbe>();
+    const auto id = reinterpret_cast<UINT_PTR>(probe.get());
+    if (!error.empty() || !hwnd || !SetWindowSubclass(hwnd, PopupProbe::observe, id, id) || !SetTimer(hwnd, id, 1500, nullptr)) {
+      if (hwnd) RemoveWindowSubclass(hwnd, PopupProbe::observe, id);
+      record("popup: install the test observer", false, error);
+      actInJs("desktopTrayCleanup", {});
+      done();
+      return;
+    }
+    std::string open;
+    if (tray) {
+      SendMessageW(hwnd, WM_APP + 1, MAKEWPARAM(100, 100), MAKELPARAM(NIN_SELECT, 1));
+    } else {
+      open = actInJs("desktopPopup", {});
+    }
+    waitUntil([probe] { return probe->exited; }, [this, tray, probe, hwnd, id, open, done](bool closed) {
+      KillTimer(hwnd, id);
+      RemoveWindowSubclass(hwnd, PopupProbe::observe, id);
+      const bool correct = probe->entered && probe->structure &&
+                           wcscmp(probe->label, tray ? L"Updated\tCtrl+S" : L"A && B\tCtrl+S") == 0;
+      record(tray ? "tray: left click updates the attached menu before it opens" : "context menu: nested items, escaped label, check and shortcut",
+             open.empty() && closed && correct && probeNumber("desktopPopup.commands") == 0,
+             open + winrt::to_string(std::wstring_view(probe->label)) + waited(closed));
+      if (tray) {
+        if (trayReceiver() == hwnd) SendMessageW(hwnd, WM_APP + 1, 0, MAKELPARAM(WM_CONTEXTMENU, 1));
+        const auto finished = actInJs("desktopTrayFinish", {});
+        record("tray: right click removes the icon and receiver without reopening the menu",
+               finished.empty() && !trayReceiver(), finished + probeString("desktopPopup.buttons"));
+        actInJs("desktopTrayCleanup", {});
+      }
+      done();
     });
   }
 
