@@ -75,9 +75,9 @@ void handleKey(const std::weak_ptr<ViewAttachmentState>& weak, const mux::Input:
 }
 
 bool hasFocus(const mux::FrameworkElement& element) {
-  if (!element || !element.IsLoaded()) return false;
+  if (!element) return false;
   const auto root = element.XamlRoot();
-  return root && mux::Input::FocusManager::GetFocusedElement(root) == element;
+  return root && mux::Input::FocusManager::GetFocusedElement(root) == element && inWindowTree(element);
 }
 
 void notifyFocus(ViewAttachmentState& state, bool focused) try {
@@ -176,7 +176,7 @@ void ViewAttachmentState::updateFocus() {
 bool ViewAttachmentState::focus(bool fromPointer) {
   if (detached || !focusable || !focusState || view.expired()) return false;
   const auto element = focusState->target.get();
-  if (!element || !element.IsLoaded() || !element.XamlRoot()) return false;
+  if (!inWindowTree(element)) return false;
   if (!hasFocus(element)) {
     // Ask WinUI for its keyboard focus visual. It follows layout and high-contrast settings
     // without adding a child to NitroPanel or replacing a masked view's composition visual.

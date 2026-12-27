@@ -10,6 +10,8 @@ struct AttachmentFocus;
 struct AttachmentDrag;
 struct AttachmentPointer;
 
+bool inWindowTree(const winrt::Microsoft::UI::Xaml::FrameworkElement& element);
+
 // UI thread only. Event handlers hold this state weakly, and the view can go away independently.
 struct ViewAttachmentState : std::enable_shared_from_this<ViewAttachmentState> {
   std::weak_ptr<renderer::WinView> view;

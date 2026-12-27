@@ -17496,7 +17496,7 @@ private:
     const auto host = margelo::nitro::renderer::windowHost(child);
     if (!host) return nullptr;
     return findXaml<InteractionElement>(host, [tip](const auto& element) {
-      return element.IsLoaded() && element.ActualWidth() > 0 && interactionTip(element) == tip;
+      return element.XamlRoot() && element.ActualWidth() > 0 && element.ActualHeight() > 0 && interactionTip(element) == tip;
     });
   }
 
@@ -17504,7 +17504,7 @@ private:
     auto detail = " phase=" + probeString("desktopInteraction.phase");
     if (const auto host = margelo::nitro::renderer::windowHost(child)) {
       findXaml<InteractionElement>(host, [&detail](const auto& element) {
-        if (element.IsTabStop() || !interactionTip(element).empty() || element.template try_as<winrt::NitroWin::NitroPanel>()) {
+        if (!interactionTip(element).empty()) {
           detail += " tip=" + winrt::to_string(interactionTip(element)) +
                     format(" tab=%d loaded=%d size=%.1fx%.1f", element.IsTabStop(), element.IsLoaded(),
                            element.ActualWidth(), element.ActualHeight());

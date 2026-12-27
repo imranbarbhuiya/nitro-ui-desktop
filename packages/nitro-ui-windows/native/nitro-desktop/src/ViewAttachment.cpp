@@ -14,6 +14,20 @@ std::map<std::weak_ptr<renderer::WinView>, std::weak_ptr<ViewAttachmentState>, s
 
 } // namespace
 
+// WinUI can report IsLoaded() == false for a mounted, laid-out element, and a removed
+// element can keep its XamlRoot. Check the actual path back to the window's content.
+bool inWindowTree(const winrt::Microsoft::UI::Xaml::FrameworkElement& element) {
+  namespace mux = winrt::Microsoft::UI::Xaml;
+  if (!element) return false;
+  const auto root = element.XamlRoot();
+  if (!root) return false;
+  const auto content = root.Content();
+  for (mux::DependencyObject node = element; node; node = mux::Media::VisualTreeHelper::GetParent(node)) {
+    if (node == content) return true;
+  }
+  return false;
+}
+
 void app::detachViewAttachments() noexcept {
   auto previous = std::exchange(attachments, {});
   for (const auto& [_, weak] : previous) {
