@@ -70,9 +70,9 @@ function Scene() {
     return () => { current = undefined }
   }, [phase, attachment])
   return (
-    <View layout={{ padding: 16 }}>
-      <ScrollView layout={{ height: 110, width: 300 }}>
-        <ScrollViewContent layout={{ width: 280 }}>
+    <View layout={{ flex: 1, padding: 16 }}>
+      <ScrollView layout={{ flex: 0, height: 110, width: 300 }}>
+        <ScrollViewContent layout={{ width: 280, height: 160 }}>
           <View style={phase === 'initial' ? undefined : {
             boxShadow: [{ offsetX: 0, offsetY: 2, blurRadius: 4, spreadDistance: 0, color: '#00000044' }],
           }}>
