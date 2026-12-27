@@ -13,6 +13,7 @@ struct AttachmentFocus {
   winrt::Windows::Foundation::IInspectable tabStop{nullptr}, visuals{nullptr};
   mux::UIElement::GotFocus_revoker got;
   mux::UIElement::LostFocus_revoker lost;
+  mux::FrameworkElement::Loaded_revoker loaded;
   mux::FrameworkElement::Unloaded_revoker unloaded;
   mux::UIElement::PreviewKeyDown_revoker down;
   mux::UIElement::PreviewKeyUp_revoker up;
@@ -137,6 +138,7 @@ void ViewAttachmentState::installFocus() {
   };
   current->got = element.GotFocus(winrt::auto_revoke, changed);
   current->lost = element.LostFocus(winrt::auto_revoke, changed);
+  current->loaded = element.Loaded(winrt::auto_revoke, changed);
   current->unloaded = element.Unloaded(winrt::auto_revoke, changed);
   current->down = element.PreviewKeyDown(winrt::auto_revoke, [weak](auto&&, const auto& args) { handleKey(weak, args, true); });
   current->up = element.PreviewKeyUp(winrt::auto_revoke, [weak](auto&&, const auto& args) { handleKey(weak, args, false); });

@@ -1,5 +1,6 @@
 #include "Attachment.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroModules/WindowsUIThread.hpp>
 #include <winrt/Windows.System.h>
 #include <cmath>
 #include <stdexcept>
@@ -47,7 +48,7 @@ struct AttachmentPointer {
   wf::IInspectable pressed{nullptr}, entered{nullptr}, exited{nullptr}, moved{nullptr};
   wf::IInspectable ended{nullptr};
   mux::FrameworkElement::Unloaded_revoker unloaded;
-  std::optional<int64_t> visibility;
+  std::optional<int64_t> visibility, hitTesting;
   wf::IInspectable previousTooltip{nullptr};
   bool hasTooltip = false;
   bool hasCursor = false;
@@ -69,6 +70,7 @@ struct AttachmentPointer {
       auto& native = target->native();
       const auto element = native.element;
       if (visibility) element.UnregisterPropertyChangedCallback(mux::UIElement::VisibilityProperty(), *visibility);
+      if (hitTesting) element.UnregisterPropertyChangedCallback(mux::UIElement::IsHitTestVisibleProperty(), *hitTesting);
       if (pressed) element.RemoveHandler(mux::UIElement::PointerPressedEvent(), pressed);
       if (ended) {
         element.RemoveHandler(mux::UIElement::PointerReleasedEvent(), ended);
@@ -203,11 +205,24 @@ void ViewAttachmentState::installPointer() {
       }
     }
   };
-  pointerState->unloaded = element.Unloaded(winrt::auto_revoke, [clear](auto&&, auto&&) { clear(); });
-  pointerState->visibility = element.RegisterPropertyChangedCallback(mux::UIElement::VisibilityProperty(),
-      [clear](const mux::DependencyObject& sender, auto&&) {
-        if (sender.as<mux::UIElement>().Visibility() != mux::Visibility::Visible) clear();
-      });
+  pointerState->unloaded = element.Unloaded(winrt::auto_revoke, [clear](const wf::IInspectable& sender, auto&&) {
+    if (!sender.as<mux::FrameworkElement>().IsLoaded()) clear();
+  });
+  const auto changed = [weak = weak_from_this(), clear](const mux::DependencyObject&, auto&&) {
+    // setHidden and interaction changes can run during a React commit. Wait for it to finish.
+    const auto state = weak.lock();
+    if (!state || state->detached || (!state->pointerState->hovering && !state->dragPress)) return;
+    windows::enqueueOnUIThread([weak, clear] {
+      const auto state = weak.lock();
+      if (!state || state->detached) return;
+      if (const auto view = state->view.lock()) {
+        const auto& element = view->native().element;
+        if (!element.IsHitTestVisible() || element.Visibility() != mux::Visibility::Visible) clear();
+      }
+    });
+  };
+  pointerState->visibility = element.RegisterPropertyChangedCallback(mux::UIElement::VisibilityProperty(), changed);
+  pointerState->hitTesting = element.RegisterPropertyChangedCallback(mux::UIElement::IsHitTestVisibleProperty(), changed);
 }
 
 void ViewAttachmentState::updateCursor(CursorStyle style) {

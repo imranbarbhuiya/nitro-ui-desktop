@@ -17619,7 +17619,7 @@ private:
       host.KeyDown(token);
       const auto keys = probeString("desktopInteraction.keys");
       record("desktop interaction: updated callbacks handle key-down and repeat before the parent, then see key-up",
-             delivered && keys == "edited:a:down|edited:a:repeat|edited:a:up|" && !*bubbled,
+             delivered && probeBool("desktopInteraction.focused") && keys == "edited:a:down|edited:a:repeat|edited:a:up|" && !*bubbled,
              keys + format(" bubbled %d", *bubbled) + waited(delivered));
       const auto error = actInJs("desktopInteractionBlur", {});
       waitUntil([] { return !probeBool("desktopInteraction.focused"); }, [this, child, view, finish, error](bool blurred) {
@@ -17647,12 +17647,16 @@ private:
     snapshot.before = [hover] { *hover = probeString("desktopInteraction.hover"); };
     const auto hidden = std::make_shared<std::string>();
     MouseFrame hide{outside};
-    hide.until = [] { return probeString("desktopInteraction.hover").ends_with("+"); };
-    hide.before = [view, hidden] {
+    hide.until = [view] {
       using winrt::Microsoft::UI::Xaml::Visibility;
-      view.Visibility(Visibility::Collapsed);
+      const auto events = probeString("desktopInteraction.hover");
+      if (view.Visibility() == Visibility::Collapsed) return events.ends_with("-");
+      if (events.ends_with("+")) view.Visibility(Visibility::Collapsed);
+      return false;
+    };
+    hide.before = [view, hidden] {
       *hidden = probeString("desktopInteraction.hover");
-      view.Visibility(Visibility::Visible);
+      view.Visibility(winrt::Microsoft::UI::Xaml::Visibility::Visible);
     };
     sendMouse({{outside}, enter, {inside, MOUSEEVENTF_RIGHTDOWN}, {inside, MOUSEEVENTF_RIGHTUP},
                {inside, MOUSEEVENTF_MIDDLEDOWN}, {inside, MOUSEEVENTF_MIDDLEUP}, {tap}, {tap, MOUSEEVENTF_LEFTDOWN},

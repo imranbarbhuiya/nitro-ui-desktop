@@ -239,7 +239,9 @@ void ViewAttachmentState::installDrag() {
       drop(weak, args, point, generation);
     }
   });
-  drag->unloaded = element.Unloaded(winrt::auto_revoke, [weak](auto&&, auto&&) {
+  drag->unloaded = element.Unloaded(winrt::auto_revoke, [weak](const wf::IInspectable& sender, auto&&) {
+    // An in-place reparent can deliver the old Unloaded after the new Loaded.
+    if (sender.as<mux::FrameworkElement>().IsLoaded()) return;
     if (const auto state = active(weak)) {
       ++state->dragState->dropGeneration;
       ++state->dragState->sourceGeneration;
