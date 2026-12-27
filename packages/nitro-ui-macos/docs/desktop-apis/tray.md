@@ -1,22 +1,22 @@
-# Menu bar icon
+# Tray and menu bar icons
 
-Put an icon or a short title in the macOS menu bar, with its own menu and click handler.
+Put an icon with its own menu and click handler in the Windows notification area or the macOS menu bar.
 
-`DesktopTray` creates an `NSStatusItem`. It's how menu bar utilities, sync clients, and timers show their state when no window is open.
+If your app should stay open after the last window closes, set the [last-window close policy](windows.md#when-the-last-window-closes) to `'keepRunning'`. Include commands to reopen the app and quit in the tray menu.
 
 ## Add an icon with a menu
 
 ```tsx
 import { useEffect } from 'react'
-import { DesktopApp, DesktopTray, isMacOS } from 'nitro-ui-desktop'
+import { DesktopApp, DesktopTray, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
 
 let tray: DesktopTray | undefined
 
 export function useSyncTray(syncNow: () => void, lastSynced: string) {
   useEffect(() => {
-    if (!isMacOS()) return
+    if (!isDesktopSupported()) return
     tray = new DesktopTray({
-      symbolName: 'arrow.triangle.2.circlepath',
+      symbolName: isMacOS() ? 'arrow.triangle.2.circlepath' : undefined,
       tooltip: 'Field Notes sync',
     })
     return () => {
@@ -38,29 +38,28 @@ export function useSyncTray(syncNow: () => void, lastSynced: string) {
 }
 ```
 
-A tray stays in the menu bar until you call `remove()` or the JavaScript runtime reloads, even if you drop every reference to the `DesktopTray`. Keep a reference so you can update or remove it later.
+The icon stays until you call `remove()` or the JavaScript runtime reloads, even if you drop every reference to the `DesktopTray`. Keep a reference so you can update or remove it later.
 
-The menu takes the same [`MenuItem`](menus.md#items) arrays as the menu bar, including roles and shortcuts.
+The menu takes the same [`MenuItem`](menus.md#items) arrays as the menu bar. On Windows a tray menu displays shortcut hints. Register the shortcuts in the application menu to handle them while the app is active.
 
 ## Icons and titles
 
-Pass one icon source in the options, or set it later:
+Pass an icon source in the options or set it later. Windows uses a generic application icon by default. The Windows shell must be running to add an icon.
 
 ```ts
-const tray = new DesktopTray({ title: '25:00' }) // Text only
-
-tray.setIconFromSymbol('timer') // SF Symbol, macOS only
-tray.setIconFromFile('/Users/me/Library/Application Support/FieldNotes/tray.png')
+const tray = new DesktopTray({ tooltip: 'Focus timer' })
 tray.setIconFromImage(image) // An Image from nitro-ui-renderer/hybrids
-tray.title = '24:59' // Text next to the icon
-tray.tooltip = 'Focus timer'
+if (isMacOS()) {
+  tray.setIconFromSymbol('timer')
+  tray.title = '24:59'
+}
 ```
 
-- `iconPath` and `setIconFromFile` load an image file from an absolute path. File and `Image` icons are scaled to the menu bar's 18-point icon height, keeping their aspect ratio.
-- `symbolName` and `setIconFromSymbol` use an SF Symbol. Check the symbol exists on the oldest macOS version you support. `setIconFromSymbol` is macOS-only.
-- `isTemplate` (default `true`) draws the icon as a template image: macOS ignores its colors and tints it to match the menu bar, in light and dark mode. Pass `false` for a full-color icon.
+- On Windows, `iconPath` and `setIconFromFile` accept absolute paths and paths relative to the executable. Files must stay inside the app's folder or the renderer's temporary image folder, even after resolving links and junctions. Use a local image such as a PNG or ICO. Network paths and `file:` URLs throw.
+- Windows keeps the icon's colors and ignores `isTemplate`. Use `tooltip` for text, with at most 127 UTF-16 code units and no NUL characters. Reading `title` returns `''`. A nonempty title or an SF Symbol throws.
+- On macOS, use an absolute file path, an `Image` or an SF Symbol. File and `Image` icons scale to 18 points high. The default `isTemplate: true` tints the icon to match the menu bar. Pass `false` for a full-color icon.
 
-When the options have both `iconPath` and `symbolName`, `iconPath` wins. The icon methods, and the constructor for the icon in its options, throw when they can't load the image:
+When the options have both `iconPath` and `symbolName`, `iconPath` wins. The constructor and icon methods throw when they can't load the image. macOS errors include
 
 ```text
 Failed to load tray icon image from '<path>'.
@@ -70,7 +69,7 @@ Failed to copy image for tray icon.
 
 ## Clicks
 
-`setOnClick` runs a listener when someone clicks the icon. It receives `'left'` or `'right'`; a Control-click counts as `'right'`.
+`setOnClick` receives `'left'` or `'right'`. Keyboard activation on Windows counts as `'left'`. A Control-click on macOS counts as `'right'`.
 
 ```ts
 tray.setOnClick((button) => {
@@ -78,7 +77,7 @@ tray.setOnClick((button) => {
 })
 ```
 
-When the icon also has a menu, any click opens the menu and calls the listener as it opens. Call `setMenu` inside the listener to change the items that are about to show:
+When the icon also has a menu, either click calls the listener as the menu opens. Call `setMenu` inside the listener to change the items that are about to show.
 
 ```ts
 tray.setOnClick(() => {
@@ -90,7 +89,7 @@ Passing an empty array to `setMenu` there closes the menu instead. `clearMenu()`
 
 ## Hide the Dock icon
 
-Menu bar utilities often have no Dock icon or app menu. Change the activation policy with [`DesktopApp`](app.md#dock-and-activation-policy):
+On macOS, a menu bar utility can hide its Dock icon and app menu by changing the activation policy with [`DesktopApp`](app.md#dock-and-activation-policy).
 
 ```ts
 if (isMacOS()) {
@@ -125,13 +124,13 @@ class DesktopTray {
 | Member | Description |
 | --- | --- |
 | `isRemoved` | `true` after `remove()`. A removed tray ignores further calls. |
-| `title` | Text shown in the menu bar, next to the icon if there is one. |
+| `title` | Text shown in the macOS menu bar, next to the icon if there is one. |
 | `tooltip` | Text shown when the pointer rests on the icon. |
 | `setIconFrom*(…, isTemplate)` | Replace the icon. `isTemplate` defaults to `true`. |
 | `setMenu(items)` | Attach or replace the menu. |
 | `clearMenu()` | Remove the menu. |
 | `setOnClick(listener)` | Set or clear the click listener. |
-| `remove()` | Remove the icon from the menu bar. |
+| `remove()` | Remove the tray or menu bar icon. |
 
 ```ts
 type TrayOptions = {
@@ -145,11 +144,11 @@ type TrayOptions = {
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `title` | `string` | `''` | Text shown in the menu bar. |
+| `title` | `string` | `''` | Text shown in the macOS menu bar. |
 | `tooltip` | `string` | None | Tooltip text. |
-| `iconPath` | `string` | None | Absolute path to an image file. |
-| `symbolName` | `string` | None | SF Symbol name. Used when `iconPath` isn't set. |
-| `isTemplate` | `boolean` | `true` | Tint the icon to match the menu bar. |
+| `iconPath` | `string` | None | Path to an image file. See [Icons and titles](#icons-and-titles). |
+| `symbolName` | `string` | None | SF Symbol name on macOS. Used when `iconPath` isn't set. |
+| `isTemplate` | `boolean` | `true` | Tint the icon to match the macOS menu bar. |
 
 ```ts
 type TrayClickButton = 'left' | 'right'

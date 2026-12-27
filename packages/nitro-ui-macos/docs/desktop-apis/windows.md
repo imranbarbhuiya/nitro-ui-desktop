@@ -4,7 +4,7 @@ Open more native windows, each with its own React tree, and control their size, 
 
 `createDesktopWindow` opens a WinUI 3 window on Windows or an `NSWindow` on macOS and renders a React element into it. Every window shares the app's JavaScript runtime, so windows can share state through module variables, stores, or context providers you render in each tree.
 
-The app host creates the first window. `createDesktopWindow` adds windows next to it.
+The app host creates the first window. `createDesktopWindow` adds windows next to it. On Windows, each window shows the same [application menu](menus.md#set-the-menu-bar) above its React content.
 
 A window stays open until it is closed or the JavaScript runtime reloads, even if you drop every reference to its `DesktopWindow`.
 
@@ -233,7 +233,7 @@ Either way, `onClose` listeners run, then the window's React tree unmounts and i
 
 On Windows, closing the main window while another window is visible hides the main window and keeps the runtime alive. Closing the last visible window asks the app to quit unless the policy is `'keepRunning'`. Minimized windows count as visible. Hidden windows still count toward `getOpenWindowCount()` but don't prevent a quit request. If the quit handler vetoes the request, the main window returns.
 
-Calling `hide()` alone never triggers a quit request. If your app hides all its windows or uses `'keepRunning'`, give people a way to call `DesktopApp.show()` or `DesktopApp.quit()`, such as a global shortcut.
+Calling `hide()` alone never triggers a quit request. If your app hides all its windows or uses `'keepRunning'`, give people a way to call `DesktopApp.show()` or `DesktopApp.quit()`, such as a [tray menu](tray.md#add-an-icon-with-a-menu) or a [global shortcut](shortcuts.md).
 
 A runtime reload restores the platform default, so set the policy at startup.
 
