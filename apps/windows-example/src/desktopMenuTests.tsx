@@ -15,6 +15,8 @@ export const desktopMenuActions = {
   desktopMenuOpen() {
     state.clicks = 0
     state.quits = 0
+    state.refreshes = 0
+    state.selects = 0
     state.last = ''
     DesktopApp.setShouldQuitHandler(() => {
       state.quits++
@@ -30,6 +32,9 @@ export const desktopMenuActions = {
         { role: 'quit', onClick: () => clicked('quit') },
         { label: 'Refresh', shortcut: 'F5', onClick: () => { state.refreshes++ } },
       ],
+    }, {
+      label: 'Canvas',
+      submenu: [{ label: 'Select shapes', shortcut: 'Ctrl+A', onClick: () => { state.selects++ } }],
     }])
     // The second window must pick up an already installed menu.
     child = createDesktopWindow({ title: 'Nitro menu test', width: 380, height: 240 }, () => <View />)

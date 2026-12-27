@@ -17359,7 +17359,7 @@ private:
   static bool desktopMenuItems(HWND hwnd, const wchar_t* label, bool enabled, bool checked) {
     namespace controls = winrt::Microsoft::UI::Xaml::Controls;
     const auto bar = desktopMenuBar(hwnd);
-    if (!bar || bar.Items().Size() != 2) return false;
+    if (!bar || bar.Items().Size() != 3 || bar.Items().GetAt(2).Title() != L"Canvas") return false;
     const auto file = bar.Items().GetAt(0);
     const auto edit = bar.Items().GetAt(1);
     if (file.Title() != L"File" || file.Items().Size() != 5 || edit.Title() != L"Edit" || !edit.Items().Size()) return false;
@@ -17411,13 +17411,16 @@ private:
       host.UpdateLayout();
       const bool focused = field.Focus(mux::FocusState::Programmatic);
       field.Select(0, 0);
-      record("desktop menu: Select All acts only on the focused window's text field",
-             focused && !dispatch(main, "Ctrl+A") && field.SelectionLength() == 0 &&
-                 dispatch(child, "Ctrl+A") && field.SelectedText() == L"edit target", "");
+      record("desktop menu: Ctrl+A selects shapes on the canvas and text in the child window",
+             focused && dispatch(main, "Ctrl+A") && field.SelectionLength() == 0 && probeNumber("desktopMenu.selects") == 1 &&
+                 dispatch(child, "Ctrl+A") && field.SelectedText() == L"edit target" && probeNumber("desktopMenu.selects") == 1,
+             format("focused %d", focused));
       const auto site = inputSite(child);
       const auto finish = [this, done, main, child, dispatch, host, field](bool handled) {
         record("desktop menu: the focused window handles a Ctrl+S key message once while typing",
                handled && probeNumber("desktopMenu.clicks") == 3 && field.Text() == L"edit target", waited(handled));
+        record("desktop menu: holding the quit shortcut does not repeat the quit request", probeNumber("desktopMenu.quits") == 1,
+               format("quit requests %.0f", probeNumber("desktopMenu.quits")));
         uint32_t index = 0;
         if (host.Children().IndexOf(field, index)) host.Children().RemoveAt(index);
         const auto replace = actInJs("desktopMenuReplace", {});
@@ -17433,6 +17436,9 @@ private:
       postKey(site, VK_F5);
       waitUntil([] { return probeNumber("desktopMenu.refreshes") == 1; }, [this, site, finish](bool refreshed) {
         record("desktop menu: function keys reach commands while typing", refreshed, waited(refreshed));
+        // The repeat arrives with Ctrl held, before the Ctrl+S that ends this check.
+        postKeyDown(site, 'Q', true);
+        postKeyUp(site, 'Q');
         pressWithControl(site, 'S', [] { return probeNumber("desktopMenu.clicks") == 3; }, finish);
       });
     });

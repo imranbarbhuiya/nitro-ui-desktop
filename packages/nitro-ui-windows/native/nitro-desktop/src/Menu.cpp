@@ -133,7 +133,8 @@ bool dispatch(const std::shared_ptr<Bar>& bar, const std::vector<size_t>& indice
       if (dispatch(bar, item.children, vk, modifiers, repeat)) return true;
     } else if (item.key && matches(*item.key, vk, modifiers)) {
       if (repeat && item.role != MenuItemRole::NONE && !editing(item.role)) return true;
-      return activate(bar, index, true);
+      // A default Edit command without a text target must leave the key to later app commands.
+      if (activate(bar, index, true)) return true;
     }
   }
   return false;
