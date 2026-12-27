@@ -17251,15 +17251,43 @@ private:
             const auto child = desktopTestWindow(L"NitroUI companion");
             record("desktop example: open a companion window", opened && ready && child, waited(ready));
             if (!child || !ready) return finish();
-            actThroughUia(child, L"Send a ping", true, UiaAction::Invoke, [this, finish](UiaResult result) {
-              waitUntil([] { return desktopLabel("Pings received: 1"); }, [this, finish, result](bool received) {
-                record("desktop example: an action in the companion updates the main window",
-                       result.found && result.hasInvoke && SUCCEEDED(result.invoked) && received, result.error + waited(received));
-                finish();
-              });
-            });
+            pingDesktopCompanion(child, clockMs() + kWaitTimeout, finish);
           });
         });
+      });
+    });
+  }
+
+  static std::string companionCounter(HWND child) {
+    const auto host = margelo::nitro::renderer::windowHost(child);
+    if (!host) return "companion closed";
+    using Text = winrt::Microsoft::UI::Xaml::Controls::TextBlock;
+    const auto counter = findXaml<Text>(host, [](const Text& text) {
+      return text.ActualWidth() > 0 && std::wstring_view(text.Text()).starts_with(L"Pings sent to the main window: ");
+    });
+    return counter ? winrt::to_string(counter.Text()) : "sent counter missing";
+  }
+
+  // XAML can measure the label before UI Automation exposes the new window's button.
+  // Only repeat discovery. Once Invoke was attempted, even a failed call must never be replayed.
+  void pingDesktopCompanion(HWND child, double deadline, Done finish, int attempt = 1) {
+    actThroughUia(child, L"Send a ping", true, UiaAction::Invoke, [this, child, deadline, finish, attempt](UiaResult result) {
+      if (SUCCEEDED(result.status) && !result.hasInvoke && clockMs() < deadline && desktopTestWindow(L"NitroUI companion") == child) {
+        AppHost::after(kWaitPoll, [this, child, deadline, finish, attempt] { pingDesktopCompanion(child, deadline, finish, attempt + 1); });
+        return;
+      }
+      const auto detail = format("lookup %d, status 0x%08lx, found %d, Invoke pattern %d, Invoke 0x%08lx ", attempt,
+                                 static_cast<unsigned long>(result.status), result.found, result.hasInvoke,
+                                 static_cast<unsigned long>(result.invoked)) + result.error;
+      const bool invoked = result.hasInvoke && SUCCEEDED(result.invoked);
+      record("desktop example: invoke Send a ping in the companion", invoked, detail);
+      if (!invoked) return finish();
+      waitUntil([child] {
+        return desktopLabel("Pings received: 1") && companionCounter(child) == "Pings sent to the main window: 1";
+      }, [this, child, finish](bool received) {
+        record("desktop example: an action in the companion updates the main window", received,
+               companionCounter(child) + ", " + labelText("Pings received: ") + waited(received));
+        finish();
       });
     });
   }
