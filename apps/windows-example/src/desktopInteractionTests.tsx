@@ -52,7 +52,11 @@ function Scene() {
       return true
     },
     onKeyUp(event) { state.keys += `${phase}:${event.key}:up|` },
-    onHoverChange(hovered) { state.hover += hovered ? '+' : '-' },
+    onHoverChange(hovered, x, y) {
+      const sign = hovered ? '+' : '-'
+      state.hover += sign
+      state.hoverPoints += ` ${sign}(${Math.round(x)},${Math.round(y)})`
+    },
     onPointerMove() { state.moves++ },
     onSecondaryClick: button,
     onMiddleClick: button,
@@ -119,7 +123,7 @@ export const desktopInteractionActions = {
   },
   desktopInteractionResetPointer() {
     state.moves = state.taps = 0
-    state.buttons = state.hover = ''
+    state.buttons = state.hover = state.hoverPoints = ''
   },
   desktopInteractionCheckChild() {
     check(!target().handle.isFocused, 'the child tap took focus')

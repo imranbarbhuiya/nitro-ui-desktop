@@ -17655,52 +17655,92 @@ private:
   }
 
   void checkInteractionPointer(HWND child, InteractionElement view, Done next) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
     const auto outside = screenPoint(view, child, {250, 80});
     const auto inside = screenPoint(view, child, {150, 70});
     const auto tap = screenPoint(view, child, {32, 24});
     const auto window = view.TransformToVisual(nullptr).TransformPoint({150, 70});
     const std::string name = "desktop interaction: hover, right and middle clicks in local and window coordinates, and a child tap";
-    // Start outside and take the snapshot before sendMouse restores the original cursor position.
-    const auto hover = std::make_shared<std::string>();
+
+    // A sent mouse frame can still be in WinUI's queue when the next one is due. Observe the
+    // window so we can also wait for moves outside the attachment, including the initial reset.
+    struct Trace {
+      winrt::Windows::Foundation::Point point{};
+      std::string error, overParent, outside, beforeHide, afterHide, points;
+    };
+    const auto trace = std::make_shared<Trace>();
+    const auto host = margelo::nitro::renderer::windowHost(child);
+    const auto moved = winrt::box_value(xaml::Input::PointerEventHandler([trace, view](auto&&, const xaml::Input::PointerRoutedEventArgs& args) {
+      if (args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse) {
+        trace->point = args.GetCurrentPoint(view).Position();
+      }
+    }));
+    host.AddHandler(xaml::UIElement::PointerMovedEvent(), moved, true);
+    const auto at = [trace](float x, float y) {
+      return std::abs(trace->point.X - x) < 2 && std::abs(trace->point.Y - y) < 2;
+    };
     MouseFrame enter{inside};
-    enter.before = [] { actInJs("desktopInteractionResetPointer", {}); };
-    MouseFrame snapshot{outside};
-    snapshot.until = [] { return probeString("desktopInteraction.hover").ends_with("-"); };
-    snapshot.before = [hover] { *hover = probeString("desktopInteraction.hover"); };
-    const auto hidden = std::make_shared<std::string>();
+    enter.until = [at] { return at(250, 80); };
+    enter.before = [at, trace] {
+      if (!at(250, 80)) trace->error += " missed initial outside move";
+      trace->error += actInJs("desktopInteractionResetPointer", {});
+    };
+
+    // Wait for the child to finish its captured tap, then cross back onto the bare parent
+    // before leaving. Check focus now, since collapsing the view can itself move focus.
+    MouseFrame back{screenPoint(view, child, {120, 50})};
+    back.until = [] { return probeNumber("desktopInteraction.taps") == 1; };
+    back.before = [trace] {
+      if (probeNumber("desktopInteraction.taps") != 1) trace->error += " missed child tap";
+      trace->error += actInJs("desktopInteractionCheckChild", {});
+    };
+    MouseFrame leave{outside};
+    leave.until = [at] { return at(120, 50); };
+    leave.before = [at, trace] {
+      if (!at(120, 50)) trace->error += " missed return to parent";
+      trace->overParent = probeString("desktopInteraction.hover");
+    };
+    MouseFrame reenter{inside};
+    reenter.until = [at] { return at(250, 80) && probeString("desktopInteraction.hover").ends_with("-"); };
+    reenter.before = [at, trace] {
+      if (!at(250, 80)) trace->error += " missed exit";
+      trace->outside = probeString("desktopInteraction.hover");
+    };
     MouseFrame hide{outside};
-    hide.until = [view, hidden] {
-      using winrt::Microsoft::UI::Xaml::Visibility;
+    hide.until = [at, view, trace] {
       const auto events = probeString("desktopInteraction.hover");
-      if (view.Visibility() == Visibility::Collapsed) return events.ends_with("-");
-      if (events.ends_with("+")) {
-        *hidden = events + " -> ";
-        view.Visibility(Visibility::Collapsed);
+      if (view.Visibility() == xaml::Visibility::Collapsed) return events.ends_with("-");
+      if (at(150, 70) && events.ends_with("+")) {
+        trace->beforeHide = events;
+        view.Visibility(xaml::Visibility::Collapsed);
       }
       return false;
     };
-    hide.before = [view, hidden] {
-      *hidden += probeString("desktopInteraction.hover");
-      view.Visibility(winrt::Microsoft::UI::Xaml::Visibility::Visible);
+    hide.before = [view, trace] {
+      // Snapshot before restoring visibility and the original cursor position.
+      trace->afterHide = probeString("desktopInteraction.hover");
+      trace->points = probeString("desktopInteraction.hoverPoints");
+      view.Visibility(xaml::Visibility::Visible);
     };
     sendMouse({{outside}, enter, {inside, MOUSEEVENTF_RIGHTDOWN}, {inside, MOUSEEVENTF_RIGHTUP},
                {inside, MOUSEEVENTF_MIDDLEDOWN}, {inside, MOUSEEVENTF_MIDDLEUP}, {tap}, {tap, MOUSEEVENTF_LEFTDOWN},
-               {tap, MOUSEEVENTF_LEFTUP}, {outside}, snapshot, {inside}, hide},
-              [this, child, view, window, name, next, hover, hidden](Injection result) {
+               {tap, MOUSEEVENTF_LEFTUP}, back, leave, reenter, hide},
+              [this, child, view, window, name, next, host, moved, trace](Injection result) {
+      host.RemoveHandler(xaml::UIElement::PointerMovedEvent(), moved);
       if (!injected(name, result)) return next();
-      record("desktop interaction: hiding a hovered view clears hover without a mouse move", *hidden == "+-+ -> +-+-", *hidden);
-      waitUntil([] { return probeNumber("desktopInteraction.taps") == 1; },
-                [this, child, view, window, name, next, hover](bool met) {
-        const auto error = actInJs("desktopInteractionCheckChild", {});
-        const auto buttons = probeString("desktopInteraction.buttons");
-        const auto x = probeNumber("desktopInteraction.x"), y = probeNumber("desktopInteraction.y");
-        const auto wx = probeNumber("desktopInteraction.windowX"), wy = probeNumber("desktopInteraction.windowY");
-        record(name, met && error.empty() && *hover == "+-" && buttons == "rightmiddle" && probeNumber("desktopInteraction.moves") > 0 &&
-                     std::abs(x - 150) < 2 && std::abs(y - 70) < 2 && std::abs(wx - window.X) < 2 && std::abs(wy - window.Y) < 2,
-               buttons + format(" local %.1f,%.1f window %.1f,%.1f taps %.0f hover ", x, y, wx, wy, probeNumber("desktopInteraction.taps")) +
-                   *hover + error + waited(met));
-        checkInteractionClick(child, view, "edited", next);
-      });
+      const auto buttons = probeString("desktopInteraction.buttons");
+      const auto taps = probeNumber("desktopInteraction.taps");
+      const auto x = probeNumber("desktopInteraction.x"), y = probeNumber("desktopInteraction.y");
+      const auto wx = probeNumber("desktopInteraction.windowX"), wy = probeNumber("desktopInteraction.windowY");
+      record(name, trace->error.empty() && trace->overParent == "+" && trace->outside == "+-" && taps == 1 &&
+                   buttons == "rightmiddle" && probeNumber("desktopInteraction.moves") > 0 &&
+                   std::abs(x - 150) < 2 && std::abs(y - 70) < 2 && std::abs(wx - window.X) < 2 && std::abs(wy - window.Y) < 2,
+             buttons + format(" local %.1f,%.1f window %.1f,%.1f taps %.0f hover ", x, y, wx, wy, taps) +
+                 trace->overParent + " -> " + trace->outside + trace->points + trace->error);
+      record("desktop interaction: hiding a hovered view clears hover without a mouse move",
+             trace->beforeHide == trace->outside + "+" && trace->afterHide == trace->beforeHide + "-",
+             trace->beforeHide + " -> " + trace->afterHide + trace->points);
+      checkInteractionClick(child, view, "edited", next);
     }, child);
   }
 
