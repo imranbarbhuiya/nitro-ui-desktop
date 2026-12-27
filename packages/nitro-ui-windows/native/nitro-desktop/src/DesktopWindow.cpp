@@ -1,4 +1,5 @@
 #include "DesktopWindows.hpp"
+#include "Dialogs.hpp"
 #include "Menu.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
@@ -310,6 +311,7 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
     geometry.save();
     RemoveWindowSubclass(hwnd, windowProc, 1);
     open.erase(hwnd);
+    dialogs::close(hwnd);
     menu::detach(hwnd);
     // Close listeners can still read the title and save the last frame. A nested close or destroy
     // is already guarded, even before the native handle is released.
@@ -425,6 +427,11 @@ HybridDesktopWindow::HybridDesktopWindow(const std::shared_ptr<renderer::HybridV
 std::shared_ptr<DesktopWindowState> HybridDesktopWindow::active() const {
   const auto state = _state.lock();
   return state && !state->closed ? state : nullptr;
+}
+
+uintptr_t HybridDesktopWindow::nativeHandle() const {
+  const auto state = active();
+  return state && !state->finishing ? reinterpret_cast<uintptr_t>(state->hwnd) : 0;
 }
 
 std::string HybridDesktopWindow::getId() { return _id; }

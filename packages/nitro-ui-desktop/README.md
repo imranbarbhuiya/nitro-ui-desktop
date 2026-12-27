@@ -34,9 +34,9 @@ You can import `nitro-ui-desktop` in shared code on iOS, Android, macOS and Wind
 
 ### Platform support
 
-`isDesktopSupported()` returns `true` on macOS and Windows. Both support `DesktopApp`, `DesktopShell`, `getDesktopClipboard()`, `DesktopShortcuts`, `createDesktopWindow()`, `DesktopMenu` and `DesktopTray`. See [platform coverage](PARITY.md) for individual methods.
+`isDesktopSupported()` returns `true` on macOS and Windows. Both support `DesktopApp`, `DesktopShell`, `getDesktopClipboard()`, `DesktopShortcuts`, `createDesktopWindow()`, `DesktopMenu`, `DesktopTray`, `DesktopDialog` and `DesktopNotifications`. See [platform coverage](PARITY.md) for individual methods.
 
-On Windows the Dock badge and bounce methods use the taskbar. Each window gets the application menu, and tray icons appear in the notification area. Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, dialogs, notifications, view interactions and all AppKit controls.
+On Windows the Dock badge and bounce methods use the taskbar. Each window gets the application menu, and tray icons appear in the notification area. Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, view interactions and all AppKit controls.
 
 ## Guides
 
@@ -62,7 +62,8 @@ Full documentation ships inside `node_modules/nitro-ui-macos/docs/` and on GitHu
 ## Limitations
 
 - On iOS and Android, `isDesktopSupported()` and `isMacOS()` return `false` and calling desktop APIs throws a descriptive error without touching native modules.
-- `DesktopNotifications` requires a bundled `.app` with a non-empty `CFBundleIdentifier` and user authorization (`getPermissionStatus()` returns `'unavailable'` without a bundle identifier, and `'notDetermined'` or `'denied'` until the user authorizes).
+- On Windows, `DesktopDialog.showOpenDialog()` can select files or folders in one call. For folders, set `canChooseFiles: false` and `canChooseDirectories: true`.
+- On macOS, `DesktopNotifications` requires a bundled `.app` with a non-empty `CFBundleIdentifier` and user authorization. On Windows, run without administrator privileges. `requestPermission()` reads the Windows setting without prompting.
 - `DesktopShortcuts` requires a non-modifier key and cannot override shortcuts reserved by the system. Use `CmdOrCtrl` for Command on macOS and Ctrl on Windows.
 
 ## License

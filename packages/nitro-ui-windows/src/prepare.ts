@@ -168,6 +168,24 @@ export function manifestForArch(manifest: string, arch: WindowsArch): string {
   return manifest.slice(0, identity.index) + rewritten + manifest.slice(identity.index + identity[0].length)
 }
 
+/** TaskDialogIndirect requires Common Controls v6, including for apps initialized before desktop support. */
+export function withCommonControls(manifest: string): string {
+  const xml = manifest.replace(/<!--[\s\S]*?-->/g, (comment) => ' '.repeat(comment.length))
+  for (const [identity] of xml.matchAll(/<assemblyIdentity\b[^>]*>/g)) {
+    if (!/\sname\s*=\s*["']Microsoft\.Windows\.Common-Controls["']/i.test(identity)) continue
+    if (/\sversion\s*=\s*["']6\.0\.0\.0["']/.test(identity)) return manifest
+    throw new Error('Desktop dialogs require Microsoft.Windows.Common-Controls version 6.0.0.0 in windows/app.manifest.')
+  }
+  const end = xml.lastIndexOf('</assembly>')
+  if (end === -1) throw new Error('The executable manifest has no </assembly> element.')
+  return `${manifest.slice(0, end)}  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+${manifest.slice(end)}`
+}
+
 /**
  * Stages everything the Windows build needs in `.nitro/windows/`: junctions to the installed packages, the Windows
  * nitrogen pass and stubs for every module, the module registration and resource sources, the CMake project and (on
@@ -266,7 +284,8 @@ export async function prepareWindows(
   else await removeStaged(join(stageRoot, 'app-native'), stageRoot)
   // windows/app.manifest, or the default one when the app has none, staged where CMakeLists.txt links it from.
   const appManifestPath = join(root, APP_MANIFEST_PATH)
-  const manifest = (await fileExists(appManifestPath)) ? await readFile(appManifestPath, 'utf8') : appManifest(config.appId, config.version)
+  const source = (await fileExists(appManifestPath)) ? await readFile(appManifestPath, 'utf8') : appManifest(config.appId, config.version)
+  const manifest = cmakeModules.some((module) => module.lib === 'NitroDesktop') ? withCommonControls(source) : source
   // One per architecture, as the executable's manifest names its architecture.
   await writeChanged(join(generated, appManifestFileName('x64')), manifestForArch(manifest, 'x64'))
   await writeChanged(join(generated, appManifestFileName('arm64')), manifestForArch(manifest, 'arm64'))

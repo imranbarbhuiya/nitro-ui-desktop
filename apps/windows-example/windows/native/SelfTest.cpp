@@ -30,6 +30,7 @@
 #include <NitroGlass/HybridNativeLiquidGlassView.hpp>
 #include <NitroDesktop/HybridDesktopApp.hpp>
 #include <NitroDesktop/HybridDesktopMenu.hpp>
+#include <NitroDesktop/HybridDesktopNotifications.hpp>
 #include <NitroDesktop/HybridDesktopShortcuts.hpp>
 #include <NitroDesktop/HybridDesktopWindow.hpp>
 #include <NitroLinks/HybridLinking.hpp>
@@ -88,6 +89,7 @@
 #include <thread>
 #include <unordered_set>
 #include <vector>
+#include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.System.Power.h>
 #include <winrt/Windows.UI.ViewManagement.h>
@@ -1177,6 +1179,8 @@ public:
         {"desktopMenu", [this](Done done) { checkDesktopMenu(std::move(done)); }},
         {"desktopPopup", [this](Done done) { checkPopup(false, std::move(done)); }},
         {"desktopTray", [this](Done done) { checkPopup(true, std::move(done)); }},
+        {"desktopDialog", [this](Done done) { checkDesktopDialog(std::move(done)); }},
+        {"desktopNotifications", [this](Done done) { checkDesktopNotifications(std::move(done)); }},
         {"networking", [this](Done done) { checkNetworking(std::move(done)); }},
         {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
@@ -17328,6 +17332,150 @@ private:
             done();
           });
         });
+      });
+    });
+  }
+
+  // Both TaskDialogIndirect and IFileDialog::Show pump window messages in a nested modal loop.
+  // Drive only this thread's test dialogs, without synthesizing input or accepting any file selection.
+  struct DialogProbe {
+    enum class Action { CloseOwner, SecondButton, Cancel };
+    struct Dialog {
+      const wchar_t* title;
+      Action action;
+    };
+    static constexpr Dialog dialogs[] = {
+        {L"Nitro closing message", Action::CloseOwner},
+        {L"Nitro dialog message", Action::SecondButton},
+        {L"Nitro closing open", Action::CloseOwner},
+        {L"Nitro dialog open", Action::Cancel},
+        {L"Nitro dialog save", Action::Cancel},
+        {L"Nitro invalid dialog", Action::Cancel}, // Never expected, even on CI.
+    };
+    static constexpr unsigned expected = std::size(dialogs) - 1;
+    unsigned seen = 0;
+    bool owned = true;
+    ULONGLONG sentAt = 0;
+
+    void dismiss() {
+      for (unsigned index = 0; index < std::size(dialogs); ++index) {
+        const auto [title, action] = dialogs[index];
+        const auto dialog = desktopTestWindow(title);
+        wchar_t type[32]{};
+        if (!dialog || !IsWindowVisible(dialog) || !GetClassNameW(dialog, type, 32) || wcscmp(type, L"#32770") != 0) continue;
+        const unsigned bit = 1u << index;
+        if (seen & bit) {
+          // A failed owner close or changed button ID must not leave a modal window up.
+          if (GetTickCount64() - sentAt > 2'000) {
+            owned = false;
+            PostMessageW(dialog, WM_CLOSE, 0, 0);
+          }
+          return;
+        }
+        const bool closeOwner = action == Action::CloseOwner;
+        const auto owner = desktopTestWindow(closeOwner ? L"Nitro closing owner" : L"Nitro dialog owner");
+        const bool matched = owner && GetWindow(dialog, GW_OWNER) == owner && IsWindowVisible(owner) && !IsWindowEnabled(owner);
+        if (!matched) owned = false;
+        seen |= bit;
+        sentAt = GetTickCount64();
+        if (closeOwner && matched) PostMessageW(owner, WM_CLOSE, 0, 0);
+        else if (action == Action::SecondButton) PostMessageW(dialog, TDM_CLICK_BUTTON, 1001, 0);
+        else PostMessageW(dialog, WM_CLOSE, 0, 0);
+        return;
+      }
+    }
+
+    static LRESULT CALLBACK observe(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data) {
+      if (message == WM_TIMER && wParam == id) {
+        reinterpret_cast<DialogProbe*>(data)->dismiss();
+        return 0;
+      }
+      return DefSubclassProc(hwnd, message, wParam, lParam);
+    }
+  };
+
+  void checkDesktopDialog(Done done) {
+    // The shell remembers picker settings, and Windows can play a sound for a message box.
+    const bool interactive = env(L"GITHUB_ACTIONS") == L"true";
+    const auto main = AppHost::rootWindow()->native().hwnd;
+    const auto probe = std::make_shared<DialogProbe>();
+    const auto id = reinterpret_cast<UINT_PTR>(probe.get());
+    if (!SetWindowSubclass(main, DialogProbe::observe, id, id) || !SetTimer(main, id, 50, nullptr)) {
+      RemoveWindowSubclass(main, DialogProbe::observe, id);
+      record("desktop dialogs: install modal loop observer", false, "");
+      done();
+      return;
+    }
+    const auto error = actInJs("desktopDialog", {interactive ? 1.0 : 0.0});
+    waitUntilFor(interactive ? 30'000 : kWaitTimeout, [error] {
+      return !error.empty() || !probeString("desktopDialog.result").empty() || !probeString("desktopDialog.error").empty();
+    }, [this, done, main, id, probe, interactive, error](bool met) {
+      KillTimer(main, id);
+      RemoveWindowSubclass(main, DialogProbe::observe, id);
+      const auto cleanup = actInJs("desktopDialogCleanup", {});
+      const auto started = probeNumber("desktopDialog.started");
+      const auto failure = error + probeString("desktopDialog.error") + cleanup;
+      const unsigned expected = interactive ? DialogProbe::expected : 0;
+      const bool passed = met && failure.empty() && probeString("desktopDialog.result") == "passed" &&
+                          probe->owned && probe->seen == (1u << expected) - 1 && started == expected;
+      record(interactive ? "desktop dialogs: closing visible owners cancels active messages and pickers, then the next dialogs work"
+                         : "desktop dialogs: invalid options, stale parents and closing the owner before presentation",
+             passed, failure + format(" started %.0f, seen %u, modal owner %d", started, probe->seen, probe->owned) + (met ? "" : " (timed out)"));
+      done();
+    });
+  }
+
+  void checkDesktopNotifications(Done done) {
+    using namespace margelo::nitro::desktop;
+    using Notifications = HybridDesktopNotifications;
+    using Listener = margelo::nitro::Callback<void(const NotificationClickEvent&)>;
+    const std::string id = "message: 東京 ;=%3B&<>\"\t";
+    const std::string action = "open;=🌍\n&";
+    const std::string title = "Read <me> & \"you\"";
+    const NotificationOptions options(id, title, "Latest", "Body", std::vector{NotificationAction(action, "Open & don't dismiss", false)});
+    winrt::Windows::Data::Xml::Dom::XmlDocument xml;
+    const auto payload = Notifications::payloadForTesting(options);
+    try {
+      xml.LoadXml(winrt::to_hstring(payload));
+    } catch (const winrt::hresult_error& error) {
+      record("desktop notifications: valid notification XML", false, winrt::to_string(error.message()) + " " + payload);
+      done();
+      return;
+    }
+    const auto read = [&](const wchar_t* path) {
+      const auto node = xml.SelectSingleNode(path);
+      return node ? winrt::to_string(node.InnerText()) : std::string{};
+    };
+    const auto launch = read(L"/toast/@launch");
+    const auto button = read(L"/toast/actions/action/@arguments");
+    record("desktop notifications: SDK payload preserves text and disables audio",
+           read(L"/toast/audio/@silent") == "true" && read(L"/toast/visual/binding/text[1]") == title &&
+               read(L"/toast/visual/binding/text[2]") == "Latest" && read(L"/toast/visual/binding/text[3]") == "Body" &&
+               read(L"/toast/actions/action/@content") == "Open & don't dismiss", winrt::to_string(xml.GetXml()));
+    record("desktop notifications: ignore unrelated and malformed clicks",
+           !Notifications::dispatchForTesting("other=01.02") && !Notifications::dispatchForTesting("nitro=zz.01"), "");
+    // Queue a cold click, remove the first listener before delivery, then route a button click.
+    const auto events = std::make_shared<std::vector<NotificationClickEvent>>();
+    const bool queued = Notifications::dispatchForTesting(launch);
+    auto removed = Notifications::addListenerForTesting(Listener::make([events](const auto&) { events->emplace_back("", "removed"); }));
+    removed.remove.callSync();
+    auto listener = Notifications::addListenerForTesting(Listener::make([events](const auto& event) { events->push_back(event); }));
+    const bool pending = queued && Notifications::dispatchForTesting(button) && events->empty();
+    waitUntil([events] { return events->size() >= 2; }, [this, done, listener, events, pending, id, action](bool met) {
+      listener.remove.callSync();
+      record("desktop notifications: queued body and action clicks reach the active listener in order",
+             met && pending && events->size() == 2 && events->at(0).id == id && events->at(0).actionId == "default" &&
+                 events->at(1).id == id && events->at(1).actionId == action, format("%zu clicks", events->size()));
+      if (env(L"GITHUB_ACTIONS") != L"true") {
+        done();
+        return;
+      }
+      const auto error = actInJs("desktopNotifications", {});
+      waitUntil([error] { return !error.empty() || !probeString("desktop.notifications").empty(); }, [this, done, error](bool ready) {
+        const auto result = probeString("desktop.notifications");
+        record("desktop notifications: permission, subscriptions and invalid action count through JS",
+               ready && error.empty() && result == "passed", error + result);
+        done();
       });
     });
   }

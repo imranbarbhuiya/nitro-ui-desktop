@@ -3,7 +3,8 @@
  * `globalThis.nitroWindowsExample.state`. Plain counters, so recording costs nothing in a normal run.
  */
 export const probeState = {
-  desktop: { id: '', triggers: 0, shell: '', second: '', files: '', urls: '' },
+  desktop: { id: '', triggers: 0, shell: '', second: '', files: '', urls: '', notifications: '' },
+  desktopDialog: { result: '', error: '', started: 0 },
   desktopMenu: { clicks: 0, quits: 0, refreshes: 0, selects: 0, last: '' },
   desktopPopup: { buttons: '', commands: 0 },
   desktopWindow: {

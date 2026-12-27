@@ -1,5 +1,6 @@
 #include "AppEvents.hpp"
 #include "DesktopPaths.hpp"
+#include "Notifications.hpp"
 #include <NitroDesktop/AppHostHooks.hpp>
 #include <appmodel.h>
 #include <shellscalingapi.h>
@@ -199,6 +200,8 @@ void app::prepare(std::function<void()> ready) {
     ready();
   }
 }
+
+void app::shutdown() noexcept { notifications::shutdown(); }
 
 LaunchAtLoginStatus HybridDesktopApp::getLaunchAtLoginStatus() try {
   if (!packaged) return unpackagedStartupStatus();

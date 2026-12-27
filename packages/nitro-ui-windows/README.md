@@ -22,9 +22,11 @@ Other framework classes are generated stubs that throw `<Class>.<member> is not 
 
 ### Desktop APIs
 
-Install the matching release of `nitro-ui-desktop` and run `bunx nitro-ui-windows prepare`. Windows supports `DesktopApp`, `DesktopShell`, the system clipboard (`getDesktopClipboard()`), `DesktopShortcuts` and `createDesktopWindow()`. `DesktopMenu` adds a WinUI menu bar to each window and opens native context menus. `DesktopTray` puts an icon with an optional menu in the notification area. See [desktop API coverage](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md) for platform differences.
+Install the matching release of `nitro-ui-desktop` and run `bunx nitro-ui-windows prepare`. Windows supports `DesktopApp`, `DesktopShell`, the system clipboard (`getDesktopClipboard()`), `DesktopShortcuts` and `createDesktopWindow()`. `DesktopMenu` adds a WinUI menu bar to each window and opens native context menus. `DesktopTray` puts an icon with an optional menu in the notification area.
 
-`isDesktopSupported()` returns `true` on Windows. The Dock badge and bounce methods use the taskbar. Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, dialogs, notifications, view interactions and AppKit controls.
+`DesktopDialog` opens Windows file and folder pickers, save dialogs and message boxes. `DesktopNotifications` sends local app notifications with up to five actions. Run without elevation and check `getPermissionStatus()` before sending. See [desktop API coverage](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md) for platform differences.
+
+`isDesktopSupported()` returns `true` on Windows. The Dock badge and bounce methods use the taskbar. Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, view interactions and AppKit controls.
 
 ## Requirements
 
@@ -101,6 +103,8 @@ The executable's output (`.nitro/windows/logs/<config>.log` with `run`) has mach
 
 ## Ship your app
 
+For apps that use [local notifications](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/notifications.md#windows-activation), prefer MSIX for upgrades. Windows App SDK 2.7.2 keeps the first executable path registered for an unpackaged app ID. Install zip updates at the same path so notification clicks can still open the app. Use a separate `appId` for side-by-side Debug builds.
+
 ```sh
 bunx nitro-ui-windows package                                  # windows/dist/<Name>-<version>-x64.zip
 bunx nitro-ui-windows package --format msix --cert-thumbprint <sha1>   # windows/dist/<Name>-<version>-x64.msix, signed
@@ -135,7 +139,7 @@ The zip is signed inside, so sign before zipping: use `--format folder`, sign th
 
 **ARM64.** `build`, `run` and `package` take `--arch x64|arm64`, and default to the PC's own architecture. ARM64 builds go to `windows/build/arm64/<config>` and package as `windows/dist/<Name>-<version>-arm64` (zip or MSIX) with the Windows App Runtime's and Visual C++ runtime's ARM64 DLLs; `package` refuses a layout with a DLL or executable for another architecture. An x64 PC cross-compiles for ARM64 but cannot run what it builds: `run --arch arm64` there needs `--build-only`. Hermes' compilers stay x64 and run under emulation on an ARM64 PC. This repository's CI builds the example natively on a Windows 11 ARM64 runner and runs its Debug and Release self-tests there; building x64 on an ARM64 PC is supported but not run in CI. ARM64EC and 32-bit x86 are not supported.
 
-Known limits: `Fonts.registerFont` keeps its copies in the package's LocalState in an installed MSIX, and next to the executable otherwise, so it throws in a zip unpacked where the user cannot write, such as `Program Files`. The Windows App SDK's deployment API and push notifications need the installed runtime and are left out.
+Known limits: `Fonts.registerFont` keeps its copies in the package's LocalState in an installed MSIX, and next to the executable otherwise, so it throws in a zip unpacked where the user cannot write, such as `Program Files`. The Windows App SDK's deployment API and push notifications need the installed runtime and are left out. Local app notifications work with the self-contained runtime.
 
 ## Native code in the app
 

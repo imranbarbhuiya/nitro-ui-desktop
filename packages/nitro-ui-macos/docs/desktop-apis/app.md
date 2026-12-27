@@ -57,12 +57,15 @@ DesktopApp.quit() // Quit, asking the quit handler first
 
 ### Confirm before quitting
 
-`setShouldQuitHandler` runs before `quit()`, a normal quit on macOS, closing the last Windows window under the `quit` policy or a request to end the session. Return `false` to keep the app running. This example uses a macOS-only dialog. On Windows show an in-app confirmation instead.
+`setShouldQuitHandler` runs before `quit()`, a normal quit on macOS, closing the last Windows window under the `quit` policy or a request to end the session. Return `false` to keep the app running. Use a [message box](dialogs.md#ask-a-question) to confirm before discarding changes.
 
 ```ts
+let confirming = false
 DesktopApp.setShouldQuitHandler(() => {
+  if (confirming) return false
   if (!hasUnsavedChanges()) return true
-  void confirmQuit()
+  confirming = true
+  void confirmQuit().catch(console.error).finally(() => { confirming = false })
   return false
 })
 

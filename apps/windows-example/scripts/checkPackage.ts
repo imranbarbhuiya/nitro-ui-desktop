@@ -167,6 +167,10 @@ if (existsSync(join(dist, `${base}.msix`))) {
     if (!/<Path>Microsoft\.UI\.Xaml\.dll<\/Path>/i.test(xml)) errors.push('the MSIX manifest does not register the WinUI classes')
     if (/<PackageDependency\b/.test(xml)) errors.push('the MSIX manifest depends on a framework package')
     if (!xml.includes('<desktop:StartupTask TaskId="NitroDesktopStartup" Enabled="false"')) errors.push('the MSIX must declare the opt-in desktop startup task')
+    const activator = /ToastActivatorCLSID="([^"]+)"/.exec(xml)?.[1]
+    if (!activator || !xml.includes(`<com:Class Id="${activator}"`) || !xml.includes('Arguments="----AppNotificationActivated:"')) {
+      errors.push('the MSIX must map the toast activator to its notification COM server')
+    }
   }
 }
 

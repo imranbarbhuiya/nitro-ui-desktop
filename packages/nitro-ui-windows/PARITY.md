@@ -2,6 +2,8 @@
 
 A starter matrix: every member of every Nitrogen spec in NitroUI `0.6.1` (the same list as the [macOS matrix](../nitro-ui-macos/PARITY.md)) and what `nitro-ui-windows` does with it. Classes without a Windows implementation are generated stubs whose members throw `<Class>.<member> is not implemented on Windows yet`.
 
+For the optional `nitro-ui-desktop` package, including dialogs and local notifications, see [desktop API parity](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md).
+
 Status legend:
 - `works`: matches iOS behavior on Windows
 - `Windows equivalent`: implemented with WinUI 3 / Win32 semantics

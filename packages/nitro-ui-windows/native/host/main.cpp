@@ -1055,6 +1055,9 @@ int runApp() {
     }
     // Still on the UI thread: tear down if the window never closed normally.
     state.shutdown();
+#if defined(NITRO_WINDOWS_DESKTOP)
+    margelo::nitro::desktop::app::shutdown();
+#endif
     state.report();
     exitCode = state.exitCode;
     host = nullptr;

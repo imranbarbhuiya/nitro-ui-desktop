@@ -9,7 +9,7 @@ import { checkCrtRedist, checkMsvcLibraries, checkSdkLibraries, checkWindowsAppR
 import { appManifest } from '../src/init'
 import { appxManifest, CRT_FILES, crtFilesFor, foreignBinaries, missingCrtFiles, packageBaseName } from '../src/packaging'
 import { missingHermesCompilersMessage } from '../src/hermesCompilers'
-import { devEnvironmentCachePath, manifestForArch } from '../src/prepare'
+import { devEnvironmentCachePath, manifestForArch, withCommonControls } from '../src/prepare'
 import { launchProblem } from '../src/runApp'
 import { developerEnvironmentKey, vsDevCmdArguments } from '../src/toolchain'
 import { crtDirectory } from '../src/vcRedist'
@@ -183,6 +183,19 @@ describe('ARM64 toolchain', () => {
     expect(manifestForArch(dependencyFirst, 'arm64')).toBe(dependencyFirst)
     const withDependency = `<assembly><assemblyIdentity name="App" processorArchitecture='amd64'/><dependency><dependentAssembly><assemblyIdentity name="Common-Controls" processorArchitecture="*"/></dependentAssembly></dependency></assembly>`
     expect(manifestForArch(withDependency, 'arm64')).toBe(withDependency.replace(`'amd64'`, `'arm64'`))
+  })
+
+  test('stages Common Controls v6 for task dialogs once, preserving custom dependencies', () => {
+    const original = appManifest('com.example.app', '1.0.0.0')
+    const staged = withCommonControls(original)
+    expect(staged).toContain('name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*"')
+    expect(manifestForArch(staged, 'arm64')).toContain('processorArchitecture="*"')
+    expect(withCommonControls(staged)).toBe(staged)
+    const custom = staged.replace('name="Microsoft.Windows.Common-Controls"', "name = 'microsoft.windows.common-controls'\n")
+    expect(withCommonControls(custom)).toBe(custom)
+    const commented = staged.replace('<dependency>', '<!-- <dependency>').replace('</dependency>', '</dependency> -->')
+    expect(withCommonControls(commented)).toContain('</dependency> -->\n  <dependency>')
+    expect(() => withCommonControls(staged.replace('6.0.0.0', '5.0.0.0'))).toThrow('6.0.0.0')
   })
 
   test('tells an ARM64 PC how to get the x64 Hermes compilers', () => {

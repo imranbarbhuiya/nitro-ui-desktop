@@ -114,10 +114,29 @@ describe('appxManifest', () => {
     expect(manifest).not.toContain('xmlns:desktop')
     const desktop = appxManifest({ config: config, servers: parseFragment(fragment), desktop: true })
     expect(desktop).toContain('xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"')
-    expect(desktop).toContain('IgnorableNamespaces="uap rescap desktop"')
+    expect(desktop).toContain('IgnorableNamespaces="uap rescap desktop com"')
     expect(desktop).toContain('<desktop:Extension Category="windows.startupTask" Executable="ExampleApp.exe" EntryPoint="Windows.FullTrustApplication">')
     expect(desktop).toContain('<desktop:StartupTask TaskId="NitroDesktopStartup" Enabled="false" DisplayName="Example &lt;App&gt;" />')
     expect(desktop.indexOf('<desktop:Extension')).toBeLessThan(desktop.indexOf('</Application>'))
+  })
+
+  test('desktop MSIX maps toast clicks to a stable COM class scoped to this package identity', () => {
+    expect(manifest).not.toContain('windows.toastNotificationActivation')
+    expect(manifest).not.toContain('xmlns:com')
+    expect(manifest).not.toContain('windows.comServer')
+    const build = (changes: Partial<typeof config>, arch: 'x64' | 'arm64' = 'x64') =>
+      appxManifest({ config: { ...config, ...changes }, servers: parseFragment(fragment), desktop: true, arch })
+    const desktop = build({})
+    const id = /ToastActivatorCLSID="([^"]+)"/.exec(desktop)?.[1]
+    expect(id).toMatch(/^[A-F0-9]{8}-[A-F0-9]{4}-8[A-F0-9]{3}-[89AB][A-F0-9]{3}-[A-F0-9]{12}$/)
+    expect(desktop).toContain('xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"')
+    expect(desktop).toContain('<desktop:Extension Category="windows.toastNotificationActivation">')
+    expect(desktop).toContain('<com:ExeServer Executable="ExampleApp.exe" DisplayName="Example &lt;App&gt;" Arguments="----AppNotificationActivated:">')
+    expect(desktop).toContain(`<com:Class Id="${id}" DisplayName="Example &lt;App&gt;" />`)
+    expect(desktop.indexOf('<com:Class')).toBeLessThan(desktop.indexOf('</Application>'))
+    expect(build({ version: '2.0.0.0', name: 'Renamed' }, 'arm64')).toContain(`ToastActivatorCLSID="${id}"`)
+    expect(build({ appId: 'com.example.other' })).not.toContain(`ToastActivatorCLSID="${id}"`)
+    expect(build({ publisher: 'CN=Another' })).not.toContain(`ToastActivatorCLSID="${id}"`)
   })
 
   test('describe a full-trust x64 desktop app with the config identity', () => {

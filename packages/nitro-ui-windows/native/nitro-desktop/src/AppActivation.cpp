@@ -1,16 +1,17 @@
 #include "AppEvents.hpp"
+#include "Notifications.hpp"
 #include <NitroDesktop/AppHostHooks.hpp>
 #include <NitroModules/NitroDefines.hpp>
 #include <appmodel.h>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <winrt/Microsoft.Windows.AppLifecycle.h>
+#include <winrt/Microsoft.Windows.AppNotifications.h>
 #include <winrt/Windows.ApplicationModel.Activation.h>
 #include <winrt/Windows.Storage.h>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <deque>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -22,50 +23,8 @@ using namespace winrt::Microsoft::Windows::AppLifecycle;
 namespace activation = winrt::Windows::ApplicationModel::Activation;
 using Arguments = std::vector<std::string>;
 
-// First-launch events can arrive before JS has registered handlers. Drain on the next UI turn so that
-// registering (or removing) a listener during a callback cannot re-enter the callback.
-template <class T>
-struct OpenEvents {
-  app::Listeners<const T&> listeners;
-  std::deque<T> waiting;
-  uint64_t generation = 0;
-  bool scheduled = false;
-
-  void schedule() {
-    if (scheduled || listeners.empty() || waiting.empty()) return;
-    scheduled = windows::enqueueOnUIThread([this, runtime = generation] {
-      if (runtime != generation) return;
-      while (!waiting.empty() && !listeners.empty()) {
-        auto next = std::move(waiting.front());
-        waiting.pop_front();
-        listeners.emit(next);
-      }
-      scheduled = false;
-    });
-  }
-
-  DesktopSubscription add(const Callback<void(const T&)>& listener) {
-    auto subscription = listeners.add(listener);
-    schedule();
-    return subscription;
-  }
-
-  void push(T event) {
-    if (waiting.size() == 64) waiting.pop_front();
-    waiting.push_back(std::move(event));
-    schedule();
-  }
-
-  void reset() {
-    ++generation;
-    scheduled = false;
-    listeners.clear();
-    waiting.clear();
-  }
-};
-
-OpenEvents<Arguments> files;
-OpenEvents<std::string> urls;
+app::OpenEvents<Arguments> files;
+app::OpenEvents<std::string> urls;
 app::Listeners<const Arguments&> secondInstances;
 AppInstance primary{nullptr};
 winrt::handle ownerMarker;
@@ -96,6 +55,7 @@ struct Activation {
   Arguments args;
   Arguments paths;
   Arguments links;
+  winrt::hstring notification;
 
   void addArgument(const std::wstring& value) {
     if (value.empty() || value.front() == L'-') return;
@@ -127,6 +87,7 @@ struct Activation {
 
   void dispatch(bool redirected) {
     if (redirected) secondInstances.emit(args);
+    if (!notification.empty()) notifications::receive(notification);
     if (!paths.empty()) files.push(std::move(paths));
     for (auto& url : links) urls.push(std::move(url));
   }
@@ -155,6 +116,9 @@ Activation decode(const AppActivationArguments& event, bool redirected) {
       result.args.push_back(path);
       result.paths.push_back(path);
     }
+  } else if (event && event.Kind() == ExtendedActivationKind::AppNotification) {
+    // The sender can exit as soon as the Activated handler returns. Copy the argument while its COM object is alive.
+    result.notification = event.Data().as<winrt::Microsoft::Windows::AppNotifications::AppNotificationActivatedEventArgs>().Argument();
   } else if (event && event.Kind() == ExtendedActivationKind::Protocol) {
     const auto uri = event.Data().as<activation::IProtocolActivatedEventArgs>().Uri().AbsoluteUri();
     result.args.push_back(winrt::to_string(uri));
@@ -202,6 +166,8 @@ void app::observeActivations() {
     urls.reset();
     HybridDesktopApp::releaseSingleInstanceLock();
   });
+  // On a cold toast launch GetActivatedEventArgs waits for the COM server registered by prepare().
+  if (!notifications::prepare()) return;
   // Run just once for this process. A reload must not reopen the launch documents.
   try {
     launch = AppInstance::GetCurrent().GetActivatedEventArgs();
@@ -282,8 +248,12 @@ bool HybridDesktopApp::requestSingleInstanceLock(const std::string& lockName) tr
     throw;
   }
   current.Activated(token);
-  if (!launch) launch = current.GetActivatedEventArgs();
+  if (!launch) {
+    if (!notifications::prepare()) throw std::runtime_error("DesktopApp: notification activation unavailable.");
+    launch = current.GetActivatedEventArgs();
+  }
   auto redirect = instance.RedirectActivationToAsync(launch);
+  if (launch.Kind() == ExtendedActivationKind::AppNotification) notifications::discardPending();
   ++redirects;
   finishRedirect(std::move(redirect));
   return false;

@@ -15,6 +15,7 @@ class HybridDesktopWindow final : public HybridNativeDesktopWindowSpec {
 public:
   HybridDesktopWindow(const std::shared_ptr<renderer::HybridViewControllerSpec>& rootViewController, const DesktopWindowOptions& options);
 
+  uintptr_t nativeHandle() const;
   std::string getId() override;
   std::string getTitle() override;
   void setTitle(const std::string& title) override;

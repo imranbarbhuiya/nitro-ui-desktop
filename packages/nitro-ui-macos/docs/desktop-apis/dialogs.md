@@ -1,8 +1,8 @@
 # Dialogs
 
-Ask people to choose files to open, pick where to save, or answer a question, with the standard macOS panels.
+Use native macOS and Windows dialogs to open files, choose a save location or ask a question.
 
-`DesktopDialog` shows `NSOpenPanel`, `NSSavePanel`, and `NSAlert`. Each call returns a `Promise` that resolves when the person closes the panel. Canceling resolves the promise; it doesn't reject it.
+`DesktopDialog` uses the system file pickers and message boxes on Windows and `NSOpenPanel`, `NSSavePanel` and `NSAlert` on macOS. Canceling resolves the promise. Invalid Windows options reject it.
 
 ## Open files
 
@@ -20,7 +20,7 @@ export async function importNotes(): Promise<string[]> {
 }
 ```
 
-To choose a folder instead of files:
+Windows requires exactly one of `canChooseFiles` and `canChooseDirectories` to be true. Files are the default. To choose folders on either platform, set both options explicitly.
 
 ```ts
 const { canceled, paths } = await DesktopDialog.showOpenDialog({
@@ -30,7 +30,9 @@ const { canceled, paths } = await DesktopDialog.showOpenDialog({
 })
 ```
 
-`filters` limit which files can be chosen, by extension. Extensions are written without the dot; a leading dot is removed. `*` and empty strings are ignored. The `name` of a filter isn't shown on macOS, so you can merge several filters into one list.
+Write extensions without a dot. Both platforms strip a leading dot and ignore `*` and empty strings. Windows lists the named filters in the file type menu and ignores them when choosing folders. macOS combines the extensions and ignores the filter names.
+
+For both Open and Save on Windows, `defaultPath` must be an absolute path to an existing local folder.
 
 ## Save a file
 
@@ -47,7 +49,7 @@ if (!result.canceled && result.path !== undefined) {
 }
 ```
 
-The save panel asks before replacing an existing file. `path` is the full path the person chose; your code writes the file.
+Windows expects a file name without a directory in `defaultFileName` and uses the first filter extension as the default. Both platforms ask before replacing an existing file. The dialog returns the full `path` and your code writes the file. Canceling leaves `path` undefined.
 
 ## Ask a question
 
@@ -62,57 +64,51 @@ const { buttonIndex } = await DesktopDialog.showMessageBox({
 if (buttonIndex === 0) deleteNote()
 ```
 
-`buttonIndex` is the position in `buttons` of the button the person clicked. The first button is the default button, which Return activates. A button titled `Cancel` responds to Escape. Without `buttons`, the alert has one OK button.
+`buttonIndex` is the zero-based position in `buttons`. The first button is the default. Omitting `buttons` or passing an empty array gives you one OK button. A button titled `Cancel` responds to Escape. On Windows, Escape or the close button returns the index of the first `Cancel` button, or `-1` if there isn't one.
 
-`style` sets the icon: `'info'` (default) and `'warning'` show the app icon, and `'critical'` adds a caution symbol. Use `'critical'` for actions that destroy data.
+On Windows, `'info'` (the default) has no icon. `'warning'` and `'critical'` use the warning and error icons. On macOS, `'info'` and `'warning'` show the app icon and `'critical'` adds a caution symbol.
 
 ## Attach to a window
 
-Pass `parentWindow` to show the dialog as a sheet attached to a window you opened with [`createDesktopWindow`](windows.md). Pass `parentView`, any view, to attach it to the window showing that view, such as the app's first window. The rest of the app stays usable while the sheet is open.
+Pass a window opened with [`createDesktopWindow`](windows.md) as `parentWindow`. The dialog is a sheet on macOS and a modal window on Windows. Closing the parent cancels open and save dialogs and returns `buttonIndex: -1` for a message box.
 
-```tsx
-function ExportButton({ win }: { win: DesktopWindow }) {
-  return (
-    <Button
-      title="Export…"
-      onPress={async () => {
-        const result = await DesktopDialog.showSaveDialog({ defaultFileName: 'Notes.md', parentWindow: win })
-        if (!result.canceled && result.path) await exportTo(result.path)
-      }}
-    />
-  )
+```ts
+async function exportNote(win: DesktopWindow) {
+  const result = await DesktopDialog.showSaveDialog({ defaultFileName: 'Notes.md', parentWindow: win })
+  if (!result.canceled && result.path) await exportTo(result.path)
 }
 ```
 
-To attach a dialog to the main window, pass a ref to a view inside it:
+To use the window containing a mounted view, including the main window, pass the view as `parentView`.
 
 ```tsx
-import { useRef } from 'react'
-import { Button, DesktopDialog } from 'nitro-ui-desktop'
-import { View, type ViewRef } from 'nitro-ui-renderer'
+import { useMemo, useRef } from 'react'
+import { DesktopDialog } from 'nitro-ui-desktop'
+import { TapGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer'
 
 export function ImportBar() {
   const ref = useRef<ViewRef | null>(null)
+  const gestures = useMemo(() => {
+    const tap = new TapGestureRecognizer()
+    tap.onTap = async () => {
+      if (!ref.current) return
+      const result = await DesktopDialog.showOpenDialog({ parentView: ref.current })
+      if (!result.canceled) console.log(result.paths)
+    }
+    return [tap]
+  }, [])
+
   return (
-    <View ref={ref} layout={{ flexDirection: 'row', padding: 12 }}>
-      <Button
-        title="Import…"
-        onPress={async () => {
-          const result = await DesktopDialog.showOpenDialog({ parentView: ref.current ?? undefined })
-          if (!result.canceled) console.log(result.paths)
-        }}
-      />
+    <View ref={ref} gestureRecognizers={gestures} layout={{ padding: 12 }}>
+      <Text>Import…</Text>
     </View>
   )
 }
 ```
 
-Without `parentWindow` or `parentView`:
+Windows shows one dialog at a time. `parentWindow` takes precedence over `parentView`. A closed parent or a view outside a window rejects the request. Closing the parent while a dialog is queued cancels it before it appears.
 
-- Open and save panels open as their own window. They don't block the app.
-- Message boxes are app-modal: JavaScript doesn't run and the rest of the app doesn't respond until the alert closes.
-
-Closing a window ends its sheet. An open or save panel resolves as canceled, and a message box resolves with `buttonIndex: -1`.
+Without a parent, Windows opens an independent dialog. On macOS, open and save panels leave the app usable, while a message box blocks JavaScript and the rest of the app until it closes.
 
 ## On iOS and Android
 
@@ -143,8 +139,8 @@ interface MessageBoxParams extends MessageBoxOptions, DialogParent {}
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `parentWindow` | `DesktopWindow` | Attaches the dialog as a sheet to this window. |
-| `parentView` | `ViewSpec` | Attaches the dialog as a sheet to the window showing this view, such as the main window. |
+| `parentWindow` | `DesktopWindow` | Use this window as the parent. |
+| `parentView` | `ViewSpec` | Use the window showing this view as the parent. |
 
 Without either, the dialog opens on its own. See [Attach to a window](#attach-to-a-window).
 
@@ -163,7 +159,7 @@ type OpenDialogOptions = {
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `title` | `string` | System default | Panel title. |
-| `message` | `string` | None | Text shown at the top of the panel. |
+| `message` | `string` | None | Additional text in the dialog. |
 | `defaultPath` | `string` | Last folder used | Folder the panel opens in. |
 | `canChooseFiles` | `boolean` | `true` | Whether files can be chosen. |
 | `canChooseDirectories` | `boolean` | `false` | Whether folders can be chosen. |
@@ -192,7 +188,7 @@ type SaveDialogOptions = {
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `title` | `string` | System default | Panel title. |
-| `message` | `string` | None | Text shown at the top of the panel. |
+| `message` | `string` | None | Additional text in the dialog. |
 | `defaultPath` | `string` | Last folder used | Folder the panel opens in. |
 | `defaultFileName` | `string` | None | File name filled in. |
 | `filters` | `FileFilter[]` | Any type | Allowed file extensions. |
@@ -218,7 +214,7 @@ type MessageBoxOptions = {
 | `title` | `string` | Required | Bold message text. |
 | `message` | `string` | None | Smaller informative text under the title. |
 | `style` | `MessageBoxStyle` | `'info'` | Alert style. |
-| `buttons` | `string[]` | `['OK']` | Button titles, from right to left. The first is the default button. |
+| `buttons` | `string[]` | `['OK']` | Button titles in index order. The first is the default button. |
 
 ```ts
 type MessageBoxResult = {
