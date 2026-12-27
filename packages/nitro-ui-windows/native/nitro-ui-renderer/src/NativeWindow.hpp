@@ -2,6 +2,7 @@
 
 #include "WinUI.hpp"
 #include <NitroUIRenderer/HandlerOwner.hpp>
+#include <winrt/Windows.System.h>
 #include <atomic>
 
 namespace margelo::nitro::renderer {
@@ -45,6 +46,8 @@ void setWindowMenu(HWND hwnd, const mux::FrameworkElement& bar);
 void updateWindowMenuInsets(HWND hwnd);
 /** The menu slot, if the window has one. A modal sheet disables its controls as a group. */
 mux::Controls::ContentControl windowMenuSlot(const mux::Controls::Grid& host);
+/** Whether WinUI needs this key for the focused menu, before controller listeners or menu shortcuts. */
+bool isMenuNavigationKey(const mux::DependencyObject& source, const mux::Controls::Grid& host, winrt::Windows::System::VirtualKey key);
 
 /** The extra scale used for the window's content and its sheets by the renderer's scale tests. */
 double windowTestScale(const mux::Controls::Grid& host);

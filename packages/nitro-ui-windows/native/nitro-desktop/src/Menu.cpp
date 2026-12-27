@@ -43,16 +43,26 @@ bool inside(mux::DependencyObject child, const mux::DependencyObject& parent) {
   return false;
 }
 
-void activate(const std::shared_ptr<Bar>& bar, size_t index) {
+bool contentFocus(const mux::DependencyObject& element, const controls::Grid& host) {
+  if (!element || !inside(element, host) || renderer::inOverlayLayer(element)) return false;
+  const auto slot = renderer::windowMenuSlot(host);
+  return !slot || !inside(element, slot);
+}
+
+bool activate(const std::shared_ptr<Bar>& bar, size_t index, bool shortcut = false) {
   const auto model = application;
   const auto found = windows.find(bar->hwnd);
-  if (!model || found == windows.end() || found->second != bar) return;
+  if (!model || found == windows.end() || found->second != bar) return false;
   auto host = renderer::windowHost(bar->hwnd);
-  if (!host || renderer::SheetHost::topLayer(host)) return;
-  auto focus = bar->focus.get();
-  if (focus && !inside(focus, host)) focus = nullptr;
+  if (!host || renderer::SheetHost::topLayer(host)) return false;
+  auto focus = focused(host);
+  // Keyboard commands can arrive before GotFocus. A menu click may already have moved focus into the flyout.
+  if (!contentFocus(focus, host)) focus = bar->focus.get();
+  if (focus && !contentFocus(focus, host)) focus = nullptr;
+  if (shortcut && editing(model->items[index].role) && (!focus || !focus.try_as<controls::TextBox>())) return false;
   // The callback can replace the entire menu or close the window.
   model->invoke(index, bar->hwnd, focus);
+  return true;
 }
 
 template <class Control>
@@ -115,15 +125,15 @@ bool matches(const Accelerator& key, UINT vk, UINT modifiers) {
   return plus != -1 && LOBYTE(plus) == vk && (key.modifiers | extra) == modifiers;
 }
 
-bool dispatch(const std::shared_ptr<Bar>& bar, const std::vector<size_t>& indices, UINT vk, UINT modifiers) {
+bool dispatch(const std::shared_ptr<Bar>& bar, const std::vector<size_t>& indices, UINT vk, UINT modifiers, bool repeat = false) {
   for (const auto index : indices) {
     const auto& item = application->items[index];
     if (!item.enabled) continue;
     if (item.type == Type::SUBMENU) {
-      if (dispatch(bar, item.children, vk, modifiers)) return true;
+      if (dispatch(bar, item.children, vk, modifiers, repeat)) return true;
     } else if (item.key && matches(*item.key, vk, modifiers)) {
-      activate(bar, index);
-      return true;
+      if (repeat && item.role != MenuItemRole::NONE && !editing(item.role)) return true;
+      return activate(bar, index, true);
     }
   }
   return false;
@@ -134,16 +144,17 @@ void handleKey(const std::shared_ptr<Bar>& bar, const mux::Input::KeyRoutedEvent
   auto host = renderer::windowHost(bar->hwnd);
   if (!host || renderer::SheetHost::topLayer(host)) return;
   const auto source = args.OriginalSource().try_as<mux::DependencyObject>();
-  if (source && renderer::inOverlayLayer(source)) return;
+  if (source && (renderer::inOverlayLayer(source) || renderer::isMenuNavigationKey(source, host, args.Key()))) return;
   const auto down = [](int key) { return (GetKeyState(key) & 0x8000) != 0; };
   if (down(VK_RMENU) && down(VK_LCONTROL) && !down(VK_RCONTROL) && !down(VK_LMENU) && renderer::HybridWindow::layoutHasAltGr()) return;
   const UINT modifiers = (down(VK_CONTROL) ? MOD_CONTROL : 0) | (down(VK_MENU) ? MOD_ALT : 0) |
                          (down(VK_SHIFT) ? MOD_SHIFT : 0) | (down(VK_LWIN) || down(VK_RWIN) ? MOD_WIN : 0);
-  if (!(modifiers & (MOD_CONTROL | MOD_ALT | MOD_WIN))) {
+  const auto vk = static_cast<UINT>(args.Key());
+  if (!(modifiers & (MOD_CONTROL | MOD_ALT | MOD_WIN)) && (vk < VK_F1 || vk > VK_F20)) {
     auto target = focused(host);
     if (target && (target.try_as<controls::TextBox>() || target.try_as<controls::PasswordBox>() || target.try_as<controls::RichEditBox>())) return;
   }
-  if (dispatch(bar, application->roots, static_cast<UINT>(args.Key()), modifiers)) args.Handled(true);
+  if (dispatch(bar, application->roots, vk, modifiers, args.KeyStatus().WasKeyDown)) args.Handled(true);
 }
 
 std::shared_ptr<Bar> build(HWND hwnd, const Model& model) {
@@ -180,16 +191,15 @@ std::shared_ptr<Bar> build(HWND hwnd, const Model& model) {
   }
   const auto host = renderer::windowHost(hwnd);
   if (!host) return nullptr;
-  auto rememberFocus = [weak = std::weak_ptr(bar), hwnd] {
-    if (auto current = weak.lock()) {
-      auto target = focused(renderer::windowHost(hwnd));
-      if (target && !inside(target, current->panel) && !renderer::inOverlayLayer(target)) current->focus = winrt::make_weak(target);
-    }
-  };
-  rememberFocus();
-  bar->gotFocus = host.GotFocus(winrt::auto_revoke, [rememberFocus](auto&&, auto&&) {
+  const auto previous = windows.find(hwnd);
+  if (previous != windows.end() && previous->second) bar->focus = previous->second->focus;
+  if (auto target = focused(host); contentFocus(target, host)) bar->focus = winrt::make_weak(target);
+  bar->gotFocus = host.GotFocus(winrt::auto_revoke, [weak = std::weak_ptr(bar)](auto&&, const mux::RoutedEventArgs& args) {
     try {
-      rememberFocus();
+      if (auto current = weak.lock()) {
+        auto target = args.OriginalSource().try_as<mux::DependencyObject>();
+        if (contentFocus(target, renderer::windowHost(current->hwnd))) current->focus = winrt::make_weak(target);
+      }
     } catch (...) {
       GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
     }

@@ -79,6 +79,9 @@ void track(uint64_t id) {
   if (IsWindow(hwnd)) PostMessageW(hwnd, WM_NULL, 0, 0);
   if (!current || current->serial != id) return;
   auto selection = std::move(current);
+  if (!command && hwnd != selection->target && GetForegroundWindow() == hwnd) {
+    SendMessageW(hwnd, trayMenuCancelled, 0, 0);
+  }
   if (command && command <= selection->model->items.size()) {
     selection->model->invoke(command - 1, selection->target, selection->focus.get());
   }

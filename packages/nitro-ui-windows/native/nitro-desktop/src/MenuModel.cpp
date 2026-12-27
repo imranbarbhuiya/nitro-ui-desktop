@@ -6,14 +6,30 @@
 #undef DELETE
 
 namespace margelo::nitro::desktop::menu {
-namespace {
-
 using Role = MenuItemRole;
 using Type = MenuItemType;
 
 bool editing(Role role) {
   return role == Role::UNDO || role == Role::REDO || role == Role::CUT || role == Role::COPY ||
          role == Role::PASTE || role == Role::DELETE || role == Role::SELECTALL;
+}
+
+namespace {
+
+std::string shortcutLabel(const Accelerator& key, const std::string& shortcut) {
+  std::string text;
+  if (key.modifiers & MOD_CONTROL) text += "Ctrl+";
+  if (key.modifiers & MOD_ALT) text += "Alt+";
+  if (key.modifiers & MOD_SHIFT) text += "Shift+";
+  if (key.modifiers & MOD_WIN) text += "Win+";
+  if (!key.key) return text + "+";
+  if (key.key >= 'A' && key.key <= 'Z') return text + static_cast<char>(key.key);
+  if (key.key >= VK_F1 && key.key <= VK_F20) return text + "F" + std::to_string(key.key - VK_F1 + 1);
+  wchar_t name[64];
+  const auto scan = MapVirtualKeyW(key.key, MAPVK_VK_TO_VSC_EX);
+  const auto code = ((scan & 0xff) << 16) | ((scan & 0xff00) ? 1 << 24 : 0);
+  if (scan && GetKeyNameTextW(code, name, 64) > 0) return text + winrt::to_string(name);
+  return shortcut;
 }
 
 Item makeItem(const std::string& id, Type type, Role role, const std::optional<std::string>& label = {},
@@ -49,22 +65,6 @@ void insertEdit(Model& model) {
 
 void validateLabel(const std::string& label) {
   if (label.find('\0') != std::string::npos) throw std::invalid_argument("Invalid menu label.");
-}
-
-std::string shortcutLabel(const Accelerator& key, const std::string& shortcut) {
-  std::string text;
-  if (key.modifiers & MOD_CONTROL) text += "Ctrl+";
-  if (key.modifiers & MOD_ALT) text += "Alt+";
-  if (key.modifiers & MOD_SHIFT) text += "Shift+";
-  if (key.modifiers & MOD_WIN) text += "Win+";
-  if (!key.key) return text + "+";
-  if (key.key >= 'A' && key.key <= 'Z') return text + static_cast<char>(key.key);
-  if (key.key >= VK_F1 && key.key <= VK_F20) return text + "F" + std::to_string(key.key - VK_F1 + 1);
-  wchar_t name[64];
-  const auto scan = MapVirtualKeyW(key.key, MAPVK_VK_TO_VSC_EX);
-  const auto code = ((scan & 0xff) << 16) | ((scan & 0xff00) ? 1 << 24 : 0);
-  if (scan && GetKeyNameTextW(code, name, 64) > 0) return text + winrt::to_string(name);
-  return shortcut;
 }
 
 std::shared_ptr<Model> make(const std::vector<FlatMenuItem>& items, const HybridDesktopMenu::OnClick& onClick, bool mergeEdit) {

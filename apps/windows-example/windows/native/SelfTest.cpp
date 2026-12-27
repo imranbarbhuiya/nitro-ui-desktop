@@ -17362,7 +17362,7 @@ private:
     if (!bar || bar.Items().Size() != 2) return false;
     const auto file = bar.Items().GetAt(0);
     const auto edit = bar.Items().GetAt(1);
-    if (file.Title() != L"File" || file.Items().Size() != 4 || edit.Title() != L"Edit" || !edit.Items().Size()) return false;
+    if (file.Title() != L"File" || file.Items().Size() != 5 || edit.Title() != L"Edit" || !edit.Items().Size()) return false;
     const auto undo = edit.Items().GetAt(0).try_as<controls::MenuFlyoutItem>();
     const auto save = file.Items().GetAt(0).try_as<controls::MenuFlyoutItem>();
     return undo && undo.Text() == L"Undo" && undo.KeyboardAcceleratorTextOverride() == L"Ctrl+Z" &&
@@ -17412,7 +17412,7 @@ private:
       const bool focused = field.Focus(mux::FocusState::Programmatic);
       field.Select(0, 0);
       record("desktop menu: Select All acts only on the focused window's text field",
-             focused && dispatch(main, "Ctrl+A") && field.SelectionLength() == 0 &&
+             focused && !dispatch(main, "Ctrl+A") && field.SelectionLength() == 0 &&
                  dispatch(child, "Ctrl+A") && field.SelectedText() == L"edit target", "");
       const auto site = inputSite(child);
       const auto finish = [this, done, main, child, dispatch, host, field](bool handled) {
@@ -17427,19 +17427,46 @@ private:
         };
         record("desktop menu: replacement removes the old command and can omit Edit and the default quit shortcut",
                replace.empty() && replaced(main) && replaced(child) && probeNumber("desktopMenu.quits") == 1, replace);
-        const auto reset = actInJs("desktopMenuReset", {});
-        waitUntil([main, child] {
-          return desktopMenuLayout(main, false) && desktopMenuLayout(child, false);
-        }, [this, done, reset](bool restored) {
-          const auto cleanup = actInJs("desktopMenuCleanup", {});
-          record("desktop menu: reset restores the full content area in both windows",
-                 reset.empty() && restored && cleanup.empty(), reset + waited(restored) + cleanup);
-          done();
-        });
+        checkDesktopMenuFocus(main, child, done);
       };
-      if (site) pressWithControl(site, 'S', [] { return probeNumber("desktopMenu.clicks") == 3; }, finish);
-      else finish(false);
+      if (!site) return finish(false);
+      postKey(site, VK_F5);
+      waitUntil([] { return probeNumber("desktopMenu.refreshes") == 1; }, [this, site, finish](bool refreshed) {
+        record("desktop menu: function keys reach commands while typing", refreshed, waited(refreshed));
+        pressWithControl(site, 'S', [] { return probeNumber("desktopMenu.clicks") == 3; }, finish);
+      });
     });
+  }
+
+  void checkDesktopMenuFocus(HWND main, HWND child, Done done) {
+    namespace mux = winrt::Microsoft::UI::Xaml;
+    namespace renderer = margelo::nitro::renderer;
+    const auto host = renderer::windowHost(main);
+    if (host) host.UpdateLayout();
+    const auto slot = renderer::windowMenuSlot(host);
+    const auto panel = slot && slot.Content() ? slot.Content().try_as<mux::Controls::StackPanel>() : nullptr;
+    const auto help = panel && panel.Children().Size() == 2 ? panel.Children().GetAt(1).try_as<mux::Controls::Button>() : nullptr;
+    const auto site = inputSite(main);
+    const double before = probeNumber("keys.commandK");
+    const auto finish = [this, done, main, child, help, before](bool handled) {
+      const bool focused = help && help.FocusState() != mux::FocusState::Unfocused;
+      record("desktop menu: Ctrl+K reaches the main controller with the Help button focused", handled && focused,
+             format("menu focus %d, Ctrl+K %.0f -> %.0f", focused, before, probeNumber("keys.commandK")));
+      const auto reset = actInJs("desktopMenuReset", {});
+      waitUntil([main, child] {
+        return desktopMenuLayout(main, false) && desktopMenuLayout(child, false);
+      }, [this, done, reset](bool restored) {
+        const auto cleanup = actInJs("desktopMenuCleanup", {});
+        record("desktop menu: reset restores the full content area in both windows",
+               reset.empty() && restored && cleanup.empty(), reset + waited(restored) + cleanup);
+        done();
+      });
+    };
+    if (site && help && help.Focus(mux::FocusState::Keyboard)) {
+      pressWithControl(site, 'K', [before] { return probeNumber("keys.commandK") == before + 1; }, finish);
+    } else {
+      finish(false);
+    }
   }
 
   static HWND trayReceiver() {

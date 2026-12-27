@@ -6,6 +6,7 @@
 namespace margelo::nitro::desktop::menu {
 
 struct Model;
+inline constexpr UINT trayMenuCancelled = WM_APP + 2;
 std::shared_ptr<Model> make(const std::vector<FlatMenuItem>& items, const HybridDesktopMenu::OnClick& onClick, bool mergeEdit = false);
 void popup(const std::shared_ptr<Model>& model, HWND owner, POINT screenPoint);
 void dismiss(const std::shared_ptr<Model>& model);

@@ -33,6 +33,6 @@ struct Model {
 HWND activeWindow();
 void closePopup(HWND owner = nullptr);
 void validateLabel(const std::string& label);
-std::string shortcutLabel(const Accelerator& key, const std::string& shortcut);
+bool editing(MenuItemRole role);
 
 } // namespace margelo::nitro::desktop::menu

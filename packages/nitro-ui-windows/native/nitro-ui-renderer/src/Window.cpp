@@ -171,6 +171,35 @@ mux::Controls::ContentControl windowMenuSlot(const mux::Controls::Grid& host) {
   return nullptr;
 }
 
+bool isMenuNavigationKey(const mux::DependencyObject& source, const mux::Controls::Grid& host, winrt::Windows::System::VirtualKey key) {
+  using winrt::Windows::System::VirtualKey;
+  switch (key) {
+    case VirtualKey::Left:
+    case VirtualKey::Right:
+    case VirtualKey::Up:
+    case VirtualKey::Down:
+    case VirtualKey::Home:
+    case VirtualKey::End:
+    case VirtualKey::PageUp:
+    case VirtualKey::PageDown:
+    case VirtualKey::Enter:
+    case VirtualKey::Space:
+    case VirtualKey::Escape:
+    case VirtualKey::Tab:
+      break;
+    default:
+      return false;
+  }
+  // Shift+Tab still navigates. Ctrl, Alt and the Windows keys can turn a navigation key into a shortcut.
+  if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0 || GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0) return false;
+  const auto slot = windowMenuSlot(host);
+  if (!slot) return false;
+  for (auto node = source; node != nullptr && node != host; node = media::VisualTreeHelper::GetParent(node)) {
+    if (node == slot) return true;
+  }
+  return false;
+}
+
 void updateWindowMenuInsets(HWND hwnd) {
   const auto native = findWindow(hwnd);
   if (!native || !native->menuSlot) return;
@@ -390,12 +419,7 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
       if (source != nullptr && inOverlayLayer(source)) {
         return;
       }
-      // Let WinUI navigate a focused menu even when the app listens for arrows or Escape.
-      if (native->menuSlot) {
-        for (auto node = source; node != nullptr; node = media::VisualTreeHelper::GetParent(node)) {
-          if (node == native->menuSlot) return;
-        }
-      }
+      if (native->menuSlot && isMenuNavigationKey(source, native->host, args.Key())) return;
       const auto name = keyName(args.Key());
       const uint8_t modifiers = keyModifiers();
       if (name.empty()) {

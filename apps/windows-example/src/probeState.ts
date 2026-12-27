@@ -4,7 +4,7 @@
  */
 export const probeState = {
   desktop: { id: '', triggers: 0, shell: '', second: '', files: '', urls: '' },
-  desktopMenu: { clicks: 0, quits: 0, last: '' },
+  desktopMenu: { clicks: 0, quits: 0, refreshes: 0, last: '' },
   desktopPopup: { buttons: '', commands: 0 },
   desktopWindow: {
     mounts: 0, unmounts: 0, updated: false, vetoes: 0, quitRequests: 0, closed: '',

@@ -113,24 +113,25 @@ struct DesktopTrayState {
 
   void restore() {
     KillTimer(data.hWnd, retryTimer);
-    if (publish()) return;
+    if (publish()) {
+      retries = 0;
+      return;
+    }
     // Explorer's notification area may not yet be accepting icons after a restart.
     if (retries++ < 5 && SetTimer(data.hWnd, retryTimer, 1000, nullptr)) return;
+    retries = 0;
     std::fprintf(stderr, "DesktopTray: could not restore the notification area icon after the taskbar changed.\n");
   }
 
-  void update(NOTIFYICONDATAW replacement) {
-    if (!Shell_NotifyIconW(NIM_MODIFY, &replacement)) {
-      throw std::runtime_error("DesktopTray: could not update the notification area icon.");
-    }
-    data = replacement;
+  void update() {
+    // Keep the latest icon and tooltip while Explorer is down. A pending retry or TaskbarCreated publishes both.
+    if (retries == 0 && !Shell_NotifyIconW(NIM_MODIFY, &data)) restore();
   }
 
   void setIcon(Icon replacement) {
-    auto next = data;
-    next.hIcon = replacement.get();
-    update(next);
     icon = std::move(replacement);
+    data.hIcon = icon.get();
+    update();
   }
 
   void setMenu(std::shared_ptr<menu::Model> next) {
@@ -178,9 +179,9 @@ LRESULT CALLBACK receive(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
       state->restore();
       return 0;
     }
-    if (message == WM_EXITMENULOOP) {
-      // Return keyboard focus to the notification area, including when Escape dismissed the menu.
-      Shell_NotifyIconW(NIM_SETFOCUS, &state->data);
+    if (message == menu::trayMenuCancelled) {
+      // A click outside the menu may have already moved focus to another app.
+      if (GetForegroundWindow() == hwnd) Shell_NotifyIconW(NIM_SETFOCUS, &state->data);
       return 0;
     }
     if (message == trayClick) {
@@ -272,9 +273,8 @@ std::string HybridDesktopTray::getTooltip() {
 }
 void HybridDesktopTray::setTooltip(const std::string& tooltip) {
   if (const auto state = active()) {
-    auto next = state->data;
-    copyTooltip(next, tooltip);
-    state->update(next);
+    copyTooltip(state->data, tooltip);
+    state->update();
   }
 }
 

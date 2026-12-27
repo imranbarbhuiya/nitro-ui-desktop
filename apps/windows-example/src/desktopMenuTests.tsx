@@ -28,6 +28,7 @@ export const desktopMenuActions = {
         { id: 'menu-item-1', label: 'Export', enabled: false, submenu: [{ label: 'PDF', shortcut: 'Ctrl+E', onClick: () => clicked('pdf') }] },
         { id: 'divider', type: 'separator' },
         { role: 'quit', onClick: () => clicked('quit') },
+        { label: 'Refresh', shortcut: 'F5', onClick: () => { state.refreshes++ } },
       ],
     }])
     // The second window must pick up an already installed menu.
@@ -46,6 +47,7 @@ export const desktopMenuActions = {
   desktopMenuReplace() {
     DesktopMenu.setApplicationMenu([
       { label: 'File', submenu: [{ role: 'quit', shortcut: '' }] },
+      { label: 'Help', onClick: () => clicked('help') },
     ], { mergeDefaultEditMenu: false })
     check(!DesktopMenu.updateMenuItem('save', { enabled: true }), 'updated a replaced item')
   },

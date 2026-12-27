@@ -129,7 +129,7 @@ An empty `shortcut` removes the role's default shortcut.
 
 An unknown key makes `setApplicationMenu`, `showContextMenu`, `setDockMenu`, and `DesktopTray.setMenu` throw, for example `Unknown key 'foo' in accelerator 'Cmd+Foo'.`
 
-Menu shortcuts work while your app is active. On Windows only the application menu handles shortcuts. Context and tray menus display them as hints. For shortcuts that work while another app is in front, use [Global shortcuts](shortcuts.md).
+Menu shortcuts work while your app is active. On Windows only the application menu handles shortcuts. Opening a modal sheet disables the menu bar and its shortcuts in that window. Context and tray menus display shortcuts as hints. For shortcuts that work while another app is in front, use [Global shortcuts](shortcuts.md).
 
 ## Update items
 
