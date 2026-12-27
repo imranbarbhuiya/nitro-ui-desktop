@@ -17500,6 +17500,21 @@ private:
     });
   }
 
+  static std::string interactionDetails(HWND child) {
+    auto detail = " phase=" + probeString("desktopInteraction.phase");
+    if (const auto host = margelo::nitro::renderer::windowHost(child)) {
+      findXaml<InteractionElement>(host, [&detail](const auto& element) {
+        if (element.IsTabStop() || !interactionTip(element).empty() || element.template try_as<winrt::NitroWin::NitroPanel>()) {
+          detail += " tip=" + winrt::to_string(interactionTip(element)) +
+                    format(" tab=%d loaded=%d size=%.1fx%.1f", element.IsTabStop(), element.IsLoaded(),
+                           element.ActualWidth(), element.ActualHeight());
+        }
+        return false;
+      });
+    } else detail += " missing window host";
+    return detail;
+  }
+
   static bool interactionCursor(const InteractionElement& element, CursorShape shape) {
     const auto cursor = element.as<winrt::Microsoft::UI::Xaml::IUIElementProtected>().ProtectedCursor();
     if (!cursor) return false;
@@ -17550,13 +17565,14 @@ private:
       record("desktop interaction: close the child window", cleanup.empty() && !desktopTestWindow(L"Nitro interaction test"), cleanup);
       done();
     };
-    waitUntil([child] { return probeString("desktopInteraction.phase") == "initial" && interactionElement(child, L"initial"); },
+    waitUntil([child] { return probeString("desktopInteraction.phase") == "initial" && interactionElement(child, L"initial") &&
+                               interactionElement(child, L"drop target"); },
               [this, child, error, finish](bool mounted) {
       const auto view = interactionElement(child, L"initial");
       const bool ready = error.empty() && mounted && view && inputSite(child);
       record("desktop interaction: the hook installs the cursor, tooltip, focus options and both drag directions",
              ready && view.IsTabStop() && !view.UseSystemFocusVisuals() && view.CanDrag() && view.AllowDrop() &&
-                 interactionCursor(view, CursorShape::Cross), error + waited(mounted));
+                 interactionCursor(view, CursorShape::Cross), error + waited(mounted) + interactionDetails(child));
       if (!ready) return finish();
       const auto focus = actInJs("desktopInteractionFocus", {});
       waitUntil([] { return probeBool("desktopInteraction.focused"); }, [this, child, view, finish, focus](bool focused) {
@@ -17702,22 +17718,9 @@ private:
     },
               [this, child, original, moved, finish](bool ready) {
       const auto sibling = interactionElement(child, L"moved");
-      std::string detail = moved + waited(ready);
-      if (!sibling) {
-        detail += " phase=" + probeString("desktopInteraction.phase");
-        if (const auto host = margelo::nitro::renderer::windowHost(child)) {
-          findXaml<InteractionElement>(host, [&detail](const auto& element) {
-            if (element.IsTabStop() || !interactionTip(element).empty()) {
-              detail += " tip=" + winrt::to_string(interactionTip(element)) +
-                        format(" loaded=%d size=%.1fx%.1f", element.IsLoaded(), element.ActualWidth(), element.ActualHeight());
-            }
-            return false;
-          });
-        }
-      }
       record("desktop interaction: moving the ref detaches the original view and attaches to the sibling",
              ready && moved.empty() && sibling && sibling != original && interactionTip(original).empty() && !original.IsTabStop() &&
-                 interactionCursor(sibling, CursorShape::Cross), detail);
+                 interactionCursor(sibling, CursorShape::Cross), moved + waited(ready) + interactionDetails(child));
       if (!sibling) return finish();
       const auto replace = [this, sibling, finish] {
         const auto error = actInJs("desktopInteractionReplace", {});
