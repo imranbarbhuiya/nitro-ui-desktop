@@ -3,6 +3,7 @@
 #include <NitroDesktop/HybridDesktopNotifications.hpp>
 #include <objbase.h>
 #include <winrt/Microsoft.Windows.AppNotifications.Builder.h>
+#include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.Security.Cryptography.h>
 #include <atomic>
 #include <cstdio>
@@ -66,24 +67,39 @@ AppNotification build(const NotificationOptions& options, const std::string& id)
   if (options.actions && options.actions->size() > 5) {
     throw std::invalid_argument("DesktopNotifications.show: Windows supports at most five actions.");
   }
-  const auto prefix = encode(id) + L".";
-  AppNotificationBuilder builder;
-  builder.SetGroup(group).SetTag(tag(id)).MuteAudio();
-  builder.AddArgument(L"nitro", prefix + encode("default"));
-  builder.AddText(winrt::to_hstring(options.title));
-  if (options.subtitle) builder.AddText(winrt::to_hstring(*options.subtitle));
-  if (options.body) builder.AddText(winrt::to_hstring(*options.body));
-  if (options.actions) {
+  // Use XML nodes for text and attributes so arbitrary labels are escaped exactly once.
+  winrt::Windows::Data::Xml::Dom::XmlDocument xml;
+  xml.LoadXml(L"<toast><visual><binding template='ToastGeneric'/></visual><audio silent='true'/></toast>");
+  const auto toast = xml.DocumentElement();
+  const auto prefix = L"nitro=" + encode(id) + L".";
+  toast.SetAttribute(L"launch", prefix + encode("default"));
+  const auto binding = xml.SelectSingleNode(L"/toast/visual/binding");
+  const auto addText = [&](const std::string& value) {
+    const auto text = xml.CreateElement(L"text");
+    text.AppendChild(xml.CreateTextNode(winrt::to_hstring(value)));
+    binding.AppendChild(text);
+  };
+  addText(options.title);
+  if (options.subtitle) addText(*options.subtitle);
+  if (options.body) addText(*options.body);
+  if (options.actions && !options.actions->empty()) {
+    const auto actions = xml.CreateElement(L"actions");
+    toast.AppendChild(actions);
     for (const auto& action : *options.actions) {
-      AppNotificationButton button(winrt::to_hstring(action.title));
-      button.AddArgument(L"nitro", prefix + encode(action.id));
+      const auto button = xml.CreateElement(L"action");
+      button.SetAttribute(L"content", winrt::to_hstring(action.title));
+      button.SetAttribute(L"arguments", prefix + encode(action.id));
       if (action.destructive.value_or(false) && AppNotificationButton::IsButtonStyleSupported()) {
-        button.SetButtonStyle(AppNotificationButtonStyle::Critical);
+        toast.SetAttribute(L"useButtonStyle", L"true");
+        button.SetAttribute(L"hint-buttonStyle", L"Critical");
       }
-      builder.AddButton(button);
+      actions.AppendChild(button);
     }
   }
-  return builder.BuildNotification();
+  AppNotification notification(xml.GetXml());
+  notification.Group(group);
+  notification.Tag(tag(id));
+  return notification;
 }
 
 bool dispatch(std::wstring_view argument, bool activate) {
