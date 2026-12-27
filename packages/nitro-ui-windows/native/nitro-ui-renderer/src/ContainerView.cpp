@@ -521,7 +521,7 @@ void HybridContainerView::installShadowContent() {
   // So do the children, which only a shadow set after they were added has to move: React sets the props of a view
   // before it adds its children. A focused descendant gets its focus back.
   const auto root = outer.XamlRoot();
-  const auto focused = root == nullptr ? nullptr : mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::Controls::Control>();
+  const auto focused = root == nullptr ? nullptr : mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::UIElement>();
   bool focusInside = false;
   for (mux::DependencyObject node = focused; node != nullptr; node = media::VisualTreeHelper::GetParent(node)) {
     if (node == outer) {

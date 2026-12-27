@@ -284,6 +284,7 @@ void app::observeLifecycle() {
   taskbarCreated = RegisterWindowMessageW(L"TaskbarButtonCreated");
   if (!taskbarCreated) std::fprintf(stderr, "DesktopApp: taskbar notifications unavailable (Windows error %lu).\n", GetLastError());
   windows::addRuntimeTeardownHook([] {
+    app::detachViewAttachments();
     dialogs::teardown();
     notifications::teardown();
     menu::teardown();

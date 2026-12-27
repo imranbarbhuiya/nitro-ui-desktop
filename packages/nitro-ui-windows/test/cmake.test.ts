@@ -80,7 +80,8 @@ describe('cmakeLists', () => {
       expect(built.includes('nitro-desktop/src/App.cpp')).toBe(optional.includes(desktop))
       expect(built.includes('nitro-desktop/src/DesktopWindow.cpp')).toBe(optional.includes(desktop))
       expect(built.includes('nitro-desktop/src/WindowGeometry.cpp')).toBe(optional.includes(desktop))
-      for (const source of ['Dialog', 'Menu', 'MenuModel', 'MenuRoles', 'Notifications', 'PopupMenu', 'Tray']) {
+      for (const source of ['AttachmentDrag', 'AttachmentFocus', 'AttachmentPointer', 'Dialog', 'Menu', 'MenuModel',
+        'MenuRoles', 'Notifications', 'PopupMenu', 'Tray', 'ViewAttachment']) {
         expect(built.includes(`nitro-desktop/src/${source}.cpp`)).toBe(optional.includes(desktop))
       }
       expect(built.includes('NITRO_WINDOWS_DESKTOP')).toBe(optional.includes(desktop))

@@ -26,7 +26,9 @@ Install the matching release of `nitro-ui-desktop` and run `bunx nitro-ui-window
 
 `DesktopDialog` opens Windows file and folder pickers, save dialogs and message boxes. `DesktopNotifications` sends local app notifications with up to five actions. Run without elevation and check `getPermissionStatus()` before sending. See [desktop API coverage](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md) for platform differences.
 
-`isDesktopSupported()` returns `true` on Windows. The Dock badge and bounce methods use the taskbar. Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, view interactions and AppKit controls.
+[`useDesktopInteraction`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/interactions.md) adds hover, cursors, tooltips, right and middle clicks, keyboard focus and drag and drop to a view. Use `attachDesktopInteraction()` outside React. For outgoing file drags, pass absolute paths to existing files or folders on local drives.
+
+`isDesktopSupported()` returns `true` on Windows. The Dock badge and bounce methods use the taskbar. Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, the `'copy'` cursor and AppKit controls.
 
 ## Requirements
 

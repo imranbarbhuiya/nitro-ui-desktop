@@ -2,9 +2,9 @@
 
 `nitro-ui-desktop` adds native windows, menus, tray icons and system integrations to NitroUI apps.
 
-macOS and Windows support [app and system calls](app.md), the [shell](shell.md), the [system clipboard](clipboard.md), [global shortcuts](shortcuts.md), [multiple windows](windows.md), [menus](menus.md), [tray icons](tray.md), [dialogs](dialogs.md) and [local notifications](notifications.md). The Dock badge and bounce methods use the taskbar on Windows.
+macOS and Windows support [app and system calls](app.md), the [shell](shell.md), the [system clipboard](clipboard.md), [global shortcuts](shortcuts.md), [multiple windows](windows.md), [menus](menus.md), [tray icons](tray.md), [dialogs](dialogs.md), [local notifications](notifications.md) and [view interactions](interactions.md). The Dock badge and bounce methods use the taskbar on Windows.
 
-Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, view interactions and AppKit controls. Calling those APIs on Windows throws.
+Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, the `'copy'` cursor and AppKit controls. Calling those APIs on Windows throws.
 
 On macOS, these APIs call AppKit synchronously on the main thread. Calls that wait for the user or the system return a `Promise`.
 

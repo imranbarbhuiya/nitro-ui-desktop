@@ -69,11 +69,11 @@ struct DragRegion {
   mux::UIElement::PointerPressed_revoker pressed;
 
   explicit DragRegion(const std::shared_ptr<renderer::WinView>& target) : view(target) {
-    target->addDragRegion();
+    target->retainHitTestSurface();
   }
   ~DragRegion() {
     try {
-      if (const auto target = view.lock()) target->removeDragRegion();
+      if (const auto target = view.lock()) target->releaseHitTestSurface();
     } catch (...) {
       GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
     }

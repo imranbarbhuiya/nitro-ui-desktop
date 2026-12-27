@@ -50,6 +50,21 @@ void markListContent(const controls::Canvas& content) {
   content.Tag(winrt::box_value(winrt::hstring(kListContentTag)));
 }
 
+void focusScrollerOnPress(const controls::ScrollViewer& viewer, const mux::Input::PointerRoutedEventArgs& args) {
+  if (args.Handled()) return;
+  const auto root = viewer.XamlRoot();
+  if (!root) return;
+  // A desktop view can take focus without handling the press, so ancestor gestures still see it.
+  // Only keep focus on the pressed branch. Clicking elsewhere should focus the scroller again.
+  if (const auto focused = mux::Input::FocusManager::GetFocusedElement(root)) {
+    for (auto node = args.OriginalSource().try_as<mux::DependencyObject>(); node && node != viewer;
+         node = mux::Media::VisualTreeHelper::GetParent(node)) {
+      if (node == focused) return;
+    }
+  }
+  viewer.Focus(mux::FocusState::Pointer);
+}
+
 void followDescendants(const mux::DependencyObject& element) {
   const int32_t count = mux::Media::VisualTreeHelper::GetChildrenCount(element);
   for (int32_t index = 0; index < count; ++index) {
@@ -155,14 +170,9 @@ void HybridScrollView::attachHandlers() {
       self->viewChanged();
     }
   });
-  // A click on the scroll view (not on a control or a tappable view inside it, which handle the press themselves) gives
-  // it keyboard focus, as a browser's scrollable area does. Pointer focus draws no focus rectangle.
   handlers->pressed = _native->scroller.PointerPressed(winrt::auto_revoke, [weak](auto&&, mux::Input::PointerRoutedEventArgs const& args) {
-    if (args.Handled()) {
-      return;
-    }
     if (auto self = weak.lock()) {
-      self->native().scroller.Focus(mux::FocusState::Pointer);
+      focusScrollerOnPress(self->native().scroller, args);
     }
   });
   _native->extension = std::move(handlers);

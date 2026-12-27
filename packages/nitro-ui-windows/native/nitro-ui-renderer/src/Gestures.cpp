@@ -394,7 +394,9 @@ void GestureTracker::pressed(WinView& view, const input::PointerRoutedEventArgs&
 void GestureTracker::moved(WinView& view, const input::PointerRoutedEventArgs& args) {
   auto& tracker = *view._native->gestures;
   const auto contact = tracker.contacts.find(args.Pointer().PointerId());
-  if (contact == tracker.contacts.end()) {
+  // WinUI replays cached points to refresh hover, even from another window while we
+  // have capture. Counting one as movement can cancel a tap or begin a pan.
+  if (contact == tracker.contacts.end() || args.IsGenerated()) {
     return;
   }
   const auto point = args.GetCurrentPoint(nullptr);

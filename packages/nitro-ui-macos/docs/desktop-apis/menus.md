@@ -148,7 +148,7 @@ Pass a `view` to measure `x` and `y` in logical points from that view's top-left
 
 On Windows, `showContextMenu` needs an open window. It returns immediately and queues a native menu for the next turn of the UI thread. On macOS it returns when the menu closes. Put the action in `onClick` on both platforms.
 
-On macOS, pair it with `onSecondaryClick` from [interactions](interactions.md) to show a menu when someone right-clicks a view.
+On both platforms, use [`onSecondaryClick`](interactions.md#right-and-middle-clicks) to show a menu when someone right-clicks a view. On macOS, Control-click opens the menu too.
 
 ```tsx
 import { useMemo, useRef } from 'react'

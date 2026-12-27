@@ -6,6 +6,7 @@ import { Appearance, Application, Keyboard, renderRoot, Text, TextInput, View, V
 import { dismissFirstStateStack, presentFirstStateStack } from './FirstStateStack'
 import { checkClipboard, checkDesktop, checkNotifications, checkShell, checkShortcuts, listenForSecondInstance } from './desktopTests'
 import { desktopDialogActions } from './desktopDialogTests'
+import { desktopInteractionActions } from './desktopInteractionTests'
 import { desktopMenuActions } from './desktopMenuTests'
 import { desktopPopupActions } from './desktopPopupTests'
 import { desktopWindowActions } from './desktopWindowTests'
@@ -127,7 +128,7 @@ export function installSelfTestProbe(controller: ViewController): void {
     }
   }
   probeActions.desktop = checkDesktop
-  Object.assign(probeActions, desktopWindowActions, desktopMenuActions, desktopPopupActions, desktopDialogActions)
+  Object.assign(probeActions, desktopWindowActions, desktopMenuActions, desktopPopupActions, desktopDialogActions, desktopInteractionActions)
   probeActions.desktopClipboard = checkClipboard
   probeActions.desktopShortcuts = checkShortcuts
   probeActions.desktopInstance = listenForSecondInstance
