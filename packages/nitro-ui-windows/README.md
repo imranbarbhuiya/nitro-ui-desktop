@@ -103,6 +103,8 @@ The executable's output (`.nitro/windows/logs/<config>.log` with `run`) has mach
 
 ## Ship your app
 
+For apps that use [local notifications](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/notifications.md#windows-activation), prefer MSIX for upgrades. Windows App SDK 2.7.2 keeps the first executable path registered for an unpackaged app ID. Install zip updates at the same path so notification clicks can still open the app. Use a separate `appId` for side-by-side Debug builds.
+
 ```sh
 bunx nitro-ui-windows package                                  # windows/dist/<Name>-<version>-x64.zip
 bunx nitro-ui-windows package --format msix --cert-thumbprint <sha1>   # windows/dist/<Name>-<version>-x64.msix, signed

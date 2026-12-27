@@ -68,7 +68,11 @@ if (isDesktopSupported()) {
 
 ### Windows activation
 
-An unpackaged app registers with Windows through the SDK when it first uses notifications. With `nitro-ui-desktop` installed, `nitro-ui-windows package --format msix` adds the toast activator and its matching COM server to the package manifest. Keep both entries if you customize the manifest so Windows can launch the app when someone clicks a notification.
+An unpackaged app registers with Windows through the SDK when it first uses notifications. Windows App SDK 2.7.2 keeps the first executable path registered for an app ID. If you move the app, clicking a notification while the app is closed can start the old copy or fail to open anything.
+
+For zip builds, install updates in the same folder and keep the same executable name. Give Debug builds a different `appId` if you run them alongside the distributed app.
+
+Use MSIX for upgrades. With `nitro-ui-desktop` installed, `nitro-ui-windows package --format msix` adds the toast activator and its matching COM server to the package manifest. Keep both entries if you customize the manifest so Windows can launch the app when someone clicks a notification.
 
 ## Replace or remove a notification
 
