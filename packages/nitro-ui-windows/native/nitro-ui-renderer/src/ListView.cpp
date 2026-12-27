@@ -418,9 +418,8 @@ void HybridListView::attachHandlers() {
         self->userScrolled();
         // Until it is released: a scroll bar taken to the start goes to the first row (foldAtStart).
         self->_scrollBarHeld = true;
-      } else if (!args.Handled()) {
-        // A click on the list (not on a control or a tappable row) gives it keyboard focus, as a scroll view does.
-        viewer.Focus(mux::FocusState::Pointer);
+      } else {
+        focusScrollerOnPress(viewer, args);
       }
     } catch (...) {
       reportError();

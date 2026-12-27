@@ -46,10 +46,13 @@ struct AttachmentPointer {
   std::weak_ptr<renderer::WinView> view;
   wf::IInspectable pressed{nullptr}, entered{nullptr}, exited{nullptr}, moved{nullptr};
   wf::IInspectable ended{nullptr};
+  mux::FrameworkElement::Unloaded_revoker unloaded;
+  std::optional<int64_t> visibility;
   wf::IInspectable previousTooltip{nullptr};
   bool hasTooltip = false;
   bool hasCursor = false;
   bool hovering = false;
+  wf::Point hoverPoint{};
   uint64_t lastTime = 0;
   wf::Point lastPoint{};
   PointerButton lastButton = PointerButton::LEFT;
@@ -65,6 +68,7 @@ struct AttachmentPointer {
     try {
       auto& native = target->native();
       const auto element = native.element;
+      if (visibility) element.UnregisterPropertyChangedCallback(mux::UIElement::VisibilityProperty(), *visibility);
       if (pressed) element.RemoveHandler(mux::UIElement::PointerPressedEvent(), pressed);
       if (ended) {
         element.RemoveHandler(mux::UIElement::PointerReleasedEvent(), ended);
@@ -141,18 +145,16 @@ void press(ViewAttachmentState& state, const mux::FrameworkElement& element, con
 }
 
 void move(ViewAttachmentState& state, const mux::FrameworkElement& element, const PointerArgs& args) {
-  if (auto listener = state.onPointerMove) {
-    const auto local = args.GetCurrentPoint(element).Position();
-    listener->callSync(local.X, local.Y);
-  }
+  if (!state.onPointerMove && !state.onHoverChange) return;
+  const auto local = args.GetCurrentPoint(element).Position();
+  state.pointerState->hoverPoint = local;
+  if (auto listener = state.onPointerMove) listener->callSync(local.X, local.Y);
 }
 
-void hover(ViewAttachmentState& state, const mux::FrameworkElement& element, const PointerArgs& args, bool entered) {
+void hover(ViewAttachmentState& state, wf::Point local, bool entered) {
   if (std::exchange(state.pointerState->hovering, entered) == entered) return;
-  if (auto listener = state.onHoverChange) {
-    const auto local = args.GetCurrentPoint(element).Position();
-    listener->callSync(entered, local.X, local.Y);
-  }
+  state.pointerState->hoverPoint = local;
+  if (auto listener = state.onHoverChange) listener->callSync(entered, local.X, local.Y);
 }
 
 } // namespace
@@ -184,11 +186,28 @@ void ViewAttachmentState::installPointer() {
   element.AddHandler(mux::UIElement::PointerCanceledEvent(), pointerState->ended, true);
   pointerState->moved = listen(mux::UIElement::PointerMovedEvent(), move);
   pointerState->entered = listen(mux::UIElement::PointerEnteredEvent(), [](auto& state, auto& element, auto& args) {
-    hover(state, element, args, true);
+    hover(state, args.GetCurrentPoint(element).Position(), true);
   });
   pointerState->exited = listen(mux::UIElement::PointerExitedEvent(), [](auto& state, auto& element, auto& args) {
-    hover(state, element, args, false);
+    hover(state, args.GetCurrentPoint(element).Position(), false);
   });
+  // The view can disappear without another pointer sample. Balance a previous enter once,
+  // even when WinUI sends PointerExited as well.
+  const auto clear = [weak = weak_from_this()] {
+    if (const auto state = weak.lock(); state && !state->detached) {
+      state->dragPress = false;
+      try {
+        hover(*state, state->pointerState->hoverPoint, false);
+      } catch (...) {
+        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      }
+    }
+  };
+  pointerState->unloaded = element.Unloaded(winrt::auto_revoke, [clear](auto&&, auto&&) { clear(); });
+  pointerState->visibility = element.RegisterPropertyChangedCallback(mux::UIElement::VisibilityProperty(),
+      [clear](const mux::DependencyObject& sender, auto&&) {
+        if (sender.as<mux::UIElement>().Visibility() != mux::Visibility::Visible) clear();
+      });
 }
 
 void ViewAttachmentState::updateCursor(CursorStyle style) {

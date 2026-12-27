@@ -21,7 +21,7 @@ struct AttachmentFocus {
 
 namespace {
 
-// Keep the character contract of DesktopKeyEvent, including the private-use function keys.
+// Match AppKit's private-use navigation and function keys. Printable keys use the unshifted layout.
 std::string keyCharacter(UINT key) {
   switch (key) {
     case VK_UP: return "\uF700";

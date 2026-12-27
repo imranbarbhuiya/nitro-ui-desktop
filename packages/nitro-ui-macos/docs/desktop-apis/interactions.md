@@ -102,7 +102,7 @@ attachment.current?.focus()
 
 Return `true` from `onKeyDown` to consume a key or `false` to let normal handling continue. On macOS a Command shortcut that matches a menu item goes to the menu first. On Windows the window controller and menu shortcuts get the key before the focused view. A focused child, such as a text input, keeps its own key events.
 
-- `key` is the character for the current keyboard layout without modifiers, such as `'k'` or `' '`. Arrow and function keys give private-use characters. Windows returns an empty string for keys with no character mapping.
+- `key` depends on the keyboard layout. macOS uses [AppKit's `charactersIgnoringModifiers`](https://developer.apple.com/documentation/appkit/nsevent/charactersignoringmodifiers), which preserves Shift. Windows uses the unshifted character. Shift+K gives `'K'` on macOS and `'k'` on Windows. Backspace gives `'\x7f'` on macOS and `'\b'` on Windows. Arrow and function keys give private-use characters. Windows returns an empty string for keys with no character mapping.
 - `code` is platform-specific. macOS reports `NSEvent.keyCode`. Windows reports a scan code with the `0xE000` prefix for extended keys, or `0` when unavailable.
 - On macOS, `meta` is Command and `alt` is Option. On Windows they are the Windows key and Alt. Windows keeps AltGr distinct from Ctrl+Alt in key events.
 
@@ -248,7 +248,7 @@ interface DesktopInteractionOptions {
 | `onDragStart` | `() => void` | None | A drag from `dragSource` started. |
 | `onDragEnd` | `(succeeded) => void` | None | That drag ended. `succeeded` is `true` when it was accepted. |
 
-On macOS, hover and pointer events are reported even when the window is inactive. On Windows the attachment observes mouse and pen events and ignores touch input.
+On macOS, hover and pointer events are reported even when the window is inactive. On Windows, hover, pointer movement and click callbacks track the mouse and pen. A touch can still start a WinUI drag.
 
 ```ts
 class DesktopViewAttachment {
@@ -313,7 +313,7 @@ type DesktopKeyEvent = {
 
 | Field | Description |
 | --- | --- |
-| `key` | The character the key types, ignoring modifiers. Arrow and function keys produce private-use characters. |
+| `key` | The [key character](#keyboard-focus-and-key-events) for this layout and platform. |
 | `code` | The macOS hardware key code or Windows scan code. |
 | `isRepeat` | `true` for repeats while the key is held down. |
 | `shift`, `control`, `alt`, `meta` | Shift, Control, Option or Alt, and Command or the Windows key. |
