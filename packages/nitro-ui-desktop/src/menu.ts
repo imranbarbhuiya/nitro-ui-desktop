@@ -28,12 +28,25 @@ export interface FlattenedMenu {
 export function flattenMenuItems(items: readonly MenuItem[]): FlattenedMenu {
   const flat: FlatMenuItem[] = []
   const callbacks = new Map<string, () => void>()
+  // Callers can choose IDs such as "menu-item-1", including on items visited later.
+  const reserved = new Set<string>()
+  function reserveIds(list: readonly MenuItem[]): void {
+    for (const item of list) {
+      if (item.id) reserved.add(item.id)
+      if (item.submenu) reserveIds(item.submenu)
+    }
+  }
+  reserveIds(items)
   let autoIdCounter = 0
 
   function visit(list: readonly MenuItem[], parentId: string | undefined): void {
     for (const item of list) {
       autoIdCounter += 1
-      const id = item.id !== undefined && item.id !== '' ? item.id : `menu-item-${autoIdCounter}`
+      let id = item.id
+      if (!id) {
+        while (reserved.has(`menu-item-${autoIdCounter}`)) autoIdCounter++
+        id = `menu-item-${autoIdCounter}`
+      }
       let type: MenuItemType
       if (item.type !== undefined) {
         type = item.type

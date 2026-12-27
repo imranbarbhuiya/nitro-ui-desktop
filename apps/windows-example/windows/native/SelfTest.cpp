@@ -17402,22 +17402,43 @@ private:
       record("desktop menu: the re-enabled child command runs and the quit role bypasses onClick but honors the app veto",
              enable.empty() && desktopMenuItems(child, L"Save As", true, false) && dispatch(child, "Ctrl+S") && dispatch(child, "Ctrl+Q") &&
                  probeNumber("desktopMenu.clicks") == 2 && probeNumber("desktopMenu.quits") == 1 && probeString("desktopMenu.last") == "save", enable);
-      const auto replace = actInJs("desktopMenuReplace", {});
-      const auto replaced = [dispatch](HWND hwnd) {
-        const auto bar = desktopMenuBar(hwnd);
-        return bar && bar.Items().Size() == 1 && bar.Items().GetAt(0).Title() == L"File" && !dispatch(hwnd, "Ctrl+S") && !dispatch(hwnd, "Ctrl+Q");
+      // Check focus routing with a real edit control without ever writing to the system clipboard.
+      namespace mux = winrt::Microsoft::UI::Xaml;
+      auto host = margelo::nitro::renderer::windowHost(child);
+      mux::Controls::TextBox field;
+      field.Text(L"edit target");
+      host.Children().Append(field);
+      host.UpdateLayout();
+      const bool focused = field.Focus(mux::FocusState::Programmatic);
+      field.Select(0, 0);
+      record("desktop menu: Select All acts only on the focused window's text field",
+             focused && dispatch(main, "Ctrl+A") && field.SelectionLength() == 0 &&
+                 dispatch(child, "Ctrl+A") && field.SelectedText() == L"edit target", "");
+      const auto site = inputSite(child);
+      const auto finish = [this, done, main, child, dispatch, host, field](bool handled) {
+        record("desktop menu: the focused window handles a Ctrl+S key message once while typing",
+               handled && probeNumber("desktopMenu.clicks") == 3 && field.Text() == L"edit target", waited(handled));
+        uint32_t index = 0;
+        if (host.Children().IndexOf(field, index)) host.Children().RemoveAt(index);
+        const auto replace = actInJs("desktopMenuReplace", {});
+        const auto replaced = [dispatch](HWND hwnd) {
+          const auto bar = desktopMenuBar(hwnd);
+          return bar && bar.Items().Size() == 1 && bar.Items().GetAt(0).Title() == L"File" && !dispatch(hwnd, "Ctrl+S") && !dispatch(hwnd, "Ctrl+Q");
+        };
+        record("desktop menu: replacement removes the old command and can omit Edit and the default quit shortcut",
+               replace.empty() && replaced(main) && replaced(child) && probeNumber("desktopMenu.quits") == 1, replace);
+        const auto reset = actInJs("desktopMenuReset", {});
+        waitUntil([main, child] {
+          return desktopMenuLayout(main, false) && desktopMenuLayout(child, false);
+        }, [this, done, reset](bool restored) {
+          const auto cleanup = actInJs("desktopMenuCleanup", {});
+          record("desktop menu: reset restores the full content area in both windows",
+                 reset.empty() && restored && cleanup.empty(), reset + waited(restored) + cleanup);
+          done();
+        });
       };
-      record("desktop menu: replacement removes the old command and can omit Edit and the default quit shortcut",
-             replace.empty() && replaced(main) && replaced(child) && probeNumber("desktopMenu.quits") == 1, replace);
-      const auto reset = actInJs("desktopMenuReset", {});
-      waitUntil([main, child] {
-        return desktopMenuLayout(main, false) && desktopMenuLayout(child, false);
-      }, [this, done, reset](bool restored) {
-        const auto cleanup = actInJs("desktopMenuCleanup", {});
-        record("desktop menu: reset restores the full content area in both windows",
-               reset.empty() && restored && cleanup.empty(), reset + waited(restored) + cleanup);
-        done();
-      });
+      if (site) pressWithControl(site, 'S', [] { return probeNumber("desktopMenu.clicks") == 3; }, finish);
+      else finish(false);
     });
   }
 

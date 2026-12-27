@@ -24,7 +24,8 @@ export const desktopMenuActions = {
       label: 'File',
       submenu: [
         { id: 'save', label: 'Save', shortcut: 'CmdOrCtrl+S', onClick: () => clicked('save') },
-        { label: 'Export', enabled: false, submenu: [{ label: 'PDF', shortcut: 'Ctrl+E', onClick: () => clicked('pdf') }] },
+        // The parent's auto-generated ID must not collide with this explicit one.
+        { id: 'menu-item-1', label: 'Export', enabled: false, submenu: [{ label: 'PDF', shortcut: 'Ctrl+E', onClick: () => clicked('pdf') }] },
         { id: 'divider', type: 'separator' },
         { role: 'quit', onClick: () => clicked('quit') },
       ],
