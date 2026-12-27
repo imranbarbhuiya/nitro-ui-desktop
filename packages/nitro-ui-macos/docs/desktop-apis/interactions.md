@@ -1,8 +1,8 @@
 # Interactions and drag and drop
 
-Add desktop pointer and keyboard behavior to any NitroUI `View`: hover, cursors, tooltips, right and middle clicks, keyboard focus, key events, and dragging files or text in and out.
+Add pointer events, keyboard focus and drag and drop to a NitroUI `View` on macOS and Windows.
 
-Mobile views only know about touches. On the Mac, people expect a pointer that changes shape, tooltips, context menus, focus rings, and drag and drop. `useDesktopInteraction` adds them to an existing `View` through its ref, without changing how the view lays out or renders.
+`useDesktopInteraction` attaches to an existing view through its ref. You can set a tooltip or cursor, respond to a right-click, handle keys and exchange files or text with other apps.
 
 ## Add hover, a cursor, and a tooltip
 
@@ -11,7 +11,7 @@ import { useMemo, useRef, useState } from 'react'
 import { useDesktopInteraction, type DesktopInteractionOptions } from 'nitro-ui-desktop'
 import { Text, View, type ViewRef } from 'nitro-ui-renderer'
 
-export function NoteCard({ title, onOpen }: { title: string; onOpen: () => void }) {
+export function NoteCard({ title }: { title: string }) {
   const ref = useRef<ViewRef | null>(null)
   const [hovered, setHovered] = useState(false)
 
@@ -37,17 +37,17 @@ export function NoteCard({ title, onOpen }: { title: string; onOpen: () => void 
 }
 ```
 
-In shared code, call `useDesktopInteraction` in a child component that only renders when `isMacOS()` is true. You can also attach the interaction outside React with [`attachDesktopInteraction`](#outside-react).
+In shared code, call `useDesktopInteraction` in a child component that only renders when `isDesktopSupported()` is true. You can also attach the interaction outside React with [`attachDesktopInteraction`](#outside-react).
 
 ### When options apply
 
 The hook attaches when the ref's view mounts, including a view that mounts later or conditionally, and moves to a new view when the ref changes. After every render it sends only the options that changed to native code. Callbacks are called through wrappers that read the latest options, so inline option objects and new callback functions on every render cost nothing; only adding or removing a callback reaches native code. `useMemo`, as above, is optional. `dragSource` is compared by reference, so keep the same object while its files and text don't change.
 
-Every update applies the full set: an option you leave out goes back to its default.
+Each update resets omitted options to their defaults. On Windows a new attachment replaces the previous one on that view, so put all the view's options in one hook.
 
 ## Right and middle clicks
 
-`onSecondaryClick` runs on a right-click or Control-click, and `onMiddleClick` on a middle-button click. Both receive a `DesktopPointerEvent` with the position and modifier keys. Show a context menu with [`DesktopMenu.showContextMenu`](menus.md#context-menus):
+`onSecondaryClick` runs on a right-click, and `onMiddleClick` on a middle-button click. On macOS, Control-click also triggers `onSecondaryClick`. On Windows, Ctrl+left-click remains a primary click. Both callbacks receive a `DesktopPointerEvent` with the position and modifier keys. You can use the position to open a [context menu](menus.md#context-menus).
 
 ```ts
 const interaction = useMemo<DesktopInteractionOptions>(
@@ -68,13 +68,15 @@ const interaction = useMemo<DesktopInteractionOptions>(
 )
 ```
 
-`x` and `y` are in points from the view's top-left corner. `windowX` and `windowY` are from the top-left of the window's content.
+`x` and `y` are relative to the view's top-left corner. `windowX` and `windowY` are relative to the top-left of the window's content. Positions use points on macOS and device-independent pixels on Windows.
 
 ## Keyboard focus and key events
 
-Set `focusable: true` to let the view take keyboard focus, then call `focus()` and `blur()` on the attachment to move focus to it and away from it. A focused view shows a focus ring in the system accent color, following the view's corner radius, unless you set `showsFocusRing: false`.
+Set `focusable: true` to let the view take keyboard focus. Call `focus()` and `blur()` on the attachment to give it focus and move focus away. Windows adds the view to the tab order and uses WinUI's system focus visual. On macOS the ring follows the view's corner radius and uses the system accent color. Set `showsFocusRing: false` to hide it.
 
 ```tsx
+import { isMacOS } from 'nitro-ui-desktop'
+
 const attachment = useDesktopInteraction(ref, useMemo<DesktopInteractionOptions>(
   () => ({
     focusable: true,
@@ -84,11 +86,11 @@ const attachment = useDesktopInteraction(ref, useMemo<DesktopInteractionOptions>
         togglePlayback()
         return true // Handled: don't pass it on
       }
-      if (event.meta && event.key === 'k') {
+      if ((isMacOS() ? event.meta : event.control) && event.key === 'k') {
         clearMarkers()
         return true
       }
-      return false // Let the window and menus handle it
+      return false // Continue normal key handling
     },
   }),
   [],
@@ -98,11 +100,11 @@ const attachment = useDesktopInteraction(ref, useMemo<DesktopInteractionOptions>
 attachment.current?.focus()
 ```
 
-`onKeyDown` returns `true` when it handled the key. Return `false` to pass the key on, so menu shortcuts and other views still get it. A Command shortcut that matches a menu item goes to the menu first and never reaches `onKeyDown`.
+Return `true` from `onKeyDown` to consume a key or `false` to let normal handling continue. On macOS a Command shortcut that matches a menu item goes to the menu first. On Windows the window controller and menu shortcuts get the key before the focused view. A focused child, such as a text input, keeps its own key events.
 
-- `key` is the character the key types without modifiers (`NSEvent.charactersIgnoringModifiers`), such as `'k'` or `' '`. Function and arrow keys give a private-use character.
-- `code` is the hardware key code (`NSEvent.keyCode`), the same for every keyboard layout.
-- `meta` is Command and `alt` is Option.
+- `key` is the character for the current keyboard layout without modifiers, such as `'k'` or `' '`. Arrow and function keys give private-use characters. Windows returns an empty string for keys with no character mapping.
+- `code` is platform-specific. macOS reports `NSEvent.keyCode`. Windows reports a scan code with the `0xE000` prefix for extended keys, or `0` when unavailable.
+- On macOS, `meta` is Command and `alt` is Option. On Windows they are the Windows key and Alt. Windows keeps AltGr distinct from Ctrl+Alt in key events.
 
 ## Drop files and text on a view
 
@@ -124,9 +126,11 @@ useDesktopInteraction(ref, useMemo<DesktopInteractionOptions>(
 
 With `acceptsDrop: true`, the view accepts drags that contain files or text. `onDragHoverChange` runs with `true` when a drag enters the view and `false` when it leaves or drops. `onDrop` receives the absolute paths of the dropped files, the dropped text, and the drop position in view coordinates.
 
+On Windows the source must allow copying. Windows reports files and folders that have a path and any text it can read. If neither is available, the drop is declined and `onDrop` doesn't run.
+
 ## Drag files or text out of a view
 
-Set `dragSource` to let people drag from the view into Finder, another app, or another drop target in your app. A drag starts after the pointer moves 4 points with the button held down.
+Set `dragSource` to let people drag from the view into Finder, File Explorer, another app or another drop target in your app. On macOS a drag starts after the pointer moves 4 points with the button held down. Windows uses WinUI's drag threshold.
 
 ```ts
 useDesktopInteraction(ref, useMemo<DesktopInteractionOptions>(
@@ -144,42 +148,46 @@ useDesktopInteraction(ref, useMemo<DesktopInteractionOptions>(
 
 Dragged items are offered as copies. `onDragEnd` receives `true` when the drop target accepted them. A `dragSource` with no files and no text doesn't start a drag.
 
+On Windows, supply nonempty text or absolute paths to existing files or folders on local drives. Windows ignores empty paths. If any other path is invalid or inaccessible, Windows cancels the entire drag before `onDragStart`, even if you also supplied text.
+
 ## Outside React
 
 `attachDesktopInteraction(view, options)` does the same thing without a hook. It returns a `DesktopViewAttachment` that you update and detach yourself:
 
 ```ts
-import { attachDesktopInteraction, isMacOS } from 'nitro-ui-desktop'
+import { attachDesktopInteraction, isDesktopSupported } from 'nitro-ui-desktop'
 
-if (isMacOS() && view !== null) {
+if (isDesktopSupported() && view !== null) {
   const attachment = attachDesktopInteraction(view, { cursor: 'grab', tooltip: 'Drag to reorder' })
   attachment.update({ cursor: 'grabbing', tooltip: 'Drag to reorder' })
   attachment.detach()
 }
 ```
 
-`new DesktopViewAttachment(view, options)` is the same as `attachDesktopInteraction(view, options)`. Keep a reference to the attachment while you need it; when it's garbage-collected, it detaches.
+`new DesktopViewAttachment(view, options)` is the same as `attachDesktopInteraction(view, options)`. Keep a reference to the attachment while you need it. It detaches when garbage-collected. On Windows, attaching again to the same view detaches the first attachment, including one created by the hook.
 
 `update(options)` sends only what changed since the last update. You can also set `cursor`, `tooltip`, `focusable`, `showsFocusRing`, and `acceptsDrop` one at a time as properties. Unlike `update`, that leaves the other options as they are.
 
 ## Cursors
 
-| Value | Cursor |
-| --- | --- |
-| `'default'` | The arrow. |
-| `'pointer'` | Pointing hand, for links and clickable cards. |
-| `'text'` | I-beam. |
-| `'crosshair'` | Crosshair. |
-| `'grab'` | Open hand. |
-| `'grabbing'` | Closed hand. |
-| `'notAllowed'` | Operation not allowed. |
-| `'resizeLeftRight'` | Horizontal resize. |
-| `'resizeUpDown'` | Vertical resize. |
-| `'copy'` | Drag copy. |
+| Value | macOS | Windows |
+| --- | --- | --- |
+| `'default'` | Arrow | Native cursor, including the hand for tap gestures |
+| `'pointer'` | Pointing hand | Hand |
+| `'text'` | I-beam | I-beam |
+| `'crosshair'` | Crosshair | Crosshair |
+| `'grab'` | Open hand | Hand |
+| `'grabbing'` | Closed hand | Four-way arrow |
+| `'notAllowed'` | Operation not allowed | Operation not allowed |
+| `'resizeLeftRight'` | Horizontal resize | Horizontal resize |
+| `'resizeUpDown'` | Vertical resize | Vertical resize |
+| `'copy'` | Drag copy | Throws when set directly |
+
+Windows shows the copy cursor automatically during a drag over a target that accepts copies. Leave `cursor` unset or use a supported cursor for the view itself.
 
 ## Child views and clicks
 
-The attachment adds a layer behind the view's children, so children that handle clicks themselves, such as buttons, text inputs, and views with tap gestures, keep their clicks. Hover and pointer movement are reported across the whole view, including over its children, and so are right, Control, and middle clicks. A Control-click on a view with `onSecondaryClick` is only a secondary click: it doesn't also click, focus, or start a drag. Clicking to focus and dragging out with `dragSource` start only on parts of the view that no child covers, such as its padding.
+Buttons, text inputs and views with tap gestures keep their clicks. Hover, pointer movement and right and middle clicks are reported across the whole view, including over children. To focus the parent or start a drag from it, press on an uncovered part of the view, such as its padding. On macOS a Control-click handled by `onSecondaryClick` doesn't trigger a primary click, focus or drag.
 
 ## On iOS and Android
 
@@ -230,7 +238,7 @@ interface DesktopInteractionOptions {
 | `dragSource` | `DragDropPayload` | None | Files and text to drag out of the view. |
 | `onHoverChange` | `(hovered, x, y) => void` | None | The pointer entered (`true`) or left (`false`) the view, with its position. |
 | `onPointerMove` | `(x, y) => void` | None | The pointer moved over the view. Runs often; keep it cheap. |
-| `onSecondaryClick` | `(event) => void` | None | Right-click or Control-click. |
+| `onSecondaryClick` | `(event) => void` | None | Right-click on either platform or Control-click on macOS. |
 | `onMiddleClick` | `(event) => void` | None | Middle-button click. |
 | `onFocusChange` | `(focused) => void` | None | The view gained or lost keyboard focus. |
 | `onKeyDown` | `(event) => boolean` | None | A key was pressed while the view had focus. Return `true` if you handled it. |
@@ -240,7 +248,7 @@ interface DesktopInteractionOptions {
 | `onDragStart` | `() => void` | None | A drag from `dragSource` started. |
 | `onDragEnd` | `(succeeded) => void` | None | That drag ended. `succeeded` is `true` when it was accepted. |
 
-Hover and pointer events are reported whether or not the window is active.
+On macOS, hover and pointer events are reported even when the window is inactive. On Windows the attachment observes mouse and pen events and ignores touch input.
 
 ```ts
 class DesktopViewAttachment {
@@ -285,11 +293,11 @@ type DesktopPointerEvent = {
 
 | Field | Description |
 | --- | --- |
-| `x`, `y` | Position in points from the view's top-left corner. |
+| `x`, `y` | Position from the view's top-left corner in points on macOS or device-independent pixels on Windows. |
 | `windowX`, `windowY` | Position from the top-left of the window's content. |
 | `button` | `'left'`, `'right'`, or `'middle'`. |
 | `clickCount` | `2` for a double click, and so on. |
-| `shift`, `control`, `alt`, `meta` | Whether Shift, Control, Option, or Command was held. |
+| `shift`, `control`, `alt`, `meta` | Shift, Control, Option or Alt, and Command or the Windows key. |
 
 ```ts
 type DesktopKeyEvent = {
@@ -306,9 +314,9 @@ type DesktopKeyEvent = {
 | Field | Description |
 | --- | --- |
 | `key` | The character the key types, ignoring modifiers. Arrow and function keys produce private-use characters. |
-| `code` | The hardware key code, the same on every keyboard layout. |
+| `code` | The macOS hardware key code or Windows scan code. |
 | `isRepeat` | `true` for repeats while the key is held down. |
-| `shift`, `control`, `alt`, `meta` | Whether Shift, Control, Option, or Command was held. |
+| `shift`, `control`, `alt`, `meta` | Shift, Control, Option or Alt, and Command or the Windows key. |
 
 ```ts
 type DragDropPayload = {

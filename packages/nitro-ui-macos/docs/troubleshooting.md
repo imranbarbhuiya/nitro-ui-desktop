@@ -275,10 +275,16 @@ Gatekeeper blocks an app signed ad hoc when it is downloaded to another Mac. Sig
 
 ```text
 DesktopMenu.setApplicationMenu is not supported on platform 'ios'.
-DesktopApp.setDockBadge is only supported on macOS (current platform: 'android').
+DesktopApp.getActivationPolicy is only supported on macOS (current platform: 'android').
 ```
 
 A `nitro-ui-desktop` call ran on iOS or Android. Guard it with `isDesktopSupported()` or `isMacOS()`. See [Guard `nitro-ui-desktop`](macos-only-code.md#guard-nitro-ui-desktop).
+
+### A view stops receiving pointer or keyboard events on Windows
+
+Windows keeps one [interaction attachment](desktop-apis/interactions.md#outside-react) per view. Calling `attachDesktopInteraction()` again on a view managed by `useDesktopInteraction` detaches the hook's listeners. Keep all the options in the hook, or use one attachment and call `update()` with the full options.
+
+For key events, set `focusable: true` and check `isFocused`. A focused child handles its own keys. A matching window or menu shortcut can also consume a key before it reaches the view.
 
 ### Notifications return `'unavailable'` or fail to show
 

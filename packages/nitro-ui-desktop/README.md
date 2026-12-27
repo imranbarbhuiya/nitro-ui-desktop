@@ -34,9 +34,9 @@ You can import `nitro-ui-desktop` in shared code on iOS, Android, macOS and Wind
 
 ### Platform support
 
-`isDesktopSupported()` returns `true` on macOS and Windows. Both support `DesktopApp`, `DesktopShell`, `getDesktopClipboard()`, `DesktopShortcuts`, `createDesktopWindow()`, `DesktopMenu`, `DesktopTray`, `DesktopDialog` and `DesktopNotifications`. See [platform coverage](PARITY.md) for individual methods.
+`isDesktopSupported()` returns `true` on macOS and Windows. Both support `DesktopApp`, `DesktopShell`, `getDesktopClipboard()`, `DesktopShortcuts`, `createDesktopWindow()`, `DesktopMenu`, `DesktopTray`, `DesktopDialog`, `DesktopNotifications` and `DesktopViewAttachment`. See [platform coverage](PARITY.md) for individual methods.
 
-On Windows the Dock badge and bounce methods use the taskbar. Each window gets the application menu, and tray icons appear in the notification area. Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, view interactions and all AppKit controls.
+On Windows the Dock badge and bounce methods use the taskbar. Each window gets the application menu, and tray icons appear in the notification area. Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, the `'copy'` cursor and all AppKit controls.
 
 ## Guides
 
@@ -63,6 +63,7 @@ Full documentation ships inside `node_modules/nitro-ui-macos/docs/` and on GitHu
 
 - On iOS and Android, `isDesktopSupported()` and `isMacOS()` return `false` and calling desktop APIs throws a descriptive error without touching native modules.
 - On Windows, `DesktopDialog.showOpenDialog()` can select files or folders in one call. For folders, set `canChooseFiles: false` and `canChooseDirectories: true`.
+- Windows keeps one [interaction attachment](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/interactions.md) per view. To change options on an existing attachment, call `update()`. Creating another attachment replaces it.
 - On macOS, `DesktopNotifications` requires a bundled `.app` with a non-empty `CFBundleIdentifier` and user authorization. On Windows, run without administrator privileges. `requestPermission()` reads the Windows setting without prompting.
 - `DesktopShortcuts` requires a non-modifier key and cannot override shortcuts reserved by the system. Use `CmdOrCtrl` for Command on macOS and Ctrl on Windows.
 

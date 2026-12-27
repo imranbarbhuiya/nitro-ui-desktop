@@ -1,6 +1,6 @@
 # Desktop API parity
 
-`isDesktopSupported()` returns `true` on macOS and Windows. Both support app and system calls, the shell, the system clipboard, global shortcuts, multiple windows, menus, tray icons, dialogs and local notifications, with the exceptions below. Use `isMacOS()` for macOS-only calls, view interactions and AppKit controls.
+`isDesktopSupported()` returns `true` on macOS and Windows. Both support app and system calls, the shell, the system clipboard, global shortcuts, multiple windows, menus, tray icons, dialogs, local notifications and view interactions, with the exceptions below. Use `isMacOS()` for macOS-only calls and AppKit controls.
 
 The tables use the class and member names in [the Nitrogen specs](src/specs). Each status applies to every member in its row. `works` means the platform implements the member. `Windows equivalent` uses the corresponding Windows feature, and `partial` has the limits described below. An `unsupported` member or a generated `stub` throws when called or constructed. A JavaScript platform guard can reject the call first.
 
@@ -101,17 +101,20 @@ Windows [tray icons](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/mai
 
 ## View interactions
 
-`attachDesktopInteraction()` and `useDesktopInteraction()` apply `DesktopInteractionOptions` to a view. Pass callbacks as options, such as `onKeyDown` for `setOnKeyDown()`.
+[`attachDesktopInteraction()` and `useDesktopInteraction()`](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/interactions.md) apply `DesktopInteractionOptions` to a view. On Windows a new attachment replaces the previous one on that view.
+
+Windows uses a hand for `'grab'` and a four-way arrow for `'grabbing'`. Setting `'copy'` throws, but Windows still offers drags as copies. Use absolute local paths for outgoing files and folders. Ctrl+left-click remains a primary click. The focus ring uses WinUI's system visuals and key codes are Windows scan codes.
 
 | Spec | Members | macOS | Windows |
 | --- | --- | --- | --- |
-| `NativeDesktopViewAttachment` | `constructor`, `detach()` | works | stub |
-| `NativeDesktopViewAttachment` | `cursor`, `tooltip`, `setOnHoverChange()`, `setOnPointerMove()` | works | stub |
-| `NativeDesktopViewAttachment` | `setOnSecondaryClick()`, `setOnMiddleClick()` | works | stub |
-| `NativeDesktopViewAttachment` | `focusable`, `showsFocusRing`, `isFocused`, `focus()`, `blur()` | works | stub |
-| `NativeDesktopViewAttachment` | `setOnFocusChange()`, `setOnKeyDown()`, `setOnKeyUp()` | works | stub |
-| `NativeDesktopViewAttachment` | `acceptsDrop`, `setOnDragHoverChange()`, `setOnDrop()` | works | stub |
-| `NativeDesktopViewAttachment` | `setDragSource()`, `setOnDragStart()`, `setOnDragEnd()` | works | stub |
+| `NativeDesktopViewAttachment` | `constructor`, `detach()` | works | Windows equivalent |
+| `NativeDesktopViewAttachment` | `cursor` | works | partial |
+| `NativeDesktopViewAttachment` | `tooltip`, `setOnHoverChange()`, `setOnPointerMove()` | works | works |
+| `NativeDesktopViewAttachment` | `setOnSecondaryClick()`, `setOnMiddleClick()` | works | Windows equivalent |
+| `NativeDesktopViewAttachment` | `focusable`, `showsFocusRing`, `isFocused`, `focus()`, `blur()` | works | Windows equivalent |
+| `NativeDesktopViewAttachment` | `setOnFocusChange()`, `setOnKeyDown()`, `setOnKeyUp()` | works | Windows equivalent |
+| `NativeDesktopViewAttachment` | `acceptsDrop`, `setOnDragHoverChange()`, `setOnDrop()` | works | Windows equivalent |
+| `NativeDesktopViewAttachment` | `setDragSource()`, `setOnDragStart()`, `setOnDragEnd()` | works | Windows equivalent |
 
 ## Native controls
 
