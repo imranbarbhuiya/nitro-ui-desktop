@@ -2,6 +2,7 @@
 #include "Notifications.hpp"
 #include <NitroDesktop/HybridDesktopNotifications.hpp>
 #include <objbase.h>
+#include <winrt/Microsoft.Windows.AppNotifications.h>
 #include <winrt/Microsoft.Windows.AppNotifications.Builder.h>
 #include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.Security.Cryptography.h>
@@ -67,7 +68,8 @@ AppNotification build(const NotificationOptions& options, const std::string& id)
   if (options.actions && options.actions->size() > 5) {
     throw std::invalid_argument("DesktopNotifications.show: Windows supports at most five actions.");
   }
-  // Use XML nodes for text and attributes so arbitrary labels are escaped exactly once.
+  // AppNotificationButton in Windows App SDK 2.7.2 inserts labels unescaped. Build XML nodes
+  // so an ampersand or apostrophe works with this runtime and stays correct on newer ones.
   winrt::Windows::Data::Xml::Dom::XmlDocument xml;
   xml.LoadXml(L"<toast><visual><binding template='ToastGeneric'/></visual><audio silent='true'/></toast>");
   const auto toast = xml.DocumentElement();
@@ -215,9 +217,7 @@ bool notifications::prepare() noexcept {
   return true;
 }
 
-void notifications::receive(const AppNotificationActivatedEventArgs& args) {
-  if (args) dispatch(args.Argument(), true);
-}
+void notifications::receive(std::wstring_view argument) { dispatch(argument, true); }
 
 void notifications::discardPending() noexcept {
   clicks.waiting.clear();

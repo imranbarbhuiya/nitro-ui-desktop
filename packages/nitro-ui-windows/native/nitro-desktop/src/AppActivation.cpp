@@ -6,6 +6,7 @@
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <winrt/Microsoft.Windows.AppLifecycle.h>
+#include <winrt/Microsoft.Windows.AppNotifications.h>
 #include <winrt/Windows.ApplicationModel.Activation.h>
 #include <winrt/Windows.Storage.h>
 #include <chrono>
@@ -54,7 +55,7 @@ struct Activation {
   Arguments args;
   Arguments paths;
   Arguments links;
-  winrt::Microsoft::Windows::AppNotifications::AppNotificationActivatedEventArgs notification{nullptr};
+  winrt::hstring notification;
 
   void addArgument(const std::wstring& value) {
     if (value.empty() || value.front() == L'-') return;
@@ -86,7 +87,7 @@ struct Activation {
 
   void dispatch(bool redirected) {
     if (redirected) secondInstances.emit(args);
-    if (notification) notifications::receive(notification);
+    if (!notification.empty()) notifications::receive(notification);
     if (!paths.empty()) files.push(std::move(paths));
     for (auto& url : links) urls.push(std::move(url));
   }
@@ -116,7 +117,8 @@ Activation decode(const AppActivationArguments& event, bool redirected) {
       result.paths.push_back(path);
     }
   } else if (event && event.Kind() == ExtendedActivationKind::AppNotification) {
-    result.notification = event.Data().as<winrt::Microsoft::Windows::AppNotifications::AppNotificationActivatedEventArgs>();
+    // The sender can exit as soon as the Activated handler returns. Copy the argument while its COM object is alive.
+    result.notification = event.Data().as<winrt::Microsoft::Windows::AppNotifications::AppNotificationActivatedEventArgs>().Argument();
   } else if (event && event.Kind() == ExtendedActivationKind::Protocol) {
     const auto uri = event.Data().as<activation::IProtocolActivatedEventArgs>().Uri().AbsoluteUri();
     result.args.push_back(winrt::to_string(uri));

@@ -17339,30 +17339,47 @@ private:
   // Both TaskDialogIndirect and IFileDialog::Show pump window messages in a nested modal loop.
   // Drive only this thread's test dialogs, without synthesizing input or accepting any file selection.
   struct DialogProbe {
+    enum class Action { CloseOwner, SecondButton, Cancel };
+    struct Dialog {
+      const wchar_t* title;
+      Action action;
+    };
+    static constexpr Dialog dialogs[] = {
+        {L"Nitro closing message", Action::CloseOwner},
+        {L"Nitro dialog message", Action::SecondButton},
+        {L"Nitro closing open", Action::CloseOwner},
+        {L"Nitro dialog open", Action::Cancel},
+        {L"Nitro dialog save", Action::Cancel},
+        {L"Nitro invalid dialog", Action::Cancel}, // Never expected, even on CI.
+    };
+    static constexpr unsigned expected = std::size(dialogs) - 1;
     unsigned seen = 0;
     bool owned = true;
     ULONGLONG sentAt = 0;
 
     void dismiss() {
-      constexpr const wchar_t* titles[] = {L"Nitro dialog message", L"Nitro dialog open", L"Nitro dialog save", L"Nitro invalid dialog"};
-      for (unsigned index = 0; index < std::size(titles); ++index) {
-        const auto dialog = desktopTestWindow(titles[index]);
+      for (unsigned index = 0; index < std::size(dialogs); ++index) {
+        const auto [title, action] = dialogs[index];
+        const auto dialog = desktopTestWindow(title);
         wchar_t type[32]{};
         if (!dialog || !IsWindowVisible(dialog) || !GetClassNameW(dialog, type, 32) || wcscmp(type, L"#32770") != 0) continue;
         const unsigned bit = 1u << index;
         if (seen & bit) {
-          // A changed button ID must fail the test instead of leaving a modal window up.
+          // A failed owner close or changed button ID must not leave a modal window up.
           if (GetTickCount64() - sentAt > 2'000) {
             owned = false;
             PostMessageW(dialog, WM_CLOSE, 0, 0);
           }
           return;
         }
-        const auto owner = desktopTestWindow(L"Nitro dialog owner");
-        if (!owner || GetWindow(dialog, GW_OWNER) != owner || IsWindowEnabled(owner)) owned = false;
+        const bool closeOwner = action == Action::CloseOwner;
+        const auto owner = desktopTestWindow(closeOwner ? L"Nitro closing owner" : L"Nitro dialog owner");
+        const bool matched = owner && GetWindow(dialog, GW_OWNER) == owner && IsWindowVisible(owner) && !IsWindowEnabled(owner);
+        if (!matched) owned = false;
         seen |= bit;
         sentAt = GetTickCount64();
-        if (index == 0) PostMessageW(dialog, TDM_CLICK_BUTTON, 1001, 0);
+        if (closeOwner && matched) PostMessageW(owner, WM_CLOSE, 0, 0);
+        else if (action == Action::SecondButton) PostMessageW(dialog, TDM_CLICK_BUTTON, 1001, 0);
         else PostMessageW(dialog, WM_CLOSE, 0, 0);
         return;
       }
@@ -17398,9 +17415,10 @@ private:
       const auto cleanup = actInJs("desktopDialogCleanup", {});
       const auto started = probeNumber("desktopDialog.started");
       const auto failure = error + probeString("desktopDialog.error") + cleanup;
+      const unsigned expected = interactive ? DialogProbe::expected : 0;
       const bool passed = met && failure.empty() && probeString("desktopDialog.result") == "passed" &&
-                          probe->owned && probe->seen == (interactive ? 7u : 0u) && started == (interactive ? 3 : 0);
-      record(interactive ? "desktop dialogs: validation, owner lifetime, second button and cancellation of owned Open and Save dialogs"
+                          probe->owned && probe->seen == (1u << expected) - 1 && started == expected;
+      record(interactive ? "desktop dialogs: closing visible owners cancels active messages and pickers, then the next dialogs work"
                          : "desktop dialogs: invalid options, stale parents and closing the owner before presentation",
              passed, failure + format(" started %.0f, seen %u, modal owner %d", started, probe->seen, probe->owned) + (met ? "" : " (timed out)"));
       done();
@@ -17414,7 +17432,7 @@ private:
     const std::string id = "message: 東京 ;=%3B&<>\"\t";
     const std::string action = "open;=🌍\n&";
     const std::string title = "Read <me> & \"you\"";
-    const NotificationOptions options(id, title, "Latest", "Body", std::vector{NotificationAction(action, "Open & read", false)});
+    const NotificationOptions options(id, title, "Latest", "Body", std::vector{NotificationAction(action, "Open & don't dismiss", false)});
     winrt::Windows::Data::Xml::Dom::XmlDocument xml;
     const auto payload = Notifications::payloadForTesting(options);
     try {
@@ -17433,7 +17451,7 @@ private:
     record("desktop notifications: SDK payload preserves text and disables audio",
            read(L"/toast/audio/@silent") == "true" && read(L"/toast/visual/binding/text[1]") == title &&
                read(L"/toast/visual/binding/text[2]") == "Latest" && read(L"/toast/visual/binding/text[3]") == "Body" &&
-               read(L"/toast/actions/action/@content") == "Open & read", winrt::to_string(xml.GetXml()));
+               read(L"/toast/actions/action/@content") == "Open & don't dismiss", winrt::to_string(xml.GetXml()));
     record("desktop notifications: ignore unrelated and malformed clicks",
            !Notifications::dispatchForTesting("other=01.02") && !Notifications::dispatchForTesting("nitro=zz.01"), "");
     // Queue a cold click, remove the first listener before delivery, then route a button click.
