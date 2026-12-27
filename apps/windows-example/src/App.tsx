@@ -54,10 +54,10 @@ export function App() {
         <Tab.Screen name="Motion" component={MotionScreen} />
         <Tab.Screen name="Nesting" component={NestingScreen} />
         <Tab.Screen name="Images" component={ImagesScreen} />
-        <Tab.Screen name="Shadows" component={ShadowsScreen} />
         <Tab.Screen name="Stack" component={StackExample} options={{ tabBarIcon: stackIcon }} />
         <Tab.Screen name="Split" component={SplitExample} />
         <Tab.Screen name="List" component={ListExample} />
+        <Tab.Screen name="Shadows" component={ShadowsScreen} />
         <Tab.Screen name="Dev" component={DevLoopProbe} />
       </Tab.Navigator>
     </NavigationContainer>
