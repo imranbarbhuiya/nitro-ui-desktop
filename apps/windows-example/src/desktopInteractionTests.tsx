@@ -3,7 +3,7 @@ import {
   attachDesktopInteraction, createDesktopWindow, useDesktopInteraction,
   type DesktopPointerEvent, type DesktopViewAttachment, type DesktopWindow,
 } from 'nitro-ui-desktop'
-import { TapGestureRecognizer, View, type ViewRef } from 'nitro-ui-renderer'
+import { ScrollView, ScrollViewContent, TapGestureRecognizer, View, type ViewRef } from 'nitro-ui-renderer'
 import { check, mustThrow } from './desktopTests'
 import { probeState } from './probeState'
 
@@ -30,6 +30,13 @@ function Scene() {
   const [phase, change] = useState<Phase>('initial')
   const moved = phase === 'moved'
   const ref = useRef<ViewRef>(null)
+  const dropRef = useRef<ViewRef>(null)
+  useDesktopInteraction(dropRef, {
+    tooltip: 'drop target',
+    acceptsDrop: true,
+    onDragHoverChange(over) { state.drag += over ? '+' : '-' },
+    onDrop(event) { state.dropped = event.text ?? '' },
+  })
   const attachment = useDesktopInteraction(ref, {
     cursor: 'crosshair',
     tooltip: phase,
@@ -37,6 +44,8 @@ function Scene() {
     showsFocusRing: phase !== 'initial',
     acceptsDrop: phase === 'initial',
     dragSource: phase === 'initial' ? { text: 'payload', files: [] } : undefined,
+    onDragStart() { state.drag += 'start' },
+    onDragEnd(copied) { state.drag += copied ? 'copy' : 'cancel' },
     onFocusChange: (focused) => { state.focused = focused },
     onKeyDown(event) {
       state.keys += `${phase}:${event.key}:${event.isRepeat ? 'repeat' : 'down'}|`
@@ -62,10 +71,18 @@ function Scene() {
   }, [phase, attachment])
   return (
     <View layout={{ padding: 16 }}>
-      <View ref={moved ? null : ref} layout={{ width: 220, height: 100 }}>
-        <View gestureRecognizers={inner} layout={{ width: 80, height: 48 }} />
-      </View>
-      <View ref={moved ? ref : null} gestureRecognizers={sibling} layout={{ width: 220, height: 60 }} />
+      <ScrollView layout={{ height: 110, width: 300 }}>
+        <ScrollViewContent layout={{ width: 280 }}>
+          <View style={phase === 'initial' ? undefined : {
+            boxShadow: [{ offsetX: 0, offsetY: 2, blurRadius: 4, spreadDistance: 0, color: '#00000044' }],
+          }}>
+            <View ref={moved ? null : ref} layout={{ width: 220, height: 100 }}>
+              <View gestureRecognizers={inner} layout={{ width: 80, height: 48 }} />
+            </View>
+          </View>
+        </ScrollViewContent>
+      </ScrollView>
+      <View ref={moved ? ref : phase === 'initial' ? dropRef : null} gestureRecognizers={sibling} layout={{ width: 220, height: 60 }} />
     </View>
   )
 }
@@ -75,6 +92,7 @@ export const desktopInteractionActions = {
     state.phase = ''
     state.focused = false
     state.keys = ''
+    state.drag = state.dropped = ''
     child = createDesktopWindow({ title: 'Nitro interaction test', width: 360, height: 260 }, () => <Scene />)
   },
   desktopInteractionFocus() {
@@ -92,12 +110,17 @@ export const desktopInteractionActions = {
   desktopInteractionBlur() {
     const { handle } = target()
     check(handle.showsFocusRing && !handle.acceptsDrop && handle.blur(), 'option update or blur failed')
+  },
+  desktopInteractionResetPointer() {
     state.moves = state.taps = 0
     state.buttons = state.hover = ''
   },
+  desktopInteractionCheckChild() {
+    check(!target().handle.isFocused, 'the child tap took focus')
+  },
   desktopInteractionMove() {
     const { handle, change } = target()
-    check(!handle.isFocused && !handle.blur(), 'the child tap took focus or blur did not clear it')
+    check(!handle.isFocused && !handle.blur(), 'blur did not clear focus')
     change('moved')
   },
   desktopInteractionReplace() {

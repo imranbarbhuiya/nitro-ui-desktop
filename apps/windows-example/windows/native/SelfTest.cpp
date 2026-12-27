@@ -17560,17 +17560,47 @@ private:
       if (!ready) return finish();
       const auto focus = actInJs("desktopInteractionFocus", {});
       waitUntil([] { return probeBool("desktopInteraction.focused"); }, [this, child, view, finish, focus](bool focused) {
-        const auto edit = actInJs("desktopInteractionEdit", {});
         record("desktop interaction: programmatic focus reaches the view and its listener",
-               focus.empty() && focused && edit.empty(), focus + edit + waited(focused));
-        if (!edit.empty()) return finish();
-        waitUntil([] { return probeString("desktopInteraction.phase") == "edited"; }, [this, child, view, finish](bool edited) {
-          record("desktop interaction: live options update the same element and remove both drag directions",
-                 edited && interactionTip(view) == L"edited" && view.UseSystemFocusVisuals() && !view.CanDrag() && !view.AllowDrop(), waited(edited));
-          if (!edited) return finish();
-          checkInteractionKeys(child, view, finish);
-        });
+               focus.empty() && focused, focus + waited(focused));
+        const auto next = [this, child, view, finish] { checkInteractionEdit(child, view, finish); };
+        if (env(L"GITHUB_ACTIONS") == L"true") checkInteractionDrag(child, view, next);
+        else next();
       });
+    });
+  }
+
+  void checkInteractionDrag(HWND child, InteractionElement view, Done next) {
+    const std::string name = "desktop interaction: drag text between two views and report a successful copy";
+    const auto target = interactionElement(child, L"drop target");
+    if (!target || !target.AllowDrop()) {
+      record(name, false, "missing drop target");
+      return next();
+    }
+    auto frames = mouseDrag(screenPoint(view, child, {150, 50}), screenPoint(target, child, {150, 30}), 20);
+    frames.back().until = [] { return probeString("desktopInteraction.drag").find('+') != std::string::npos; };
+    sendMouse(std::move(frames), [this, name, next](Injection result) {
+      if (!injected(name, result)) return next();
+      waitUntil([] {
+        const auto drag = probeString("desktopInteraction.drag");
+        return drag.ends_with("cancel") || (drag.ends_with("copy") && !probeString("desktopInteraction.dropped").empty());
+      }, [this, name, next](bool finished) {
+        const auto drag = probeString("desktopInteraction.drag");
+        const auto text = probeString("desktopInteraction.dropped");
+        record(name, finished && drag == "start+-copy" && text == "payload", drag + " text=" + text + waited(finished));
+        next();
+      });
+    }, child);
+  }
+
+  void checkInteractionEdit(HWND child, InteractionElement view, Done finish) {
+    const auto error = actInJs("desktopInteractionEdit", {});
+    waitUntil([error] { return !error.empty() || probeString("desktopInteraction.phase") == "edited"; },
+              [this, child, view, finish, error](bool edited) {
+      record("desktop interaction: live options remove both drag directions and a new ancestor shadow preserves focus",
+             error.empty() && edited && interactionTip(view) == L"edited" && view.UseSystemFocusVisuals() &&
+                 !view.CanDrag() && !view.AllowDrop() && probeBool("desktopInteraction.focused"), error + waited(edited));
+      if (!edited || !error.empty()) return finish();
+      checkInteractionKeys(child, view, finish);
     });
   }
 
@@ -17608,19 +17638,54 @@ private:
     const auto tap = screenPoint(view, child, {32, 24});
     const auto window = view.TransformToVisual(nullptr).TransformPoint({150, 70});
     const std::string name = "desktop interaction: hover, right and middle clicks in local and window coordinates, and a child tap";
-    sendMouse({{outside}, {inside}, {inside, MOUSEEVENTF_RIGHTDOWN}, {inside, MOUSEEVENTF_RIGHTUP},
+    // Start outside and take the snapshot before sendMouse restores the original cursor position.
+    const auto hover = std::make_shared<std::string>();
+    MouseFrame enter{inside};
+    enter.before = [] { actInJs("desktopInteractionResetPointer", {}); };
+    MouseFrame snapshot{outside};
+    snapshot.until = [] { return probeString("desktopInteraction.hover").ends_with("-"); };
+    snapshot.before = [hover] { *hover = probeString("desktopInteraction.hover"); };
+    const auto hidden = std::make_shared<std::string>();
+    MouseFrame hide{outside};
+    hide.until = [] { return probeString("desktopInteraction.hover").ends_with("+"); };
+    hide.before = [view, hidden] {
+      using winrt::Microsoft::UI::Xaml::Visibility;
+      view.Visibility(Visibility::Collapsed);
+      *hidden = probeString("desktopInteraction.hover");
+      view.Visibility(Visibility::Visible);
+    };
+    sendMouse({{outside}, enter, {inside, MOUSEEVENTF_RIGHTDOWN}, {inside, MOUSEEVENTF_RIGHTUP},
                {inside, MOUSEEVENTF_MIDDLEDOWN}, {inside, MOUSEEVENTF_MIDDLEUP}, {tap}, {tap, MOUSEEVENTF_LEFTDOWN},
-               {tap, MOUSEEVENTF_LEFTUP}, {outside}}, [this, window, name, next](Injection result) {
+               {tap, MOUSEEVENTF_LEFTUP}, {outside}, snapshot, {inside}, hide},
+              [this, child, view, window, name, next, hover, hidden](Injection result) {
       if (!injected(name, result)) return next();
-      waitUntil([] { return probeNumber("desktopInteraction.taps") == 1 && probeString("desktopInteraction.hover").find("+-") != std::string::npos; },
-                [this, window, name, next](bool met) {
+      record("desktop interaction: hiding a hovered view clears hover without a mouse move", *hidden == "+-+-", *hidden);
+      waitUntil([] { return probeNumber("desktopInteraction.taps") == 1; },
+                [this, child, view, window, name, next, hover](bool met) {
+        const auto error = actInJs("desktopInteractionCheckChild", {});
         const auto buttons = probeString("desktopInteraction.buttons");
         const auto x = probeNumber("desktopInteraction.x"), y = probeNumber("desktopInteraction.y");
         const auto wx = probeNumber("desktopInteraction.windowX"), wy = probeNumber("desktopInteraction.windowY");
-        record(name, met && buttons == "rightmiddle" && probeNumber("desktopInteraction.moves") > 0 &&
+        record(name, met && error.empty() && *hover == "+-" && buttons == "rightmiddle" && probeNumber("desktopInteraction.moves") > 0 &&
                      std::abs(x - 150) < 2 && std::abs(y - 70) < 2 && std::abs(wx - window.X) < 2 && std::abs(wy - window.Y) < 2,
                buttons + format(" local %.1f,%.1f window %.1f,%.1f taps %.0f hover ", x, y, wx, wy, probeNumber("desktopInteraction.taps")) +
-                   probeString("desktopInteraction.hover") + waited(met));
+                   *hover + error + waited(met));
+        checkInteractionClick(child, view, "edited", next);
+      });
+    }, child);
+  }
+
+  void checkInteractionClick(HWND child, InteractionElement view, std::string phase, Done next) {
+    const std::string name = phase == "edited" ? "desktop interaction: a scroll view keeps focus on its clicked child"
+                                                : "desktop interaction: a clicked view with a tap gesture receives keys";
+    sendMouse(mouseClick(screenPoint(view, child, {150, 30})), [this, child, phase, name, next](Injection result) {
+      if (!injected(name, result)) return next();
+      postKeyDown(inputSite(child), 'B', false);
+      postKeyUp(inputSite(child), 'B');
+      waitUntil([phase] { return probeString("desktopInteraction.keys").ends_with(phase + ":b:up|"); },
+                [this, name, next](bool delivered) {
+        const auto error = actInJs("desktopInteractionBlur", {});
+        record(name, delivered && error.empty(), probeString("desktopInteraction.keys") + error + waited(delivered));
         next();
       });
     }, child);
@@ -17635,13 +17700,17 @@ private:
              ready && moved.empty() && sibling && sibling != original && interactionTip(original).empty() && !original.IsTabStop() &&
                  interactionCursor(sibling, CursorShape::Cross), moved + waited(ready));
       if (!sibling) return finish();
-      const auto replace = actInJs("desktopInteractionReplace", {});
-      record("desktop interaction: stale detach leaves the replacement cursor and tooltip in place",
-             replace.empty() && interactionTip(sibling) == L"replacement" && interactionCursor(sibling, CursorShape::IBeam), replace);
-      const auto detach = actInJs("desktopInteractionDetach", {});
-      record("desktop interaction: repeated detach clears the tooltip and restores the tap gesture's cursor",
-             detach.empty() && interactionTip(sibling).empty() && interactionCursor(sibling, CursorShape::Hand), detach);
-      finish();
+      const auto replace = [this, sibling, finish] {
+        const auto error = actInJs("desktopInteractionReplace", {});
+        record("desktop interaction: stale detach leaves the replacement cursor and tooltip in place",
+               error.empty() && interactionTip(sibling) == L"replacement" && interactionCursor(sibling, CursorShape::IBeam), error);
+        const auto detach = actInJs("desktopInteractionDetach", {});
+        record("desktop interaction: repeated detach clears the tooltip and restores the tap gesture's cursor",
+               detach.empty() && interactionTip(sibling).empty() && interactionCursor(sibling, CursorShape::Hand), detach);
+        finish();
+      };
+      if (env(L"GITHUB_ACTIONS") == L"true") checkInteractionClick(child, sibling, "moved", replace);
+      else replace();
     });
   }
 
