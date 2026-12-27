@@ -1,6 +1,8 @@
 #include "AppEvents.hpp"
 #include "DesktopWindows.hpp"
+#include "Dialogs.hpp"
 #include "Menu.hpp"
+#include "Notifications.hpp"
 #include <NitroDesktop/AppHostHooks.hpp>
 #include <NitroWindows/AppHost.hpp>
 #include <commctrl.h>
@@ -243,6 +245,7 @@ void sessionChanged(WPARAM event) {
 LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR) noexcept {
   try {
     if (message == WM_NCDESTROY) {
+      dialogs::close(hwnd);
       menu::detach(hwnd);
       RemoveWindowSubclass(hwnd, windowProcedure, id);
       detach();
@@ -254,10 +257,12 @@ LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
       return 0;
     } else if (message == WM_CLOSE && !quitting && app::keepHostForDesktopWindows()) {
       // The renderer needs the main window until runtime teardown.
+      dialogs::close(hwnd);
       setVisibility(Visibility::Hidden);
       return 0;
     } else if (message == WM_CLOSE || message == WM_QUERYENDSESSION) {
       if (!shouldQuit()) return 0;
+      if (message == WM_CLOSE) dialogs::close(hwnd);
     } else if (message == WM_DISPLAYCHANGE || message == WM_DPICHANGED || message == WM_SETTINGCHANGE) {
       checkScreens();
     } else if (message == WM_POWERBROADCAST) {
@@ -279,6 +284,8 @@ void app::observeLifecycle() {
   taskbarCreated = RegisterWindowMessageW(L"TaskbarButtonCreated");
   if (!taskbarCreated) std::fprintf(stderr, "DesktopApp: taskbar notifications unavailable (Windows error %lu).\n", GetLastError());
   windows::addRuntimeTeardownHook([] {
+    dialogs::teardown();
+    notifications::teardown();
     menu::teardown();
     app::closeDesktopWindows();
     if (root) {

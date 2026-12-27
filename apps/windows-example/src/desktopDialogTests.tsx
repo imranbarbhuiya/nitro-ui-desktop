@@ -1,0 +1,73 @@
+import { createDesktopWindow, DesktopDialog, type DesktopWindow } from 'nitro-ui-desktop'
+import { View, ViewController, type ViewRef } from 'nitro-ui-renderer'
+import { check } from './desktopTests'
+import { probeState } from './probeState'
+
+const state = probeState.desktopDialog
+let owner: DesktopWindow | undefined
+
+async function expectError(call: () => Promise<unknown>, message: string): Promise<void> {
+  try {
+    await call()
+  } catch (error) {
+    check(String(error).includes(message), `Expected "${message}", got ${String(error)}`)
+    return
+  }
+  throw new Error(`Expected "${message}"`)
+}
+
+async function checkLifetime(): Promise<void> {
+  const title = 'Nitro invalid dialog'
+  const parentWindow = createDesktopWindow({ show: false, title: 'Nitro pending owner' }, () => <View />)
+  // Close in the same turn, before the queued presentation can enter a modal loop.
+  let pending
+  try {
+    pending = DesktopDialog.showMessageBox({ title, parentWindow })
+  } finally {
+    parentWindow.destroy()
+  }
+  check((await pending).buttonIndex === -1, 'closing a pending dialog owner did not cancel the request')
+  await expectError(() => DesktopDialog.showMessageBox({ title, parentWindow }), 'dialog parent window is closed')
+  const parentView = new ViewController().view
+  await expectError(() => DesktopDialog.showMessageBox({ title, parentView }), 'dialog parent view is not in a window')
+  for (const choose of [false, true]) {
+    await expectError(() => DesktopDialog.showOpenDialog({ title, canChooseFiles: choose, canChooseDirectories: choose }),
+      'requires choosing either files or directories')
+  }
+}
+
+async function checkDialogs(): Promise<void> {
+  const parentView = await new Promise<ViewRef>((resolve) => {
+    owner = createDesktopWindow({ title: 'Nitro dialog owner', width: 360, height: 240 },
+      () => <View ref={(view) => { if (view) resolve(view) }} />)
+  })
+  state.started++
+  const message = await DesktopDialog.showMessageBox({
+    title: 'Nitro dialog message', message: 'Choose the second button', buttons: ['Keep', 'Replace', 'Cancel'], parentWindow: owner,
+  })
+  check(message.buttonIndex === 1, `second button returned ${message.buttonIndex}`)
+
+  const filters = [{ name: 'Text', extensions: ['txt', 'md'] }]
+  state.started++
+  const open = await DesktopDialog.showOpenDialog({ title: 'Nitro dialog open', parentView, allowsMultipleSelection: true, filters })
+  check(open.canceled && open.paths.length === 0, 'canceling Open returned a selection')
+  state.started++
+  const save = await DesktopDialog.showSaveDialog({ title: 'Nitro dialog save', parentWindow: owner, defaultFileName: 'notes.txt', filters })
+  check(save.canceled && save.path === undefined, 'canceling Save returned a path')
+}
+
+export const desktopDialogActions = {
+  desktopDialog(interactive: number) {
+    state.started = 0
+    state.result = ''
+    state.error = ''
+    void checkLifetime().then(async () => {
+      if (interactive) await checkDialogs()
+      state.result = 'passed'
+    }).catch((error) => { state.error = String(error) })
+  },
+  desktopDialogCleanup() {
+    owner?.destroy()
+    owner = undefined
+  },
+}

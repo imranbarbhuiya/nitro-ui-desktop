@@ -41,8 +41,8 @@ export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>
   NitroGlass: ['HybridLiquidGlass', 'HybridNativeLiquidGlassContainerView', 'HybridNativeLiquidGlassView'],
   NitroLinks: ['HybridLinking'],
   NitroDesktop: [
-    'HybridDesktopApp', 'HybridDesktopClipboard', 'HybridDesktopMenu', 'HybridDesktopShell',
-    'HybridDesktopShortcuts', 'HybridDesktopTray', 'HybridDesktopWindow',
+    'HybridDesktopApp', 'HybridDesktopClipboard', 'HybridDesktopDialog', 'HybridDesktopMenu', 'HybridDesktopNotifications',
+    'HybridDesktopShell', 'HybridDesktopShortcuts', 'HybridDesktopTray', 'HybridDesktopWindow',
   ],
   NitroUINetworking: ['HybridFetchCancellation', 'HybridNetworking', 'HybridResponse', 'HybridWebSocket'],
   // Debug builds only (see DEBUG_MODULES).
@@ -105,8 +105,8 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
   NitroDesktop: {
     directory: 'nitro-desktop',
     sources: [
-      'App.cpp', 'AppActivation.cpp', 'AppSystem.cpp', 'Clipboard.cpp', 'DesktopWindow.cpp', 'Menu.cpp', 'MenuModel.cpp',
-      'MenuRoles.cpp', 'PopupMenu.cpp', 'Shell.cpp', 'Shortcuts.cpp', 'Tray.cpp', 'WindowGeometry.cpp',
+      'App.cpp', 'AppActivation.cpp', 'AppSystem.cpp', 'Clipboard.cpp', 'DesktopWindow.cpp', 'Dialog.cpp', 'Menu.cpp', 'MenuModel.cpp',
+      'MenuRoles.cpp', 'Notifications.cpp', 'PopupMenu.cpp', 'Shell.cpp', 'Shortcuts.cpp', 'Tray.cpp', 'WindowGeometry.cpp',
     ],
     libraries: ['advapi32', 'ole32', 'shell32', 'shlwapi', 'shcore', 'wtsapi32', 'gdi32', 'comctl32', 'uuid'],
   },

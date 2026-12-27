@@ -1177,6 +1177,7 @@ public:
         {"desktopMenu", [this](Done done) { checkDesktopMenu(std::move(done)); }},
         {"desktopPopup", [this](Done done) { checkPopup(false, std::move(done)); }},
         {"desktopTray", [this](Done done) { checkPopup(true, std::move(done)); }},
+        {"desktopDialog", [this](Done done) { checkDesktopDialog(std::move(done)); }},
         {"networking", [this](Done done) { checkNetworking(std::move(done)); }},
         {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
@@ -17329,6 +17330,77 @@ private:
           });
         });
       });
+    });
+  }
+
+  // Both TaskDialogIndirect and IFileDialog::Show pump window messages in a nested modal loop.
+  // Drive only this thread's test dialogs, without synthesizing input or accepting any file selection.
+  struct DialogProbe {
+    unsigned seen = 0;
+    bool owned = true;
+    ULONGLONG sentAt = 0;
+
+    void dismiss() {
+      constexpr const wchar_t* titles[] = {L"Nitro dialog message", L"Nitro dialog open", L"Nitro dialog save", L"Nitro invalid dialog"};
+      for (unsigned index = 0; index < std::size(titles); ++index) {
+        const auto dialog = desktopTestWindow(titles[index]);
+        wchar_t type[32]{};
+        if (!dialog || !IsWindowVisible(dialog) || !GetClassNameW(dialog, type, 32) || wcscmp(type, L"#32770") != 0) continue;
+        const unsigned bit = 1u << index;
+        if (seen & bit) {
+          // A changed button ID must fail the test instead of leaving a modal window up.
+          if (GetTickCount64() - sentAt > 2'000) {
+            owned = false;
+            PostMessageW(dialog, WM_CLOSE, 0, 0);
+          }
+          return;
+        }
+        const auto owner = desktopTestWindow(L"Nitro dialog owner");
+        if (!owner || GetWindow(dialog, GW_OWNER) != owner || IsWindowEnabled(owner)) owned = false;
+        seen |= bit;
+        sentAt = GetTickCount64();
+        if (index == 0) PostMessageW(dialog, TDM_CLICK_BUTTON, 1001, 0);
+        else PostMessageW(dialog, WM_CLOSE, 0, 0);
+        return;
+      }
+    }
+
+    static LRESULT CALLBACK observe(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data) {
+      if (message == WM_TIMER && wParam == id) {
+        reinterpret_cast<DialogProbe*>(data)->dismiss();
+        return 0;
+      }
+      return DefSubclassProc(hwnd, message, wParam, lParam);
+    }
+  };
+
+  void checkDesktopDialog(Done done) {
+    // The shell remembers picker settings, and Windows can play a sound for a message box.
+    const bool interactive = env(L"GITHUB_ACTIONS") == L"true";
+    const auto main = AppHost::rootWindow()->native().hwnd;
+    const auto probe = std::make_shared<DialogProbe>();
+    const auto id = reinterpret_cast<UINT_PTR>(probe.get());
+    if (!SetWindowSubclass(main, DialogProbe::observe, id, id) || !SetTimer(main, id, 50, nullptr)) {
+      RemoveWindowSubclass(main, DialogProbe::observe, id);
+      record("desktop dialogs: install modal loop observer", false, "");
+      done();
+      return;
+    }
+    const auto error = actInJs("desktopDialog", {interactive ? 1.0 : 0.0});
+    waitUntilFor(interactive ? 30'000 : kWaitTimeout, [error] {
+      return !error.empty() || !probeString("desktopDialog.result").empty() || !probeString("desktopDialog.error").empty();
+    }, [this, done, main, id, probe, interactive, error](bool met) {
+      KillTimer(main, id);
+      RemoveWindowSubclass(main, DialogProbe::observe, id);
+      const auto cleanup = actInJs("desktopDialogCleanup", {});
+      const auto started = probeNumber("desktopDialog.started");
+      const auto failure = error + probeString("desktopDialog.error") + cleanup;
+      const bool passed = met && failure.empty() && probeString("desktopDialog.result") == "passed" &&
+                          probe->owned && probe->seen == (interactive ? 7u : 0u) && started == (interactive ? 3 : 0);
+      record(interactive ? "desktop dialogs: validation, owner lifetime, second button and cancellation of owned Open and Save dialogs"
+                         : "desktop dialogs: invalid options, stale parents and closing the owner before presentation",
+             passed, failure + format(" started %.0f, seen %u, modal owner %d", started, probe->seen, probe->owned) + (met ? "" : " (timed out)"));
+      done();
     });
   }
 

@@ -5,6 +5,7 @@ import { createElement } from 'react'
 import { Appearance, Application, Keyboard, renderRoot, Text, TextInput, View, ViewController, type TextInputRef } from 'nitro-ui-renderer'
 import { dismissFirstStateStack, presentFirstStateStack } from './FirstStateStack'
 import { checkClipboard, checkDesktop, checkShell, checkShortcuts, listenForSecondInstance } from './desktopTests'
+import { desktopDialogActions } from './desktopDialogTests'
 import { desktopMenuActions } from './desktopMenuTests'
 import { desktopPopupActions } from './desktopPopupTests'
 import { desktopWindowActions } from './desktopWindowTests'
@@ -126,7 +127,7 @@ export function installSelfTestProbe(controller: ViewController): void {
     }
   }
   probeActions.desktop = checkDesktop
-  Object.assign(probeActions, desktopWindowActions, desktopMenuActions, desktopPopupActions)
+  Object.assign(probeActions, desktopWindowActions, desktopMenuActions, desktopPopupActions, desktopDialogActions)
   probeActions.desktopClipboard = checkClipboard
   probeActions.desktopShortcuts = checkShortcuts
   probeActions.desktopInstance = listenForSecondInstance
