@@ -151,7 +151,8 @@ bool releaseOnUIThread(std::function<void()>&& release) {
 }
 
 // ------------------------------------------------------------------------------------------- WinView
-WinView::WinView(Kind kind) : _native(std::make_unique<NativeElement>()), _kind(kind), _node(NLCreate(static_cast<float>(WinContext::scale()))) {
+WinView::WinView(Kind kind)
+    : _native(std::make_unique<NativeElement>()), _kind(kind), _displayScale(WinContext::scale()), _node(NLCreate(static_cast<float>(_displayScale))) {
   NLSetFrameCallback(_node, this, &WinView::onFrame);
   switch (kind) {
     case Kind::Container: {
@@ -626,6 +627,18 @@ static std::shared_ptr<WinView> asWinView(const std::shared_ptr<HybridViewSpec>&
   return result;
 }
 
+void WinView::setDisplayScale(double scale) {
+  if (_displayScale == scale) {
+    return;
+  }
+  _displayScale = scale;
+  NLSetScale(_node, static_cast<float>(scale));
+  scaleChanged();
+  for (const auto& child : _children) {
+    child->setDisplayScale(scale);
+  }
+}
+
 void WinView::appendChild(const std::shared_ptr<HybridViewSpec>& child) {
   if (_native->panel == nullptr) {
     throw std::logic_error(std::string(typeName()) + " cannot have children.");
@@ -633,6 +646,7 @@ void WinView::appendChild(const std::shared_ptr<HybridViewSpec>& child) {
   auto view = asWinView(child);
   // Like AppKit's addSubview: a view that has another parent (or this one) leaves it first.
   view->detachFromParent();
+  view->setDisplayScale(_displayScale);
   view->_parent = sharedView();
   _children.push_back(view);
   insertChildElement(static_cast<uint32_t>(_children.size() - 1), *view);
@@ -653,6 +667,7 @@ void WinView::insertBefore(const std::shared_ptr<HybridViewSpec>& child, const s
   }
   // Moving a view, from this parent or another one: detach it first.
   view->detachFromParent();
+  view->setDisplayScale(_displayScale);
   auto position = std::find(_children.begin(), _children.end(), before);
   const auto index = static_cast<uint32_t>(position - _children.begin());
   view->_parent = sharedView();

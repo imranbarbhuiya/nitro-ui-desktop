@@ -755,7 +755,7 @@ void GestureTracker::startSequence(WinView& view, const PointerPoint& point, boo
   const double now = nowMs();
   // Quick presses in a row count as a double (triple, ...) tap: the system double-click time, and its distance for a
   // mouse (a slightly larger one for fingers and pens).
-  const double scale = std::max(WinContext::scale(), 1.0);
+  const double scale = std::max(view.displayScale(), 1.0);
   const double tolerance = mouse ? GetSystemMetrics(SM_CXDOUBLECLK) / 2.0 / scale : kTouchTapDistance;
   const bool continues = now - lastReleaseMs <= GetDoubleClickTime() && distance(position, lastReleasePoint) <= tolerance;
   tapCount = continues ? tapCount + 1 : 1;

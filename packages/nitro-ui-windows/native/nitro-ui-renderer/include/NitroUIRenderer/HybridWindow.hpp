@@ -15,6 +15,8 @@ struct NativeWindow;
 class HybridWindow final : public HybridWindowStub {
 public:
   HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, const std::shared_ptr<HybridViewControllerSpec>& rootViewController);
+  /** An auxiliary window. Its placement and lifetime belong to the desktop API, independent of the host window. */
+  explicit HybridWindow(const std::shared_ptr<HybridViewControllerSpec>& rootViewController);
   ~HybridWindow() override;
 
   std::shared_ptr<HybridScreenSpec> getScreen() override;
@@ -36,7 +38,7 @@ public:
   static bool layoutHasAltGr();
   /** Resizes the client area, in points at the current scale. */
   void resizeClient(double width, double height);
-  /** Closes the native window. The host tears the runtime down after it closed. */
+  /** Closes the native window. Only the host window signals runtime teardown. */
   void close();
   /** The display scale the window's XamlRoot reports (1.0 = 96 DPI). */
   double systemScale() const;
@@ -59,12 +61,12 @@ public:
     int32_t shownBottom = 0;
   };
   Placement placement() const;
-  /** The next window shown (`makeKeyAndVisible`) takes this placement, such as the window a runtime reload replaced. */
+  /** The next host window shown (`makeKeyAndVisible`) takes this placement, such as the window a runtime reload replaced. */
   static void setNextPlacement(std::optional<Placement> placement);
 
   /** The title and the initial client size (points) of windows created from now on. Set by the host. */
   static void setDefaults(std::wstring title, double width, double height);
-  /** Invoked once, on the UI thread, after the first window closed. */
+  /** Invoked once, on the UI thread, after the host window closed. */
   static void setOnClosed(std::function<void()> onClosed);
   /** Applies `Appearance.setColorScheme` to every open window (`std::nullopt` follows the system). */
   static void setThemeOverride(std::optional<bool> dark);
@@ -74,7 +76,7 @@ private:
   void updateScale();
   void hostSizeChanged();
 
-  std::unique_ptr<NativeWindow> _native;
+  std::shared_ptr<NativeWindow> _native;
   std::shared_ptr<HybridViewController> _controller;
   std::weak_ptr<HybridWindowSceneSpec> _scene;
 };

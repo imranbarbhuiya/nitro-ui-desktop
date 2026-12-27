@@ -1,5 +1,6 @@
 #include "SheetHost.hpp"
 #include "NativeElement.hpp"
+#include "NativeWindow.hpp"
 #include "OverlayLayers.hpp"
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
@@ -273,7 +274,7 @@ void SheetHost::layout() {
     return;
   }
   // The window's content in points, scaled as the root view is (an emulated display scale in tests).
-  const double scale = WinContext::testScale();
+  const double scale = windowTestScale(_host);
   const double width = _host.ActualWidth() / scale;
   const double height = _host.ActualHeight() / scale;
   _overlay.Width(width);
@@ -303,7 +304,7 @@ void SheetHost::layout() {
 }
 
 double SheetHost::heightFor(double fraction) const {
-  const double height = _host.ActualHeight() / WinContext::testScale();
+  const double height = _host.ActualHeight() / windowTestScale(_host);
   return std::max(std::min(120.0, height), std::min(height - kTopGap, std::round(height * std::clamp(fraction, 0.1, 1.0))));
 }
 
@@ -474,7 +475,7 @@ void SheetHost::dragStarted(const mux::UIElement& source, const mux::Input::Poin
   if (!source.CapturePointer(args.Pointer())) {
     return;
   }
-  const double y = point.Position().Y / WinContext::testScale();
+  const double y = point.Position().Y / windowTestScale(_host);
   Drag drag;
   drag.pointer = args.Pointer().PointerId();
   drag.startY = y;
@@ -490,10 +491,11 @@ void SheetHost::dragMoved(const mux::Input::PointerRoutedEventArgs& args) {
   if (!_drag.has_value() || args.Pointer().PointerId() != _drag->pointer) {
     return;
   }
-  const double y = args.GetCurrentPoint(nullptr).Position().Y / WinContext::testScale();
+  const double scale = windowTestScale(_host);
+  const double y = args.GetCurrentPoint(nullptr).Position().Y / scale;
   const double now = nowMs();
   const double highest = heightFor(_options.detents.back());
-  const double windowHeight = _host.ActualHeight() / WinContext::testScale();
+  const double windowHeight = _host.ActualHeight() / scale;
   // Up past the highest detent the sheet follows a third of the way; down, as far as the pointer goes.
   double height = _drag->startHeight + (_drag->startY - y);
   if (height > highest) {

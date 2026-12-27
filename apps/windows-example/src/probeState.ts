@@ -4,6 +4,10 @@
  */
 export const probeState = {
   desktop: { id: '', triggers: 0, shell: '', second: '', files: '', urls: '' },
+  desktopWindow: {
+    mounts: 0, unmounts: 0, updated: false, vetoes: 0, closed: '',
+    moved: false, resized: false, frame: { x: 0, y: 0, width: 0, height: 0 },
+  },
   scroll: {
     /** onScroll calls of the vertical list. */
     events: 0,

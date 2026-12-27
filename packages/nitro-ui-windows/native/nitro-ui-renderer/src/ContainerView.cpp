@@ -576,7 +576,7 @@ std::optional<shadows::Plan> HybridContainerView::shadowPlan() {
   box.radius = radius > 0 && border > 0 ? radius + border / 2 : radius;
   box.rounded = {rounds(Corner::TOPLEFT), rounds(Corner::TOPRIGHT), rounds(Corner::BOTTOMRIGHT), rounds(Corner::BOTTOMLEFT)};
   box.borderWidth = border;
-  box.scale = WinContext::scale();
+  box.scale = displayScale();
   const auto surface = native().surface;
   box.opaqueFill = surface != nullptr && opaque(surface.Background()) && (border <= 0 || opaque(surface.BorderBrush()));
   return shadows::plan(_shadows, box);

@@ -810,7 +810,7 @@ void WinView::setAnimatedModel(AnimatedProperty property, const AnimatedValue& v
 }
 
 bool WinView::isTransformed() {
-  const double scale = WinContext::scale();
+  const double scale = displayScale();
   const auto offGrid = [scale](double points) { return std::abs(points * scale - std::round(points * scale)) > 1e-3; };
   HybridAnimator* owner = nullptr;
   return _scale.x != 1 || _scale.y != 1 || _scale.z != 1 || _rotation != 0 || offGrid(_translation.x) || offGrid(_translation.y) ||

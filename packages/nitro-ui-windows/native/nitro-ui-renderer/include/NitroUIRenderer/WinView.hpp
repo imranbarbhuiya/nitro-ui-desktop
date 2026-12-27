@@ -133,10 +133,12 @@ public:
   void setUsesSystemBackground(bool uses);
   /** Re-applies theme-dependent colors after the app's light/dark theme changed. */
   virtual void themeChanged();
-  /**
-   Called after the display scale (`WinContext::scale()`) changed, while the view registry is locked: it must not create
-   or destroy views (queue such work instead).
-   */
+  /** Pixels per point in the view's window. A newly attached subtree inherits this before its first layout. */
+  double displayScale() const {
+    return _displayScale;
+  }
+  void setDisplayScale(double scale);
+  /** Called during a display scale change. Queue work that may run JS or change the tree. */
   virtual void scaleChanged() {}
   /** Sets the frame from layout, invalidating the XAML layout of the parent when it changed. */
   void applyLayoutFrame(double x, double y, double width, double height);
@@ -203,6 +205,7 @@ private:
   friend struct GestureTracker;
 
   Kind _kind;
+  double _displayScale;
   NLNodeRef _node;
   std::weak_ptr<WinView> _parent;
   std::vector<std::shared_ptr<WinView>> _children;
@@ -228,7 +231,7 @@ private:
 
 /** Process-wide WinUI state of the renderer. UI thread only, except where noted. */
 struct WinContext {
-  /** Pixels per point: the window's XamlRoot.RasterizationScale times the test scale. */
+  /** Default for unattached views and image factories: pixels per point in the host window. */
   static double scale();
   static void setScale(double scale);
   /** An extra content scale that emulates another display scale in tests (`scale` test step). */

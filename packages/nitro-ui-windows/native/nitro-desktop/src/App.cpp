@@ -1,4 +1,5 @@
 #include "AppEvents.hpp"
+#include "DesktopWindows.hpp"
 #include <NitroDesktop/AppHostHooks.hpp>
 #include <NitroWindows/AppHost.hpp>
 #include <commctrl.h>
@@ -20,6 +21,8 @@ app::Listeners<PowerEventType> powerListeners;
 std::optional<Callback<bool()>> quitHandler;
 bool askingToQuit = false;
 bool quitting = false;
+// The renderer needs the main window until runtime teardown, even when only a secondary window is left.
+bool mainClosed = false;
 
 HWND root = nullptr;
 HPOWERNOTIFY displayNotification = nullptr;
@@ -58,6 +61,7 @@ bool shouldQuit() {
 
 void setVisibility(Visibility action) {
   visibility = action;
+  if (action == Visibility::Active || action == Visibility::Visible) mainClosed = false;
   if (!root) return;
   switch (action) {
     case Visibility::Default: break;
@@ -249,6 +253,10 @@ LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
         observeSession();
       }
       return 0;
+    } else if (message == WM_CLOSE && !quitting && app::keepHostForDesktopWindows()) {
+      mainClosed = true;
+      setVisibility(Visibility::Hidden);
+      return 0;
     } else if (message == WM_CLOSE || message == WM_QUERYENDSESSION) {
       if (!shouldQuit()) return 0;
     } else if (message == WM_DISPLAYCHANGE || message == WM_DPICHANGED || message == WM_SETTINGCHANGE) {
@@ -272,6 +280,8 @@ void app::observeLifecycle() {
   taskbarCreated = RegisterWindowMessageW(L"TaskbarButtonCreated");
   if (!taskbarCreated) std::fprintf(stderr, "DesktopApp: taskbar notifications unavailable (Windows error %lu).\n", GetLastError());
   windows::addRuntimeTeardownHook([] {
+    mainClosed = false;
+    app::closeDesktopWindows();
     if (root) {
       RemoveWindowSubclass(root, windowProcedure, 1);
       detach();
@@ -286,6 +296,16 @@ void app::observeLifecycle() {
     visibility = Visibility::Default;
     badge.clear();
     flashRequest = 0;
+  });
+}
+
+void app::quitIfLastWindowClosed() {
+  if (!mainClosed || keepHostForDesktopWindows()) return;
+  // Let close listeners open a replacement. A quit veto must leave a way back to the app.
+  windows::enqueueOnUIThread([runtime = generation] {
+    if (runtime != generation || !mainClosed || keepHostForDesktopWindows() || quitting) return;
+    HybridDesktopApp::quit();
+    if (!quitting && mainClosed) setVisibility(Visibility::Visible);
   });
 }
 

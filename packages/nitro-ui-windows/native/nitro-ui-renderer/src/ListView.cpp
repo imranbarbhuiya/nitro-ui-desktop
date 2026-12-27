@@ -1893,7 +1893,7 @@ bool HybridListView::scrollToAnchorOnly() {
   const double viewport = viewportLength() - leadingPadding() - trailingPadding();
   const double desired = origin - leadingPadding() - (viewport - extent) * _anchorAlignment;
   const double clamped = std::clamp(desired, 0.0, maxOffset());
-  if (std::abs(clamped - _offset) < 1.0 / WinContext::scale()) {
+  if (std::abs(clamped - _offset) < 1.0 / displayScale()) {
     return false;
   }
   scrollProgrammatically(clamped);
@@ -2291,6 +2291,7 @@ std::shared_ptr<HybridListView::Cell> HybridListView::dequeue(const std::string&
   }
   auto cell = std::make_shared<Cell>();
   cell->view = std::make_shared<ListCellView>();
+  cell->view->setDisplayScale(displayScale());
   cell->view->list = sharedView();
   cell->type = type;
   cell->id = _nextCellId++;
@@ -2776,7 +2777,7 @@ HybridListView::Metrics HybridListView::metrics() const {
       const double along = _horizontal ? size.width : size.height;
       const double across = _horizontal ? size.height : size.width;
       // A row under half a physical pixel along the axis lays out to no size on the pixel grid: nothing to show.
-      const bool sizeless = _extents->extent(index) * WinContext::scale() < 0.5;
+      const bool sizeless = _extents->extent(index) * displayScale() < 0.5;
       if (cell.element().Visibility() != mux::Visibility::Visible || across <= 0 || (along <= 0 && !sizeless) || std::abs(placed - expected) > 0.5) {
         if (metrics.blankReason.empty()) {
           char reason[200];
