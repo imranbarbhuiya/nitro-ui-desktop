@@ -1,5 +1,8 @@
 import { Link } from '@tanstack/react-router';
 import { Suspense, useCallback, useEffect, useRef, useState, useTransition } from 'react';
+import project from 'virtual:project-data';
+
+import { repositoryUrl } from '@/lib/guides';
 
 import { apiGroups } from './data';
 import { CodeLines, lineFor } from './highlight';
@@ -59,12 +62,12 @@ export function DesktopApis() {
 		<section aria-labelledby="apis-title" className="wrap block" id="apis">
 			<div className="head">
 				<div>
-					<p className="eyebrow">macOS only</p>
+					<p className="eyebrow">{project.windowsDesktop ? 'macOS and Windows' : 'macOS'}</p>
 					<h2 id="apis-title">Explore desktop APIs</h2>
 				</div>
 				<p>
-					Choose an API and try it in the demo. Import <code>nitro-ui-desktop</code> in shared code and guard macOS
-					calls with <code>isMacOS()</code>.
+					Try an API in the macOS demo. In shared code, guard desktop calls with <code>isDesktopSupported()</code> and
+					AppKit controls with <code>isMacOS()</code>.
 				</p>
 			</div>
 			<div className="api">
@@ -111,15 +114,15 @@ export function DesktopApis() {
 				</div>
 			</div>
 			<p className="controls-line">
-				It also ships AppKit controls as React components, from <code>Button</code> and <code>Slider</code> to{' '}
-				<code>DatePicker</code>, <code>SourceList</code> and <code>WindowToolbar</code>.{' '}
+				On macOS, you can also use AppKit controls as React components, from <code>Button</code> and <code>Slider</code>{' '}
+				to <code>DatePicker</code>, <code>SourceList</code> and <code>WindowToolbar</code>.{' '}
 				<Link className="textlink" params={{ _splat: 'controls' }} to="/docs/$">
 					See all controls
 				</Link>{' '}
 				or{' '}
-				<Link className="textlink" params={{ _splat: 'parity' }} to="/docs/$">
-					check feature parity
-				</Link>
+				<a className="textlink" href={repositoryUrl + '/blob/main/packages/nitro-ui-desktop/PARITY.md'}>
+					compare desktop API support
+				</a>
 			</p>
 		</section>
 	);

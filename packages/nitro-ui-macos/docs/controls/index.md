@@ -104,9 +104,9 @@ Some controls start at a minimum size when nothing else sets one: `Slider` 140 p
 
 ## SF Symbols
 
-Props named `symbolName` take an [SF Symbol](https://developer.apple.com/sf-symbols/) name, such as `'plus'` or `'sidebar.leading'`. A name that doesn't exist on the running macOS version shows no icon. SF Symbols are macOS-only; other desktop platforms ignore them.
+Props named `symbolName` take an [SF Symbol](https://developer.apple.com/sf-symbols/) name, such as `'plus'` or `'sidebar.leading'`. A name that doesn't exist on the running macOS version shows no icon.
 
-## On iOS and Android
+## On Windows, iOS and Android
 
 > [!WARNING]
 > These controls require AppKit. Rendering one on Windows, iOS or Android fails when NitroUI creates the view.

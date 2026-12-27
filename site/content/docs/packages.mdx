@@ -30,7 +30,7 @@ Each package was installed into a new app made with `bunx nitro-ui-macos create`
 | [nitrowind](https://www.npmjs.com/package/nitrowind)                                           | 0.1.1          | `className` through `@jsxImportSource nitrowind`, `tw`, `cn` and `setTheme`. `ios:` and `android:` classes don't apply on macOS.                                                                        |
 | [uniwind](https://www.npmjs.com/package/uniwind)                                               | 1.15.0-alpha.0 | `className` on `View` and `Text`, `dark:` classes, `useResolveClassNames` and `Uniwind.setTheme`. NitroUI support is in the alpha release, through the `uniwind/nitro-ui` bundler plugin in `app.json`. |
 
-nitro-ui-desktop and nitro-ui-macos are macOS packages themselves.
+See the [desktop API guides](/docs/desktop-apis) for the APIs and AppKit controls in `nitro-ui-desktop`.
 
 Uniwind styles an app only when the app imports the CSS file named in the plugin's `cssEntryFile`, as in `import './global.css'`. Without that import, `className` has no effect and no error is shown. In an app that also uses nitrowind, Uniwind compiles every `className`, so use nitrowind's `tw()` there.
 
@@ -87,14 +87,12 @@ The packages were installed together into a new app made with `bunx create-nitro
 | [nitrowind](https://www.npmjs.com/package/nitrowind)                                 | 0.1.1          | `tw`, `useTw`, `cn` and `setTheme`, with the styles applied to views.                                                                    |
 | [uniwind](https://www.npmjs.com/package/uniwind)                                     | 1.15.0-alpha.0 | `className` on `View` and `Text`, `dark:` classes, `useResolveClassNames` and `Uniwind.setTheme`.                                        |
 
-nitro-ui-windows is the Windows package itself.
+### Limitations in the tested version
 
-### Doesn't work on Windows yet
+In nitro-ui-windows 0.0.10, third-party native packages built with generated stubs. Calling one of those stubs threw `<Class>.<member> is not implemented on Windows yet`. The native packages in the macOS table fell into this group except for nitro-networking and nitro-ui-glass.
 
-nitro-ui-windows implements only NitroUI's own native modules. Any other package with native code builds, but its native classes throw `<Class>.<member> is not implemented on Windows yet` when called. That includes the packages with native code listed under macOS above, other than nitro-networking and nitro-ui-glass.
+In that test, nitro-ui-glass 0.6.1 returned `false` for `isLiquidGlassSupported` and rendered plain containers.
 
-nitro-ui-glass 0.6.1 has no glass material on Windows: `isLiquidGlassSupported` is `false`, and its views render as plain containers, so apps show their non-glass fallback.
-
-The desktop APIs in nitro-ui-desktop (windows, menus, tray, dialogs and the rest) are macOS-only for now.
+For current coverage on the main branch, see the [Windows renderer matrix](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/PARITY.md) and [desktop API matrix](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md).
 
 If a package works for you on macOS or Windows and isn't listed, or one listed here breaks, [open an issue](https://github.com/imranbarbhuiya/nitro-ui-desktop/issues).

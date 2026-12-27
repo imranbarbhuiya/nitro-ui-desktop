@@ -4,6 +4,8 @@ Create a NitroUI app with a native macOS target, or add macOS to an app you alre
 
 `nitro-ui-macos` adds a `macos/` project to a [NitroUI](https://nitro-ui.com) app. Your React components render as AppKit views, and your `ios/` and `android/` projects stay unchanged. Upstream packages in `node_modules` are never modified.
 
+For Windows, follow the [Windows setup guide](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/README.md#start). You can add both targets to the same app.
+
 ## Requirements
 
 | Tool | Version |
@@ -100,9 +102,9 @@ bun add nitro-ui-desktop@<nitro-ui-macos version>
 bun run macos:prepare
 ```
 
-The two packages are released together. `prepare` stops on a mismatched pair with `nitro-ui-desktop <version> needs nitro-ui-macos <version>, but nitro-ui-macos <version> is installed.`
+`nitro-ui-macos`, `nitro-ui-windows` and `nitro-ui-desktop` ship at the same version. Each target's `prepare` checks its version against `nitro-ui-desktop`. If your app also targets Windows, run `bunx nitro-ui-windows prepare` on Windows.
 
-See [Desktop APIs](desktop-apis/index.md) and [Native controls](controls/index.md).
+Both targets support the [desktop APIs](desktop-apis/index.md). The [AppKit controls](controls/index.md) require macOS.
 
 ## What `init` creates
 

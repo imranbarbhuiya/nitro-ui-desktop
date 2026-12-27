@@ -19,16 +19,31 @@ function Requirements({ windows }: { readonly windows: boolean }) {
 				work in Debug.
 			</p>
 			<p>
-				Use Windows 10 version 2004 or later (x64 only), Windows App Runtime 2.7.2 and the{' '}
+				Use Windows 10 version 2004 or later on x64{project.windowsDesktop ? ' or Windows 11 on ARM64' : ''}, Windows
+				App Runtime 2.7.2 or later in the 2.x series and the{' '}
 				<a className="textlink" href={repositoryUrl + '/tree/main/packages/nitro-ui-windows#readme'}>
 					Windows toolchain
 				</a>
 				.
 			</p>
-			<p>
-				Desktop APIs such as menus, tray icons and dialogs are macOS-only. Missing features throw “not implemented on
-				Windows yet”.
-			</p>
+			{project.windowsDesktop ? (
+				<>
+					<p>
+						On ARM64, run <code>bun install --cpu="*"</code> in the app to include the Hermes compilers.
+					</p>
+					<p>
+						Add the matching version of <code>nitro-ui-desktop</code> for{' '}
+						<Link className="textlink" params={{ _splat: 'desktop-apis' }} to="/docs/$">
+							windows, menus, tray icons and dialogs
+						</Link>
+						. AppKit controls require macOS.
+					</p>
+				</>
+			) : (
+				<p>
+					This release supports <code>nitro-ui-desktop</code> on macOS only.
+				</p>
+			)}
 			<div className="setup-links">
 				<a href={repositoryUrl + '/blob/main/packages/nitro-ui-windows/PARITY.md'}>Feature matrix ↗</a>
 				<a href={repositoryUrl + '/tree/main/apps/windows-example'}>Example app ↗</a>
@@ -80,7 +95,7 @@ export function GetStarted({
 					<h2 id="start-title">Add a desktop target</h2>
 				</div>
 				<p>
-					Run these commands in your NitroUI {project.nitroUiVersion} project. Both targets share your <code>src/</code>{' '}
+					Create an app or use your NitroUI {project.nitroUiVersion} project. Both targets share your <code>src/</code>{' '}
 					and leave <code>ios/</code> and <code>android/</code> untouched.{' '}
 					<Link className="textlink" params={{ _splat: 'macos-only-code' }} to="/docs/$">
 						Sharing code →
@@ -104,7 +119,7 @@ export function GetStarted({
 					<div className="shell-bar">
 						<Terminal aria-hidden="true" size={17} />
 						{windows ? 'PowerShell' : 'Terminal'}
-						{windows ? (
+						{windows && !project.windowsDesktop ? (
 							<span>Existing app</span>
 						) : (
 							<div aria-label="Project" role="group">
@@ -118,14 +133,26 @@ export function GetStarted({
 						)}
 					</div>
 					{windows ? (
-						<div key="win">
-							<p>Install and check the toolchain</p>
-							<CopyBlock
-								code={'bun add nitro-ui-windows\nbunx nitro-ui-windows doctor'}
-								label="Copy Windows install and doctor commands"
-							/>
-							<p>Resolve any issues before initializing</p>
-							<CopyBlock code="bunx nitro-ui-windows init" label="Copy Windows init command" />
+						<div key={create && project.windowsDesktop ? 'win-create' : 'win-init'}>
+							{create && project.windowsDesktop ? (
+								<>
+									<p>Create an app and check the toolchain</p>
+									<CopyBlock
+										code={'bunx nitro-ui-windows create MyApp\ncd MyApp\nbunx nitro-ui-windows doctor'}
+										label="Copy Windows create and doctor commands"
+									/>
+								</>
+							) : (
+								<>
+									<p>Install and check the toolchain</p>
+									<CopyBlock
+										code={'bun add nitro-ui-windows\nbunx nitro-ui-windows doctor'}
+										label="Copy Windows install and doctor commands"
+									/>
+									<p>Resolve any issues before initializing</p>
+									<CopyBlock code="bunx nitro-ui-windows init" label="Copy Windows init command" />
+								</>
+							)}
 							<p>
 								Start the server, then press <kbd>d</kbd> to build and launch
 							</p>

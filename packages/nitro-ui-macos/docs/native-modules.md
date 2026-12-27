@@ -124,7 +124,7 @@ Use this when the module should link on macOS and stay invisible to `nitro-ui pr
 3. For npm packages, run Nitrogen the same way in your own codegen script, and list `nitro-macos.json` and the generated `nitrogen/generated/` folder in `files` in `package.json`.
 4. Make the JavaScript entry safe to import on iOS and Android: don't look up native objects while the module loads, and check the platform before each call.
 
-`nitro-ui-desktop` is built this way. Its `specs` script copies `nitro-macos.json` to `nitro.json` only while Nitrogen runs.
+`nitro-ui-desktop` uses this layout. Its `specs` script copies `nitro-macos.json` to `nitro.json` only while Nitrogen runs. The Windows CLI also reads `nitro-macos.json` for this package specifically.
 
 ### Measure a native view
 

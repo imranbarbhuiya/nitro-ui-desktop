@@ -6,8 +6,10 @@ declare module 'virtual:last-modified' {
 
 declare module 'virtual:project-data' {
 	const data: {
-		/** The released version of `nitro-ui-macos` and `nitro-ui-desktop`. */
+		/** The version shared by all three desktop packages. */
 		version: string;
+		/** Whether this release of nitro-ui-desktop supports the Windows target. */
+		windowsDesktop: boolean;
 		/** The NitroUI version that `nitro-ui-macos` supports. */
 		nitroUiVersion: string;
 		/** The default (and lowest) macOS deployment target. */

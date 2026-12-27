@@ -1,12 +1,12 @@
 # macOS-only code
 
-Run code only on macOS while the same `src/` tree keeps building for iOS and Android.
+Run code only on macOS while the same `src/` tree keeps building for Windows, iOS and Android.
 
-A NitroUI app with a macOS target shares one JavaScript codebase across iOS, Android, and macOS. Branch with `Platform` where the platforms differ, and guard calls into `nitro-ui-desktop` and into native modules that only exist on some platforms.
+For code shared across all four platforms, use the [guards from `nitro-ui-desktop`](#guard-nitro-ui-desktop). Use `isDesktopSupported()` for shared desktop APIs and `isMacOS()` for AppKit.
 
 ## Branch on the platform
 
-Import `Platform` from `nitro-ui-macos` in shared code. It works on every platform, and its types include `'macos'`.
+For an app targeting macOS, iOS and Android, import `Platform` from `nitro-ui-macos`. Its types include `'macos'`. The equivalent export from `nitro-ui-windows` covers Windows, iOS and Android. Each wrapper reports `'ios'` for the other desktop platform.
 
 ```tsx
 import { Platform } from 'nitro-ui-macos'
@@ -139,13 +139,13 @@ Use `isDesktopSupported()` for calls shared by macOS and Windows, such as `Deskt
 
 `prepare` skips native modules that don't support macOS, such as a module that imports `UIKit`. See [Native modules](native-modules.md). Its native object isn't in the macOS app, so a module that looks it up when it's imported throws on macOS as soon as the import runs.
 
-Call the module only behind a platform check:
+If your app uses `nitro-ui-desktop`, skip the mobile-only call on both desktop platforms.
 
 ```ts
-import { Platform } from 'nitro-ui-macos'
+import { isDesktopSupported } from 'nitro-ui-desktop'
 
 export function playHaptic(): void {
-  if (Platform.OS === 'macos') return
+  if (isDesktopSupported()) return
   // Call the iOS- and Android-only module here.
 }
 ```

@@ -53,7 +53,7 @@ export const layers: Layer[] = [
 		ios: { text: 'UIWindow' },
 		android: { text: 'Activity window' },
 		win: { text: 'WinUI 3 window' },
-		note: 'On macOS, open more windows with `createDesktopWindow`. Each one gets its own React root on the same JS runtime.',
+		note: 'When `isDesktopSupported()` returns true, `createDesktopWindow` opens another React root on the same JS runtime.',
 		href: '/docs/desktop-apis/windows',
 	},
 	{
@@ -211,14 +211,14 @@ export const apiGroups: { group: string; items: ApiExample[] }[] = [
 			},
 			{
 				name: 'Menus',
-				what: 'The menu bar, context menus and the Dock menu. A standard Edit menu is added unless you build your own.',
+				what: 'Application menus and context menus. On macOS you can also customize the Dock menu.',
 				imports: 'DesktopMenu',
 				href: '/docs/desktop-apis/menus',
-				code: "DesktopMenu.setApplicationMenu([\n  // The first menu is the app menu.\n  { label: 'Skylog', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },\n  {\n    label: 'File',\n    submenu: [\n      { id: 'file-save', label: 'Save', shortcut: 'CmdOrCtrl+S', onClick: save },\n    ],\n  },\n])",
+				code: "DesktopMenu.setApplicationMenu([\n  { label: 'Skylog', submenu: [{ role: 'quit' }] },\n  {\n    label: 'File',\n    submenu: [\n      { id: 'file-save', label: 'Save', shortcut: 'CmdOrCtrl+S', onClick: save },\n    ],\n  },\n])",
 			},
 			{
 				name: 'Toolbars and sidebars',
-				what: 'A unified window toolbar and a source list sidebar, as React components.',
+				what: 'A unified window toolbar and a source list sidebar, both AppKit controls for macOS.',
 				imports: 'WindowToolbar, SourceList',
 				href: '/docs/controls/window-toolbar',
 				code: '<WindowToolbar\n  title="Inbox"\n  toolbarStyle="unified"\n  items={toolbarItems}\n  onSearchChange={(_id, text) => setQuery(text)}\n/>',
@@ -229,11 +229,11 @@ export const apiGroups: { group: string; items: ApiExample[] }[] = [
 		group: 'System',
 		items: [
 			{
-				name: 'Menu bar item',
-				what: 'An icon or title in the menu bar, with its own menu and click handler.',
-				imports: 'DesktopTray',
+				name: 'Tray icon',
+				what: 'An icon with its own menu and click handler. On macOS, it sits in the menu bar.',
+				imports: 'DesktopTray, isMacOS',
 				href: '/docs/desktop-apis/tray',
-				code: "const tray = new DesktopTray({\n  title: 'Sync',\n  symbolName: 'arrow.triangle.2.circlepath',\n  isTemplate: true,\n})\n\ntray.setMenu([{ label: 'Sync Now', onClick: sync }])",
+				code: "const tray = new DesktopTray(isMacOS() ? {\n  title: 'Sync',\n  symbolName: 'arrow.triangle.2.circlepath',\n  isTemplate: true,\n} : { tooltip: 'Sync' })\n\ntray.setMenu([{ label: 'Sync Now', onClick: sync }])",
 			},
 			{
 				name: 'Notifications',
@@ -243,8 +243,8 @@ export const apiGroups: { group: string; items: ApiExample[] }[] = [
 				code: "let status = await DesktopNotifications.getPermissionStatus()\nif (status === 'notDetermined') {\n  status = await DesktopNotifications.requestPermission()\n}\nif (status === 'authorized' || status === 'provisional') {\n  await DesktopNotifications.show({ title: 'Export complete', body: 'Saved to Downloads.' })\n}",
 			},
 			{
-				name: 'Dock and app',
-				what: 'Dock badge and bounce, launch at login, single instance, and files opened with the app or dropped on its Dock icon.',
+				name: 'App and system',
+				what: 'App badges, launch at login, single instance and files opened with the app.',
 				imports: 'DesktopApp',
 				href: '/docs/desktop-apis/app',
 				code: "DesktopApp.setDockBadge('3')\nDesktopApp.setLaunchAtLogin(true)\n\nconst sub = DesktopApp.onOpenFiles((paths) => openAll(paths))",
@@ -263,7 +263,7 @@ export const apiGroups: { group: string; items: ApiExample[] }[] = [
 		items: [
 			{
 				name: 'Dialogs',
-				what: 'Open, save and message panels, standalone or as a sheet on a window.',
+				what: 'Native file pickers, save dialogs and message boxes.',
 				imports: 'DesktopDialog',
 				href: '/docs/desktop-apis/dialogs',
 				code: "const result = await DesktopDialog.showOpenDialog({\n  canChooseFiles: true,\n  allowsMultipleSelection: true,\n  filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],\n})\nif (!result.canceled) openAll(result.paths)",
@@ -284,7 +284,7 @@ export const apiGroups: { group: string; items: ApiExample[] }[] = [
 			},
 			{
 				name: 'Shell',
-				what: 'Open URLs and files, reveal them in Finder, or move them to the Trash.',
+				what: 'Open URLs and files, reveal files in the file manager or move them to the trash.',
 				imports: 'DesktopShell',
 				href: '/docs/desktop-apis/shell',
 				code: "await DesktopShell.openUrl('https://example.com')\nDesktopShell.revealInFileManager(path)\nawait DesktopShell.moveToTrash(oldPath)",

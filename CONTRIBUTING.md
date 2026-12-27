@@ -2,15 +2,24 @@
 
 ## Set up
 
-You need macOS with Xcode 27+ (Swift 6.4+) and Bun. See [AGENTS.md](AGENTS.md) for the repository layout and rules.
+Install Bun and the tools for the target you're working on. macOS builds need Xcode 27+ (Swift 6.4+). For Windows, follow the [toolchain guide](packages/nitro-ui-windows/README.md#requirements). See [AGENTS.md](AGENTS.md) for the repository layout and rules.
 
 ```sh
-bun install
+bun install --frozen-lockfile
 bun run typecheck
 bun run test
 ```
 
-`apps/macos-example` is the self-test app and `apps/macos-demo` is the demo. Build and run the self-tests with the display awake, because some checks need it:
+On Windows ARM64, add `--cpu="*"` to the install command. Run the [Windows example](apps/windows-example) to try the desktop APIs. Its self-tests take the foreground and move the pointer. Leave the mouse alone until they finish.
+
+```sh
+cd apps/windows-example
+bun run self-test
+bun run self-test:release
+bun run check:release
+```
+
+On macOS, `apps/macos-example` is the self-test app and `apps/macos-demo` is the demo. Build and run the self-tests with the display awake, because some checks need it.
 
 ```sh
 cd apps/macos-example

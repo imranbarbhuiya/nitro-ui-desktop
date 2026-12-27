@@ -16,7 +16,7 @@ Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and
 
 ## Start
 
-For Windows, follow the [Windows setup guide](packages/nitro-ui-windows/README.md#requirements).
+For Windows, follow the [Windows setup guide](packages/nitro-ui-windows/README.md#requirements). Try the [example app's Desktop tab](apps/windows-example#desktop-tab) to open a second window, drag a note or add a tray icon. In shared code, use `isDesktopSupported()` for desktop APIs and `isMacOS()` for AppKit controls.
 
 The macOS target requires Xcode 27+ (Swift 6.4+) and [Bun](https://bun.com/docs/installation) 1.4.4+, which runs NitroUI's CLI and dev server. Your app's dependencies can still be installed with npm or pnpm.
 

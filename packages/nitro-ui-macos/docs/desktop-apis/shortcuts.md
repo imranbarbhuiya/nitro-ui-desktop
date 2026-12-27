@@ -2,7 +2,7 @@
 
 Run code when someone presses a key combination, even while another app is in front.
 
-`DesktopShortcuts` uses `RegisterEventHotKey` on macOS and `RegisterHotKey` on Windows. On macOS these shortcuts work without Accessibility permission. For shortcuts that should only work while your macOS app is active, use [menu item shortcuts](menus.md#shortcuts).
+`DesktopShortcuts` uses `RegisterEventHotKey` on macOS and `RegisterHotKey` on Windows. On macOS these shortcuts work without Accessibility permission. For shortcuts that should only work while your app is active, use [menu item shortcuts](menus.md#shortcuts).
 
 ## Register a shortcut
 

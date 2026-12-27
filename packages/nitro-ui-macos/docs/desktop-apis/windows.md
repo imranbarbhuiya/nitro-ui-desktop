@@ -1,4 +1,4 @@
-# Windows
+# App windows
 
 Open more native windows, each with its own React tree, and control their size, position, title bar, and lifetime.
 
