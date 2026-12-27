@@ -98,11 +98,12 @@ final class HybridImageFactory: HybridImageFactorySpec {
     return BundledImage.load(named: name, displayScale: displayScale) != nil
   }
 
-  static func loadFromSymbol(symbolName: String) throws -> any HybridImageSpec {
+  static func loadFromSymbol(symbolName: String, options: SymbolOptions?) throws -> any HybridImageSpec {
     guard let nsImage = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) else {
       throw RuntimeError("No Image with the symbol name \"\(symbolName)\" found!")
     }
-    return try HybridImage(nsImage: nsImage)
+    let configured = options?.toSymbolConfiguration().flatMap { nsImage.withSymbolConfiguration($0) }
+    return try HybridImage(nsImage: configured ?? nsImage)
   }
 
   static func loadFromRawPixelData(data: RawPixelData, allowGpu _: Bool?) throws -> any HybridImageSpec {

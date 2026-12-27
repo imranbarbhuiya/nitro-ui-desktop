@@ -1,5 +1,5 @@
 #include "WinHttp.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINetworking/HybridWebSocket.hpp>
 #include <chrono>
@@ -216,7 +216,7 @@ namespace detail {
       try {
         callback.callSync(args...);
       } catch (...) {
-        GlobalErrorHandler::reportError(ErrorSource::JSCallback, std::current_exception());
+        nitroui::UncaughtErrorReporter::report(ErrorSource::JSCallback, std::current_exception());
       }
     }
 

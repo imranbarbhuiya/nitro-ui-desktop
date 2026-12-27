@@ -13,6 +13,8 @@ namespace margelo::nitro::renderer {
 class HybridTapGestureRecognizer final : public HybridTapGestureRecognizerStub, public WinGestureRecognizer {
 public:
   using ShouldBegin = Callback<bool(const std::shared_ptr<HybridTapGestureRecognizerSpec>&, const std::shared_ptr<HybridViewSpec>&)>;
+  using Relation =
+      Callback<bool(const std::shared_ptr<HybridTapGestureRecognizerSpec>&, const std::shared_ptr<HybridGestureRecognizerSpec>&)>;
   using OnTap = Callback<void(const std::shared_ptr<HybridTapGestureRecognizerSpec>&, const std::shared_ptr<HybridViewSpec>&)>;
 
   HybridTapGestureRecognizer() = default;
@@ -35,6 +37,24 @@ public:
   void setGestureRecognizerShouldBegin(const std::optional<ShouldBegin>& value) override {
     _shouldBegin = value;
   }
+  std::optional<Relation> getShouldRecognizeSimultaneouslyWith() override {
+    return _simultaneously;
+  }
+  void setShouldRecognizeSimultaneouslyWith(const std::optional<Relation>& value) override {
+    _simultaneously = value;
+  }
+  std::optional<Relation> getShouldRequireFailureOf() override {
+    return _requireFailure;
+  }
+  void setShouldRequireFailureOf(const std::optional<Relation>& value) override {
+    _requireFailure = value;
+  }
+  std::optional<Relation> getShouldBeRequiredToFailBy() override {
+    return _requiredToFail;
+  }
+  void setShouldBeRequiredToFailBy(const std::optional<Relation>& value) override {
+    _requiredToFail = value;
+  }
   std::optional<OnTap> getOnTap() override {
     return _onTap;
   }
@@ -50,6 +70,7 @@ public:
 
 protected:
   bool allowsBegin(const std::shared_ptr<WinView>& view) override;
+  bool relates(GestureRelationKind kind, const std::shared_ptr<WinGestureRecognizer>& other) override;
   void notify(const std::shared_ptr<WinView>& view) override;
 
 private:
@@ -58,6 +79,9 @@ private:
   double _tapsRequired = 1;
   double _touchesRequired = 1;
   std::optional<ShouldBegin> _shouldBegin;
+  std::optional<Relation> _simultaneously;
+  std::optional<Relation> _requireFailure;
+  std::optional<Relation> _requiredToFail;
   std::optional<OnTap> _onTap;
 };
 

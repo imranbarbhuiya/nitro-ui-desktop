@@ -3,6 +3,7 @@
 #include <NitroUIRenderer/WinView.hpp>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,22 @@ public:
     return _selectedIndex;
   }
   void setSelectedIndex(double selectedIndex) override;
+  std::optional<double> getTabBarActiveTintColor() override {
+    return _activeTintColor;
+  }
+  void setTabBarActiveTintColor(const std::optional<double>& color) override;
+  std::optional<double> getTabBarInactiveTintColor() override {
+    return _inactiveTintColor;
+  }
+  void setTabBarInactiveTintColor(const std::optional<double>& color) override;
+  std::optional<double> getTabBarBackgroundColor() override {
+    return _barBackgroundColor;
+  }
+  void setTabBarBackgroundColor(const std::optional<double>& color) override;
+  std::optional<double> getTabBarActiveIndicatorColor() override {
+    return _activeIndicatorColor;
+  }
+  void setTabBarActiveIndicatorColor(const std::optional<double>& color) override;
   void attachTo(const std::shared_ptr<renderer::HybridViewControllerSpec>& parent) override;
   void removeFromParent() override;
   ListenerSubscription addOnTabSelectedListener(const Callback<void(double)>& listener) override;
@@ -57,13 +74,24 @@ protected:
   void themeChanged() override;
 
 private:
+  friend struct TabItems;
+
   std::vector<std::shared_ptr<HybridNavigationScreen>> screens() const;
   void rebuildItems();
   void applySelection();
   void contentSizeChanged(double width, double height);
   void tabSelected(size_t index);
+  /** The user picked the selected tab again: JS hears of it too, though the bar has nothing to change. */
+  void tabPressedAgain(size_t index);
+  /** Makes the tab items again: XAML reads an item's color resources when it applies the item's template. */
+  void recreateItems();
+  void updateItemColors();
 
   double _selectedIndex = 0;
+  std::optional<double> _activeTintColor;
+  std::optional<double> _inactiveTintColor;
+  std::optional<double> _barBackgroundColor;
+  std::optional<double> _activeIndicatorColor;
   int _programmaticUpdates = 0;
   double _contentWidth = 0;
   double _contentHeight = 0;

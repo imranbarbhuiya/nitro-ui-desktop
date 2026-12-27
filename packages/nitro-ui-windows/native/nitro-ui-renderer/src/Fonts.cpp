@@ -1,6 +1,7 @@
 #include "NativeElement.hpp"
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroUIRenderer/HybridFonts.hpp>
+#include <NitroUIRenderer/HybridLabel.hpp>
 #include <algorithm>
 #include <appmodel.h>
 #include <cwchar>
@@ -8,7 +9,9 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <stdexcept>
+#include <vector>
 #include <winrt/Windows.Storage.h>
 
 #pragma comment(lib, "dwrite.lib")
@@ -69,6 +72,29 @@ std::map<std::string, std::filesystem::path>& registered() {
 std::map<std::filesystem::path, HybridFonts::Face>& faces() {
   static std::map<std::filesystem::path, HybridFonts::Face> cache;
   return cache;
+}
+
+/** The labels that show the system font until their expected font is settled, by font. */
+std::map<std::string, std::vector<std::weak_ptr<HybridLabel>>>& waiting() {
+  static std::map<std::string, std::vector<std::weak_ptr<HybridLabel>>> labels;
+  return labels;
+}
+/** Why an expected font never came. */
+std::map<std::string, std::string>& rejected() {
+  static std::map<std::string, std::string> reasons;
+  return reasons;
+}
+
+void settle(const std::string& name) {
+  const auto labels = waiting().extract(name);
+  if (labels.empty()) {
+    return;
+  }
+  for (const auto& weak : labels.mapped()) {
+    if (auto label = weak.lock()) {
+      label->fontSettled();
+    }
+  }
 }
 
 std::wstring firstString(IDWriteLocalizedStrings* strings) {
@@ -200,6 +226,41 @@ void HybridFonts::registerFont(const std::string& name, const ArrayBuffer& data)
     throw std::invalid_argument("Fonts.registerFont(\"" + name + "\"): the data is not a TrueType or OpenType font.");
   }
   registered()[name] = path;
+  rejected().erase(name);
+  settle(name);
+}
+
+bool HybridFonts::hasFont(const std::string& name) {
+  try {
+    resolve(name);
+    return true;
+  } catch (const std::invalid_argument&) {
+    return false;
+  }
+}
+
+void HybridFonts::expectFont(const std::string& name) {
+  rejected().erase(name);
+  waiting().try_emplace(name);
+}
+
+void HybridFonts::rejectFont(const std::string& name, const std::string& reason) {
+  rejected()[name] = reason;
+  settle(name);
+}
+
+std::optional<HybridFonts::Face> HybridFonts::resolveFor(const std::string& name, const std::shared_ptr<HybridLabel>& label) {
+  if (!registered().contains(name)) {
+    if (const auto reason = rejected().find(name); reason != rejected().end()) {
+      throw std::runtime_error(reason->second);
+    }
+    if (const auto labels = waiting().find(name); labels != waiting().end()) {
+      std::erase_if(labels->second, [&label](const auto& weak) { return weak.expired() || weak.lock() == label; });
+      labels->second.push_back(label);
+      return std::nullopt;
+    }
+  }
+  return resolve(name);
 }
 
 HybridFonts::Face HybridFonts::resolve(const std::string& name) {

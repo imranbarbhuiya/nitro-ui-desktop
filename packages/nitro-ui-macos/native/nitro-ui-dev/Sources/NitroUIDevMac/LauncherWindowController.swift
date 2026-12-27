@@ -1,7 +1,8 @@
 #if DEBUG
 import AppKit
+import NitroUIRuntime
 
-/// Native AppKit window for connecting to a NitroUI dev server, retrying, or opening a cached bundle.
+/// Native AppKit window for connecting to a NitroUI dev server, retrying, or opening the server of a cached bundle.
 @MainActor
 final class LauncherWindowController: NSWindowController, NSWindowDelegate {
   private let urlField = NSTextField()
@@ -9,20 +10,20 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
   private let serversStack = NSStackView()
   private let savedStack = NSStackView()
   private let browser = DevServerBrowser()
-  private let onConnect: (String, Bool) -> Void
+  private let onConnect: (String) -> Void
   private var onClose: (() -> Void)?
   private var isClosing = false
-  private let savedBundles: [SavedBundles.Entry]
+  private let storedBundles: [StoredBundle]
   private var discoveredServers: [DevServerBrowser.Server] = []
 
   init(
     initialURL: String,
     errorMessage: String?,
-    savedBundles: [SavedBundles.Entry],
-    onConnect: @escaping (String, Bool) -> Void,
+    storedBundles: [StoredBundle],
+    onConnect: @escaping (String) -> Void,
     onClose: (() -> Void)?
   ) {
-    self.savedBundles = savedBundles
+    self.storedBundles = storedBundles
     self.onConnect = onConnect
     self.onClose = onClose
 
@@ -146,7 +147,7 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
     serversStack.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -40).isActive = true
     reloadServersList()
 
-    if savedBundles.isEmpty == false {
+    if storedBundles.isEmpty == false {
       let savedHeader = NSTextField(labelWithString: "CACHED BUNDLES")
       savedHeader.font = .systemFont(ofSize: 10.5, weight: .semibold)
       savedHeader.textColor = .secondaryLabelColor
@@ -194,8 +195,8 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
       savedStack.removeArrangedSubview(view)
       view.removeFromSuperview()
     }
-    for (index, entry) in savedBundles.prefix(4).enumerated() {
-      let button = NSButton(title: "Open cached: \(entry.serverURL)", target: self, action: #selector(savedClicked(_:)))
+    for (index, entry) in storedBundles.prefix(4).enumerated() {
+      let button = NSButton(title: "Open cached: \(entry.source)", target: self, action: #selector(savedClicked(_:)))
       button.bezelStyle = .rounded
       button.tag = index
       savedStack.addArrangedSubview(button)
@@ -203,19 +204,19 @@ final class LauncherWindowController: NSWindowController, NSWindowDelegate {
   }
 
   @objc private func connectClicked() {
-    onConnect(urlField.stringValue, false)
+    onConnect(urlField.stringValue)
   }
 
   @objc private func serverClicked(_ sender: NSButton) {
     guard discoveredServers.indices.contains(sender.tag) else { return }
     let url = discoveredServers[sender.tag].url
     urlField.stringValue = url
-    onConnect(url, false)
+    onConnect(url)
   }
 
   @objc private func savedClicked(_ sender: NSButton) {
-    guard savedBundles.indices.contains(sender.tag) else { return }
-    onConnect(savedBundles[sender.tag].serverURL, true)
+    guard storedBundles.indices.contains(sender.tag) else { return }
+    onConnect(storedBundles[sender.tag].source)
   }
 
   @objc private func cancelClicked() {

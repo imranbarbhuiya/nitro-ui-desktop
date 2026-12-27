@@ -14,11 +14,12 @@ private final class PanActionTarget: NSObject {
   }
 }
 
-final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginRecognizer {
+final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginRecognizer, NitroPointerTrackingRecognizer {
   var minimumNumberOfTouches: Int = 1
   var maximumNumberOfTouches: Int = Int.max
   var shouldBegin: (() -> Bool)?
 
+  private(set) var pointerWindowPoint: NSPoint?
   private var startWindowPoint: NSPoint?
   private var currentWindowPoint: NSPoint?
   private var previousWindowPoint: NSPoint?
@@ -26,12 +27,13 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
   private var velocityWindowPointsPerSecond: CGPoint = .zero
   private var trackingPan = false
 
-  private static weak var claimedDragEvent: NSEvent?
+  private static var dragClaim = GestureEventClaim()
   /// Movement before the pan begins, like UIKit's pan hysteresis. It stays below the tap's
   /// 12 pt tolerance, so a click that wobbles a little still reaches a tappable child.
   private static let beginDistance: CGFloat = 10
 
   override func mouseDown(with event: NSEvent) {
+    pointerWindowPoint = event.locationInWindow
     guard isEnabled, let view = self.view else {
       state = .failed
       return
@@ -57,6 +59,7 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
   override func mouseDragged(with event: NSEvent) {
     guard trackingPan, isEnabled else { return }
     let location = event.locationInWindow
+    pointerWindowPoint = location
     if let prev = previousWindowPoint, let prevTime = previousTimestamp {
       let dt = event.timestamp - prevTime
       if dt > 0.0001 {
@@ -76,8 +79,8 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
         return
       }
       // AppKit sends the drag to the deepest view's recognizers first, so the deepest pan that
-      // agrees to begin claims it. Translation and velocity are valid inside `shouldBegin`.
-      if Self.claimedDragEvent === event {
+      // agrees to begin claims it, unless their relation lets both begin. Translation and velocity are valid inside `shouldBegin`.
+      if !Self.dragClaim.allows(self, for: event) {
         trackingPan = false
         state = .failed
         return
@@ -87,7 +90,7 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
         state = .failed
         return
       }
-      Self.claimedDragEvent = event
+      Self.dragClaim.add(self, for: event)
       state = .began
     } else if state == .began || state == .changed {
       state = .changed
@@ -98,6 +101,7 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
     guard trackingPan else { return }
     trackingPan = false
     currentWindowPoint = event.locationInWindow
+    pointerWindowPoint = event.locationInWindow
     if state == .began || state == .changed {
       state = .ended
     } else {
@@ -140,11 +144,16 @@ final class NitroPanGestureRecognizer: NSGestureRecognizer, NitroShouldBeginReco
   }
 }
 
-final class HybridPanGestureRecognizer: HybridPanGestureRecognizerSpec, HybridGestureRecognizer {
+final class HybridPanGestureRecognizer: HybridPanGestureRecognizerSpec, HybridGestureRecognizer, RelatedGestureRecognizer {
   let gestureRecognizer = NitroPanGestureRecognizer()
   private var actionTarget: PanActionTarget?
   weak var owner: (any HybridViewSpec)?
   var gestureRecognizerShouldBegin: (any Callback<(any HybridPanGestureRecognizerSpec, any HybridViewSpec), Bool>)?
+  var shouldRecognizeSimultaneouslyWith: (any Callback<(any HybridPanGestureRecognizerSpec, any HybridGestureRecognizerSpec), Bool>)?
+  var shouldRequireFailureOf: (any Callback<(any HybridPanGestureRecognizerSpec, any HybridGestureRecognizerSpec), Bool>)?
+  var shouldBeRequiredToFailBy: (any Callback<(any HybridPanGestureRecognizerSpec, any HybridGestureRecognizerSpec), Bool>)?
+  var spec: any HybridPanGestureRecognizerSpec { self }
+  private lazy var relationDelegate = GestureRelationDelegate(self)
   var onPan: (any Callback<(any HybridPanGestureRecognizerSpec, any HybridViewSpec), Void>)?
 
   override init() throws {
@@ -156,6 +165,7 @@ final class HybridPanGestureRecognizer: HybridPanGestureRecognizerSpec, HybridGe
     installShouldBegin { recognizer, view in
       try recognizer.gestureRecognizerShouldBegin?.callSync((recognizer, view)) ?? true
     }
+    gestureRecognizer.delegate = relationDelegate
     gestureRecognizer.target = target
     gestureRecognizer.action = #selector(PanActionTarget.handlePan(_:))
   }
@@ -163,6 +173,9 @@ final class HybridPanGestureRecognizer: HybridPanGestureRecognizerSpec, HybridGe
   func dispose() {
     gestureRecognizer.shouldBegin = nil
     gestureRecognizerShouldBegin = nil
+    shouldRecognizeSimultaneouslyWith = nil
+    shouldRequireFailureOf = nil
+    shouldBeRequiredToFailBy = nil
     onPan = nil
     actionTarget = nil
     disposeGestureRecognizer()

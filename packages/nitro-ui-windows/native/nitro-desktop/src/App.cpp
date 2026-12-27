@@ -54,7 +54,7 @@ bool shouldQuit() {
   try {
     allow = handler.callSync();
   } catch (...) {
-    GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
   }
   askingToQuit = false;
   return allow;
@@ -273,7 +273,7 @@ LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
       applyBadge();
     }
   } catch (...) {
-    GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
   }
   return DefSubclassProc(hwnd, message, wParam, lParam);
 }

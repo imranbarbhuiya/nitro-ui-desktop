@@ -1,6 +1,7 @@
 #include "MappedFileBuffer.hpp"
 #include "NitroUIDispatcher.hpp"
 #include <NitroModules/InstallNitro.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUILayout/InstallHermesBindings.hpp>
 #include <NitroUIRuntimeWindows/JSRuntime.hpp>
 #include <jsi/instrumentation.h>
@@ -29,6 +30,20 @@ static std::unique_ptr<facebook::hermes::HermesRuntime> createHermesRuntime() {
   return facebook::hermes::makeHermesRuntime(config);
 }
 
+/**
+ As upstream's JSErrorText.hpp: an error's stack already starts with its name and message, so it is the whole text. A
+ thrown value that isn't an error has no stack.
+ */
+static jsi::JSError withStackAsText(jsi::Runtime& runtime, const jsi::JSError& error) {
+  const jsi::Value& value = error.value();
+  std::string text = error.getMessage();
+  if (value.isObject()) {
+    jsi::Value stack = value.getObject(runtime).getProperty(runtime, "stack");
+    if (stack.isString()) text = stack.getString(runtime).utf8(runtime);
+  }
+  return jsi::JSError(text, runtime, jsi::Value(runtime, value));
+}
+
 JSRuntime::JSRuntime(const std::function<void()>& registerHybridClasses)
     : _runtime(createHermesRuntime()), _dispatcher(std::make_shared<NitroUIDispatcher>(*_runtime)),
       _pendingStaticFramework(registeredStaticFramework) {
@@ -36,6 +51,7 @@ JSRuntime::JSRuntime(const std::function<void()>& registerHybridClasses)
     _dispatcher->withJSEntry(*_runtime, [&] {
       nitro::layout::installHermesBindings(*_runtime);
       nitro::install(*_runtime, _dispatcher);
+      nitroui::UncaughtErrorReporter::install(*_runtime);
     });
     static std::once_flag registrationFlag;
     std::call_once(registrationFlag, registerHybridClasses);
@@ -63,17 +79,29 @@ void JSRuntime::installStaticFramework() {
   if (_pendingStaticFramework == nullptr) {
     return;
   }
-  auto createUnit = _pendingStaticFramework;
-  _pendingStaticFramework = nullptr;
-  _runtime->evaluateSHUnit(createUnit);
+  if (_staticFrameworkError != nullptr) {
+    std::rethrow_exception(_staticFrameworkError);
+  }
+  try {
+    _runtime->evaluateSHUnit(_pendingStaticFramework);
+    _pendingStaticFramework = nullptr;
+  } catch (...) {
+    // A unit can leave partially initialized modules behind if its top-level code throws.
+    _staticFrameworkError = std::current_exception();
+    throw;
+  }
 }
 
 std::string JSRuntime::runFile(const std::string& filePath, const std::string& sourceURL) {
   auto buffer = std::make_shared<MappedFileBuffer>(filePath);
   return _dispatcher->withJSEntry(*_runtime, [&] {
-    installStaticFramework();
-    jsi::Value result = _runtime->evaluateJavaScript(buffer, sourceURL);
-    return result.toString(*_runtime).utf8(*_runtime);
+    try {
+      installStaticFramework();
+      jsi::Value result = _runtime->evaluateJavaScript(buffer, sourceURL);
+      return result.toString(*_runtime).utf8(*_runtime);
+    } catch (const jsi::JSError& error) {
+      throw withStackAsText(*_runtime, error);
+    }
   });
 }
 

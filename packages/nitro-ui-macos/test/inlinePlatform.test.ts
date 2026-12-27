@@ -258,7 +258,7 @@ await bundle(${JSON.stringify(entry)}, ${JSON.stringify(outFile)}, { mode: 'deve
           cwd: packageRoot(),
           env: {
             ...process.env,
-            NITRO_UI_MACOS_BUNDLER_INLINE_PLATFORM: join(bundlerDir, 'src/inlinePlatform.ts'),
+            NITRO_UI_MACOS_BUNDLER_DIRECTORY: bundlerDir,
           },
         },
       )

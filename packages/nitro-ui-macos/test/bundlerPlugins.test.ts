@@ -70,7 +70,7 @@ export const fromPlugin = greeting
         ],
         {
           cwd: packageRoot(),
-          env: { ...process.env, NITRO_UI_MACOS_BUNDLER_INLINE_PLATFORM: join(bundlerDir, 'src/inlinePlatform.ts') },
+          env: { ...process.env, NITRO_UI_MACOS_BUNDLER_DIRECTORY: bundlerDir },
         },
       )
       if (result.exitCode !== 0) {
@@ -87,7 +87,7 @@ export const fromPlugin = greeting
     }
   })
 
-  test('the release build worker passes them and the source map path to bundleStaticFramework', async () => {
+  test('the release build worker passes them, the source map path and the env file to bundleStaticFramework', async () => {
     const root = await mkdtemp(join(tmpdir(), 'nitro-macos-plugins-release-'))
     try {
       // A stand-in bundler that records what the worker calls it with.
@@ -116,6 +116,7 @@ export function bundleStaticFramework(...args: unknown[]) {
           '--sourcemap-output', join(root, 'main.hbc.map'),
           '--react-compiler', 'true',
           '--root', root,
+          '--env-file', '.env.staging',
           '--plugins', JSON.stringify(plugins),
         ],
         { cwd: packageRoot() },
@@ -134,6 +135,7 @@ export function bundleStaticFramework(...args: unknown[]) {
         // `runtimeFirst` goes ahead of the app's plugins.
         { root: root, entries: [[resolve(import.meta.dir, '../src/runtimeFirst.ts'), { entry: join(root, 'app.ts'), root: root }], ...plugins] },
         join(root, 'main.hbc.map'),
+        '.env.staging',
       ])
     } finally {
       await rm(root, { recursive: true, force: true })

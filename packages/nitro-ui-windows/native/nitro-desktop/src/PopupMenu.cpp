@@ -2,7 +2,7 @@
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include <NitroDesktop/HybridDesktopApp.hpp>
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/WinView.hpp>
 #include <cmath>
@@ -128,7 +128,7 @@ void popup(const std::shared_ptr<Model>& model, HWND owner, POINT screenPoint) {
     try {
       track(id);
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   })) {
     current.reset();

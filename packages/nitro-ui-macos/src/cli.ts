@@ -19,32 +19,34 @@ Commands:
       Add a macos/ project to an existing NitroUI app (never overwrites existing files).
   prepare [--clean]
       Verify NitroUI/nitro-core versions and stage .nitro/macos native packages and autolinking.
-  start [--port <port>]
+  start [--port <port>] [--env-file <file>]
       Start the NitroUI dev server with the macOS platform transform. Debug apps' JS logs stream here.
       In its terminal, d builds and launches the macOS app and shift+d launches the last build.
-  build [--release] [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>] [--clean]
+  build [--release] [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>] [--clean] [--env-file <file>]
       Bundle JS/assets and build macos/build/<config>/<Name>.app.
   run [--release] [--attach] [--build-only | --skip-build] [--server <url>] [--no-dev-server] [-- <app args...>]
       Build and launch the macOS app, replacing a running instance, and return (alias: macos).
       --attach stays attached, streaming the app's output and JS logs, and exits with its exit code.
       --build-only builds without launching; --skip-build (or --launch-only) launches the last build.
-      Also takes build's --arch, --jobs, and --scratch-path.
+      Also takes build's --arch, --jobs, --scratch-path, and --env-file.
   test [file patterns...] [--skip-build] [-t, --test-name-pattern <regex>] [--test-timeout <ms>] [--launch-timeout <ms>] [--reuse-servers]
       Build the Debug app and run the app's *.harness.ts(x) files inside it with nitro-ui-harness.
       Starts the servers in app.json's harness.servers; --reuse-servers uses one that is already listening.
-      Also takes build's --arch, --jobs, and --scratch-path.
-  package [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg]
+      Also takes build's --arch, --jobs, --scratch-path, and --env-file.
+  package [--arch arm64|x86_64] [--jobs <n>] [--scratch-path <dir>] [--sign <identity>] [--notarize <keychain-profile>] [--output <path.dmg>] [--no-dmg] [--env-file <file>]
       Build a Release .app and .dmg (ad-hoc signed by default; hardened runtime with --sign).
 
 Global options:
   --root <directory>  Run against a specific app directory instead of the current directory (all but create).
+  --env-file <file>   Read the app's NITRO_PUBLIC_* variables from this file instead of its .env files
+                      (start, build, run, test, and package). Relative to the app directory.
   --verbose           Print each tool command and all of its output.
   --version, -v       Print the nitro-ui-macos version.
   --help, -h          Show this help message.
 `
 
 const GLOBAL_OPTIONS = ['verbose', 'help', 'version']
-const BUILD_OPTIONS = ['root', 'arch', 'jobs', 'scratch-path']
+const BUILD_OPTIONS = ['root', 'arch', 'jobs', 'scratch-path', 'env-file']
 const RUN_OPTIONS = ['release', 'attach', 'build-only', 'skip-build', 'launch-only', 'server', 'no-dev-server', ...BUILD_OPTIONS]
 
 /** The options each command takes, besides the global ones. */
@@ -52,7 +54,7 @@ const COMMAND_OPTIONS: Record<string, readonly string[]> = {
   create: ['no-install', 'package'],
   init: ['root', 'name', 'bundle-id'],
   prepare: ['root', 'clean'],
-  start: ['root', 'port'],
+  start: ['root', 'port', 'env-file'],
   build: ['release', 'clean', ...BUILD_OPTIONS],
   run: RUN_OPTIONS,
   macos: RUN_OPTIONS,
@@ -96,6 +98,7 @@ try {
       server: { type: 'string' },
       'no-dev-server': { type: 'boolean', default: false },
       port: { type: 'string' },
+      'env-file': { type: 'string' },
       'test-name-pattern': { type: 'string', short: 't' },
       'test-timeout': { type: 'string' },
       'launch-timeout': { type: 'string' },
@@ -136,6 +139,7 @@ try {
     console.log(usage)
   } else {
     const root = command === 'create' ? '' : appRoot(resolve(values.root ?? process.cwd()))
+    const envFile = values['env-file'] === undefined ? undefined : resolve(root, values['env-file'])
     switch (command) {
       case 'init': {
         const { initMacOS } = await import('./init')
@@ -156,7 +160,7 @@ try {
             throw new Error(`Invalid port "${values.port}". Expected an integer between 1 and 65535.`)
           }
         }
-        await startMacOSDevServer({ root: root, port: port })
+        await startMacOSDevServer({ root: root, port: port, envFile: envFile })
         break
       }
       case 'build': {
@@ -169,6 +173,7 @@ try {
           arch: arch,
           jobs: jobs,
           scratchPath: values['scratch-path'],
+          envFile: envFile,
           clean: values.clean,
           verbose: verbose,
         })
@@ -189,6 +194,7 @@ try {
           arch: arch,
           jobs: jobs,
           scratchPath: values['scratch-path'],
+          envFile: envFile,
           skipBuild: skipBuild,
           buildOnly: values['build-only'],
           attach: values.attach,
@@ -214,6 +220,7 @@ try {
           arch: arch,
           jobs: jobs,
           scratchPath: values['scratch-path'],
+          envFile: envFile,
           verbose: verbose,
         })
         break
@@ -227,6 +234,7 @@ try {
           arch: arch,
           jobs: jobs,
           scratchPath: values['scratch-path'],
+          envFile: envFile,
           signIdentity: values.sign,
           notarizeProfile: values.notarize,
           output: values.output,

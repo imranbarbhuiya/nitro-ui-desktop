@@ -5,6 +5,37 @@ internal import NitroUIRenderer
 
 private final class NitroTabViewController: NSTabViewController {
   var onSelectedIndexChanged: ((Int) -> Void)?
+  /// The user picked the tab that is already selected, which `tabView(_:didSelect:)` doesn't report.
+  var onSelectedTabPressed: ((Int) -> Void)?
+
+  private var control: NSSegmentedControl?
+  private weak var controlTarget: AnyObject?
+  private var controlAction: Selector?
+
+  override func viewWillAppear() {
+    super.viewWillAppear()
+    guard control == nil, let control = Self.segmentedControl(in: view) else { return }
+    self.control = control
+    controlTarget = control.target
+    controlAction = control.action
+    control.target = self
+    control.action = #selector(segmentPressed(_:))
+  }
+
+  @objc private func segmentPressed(_ sender: NSSegmentedControl) {
+    if sender.selectedSegment == selectedTabViewItemIndex {
+      onSelectedTabPressed?(sender.selectedSegment)
+    } else if let controlAction {
+      NSApp.sendAction(controlAction, to: controlTarget, from: sender)
+    }
+  }
+
+  static func segmentedControl(in view: NSView) -> NSSegmentedControl? {
+    if let control = view as? NSSegmentedControl { return control }
+    // The tab view holds the screens, which can have segmented controls of their own.
+    if view is NSTabView { return nil }
+    return view.subviews.lazy.compactMap { segmentedControl(in: $0) }.first
+  }
 
   override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
     super.tabView(tabView, didSelect: tabViewItem)
@@ -34,11 +65,42 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
     didSet { updateSelection() }
   }
 
+  // AppKit draws the labels and icons of its segmented tab control in system colors, so these two have no effect.
+  var tabBarActiveTintColor: Double?
+  var tabBarInactiveTintColor: Double?
+
+  var tabBarBackgroundColor: Double? {
+    didSet { needsColorsUpdate = true }
+  }
+
+  var tabBarActiveIndicatorColor: Double? {
+    didSet { needsColorsUpdate = true }
+  }
+
+  private var needsColorsUpdate = false
+
+  func afterUpdate() throws {
+    guard needsColorsUpdate else { return }
+    needsColorsUpdate = false
+    try updateColors()
+  }
+
+  private func updateColors() throws {
+    let background = try tabBarBackgroundColor.map(NSColor.init(rgba:))
+    // The strip with the tab control is transparent, and screens cover the rest of this view.
+    view.setSystemBackgroundColor(background ?? .windowBackgroundColor)
+    let indicator = try tabBarActiveIndicatorColor.map(NSColor.init(rgba:))
+    NitroTabViewController.segmentedControl(in: tabController.view)?.selectedSegmentBezelColor = indicator
+  }
+
   override init() throws {
     try super.init()
     view.setSystemBackgroundColor(.windowBackgroundColor)
     tabController.tabStyle = .segmentedControlOnTop
     tabController.onSelectedIndexChanged = { [weak self] index in
+      self?.didSelectTab(index)
+    }
+    tabController.onSelectedTabPressed = { [weak self] index in
       self?.didSelectTab(index)
     }
   }
@@ -54,6 +116,7 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
     if tabController.view.superview !== view {
       view.addSubview(tabController.view)
     }
+    try updateColors()
     updateSelection()
   }
 

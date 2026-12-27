@@ -4,7 +4,7 @@
 #include "NativeWindow.hpp"
 #include "OverlayLayers.hpp"
 #include "SheetHost.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridScreenStub.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
@@ -297,6 +297,18 @@ std::vector<winrt::weak_ref<mux::UIElement>>& overlayLayers() {
   static std::vector<winrt::weak_ref<mux::UIElement>> layers;
   return layers;
 }
+/** Runs each listener once, also when one of them closes the window again. */
+void runClosedListeners(std::map<int, Callback<void()>>& listeners) {
+  while (!listeners.empty()) {
+    const auto listener = listeners.extract(listeners.begin());
+    try {
+      listener.mapped().callSync();
+    } catch (...) {
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
+    }
+  }
+}
+
 } // namespace
 
 void setOverlayLayer(const mux::UIElement& layer, bool overlay) {
@@ -450,7 +462,7 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
         args.Handled(true);
       }
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   });
   // The system app mode changed: follow it unless Appearance.setColorScheme overrides it. Fires on a background thread.
@@ -469,6 +481,11 @@ HybridWindow::HybridWindow(const std::shared_ptr<HybridWindowSceneSpec>& scene, 
     }
     native->closed = true;
     removeWindow(native);
+    // After this handler: the listeners unmount the views of the window XAML is closing. The teardown the host queues
+    // below runs after them. They don't keep the window, whose native side goes with it.
+    if (auto self = native->owner.lock(); self != nullptr && !self->_closedListeners->empty()) {
+      nitro::windows::enqueueOnUIThread([listeners = self->_closedListeners] { runClosedListeners(*listeners); });
+    }
     if (!native->auxiliary && onHostWindowClosed) {
       auto callback = std::exchange(onHostWindowClosed, nullptr);
       callback();
@@ -645,6 +662,21 @@ void HybridWindow::makeKeyAndVisible() {
     }
   }
   _native->window.Activate();
+}
+
+ListenerSubscription HybridWindow::addOnClosedListener(const Callback<void()>& listener) {
+  const int id = _nextClosedListener++;
+  _closedListeners->emplace(id, listener);
+  std::weak_ptr<std::map<int, Callback<void()>>> weak = _closedListeners;
+  return ListenerSubscription(Callback<void()>::make([weak, id] {
+    if (auto listeners = weak.lock()) {
+      listeners->erase(id);
+    }
+  }));
+}
+
+void HybridWindow::notifyClosed() {
+  runClosedListeners(*_closedListeners);
 }
 
 void HybridWindow::close() {

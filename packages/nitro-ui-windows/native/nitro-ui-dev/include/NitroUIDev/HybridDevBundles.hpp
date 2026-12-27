@@ -11,10 +11,13 @@ public:
   HybridDevBundles() = delete;
 
   static std::string getServerURL();
-  static bool isSavedBundle();
+  /** The version of the app bundle that runs, which the dev server compares with its own; nullopt from an older server. */
+  static std::optional<std::string> getBundleID();
+  /** Whether the saved bundle runs because the server did not answer. */
+  static bool isOfflineBundle();
   static bool hasAppBundle();
-  static void showLauncher(const Callback<void(const std::string&, bool)>& onOpen, const std::optional<Callback<void()>>& onClose);
-  static void openAfterRestart(const std::string& serverURL, bool useSavedBundle);
+  static void showLauncher(const Callback<void(const std::string&)>& onOpen, const std::optional<Callback<void()>>& onClose);
+  static void openAfterRestart(const std::string& serverURL);
   static void hideLauncher();
 };
 

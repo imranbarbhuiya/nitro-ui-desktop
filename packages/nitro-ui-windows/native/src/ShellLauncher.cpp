@@ -9,6 +9,7 @@
 
 #include <NitroWindows/ShellLauncher.hpp>
 #include <algorithm>
+#include <appmodel.h>
 #include <array>
 #include <cctype>
 #include <chrono>
@@ -427,6 +428,68 @@ Promise<bool> openUrl(const std::string& url, UrlApi api) {
           promise.reject(failure("Opening " + url + " was canceled."));
         } else {
           promise.reject(failure("Windows could not open " + url + " (" + hex(operation.ErrorCode()) + ")."));
+        }
+      } catch (...) {
+        promise.reject(std::current_exception());
+      }
+    });
+  } catch (...) {
+    promise.reject(std::current_exception());
+  }
+  return promise;
+}
+
+Promise<bool> canOpenUrl(const std::string& url) {
+  auto promise = Promise<bool>::pending();
+  try {
+    winrt::Windows::Foundation::Uri uri{nullptr};
+    try {
+      uri = winrt::Windows::Foundation::Uri(widen(url));
+    } catch (const winrt::hresult_error&) {
+      throw std::invalid_argument(url + " is not a valid URL.");
+    }
+    const auto scheme = schemeOf(url);
+    if (!refusalFor(url).empty() || lowercase(winrt::to_string(uri.SchemeName())) != scheme ||
+        (isElevated() && std::find(kShellSchemes.begin(), kShellSchemes.end(), scheme) == kShellSchemes.end())) {
+      promise.resolve(false);
+      return promise;
+    }
+    namespace system = winrt::Windows::System;
+    const auto query = system::Launcher::QueryUriSupportAsync(uri, system::LaunchQuerySupportType::Uri);
+    query.Completed([promise, url](auto const& operation, winrt::Windows::Foundation::AsyncStatus status) {
+      try {
+        if (status == winrt::Windows::Foundation::AsyncStatus::Completed) {
+          promise.resolve(operation.GetResults() == system::LaunchQuerySupportStatus::Available);
+        } else {
+          promise.reject(failure("Windows could not look up an app for " + url + " (" + hex(operation.ErrorCode()) + ")."));
+        }
+      } catch (...) {
+        promise.reject(std::current_exception());
+      }
+    });
+  } catch (...) {
+    promise.reject(std::current_exception());
+  }
+  return promise;
+}
+
+Promise<bool> openAppSettings() {
+  auto promise = Promise<bool>::pending();
+  try {
+    UINT32 length = 0;
+    const bool packaged = GetCurrentPackageFullName(&length, nullptr) != APPMODEL_ERROR_NO_PACKAGE;
+    const std::wstring page = packaged ? L"ms-settings:appsfeatures-app" : L"ms-settings:appsfeatures";
+    if (isElevated()) {
+      openThroughExplorerAsync(promise, winrt::to_string(page), page);
+      return promise;
+    }
+    const auto launch = winrt::Windows::System::Launcher::LaunchUriAsync(winrt::Windows::Foundation::Uri(page));
+    launch.Completed([promise](auto const& operation, winrt::Windows::Foundation::AsyncStatus status) {
+      try {
+        if (status == winrt::Windows::Foundation::AsyncStatus::Completed) {
+          promise.resolve(operation.GetResults());
+        } else {
+          promise.reject(failure("Windows Settings could not be opened (" + hex(operation.ErrorCode()) + ")."));
         }
       } catch (...) {
         promise.reject(std::current_exception());

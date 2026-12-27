@@ -18,6 +18,10 @@ struct HttpResult {
   /** The HTTP status, or 0 when there was no response; `error` says why. */
   int status = 0;
   std::string error;
+  /** No server answered at the address, as when none runs there or the network is down. */
+  bool unreachable = false;
+  /** The response's ETag, without quotes. */
+  std::string etag;
 };
 
 /**
@@ -58,6 +62,9 @@ private:
 /** GETs `url` into `file` (at most `maxBytes`), until `cancellation` (if any) ends it. Blocks: call on a worker (`runWorker`). */
 HttpResult download(const std::string& url, const std::filesystem::path& file, uint32_t timeoutMs, uint64_t maxBytes,
                     Cancellation* cancellation = nullptr);
+/** GETs `url` into `response` (at most `maxBytes`), with `headers` as lines that end in CRLF. Blocks: call on a worker. */
+HttpResult get(const std::string& url, const std::string& headers, std::string& response, uint32_t timeoutMs, uint64_t maxBytes,
+               Cancellation* cancellation = nullptr);
 /** POSTs `body` and reads the response into `response` (at most `maxBytes`). Blocks: call on a worker. */
 HttpResult post(const std::string& url, const std::string& contentType, const std::string& body, std::string& response, uint32_t timeoutMs,
                 uint64_t maxBytes);

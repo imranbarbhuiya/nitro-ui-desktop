@@ -23,6 +23,8 @@ interface BuildOptions {
   scratchPath?: string
   clean?: boolean
   signIdentity?: string
+  /** Replaces the app's `.env` files. */
+  envFile?: string
   verbose?: boolean
 }
 
@@ -511,6 +513,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
     '--plugins',
     JSON.stringify(config.bundlerPlugins),
   ]
+  if (options.envFile !== undefined) workerArgs.push('--env-file', options.envFile)
   if (frameworkSource !== undefined && sourceMapFile !== undefined) {
     workerArgs.push('--framework-source', frameworkSource, '--sourcemap-output', sourceMapFile)
   }
@@ -536,7 +539,7 @@ export async function buildMacOS(options: BuildOptions): Promise<BuildResult> {
       verbose: verbose,
       env: {
         ...process.env,
-        NITRO_UI_MACOS_BUNDLER_INLINE_PLATFORM: join(bundlerDir, 'src/inlinePlatform.ts'),
+        NITRO_UI_MACOS_BUNDLER_DIRECTORY: bundlerDir,
       },
     })
   } catch (error) {

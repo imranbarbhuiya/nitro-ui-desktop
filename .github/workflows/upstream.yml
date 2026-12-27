@@ -13,6 +13,9 @@ jobs:
     name: Check the latest NitroUI on npm
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,5 +24,30 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile --ignore-scripts
-      - name: List the macOS work the latest version needs
-        run: bun run check-upstream "$(npm view nitro-ui-renderer version)"
+      - name: Open or update an issue when the latest version needs work
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(npm view nitro-ui-renderer version)"
+          title="Port NitroUI $version"
+          if bun scripts/macos/check-upstream.ts "$version" > report.txt; then
+            cat report.txt
+            exit 0
+          fi
+          cat report.txt
+          # Without its last line, the check itself failed.
+          grep '^Summary: ' report.txt > /dev/null
+          {
+            echo "NitroUI $version changes code this repository ports. See \"Bump exact pinned versions\" in packages/nitro-ui-macos/CONTRIBUTING.md."
+            echo
+            echo '```text'
+            head -c 60000 report.txt
+            echo
+            echo '```'
+          } > body.md
+          number="$(gh issue list --state open --limit 200 --json number,title --jq '[.[] | select(.title | startswith("Port NitroUI "))][0].number // empty')"
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --title "$title" --body-file body.md
+          else
+            gh issue create --title "$title" --body-file body.md --label enhancement
+          fi

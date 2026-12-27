@@ -32,6 +32,8 @@ export interface BuildOptions {
   clean?: boolean
   /** Release only: where the linker writes the executable's PDB (line tables), kept out of the output directory. */
   symbols?: string
+  /** Replaces the app's `.env` files. */
+  envFile?: string
   verbose?: boolean
   /** Runs once the JS bundle is built and before the native build, which overwrites the exe and the bundle next to it. */
   beforeNativeBuild?: (executablePath: string) => Promise<void>
@@ -411,6 +413,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     '--plugins',
     JSON.stringify(config.bundlerPlugins),
   ]
+  if (options.envFile !== undefined) workerArgs.push('--env-file', options.envFile)
   if (frameworkSource !== undefined) {
     workerArgs.push('--framework-source', frameworkSource, '--sourcemap-output', join(bundleDirectory, 'main.hbc.map'))
   }
@@ -420,7 +423,7 @@ export async function buildWindows(options: BuildOptions): Promise<BuildResult> 
     verbose: verbose,
     env: {
       ...withoutCertPassword(process.env),
-      NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDirectory, 'src', 'inlinePlatform.ts'),
+      NITRO_UI_WINDOWS_BUNDLER_DIRECTORY: bundlerDirectory,
       // A Release bundle compiles with the hermesc and shermes CMake uses, on an ARM64 PC too (preload.ts).
       [HERMES_COMPILERS_VARIABLE]: join(stageRoot, 'packages', HERMES_COMPILERS_PACKAGE, 'bin'),
     },

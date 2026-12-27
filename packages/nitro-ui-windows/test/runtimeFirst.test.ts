@@ -81,7 +81,7 @@ async function bundleAndRun({ entrySource, entryName = 'app.ts', runtime = 'dire
       ],
       {
         cwd: packageRoot(),
-        env: { ...process.env, NITRO_UI_WINDOWS_BUNDLER_INLINE_PLATFORM: join(bundlerDir, 'src/inlinePlatform.ts') },
+        env: { ...process.env, NITRO_UI_WINDOWS_BUNDLER_DIRECTORY: bundlerDir },
       },
     )
     if (result.exitCode !== 0) {

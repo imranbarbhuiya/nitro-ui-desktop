@@ -1,7 +1,7 @@
 #include "ImagePixels.hpp"
 #include "NativeElement.hpp"
 #include "SheetHost.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
 #include <NitroUINavigation/HybridNavigationSplit.hpp>
@@ -77,12 +77,12 @@ void HybridNavigationScreen::setTabBarImage(const std::optional<TabBarImage>& im
         screen->_tabIcon = TabIcon{windowsImage->pixels(), windowsImage->scale()};
         screen->metadataChanged();
       } catch (...) {
-        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+        nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
       }
     });
   });
   loaded.addOnRejectedListener([](const std::exception_ptr& error) {
-    windows::enqueueOnUIThread([error] { GlobalErrorHandler::reportError(ErrorSource::UICallback, error); });
+    windows::enqueueOnUIThread([error] { nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, error); });
   });
 }
 
@@ -190,6 +190,8 @@ namespace {
 /** The tab bar and its handlers, released with the view's XAML on the UI thread. */
 struct TabsNative {
   controls::Grid outer{nullptr};
+  /** Behind the bar, for `tabBarBackgroundColor`. */
+  controls::Border background{nullptr};
   controls::SelectorBar bar{nullptr};
   controls::SelectorBar::SelectionChanged_revoker selectionChanged;
   mux::FrameworkElement::SizeChanged_revoker contentSizeChanged;
@@ -197,6 +199,11 @@ struct TabsNative {
   std::vector<const void*> iconShown;
   /** Whether each item's icon is drawn in the theme's text color. */
   std::vector<bool> iconTinted;
+  std::vector<winrt::Windows::UI::Color> iconColor;
+  /** Each item's title color under the pointer, when the app sets tint colors: WinUI has one for both selection states. */
+  std::vector<mux::Media::SolidColorBrush> hover;
+  /** The item that was selected when the pointer pressed it. */
+  winrt::weak_ref<controls::SelectorBarItem> pressedWhileSelected;
   /** Cleared by `~HybridNavigationTabs` (any thread), so handlers stop reaching the view. */
   renderer::HandlerOwner<HybridNavigationTabs> owner;
 };
@@ -254,22 +261,27 @@ std::optional<winrt::Windows::UI::Color> themeColor(const mux::ResourceDictionar
   return std::nullopt;
 }
 
+/** Whether the user picked a high contrast theme, whose colors win over the app's. */
+bool highContrast() {
+  try {
+    return winrt::Windows::UI::ViewManagement::AccessibilitySettings().HighContrast();
+  } catch (const winrt::hresult_error&) {
+    return false;
+  }
+}
+
 /**
  The color a tab's title is drawn in: the theme's TextFillColorPrimary (in high contrast, which it maps to the system's
  window text color), as `element` is themed; WinUI's values if the app's resources do not have it.
  */
 winrt::Windows::UI::Color tabTextColor(const mux::FrameworkElement& element, bool* fromTheme = nullptr) {
   const bool dark = element != nullptr ? element.ActualTheme() == mux::ElementTheme::Dark : renderer::WinContext::isDark();
-  bool highContrast = false;
-  try {
-    highContrast = winrt::Windows::UI::ViewManagement::AccessibilitySettings().HighContrast();
-  } catch (const winrt::hresult_error&) {
-  }
+  const bool contrast = highContrast();
   try {
     // The app's resources resolve the theme's own value (high contrast's too) when their theme is the bar's.
     const auto resources = mux::Application::Current().Resources();
     const bool appDark = mux::Application::Current().RequestedTheme() == mux::ApplicationTheme::Dark;
-    if (highContrast || appDark == dark) {
+    if (contrast || appDark == dark) {
       if (const auto brush = resources.TryLookup(winrt::box_value(L"TextFillColorPrimaryBrush")).try_as<mux::Media::SolidColorBrush>()) {
         if (fromTheme != nullptr) {
           *fromTheme = true;
@@ -277,7 +289,7 @@ winrt::Windows::UI::Color tabTextColor(const mux::FrameworkElement& element, boo
         return brush.Color();
       }
     }
-    const winrt::hstring theme = highContrast ? L"HighContrast" : dark ? L"Dark" : L"Light";
+    const winrt::hstring theme = contrast ? L"HighContrast" : dark ? L"Dark" : L"Light";
     if (const auto color = themeColor(resources, theme, L"TextFillColorPrimary")) {
       if (fromTheme != nullptr) {
         *fromTheme = true;
@@ -327,6 +339,74 @@ controls::IconElement tabIconElement(const HybridNavigationScreen::TabIcon& icon
 
 } // namespace
 
+/** What each tab item needs of XAML, out of the header (which generated code includes without WinRT). */
+struct TabItems {
+  /** Gives the item the app's colors. Returns the brush of its title under the pointer, or null without tint colors. */
+  static mux::Media::SolidColorBrush style(const HybridNavigationTabs& tabs, const TabsNative& state, const controls::SelectorBarItem& item) {
+    if (highContrast()) {
+      return nullptr;
+    }
+    auto resources = item.Resources();
+    if (tabs._activeIndicatorColor.has_value()) {
+      resources.Insert(winrt::box_value(L"SelectorBarItemPillFill"), renderer::toBrush(*tabs._activeIndicatorColor));
+    }
+    if (!tabs._activeTintColor.has_value() && !tabs._inactiveTintColor.has_value()) {
+      return nullptr;
+    }
+    const auto text = tabTextColor(state.bar);
+    const auto brush = [&text](const std::optional<double>& color) {
+      return color.has_value() ? renderer::toBrush(*color) : mux::Media::SolidColorBrush(text);
+    };
+    const mux::Media::SolidColorBrush hover(text);
+    resources.Insert(winrt::box_value(L"SelectorBarItemForeground"), brush(tabs._inactiveTintColor));
+    resources.Insert(winrt::box_value(L"SelectorBarItemForegroundSelected"), brush(tabs._activeTintColor));
+    resources.Insert(winrt::box_value(L"SelectorBarItemForegroundPointerOver"), hover);
+    resources.Insert(winrt::box_value(L"SelectorBarItemForegroundPressed"), hover);
+    // The style's own setter found the theme's color before the item had these.
+    item.Foreground(brush(tabs._inactiveTintColor));
+    return hover;
+  }
+
+  static void watchPresses(TabsNative* raw, const controls::SelectorBarItem& item) {
+    // The bar selects on the press or the release, and both are over by Tapped: whether the tab was selected before is
+    // noted at the press. handledEventsToo, as the item handles its presses.
+    item.AddHandler(mux::UIElement::PointerPressedEvent(),
+                    winrt::box_value(mux::Input::PointerEventHandler([raw](winrt::Windows::Foundation::IInspectable const& sender, auto&&) {
+                      const auto pressed = sender.try_as<controls::SelectorBarItem>();
+                      raw->pressedWhileSelected = raw->bar.SelectedItem() == pressed ? winrt::make_weak(pressed) : nullptr;
+                    })),
+                    true);
+    item.AddHandler(mux::UIElement::TappedEvent(),
+                    winrt::box_value(mux::Input::TappedEventHandler([raw](winrt::Windows::Foundation::IInspectable const& sender, auto&&) {
+                      const auto pressed = std::exchange(raw->pressedWhileSelected, nullptr).get();
+                      if (auto self = raw->owner.lock(); self != nullptr && pressed != nullptr && pressed == sender) {
+                        pressAgain(*self, *raw, sender);
+                      }
+                    })),
+                    true);
+    item.AddHandler(mux::UIElement::KeyDownEvent(),
+                    winrt::box_value(mux::Input::KeyEventHandler([raw](winrt::Windows::Foundation::IInspectable const& sender, mux::Input::KeyRoutedEventArgs const& args) {
+                      using winrt::Windows::System::VirtualKey;
+                      if (args.KeyStatus().WasKeyDown || (args.Key() != VirtualKey::Enter && args.Key() != VirtualKey::Space)) {
+                        return;
+                      }
+                      const auto item = sender.try_as<controls::SelectorBarItem>();
+                      if (auto self = raw->owner.lock(); self != nullptr && item != nullptr && raw->bar.SelectedItem() == item) {
+                        pressAgain(*self, *raw, sender);
+                      }
+                    })),
+                    true);
+  }
+
+private:
+  static void pressAgain(HybridNavigationTabs& tabs, const TabsNative& state, const winrt::Windows::Foundation::IInspectable& item) {
+    uint32_t index = 0;
+    if (state.bar.Items().IndexOf(item.as<controls::SelectorBarItem>(), index)) {
+      tabs.tabPressedAgain(index);
+    }
+  }
+};
+
 HybridNavigationTabs::HybridNavigationTabs() : WinView(Kind::Container), _listeners(std::make_shared<std::map<int, Callback<void(double)>>>()) {
   auto state = std::make_shared<TabsNative>();
   state->owner.set(this);
@@ -340,6 +420,10 @@ HybridNavigationTabs::HybridNavigationTabs() : WinView(Kind::Container), _listen
   contentRow.Height(mux::GridLengthHelper::FromValueAndType(1, mux::GridUnitType::Star));
   outer.RowDefinitions().Append(barRow);
   outer.RowDefinitions().Append(contentRow);
+
+  controls::Border background;
+  controls::Grid::SetRow(background, 0);
+  outer.Children().Append(background);
 
   controls::SelectorBar bar;
   bar.HorizontalAlignment(mux::HorizontalAlignment::Center);
@@ -376,6 +460,7 @@ HybridNavigationTabs::HybridNavigationTabs() : WinView(Kind::Container), _listen
     }
   });
   state->outer = outer;
+  state->background = background;
   state->bar = bar;
   _native->element = outer;
   // The system background goes behind the bar too, not just behind the content.
@@ -389,6 +474,87 @@ HybridNavigationTabs::~HybridNavigationTabs() {
   // reaching this object while the XAML waits for its release, and one running now finishes first (HandlerOwner).
   if (_native != nullptr && _native->extension != nullptr) {
     std::static_pointer_cast<TabsNative>(_native->extension)->owner.clear();
+  }
+}
+
+void HybridNavigationTabs::setTabBarActiveTintColor(const std::optional<double>& color) {
+  if (color != _activeTintColor) {
+    _activeTintColor = color;
+    recreateItems();
+  }
+}
+
+void HybridNavigationTabs::setTabBarInactiveTintColor(const std::optional<double>& color) {
+  if (color != _inactiveTintColor) {
+    _inactiveTintColor = color;
+    recreateItems();
+  }
+}
+
+void HybridNavigationTabs::setTabBarActiveIndicatorColor(const std::optional<double>& color) {
+  if (color != _activeIndicatorColor) {
+    _activeIndicatorColor = color;
+    recreateItems();
+  }
+}
+
+void HybridNavigationTabs::setTabBarBackgroundColor(const std::optional<double>& color) {
+  _barBackgroundColor = color;
+  auto& state = tabsNative(*_native);
+  if (color.has_value() && !highContrast()) {
+    state.background.Background(renderer::toBrush(*color));
+  } else {
+    state.background.ClearValue(controls::Border::BackgroundProperty());
+  }
+}
+
+void HybridNavigationTabs::recreateItems() {
+  auto& state = tabsNative(*_native);
+  _programmaticUpdates++;
+  state.bar.Items().Clear();
+  _programmaticUpdates--;
+  state.iconShown.clear();
+  state.iconTinted.clear();
+  state.iconColor.clear();
+  state.hover.clear();
+  rebuildItems();
+}
+
+void HybridNavigationTabs::updateItemColors() {
+  auto& state = tabsNative(*_native);
+  const auto current = screens();
+  const auto items = state.bar.Items();
+  const auto text = tabTextColor(state.bar);
+  const bool custom = !highContrast();
+  for (size_t index = 0; index < current.size() && index < items.Size(); ++index) {
+    const bool selected = static_cast<double>(index) == std::max(_selectedIndex, 0.0);
+    const auto& tint = selected ? _activeTintColor : _inactiveTintColor;
+    const auto color = custom && tint.has_value() ? renderer::toColor(*tint) : text;
+    if (state.hover[index] != nullptr) {
+      state.hover[index].Color(color);
+    }
+    // The icon goes before the title: a one-color image in the title's color, any other in its own colors.
+    const auto& icon = current[index]->tabIcon();
+    const void* pixels = icon.has_value() ? icon->pixels.get() : nullptr;
+    if (state.iconShown[index] == pixels && (!state.iconTinted[index] || state.iconColor[index] == color)) {
+      continue;
+    }
+    try {
+      const bool tinted = icon.has_value() && oneColor(*icon->pixels);
+      items.GetAt(static_cast<uint32_t>(index))
+          .Icon(icon.has_value() ? tabIconElement(*icon, tinted ? std::optional(color) : std::nullopt) : controls::IconElement{nullptr});
+      state.iconShown[index] = pixels;
+      state.iconTinted[index] = tinted;
+      state.iconColor[index] = color;
+    } catch (...) {
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
+    }
+  }
+}
+
+void HybridNavigationTabs::tabPressedAgain(size_t index) {
+  if (!SheetHost::covered(_native->element) && static_cast<double>(index) == _selectedIndex) {
+    tabSelected(index);
   }
 }
 
@@ -438,13 +604,13 @@ void HybridNavigationTabs::screenMetadataChanged() {
 void HybridNavigationTabs::themeChanged() {
   WinView::themeChanged();
   auto& state = tabsNative(*_native);
-  // The tinted icons are made again, in the new theme's text color.
-  for (size_t index = 0; index < state.iconShown.size(); ++index) {
-    if (index < state.iconTinted.size() && state.iconTinted[index]) {
-      state.iconShown[index] = nullptr;
-    }
+  setTabBarBackgroundColor(_barBackgroundColor);
+  if (state.hover.empty() || state.hover.front() == nullptr) {
+    // The icons in the title's color follow the theme.
+    rebuildItems();
+  } else {
+    recreateItems();
   }
-  rebuildItems();
 }
 
 void HybridNavigationTabs::rebuildItems() {
@@ -458,6 +624,8 @@ void HybridNavigationTabs::rebuildItems() {
   }
   state.iconShown.resize(items.Size());
   state.iconTinted.resize(items.Size());
+  state.iconColor.resize(items.Size());
+  state.hover.resize(items.Size(), nullptr);
   for (size_t index = 0; index < current.size(); ++index) {
     const auto label = renderer::toHString(current[index]->tabLabel());
     if (index < items.Size()) {
@@ -468,23 +636,12 @@ void HybridNavigationTabs::rebuildItems() {
     } else {
       controls::SelectorBarItem item;
       item.Text(label);
+      state.hover.push_back(TabItems::style(*this, state, item));
+      TabItems::watchPresses(&state, item);
       items.Append(item);
       state.iconShown.push_back(nullptr);
       state.iconTinted.push_back(false);
-    }
-    // The icon goes before the title: a one-color image in the theme's text color, any other in its own colors.
-    const auto& icon = current[index]->tabIcon();
-    const void* pixels = icon.has_value() ? icon->pixels.get() : nullptr;
-    if (state.iconShown[index] != pixels) {
-      try {
-        const bool tint = icon.has_value() && oneColor(*icon->pixels);
-        const auto color = tint ? std::optional(tabTextColor(state.bar)) : std::nullopt;
-        items.GetAt(static_cast<uint32_t>(index)).Icon(icon.has_value() ? tabIconElement(*icon, color) : controls::IconElement{nullptr});
-        state.iconShown[index] = pixels;
-        state.iconTinted[index] = tint;
-      } catch (...) {
-        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
-      }
+      state.iconColor.push_back({});
     }
   }
   _programmaticUpdates--;
@@ -507,6 +664,7 @@ void HybridNavigationTabs::applySelection() {
       _programmaticUpdates--;
     }
   }
+  updateItemColors();
 }
 
 void HybridNavigationTabs::contentSizeChanged(double width, double height) {
@@ -567,7 +725,7 @@ void HybridNavigationTabs::tabSelected(size_t index) {
     try {
       listener.callSync(static_cast<double>(index));
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   }
 }

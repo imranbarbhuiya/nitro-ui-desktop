@@ -1,6 +1,6 @@
 #include "Accelerator.hpp"
 #include <NitroDesktop/HybridDesktopShortcuts.hpp>
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <algorithm>
 #include <charconv>
@@ -129,7 +129,7 @@ LRESULT CALLBACK receive(HWND window, UINT message, WPARAM wParam, LPARAM lParam
     const auto callback = entry->second.onTrigger;
     callback.callSync();
   } catch (...) {
-    GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
   }
   return 0;
 }

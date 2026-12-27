@@ -164,7 +164,7 @@ describe('ARM64 toolchain', () => {
   })
 
   test("the CMake project takes the Windows App SDK's files and the app manifest for the toolchain's architecture", () => {
-    const lists = cmakeLists({ executableName: 'App', coreVersion: '0.6.1', modules: [{ lib: 'NitroUICore', namespace: 'core' }, { lib: 'NitroUIRenderer', namespace: 'renderer' }] })
+    const lists = cmakeLists({ executableName: 'App', coreVersion: '0.8.0', modules: [{ lib: 'NitroUICore', namespace: 'core' }, { lib: 'NitroUIRenderer', namespace: 'renderer' }] })
     expect(lists).toContain('lib/native/${NITRO_WINDOWS_ARCH}/Microsoft.WindowsAppRuntime.Bootstrap.lib')
     expect(lists).toContain('runtimes/win-${NITRO_WINDOWS_ARCH}/native/Microsoft.WindowsAppRuntime.Bootstrap.dll')
     expect(lists).toContain('"${NITRO_GENERATED}/${NITRO_APP_MANIFEST}"')

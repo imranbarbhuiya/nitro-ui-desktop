@@ -31,7 +31,7 @@ Add a self-test for each behavior you change, and check that it fails without yo
 
 ## Support a new NitroUI version
 
-Read [packages/nitro-ui-macos/CONTRIBUTING.md](packages/nitro-ui-macos/CONTRIBUTING.md). CI checks npm daily and fails when a newer NitroUI version needs work.
+Read [packages/nitro-ui-macos/CONTRIBUTING.md](packages/nitro-ui-macos/CONTRIBUTING.md). CI checks npm daily, and opens or updates a "Port NitroUI <version>" issue when a newer NitroUI version needs work.
 
 ## Release
 

@@ -1,6 +1,6 @@
 # nitro-ui-windows
 
-Stable Windows target and CLI for NitroUI `0.6.1` apps on x64 and ARM64. It builds your app into a WinUI 3 executable that runs the JavaScript on Hermes and renders NitroUI's views with XAML, and packages it as a zip or an MSIX that carries its own Windows App Runtime. A fresh `create-nitro-ui@0.6.1` app shows its default screen: the tab navigator (as a WinUI `SelectorBar`), views, text and bundled images.
+Stable Windows target and CLI for NitroUI `0.8.0` apps on x64 and ARM64. It builds your app into a WinUI 3 executable that runs the JavaScript on Hermes and renders NitroUI's views with XAML, and packages it as a zip or an MSIX that carries its own Windows App Runtime. A fresh `create-nitro-ui@0.8.0` app shows its default screen: the tab navigator (as a WinUI `SelectorBar`), views, text and bundled images.
 
 What works today:
 
@@ -56,7 +56,7 @@ bunx nitro-ui-windows doctor   # check the toolchain in Requirements above
 bun run windows:start           # dev server: press d to build and launch the app
 ```
 
-`create` runs `bun x create-nitro-ui@0.6.1 <dir> --no-install`, adds `nitro-ui-windows` to the app's dependencies, runs `init`, then `bun install` and `prepare`. `prepare` skips the steps that need Visual Studio and the Windows SDK; the first build runs them.
+`create` runs `bun x create-nitro-ui@0.8.0 <dir> --no-install`, adds `nitro-ui-windows` to the app's dependencies, runs `init`, then `bun install` and `prepare`. `prepare` skips the steps that need Visual Studio and the Windows SDK; the first build runs them.
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ To see a change, edit that line in `src/App.tsx` and save: the app loads its Jav
 
 ### Add Windows to an existing app
 
-From the root of a NitroUI 0.6.1 app:
+From the root of a NitroUI 0.8.0 app:
 
 ```sh
 bun add nitro-ui-windows

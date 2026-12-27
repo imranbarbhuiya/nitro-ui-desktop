@@ -1,5 +1,5 @@
 #include "NativeElement.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/HybridFonts.hpp>
 #include <NitroUIRenderer/HybridLabel.hpp>
 #include <winrt/Microsoft.UI.Xaml.Documents.h>
@@ -11,7 +11,6 @@
 
 namespace margelo::nitro::renderer {
 
-using winrt::Windows::Foundation::Size;
 namespace media = mux::Media;
 
 // ------------------------------------------------------------------------------------------- Label
@@ -31,7 +30,7 @@ NLSize HybridLabel::measure(void* context, float width, NLConstraintMode widthMo
   const float availableWidth = widthMode == NLMeasureUndefined || !std::isfinite(width) ? infinity : width;
   const float availableHeight = heightMode == NLMeasureUndefined || !std::isfinite(height) ? infinity : height;
   auto text = self->_native->text;
-  text.Measure(Size{availableWidth, availableHeight});
+  text.Measure({availableWidth, availableHeight});
   const auto desired = text.DesiredSize();
   float resultWidth = desired.Width;
   float resultHeight = desired.Height;
@@ -84,7 +83,7 @@ FontWeight HybridLabel::getFontWeight() {
 }
 void HybridLabel::setFontWeight(FontWeight fontWeight) {
   _fontWeight = fontWeight;
-  if (_font.has_value()) {
+  if (_font.has_value() && !_fontPending) {
     // A font file sets its own weight.
     return;
   }
@@ -112,18 +111,52 @@ void HybridLabel::setFont(const std::optional<std::string>& font) {
   if (font == _font) {
     return;
   }
-  auto text = _native->text;
   if (!font.has_value()) {
     _font.reset();
-    text.ClearValue(mux::Controls::TextBlock::FontFamilyProperty());
-    text.ClearValue(mux::Controls::TextBlock::FontStyleProperty());
-    setFontWeight(_fontWeight);
-    textChanged();
+    showSystemFont();
     return;
   }
   // Throws for an unknown name, leaving the label as it was.
-  const auto face = HybridFonts::resolve(*font);
+  const auto face = HybridFonts::resolveFor(*font, std::dynamic_pointer_cast<HybridLabel>(sharedView()));
   _font = font;
+  if (face.has_value()) {
+    showFont(*face);
+  } else {
+    _fontPending = true;
+    showSystemFont();
+  }
+}
+
+void HybridLabel::fontSettled() {
+  if (!_fontPending || !_font.has_value()) {
+    return;
+  }
+  try {
+    if (const auto face = HybridFonts::resolveFor(*_font, std::dynamic_pointer_cast<HybridLabel>(sharedView()))) {
+      showFont(*face);
+      // Not in a React update: nothing else would lay the text out again.
+      invalidateLayout();
+    }
+  } catch (...) {
+    // Rejected: the system font stays.
+    nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
+  }
+}
+
+void HybridLabel::showSystemFont() {
+  auto text = _native->text;
+  if (!_font.has_value()) {
+    _fontPending = false;
+  }
+  text.ClearValue(mux::Controls::TextBlock::FontFamilyProperty());
+  text.ClearValue(mux::Controls::TextBlock::FontStyleProperty());
+  setFontWeight(_fontWeight);
+  textChanged();
+}
+
+void HybridLabel::showFont(const HybridFonts::Face& face) {
+  auto text = _native->text;
+  _fontPending = false;
   text.FontFamily(media::FontFamily(face.family));
   text.FontWeight(winrt::Windows::UI::Text::FontWeight{face.weight});
   text.FontStyle(face.italic ? winrt::Windows::UI::Text::FontStyle::Italic : winrt::Windows::UI::Text::FontStyle::Normal);

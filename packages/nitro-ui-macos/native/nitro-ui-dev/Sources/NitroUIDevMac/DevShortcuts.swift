@@ -91,8 +91,8 @@ final class DevShortcuts: NSObject {
     if let onSwitch = DevMenu.shared.onSwitchServer {
       onSwitch()
     } else {
-      Launcher.shared.show(onOpen: { url, saved in
-        DevSession.shared.pendingServer = (url, saved)
+      Launcher.shared.show(onOpen: { url in
+        DevSession.shared.pendingServer = url
         DevSession.shared.triggerReload()
       }, onClose: nil)
     }

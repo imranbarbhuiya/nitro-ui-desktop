@@ -125,13 +125,7 @@ public final class HybridViewController: HybridViewControllerSpec {
   public func addOnSizeChangedListener(
     listener: any Callback<Size, Void>
   ) throws -> ListenerSubscription {
-    return controller.addOnSizeChangedListener { size in
-      do {
-        try listener.callSync(size)
-      } catch {
-        UIErrorHandler.report(error)
-      }
-    }
+    return controller.sizeListeners.add(listener)
   }
 
   public func addOnSafeAreaInsetsChangedListener(

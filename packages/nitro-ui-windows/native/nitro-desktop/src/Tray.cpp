@@ -1,7 +1,7 @@
 #include "ImagePixels.hpp"
 #include "Menu.hpp"
 #include <NitroDesktop/HybridDesktopTray.hpp>
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridImage.hpp>
 #include <shellapi.h>
@@ -143,7 +143,7 @@ struct DesktopTrayState {
       try {
         callback->callSync(button);
       } catch (...) {
-        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+        nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
       }
     }
     // JS may replace or clear the menu, or remove this tray while handling the click.
@@ -204,7 +204,7 @@ LRESULT CALLBACK receive(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
       return 0;
     }
   } catch (...) {
-    GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     return 0;
   }
   return DefWindowProcW(hwnd, message, wParam, lParam);

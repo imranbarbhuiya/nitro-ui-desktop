@@ -31,6 +31,8 @@ final class FlippedClipView: NSClipView {
 class NitroScrollViewBase: NSScrollView, InteractionControllableView {
   var isUserInteractionEnabled = true
   private var gestureRouter = NitroScrollGestureRouter()
+  /// Stands for user scrolling in gesture relations. The user can't scroll this view while it is disabled.
+  let scrollPan = NitroScrollPanGestureRecognizer()
 
   /// Called with the clip view's origin each time it moves, like `scrollViewDidScroll` on iOS: during
   /// user and programmatic scrolls, while bouncing, and when content insets move the origin.
@@ -153,7 +155,7 @@ class NitroScrollViewBase: NSScrollView, InteractionControllableView {
   func willScroll(with event: NSEvent) {}
 
   override func scrollWheel(with event: NSEvent) {
-    guard isUserInteractionEnabled else {
+    guard isUserInteractionEnabled, scrollPan.isEnabled else {
       nextResponder?.scrollWheel(with: event)
       return
     }

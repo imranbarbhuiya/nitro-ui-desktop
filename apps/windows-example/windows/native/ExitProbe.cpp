@@ -154,7 +154,7 @@ public:
     if (!exitInReloadTeardown(code)) {
       return false;
     }
-    margelo::nitro::dev::HybridDevBundles::openAfterRestart("http://127.0.0.1:1", false);
+    margelo::nitro::dev::HybridDevBundles::openAfterRestart("http://127.0.0.1:1");
     std::printf("NITRO_EXIT_PROBE the reload goes to a server that is not there\n");
     std::fflush(stdout);
     return true;

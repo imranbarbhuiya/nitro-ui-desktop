@@ -643,6 +643,9 @@ public extension View {
 public extension View where Self: HybridViewSpec {
   func setGestureRecognizers(gestureRecognizers: [any HybridGestureRecognizerSpec]?) throws {
     let nextGestureRecognizers = gestureRecognizers ?? []
+    if nextGestureRecognizers.contains(where: { $0 is HybridScrollPanGestureRecognizer }) {
+      throw RuntimeError("A scroll view's panGestureRecognizer cannot be attached to a view.")
+    }
     for gesture in self.gestureRecognizers {
       let recognizer = gesture.gestureRecognizer
       view.removeGestureRecognizer(recognizer)

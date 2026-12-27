@@ -388,6 +388,15 @@ final class HybridScrollView: HybridScrollViewSpec {
   let layoutNode = LayoutNode()
   var parentReference: (any HybridViewSpec)?
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
+  private let scrollPan: HybridScrollPanGestureRecognizer
+
+  var panGestureRecognizer: any HybridGestureRecognizerSpec { scrollPan }
+
+  override init() throws {
+    scrollPan = try HybridScrollPanGestureRecognizer(view.scrollPan)
+    try super.init()
+    scrollPan.owner = self
+  }
 
   func setOnScroll(callback: (any Callback<ScrollEvent, Void>)?) throws {
     view.onScroll = callback

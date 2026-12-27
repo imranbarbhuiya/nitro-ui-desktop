@@ -20,6 +20,7 @@ const bundlerModuleSchema = z.object({
         assetCatalog: z.string(),
         reactCompiler: z.boolean(),
         appPlugins: appPluginsSchema,
+        envFile: z.string().optional(),
       }),
     ]),
     output: z.unknown(),
@@ -37,6 +38,7 @@ const releaseModuleSchema = z.object({
       z.boolean(),
       appPluginsSchema,
       z.string(),
+      z.string().optional(),
     ]),
     output: z.unknown(),
   }),
@@ -55,6 +57,7 @@ const { values } = parseArgs({
     'react-compiler': { type: 'string' },
     root: { type: 'string' },
     plugins: { type: 'string' },
+    'env-file': { type: 'string' },
   },
 })
 
@@ -68,6 +71,7 @@ const sourceMapOutput = values['sourcemap-output']
 const reactCompiler = values['react-compiler'] !== 'false'
 const root = values.root
 const plugins = values.plugins
+const envFile = values['env-file']
 
 if (
   bundlerDir === undefined || mode === undefined || entry === undefined || output === undefined ||
@@ -87,7 +91,7 @@ if (mode === 'release') {
   const releaseEntry = join(bundlerDir, 'src/release.ts')
   const imported: unknown = await import(releaseEntry)
   const releaseApi = releaseModuleSchema.parse(imported)
-  await releaseApi.bundleStaticFramework(entry, output, frameworkSource, assetCatalog, 'ios', reactCompiler, appPlugins, sourceMapOutput)
+  await releaseApi.bundleStaticFramework(entry, output, frameworkSource, assetCatalog, 'ios', reactCompiler, appPlugins, sourceMapOutput, envFile)
 } else if (mode === 'debug') {
   const bundleEntry = join(bundlerDir, 'src/bundle.ts')
   const imported: unknown = await import(bundleEntry)
@@ -98,6 +102,7 @@ if (mode === 'release') {
     assetCatalog: assetCatalog,
     reactCompiler: reactCompiler,
     appPlugins: appPlugins,
+    envFile: envFile,
   })
 } else {
   throw new Error(`Unsupported bundleWorker mode: ${mode}`)

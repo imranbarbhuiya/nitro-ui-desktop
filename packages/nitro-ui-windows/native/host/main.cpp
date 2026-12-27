@@ -25,7 +25,7 @@
 #include <DispatcherQueue.h>
 #include <appmodel.h>
 #include <MddBootstrap.h>
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUICore/HybridAnimationFrameScheduler.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
@@ -54,6 +54,7 @@
 #include <memory>
 #include <optional>
 #include <psapi.h>
+#include <shlwapi.h>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -272,7 +273,7 @@ bool enqueueGuarded(const Queue& queue, std::function<void()>&& task) {
     try {
       (*owned)();
     } catch (...) {
-      margelo::nitro::GlobalErrorHandler::reportError(margelo::nitro::ErrorSource::NativeCallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(margelo::nitro::ErrorSource::NativeCallback, std::current_exception());
     }
   });
   if (!queued) {
@@ -357,6 +358,16 @@ struct Host {
       if (!closing && !shutDown) startRuntime();
     });
 #else
+    // With the desktop APIs, nitro-desktop reads the launch's activation. Windows also passes a URL it launches the app
+    // for as an argument.
+    for (int index = 1; index < __argc; ++index) {
+      const std::wstring argument = __wargv[index];
+      if (_wcsicmp(argument.c_str(), L"-NitroUIDevServerURL") == 0) {
+        ++index;
+      } else if (PathIsURLW(argument.c_str()) && !UrlIsW(argument.c_str(), URLIS_FILEURL)) {
+        renderer::HybridApplication::openURL(utf8(argument));
+      }
+    }
     startRuntime();
 #endif
   }
@@ -532,6 +543,7 @@ struct Host {
     margelo::nitro::windows::runRuntimeTeardownHooks();
     if (window != nullptr) {
       devPlacement = window->placement();
+      window->notifyClosed();
       window->close();
     }
     window.reset();
@@ -635,6 +647,7 @@ struct Host {
       firstFrame.revoke();
       if (window != nullptr) {
         placement = window->placement();
+        window->notifyClosed();
         // Closed runs synchronously and is ignored while reloading (onWindowClosed); it consumed the close callback.
         window->close();
         if (!window->native().closed) {
@@ -704,7 +717,7 @@ struct Host {
       try {
         task();
       } catch (...) {
-        margelo::nitro::GlobalErrorHandler::reportError(margelo::nitro::ErrorSource::NativeCallback, std::current_exception());
+        nitroui::UncaughtErrorReporter::report(margelo::nitro::ErrorSource::NativeCallback, std::current_exception());
       }
     });
     timer.Start();
@@ -821,6 +834,9 @@ struct Host {
     renderer::HybridAnimator::finishAll();
     margelo::nitro::windows::runRuntimeTeardownHooks();
     firstFrame.revoke();
+    if (window != nullptr) {
+      window->notifyClosed();
+    }
     margelo::nitro::core::setFrameSource(nullptr);
     window.reset();
     renderer::HybridApplication::reset();

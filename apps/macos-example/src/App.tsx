@@ -23,6 +23,7 @@ import { installDesktopTestBridge } from './checks/desktopChecks'
 import { NavigationFixesFixture } from './checks/navigationFixesFixture'
 import { StackSheetFixture, type StackSheetFixtureMode } from './checks/stackSheetFixture'
 import { installParityTestBridge } from './checks/parityChecks'
+import { GestureRelationsFixture } from './checks/gestureRelationsFixture'
 import { ViewFixesFixture } from './checks/viewFixesFixture'
 import { useExampleTheme } from './theme'
 
@@ -154,6 +155,7 @@ export function App() {
   const [navigationFixesMounted, setNavigationFixesMounted] = useState(false)
   const [stackSheetFixtureMode, setStackSheetFixtureMode] = useState<StackSheetFixtureMode>('off')
   const [viewFixesMounted, setViewFixesMounted] = useState(false)
+  const [gestureRelationsMounted, setGestureRelationsMounted] = useState(false)
 
   useEffect(() => {
     installDesktopTestBridge(landscape)
@@ -167,12 +169,14 @@ export function App() {
     globalThis.__nitroMountNavigationFixes = setNavigationFixesMounted
     globalThis.__nitroMountStackSheetFixture = setStackSheetFixtureMode
     globalThis.__nitroMountViewFixes = setViewFixesMounted
+    globalThis.__nitroMountGestureRelations = setGestureRelationsMounted
     return () => {
       globalThis.__nitroMountShadowBench = undefined
       globalThis.__nitroMountListBench = undefined
       globalThis.__nitroMountNavigationFixes = undefined
       globalThis.__nitroMountStackSheetFixture = undefined
       globalThis.__nitroMountViewFixes = undefined
+      globalThis.__nitroMountGestureRelations = undefined
       globalThis.__nitroDesktopBridge = undefined
       globalThis.__nitroParityBridge = undefined
     }
@@ -259,6 +263,8 @@ export function App() {
           <StackSheetFixture key={stackSheetFixtureMode} mode={stackSheetFixtureMode} />
         ) : viewFixesMounted ? (
           <ViewFixesFixture />
+        ) : gestureRelationsMounted ? (
+          <GestureRelationsFixture />
         ) : (
           <>
             {activeTab === 'counter' ? <CounterScreen /> : null}

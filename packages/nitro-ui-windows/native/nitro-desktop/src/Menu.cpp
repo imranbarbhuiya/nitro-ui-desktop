@@ -2,7 +2,7 @@
 #include "NativeWindow.hpp"
 #include "OverlayLayers.hpp"
 #include "SheetHost.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <winrt/Windows.System.h>
 #include <stdexcept>
@@ -71,7 +71,7 @@ void onClick(const Control& control, const std::shared_ptr<Bar>& bar, size_t ind
     try {
       if (auto current = weak.lock()) activate(current, index);
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   });
 }
@@ -202,14 +202,14 @@ std::shared_ptr<Bar> build(HWND hwnd, const Model& model) {
         if (contentFocus(target, renderer::windowHost(current->hwnd))) current->focus = winrt::make_weak(target);
       }
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   });
   bar->keys = host.PreviewKeyDown(winrt::auto_revoke, [weak = std::weak_ptr(bar)](auto&&, const mux::Input::KeyRoutedEventArgs& args) {
     try {
       if (auto current = weak.lock()) handleKey(current, args);
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   });
   return bar;

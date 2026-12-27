@@ -34,9 +34,8 @@ private final class KeyPressedListeners {
 
 final class CustomViewController: NSViewController {
   private let safeAreaInsetsListeners = SafeAreaInsetsListeners()
-  private let sizeListeners = SizeListeners()
+  let sizeListeners = SizeListeners()
   private let keyPressedListeners = KeyPressedListeners()
-  private var previousSize: CGSize?
   private var previousSafeAreaInsets: NSEdgeInsets?
   private var contentLayoutObservation: NSKeyValueObservation?
   weak var presentationAnimator: (any NSViewControllerPresentationAnimator)?
@@ -46,14 +45,14 @@ final class CustomViewController: NSViewController {
   override func loadView() {
     let rootView = FlippedView()
     rootView.onFrameSizeChanged = { [weak self] size in
-      self?.emitSizeIfChanged(size)
+      self?.sizeListeners.emitIfChanged(size)
     }
     self.view = rootView
   }
 
   override func viewDidLayout() {
     super.viewDidLayout()
-    emitSizeIfChanged(view.bounds.size)
+    sizeListeners.emitIfChanged(view.bounds.size)
     emitSafeAreaInsetsIfChanged(view.safeAreaInsets)
     // After the listeners, whose React updates lay the tree out themselves.
     LayoutRequests.shared.runFromLayout()
@@ -71,10 +70,6 @@ final class CustomViewController: NSViewController {
   override func viewDidDisappear() {
     super.viewDidDisappear()
     contentLayoutObservation = nil
-  }
-
-  func addOnSizeChangedListener(_ listener: @escaping (Size) -> Void) -> ListenerSubscription {
-    return sizeListeners.add(listener)
   }
 
   func addOnSafeAreaInsetsChangedListener(_ listener: @escaping (EdgeInsets) -> Void) -> ListenerSubscription {
@@ -128,12 +123,6 @@ final class CustomViewController: NSViewController {
         dismiss(child)
       }
     }
-  }
-
-  private func emitSizeIfChanged(_ size: CGSize) {
-    guard previousSize != size else { return }
-    previousSize = size
-    sizeListeners.emit(Size(width: Double(size.width), height: Double(size.height)))
   }
 
   private func emitSafeAreaInsetsIfChanged(_ insets: NSEdgeInsets) {

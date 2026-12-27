@@ -186,7 +186,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
         self.resolvedTabImage = image.nsImage
         self.notifyParentScreenMetadataChanged()
       } catch {
-        UIErrorHandler.report(error)
+        UIErrorHandler.reportAssetFailure(error)
       }
     }
   }

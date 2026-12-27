@@ -22,7 +22,7 @@ describe('CLI create', () => {
 set -eu
 target="$3"
 mkdir -p "$target"
-printf '{"name":"demoapp","private":true,"dependencies":{"nitro-ui-core":"0.6.1"}}\\n' > "$target/package.json"
+printf '{"name":"demoapp","private":true,"dependencies":{"nitro-ui-core":"0.8.0"}}\\n' > "$target/package.json"
 `,
       )
       await chmod(fakeBun, 0o755)

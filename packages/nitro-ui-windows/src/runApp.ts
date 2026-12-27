@@ -26,6 +26,8 @@ export interface RunOptions {
   /** Debug only: run the JS bundled into the build instead of loading it from a dev server. */
   noDevServer?: boolean
   appArgs: string[]
+  /** Replaces the app's `.env` files. */
+  envFile?: string
   verbose?: boolean
 }
 
@@ -377,6 +379,7 @@ export async function runWindows(options: RunOptions): Promise<void> {
       release: options.release,
       arch: arch,
       jobs: options.jobs,
+      envFile: options.envFile,
       verbose: options.verbose,
       // A running instance maps its bundle and locks its exe, so the build couldn't replace them.
       beforeNativeBuild: options.buildOnly ? undefined : stopInstances,

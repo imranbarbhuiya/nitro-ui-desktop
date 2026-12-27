@@ -2,7 +2,7 @@
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include "OverlayLayers.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridAnimator.hpp>
 #include <NitroUIRenderer/WinView.hpp>
@@ -53,7 +53,7 @@ double nowMs() {
 }
 
 void report() {
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 void ensureTeardownHook() {

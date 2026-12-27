@@ -33,15 +33,16 @@ export async function resetAppOutput(path: string): Promise<void> {
  * Selects the unified log messages the app binary writes itself, including JavaScript `console` output
  * (NitroUI's Logger writes it under the "JavaScript" category) and the app's own native logging. Nitro Modules'
  * internal info messages (redacted as `<private>`) are left out, and so are system frameworks' messages: AppKit
- * logs many non-actionable errors per launch. Console.app still shows everything.
+ * logs many non-actionable errors per launch. Console.app still shows everything. `javaScript: false` leaves out the
+ * console output too.
  */
-export function appLogPredicate(executablePath: string): string {
+export function appLogPredicate(executablePath: string, options: { javaScript: boolean }): string {
   const executable = JSON.stringify(executablePath)
   const directory = JSON.stringify(`${dirname(executablePath)}/`)
-  return `processImagePath == ${executable} AND senderImagePath BEGINSWITH ${directory} AND NOT (subsystem == "com.margelo.nitro" AND messageType < 16)`
+  return `processImagePath == ${executable} AND senderImagePath BEGINSWITH ${directory} AND NOT (subsystem == "com.margelo.nitro" AND messageType < 16)${options.javaScript ? '' : ' AND category != "JavaScript"'}`
 }
 
-/** Formats a `log stream --style ndjson` line the way the NitroUI dev server prints iOS logs: `[JS] info message`. */
+/** Formats a `log stream --style ndjson` line for the terminal: `[JS] info message`. */
 export function formatAppLogLine(line: string): string | undefined {
   if (line.startsWith('{') === false) return undefined
   let parsed: unknown
@@ -60,7 +61,7 @@ export function formatAppLogLine(line: string): string | undefined {
  * Prints the app's unified log until the returned function is called.
  * Resolves once `log stream` is listening, so messages logged right after launch aren't missed.
  */
-export async function streamAppLogs(executablePath: string): Promise<() => void> {
+export async function streamAppLogs(executablePath: string, options: { javaScript: boolean }): Promise<() => void> {
   const controller = new AbortController()
   const logs = Bun.spawn(
     [
@@ -73,7 +74,7 @@ export async function streamAppLogs(executablePath: string): Promise<() => void>
       '--type',
       'log',
       '--predicate',
-      appLogPredicate(executablePath),
+      appLogPredicate(executablePath, options),
     ],
     { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', signal: controller.signal },
   )

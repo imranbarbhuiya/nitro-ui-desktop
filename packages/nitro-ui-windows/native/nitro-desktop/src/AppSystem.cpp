@@ -57,7 +57,7 @@ winrt::fire_and_forget requestEnable(winrt::Windows::Foundation::IAsyncOperation
     enabling = false;
   } catch (...) {
     enabling = false;
-    if (runtime == loginGeneration) GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    if (runtime == loginGeneration) nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
   }
 }
 

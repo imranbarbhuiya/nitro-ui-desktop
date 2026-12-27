@@ -1,7 +1,7 @@
 #include "BoxShadow.hpp"
 #include "Gestures.hpp"
 #include "NativeElement.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/HybridContainerView.hpp>
 #include <algorithm>
 #include <array>
@@ -665,7 +665,7 @@ void HybridContainerView::drawShadows() {
   if (failed != nullptr && !_shadowErrorReported) {
     _shadowErrorReported = true;
     ++reportedErrors;
-    GlobalErrorHandler::reportError(ErrorSource::UICallback, failed);
+    nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, failed);
   }
 }
 

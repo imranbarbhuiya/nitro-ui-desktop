@@ -1,7 +1,7 @@
 # Third-party licenses
 
 The tests in this folder (`*.test.ts`) and `../../test-server/server.ts` are copied, with changes for Windows, from
-nitro-ui v0.6.1 (https://github.com/margelo/nitro-ui), where they are the same as in v0.5.0: `apps/example/__tests__` and
+nitro-ui v0.8.0 (https://github.com/margelo/nitro-ui), where they are the same as in v0.5.0: `apps/example/__tests__` and
 `apps/example/test-server`.
 Most of those files are in turn ported from react-native-nitro-fetch.
 

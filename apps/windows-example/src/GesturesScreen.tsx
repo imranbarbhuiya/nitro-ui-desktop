@@ -67,6 +67,10 @@ export function GesturesScreen() {
       probeState.gestures.cardDoubleTaps++
       setPressLabel(`Double-tapped ${probeState.gestures.cardDoubleTaps} times`)
     }
+    // For the self-test: the tap waits until the double tap can no longer come.
+    probeActions.gesturesTapWaits = (on) => {
+      tap.shouldRequireFailureOf = on === 0 ? undefined : (_, other) => other === doubleTap
+    }
     return [press, tap, doubleTap]
   }, [])
 
@@ -130,6 +134,7 @@ export function GesturesScreen() {
     }
     return () => {
       delete probeActions.gesturesReplaceArea
+      delete probeActions.gesturesTapWaits
     }
   }, [])
 

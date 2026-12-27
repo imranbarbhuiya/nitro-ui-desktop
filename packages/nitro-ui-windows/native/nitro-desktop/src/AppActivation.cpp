@@ -2,6 +2,7 @@
 #include "Notifications.hpp"
 #include <NitroDesktop/AppHostHooks.hpp>
 #include <NitroModules/NitroDefines.hpp>
+#include <NitroUIRenderer/HybridApplication.hpp>
 #include <appmodel.h>
 #include <shellapi.h>
 #include <shlwapi.h>
@@ -89,7 +90,10 @@ struct Activation {
     if (redirected) secondInstances.emit(args);
     if (!notification.empty()) notifications::receive(notification);
     if (!paths.empty()) files.push(std::move(paths));
-    for (auto& url : links) urls.push(std::move(url));
+    for (auto& url : links) {
+      renderer::HybridApplication::openURL(url);
+      urls.push(std::move(url));
+    }
   }
 };
 
@@ -218,7 +222,7 @@ bool HybridDesktopApp::requestSingleInstanceLock(const std::string& lockName) tr
     } catch (...) {
       const auto error = std::current_exception();
       windows::enqueueOnUIThread([id, error] {
-        if (id == registrationId && primary) GlobalErrorHandler::reportError(ErrorSource::UICallback, error);
+        if (id == registrationId && primary) nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, error);
       });
     }
   });

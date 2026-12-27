@@ -20,7 +20,7 @@ extension SelfTestRunner {
     await runStackSheetFixtureChecks(window: window, contentView: contentView)
     await runReopenedWindowRejoinsSceneCheck()
     // Replaces the main window, so it runs last.
-    await runReloadKeepsWindowCheck()
+    await countingClosedReports { await runReloadKeepsWindowCheck() }
   }
 
   // MARK: - Dev launcher close
@@ -203,6 +203,44 @@ extension SelfTestRunner {
       detail: "bitmapBeforeDelete=\(bitmapBeforeDelete) released=\(released)"
     )
     await navFixRun("showSecondTab")
+  }
+
+  /// The app's colors reach the segmented tab control, a click on another tab shows it, and a click on the tab that is
+  /// already selected is reported too, which `NSTabView` itself doesn't do. Leaves the first tab shown.
+  private func runTabBarChecks(contentView: NSView) async {
+    let control = allSubviews(in: contentView).compactMap { $0 as? NSSegmentedControl }.first {
+      $0.segmentCount == 3 && $0.label(forSegment: 0) == "NavFix First"
+    }
+    guard let control else {
+      record("navFix.tabPresses", passed: false, detail: "Missing the tab control")
+      return
+    }
+    func click(_ segment: Int) async -> [String] {
+      control.selectedSegment = segment
+      NSApp.sendAction(control.action!, to: control.target, from: control)
+      await sleepMs(200)
+      return evalJS("globalThis.__nitroNavigationFixesBridge.takeTabPresses()")?.split(separator: ",").map(String.init) ?? []
+    }
+    let again = await click(0)
+    let other = await click(1)
+    let secondShown = findTextView(in: contentView, prefix: "NavFix Second Home")?.isHiddenOrHasHiddenAncestor == false
+    let back = await click(0)
+    record(
+      "navFix.tabPresses",
+      passed: again == ["First"] && other == ["Second"] && secondShown && back == ["First"] && control.selectedSegment == 0,
+      detail: "again=\(again) other=\(other) secondShown=\(secondShown) back=\(back) selected=\(control.selectedSegment)"
+    )
+
+    let before = control.selectedSegmentBezelColor
+    await navFixRun("colorTabBar")
+    let indicator = control.selectedSegmentBezelColor?.usingColorSpace(.sRGB)
+    await navFixRun("resetTabBar")
+    let restored = control.selectedSegmentBezelColor
+    record(
+      "navFix.tabBarActiveIndicatorColor",
+      passed: before == nil && restored == nil && indicator.map { $0.redComponent > 0.99 && $0.greenComponent < 0.01 } == true,
+      detail: "before=\(String(describing: before)) color=\(String(describing: indicator)) restored=\(String(describing: restored))"
+    )
   }
 
   private func navFixRun(_ action: String) async {
@@ -837,6 +875,7 @@ extension SelfTestRunner {
     let backID = "NitroNavigationStackBack"
 
     await runTabContentGeometryCheck(window: window, contentView: contentView)
+    await runTabBarChecks(contentView: contentView)
 
     // Each tab's stack owns the toolbar only while it is on screen.
     await navFixRun("firstPush")
@@ -1104,7 +1143,7 @@ extension SelfTestRunner {
       let bare = NitroDevUIPreview.serverURL(from: "localhost:8081") ?? "nil"
       var loadError = "none"
       do {
-        _ = try await DevBundleLoader.load(from: normalized, useSavedBundle: false)
+        _ = try await DevBundleLoader.load(from: normalized)
       } catch let error as URLError {
         loadError = "\(error.code.rawValue)"
       } catch {
@@ -1127,11 +1166,21 @@ extension SelfTestRunner {
     let listedBefore = NitroWindowSceneDiagnostics.sceneWindows(of: window)?.contains { $0 === window } == true
     window.close()
     await sleepMs(150)
+    let stateWhileClosed = takeAppState()
     let listedWhileClosed = NitroWindowSceneDiagnostics.sceneWindows(of: window)?.contains { $0 === window } == true
     delegate.reopenMainWindow()
     await sleepMs(200)
     let listedAfterReopen = NitroWindowSceneDiagnostics.sceneWindows(of: window)?.contains { $0 === window } == true
+    let stateAfterReopen = takeAppState()
     delegate.shouldTerminateAfterLastWindowClosedHandler = quitPolicy
+    // Without an open window the scene is in the background. It comes back through `foreground-inactive`.
+    record(
+      "appState.sceneFollowsWindow",
+      passed: stateWhileClosed?.scene == "background" && stateWhileClosed?.sceneStates.last == "background"
+        && stateAfterReopen?.sceneStates.first == "foreground-inactive"
+        && stateAfterReopen?.scene == (NSApp.isActive ? "foreground-active" : "foreground-inactive"),
+      detail: "whileClosed=\(stateWhileClosed?.sceneStates ?? []) afterReopen=\(stateAfterReopen?.sceneStates ?? [])"
+    )
     record(
       "navFix.reopenedWindowRejoinsScene",
       passed: listedBefore && !listedWhileClosed && listedAfterReopen && window.isVisible,

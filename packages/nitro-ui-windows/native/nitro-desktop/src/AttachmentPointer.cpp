@@ -1,5 +1,5 @@
 #include "Attachment.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <winrt/Windows.System.h>
 #include <cmath>
@@ -83,12 +83,12 @@ struct AttachmentPointer {
       if (hasTooltip) Tooltips::SetToolTip(element, previousTooltip);
       if (hasCursor) setCursor(native, nullptr);
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
     try {
       target->releaseHitTestSurface();
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   }
 
@@ -193,7 +193,7 @@ void ViewAttachmentState::installPointer() {
         if (!state || state->detached || (!includeTouch && args.Pointer().PointerDeviceType() == input::PointerDeviceType::Touch)) return;
         if (const auto view = state->view.lock()) action(*state, view->native().element, args);
       } catch (...) {
-        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+        nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
       }
     }));
     // Also observe events a child or tap gesture handled. Leave pointer capture to them.
@@ -232,7 +232,7 @@ void ViewAttachmentState::installPointer() {
       try {
         hover(*state, state->pointerState->hoverPoint, false);
       } catch (...) {
-        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+        nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
       }
     }
   };

@@ -36,6 +36,8 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
   }
   public var beforeReloadHandler: (() -> Void)?
   private var pendingOpenURLs: [URL] = []
+  /// URLs opened before JavaScript created the window, for its scene's `initialURLs`.
+  private var pendingSceneURLs: [URL] = []
   /// URLs opened before a handler is set are kept up to this count, oldest dropped first.
   private static let maxPendingOpenURLs = 64
   /// Set while the app loads or reloads, so closing the old window or the dev launcher does not quit the app.
@@ -57,8 +59,16 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
     CGSize(width: 640, height: 480)
   }
 
+  /// The native code the app's JavaScript can use. The default has NitroUI's modules and what `registerAppModules()`
+  /// registers. Override it to add a module: `super.runtimeModules + [.camera]`.
+  open var runtimeModules: [RuntimeModule] {
+    return .app + [RuntimeModule { [weak self] in
+      MainActor.assumeIsolated { self?.registerAppModules() }
+    }]
+  }
+
   /// Override in an app subclass to register app-level Nitro modules before JS evaluates.
-  /// App modules that are not registered here are missing when the JavaScript bundle runs.
+  /// App modules that are not registered here or listed in `runtimeModules` are missing when the JavaScript bundle runs.
   open func registerAppModules() {}
 
   open func applicationDidFinishLaunching(_ notification: Notification) {
@@ -122,6 +132,13 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
       pendingOpenURLs.removeFirst(pendingOpenURLs.count - Self.maxPendingOpenURLs)
     }
     deliverPendingOpenURLs()
+    if let activeScene {
+      for url in urls {
+        activeScene.receiveURL(url.absoluteString)
+      }
+    } else {
+      pendingSceneURLs = (pendingSceneURLs + urls).suffix(Self.maxPendingOpenURLs)
+    }
   }
 
   private func deliverPendingOpenURLs() {
@@ -171,8 +188,7 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
     if let devLoader = Self.devLoader {
       startWithDevLoader(devLoader)
     } else {
-      runtime = JSRuntime()
-      registerAppModules()
+      runtime = JSRuntime(modules: runtimeModules)
       runJavaScript()
       mountRoot()
     }
@@ -183,7 +199,7 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
       beforeReloadHandler?()
       RegisterRootCallback.clear()
       closeMainWindow()
-      activeScene?.clearManagedWindows()
+      activeScene?.detach()
       activeScene = nil
       Self.devLoader?.beforeReload()
       runtime = nil
@@ -207,6 +223,7 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
     fullScreenObserver = nil
     frameBeforeFullScreen = nil
     guard let existingWindow = window else { return }
+    RegisterRootCallback.onWindowDiscarded(existingWindow)
     Self.devLoader?.unbind(from: existingWindow)
     NitroWindowTeardown.teardown(existingWindow)
     window = nil
@@ -227,9 +244,14 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
 
   open func mountRoot() {
     closeMainWindow()
-    activeScene?.clearManagedWindows()
+    activeScene?.detach()
 
-    let scene = MacWindowScene(title: windowTitle, defaultContentSize: defaultContentSize)
+    let scene = MacWindowScene(
+      title: windowTitle,
+      defaultContentSize: defaultContentSize,
+      initialURLs: pendingSceneURLs.map(\.absoluteString)
+    )
+    pendingSceneURLs.removeAll()
     activeScene = scene
     let window: NSWindow
     do {
@@ -263,9 +285,7 @@ open class NitroUIAppDelegate: NSObject, NSApplicationDelegate, @MainActor Runti
 
   private func startWithDevLoader(_ devLoader: any DevLoader) {
     devLoader.showLauncher(
-      registerAppModules: { [weak self] in
-        self?.registerAppModules()
-      },
+      modules: runtimeModules,
       onAppLoaded: { [weak self] newRuntime in
         guard let self else { return }
         self.runtime = newRuntime

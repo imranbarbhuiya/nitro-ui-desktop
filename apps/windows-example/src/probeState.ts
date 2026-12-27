@@ -68,6 +68,24 @@ export const probeState = {
     errors: 0,
     lastError: '',
   },
+  appState: {
+    /** What the scene and `Application` said when the `appState` action asked. */
+    scene: '',
+    app: '',
+    /** Every state they reported to their listeners, each followed by a comma. */
+    sceneStates: '',
+    appStates: '',
+    initialURLs: '',
+    /** The URLs the scene's listener got. */
+    urls: '',
+    /** `Linking.canOpenURL` for each of the probe's URLs, or an error. */
+    canOpen: '',
+    hasFont: '',
+  },
+  tabs: {
+    /** The tabs pressed, each followed by a comma. */
+    presses: '',
+  },
   shadows: {
     /** Taps on the child whose parent gets its first box shadow while the child is pressed (ShadowsScreen). */
     pressTaps: 0,

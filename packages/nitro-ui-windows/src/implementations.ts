@@ -9,6 +9,7 @@
 export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>> = {
   NitroUICore: [
     'HybridAnimationFrameScheduler',
+    'HybridApplicationLifecycle',
     'HybridLogger',
     'HybridNativeURL',
     'HybridNativeURLSearchParams',
@@ -35,6 +36,7 @@ export const WINDOWS_IMPLEMENTATIONS: Readonly<Record<string, readonly string[]>
     'HybridScrollViewContent',
     'HybridTapGestureRecognizer',
     'HybridViewController',
+    'HybridViewSizeObserver',
     'HybridWindow',
   ],
   NitroUINavigation: ['HybridNavigationScreen', 'HybridNavigationSharedElement', 'HybridNavigationSplit', 'HybridNavigationStack', 'HybridNavigationTabs'],
@@ -92,7 +94,9 @@ export const WINUI_SOURCES: Readonly<Record<string, { directory: string; sources
       'Sheet.cpp',
       'TextInput.cpp',
       'ViewController.cpp',
+      'ViewSizeObserver.cpp',
       'Window.cpp',
+      'WindowScene.cpp',
       'WinView.cpp',
     ],
     // WIC and Direct2D for decoding, encoding and transforming images and drawing box shadows (dxguid: the Direct2D

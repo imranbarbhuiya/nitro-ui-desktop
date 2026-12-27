@@ -1,7 +1,7 @@
 #pragma once
 
 #include <NitroDesktop/HybridDesktopApp.hpp>
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <cstdint>
 #include <deque>
@@ -38,7 +38,7 @@ public:
       try {
         callback.callSync(value);
       } catch (...) {
-        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+        nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
       }
     }
   }

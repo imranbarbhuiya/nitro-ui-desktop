@@ -14,6 +14,8 @@ namespace margelo::nitro::renderer {
 class HybridLongPressGestureRecognizer final : public HybridLongPressGestureRecognizerStub, public WinGestureRecognizer {
 public:
   using ShouldBegin = Callback<bool(const std::shared_ptr<HybridLongPressGestureRecognizerSpec>&, const std::shared_ptr<HybridViewSpec>&)>;
+  using Relation =
+      Callback<bool(const std::shared_ptr<HybridLongPressGestureRecognizerSpec>&, const std::shared_ptr<HybridGestureRecognizerSpec>&)>;
   using OnLongPress = Callback<void(const std::shared_ptr<HybridLongPressGestureRecognizerSpec>&, const std::shared_ptr<HybridViewSpec>&)>;
 
   HybridLongPressGestureRecognizer() = default;
@@ -48,6 +50,24 @@ public:
   void setGestureRecognizerShouldBegin(const std::optional<ShouldBegin>& value) override {
     _shouldBegin = value;
   }
+  std::optional<Relation> getShouldRecognizeSimultaneouslyWith() override {
+    return _simultaneously;
+  }
+  void setShouldRecognizeSimultaneouslyWith(const std::optional<Relation>& value) override {
+    _simultaneously = value;
+  }
+  std::optional<Relation> getShouldRequireFailureOf() override {
+    return _requireFailure;
+  }
+  void setShouldRequireFailureOf(const std::optional<Relation>& value) override {
+    _requireFailure = value;
+  }
+  std::optional<Relation> getShouldBeRequiredToFailBy() override {
+    return _requiredToFail;
+  }
+  void setShouldBeRequiredToFailBy(const std::optional<Relation>& value) override {
+    _requiredToFail = value;
+  }
   std::optional<OnLongPress> getOnLongPress() override {
     return _onLongPress;
   }
@@ -57,7 +77,12 @@ public:
 
 protected:
   bool allowsBegin(const std::shared_ptr<WinView>& view) override;
+  bool relates(GestureRelationKind kind, const std::shared_ptr<WinGestureRecognizer>& other) override;
   void notify(const std::shared_ptr<WinView>& view) override;
+  void fail() override {
+    WinGestureRecognizer::fail();
+    _heldSince = -1;
+  }
 
 private:
   friend struct GestureTracker;
@@ -67,9 +92,14 @@ private:
   double _tapsRequired = 0;
   double _touchesRequired = 1;
   std::optional<ShouldBegin> _shouldBegin;
+  std::optional<Relation> _simultaneously;
+  std::optional<Relation> _requireFailure;
+  std::optional<Relation> _requiredToFail;
   std::optional<OnLongPress> _onLongPress;
   /** When the required contacts were all down, in milliseconds of the steady clock; negative while they are not. */
   double _heldSince = -1;
+  /** Its delay is over, but a gesture it requires to fail has not failed yet: tried again as the press goes on. */
+  bool _waiting = false;
 };
 
 } // namespace margelo::nitro::renderer

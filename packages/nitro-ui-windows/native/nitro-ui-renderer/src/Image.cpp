@@ -1,7 +1,7 @@
 // ImageLoader and ImageView: loading, decoding off the UI thread, and showing images.
 #include "ImagePixels.hpp"
 #include "NativeElement.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/ThreadPool.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridImage.hpp>
@@ -44,7 +44,7 @@ double displayScale() {
 }
 
 void report(const std::exception_ptr& error) {
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, error);
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, error);
 }
 
 /** What `load` gave: an image, encoded bytes (copied on the JavaScript thread), or a resource name. */

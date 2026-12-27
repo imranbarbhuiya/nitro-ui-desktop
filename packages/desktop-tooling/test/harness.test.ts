@@ -344,6 +344,7 @@ function runOptions(root: string, overrides: Partial<HarnessRunOptions> = {}): H
     entry: join(root, 'src/index.tsx'),
     platform: 'ios',
     reactCompiler: true,
+    envFile: undefined,
     plugins: [],
     patterns: ['^tests/'],
     ignored: [join(root, 'macos')],

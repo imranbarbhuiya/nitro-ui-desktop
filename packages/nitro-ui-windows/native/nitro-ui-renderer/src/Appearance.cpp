@@ -1,5 +1,5 @@
 #include "NativeWindow.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridAppearance.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
@@ -20,7 +20,7 @@ HybridAppearance::HybridAppearance() : _listeners(std::make_shared<Listeners>())
       try {
         listener.callSync(scheme);
       } catch (...) {
-        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+        nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
       }
     }
   });

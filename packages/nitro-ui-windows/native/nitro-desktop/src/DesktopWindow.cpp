@@ -5,7 +5,7 @@
 #include "NativeWindow.hpp"
 #include "WindowGeometry.hpp"
 #include <NitroDesktop/HybridDesktopWindow.hpp>
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <NitroUIRenderer/WinView.hpp>
@@ -58,7 +58,7 @@ struct Event {
       try {
         listener.callSync(args...);
       } catch (...) {
-        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+        nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
       }
     }
   }
@@ -75,7 +75,7 @@ struct DragRegion {
     try {
       if (const auto target = view.lock()) target->releaseHitTestSurface();
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   }
 };
@@ -101,7 +101,7 @@ uint64_t attachRegion(DragRegions& regions, const std::shared_ptr<renderer::Hybr
           // Leave the XAML input callback before Windows enters the modal move loop.
           PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());
         } catch (...) {
-          GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+          nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
         }
       });
   regions.try_emplace(id, target).first->second.pressed = std::move(handler);
@@ -294,7 +294,7 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
       try {
         allow = handler.callSync();
       } catch (...) {
-        GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+        nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
       }
       asking = false;
       if (!allow || closed) {
@@ -361,7 +361,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
       });
     }
   } catch (...) {
-    GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+    nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     if (message == WM_CLOSE) return 0;
   }
   return DefSubclassProc(hwnd, message, wParam, lParam);

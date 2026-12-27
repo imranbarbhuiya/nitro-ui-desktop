@@ -33,13 +33,13 @@ describe('build options', () => {
     expect(stalePackages(undefined, before)).toBeUndefined()
     expect(stalePackages(buildStamp(configure, before), before)).toBeUndefined()
     // The same directories (npm installs in place) with new versions, whose files can be older than the objects.
-    const after = { 'nitro-hermes': '0.6.1 C:\\app\\node_modules\\nitro-hermes', 'nitro-ui-layout': '0.6.1 C:\\app\\node_modules\\nitro-ui-layout' }
-    expect(stalePackages(buildStamp(configure, before), after)).toBe('nitro-hermes 0.5.0 -> 0.6.1, nitro-ui-layout 0.5.0 -> 0.6.1 since it was built')
+    const after = { 'nitro-hermes': '0.8.0 C:\\app\\node_modules\\nitro-hermes', 'nitro-ui-layout': '0.8.0 C:\\app\\node_modules\\nitro-ui-layout' }
+    expect(stalePackages(buildStamp(configure, before), after)).toBe('nitro-hermes 0.5.0 -> 0.8.0, nitro-ui-layout 0.5.0 -> 0.8.0 since it was built')
     // The same version from another directory (another store entry), and a package staged or no longer staged.
     expect(stalePackages(buildStamp(configure, before), { ...before, 'nitro-hermes': '0.5.0 D:\\store\\nitro-hermes' })).toBe(
       'nitro-hermes 0.5.0 -> 0.5.0 since it was built',
     )
-    expect(stalePackages(buildStamp(configure, before), { ...before, 'layout-provider': '0.6.1 C:\\p' })).toBe('layout-provider (none) -> 0.6.1 since it was built')
+    expect(stalePackages(buildStamp(configure, before), { ...before, 'layout-provider': '0.8.0 C:\\p' })).toBe('layout-provider (none) -> 0.8.0 since it was built')
     // A stamp written before the packages were recorded (the configure command alone), or one that is not JSON.
     expect(stalePackages(JSON.stringify(configure), before)).toBe('it has no record of the packages it was built from')
     expect(stalePackages('{', before)).toBe('its record of the packages it was built from is unreadable')
@@ -48,7 +48,7 @@ describe('build options', () => {
   })
 
   test('a build directory with files but no stamp is rebuilt from scratch', () => {
-    const packages = { 'nitro-hermes': '0.6.1 C:\\app\\node_modules\\nitro-hermes' }
+    const packages = { 'nitro-hermes': '0.8.0 C:\\app\\node_modules\\nitro-hermes' }
     // A removal that failed partway (a file in use) can delete the stamp and leave the objects.
     expect(stalePackages(undefined, packages, { hasFiles: true })).toBe('it has build files but no record of the packages they were built from')
     // A new or empty build directory has nothing to keep.
@@ -56,16 +56,16 @@ describe('build options', () => {
   })
 
   test('package directories are compared case-insensitively on Windows only', () => {
-    const before = { 'nitro-hermes': '0.6.1 C:\\App\\node_modules\\nitro-hermes' }
-    const respelled = { 'nitro-hermes': '0.6.1 c:/app/node_modules/nitro-hermes/' }
+    const before = { 'nitro-hermes': '0.8.0 C:\\App\\node_modules\\nitro-hermes' }
+    const respelled = { 'nitro-hermes': '0.8.0 c:/app/node_modules/nitro-hermes/' }
     expect(stalePackages(buildStamp([], before), respelled, { platform: 'win32' })).toBeUndefined()
-    expect(stalePackages(buildStamp([], before), respelled, { platform: 'linux' })).toBe('nitro-hermes 0.6.1 -> 0.6.1 since it was built')
+    expect(stalePackages(buildStamp([], before), respelled, { platform: 'linux' })).toBe('nitro-hermes 0.8.0 -> 0.8.0 since it was built')
     // The version still counts as it is spelled, and another directory is still another directory.
-    expect(stalePackages(buildStamp([], before), { 'nitro-hermes': '0.6.1-RC.1 C:\\App\\node_modules\\nitro-hermes' }, { platform: 'win32' })).toBe(
-      'nitro-hermes 0.6.1 -> 0.6.1-RC.1 since it was built',
+    expect(stalePackages(buildStamp([], before), { 'nitro-hermes': '0.8.0-RC.1 C:\\App\\node_modules\\nitro-hermes' }, { platform: 'win32' })).toBe(
+      'nitro-hermes 0.8.0 -> 0.8.0-RC.1 since it was built',
     )
-    expect(stalePackages(buildStamp([], before), { 'nitro-hermes': '0.6.1 D:\\App\\node_modules\\nitro-hermes' }, { platform: 'win32' })).toBe(
-      'nitro-hermes 0.6.1 -> 0.6.1 since it was built',
+    expect(stalePackages(buildStamp([], before), { 'nitro-hermes': '0.8.0 D:\\App\\node_modules\\nitro-hermes' }, { platform: 'win32' })).toBe(
+      'nitro-hermes 0.8.0 -> 0.8.0 since it was built',
     )
   })
 

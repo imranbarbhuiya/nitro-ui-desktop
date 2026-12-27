@@ -56,6 +56,19 @@ final class HybridWindow: HybridWindowSpec {
     nitroWindow.hideSplashScreen()
   }
 
+  func addOnClosedListener(listener: any Callback<(), Void>) throws -> ListenerSubscription {
+    guard let nitroWindow = window as? NitroWindow else {
+      throw RuntimeError("Closed listeners require a window created by NitroUI.")
+    }
+    return nitroWindow.addOnClosedListener {
+      do {
+        try listener.callSync()
+      } catch {
+        UIErrorHandler.report(error)
+      }
+    }
+  }
+
   func dispose() {
     (window as? NitroWindow)?.hideSplashScreen()
   }

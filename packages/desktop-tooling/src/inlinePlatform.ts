@@ -30,6 +30,7 @@ function runtimePlatformModule(desktop: DesktopPlatform): string {
 `
 }
 
+const scriptLanguages = ['js', 'jsx', 'ts', 'tsx'] as const
 const statementLists = new Set(['Program', 'BlockStatement', 'StaticBlock', 'SwitchCase', 'TSModuleBlock'])
 
 /**
@@ -64,10 +65,10 @@ export function inlineDesktopPlatform<Desktop extends DesktopPlatform>(
       },
     },
     transform: {
-      filter: { code: platformImportCode, moduleType: ['js', 'jsx', 'ts', 'tsx'] },
+      filter: { code: platformImportCode, moduleType: [...scriptLanguages] },
       handler(code, id, meta) {
-        const lang = meta.moduleType
-        if (lang !== 'js' && lang !== 'jsx' && lang !== 'ts' && lang !== 'tsx') return null
+        const lang = scriptLanguages.find((language) => language === meta.moduleType)
+        if (lang === undefined) return null
         let program: ESTree.Program
         try {
           program = this.parse(code, { lang: lang })

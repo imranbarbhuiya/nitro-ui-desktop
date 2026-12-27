@@ -1,6 +1,6 @@
 #include "Attachment.hpp"
 #include "NativeWindow.hpp"
-#include <NitroModules/GlobalErrorHandler.hpp>
+#include <NitroUIErrors/UncaughtErrorReporter.hpp>
 #include <NitroUIRenderer/HybridWindow.hpp>
 #include <winrt/Windows.UI.Core.h>
 #include <utility>
@@ -71,7 +71,7 @@ void handleKey(const std::weak_ptr<ViewAttachmentState>& weak, const mux::Input:
     listener->callSync(keyEvent(args, false));
   }
 } catch (...) {
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 bool hasFocus(const mux::FrameworkElement& element) {
@@ -83,7 +83,7 @@ bool hasFocus(const mux::FrameworkElement& element) {
 void notifyFocus(ViewAttachmentState& state, bool focused) try {
   if (auto listener = state.onFocusChange) listener->callSync(focused);
 } catch (...) {
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 // GotFocus and LostFocus may arrive after Focus returns, and also bubble from children.
@@ -133,7 +133,7 @@ void ViewAttachmentState::installFocus() {
     try {
       if (auto state = weak.lock()) syncFocus(*state);
     } catch (...) {
-      GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+      nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
     }
   };
   current->got = element.GotFocus(winrt::auto_revoke, changed);
@@ -156,7 +156,7 @@ void ViewAttachmentState::removeFocus() noexcept try {
     restore(element, mux::UIElement::UseSystemFocusVisualsProperty(), current->visuals);
   }
 } catch (...) {
-  GlobalErrorHandler::reportError(ErrorSource::UICallback, std::current_exception());
+  nitroui::UncaughtErrorReporter::report(ErrorSource::UICallback, std::current_exception());
 }
 
 void ViewAttachmentState::updateFocus() {

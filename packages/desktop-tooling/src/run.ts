@@ -23,7 +23,6 @@ export class CommandFailedError extends Error {
   }
 }
 
-
 export const FORWARDED_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
 /**
@@ -44,6 +43,24 @@ export function forwardSignals(child: { kill(signal: NodeJS.Signals): void }): (
   })
   return () => {
     for (const { signal, handler } of handlers) process.off(signal, handler)
+  }
+}
+
+/**
+ * Ends `child` with one SIGTERM on the first signal that would stop the CLI. For the dev server, which handles each
+ * signal once: in a terminal Ctrl+C reaches it too, and a second one would cut its cleanup short. Returns a function
+ * that undoes it.
+ */
+export function stopOnSignals(child: { kill(signal: NodeJS.Signals): void }): () => void {
+  let stopping = false
+  const stop = (): void => {
+    if (stopping) return
+    stopping = true
+    child.kill('SIGTERM')
+  }
+  for (const signal of FORWARDED_SIGNALS) process.on(signal, stop)
+  return () => {
+    for (const signal of FORWARDED_SIGNALS) process.off(signal, stop)
   }
 }
 

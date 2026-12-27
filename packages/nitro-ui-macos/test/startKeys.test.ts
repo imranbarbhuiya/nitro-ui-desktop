@@ -59,12 +59,13 @@ describe('the preload', () => {
   })
 
   test('leaves the keyboard and the help alone without a terminal', async () => {
-    // The test's stdin is not a terminal, like the build worker's: the keys must not be installed there.
+    // The test's stdin is not a terminal, like the build worker's: the keys must not be installed there. The only wrapper
+    // around console.log is the one that names the platform in the app's console lines.
     const result = await runCapture(
       [process.execPath, '--preload', preload, '-e', `console.log(JSON.stringify([Object.hasOwn(process.stdin, 'emit'), console.log.name]))`],
       { cwd: import.meta.dir, env: { ...process.env, [START_ROOT_VARIABLE]: '/app', [START_PORT_VARIABLE]: '8081' } },
     )
     expect(result.stderr).toBe('')
-    expect(JSON.parse(result.stdout)).toEqual([false, 'log'])
+    expect(JSON.parse(result.stdout)).toEqual([false, 'labelledLog'])
   })
 })

@@ -132,7 +132,7 @@ function parseParityMarkdown(markdown: string): {
 }
 
 describe('PARITY.md drift check', () => {
-  test('every spec member in NitroUI 0.6.1 packages has an exact valid entry in PARITY.md', () => {
+  test('every spec member in NitroUI 0.8.0 packages has an exact valid entry in PARITY.md', () => {
     const parityPath = resolve(import.meta.dir, '../PARITY.md')
     const parityText = readFileSync(parityPath, 'utf8')
 
