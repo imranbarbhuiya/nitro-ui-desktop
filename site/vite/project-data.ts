@@ -301,7 +301,9 @@ export function projectData(): Plugin {
 			peerDependencies: Record<string, string>;
 		};
 		const windowsDesktop = 'nitro-ui-windows' in peerDependencies;
-		return `export default ${JSON.stringify({ version, windowsDesktop, nitroUiVersion, minimumMacOS, bench })};`;
+		// Windows became stable in the first release with a Windows peer. Main can still deploy the previous tag.
+		const windowsStatus = windowsDesktop ? 'Stable' : 'Beta';
+		return `export default ${JSON.stringify({ version, windowsDesktop, windowsStatus, nitroUiVersion, minimumMacOS, bench })};`;
 	};
 
 	return {

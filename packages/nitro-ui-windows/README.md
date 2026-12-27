@@ -1,8 +1,6 @@
 # nitro-ui-windows
 
-> **Beta.** Commands and files may still change between releases.
-
-Out-of-tree native Windows target and CLI for NitroUI `0.6.1` apps. It builds your app into a WinUI 3 executable that runs the JavaScript on Hermes and renders NitroUI's views with XAML, and packages it as a zip or an MSIX that carries its own Windows App Runtime. A fresh `create-nitro-ui@0.6.1` app shows its default screen: the tab navigator (as a WinUI `SelectorBar`), views, text and bundled images.
+Stable Windows target and CLI for NitroUI `0.6.1` apps on x64 and ARM64. It builds your app into a WinUI 3 executable that runs the JavaScript on Hermes and renders NitroUI's views with XAML, and packages it as a zip or an MSIX that carries its own Windows App Runtime. A fresh `create-nitro-ui@0.6.1` app shows its default screen: the tab navigator (as a WinUI `SelectorBar`), views, text and bundled images.
 
 What works today:
 

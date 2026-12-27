@@ -3,12 +3,14 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { SUPPORTED_NITRO_UI_VERSION } from '#tooling/versions'
 import { parseArch } from '../src/arch'
 import { buildErrors, buildStamp, configureCommand, executablePath, parseJobs, stalePackages, symbolsProblem } from '../src/build'
 import { windowsConfigSchema } from '../src/config'
 import { NATIVE_IMPLEMENTATION_DIRECTORIES, UPSTREAM_IMPLEMENTATIONS, WINDOWS_IMPLEMENTATIONS } from '../src/implementations'
 import { APP_MANIFEST_PATH, initWindows } from '../src/init'
 import { instancesOf, parseProcessList, unexpectedArguments } from '../src/runApp'
+import { WINDOWS_APP_SDK_VERSION } from '../src/windowsAppSdk'
 
 const packageRoot = join(import.meta.dir, '..')
 
@@ -292,9 +294,12 @@ describe('cli', () => {
     expect(result.output).toContain("prepare doesn't take --release")
   })
 
-  test('marks the help as a beta', async () => {
+  test('the help describes stable Windows support, feature limits and runtime requirements', async () => {
     const result = await cli('--help')
     expect(result.exitCode).toBe(0)
-    expect(result.output).toContain('Beta: Windows support')
+    expect(result.output).toContain(`Stable Windows support for NitroUI ${SUPPORTED_NITRO_UI_VERSION}`)
+    expect(result.output).toContain('PARITY.md')
+    expect(result.output).toContain('not implemented on Windows yet')
+    expect(result.output).toContain(`Windows App Runtime ${WINDOWS_APP_SDK_VERSION}`)
   })
 })

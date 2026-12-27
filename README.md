@@ -1,6 +1,6 @@
 # NitroUI Desktop
 
-Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and on Windows with WinUI 3 (beta). Your iOS and Android builds stay unchanged.
+Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and on Windows with WinUI 3. Your iOS and Android builds stay unchanged.
 
 [![NitroUI Desktop Lab, the demo app](docs/desktop-lab.jpg)](https://github.com/imranbarbhuiya/nitro-ui-desktop/releases/download/v0.0.2/desktop-lab.mp4)
 
@@ -12,7 +12,7 @@ Run [NitroUI](https://github.com/margelo/nitro-ui) apps on macOS with AppKit and
 | --- | --- |
 | [`nitro-ui-macos`](packages/nitro-ui-macos) | The macOS renderer, dev tools, bundler plugin, and CLI |
 | [`nitro-ui-desktop`](packages/nitro-ui-desktop) | Multiple windows, menus, tray icons, dialogs, clipboard, notifications, shell, shortcuts and drag and drop on both platforms. Native AppKit controls on macOS |
-| [`nitro-ui-windows`](packages/nitro-ui-windows) | The Windows renderer, dev tools, bundler plugin and CLI (beta). See [desktop API coverage](packages/nitro-ui-desktop/PARITY.md) |
+| [`nitro-ui-windows`](packages/nitro-ui-windows) | The Windows renderer, dev tools, bundler plugin and CLI for x64 and ARM64. See [desktop API coverage](packages/nitro-ui-desktop/PARITY.md) |
 
 ## Start
 

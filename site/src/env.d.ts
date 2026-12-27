@@ -10,6 +10,7 @@ declare module 'virtual:project-data' {
 		version: string;
 		/** Whether this release of nitro-ui-desktop supports the Windows target. */
 		windowsDesktop: boolean;
+		windowsStatus: 'Stable' | 'Beta';
 		/** The NitroUI version that `nitro-ui-macos` supports. */
 		nitroUiVersion: string;
 		/** The default (and lowest) macOS deployment target. */

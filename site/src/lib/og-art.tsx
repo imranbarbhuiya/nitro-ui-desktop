@@ -2,6 +2,8 @@
  * The right-hand art of the social images: the home page's Mac and Windows previews, a drawn AppKit control for each control
  * guide, and the layer stack for every other page. Plain boxes, so Takumi lays them out like the page.
  */
+import project from 'virtual:project-data';
+
 import { deviceArt } from './devices';
 
 import type { ParityStatus } from './parity';
@@ -763,7 +765,7 @@ export function platformChips() {
 		<div style={{ display: 'flex', gap: 10 }}>
 			{[
 				['macOS', 'Stable'],
-				['Windows', 'Beta'],
+				['Windows', project.windowsStatus],
 			].map(([name, detail]) => (
 				<div
 					key={name}
