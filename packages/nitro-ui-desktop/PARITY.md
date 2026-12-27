@@ -50,7 +50,7 @@ On Windows the Dock badge and bounce methods set a taskbar overlay and flash the
 
 `createDesktopWindow()` returns a `DesktopWindow`. Its event methods use the same `on…()` convention as `DesktopApp`. `DesktopWindowManager` exposes the static methods except for `addWindowDragRegion()`, which is a separate export and also works on the main window.
 
-On Windows the last window closes the app by default. The `window` material uses Mica. Other materials except `none` and the `transparent` title bar require macOS. See [Windows](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/windows.md) for sizing and close behavior.
+On Windows the last window closes the app by default. The supported materials are `none` and `window` (Mica). The `transparent` title bar requires macOS. Custom drag regions use the left mouse button on Windows. See [Windows](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/windows.md) for sizing and close behavior.
 
 | Spec | Members | macOS | Windows |
 | --- | --- | --- | --- |

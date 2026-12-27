@@ -90,7 +90,7 @@ const resized = win.onResize(({ width, height }) => {
 })
 ```
 
-`setSize` keeps the window's top-left corner in place. Pass `Infinity` to `setMaxSize` to remove a limit:
+`setSize` keeps the window's top-left corner in place. On Windows, changes to the size or position of a minimized, maximized or full-screen window take effect when it returns to normal. Pass `Infinity` to `setMaxSize` to remove a limit.
 
 ```ts
 win.setMaxSize(Infinity, 900) // No width limit, at most 900 points tall
@@ -121,7 +121,7 @@ To place a window on a particular display, read the display frames from [`Deskto
 
 Windows supports `default`, `hidden` and `hiddenInset`. The `transparent` style throws on Windows.
 
-When the content extends under the title bar, leave room for the window buttons (on the right on Windows and the left on macOS) and call `addDragRegion` on a view so people can still move the window.
+When the content extends under the title bar, leave room for the window buttons (on the right on Windows and the left on macOS) and call `addDragRegion` on a view so people can still move the window. On Windows, custom drag regions handle the left mouse button. Touch and pen input stay with the view.
 
 ### Drag the main window
 
@@ -171,7 +171,7 @@ You can change `title`, `titleBarStyle`, `vibrancy`, `alwaysOnTop`, `resizable`,
 ```ts
 win.title = 'Inspector (2 items)'
 win.alwaysOnTop = true
-win.vibrancy = 'sidebar'
+win.vibrancy = 'window'
 ```
 
 ## Show, focus, and full screen
@@ -228,7 +228,7 @@ Either way, `onClose` listeners run, then the window's React tree unmounts and i
 
 `DesktopWindowManager.setLastWindowClosePolicy` decides what happens when the last window of the app closes, including the first window:
 
-- `'keepRunning'` (default on macOS): the app keeps running, like most Mac apps. People quit with Cmd+Q or the app menu.
+- `'keepRunning'` (default on macOS) keeps the app running. On macOS, people can quit with Cmd+Q or the app menu.
 - `'quit'` (default on Windows) closes the app.
 
 On Windows, closing the main window while another window is open hides the main window and keeps the runtime alive. The app quits when the last secondary window closes, unless the quit handler vetoes it or the policy is `'keepRunning'`. With `'keepRunning'`, give people a way to call `DesktopApp.show()` or `DesktopApp.quit()`, such as a global shortcut.
