@@ -17671,7 +17671,7 @@ private:
     const auto trace = std::make_shared<Trace>();
     const auto host = margelo::nitro::renderer::windowHost(child);
     const auto moved = winrt::box_value(xaml::Input::PointerEventHandler([trace, view](auto&&, const xaml::Input::PointerRoutedEventArgs& args) {
-      if (args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse) {
+      if (args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse && !args.IsGenerated()) {
         trace->point = args.GetCurrentPoint(view).Position();
       }
     }));
@@ -17765,24 +17765,53 @@ private:
   }
 
   void checkInteractionClick(HWND child, InteractionElement view, std::string phase, Done next) {
+    namespace xaml = winrt::Microsoft::UI::Xaml;
     const std::string name = phase == "edited" ? "desktop interaction: a scroll view keeps focus on its clicked child"
                                                 : "desktop interaction: a clicked view with a tap gesture receives keys";
     const auto taps = probeNumber("desktopInteraction.taps");
-    const auto focus = std::make_shared<std::string>();
-    auto frames = mouseClick(screenPoint(view, child, {150, 30}));
-    frames.back().before = [view, focus] { *focus = "down=" + interactionFocus(view); };
-    sendMouse(std::move(frames), [this, child, view, phase, name, next, focus, taps](Injection result) {
+    // Wait for the actual release before sendMouse restores the cursor and we post a key.
+    // Record any hover replays WinUI routes to the view during capture.
+    struct Click {
+      bool pressed = false, released = false;
+      std::string detail;
+    };
+    const auto click = std::make_shared<Click>();
+    const auto observe = winrt::box_value(xaml::Input::PointerEventHandler([click](auto&&, const xaml::Input::PointerRoutedEventArgs& args) {
+      using Kind = winrt::Microsoft::UI::Input::PointerUpdateKind;
+      const auto point = args.GetCurrentPoint(nullptr);
+      if (args.IsGenerated()) {
+        if (click->pressed && !click->released) {
+          click->detail += format(" replay(%.0f,%.0f)", point.Position().X, point.Position().Y);
+        }
+        return;
+      }
+      const auto kind = point.Properties().PointerUpdateKind();
+      if (kind == Kind::LeftButtonPressed) click->pressed = true;
+      if (kind == Kind::LeftButtonReleased) click->released = true;
+    }));
+    const std::array events{xaml::UIElement::PointerPressedEvent(), xaml::UIElement::PointerMovedEvent(), xaml::UIElement::PointerReleasedEvent()};
+    for (const auto& event : events) view.AddHandler(event, observe, true);
+    const auto point = screenPoint(view, child, {150, 30});
+    auto frames = mouseClick(point);
+    frames.back().until = [click] { return click->pressed; };
+    frames.back().before = [view, click] { click->detail += " down=" + interactionFocus(view); };
+    MouseFrame settled{point};
+    settled.until = [click] { return click->released; };
+    frames.push_back(std::move(settled));
+    sendMouse(std::move(frames), [this, child, view, phase, name, next, click, taps, events, observe](Injection result) {
+      for (const auto& event : events) view.RemoveHandler(event, observe);
       if (!injected(name, result)) return next();
-      *focus += " up=" + interactionFocus(view);
+      click->detail += " up=" + interactionFocus(view);
       postKeyDown(inputSite(child), 'B', false);
       postKeyUp(inputSite(child), 'B');
       waitUntil([phase] { return probeString("desktopInteraction.keys").ends_with(phase + ":b:up|"); },
-                [this, name, next, focus, taps, phase, view](bool delivered) {
+                [this, name, next, click, taps, phase, view](bool delivered) {
         const auto fired = probeNumber("desktopInteraction.taps") - taps;
-        *focus += " keys=" + interactionFocus(view);
+        click->detail += " keys=" + interactionFocus(view);
         const auto error = actInJs("desktopInteractionBlur", {});
-        record(name, delivered && error.empty() && fired == (phase == "moved" ? 1 : 0),
-               *focus + format(" taps=%.0f ", fired) + probeString("desktopInteraction.keys") + " " + error + waited(delivered));
+        record(name, click->pressed && click->released && delivered && error.empty() && fired == (phase == "moved" ? 1 : 0),
+               format("pressed=%d released=%d", click->pressed, click->released) + click->detail +
+                   format(" taps=%.0f ", fired) + probeString("desktopInteraction.keys") + " " + error + waited(delivered));
         next();
       });
     }, child);
