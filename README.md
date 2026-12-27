@@ -53,7 +53,10 @@ All guides also ship inside `node_modules/nitro-ui-macos/docs/`.
 
 ## Status
 
-This is an early release that supports exactly NitroUI 0.6.1 (macOS 13.0+ deployment target). [PARITY.md](packages/nitro-ui-macos/PARITY.md) lists every NitroUI spec member and how it behaves on macOS. The [`nitro-ui-macos` README](packages/nitro-ui-macos/README.md#limitations) summarizes current limitations.
+Both desktop targets are stable and require NitroUI 0.6.1 exactly. The feature matrices describe how each NitroUI spec member behaves on each platform.
+
+- [macOS](packages/nitro-ui-macos/PARITY.md) targets macOS 13.0 or later. See the [macOS limitations](packages/nitro-ui-macos/README.md#limitations).
+- [Windows](packages/nitro-ui-windows/PARITY.md) requires Windows 10 version 2004 or later on x64, or Windows 11 on ARM64.
 
 Found a bug? [Open an issue](https://github.com/imranbarbhuiya/nitro-ui-desktop/issues/new/choose). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
