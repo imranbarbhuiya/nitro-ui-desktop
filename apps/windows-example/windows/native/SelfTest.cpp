@@ -17239,10 +17239,15 @@ private:
                               original.left == now.left && original.top == now.top && original.right == now.right && original.bottom == now.bottom;
         record("desktop windows: closing the child keeps the main window in place and the sibling rendering",
                closed && survived && IsWindow(sibling), "listeners " + probeString("desktopWindow.closed") + waited(closed));
+        const auto show = actInJs("desktopWindowShow", {});
+        if (show.empty() && survived) SendMessageW(main, WM_CLOSE, 0, 0);
+        record("desktop windows: closing the main window with another open hides it without asking to quit",
+               show.empty() && IsWindow(main) && !IsWindowVisible(main) && probeNumber("desktopWindow.quitRequests") == 0, show);
         const auto destroy = actInJs("desktopWindowDestroy", {});
         if (!destroy.empty()) actInJs("desktopWindowCleanup", {});
-        waitUntil([sibling] {
-          return !IsWindow(sibling) && probeNumber("desktopWindow.unmounts") == 2;
+        waitUntil([sibling, main] {
+          return !IsWindow(sibling) && probeNumber("desktopWindow.unmounts") == 2 &&
+                 probeNumber("desktopWindow.quitRequests") == 1 && IsWindowVisible(main);
         }, [this, done, destroy](bool gone) {
           const auto finished = actInJs("desktopWindowFinished", {});
           record("desktop windows: ordered listeners run once through reentrant destroy, forced close bypasses veto and releases both roots",

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { addWindowDragRegion, createDesktopWindow, DesktopWindowManager, type DesktopWindow, type WindowFrame } from 'nitro-ui-desktop'
+import { addWindowDragRegion, createDesktopWindow, DesktopApp, DesktopWindowManager, type DesktopWindow, type WindowFrame } from 'nitro-ui-desktop'
 import { View, type ViewRef } from 'nitro-ui-renderer'
 import { check, mustThrow } from './desktopTests'
 import { probeState } from './probeState'
@@ -85,6 +85,8 @@ export const desktopWindowActions = {
   desktopWindowOpen() {
     checkEmpty()
     mustThrow(() => createDesktopWindow({ show: false, vibrancy: 'sidebar' }, () => <View />), 'only on macOS')
+    mustThrow(() => createDesktopWindow({ show: false }, () => { throw new Error('render failed') }), 'render failed')
+    check(DesktopWindowManager.getOpenWindowCount() === 0, 'render failure left a window open')
     first = createDesktopWindow({ show: false, title: 'Before rename', x: 40, width: 360, height: 240 }, (win) => <Child win={win} />)
     sibling = createDesktopWindow({ show: false, title: 'Nitro test sibling', width: 360, height: 240 }, (win) => <Child win={win} second />)
     check(first.id !== sibling.id && first.id !== '' && sibling.id !== '', 'missing or duplicated window ID')
@@ -105,6 +107,9 @@ export const desktopWindowActions = {
     sibling.alwaysOnTop = false
     sibling.titleBarStyle = 'hidden'
     check(sibling.titleBarStyle === 'hidden', 'title bar did not hide')
+    sibling.titleBarStyle = 'hiddenInset'
+    check(sibling.titleBarStyle === 'hiddenInset', 'caption buttons did not return')
+    mustThrow(() => { sibling.titleBarStyle = 'transparent' }, 'only on macOS')
     sibling.titleBarStyle = 'default'
     check(first.title === 'Nitro test child' && sibling.titleBarStyle === 'default' && sibling.vibrancy === 'none', 'title or chrome mismatch')
     check(!first.isVisible && !first.isMinimized && !first.isFocused && !first.isFullscreen && !sibling.isVisible, 'unexpected initial visibility')
@@ -130,6 +135,16 @@ export const desktopWindowActions = {
     check(state.vetoes === 2 && state.closed === '' && !state.unmounts, 'WM_CLOSE was not vetoed')
     first.setShouldCloseHandler(undefined)
   },
+  desktopWindowShow() {
+    sibling.show()
+    check(sibling.isVisible, 'show kept the sibling hidden')
+    sibling.hide()
+    check(!sibling.isVisible, 'hide left the sibling visible')
+    DesktopApp.setShouldQuitHandler(() => {
+      state.quitRequests++
+      return false
+    })
+  },
   desktopWindowDestroy() {
     check(state.closed === 'abc' && state.unmounts === 1 && state.updated, 'close order, unmount or sibling update')
     check(DesktopWindowManager.getOpenWindowCount() === 1, 'expected only the sibling')
@@ -140,10 +155,15 @@ export const desktopWindowActions = {
     sibling.destroy()
   },
   desktopWindowFinished() {
+    DesktopApp.setShouldQuitHandler(undefined)
+    DesktopApp.show()
     check(state.closed === 'abcd' && state.vetoes === 2, 'destroy invoked the veto or repeated close listeners')
+    check(state.quitRequests === 1, 'expected one quit request after closing the last window')
     checkEmpty()
   },
   desktopWindowCleanup() {
+    DesktopApp.show()
+    DesktopApp.setShouldQuitHandler(undefined)
     first?.destroy()
     sibling?.destroy()
   },
