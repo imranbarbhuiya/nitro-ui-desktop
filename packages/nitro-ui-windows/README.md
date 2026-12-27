@@ -22,6 +22,8 @@ Other framework classes are generated stubs that throw `<Class>.<member> is not 
 
 ### Desktop APIs
 
+Try the [Desktop tab in the Windows example](https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/apps/windows-example#desktop-tab). Its two panels demonstrate the ten desktop APIs, including how to release a window, tray icon and global shortcut when you leave the screen.
+
 Install the matching release of `nitro-ui-desktop` and run `bunx nitro-ui-windows prepare`. Windows supports `DesktopApp`, `DesktopShell`, the system clipboard (`getDesktopClipboard()`), `DesktopShortcuts` and `createDesktopWindow()`. `DesktopMenu` adds a WinUI menu bar to each window and opens native context menus. `DesktopTray` puts an icon with an optional menu in the notification area.
 
 `DesktopDialog` opens Windows file and folder pickers, save dialogs and message boxes. `DesktopNotifications` sends local app notifications with up to five actions. Run without elevation and check `getPermissionStatus()` before sending. See [desktop API coverage](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md) for platform differences.

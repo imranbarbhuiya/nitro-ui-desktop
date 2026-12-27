@@ -9,9 +9,9 @@ Use one [NitroUI](https://nitro-ui.com) codebase across iOS, Android, macOS and 
 
 ## Windows beta
 
-[nitro-ui-windows](https://www.npmjs.com/package/nitro-ui-windows) has been on npm, with provenance, since [0.0.9](https://github.com/imranbarbhuiya/nitro-ui-desktop/releases/tag/v0.0.9). It runs NitroUI 0.6.1 components using C++/WinRT and Hermes.
+[nitro-ui-windows](https://www.npmjs.com/package/nitro-ui-windows) runs NitroUI {project.nitroUiVersion} components using C++/WinRT and Hermes.
 
-Use Windows 10 version 2004 or later on x64, Windows App Runtime 2.7.2 and the [required toolchain](https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-windows#readme). In an existing NitroUI app, run these commands in order. Resolve any issues reported by `doctor` before running `init`.
+Use Windows 10 version 2004 or later on x64{project.windowsDesktop ? ' or Windows 11 on ARM64' : ''}. Install the [Windows toolchain](https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-windows#requirements) and Windows App Runtime 2.7.2 or a later 2.x release for your architecture. In an existing NitroUI app, run these commands in order. Resolve any issues reported by `doctor` before running `init`.
 
 ```sh
 bun add nitro-ui-windows
@@ -22,7 +22,17 @@ bun run windows:start
 
 Press `d` in that terminal to build and launch. When `start`'s input isn't a terminal (piped input, CI, some task runners), keep it running and launch with `bun run windows` instead. The development server supports Fast Refresh, a dev menu and an error sheet. Both Debug and Release builds are available. See the [example app](https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/apps/windows-example).
 
-The desktop APIs in `nitro-ui-desktop`, including windows, menus, tray items and dialogs, are macOS-only. Check [Windows parity](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/PARITY.md) for coverage. Missing features throw “not implemented on Windows yet”.
+{project.windowsDesktop ? (
+
+<>
+<p>On ARM64, run <code>{'bun install --cpu="*"'}</code> before building to include the Hermes compilers. You can also <a href="https://github.com/imranbarbhuiya/nitro-ui-desktop/tree/main/packages/nitro-ui-windows#ship-your-app">package a Release build</a> as a zip or MSIX with its own runtime.</p>
+<p>For multiple windows, menus, tray icons, dialogs and drag and drop, add <code>nitro-ui-desktop</code> at the same version as <code>nitro-ui-windows</code> and run <code>bunx nitro-ui-windows prepare</code>. The example’s Desktop tab demonstrates all ten APIs. AppKit controls remain exclusive to macOS.</p>
+</>
+) : (
+<p>This release supports <code>nitro-ui-desktop</code> on macOS only.</p>
+)}
+
+See [Windows renderer coverage](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/PARITY.md) and the [desktop API guides](/docs/desktop-apis).
 
 ## macOS stable
 

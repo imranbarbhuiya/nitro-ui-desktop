@@ -4,16 +4,16 @@
 
 macOS and Windows support [app and system calls](app.md), the [shell](shell.md), the [system clipboard](clipboard.md), [global shortcuts](shortcuts.md), [multiple windows](windows.md), [menus](menus.md), [tray icons](tray.md), [dialogs](dialogs.md), [local notifications](notifications.md) and [view interactions](interactions.md). The Dock badge and bounce methods use the taskbar on Windows.
 
-Use `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, the `'copy'` cursor and AppKit controls. Calling those APIs on Windows throws.
+Use `isDesktopSupported()` for shared calls and `isMacOS()` for activation policy, named pasteboards, Dock menus, tray titles, SF Symbols, the `'copy'` cursor and AppKit controls. See [platform coverage by method](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md).
 
 On macOS, these APIs call AppKit synchronously on the main thread. Calls that wait for the user or the system return a `Promise`.
 
 ## Install
 
-Install `nitro-ui-desktop` at the same version as each desktop target. Run `prepare` for the targets you build.
+First add a [macOS target](../getting-started.md) or [Windows target](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/README.md#add-windows-to-an-existing-app). Replace `<version>` with the installed version of `nitro-ui-macos` or `nitro-ui-windows`. Run `prepare` on each platform you build for.
 
 ```sh
-bun add nitro-ui-desktop@<renderer-version>
+bun add nitro-ui-desktop@<version>
 bun run macos:prepare            # macOS
 bunx nitro-ui-windows prepare    # Windows
 ```
@@ -68,7 +68,9 @@ export function App() {
 }
 ```
 
-## Guard calls on iOS and Android
+To try these APIs on Windows, open the [Windows example's Desktop tab](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/apps/windows-example/src/DesktopScreen.tsx). Choose **Windows & input** to open a companion window or drag a note. Choose **System** to try the file picker, clipboard, tray, shortcuts and notifications.
+
+## Guard desktop calls
 
 > [!WARNING]
 > Importing `nitro-ui-desktop` is safe in code shared with iOS and Android. Native calls there throw or return a rejected promise.
@@ -93,7 +95,7 @@ Each page lists which calls need `isMacOS()`. See [Guard `nitro-ui-desktop`](../
 
 | Page | Exports | Use it to |
 | --- | --- | --- |
-| [Windows](windows.md) | `createDesktopWindow`, `DesktopWindow`, `DesktopWindowManager`, `addWindowDragRegion` | Open more windows, each with its own React tree. |
+| [App windows](windows.md) | `createDesktopWindow`, `DesktopWindow`, `DesktopWindowManager`, `addWindowDragRegion` | Open more windows, each with its own React tree. |
 | [Menus](menus.md) | `DesktopMenu` | Set the menu bar, show context menus and customize the macOS Dock menu. |
 | [Tray and menu bar icons](tray.md) | `DesktopTray` | Put an icon with its own menu in the Windows notification area or the macOS menu bar. |
 | [Dialogs](dialogs.md) | `DesktopDialog` | Choose files or folders, pick a save location and show message boxes. |
@@ -103,7 +105,7 @@ Each page lists which calls need `isMacOS()`. See [Guard `nitro-ui-desktop`](../
 | [App and system](app.md) | `DesktopApp` | Dock or taskbar badge, activation policy, launch at login, single instance, opened files, system paths, displays and power events. |
 | [Global shortcuts](shortcuts.md) | `DesktopShortcuts` | React to a key combination while another app is in front. |
 | [Interactions and drag and drop](interactions.md) | `useDesktopInteraction`, `attachDesktopInteraction`, `DesktopViewAttachment` | Add hover, cursors, tooltips, right-click, keyboard focus, and drag and drop to any `View`. |
-| [Native controls](../controls/index.md) | `Button`, `Slider`, `SourceList`, `WindowToolbar`, and more | Use AppKit controls as React components. |
+| [Native controls](../controls/index.md) | `Button`, `Slider`, `SourceList`, `WindowToolbar`, and more | Use AppKit controls as React components on macOS. |
 
 ## Subscriptions
 

@@ -26,6 +26,8 @@ bun add nitro-ui-windows nitro-ui-desktop
 bunx nitro-ui-windows prepare
 ```
 
+If the app has no Windows target yet, [add Windows](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/README.md#add-windows-to-an-existing-app) with `bunx nitro-ui-windows init` before running `prepare`.
+
 Install the renderer for each target you build. Both `nitro-ui-macos` and `nitro-ui-windows` are optional peers. Each renderer must match the version of `nitro-ui-desktop` or its `prepare` command will stop.
 
 `nitro-ui-desktop` ships `nitro-macos.json` instead of `nitro.json`, so the two desktop CLIs can link it while upstream `nitro-ui prepare` ignores it on iOS and Android.
@@ -40,14 +42,15 @@ On Windows the Dock badge and bounce methods use the taskbar. Each window gets t
 
 ## Guides
 
-Full documentation ships inside `node_modules/nitro-ui-macos/docs/` and on GitHub:
+The desktop API guides cover both platforms. You can read them on GitHub or, with the macOS target installed, in `node_modules/nitro-ui-macos/docs/`.
 
 - [Desktop APIs](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/index.md) — one page per API, with examples and types
 - [Native controls](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/controls/index.md) — one page per AppKit control, with props
-- [Getting started](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/getting-started.md)
+- [Getting started on Windows](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/README.md#start) and [packaging a Windows app](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-windows/README.md#ship-your-app)
+- [Getting started on macOS](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/getting-started.md)
 - [macOS-only code](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/macos-only-code.md)
 - [Native modules on macOS](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/native-modules.md)
-- [Building and distributing](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/building-and-distributing.md)
+- [Building and distributing on macOS](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/building-and-distributing.md)
 - [Troubleshooting](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/troubleshooting.md)
 
 ## API overview
@@ -61,8 +64,8 @@ Full documentation ships inside `node_modules/nitro-ui-macos/docs/` and on GitHu
 
 ## Limitations
 
-- On iOS and Android, `isDesktopSupported()` and `isMacOS()` return `false` and calling desktop APIs throws a descriptive error without touching native modules.
-- On Windows, `DesktopDialog.showOpenDialog()` can select files or folders in one call. For folders, set `canChooseFiles: false` and `canChooseDirectories: true`.
+- On iOS and Android, `isDesktopSupported()` and `isMacOS()` return `false`. Desktop calls throw or return a rejected promise before accessing native modules.
+- On Windows, each `DesktopDialog.showOpenDialog()` call opens either a file picker or a folder picker. To select folders, set `canChooseFiles: false` and `canChooseDirectories: true`.
 - Windows keeps one [interaction attachment](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/interactions.md) per view. To change options on an existing attachment, call `update()`. Creating another attachment replaces it.
 - On macOS, `DesktopNotifications` requires a bundled `.app` with a non-empty `CFBundleIdentifier` and user authorization. On Windows, run without administrator privileges. `requestPermission()` reads the Windows setting without prompting.
 - `DesktopShortcuts` requires a non-modifier key and cannot override shortcuts reserved by the system. Use `CmdOrCtrl` for Command on macOS and Ctrl on Windows.

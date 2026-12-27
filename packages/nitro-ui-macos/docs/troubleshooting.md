@@ -47,13 +47,14 @@ Cannot find required package "<package>" from <app>. Run `bun install` and ensur
 
 Compare your app's versions with `dependencies` in `node_modules/nitro-ui-macos/package.json`, set them to match, and install again.
 
-### `nitro-ui-desktop` and `nitro-ui-macos` versions don't match
+### `nitro-ui-desktop` and the desktop target versions don't match
 
 ```text
 nitro-ui-desktop <version> needs nitro-ui-macos <version>, but nitro-ui-macos <version> is installed. Install the same version of both, for example `bun add nitro-ui-macos@<version> nitro-ui-desktop@<version>`.
+nitro-ui-desktop <version> needs nitro-ui-windows <version>, but nitro-ui-windows <version> is installed. Install the same version of both, for example `bun add nitro-ui-windows@<version> nitro-ui-desktop@<version>`.
 ```
 
-The two packages are released together, and `nitro-ui-desktop`'s Swift code compiles against the native overlays in `nitro-ui-macos`. Install the same version of both.
+Install the same version of `nitro-ui-desktop` and each target you use. Then run [`prepare` on each platform](desktop-apis/index.md#install).
 
 ### App name rejected by `create`
 
@@ -271,14 +272,15 @@ Gatekeeper blocks an app signed ad hoc when it is downloaded to another Mac. Sig
 
 ## Desktop APIs
 
-### `<API> is not supported on platform 'ios'`
+### A desktop API reports an unsupported platform
 
 ```text
 DesktopMenu.setApplicationMenu is not supported on platform 'ios'.
 DesktopApp.getActivationPolicy is only supported on macOS (current platform: 'android').
+DesktopApp.getActivationPolicy is only supported on macOS (current platform: 'windows').
 ```
 
-A `nitro-ui-desktop` call ran on iOS or Android. Guard it with `isDesktopSupported()` or `isMacOS()`. See [Guard `nitro-ui-desktop`](macos-only-code.md#guard-nitro-ui-desktop).
+`isDesktopSupported()` returns `true` on both macOS and Windows. Use it for shared desktop calls. For macOS-only features such as activation policy and AppKit controls, use `isMacOS()`. See [Guard `nitro-ui-desktop`](macos-only-code.md#guard-nitro-ui-desktop).
 
 ### A view stops receiving pointer or keyboard events on Windows
 
@@ -302,22 +304,25 @@ On Windows, launch the app without administrator privileges. `requestPermission(
 ```text
 Global shortcut 'Cmd+Shift+K' is already registered.
 Failed to register global shortcut 'Cmd+Space' (OSStatus=<n>). The shortcut may be reserved by the system.
+Windows reserves F12 for the debugger. Choose another shortcut.
 Accelerator 'Cmd+Shift' needs a key besides its modifiers.
 Accelerator 'Cmd+K+J' names more than one key.
 Unknown key '<key>' in accelerator '<accelerator>'.
 Key '+' in 'Cmd++' has no fixed key and cannot be a global shortcut.
 ```
 
-Include exactly one key from the [supported keys](desktop-apis/shortcuts.md#accelerators), check `isRegistered()` before registering, and pick another combination when macOS reserves the one you chose. Menu shortcuts use the same parser, so an unknown key in a menu item's `shortcut` makes the menu call throw.
+Include exactly one key from the [supported keys](desktop-apis/shortcuts.md#accelerators). `isRegistered()` checks only your app's registrations. Choose another combination if the system or another app already uses it. Menu shortcuts use the same parser, so an unknown key in a menu item's `shortcut` makes the menu call throw.
 
-### Menu bar icon errors
+### Tray and menu bar icon errors
 
 ```text
 Failed to load tray icon image from '<path>'.
 No system symbol named '<name>' found for tray icon.
+DesktopTray SF Symbols are available only on macOS. Use an image or file on Windows.
+DesktopTray.title is available only on macOS. Use tooltip on Windows.
 ```
 
-Use an absolute path to an image file, or an SF Symbol name that exists on the oldest macOS version you support. See [Menu bar icon](desktop-apis/tray.md).
+On macOS, use an absolute path to an image file or an SF Symbol name that exists on the oldest macOS version you support. On Windows, try a PNG or ICO next to the executable and pass its filename. Use `tooltip` for text. See [Icons and titles](desktop-apis/tray.md#icons-and-titles) for file location rules.
 
 ### Path errors from `DesktopShell`
 
@@ -327,11 +332,11 @@ DesktopShell.openUrl needs an absolute URL with a scheme, such as 'https://examp
 DesktopShell.openUrl does not open file: URLs. Use DesktopShell.openPath for local files.
 ```
 
-`openPath`, `revealInFileManager`, and `moveToTrash` need a path that exists. `openUrl` needs a URL with a scheme, such as `https://`, and doesn't open `file:` URLs. `openUrl`, `openPath`, and `moveToTrash` reject their promise; `revealInFileManager` throws. See [Shell](desktop-apis/shell.md).
+`openPath`, `revealInFileManager` and `moveToTrash` need an existing absolute path. On Windows, use a local drive path such as `C:\Documents\notes.txt`. Network drives and UNC paths are unsupported. `openUrl` needs a URL with a scheme, such as `https://`, and doesn't open `file:` URLs. `openUrl`, `openPath` and `moveToTrash` reject their promise. `revealInFileManager` throws. See [Shell](desktop-apis/shell.md).
 
 ### `'<name>' is a system pasteboard and cannot be released`
 
-`DesktopClipboard.release()` only releases named pasteboards you created. Don't call it on the general clipboard. See [Clipboard](desktop-apis/clipboard.md).
+`DesktopClipboard.release()` only releases named pasteboards on macOS. Don't call it on the system clipboard. Windows supports only the system clipboard. See [Clipboard](desktop-apis/clipboard.md).
 
 ### Liquid Glass renders as a plain view
 

@@ -1,5 +1,6 @@
 import { ArrowRight, BookOpen, Sun, Sunset, Moon, ArrowUpRight } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
+import project from 'virtual:project-data';
 
 import { deviceArt, type Device } from '@/lib/devices';
 import { repositoryUrl } from '@/lib/guides';
@@ -40,8 +41,8 @@ export function Hero({ onExplore }: { readonly onExplore: (platform: Device) => 
 		<section aria-labelledby="hero-title" className="vista" data-sky={sky}>
 			<Scenery sky={sky} />
 			<div className="wrap summit">
-				<a className="release-note" href={repositoryUrl + '/releases/tag/v0.0.11'}>
-					<b>v0.0.11</b> Windows is in beta <ArrowUpRight size={14} />
+				<a className="release-note" href={repositoryUrl + '/releases/tag/v' + project.version}>
+					<b>v{project.version}</b> Windows is in beta <ArrowUpRight size={14} />
 				</a>
 				<h1 id="hero-title">{site.tagline}.</h1>
 				<p>

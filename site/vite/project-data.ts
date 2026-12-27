@@ -278,8 +278,11 @@ export function projectData(): Plugin {
 	let loaded: Promise<string> | undefined;
 
 	const load = async () => {
-		const [version, nitroUiVersion, minimumMacOS, bench] = await Promise.all([
-			readMatch([`${guidesPackage}/package.json`], /"version":\s*"([^"]+)"/, 'the nitro-ui-macos version'),
+		const [manifest, nitroUiVersion, minimumMacOS, bench] = await Promise.all([
+			readFile(
+				process.env.NITRO_DESKTOP_MANIFEST ?? path.join(repoRoot, 'packages/nitro-ui-desktop/package.json'),
+				'utf8',
+			),
 			readMatch(
 				// Releases up to 0.0.6 kept the pin in nitro-ui-macos, and the deploy reads the latest release's copy.
 				['packages/desktop-tooling/src/versions.ts', `${guidesPackage}/src/versions.ts`],
@@ -293,7 +296,12 @@ export function projectData(): Plugin {
 			),
 			readBench(),
 		]);
-		return `export default ${JSON.stringify({ version, nitroUiVersion, minimumMacOS, bench })};`;
+		const { version, peerDependencies } = JSON.parse(manifest) as {
+			version: string;
+			peerDependencies: Record<string, string>;
+		};
+		const windowsDesktop = 'nitro-ui-windows' in peerDependencies;
+		return `export default ${JSON.stringify({ version, windowsDesktop, nitroUiVersion, minimumMacOS, bench })};`;
 	};
 
 	return {

@@ -57,7 +57,7 @@ DesktopApp.quit() // Quit, asking the quit handler first
 
 ### Confirm before quitting
 
-`setShouldQuitHandler` runs before `quit()`, a normal quit on macOS, closing the last Windows window under the `quit` policy or a request to end the session. Return `false` to keep the app running. Use a [message box](dialogs.md#ask-a-question) to confirm before discarding changes.
+`setShouldQuitHandler` runs before `quit()`, a normal quit on macOS, closing the [last visible window](windows.md#when-the-last-window-closes) on Windows under the `quit` policy or a request to end the session. Return `false` to keep the app running. Use a [message box](dialogs.md#ask-a-question) to confirm before discarding changes.
 
 ```ts
 let confirming = false
@@ -129,7 +129,7 @@ export function useSingleInstance(openArgs: (args: string[]) => void) {
 
 - The first process to call `requestSingleInstanceLock` gets the lock and `true`. Calling it again in the same process also returns `true`, whatever name you pass; only the first name is locked.
 - A later process gets `false`, and the first process's `onSecondInstance` listeners receive the later process's command-line arguments. The first argument is the path of its executable.
-- Characters other than letters, digits, `.`, `_`, and `-` in the lock name are replaced with `_`. An empty name throws `Single-instance lockName must be non-empty.`, and a lock file that can't be opened throws `Failed to open single-instance lock file at '<path>' (errno=<n>).`
+- Characters other than letters, digits, `.`, `_`, and `-` in the lock name are replaced with `_`. An empty name throws `Single-instance lockName must be non-empty.` On macOS, a lock file that can't be opened throws `Failed to open single-instance lock file at '<path>' (errno=<n>).`
 - `releaseSingleInstanceLock()` gives up the lock. Quitting releases it too.
 
 Treat `onSecondInstance` arguments as untrusted input. On Windows the app registers a key with `AppInstance` and later launches redirect their activation to the primary instance. On macOS the lock is a temporary file and arguments arrive through a distributed notification that any process in the session can post. In sandboxed apps macOS drops the arguments, and the listener receives an empty array.
