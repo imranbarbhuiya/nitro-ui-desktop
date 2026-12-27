@@ -17287,6 +17287,12 @@ private:
         SendMessageW(main, WM_CLOSE, 0, 0);
         record("desktop windows: keepRunning leaves the host alive with no visible windows",
                keep.empty() && IsWindow(main) && !IsWindowVisible(main) && probeNumber("desktopWindow.quitRequests") == 1, keep);
+        const auto showBoth = actInJs("desktopWindowShowBoth", {});
+        const auto minimize = actInJs("desktopWindowMinimize", {});
+        SendMessageW(main, WM_CLOSE, 0, 0);
+        record("desktop windows: a minimized sibling keeps the app running",
+               showBoth.empty() && minimize.empty() && IsIconic(sibling) && !IsWindowVisible(main) &&
+                   probeNumber("desktopWindow.quitRequests") == 0, showBoth + minimize);
         const auto both = actInJs("desktopWindowShowBoth", {});
         SendMessageW(main, WM_CLOSE, 0, 0);
         record("desktop windows: closing the main window with another visible hides it without asking to quit",
@@ -17301,7 +17307,15 @@ private:
           record("desktop windows: ordered listeners run once through reentrant destroy, forced close bypasses veto and releases both roots",
                  gone && destroy.empty() && finished.empty(), "listeners " + probeString("desktopWindow.closed") +
                      format(", unmounts %.0f ", probeNumber("desktopWindow.unmounts")) + destroy + finished + waited(gone));
-          done();
+          const auto hiddenMain = actInJs("desktopWindowCloseWithHiddenMain", {});
+          waitUntil([main] {
+            return probeNumber("desktopWindow.quitRequests") == 1 && IsWindowVisible(main);
+          }, [this, done, hiddenMain](bool restored) {
+            const auto cleanup = actInJs("desktopWindowCleanup", {});
+            record("desktop windows: closing the last visible child after DesktopApp.hide asks to quit and a veto restores the host",
+                   hiddenMain.empty() && restored && cleanup.empty(), hiddenMain + waited(restored) + cleanup);
+            done();
+          });
         });
       });
     });

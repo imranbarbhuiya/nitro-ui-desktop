@@ -298,6 +298,7 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
 
   void finish(bool notify, bool nativeDestroyed = false) {
     if (std::exchange(finishing, true)) return;
+    const bool wasVisible = IsWindowVisible(hwnd);
     geometry.save();
     RemoveWindowSubclass(hwnd, windowProc, 1);
     open.erase(hwnd);
@@ -309,7 +310,7 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
     regions.clear();
     shouldClose.reset();
     if (!nativeDestroyed) window->close();
-    if (notify) app::quitIfLastWindowClosed();
+    if (notify && wasVisible) app::quitIfLastWindowClosed();
   }
 };
 

@@ -75,6 +75,11 @@ function veto(): boolean {
   return false
 }
 
+function vetoQuit(): boolean {
+  state.quitRequests++
+  return false
+}
+
 function checkEmpty(): void {
   check(DesktopWindowManager.getOpenWindowCount() === 0, 'open desktop window')
   check(DesktopWindowManager.getLiveNativeWindowCount() === 0, 'live native desktop window')
@@ -179,10 +184,7 @@ export const desktopWindowActions = {
     check(!sibling.isFullscreen && events === 'enterexit', 'fullscreen state or listener order')
     checkFrame(sibling, { ...sibling.getFrame(), width: 420, height: 300 })
     sibling.hide()
-    DesktopApp.setShouldQuitHandler(() => {
-      state.quitRequests++
-      return false
-    })
+    DesktopApp.setShouldQuitHandler(vetoQuit)
   },
   desktopWindowKeepRunning() {
     DesktopWindowManager.setLastWindowClosePolicy('keepRunning')
@@ -193,6 +195,10 @@ export const desktopWindowActions = {
     state.quitRequests = 0
     sibling.show()
     check(sibling.isVisible, 'missing visible sibling')
+  },
+  desktopWindowMinimize() {
+    sibling.minimize()
+    check(sibling.isMinimized && sibling.isVisible, 'minimized sibling disappeared')
   },
   desktopWindowDestroy() {
     check(state.closed === 'abc' && state.unmounts === 1 && state.updated, 'close order, unmount or sibling update')
@@ -209,6 +215,16 @@ export const desktopWindowActions = {
     check(state.closed === 'abcd' && state.vetoes === 2, 'destroy invoked the veto or repeated close listeners')
     check(state.quitRequests === 1, 'expected one quit request after closing the last window')
     checkEmpty()
+  },
+  desktopWindowCloseWithHiddenMain() {
+    state.quitRequests = 0
+    DesktopApp.setShouldQuitHandler(vetoQuit)
+    sibling = createDesktopWindow({ show: false }, () => <View />)
+    first = createDesktopWindow({}, () => <View />)
+    DesktopApp.hide()
+    check(!sibling.isVisible && first.isVisible && state.quitRequests === 0, 'hiding the main window requested a quit')
+    first.close()
+    check(DesktopWindowManager.getOpenWindowCount() === 1, 'expected only the hidden palette')
   },
   desktopWindowCleanup() {
     DesktopApp.show()
