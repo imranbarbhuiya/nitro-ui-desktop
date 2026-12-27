@@ -19,7 +19,7 @@ public:
   void setPosition(double x, double y);
   void setMinSize(double width, double height);
   void setMaxSize(double width, double height);
-  void constrain(MINMAXINFO& limits) const;
+  void constrain(MINMAXINFO& limits) const noexcept;
 
   /** Cache normal placement as the window moves. Only write to disk when it closes. */
   void remember() noexcept;

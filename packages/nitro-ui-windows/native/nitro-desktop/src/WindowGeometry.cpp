@@ -20,15 +20,19 @@ struct Metrics {
 };
 
 // WinUI can extend content under the caption, so measure the nonclient area of this particular window.
-Metrics measure(HWND hwnd) {
+std::optional<Metrics> tryMeasure(HWND hwnd) noexcept {
   RECT outer{}, client{};
   const auto dpi = GetDpiForWindow(hwnd);
-  if (!dpi || !GetWindowRect(hwnd, &outer) || !GetClientRect(hwnd, &client)) {
-    throw std::runtime_error("Could not measure the window.");
-  }
+  if (!dpi || !GetWindowRect(hwnd, &outer) || !GetClientRect(hwnd, &client)) return std::nullopt;
   const double scale = dpi / 96.0;
-  return {scale, WindowFrame(outer.left / scale, outer.top / scale, client.right / scale, client.bottom / scale),
-          outer.right - outer.left - client.right, outer.bottom - outer.top - client.bottom};
+  return Metrics{scale, WindowFrame(outer.left / scale, outer.top / scale, client.right / scale, client.bottom / scale),
+                 outer.right - outer.left - client.right, outer.bottom - outer.top - client.bottom};
+}
+
+Metrics measure(HWND hwnd) {
+  const auto current = tryMeasure(hwnd);
+  if (!current) throw std::runtime_error("Could not measure the window.");
+  return *current;
 }
 
 bool positive(double n) { return n > 0 && std::isfinite(n); }
@@ -185,26 +189,23 @@ void WindowGeometry::applyLimits() {
   }
 }
 
-void WindowGeometry::constrain(MINMAXINFO& limits) const {
+void WindowGeometry::constrain(MINMAXINFO& limits) const noexcept {
   if (!_hwnd || IsIconic(_hwnd)) return;
-  const auto current = measure(_hwnd);
+  const auto current = tryMeasure(_hwnd);
+  if (!current) return;
   const auto constrainAxis = [&](LONG& minimum, LONG& maximum, double min, double max, LONG extra) {
-    if (min > 0 && min * current.scale <= pixelLimit) minimum = std::max(minimum, contentPixels(min, current.scale) + extra);
-    if (max * current.scale <= pixelLimit) maximum = std::min(maximum, contentPixels(max, current.scale) + extra);
+    if (min > 0 && min * current->scale <= pixelLimit) minimum = std::max(minimum, contentPixels(min, current->scale) + extra);
+    if (max * current->scale <= pixelLimit) maximum = std::min(maximum, contentPixels(max, current->scale) + extra);
     maximum = std::max(minimum, maximum);
   };
-  constrainAxis(limits.ptMinTrackSize.x, limits.ptMaxTrackSize.x, _minWidth, _maxWidth, current.extraWidth);
-  constrainAxis(limits.ptMinTrackSize.y, limits.ptMaxTrackSize.y, _minHeight, _maxHeight, current.extraHeight);
+  constrainAxis(limits.ptMinTrackSize.x, limits.ptMaxTrackSize.x, _minWidth, _maxWidth, current->extraWidth);
+  constrainAxis(limits.ptMinTrackSize.y, limits.ptMaxTrackSize.y, _minHeight, _maxHeight, current->extraHeight);
 }
 
 void WindowGeometry::remember() noexcept {
   if (!_hwnd || IsIconic(_hwnd) || IsZoomed(_hwnd)) return;
-  try {
-    const auto current = measure(_hwnd).frame;
-    if (positive(current.width) && positive(current.height)) _normal = current;
-  } catch (...) {
-    // The HWND can disappear as the window closes. Keep the last normal frame.
-  }
+  const auto current = tryMeasure(_hwnd);
+  if (current && positive(current->frame.width) && positive(current->frame.height)) _normal = current->frame;
 }
 
 void WindowGeometry::save() noexcept {
