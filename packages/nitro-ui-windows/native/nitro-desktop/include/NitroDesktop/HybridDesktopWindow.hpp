@@ -1,6 +1,10 @@
 #pragma once
 
+// wingdi.h defines TRANSPARENT, also a member of the generated TitleBarStyle enum.
+#pragma push_macro("TRANSPARENT")
+#undef TRANSPARENT
 #include <NitroDesktop/HybridNativeDesktopWindowSpec.hpp>
+#pragma pop_macro("TRANSPARENT")
 
 namespace margelo::nitro::desktop {
 

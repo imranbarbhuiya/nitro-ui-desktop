@@ -1,6 +1,6 @@
 #pragma once
 
-#include <NitroDesktop/DesktopWindowOptions.hpp>
+#include <NitroDesktop/HybridDesktopWindow.hpp>
 #include <NitroDesktop/WindowFrame.hpp>
 #include <windows.h>
 #include <limits>

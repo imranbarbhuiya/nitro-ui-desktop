@@ -13,6 +13,8 @@
 #include <stdexcept>
 #include <utility>
 
+#undef TRANSPARENT
+
 namespace margelo::nitro::desktop {
 namespace {
 
