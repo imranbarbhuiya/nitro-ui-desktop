@@ -17666,7 +17666,7 @@ private:
     // window so we can also wait for moves outside the attachment, including the initial reset.
     struct Trace {
       winrt::Windows::Foundation::Point point{};
-      std::string error, overParent, outside, beforeHide, afterHide, points;
+      std::string error, overParent, outside, beforeHide, afterHide, points, samples;
     };
     const auto trace = std::make_shared<Trace>();
     const auto host = margelo::nitro::renderer::windowHost(child);
@@ -17676,6 +17676,16 @@ private:
       }
     }));
     host.AddHandler(xaml::UIElement::PointerMovedEvent(), moved, true);
+    // Compare WinUI's raw enters and exits with the callbacks. A replay can carry a
+    // different window's coordinates and an earlier timestamp than the last real input.
+    const auto sample = winrt::box_value(xaml::Input::PointerEventHandler([trace, view](auto&&, const xaml::Input::PointerRoutedEventArgs& args) {
+      const auto point = args.GetCurrentPoint(view);
+      const auto local = point.Position();
+      trace->samples += format(" %s(%.0f,%.0f)@%llu", args.IsGenerated() ? "replay" : "input", local.X, local.Y,
+                               static_cast<unsigned long long>(point.Timestamp()));
+    }));
+    view.AddHandler(xaml::UIElement::PointerEnteredEvent(), sample, true);
+    view.AddHandler(xaml::UIElement::PointerExitedEvent(), sample, true);
     const auto at = [trace](float x, float y) {
       return std::abs(trace->point.X - x) < 2 && std::abs(trace->point.Y - y) < 2;
     };
@@ -17683,6 +17693,7 @@ private:
     enter.until = [at] { return at(250, 80); };
     enter.before = [at, trace] {
       if (!at(250, 80)) trace->error += " missed initial outside move";
+      trace->samples.clear();
       trace->error += actInJs("desktopInteractionResetPointer", {});
     };
 
@@ -17725,8 +17736,10 @@ private:
     sendMouse({{outside}, enter, {inside, MOUSEEVENTF_RIGHTDOWN}, {inside, MOUSEEVENTF_RIGHTUP},
                {inside, MOUSEEVENTF_MIDDLEDOWN}, {inside, MOUSEEVENTF_MIDDLEUP}, {tap}, {tap, MOUSEEVENTF_LEFTDOWN},
                {tap, MOUSEEVENTF_LEFTUP}, back, leave, reenter, hide},
-              [this, child, view, window, name, next, host, moved, trace](Injection result) {
+              [this, child, view, window, name, next, host, moved, sample, trace](Injection result) {
       host.RemoveHandler(xaml::UIElement::PointerMovedEvent(), moved);
+      view.RemoveHandler(xaml::UIElement::PointerEnteredEvent(), sample);
+      view.RemoveHandler(xaml::UIElement::PointerExitedEvent(), sample);
       if (!injected(name, result)) return next();
       const auto buttons = probeString("desktopInteraction.buttons");
       const auto taps = probeNumber("desktopInteraction.taps");
@@ -17736,7 +17749,7 @@ private:
                    buttons == "rightmiddle" && probeNumber("desktopInteraction.moves") > 0 &&
                    std::abs(x - 150) < 2 && std::abs(y - 70) < 2 && std::abs(wx - window.X) < 2 && std::abs(wy - window.Y) < 2,
              buttons + format(" local %.1f,%.1f window %.1f,%.1f taps %.0f hover ", x, y, wx, wy, taps) +
-                 trace->overParent + " -> " + trace->outside + trace->points + trace->error);
+                 trace->overParent + " -> " + trace->outside + trace->points + trace->error + " WinUI" + trace->samples);
       record("desktop interaction: hiding a hovered view clears hover without a mouse move",
              trace->beforeHide == trace->outside + "+" && trace->afterHide == trace->beforeHide + "-",
              trace->beforeHide + " -> " + trace->afterHide + trace->points);

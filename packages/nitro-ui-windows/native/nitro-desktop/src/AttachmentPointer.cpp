@@ -148,9 +148,23 @@ void press(ViewAttachmentState& state, const mux::FrameworkElement& element, con
                                          has(Modifiers::Control), has(Modifiers::Menu), has(Modifiers::Windows)));
 }
 
+// WinUI can replay each window's last mouse point on a layout change. The windows share
+// one mouse, so a replay from another window can undo a more recent enter. Keep equal
+// timestamps: a view can move under a stationary mouse. Never discard direct input.
+bool staleMouseReplay(const PointerArgs& args, const input::PointerPoint& point) {
+  if (args.Pointer().PointerDeviceType() != input::PointerDeviceType::Mouse) return false;
+  static thread_local uint64_t latest = 0;
+  const auto time = point.Timestamp();
+  if (time < latest) return args.IsGenerated();
+  latest = time;
+  return false;
+}
+
 void move(ViewAttachmentState& state, const mux::FrameworkElement& element, const PointerArgs& args) {
   if (!state.onPointerMove && !state.onHoverChange) return;
-  const auto local = args.GetCurrentPoint(element).Position();
+  const auto point = args.GetCurrentPoint(element);
+  if (staleMouseReplay(args, point)) return;
+  const auto local = point.Position();
   state.pointerState->hoverPoint = local;
   if (auto listener = state.onPointerMove) listener->callSync(local.X, local.Y);
 }
@@ -202,10 +216,12 @@ void ViewAttachmentState::installPointer() {
   pointerState->entered = listen(mux::UIElement::PointerEnteredEvent(), [](auto& state, auto& element, auto& args) {
     // Don't re-enter on a queued sample while XAML is removing this view from hit testing.
     if (!acceptsPointer(element)) return;
-    hover(state, args.GetCurrentPoint(element).Position(), true);
+    const auto point = args.GetCurrentPoint(element);
+    if (!staleMouseReplay(args, point)) hover(state, point.Position(), true);
   });
   pointerState->exited = listen(mux::UIElement::PointerExitedEvent(), [](auto& state, auto& element, auto& args) {
-    hover(state, args.GetCurrentPoint(element).Position(), false);
+    const auto point = args.GetCurrentPoint(element);
+    if (!staleMouseReplay(args, point)) hover(state, point.Position(), false);
   });
   // The view can disappear without another pointer sample. Balance a previous enter once,
   // even when WinUI sends PointerExited as well.
