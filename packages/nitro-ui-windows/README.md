@@ -22,9 +22,9 @@ Other framework classes are generated stubs that throw `<Class>.<member> is not 
 
 ### Desktop APIs
 
-Install the matching release of `nitro-ui-desktop` and run `bunx nitro-ui-windows prepare`. Windows supports `DesktopApp`, `DesktopShell`, the system clipboard (`getDesktopClipboard()`) and `DesktopShortcuts`. See [desktop API coverage](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md) for platform differences.
+Install the matching release of `nitro-ui-desktop` and run `bunx nitro-ui-windows prepare`. Windows supports `DesktopApp`, `DesktopShell`, the system clipboard (`getDesktopClipboard()`), `DesktopShortcuts` and `createDesktopWindow()`. See [desktop API coverage](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-desktop/PARITY.md) for platform differences.
 
-`isDesktopSupported()` returns `true` on Windows. The Dock badge and bounce methods use the taskbar. Use `isMacOS()` for activation policy, named pasteboards, additional windows, menus, tray icons, dialogs, notifications, view interactions and AppKit controls.
+`isDesktopSupported()` returns `true` on Windows. The Dock badge and bounce methods use the taskbar. Use `isMacOS()` for activation policy, named pasteboards, menus, tray icons, dialogs, notifications, view interactions and AppKit controls.
 
 ## Requirements
 

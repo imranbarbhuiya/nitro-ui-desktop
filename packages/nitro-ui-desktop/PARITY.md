@@ -1,6 +1,6 @@
 # Desktop API parity
 
-`isDesktopSupported()` returns `true` on macOS and Windows. Both support app and system calls, the shell, the system clipboard and global shortcuts, with the exceptions below. Use `isMacOS()` for macOS-only calls, extra windows, menus, tray icons, dialogs, notifications, view interactions and AppKit controls.
+`isDesktopSupported()` returns `true` on macOS and Windows. Both support app and system calls, the shell, the system clipboard, global shortcuts and multiple windows, with the exceptions below. Use `isMacOS()` for macOS-only calls, menus, tray icons, dialogs, notifications, view interactions and AppKit controls.
 
 The tables use the class and member names in [the Nitrogen specs](src/specs). Each status applies to every member in its row. `works` means the platform implements the member. `Windows equivalent` uses the corresponding Windows feature, and `partial` has the limits described below. An `unsupported` member or a generated `stub` throws when called or constructed. A JavaScript platform guard can reject the call first.
 
@@ -50,22 +50,24 @@ On Windows the Dock badge and bounce methods set a taskbar overlay and flash the
 
 `createDesktopWindow()` returns a `DesktopWindow`. Its event methods use the same `on…()` convention as `DesktopApp`. `DesktopWindowManager` exposes the static methods except for `addWindowDragRegion()`, which is a separate export and also works on the main window.
 
+On Windows the last window closes the app by default. The `window` material uses Mica. Other materials except `none` and the `transparent` title bar require macOS. See [Windows](https://github.com/imranbarbhuiya/nitro-ui-desktop/blob/main/packages/nitro-ui-macos/docs/desktop-apis/windows.md) for sizing and close behavior.
+
 | Spec | Members | macOS | Windows |
 | --- | --- | --- | --- |
-| `NativeDesktopWindow` | `constructor`, `id`, `title` | works | stub |
-| `NativeDesktopWindow` | `isVisible`, `isFocused`, `isFullscreen`, `isMinimized` | works | stub |
-| `NativeDesktopWindow` | `alwaysOnTop`, `resizable`, `closable`, `minimizable` | works | stub |
-| `NativeDesktopWindow` | `vibrancy`, `titleBarStyle` | works | stub |
-| `NativeDesktopWindow` | `getFrame()`, `setFrame()`, `setSize()`, `setPosition()` | works | stub |
-| `NativeDesktopWindow` | `setMinSize()`, `setMaxSize()` | works | stub |
-| `NativeDesktopWindow` | `show()`, `hide()`, `focus()`, `minimize()`, `setFullscreen()` | works | stub |
-| `NativeDesktopWindow` | `close()`, `destroy()`, `setShouldCloseHandler()` | works | stub |
-| `NativeDesktopWindow` | `addDragRegion()`, `static addWindowDragRegion()` | works | stub |
-| `NativeDesktopWindow` | `addOnFocusListener()`, `addOnBlurListener()` | works | stub |
-| `NativeDesktopWindow` | `addOnMoveListener()`, `addOnResizeListener()` | works | stub |
-| `NativeDesktopWindow` | `addOnCloseListener()`, `addOnFullscreenChangeListener()` | works | stub |
-| `NativeDesktopWindow` | `static setLastWindowClosePolicy()`, `static getLastWindowClosePolicy()` | works | stub |
-| `NativeDesktopWindow` | `static getOpenWindowCount()`, `static getLiveNativeWindowCount()` | works | stub |
+| `NativeDesktopWindow` | `constructor`, `id`, `title` | works | works |
+| `NativeDesktopWindow` | `isVisible`, `isFocused`, `isFullscreen`, `isMinimized` | works | works |
+| `NativeDesktopWindow` | `alwaysOnTop`, `resizable`, `closable`, `minimizable` | works | works |
+| `NativeDesktopWindow` | `vibrancy`, `titleBarStyle` | works | partial |
+| `NativeDesktopWindow` | `getFrame()`, `setFrame()`, `setSize()`, `setPosition()` | works | works |
+| `NativeDesktopWindow` | `setMinSize()`, `setMaxSize()` | works | works |
+| `NativeDesktopWindow` | `show()`, `hide()`, `focus()`, `minimize()`, `setFullscreen()` | works | works |
+| `NativeDesktopWindow` | `close()`, `destroy()`, `setShouldCloseHandler()` | works | works |
+| `NativeDesktopWindow` | `addDragRegion()`, `static addWindowDragRegion()` | works | works |
+| `NativeDesktopWindow` | `addOnFocusListener()`, `addOnBlurListener()` | works | works |
+| `NativeDesktopWindow` | `addOnMoveListener()`, `addOnResizeListener()` | works | works |
+| `NativeDesktopWindow` | `addOnCloseListener()`, `addOnFullscreenChangeListener()` | works | works |
+| `NativeDesktopWindow` | `static setLastWindowClosePolicy()`, `static getLastWindowClosePolicy()` | works | Windows equivalent |
+| `NativeDesktopWindow` | `static getOpenWindowCount()`, `static getLiveNativeWindowCount()` | works | works |
 
 ## Menus and tray
 

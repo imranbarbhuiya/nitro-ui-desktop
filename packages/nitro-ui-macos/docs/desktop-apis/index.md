@@ -2,9 +2,9 @@
 
 `nitro-ui-desktop` gives a NitroUI app what a desktop app needs beyond its views: windows, menus, a menu bar icon, dialogs, the clipboard, notifications, and more.
 
-macOS and Windows support [app and system calls](app.md), the [shell](shell.md), the [system clipboard](clipboard.md) and [global shortcuts](shortcuts.md). The Dock badge and bounce methods use the taskbar on Windows. Activation policy and named pasteboards require macOS.
+macOS and Windows support [app and system calls](app.md), the [shell](shell.md), the [system clipboard](clipboard.md), [global shortcuts](shortcuts.md) and [multiple windows](windows.md). The Dock badge and bounce methods use the taskbar on Windows. Activation policy and named pasteboards require macOS.
 
-Use `isMacOS()` for all other APIs on this page, including additional windows, menus, tray icons, dialogs, notifications, view interactions and AppKit controls. Calling those APIs on Windows throws.
+Use `isMacOS()` for all other APIs on this page, including menus, tray icons, dialogs, notifications, view interactions and AppKit controls. Calling those APIs on Windows throws.
 
 On macOS, these APIs call AppKit synchronously on the main thread. Calls that wait for the user or the system return a `Promise`.
 
@@ -137,7 +137,7 @@ Native code calls your listeners and handlers synchronously. When one throws, th
 
 ## Reloading JavaScript
 
-A JavaScript reload (`Cmd+R` on macOS or `Ctrl+R` on Windows in Debug) unregisters global shortcuts, clears listeners and releases the single-instance lock. On macOS it also closes windows from `createDesktopWindow`, removes menu bar icons, resets the app and Dock menus and sets the last-window close policy back to `'keepRunning'`. Run your setup in an effect in your root component to restore it after each reload.
+A JavaScript reload (`Cmd+R` on macOS or `Ctrl+R` on Windows in Debug) unregisters global shortcuts, clears listeners and releases the single-instance lock. On both platforms it closes windows from `createDesktopWindow` and resets the last-window close policy to its default. On macOS it also removes menu bar icons and resets the app and Dock menus. Run your setup in an effect in your root component to restore it after each reload.
 
 ## The app delegate
 

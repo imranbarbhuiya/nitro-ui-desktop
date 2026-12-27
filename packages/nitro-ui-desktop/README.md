@@ -34,9 +34,9 @@ You can import `nitro-ui-desktop` in shared code on iOS, Android, macOS and Wind
 
 ### Platform support
 
-`isDesktopSupported()` returns `true` on macOS and Windows. Both support `DesktopApp`, `DesktopShell`, `getDesktopClipboard()` and `DesktopShortcuts`. See [platform coverage](PARITY.md) for individual methods.
+`isDesktopSupported()` returns `true` on macOS and Windows. Both support `DesktopApp`, `DesktopShell`, `getDesktopClipboard()`, `DesktopShortcuts` and `createDesktopWindow()`. See [platform coverage](PARITY.md) for individual methods.
 
-On Windows the Dock badge and bounce methods use the taskbar. Use `isMacOS()` for activation policy, named pasteboards, additional windows, menus, tray icons, dialogs, notifications, view interactions and all AppKit controls. These throw on Windows.
+On Windows the Dock badge and bounce methods use the taskbar. Use `isMacOS()` for activation policy, named pasteboards, menus, tray icons, dialogs, notifications, view interactions and all AppKit controls. These throw on Windows.
 
 ## Guides
 

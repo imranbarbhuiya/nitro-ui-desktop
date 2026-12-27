@@ -57,7 +57,7 @@ DesktopApp.quit() // Quit, asking the quit handler first
 
 ### Confirm before quitting
 
-`setShouldQuitHandler` runs before `quit()`, a normal quit on macOS, closing the Windows main window or a request to end the session. Return `false` to keep the app running. This example uses a macOS-only dialog. On Windows show an in-app confirmation instead.
+`setShouldQuitHandler` runs before `quit()`, a normal quit on macOS, closing the last Windows window under the `quit` policy or a request to end the session. Return `false` to keep the app running. This example uses a macOS-only dialog. On Windows show an in-app confirmation instead.
 
 ```ts
 DesktopApp.setShouldQuitHandler(() => {

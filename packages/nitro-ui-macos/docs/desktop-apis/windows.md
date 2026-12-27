@@ -2,9 +2,9 @@
 
 Open more native windows, each with its own React tree, and control their size, position, title bar, and lifetime.
 
-`createDesktopWindow` opens an `NSWindow` and renders a React element into it. Every window shares the app's JavaScript runtime, so windows can share state through module variables, stores, or context providers you render in each tree.
+`createDesktopWindow` opens a WinUI 3 window on Windows or an `NSWindow` on macOS and renders a React element into it. Every window shares the app's JavaScript runtime, so windows can share state through module variables, stores, or context providers you render in each tree.
 
-The app's first window is created by `NitroUIAppDelegate` in `macos/Sources/<Product>/main.swift`. `createDesktopWindow` adds windows next to it.
+The app host creates the first window. `createDesktopWindow` adds windows next to it.
 
 A window stays open until it is closed or the JavaScript runtime reloads, even if you drop every reference to its `DesktopWindow`.
 
@@ -13,10 +13,9 @@ A window stays open until it is closed or the JavaScript runtime reloads, even i
 ```tsx
 import { useEffect, useRef } from 'react'
 import {
-  Button,
   createDesktopWindow,
   DesktopWindowManager,
-  isMacOS,
+  isDesktopSupported,
   type DesktopWindow,
 } from 'nitro-ui-desktop'
 import { Text, View, type ViewRef } from 'nitro-ui-renderer'
@@ -32,12 +31,11 @@ function InspectorWindow({ win }: { win: DesktopWindow }) {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: 0xf5f5f7ff }}>
-      <View ref={titleBarRef} layout={{ height: 38, paddingLeft: 80, justifyContent: 'center' }}>
+      <View ref={titleBarRef} layout={{ height: 38, paddingLeft: 80, paddingRight: 144, justifyContent: 'center' }}>
         <Text fontWeight="semibold">Inspector</Text>
       </View>
       <View layout={{ flex: 1, padding: 16, gap: 12 }}>
         <Text>Selection details go here.</Text>
-        <Button title="Close" onPress={() => win.close()} />
       </View>
     </View>
   )
@@ -46,7 +44,7 @@ function InspectorWindow({ win }: { win: DesktopWindow }) {
 let inspector: DesktopWindow | undefined
 
 export function toggleInspector() {
-  if (!isMacOS()) return
+  if (!isDesktopSupported()) return
   if (inspector !== undefined) {
     inspector.close()
     return
@@ -73,7 +71,7 @@ export function toggleInspector() {
 }
 ```
 
-`frameAutosaveName` makes macOS remember the window's size and position across launches. The `onClose` listener clears the module variable so the next call opens a new window.
+`frameAutosaveName` makes the app remember the window's size and position across launches. On Windows the frame is stored per user and app. A saved position that would leave the top of the window off screen is ignored. The `onClose` listener clears the module variable so the next call opens a new window.
 
 ## Size and position
 
@@ -108,7 +106,7 @@ Window minSize must have nonnegative finite dimensions.
 Window maxSize must have positive dimensions (Infinity removes the limit).
 ```
 
-To place a window on a particular display, read the display frames from [`DesktopApp.getScreens()`](app.md#displays). They use the same coordinates.
+To place a window on a particular display, read the display frames from [`DesktopApp.getScreens()`](app.md#displays). They use the same coordinates. Windows uses device-independent pixels at each display’s scale. If two displays at different scales cover the same coordinates, the current scale takes priority.
 
 ## Title bar and background
 
@@ -117,11 +115,13 @@ To place a window on a particular display, read the display frames from [`Deskto
 | Value | Title bar | Content |
 | --- | --- | --- |
 | `'default'` | Standard title bar with the title. | Starts below the title bar. |
-| `'transparent'` | Transparent, title shown. | Extends under the title bar. |
+| `'transparent'` | Transparent, title shown (macOS only). | Extends under the title bar. |
 | `'hiddenInset'` | Transparent, title hidden, window buttons shown. | Extends under the title bar. |
 | `'hidden'` | Transparent, title and window buttons hidden. | Extends under the title bar. |
 
-When the content extends under the title bar, leave room for the window buttons (about 80 points from the left edge) and call `addDragRegion` on a view so people can still move the window.
+Windows supports `default`, `hidden` and `hiddenInset`. The `transparent` style throws on Windows.
+
+When the content extends under the title bar, leave room for the window buttons (on the right on Windows and the left on macOS) and call `addDragRegion` on a view so people can still move the window.
 
 ### Drag the main window
 
@@ -129,20 +129,20 @@ When the content extends under the title bar, leave room for the window buttons 
 
 ```tsx
 import { useEffect, useRef } from 'react'
-import { addWindowDragRegion, isMacOS } from 'nitro-ui-desktop'
+import { addWindowDragRegion, isDesktopSupported } from 'nitro-ui-desktop'
 import { Text, View, type ViewRef } from 'nitro-ui-renderer'
 
 export function MainTitleBar() {
   const barRef = useRef<ViewRef | null>(null)
 
   useEffect(() => {
-    if (!isMacOS() || barRef.current === null) return
+    if (!isDesktopSupported() || barRef.current === null) return
     const drag = addWindowDragRegion(barRef.current)
     return () => drag.remove()
   }, [])
 
   return (
-    <View ref={barRef} layout={{ height: 38, paddingLeft: 80, justifyContent: 'center' }}>
+    <View ref={barRef} layout={{ height: 38, paddingLeft: 80, paddingRight: 144, justifyContent: 'center' }}>
       <Text fontWeight="semibold">Field Notes</Text>
     </View>
   )
@@ -161,6 +161,8 @@ export function MainTitleBar() {
 | `'sheet'` | `.sheet` |
 | `'underWindow'` | `.underWindowBackground` |
 | `'header'` | `.headerView` |
+
+Windows supports `'none'` and `'window'`. The latter uses the system Mica backdrop, which can fall back to a solid color. Other values throw on Windows.
 
 With `'none'`, the white background stays white in Dark Mode. Set a background color on your root `View` to follow the system appearance. With any other value, the root view is transparent, so leave your root `View` without a background for the material to show through. The root background is chosen when the window is created; assigning `vibrancy` later changes the material but not that background.
 
@@ -214,6 +216,8 @@ async function confirmAndClose(target: DesktopWindow) {
 }
 ```
 
+The dialog in this example requires macOS. On Windows, show an in-app confirmation instead.
+
 The handler runs synchronously and returns `true` to close or `false` to keep the window open. A handler that throws lets the window close. Pass `undefined` to remove it.
 
 `destroy()` closes the window right away without asking the handler.
@@ -224,10 +228,12 @@ Either way, `onClose` listeners run, then the window's React tree unmounts and i
 
 `DesktopWindowManager.setLastWindowClosePolicy` decides what happens when the last window of the app closes, including the first window:
 
-- `'keepRunning'` (default): the app keeps running, like most Mac apps. People quit with Cmd+Q or the app menu.
-- `'quit'`: the app quits.
+- `'keepRunning'` (default on macOS): the app keeps running, like most Mac apps. People quit with Cmd+Q or the app menu.
+- `'quit'` (default on Windows) closes the app.
 
-The policy returns to `'keepRunning'` when the runtime reloads, so set it from code that runs at startup.
+On Windows, closing the main window while another window is open hides the main window and keeps the runtime alive. The app quits when the last secondary window closes, unless the quit handler vetoes it or the policy is `'keepRunning'`. With `'keepRunning'`, give people a way to call `DesktopApp.show()` or `DesktopApp.quit()`, such as a global shortcut.
+
+A runtime reload restores the platform default, so set the policy at startup.
 
 ## Count windows
 
@@ -291,7 +297,7 @@ type DesktopWindowOptions = {
 | `alwaysOnTop` | `boolean` | `false` | Keep the window above normal windows. |
 | `titleBarStyle` | `TitleBarStyle` | `'default'` | See [Title bar and background](#title-bar-and-background). |
 | `vibrancy` | `WindowVibrancy` | `'none'` | See [Title bar and background](#title-bar-and-background). |
-| `frameAutosaveName` | `string` | None | Name macOS uses to save and restore the window frame. Use a different name for each kind of window. |
+| `frameAutosaveName` | `string` | None | Name the app uses to save and restore the window frame. Use a different name for each kind of window. |
 | `show` | `boolean` | `true` | Show the window when it's created, without making it the key window. |
 
 ```ts
