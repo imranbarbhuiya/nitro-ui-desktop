@@ -151,7 +151,8 @@ bool releaseOnUIThread(std::function<void()>&& release) {
 }
 
 // ------------------------------------------------------------------------------------------- WinView
-WinView::WinView(Kind kind) : _native(std::make_unique<NativeElement>()), _kind(kind), _node(NLCreate(static_cast<float>(WinContext::scale()))) {
+WinView::WinView(Kind kind)
+    : _native(std::make_unique<NativeElement>()), _kind(kind), _displayScale(WinContext::scale()), _node(NLCreate(static_cast<float>(_displayScale))) {
   NLSetFrameCallback(_node, this, &WinView::onFrame);
   switch (kind) {
     case Kind::Container: {
@@ -345,7 +346,7 @@ std::optional<double> WinView::getBackgroundColor() {
 }
 void WinView::setBackgroundColor(const std::optional<double>& color) {
   _backgroundColor = color;
-  updateBackground();
+  updateBackground(/*replaceGradient=*/true);
 }
 
 void WinView::setUsesSystemBackground(bool uses) {
@@ -359,16 +360,39 @@ void WinView::themeChanged() {
   }
 }
 
-void WinView::updateBackground() {
+void WinView::addDragRegion() {
+  if (++_dragRegionCount == 1) {
+    try {
+      updateBackground();
+    } catch (...) {
+      --_dragRegionCount;
+      throw;
+    }
+  }
+}
+
+void WinView::removeDragRegion() {
+  if (_dragRegionCount > 0 && --_dragRegionCount == 0) {
+    updateBackground();
+  }
+}
+
+void WinView::updateBackground(bool replaceGradient) {
   if (_native->surface == nullptr) {
     return;
   }
-  // A null background is not hit-testable in XAML, so views with gesture recognizers get a transparent one.
+  // A container applies its gradient directly. Changing input handlers must leave that brush in place.
+  if (!replaceGradient) {
+    if (auto fill = _native->surface.Background(); fill && fill.try_as<media::LinearGradientBrush>()) {
+      return;
+    }
+  }
+  // XAML skips empty space in a panel with a null background. A transparent brush still receives input.
   if (_backgroundColor.has_value()) {
     _native->surface.Background(toBrush(*_backgroundColor));
   } else if (_usesSystemBackground) {
     _native->surface.Background(toBrush(systemBackgroundColor(WinContext::isDark())));
-  } else if (hasGestures()) {
+  } else if (_dragRegionCount > 0 || hasGestures()) {
     _native->surface.Background(media::SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
   } else {
     _native->surface.Background(nullptr);
@@ -626,6 +650,18 @@ static std::shared_ptr<WinView> asWinView(const std::shared_ptr<HybridViewSpec>&
   return result;
 }
 
+void WinView::setDisplayScale(double scale) {
+  if (_displayScale == scale) {
+    return;
+  }
+  _displayScale = scale;
+  NLSetScale(_node, static_cast<float>(scale));
+  scaleChanged();
+  for (const auto& child : _children) {
+    child->setDisplayScale(scale);
+  }
+}
+
 void WinView::appendChild(const std::shared_ptr<HybridViewSpec>& child) {
   if (_native->panel == nullptr) {
     throw std::logic_error(std::string(typeName()) + " cannot have children.");
@@ -633,6 +669,7 @@ void WinView::appendChild(const std::shared_ptr<HybridViewSpec>& child) {
   auto view = asWinView(child);
   // Like AppKit's addSubview: a view that has another parent (or this one) leaves it first.
   view->detachFromParent();
+  view->setDisplayScale(_displayScale);
   view->_parent = sharedView();
   _children.push_back(view);
   insertChildElement(static_cast<uint32_t>(_children.size() - 1), *view);
@@ -653,6 +690,7 @@ void WinView::insertBefore(const std::shared_ptr<HybridViewSpec>& child, const s
   }
   // Moving a view, from this parent or another one: detach it first.
   view->detachFromParent();
+  view->setDisplayScale(_displayScale);
   auto position = std::find(_children.begin(), _children.end(), before);
   const auto index = static_cast<uint32_t>(position - _children.begin());
   view->_parent = sharedView();

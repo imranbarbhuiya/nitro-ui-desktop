@@ -101,6 +101,9 @@ public:
   bool isTappable() const;
   /** Whether any recognizer is attached: the view then takes pointer input (Gestures.cpp). */
   bool hasGestures() const;
+  /** Keep the entire surface hit-testable until the last window drag registration is removed. */
+  void addDragRegion();
+  void removeDragRegion();
   /** Fires every enabled tap recognizer, as a pointer release inside the view or a UIA Invoke does. */
   void fireTap();
   /** Text of this view and its descendants, the UIA name of tappable views. */
@@ -133,10 +136,12 @@ public:
   void setUsesSystemBackground(bool uses);
   /** Re-applies theme-dependent colors after the app's light/dark theme changed. */
   virtual void themeChanged();
-  /**
-   Called after the display scale (`WinContext::scale()`) changed, while the view registry is locked: it must not create
-   or destroy views (queue such work instead).
-   */
+  /** Pixels per point in the view's window. A newly attached subtree inherits this before its first layout. */
+  double displayScale() const {
+    return _displayScale;
+  }
+  void setDisplayScale(double scale);
+  /** Called during a display scale change. Queue work that may run JS or change the tree. */
   virtual void scaleChanged() {}
   /** Sets the frame from layout, invalidating the XAML layout of the parent when it changed. */
   void applyLayoutFrame(double x, double y, double width, double height);
@@ -182,7 +187,7 @@ protected:
   virtual void removeChildElement(uint32_t index, WinView& child);
   /** A child's frame changed: the panels that arrange children measure and arrange again. */
   virtual void childLayoutChanged();
-  void updateBackground();
+  void updateBackground(bool replaceGradient = false);
   /** The corner radius the surface draws with: the requested one, capped for the view's size and border. */
   double effectiveCornerRadius() const;
 
@@ -203,12 +208,14 @@ private:
   friend struct GestureTracker;
 
   Kind _kind;
+  double _displayScale;
   NLNodeRef _node;
   std::weak_ptr<WinView> _parent;
   std::vector<std::shared_ptr<WinView>> _children;
   std::vector<std::shared_ptr<HybridTapGestureRecognizer>> _taps;
   std::vector<std::shared_ptr<HybridLongPressGestureRecognizer>> _longPresses;
   std::vector<std::shared_ptr<HybridPanGestureRecognizer>> _pans;
+  size_t _dragRegionCount = 0;
   Frame _frame{0, 0, 0, 0};
   std::optional<double> _backgroundColor;
   std::optional<double> _borderWidth;
@@ -228,7 +235,7 @@ private:
 
 /** Process-wide WinUI state of the renderer. UI thread only, except where noted. */
 struct WinContext {
-  /** Pixels per point: the window's XamlRoot.RasterizationScale times the test scale. */
+  /** Default for unattached views and image factories: pixels per point in the host window. */
   static double scale();
   static void setScale(double scale);
   /** An extra content scale that emulates another display scale in tests (`scale` test step). */

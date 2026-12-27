@@ -1,4 +1,5 @@
 #include "AppEvents.hpp"
+#include "DesktopWindows.hpp"
 #include <NitroDesktop/AppHostHooks.hpp>
 #include <NitroWindows/AppHost.hpp>
 #include <commctrl.h>
@@ -249,6 +250,10 @@ LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
         observeSession();
       }
       return 0;
+    } else if (message == WM_CLOSE && !quitting && app::keepHostForDesktopWindows()) {
+      // The renderer needs the main window until runtime teardown.
+      setVisibility(Visibility::Hidden);
+      return 0;
     } else if (message == WM_CLOSE || message == WM_QUERYENDSESSION) {
       if (!shouldQuit()) return 0;
     } else if (message == WM_DISPLAYCHANGE || message == WM_DPICHANGED || message == WM_SETTINGCHANGE) {
@@ -272,6 +277,7 @@ void app::observeLifecycle() {
   taskbarCreated = RegisterWindowMessageW(L"TaskbarButtonCreated");
   if (!taskbarCreated) std::fprintf(stderr, "DesktopApp: taskbar notifications unavailable (Windows error %lu).\n", GetLastError());
   windows::addRuntimeTeardownHook([] {
+    app::closeDesktopWindows();
     if (root) {
       RemoveWindowSubclass(root, windowProcedure, 1);
       detach();
@@ -286,6 +292,16 @@ void app::observeLifecycle() {
     visibility = Visibility::Default;
     badge.clear();
     flashRequest = 0;
+  });
+}
+
+void app::quitIfLastWindowClosed() {
+  if (visibility != Visibility::Hidden || keepHostForDesktopWindows()) return;
+  // Let close listeners open a replacement. A quit veto must leave a way back to the app.
+  windows::enqueueOnUIThread([runtime = generation] {
+    if (runtime != generation || visibility != Visibility::Hidden || keepHostForDesktopWindows() || quitting) return;
+    HybridDesktopApp::quit();
+    if (!quitting && visibility == Visibility::Hidden) setVisibility(Visibility::Visible);
   });
 }
 

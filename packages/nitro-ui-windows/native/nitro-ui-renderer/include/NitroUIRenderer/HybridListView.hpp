@@ -81,6 +81,7 @@ public:
   }
 
   // Windows side. UI thread.
+  void scaleChanged() override;
   /** The ScrollViewer moved (`final`: it came to rest, or a programmatic change landed), or is about to (`final` false). */
   void viewChanging(double x, double y, bool towardStart, bool towardEnd);
   void viewChanged(double x, double y, bool final);

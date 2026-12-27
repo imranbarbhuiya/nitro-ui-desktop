@@ -30,6 +30,7 @@
 #include <NitroGlass/HybridNativeLiquidGlassView.hpp>
 #include <NitroDesktop/HybridDesktopApp.hpp>
 #include <NitroDesktop/HybridDesktopShortcuts.hpp>
+#include <NitroDesktop/HybridDesktopWindow.hpp>
 #include <NitroLinks/HybridLinking.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
 #include <NitroUINavigation/HybridNavigationScreen.hpp>
@@ -1170,6 +1171,7 @@ public:
         {"js", [this](Done done) { checkJs(std::move(done)); }},
         {"desktop", [this](Done done) { checkDesktop(std::move(done)); }},
         {"desktopInstance", [this](Done done) { checkDesktopInstance(std::move(done)); }},
+        {"desktopWindow", [this](Done done) { checkDesktopWindow(std::move(done)); }},
         {"networking", [this](Done done) { checkNetworking(std::move(done)); }},
         {"networkingWindows", [this](Done done) { checkNetworkingWindows(std::move(done)); }},
         {"fetchLifetimes", [this](Done done) { checkFetchLifetimes(std::move(done)); }},
@@ -16592,6 +16594,8 @@ private:
           window.reset();
           const auto shortcutError = actInJs("desktopShortcuts", {});
           record("reload: a global shortcut is registered in the old runtime", shortcutError.empty(), shortcutError);
+          const auto childError = actInJs("desktopWindowBeforeReload", {});
+          record("reload: the old runtime owns a hidden desktop window", childError.empty() && desktopTestWindow(L"Nitro test reload"), childError);
           actThroughUia(hwnd, L"Reload Runtime", true, UiaAction::Invoke, [this, done, old, placement, reloads, releasedBefore](UiaResult result) {
             record("reload: Reload Runtime is a Button with the Invoke pattern", result.found && result.hasInvoke && SUCCEEDED(result.invoked),
                    result.found ? format("Invoke returned 0x%08lx", static_cast<unsigned long>(result.invoked))
@@ -16628,6 +16632,9 @@ private:
 
   void checkAfterReload(Done done) {
     using margelo::nitro::desktop::HybridDesktopShortcuts;
+    const auto childError = actInJs("desktopWindowAfterReload", {});
+    record("reload: the old desktop window is gone and the last-window policy reset",
+           childError.empty() && !desktopTestWindow(L"Nitro test reload"), childError);
     const bool released = !HybridDesktopShortcuts::isRegistered("Ctrl+Shift+Alt+F19");
     const auto error = actInJs("desktopShortcuts", {});
     record("reload: the new runtime can reclaim the old shortcut", released && error.empty(), error);
@@ -17157,6 +17164,160 @@ private:
       const auto result = probeString("desktop.shell");
       record("desktop: shell refuses invalid URLs and paths", met && result == "passed", result + waited(met));
       done();
+    });
+  }
+
+  // Enumerate only this thread's top-level windows, including ones created with show: false.
+  static HWND desktopTestWindow(const wchar_t* title) {
+    struct Search {
+      const wchar_t* title;
+      HWND found;
+    } target{title, nullptr};
+    EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM data) -> BOOL {
+      auto& search = *reinterpret_cast<Search*>(data);
+      wchar_t text[128]{};
+      if (GetWindowTextW(window, text, static_cast<int>(std::size(text))) && wcscmp(text, search.title) == 0) {
+        search.found = window;
+        return FALSE;
+      }
+      return TRUE;
+    }, reinterpret_cast<LPARAM>(&target));
+    return target.found;
+  }
+
+  void checkDesktopWindow(Done done) {
+    using margelo::nitro::desktop::HybridDesktopWindow;
+    {
+      auto view = std::make_shared<HybridContainerView>();
+      auto drag = HybridDesktopWindow::addWindowDragRegion(view);
+      auto other = HybridDesktopWindow::addWindowDragRegion(view);
+      drag.remove.callSync();
+      view->setBackgroundColor(0xffffffff);
+      view->setBackgroundColor(std::nullopt);
+      const bool hittable = view->native().surface.Background() != nullptr;
+      other.remove.callSync();
+      record("desktop windows: an unpainted drag region stays hit-testable until its last registration goes",
+             hittable && view->native().surface.Background() == nullptr, "");
+    }
+    const auto root = AppHost::rootWindow();
+    if (!root) {
+      record("desktop windows: main window exists", false, "no root window");
+      done();
+      return;
+    }
+    {
+      const auto mainScale = AppHost::rootView()->displayScale();
+      const auto controller = std::make_shared<margelo::nitro::renderer::HybridViewController>();
+      const auto auxiliary = std::make_shared<HybridWindow>(controller);
+      auxiliary->resizeClient(320, 200);
+      auxiliary->setTestScale(1.5);
+      const auto child = std::make_shared<HybridContainerView>();
+      controller->rootView()->appendChild(child);
+      const auto expected = auxiliary->systemScale() * 1.5;
+      record("desktop windows: a secondary display scale reaches new children without changing the main window",
+             std::abs(child->displayScale() - expected) < 0.001 && mainScale == AppHost::rootView()->displayScale() &&
+                 WinContext::scale() == mainScale && WinContext::testScale() == 1.0,
+             format("main %.2f, secondary %.2f, expected %.2f", mainScale, child->displayScale(), expected));
+      auxiliary->close();
+    }
+    if (env(L"GITHUB_ACTIONS") == L"true") {
+      // Autosave persists per user. Only exercise the registry on disposable runners.
+      const auto saved = actInJs("desktopWindowAutosave", {});
+      record("desktop windows: a named window restores its saved origin and content size", saved.empty(), saved);
+    }
+    const auto original = root->placement();
+    const HWND main = root->native().hwnd;
+    const auto reloads = AppHost::reloadCount();
+    const auto error = actInJs("desktopWindowOpen", {});
+    const auto first = desktopTestWindow(L"Nitro test child");
+    const auto sibling = desktopTestWindow(L"Nitro test sibling");
+    const bool hidden = first && sibling && first != sibling && first != main && sibling != main && !IsWindowVisible(first) && !IsWindowVisible(sibling);
+    record("desktop windows: two hidden windows, title and chrome, size constraints and invalid values", error.empty() && hidden,
+           error + format(" child %p sibling %p main %p", static_cast<void*>(first), static_cast<void*>(sibling), static_cast<void*>(main)));
+    if (!error.empty() || !hidden) {
+      actInJs("desktopWindowCleanup", {});
+      done();
+      return;
+    }
+    RECT outer{}, client{};
+    const double scale = GetDpiForWindow(first) / 96.0;
+    const bool measured = scale > 0 && GetWindowRect(first, &outer) && GetClientRect(first, &client);
+    const auto matches = [scale](const char* field, LONG pixels) { return std::abs(probeNumber(field) * scale - pixels) <= 1; };
+    record("desktop windows: getFrame uses the outer origin and the client size in points",
+           measured && matches("desktopWindow.frame.x", outer.left) && matches("desktopWindow.frame.y", outer.top) &&
+               matches("desktopWindow.frame.width", client.right) && matches("desktopWindow.frame.height", client.bottom),
+           format("origin %ld,%ld client %ldx%ld scale %.2f", outer.left, outer.top, client.right, client.bottom, scale));
+    waitUntil([] {
+      return probeNumber("desktopWindow.mounts") == 2 && probeBool("desktopWindow.moved") && probeBool("desktopWindow.resized");
+    }, [this, done, first, sibling, main, original, reloads](bool ready) {
+      record("desktop windows: both roots mount and the first receives its move and resize events", ready,
+             format("mounts %.0f move %d resize %d", probeNumber("desktopWindow.mounts"), probeBool("desktopWindow.moved"),
+                    probeBool("desktopWindow.resized")) + waited(ready));
+      // This same-thread WM_CLOSE goes to our hidden window without any keyboard, mouse or focus change.
+      if (GetWindowThreadProcessId(first, nullptr) == GetCurrentThreadId()) SendMessageW(first, WM_CLOSE, 0, 0);
+      const auto allow = actInJs("desktopWindowAllow", {});
+      const bool stayed = allow.empty() && GetWindowThreadProcessId(first, nullptr) == GetCurrentThreadId();
+      record("desktop windows: both drag subscriptions detach and both JS and native close requests can be vetoed", stayed, allow);
+      if (!stayed) {
+        actInJs("desktopWindowCleanup", {});
+        done();
+        return;
+      }
+      SendMessageW(first, WM_CLOSE, 0, 0);
+      waitUntil([first] {
+        return !IsWindow(first) && probeNumber("desktopWindow.unmounts") == 1 && probeBool("desktopWindow.updated");
+      }, [this, done, sibling, main, original, reloads](bool closed) {
+        const auto window = AppHost::rootWindow();
+        const auto now = window ? window->placement() : HybridWindow::Placement{};
+        const bool survived = window && window->native().hwnd == main && IsWindow(main) && AppHost::reloadCount() == reloads &&
+                              original.left == now.left && original.top == now.top && original.right == now.right && original.bottom == now.bottom;
+        record("desktop windows: closing the child keeps the main window in place and the sibling rendering",
+               closed && survived && IsWindow(sibling), "listeners " + probeString("desktopWindow.closed") + waited(closed));
+        const auto show = actInJs("desktopWindowShow", {});
+        if (!show.empty() || !survived) {
+          record("desktop windows: show, Mica, minimize and fullscreen restore", false, show);
+          actInJs("desktopWindowCleanup", {});
+          done();
+          return;
+        }
+        SendMessageW(main, WM_CLOSE, 0, 0);
+        record("desktop windows: a hidden palette does not prevent a quit request and the veto keeps the main window open",
+               IsWindowVisible(main) && !IsWindowVisible(sibling) && probeNumber("desktopWindow.quitRequests") == 1, "");
+        const auto keep = actInJs("desktopWindowKeepRunning", {});
+        SendMessageW(main, WM_CLOSE, 0, 0);
+        record("desktop windows: keepRunning leaves the host alive with no visible windows",
+               keep.empty() && IsWindow(main) && !IsWindowVisible(main) && probeNumber("desktopWindow.quitRequests") == 1, keep);
+        const auto showBoth = actInJs("desktopWindowShowBoth", {});
+        const auto minimize = actInJs("desktopWindowMinimize", {});
+        SendMessageW(main, WM_CLOSE, 0, 0);
+        record("desktop windows: a minimized sibling keeps the app running",
+               showBoth.empty() && minimize.empty() && IsIconic(sibling) && !IsWindowVisible(main) &&
+                   probeNumber("desktopWindow.quitRequests") == 0, showBoth + minimize);
+        const auto both = actInJs("desktopWindowShowBoth", {});
+        SendMessageW(main, WM_CLOSE, 0, 0);
+        record("desktop windows: closing the main window with another visible hides it without asking to quit",
+               both.empty() && IsWindow(main) && !IsWindowVisible(main) && probeNumber("desktopWindow.quitRequests") == 0, both);
+        const auto destroy = actInJs("desktopWindowDestroy", {});
+        if (!destroy.empty()) actInJs("desktopWindowCleanup", {});
+        waitUntil([sibling, main] {
+          return !IsWindow(sibling) && probeNumber("desktopWindow.unmounts") == 2 &&
+                 probeNumber("desktopWindow.quitRequests") == 1 && IsWindowVisible(main);
+        }, [this, done, destroy, main](bool gone) {
+          const auto finished = actInJs("desktopWindowFinished", {});
+          record("desktop windows: ordered listeners run once through reentrant destroy, forced close bypasses veto and releases both roots",
+                 gone && destroy.empty() && finished.empty(), "listeners " + probeString("desktopWindow.closed") +
+                     format(", unmounts %.0f ", probeNumber("desktopWindow.unmounts")) + destroy + finished + waited(gone));
+          const auto hiddenMain = actInJs("desktopWindowCloseWithHiddenMain", {});
+          waitUntil([main] {
+            return probeNumber("desktopWindow.quitRequests") == 1 && IsWindowVisible(main);
+          }, [this, done, hiddenMain](bool restored) {
+            const auto cleanup = actInJs("desktopWindowCleanup", {});
+            record("desktop windows: closing the last visible child after DesktopApp.hide asks to quit and a veto restores the host",
+                   hiddenMain.empty() && restored && cleanup.empty(), hiddenMain + waited(restored) + cleanup);
+            done();
+          });
+        });
+      });
     });
   }
 

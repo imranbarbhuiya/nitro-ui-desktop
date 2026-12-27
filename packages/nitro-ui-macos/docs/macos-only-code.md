@@ -96,7 +96,7 @@ DesktopApp.getActivationPolicy is only supported on macOS (current platform: 'an
 
 Rendering a [native control](controls/index.md) such as `Button` on Windows, iOS or Android fails when NitroUI creates the view. These controls require AppKit.
 
-Guard AppKit controls and macOS features with `isMacOS()`. These include activation policy, named pasteboards, additional windows, menus, tray icons, dialogs, notifications and view interactions.
+Guard AppKit controls and macOS features with `isMacOS()`. These include activation policy, named pasteboards, menus, tray icons, dialogs, notifications and view interactions.
 
 ```tsx
 import { Button, DesktopApp, isDesktopSupported, isMacOS } from 'nitro-ui-desktop'
@@ -133,7 +133,7 @@ function assertMacOSSupported(feature: string): void
 | `assertDesktopSupported(feature)` | Throws `` `${feature} is not supported on platform '<os>'.` `` when `isDesktopSupported()` is `false`. |
 | `assertMacOSSupported(feature)` | Throws `` `${feature} is only supported on macOS (current platform: '<os>').` `` when `isMacOS()` is `false`. |
 
-Use `isDesktopSupported()` for calls shared by macOS and Windows, such as `DesktopApp.getLocale()`, `DesktopShell.openUrl()`, `getDesktopClipboard()` and `DesktopShortcuts.register()`. See [Desktop APIs](desktop-apis/index.md) for platform differences.
+Use `isDesktopSupported()` for calls shared by macOS and Windows, such as `DesktopApp.getLocale()`, `DesktopShell.openUrl()`, `getDesktopClipboard()`, `DesktopShortcuts.register()` and `createDesktopWindow()`. See [Desktop APIs](desktop-apis/index.md) for platform differences.
 
 ## Guard native modules that macOS skips
 

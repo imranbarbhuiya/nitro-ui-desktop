@@ -246,6 +246,12 @@ void HybridViewController::present(const std::shared_ptr<HybridViewControllerSpe
   if (sheet == nullptr) {
     throw std::logic_error("ViewController.present needs the presenting view controller to be shown in a window.");
   }
+  const auto scale = presenter->shownView()->displayScale();
+  if (presented->_view->displayScale() != scale) {
+    // Re-presenting at the same size on another monitor won't trigger the size listener.
+    presented->_view->setDisplayScale(scale);
+    presented->_view->invalidateLayout();
+  }
   std::weak_ptr<HybridViewController> weakPresented = presented;
   // Escape, a click outside or the Close button: the user dismissed it, as a swipe down does on iOS.
   sheet->setOnDismissRequest([weakPresented] {

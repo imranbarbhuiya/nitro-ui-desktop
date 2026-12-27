@@ -265,14 +265,20 @@ export function createDesktopWindow(
   const channel: RootUnmountChannel = { setMounted: undefined, closed: false }
   const nativeWindow = new NativeDesktopWindow(controller, options)
   const desktopWindow = new DesktopWindow(nativeWindow, channel)
-  const content = render(desktopWindow)
-  renderRoot(
-    createElement(DesktopWindowRootHost, {
-      channel: channel,
-      content: content,
-    }),
-    controller,
-  )
+  try {
+    const content = render(desktopWindow)
+    renderRoot(
+      createElement(DesktopWindowRootHost, {
+        channel: channel,
+        content: content,
+      }),
+      controller,
+    )
+  } catch (error) {
+    // The native registry already owns this window, but the caller will never receive its handle.
+    desktopWindow.destroy()
+    throw error
+  }
   return desktopWindow
 }
 

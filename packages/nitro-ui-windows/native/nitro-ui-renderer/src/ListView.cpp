@@ -695,6 +695,28 @@ void HybridListView::frameChanged() {
   }
 }
 
+void HybridListView::scaleChanged() {
+  // Cell portals have independent layout trees and may have no XamlRoot while the list is being reattached.
+  // Schedule layout for visible cells without asking React to bind a row during a commit.
+  const auto update = [scale = displayScale()](const std::shared_ptr<Cell>& cell) {
+    cell->view->setDisplayScale(scale);
+    if (cell->shown) {
+      LayoutRequests::add(*cell->view);
+    }
+  };
+  for (const auto& [index, cell] : _active) {
+    update(cell);
+  }
+  for (const auto& cell : _outgoing) {
+    update(cell);
+  }
+  for (const auto& [type, pool] : _pools) {
+    for (const auto& cell : pool) {
+      update(cell);
+    }
+  }
+}
+
 // ------------------------------------------------------------------------------------------- Refresh
 void HybridListView::setRefreshControl(const Callback<void()>& onRefresh, bool refreshing, double offset, const std::optional<double>& tint) {
   if (_horizontal) {
@@ -1893,7 +1915,7 @@ bool HybridListView::scrollToAnchorOnly() {
   const double viewport = viewportLength() - leadingPadding() - trailingPadding();
   const double desired = origin - leadingPadding() - (viewport - extent) * _anchorAlignment;
   const double clamped = std::clamp(desired, 0.0, maxOffset());
-  if (std::abs(clamped - _offset) < 1.0 / WinContext::scale()) {
+  if (std::abs(clamped - _offset) < 1.0 / displayScale()) {
     return false;
   }
   scrollProgrammatically(clamped);
@@ -2284,6 +2306,7 @@ std::shared_ptr<HybridListView::Cell> HybridListView::dequeue(const std::string&
     auto cell = std::move(pool.back());
     pool.pop_back();
     cell->pooled = false;
+    cell->view->setDisplayScale(displayScale());
     // Shown before the render, as a new cell is.
     cell->element().Visibility(mux::Visibility::Visible);
     cell->shown = true;
@@ -2291,6 +2314,7 @@ std::shared_ptr<HybridListView::Cell> HybridListView::dequeue(const std::string&
   }
   auto cell = std::make_shared<Cell>();
   cell->view = std::make_shared<ListCellView>();
+  cell->view->setDisplayScale(displayScale());
   cell->view->list = sharedView();
   cell->type = type;
   cell->id = _nextCellId++;
@@ -2776,7 +2800,7 @@ HybridListView::Metrics HybridListView::metrics() const {
       const double along = _horizontal ? size.width : size.height;
       const double across = _horizontal ? size.height : size.width;
       // A row under half a physical pixel along the axis lays out to no size on the pixel grid: nothing to show.
-      const bool sizeless = _extents->extent(index) * WinContext::scale() < 0.5;
+      const bool sizeless = _extents->extent(index) * displayScale() < 0.5;
       if (cell.element().Visibility() != mux::Visibility::Visible || across <= 0 || (along <= 0 && !sizeless) || std::abs(placed - expected) > 0.5) {
         if (metrics.blankReason.empty()) {
           char reason[200];

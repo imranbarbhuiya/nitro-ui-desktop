@@ -447,7 +447,7 @@ void HybridImageLoader::requestImage(const std::shared_ptr<HybridImageViewSpec>&
 
 void HybridImageLoader::requestImage(HybridImageView& view, bool clearOnMiss) {
   std::optional<images::DecodeTarget> target;
-  const double scale = displayScale();
+  const double scale = view.displayScale();
   if (view.getDecodeSize() != ImageDecodeSize::ORIGINAL && view.getResizeMode() != ResizeMode::CENTER) {
     const auto& frame = view.frame();
     if (!(frame.width > 0 && frame.height > 0)) {

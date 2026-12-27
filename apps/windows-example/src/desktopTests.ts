@@ -2,11 +2,11 @@ import { DesktopApp, DesktopClipboard, DesktopShell, DesktopShortcuts, type Desk
 import { ImageFactory } from 'nitro-ui-renderer/hybrids'
 import { probeState } from './probeState'
 
-function check(condition: boolean, detail: string): void {
+export function check(condition: boolean, detail: string): void {
   if (!condition) throw new Error(detail)
 }
 
-function mustThrow(call: () => unknown, message: string): void {
+export function mustThrow(call: () => unknown, message: string): void {
   try {
     call()
   } catch (error) {

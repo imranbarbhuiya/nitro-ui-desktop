@@ -78,6 +78,8 @@ describe('cmakeLists', () => {
       expect(built.match(/ShellLauncher\.cpp/g)).toHaveLength(1)
       expect(built.includes('nitro-links/src/HybridLinking.cpp')).toBe(optional.includes(links))
       expect(built.includes('nitro-desktop/src/App.cpp')).toBe(optional.includes(desktop))
+      expect(built.includes('nitro-desktop/src/DesktopWindow.cpp')).toBe(optional.includes(desktop))
+      expect(built.includes('nitro-desktop/src/WindowGeometry.cpp')).toBe(optional.includes(desktop))
       expect(built.includes('NITRO_WINDOWS_DESKTOP')).toBe(optional.includes(desktop))
     }
   })
