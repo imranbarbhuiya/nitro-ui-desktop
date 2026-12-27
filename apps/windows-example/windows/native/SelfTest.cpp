@@ -17574,14 +17574,11 @@ private:
              ready && view.IsTabStop() && !view.UseSystemFocusVisuals() && view.CanDrag() && view.AllowDrop() &&
                  interactionCursor(view, CursorShape::Cross), error + waited(mounted) + interactionDetails(child));
       if (!ready) return finish();
-      const auto focus = actInJs("desktopInteractionFocus", {});
-      waitUntil([] { return probeBool("desktopInteraction.focused"); }, [this, child, view, finish, focus](bool focused) {
-        record("desktop interaction: programmatic focus reaches the view and its listener",
-               focus.empty() && focused, focus + waited(focused));
-        const auto next = [this, child, view, finish] { checkInteractionEdit(child, view, finish); };
-        if (env(L"GITHUB_ACTIONS") == L"true") checkInteractionDrag(child, view, next);
-        else next();
-      });
+      // A WinUI drop can move focus away from its source. Establish focus for the shadow
+      // and keyboard checks after the drag has finished, just as on runs without mouse input.
+      const auto next = [this, child, view, finish] { checkInteractionFocus(child, view, finish); };
+      if (env(L"GITHUB_ACTIONS") == L"true") checkInteractionDrag(child, view, next);
+      else next();
     });
   }
 
@@ -17606,6 +17603,15 @@ private:
         next();
       });
     }, child);
+  }
+
+  void checkInteractionFocus(HWND child, InteractionElement view, Done finish) {
+    const auto focus = actInJs("desktopInteractionFocus", {});
+    waitUntil([] { return probeBool("desktopInteraction.focused"); }, [this, child, view, finish, focus](bool focused) {
+      record("desktop interaction: programmatic focus reaches the view and its listener",
+             focus.empty() && focused, focus + waited(focused));
+      checkInteractionEdit(child, view, finish);
+    });
   }
 
   void checkInteractionEdit(HWND child, InteractionElement view, Done finish) {

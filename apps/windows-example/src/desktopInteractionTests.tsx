@@ -100,6 +100,8 @@ export const desktopInteractionActions = {
     check(handle.focusable && !handle.showsFocusRing && handle.acceptsDrop, 'initial interaction options')
     mustThrow(() => { handle.cursor = 'copy' }, 'copy cursor')
     check(handle.cursor === 'crosshair', 'unsupported cursor overwrote the active cursor')
+    if (handle.isFocused) check(handle.blur(), 'could not clear pointer focus')
+    check(!state.focused, 'focus listener did not start unfocused')
     check(handle.focus(), 'programmatic focus failed')
   },
   desktopInteractionEdit() {
