@@ -903,6 +903,9 @@ std::shared_ptr<SheetHost> SheetHost::topmost(const controls::Grid& host) {
 
 void SheetHost::updateCoverage(const controls::Grid& host) {
   const auto top = topmost(host);
+  if (const auto menu = windowMenuSlot(host)) {
+    menu.IsEnabled(!top);
+  }
   const auto list = sheets();
   for (const auto& weak : list) {
     if (auto sheet = weak.lock(); sheet != nullptr && sheet->_host == host && sheet->_closeButton != nullptr) {
@@ -944,7 +947,10 @@ void SheetHost::announceCoverage(const controls::Grid& host) {
     const auto list = sheets();
     std::vector<std::pair<winrt::weak_ref<mux::UIElement>, bool>> now;
     std::vector<mux::UIElement> children;
+    const auto menu = windowMenuSlot(host);
     for (const auto& child : host.Children()) {
+      // The menu's own IsEnabled change already notifies its automation peer.
+      if (child == menu) continue;
       children.push_back(child);
     }
     for (const auto& child : children) {

@@ -1,4 +1,5 @@
 #include "DesktopWindows.hpp"
+#include "Menu.hpp"
 #include "NativeElement.hpp"
 #include "NativeWindow.hpp"
 #include "WindowGeometry.hpp"
@@ -156,6 +157,7 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
   }
 
   void updateTitleBarInput() {
+    renderer::updateWindowMenuInsets(hwnd);
     if (style != TitleBarStyle::HIDDENINSET || fullscreen || transitioning) return;
     // WinUI makes the whole caption a drag surface by default. Leave the system buttons alone, but
     // let the app receive pointer presses on its controls and explicitly registered drag regions.
@@ -308,6 +310,7 @@ struct DesktopWindowState : std::enable_shared_from_this<DesktopWindowState> {
     geometry.save();
     RemoveWindowSubclass(hwnd, windowProc, 1);
     open.erase(hwnd);
+    menu::detach(hwnd);
     // Close listeners can still read the title and save the last frame. A nested close or destroy
     // is already guarded, even before the native handle is released.
     closed = nativeDestroyed;
@@ -380,10 +383,38 @@ bool app::keepHostForDesktopWindows() {
          std::any_of(open.begin(), open.end(), [](const auto& entry) { return IsWindowVisible(entry.first); });
 }
 
+bool app::isDesktopWindow(HWND hwnd) {
+  return open.contains(hwnd);
+}
+
+void app::toggleDesktopWindowFullscreen(HWND hwnd) {
+  if (const auto found = open.find(hwnd); found != open.end()) {
+    // A fullscreen listener can close the window during setFullscreen().
+    const auto state = found->second;
+    state->setFullscreen(!state->fullscreen);
+  }
+}
+
+void app::bringDesktopWindowsToFront(HWND main, HWND owner) {
+  const auto raise = [](HWND hwnd) {
+    if (hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+      SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+  };
+  // Keep the window that opened the menu above its siblings, without unhiding utility windows.
+  if (owner != main) raise(main);
+  const auto snapshot = open;
+  for (const auto& [hwnd, state] : snapshot) {
+    if (hwnd != owner && !state->closed) raise(hwnd);
+  }
+  if (owner == main || open.contains(owner)) raise(owner);
+}
+
 HybridDesktopWindow::HybridDesktopWindow(const std::shared_ptr<renderer::HybridViewControllerSpec>& controller, const DesktopWindowOptions& options)
     : _id(std::to_string(++nextId)) {
   const auto state = std::make_shared<DesktopWindowState>(controller);
   state->initialize(options);
+  menu::attach(state->hwnd);
   winrt::check_bool(SetWindowSubclass(state->hwnd, windowProc, 1, 0));
   open.emplace(state->hwnd, state);
   _state = state;

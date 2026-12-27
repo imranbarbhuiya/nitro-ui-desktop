@@ -1,3 +1,4 @@
+#include "Accelerator.hpp"
 #include <NitroDesktop/HybridDesktopShortcuts.hpp>
 #include <NitroModules/GlobalErrorHandler.hpp>
 #include <NitroModules/WindowsUIThread.hpp>
@@ -10,17 +11,9 @@
 #include <stdexcept>
 #include <string_view>
 #include <utility>
-#include <windows.h>
 
 namespace margelo::nitro::desktop {
 namespace {
-
-struct Accelerator {
-  UINT modifiers;
-  // Zero represents the menu key equivalent "+" which has no fixed key of its own.
-  UINT key;
-  bool operator==(const Accelerator&) const = default;
-};
 
 std::string_view trim(std::string_view text) {
   const auto first = text.find_first_not_of(" \t");
@@ -54,6 +47,8 @@ UINT virtualKey(std::string_view name) {
   }
   return 0;
 }
+
+} // namespace
 
 Accelerator parseAccelerator(const std::string& accelerator) {
   auto lower = accelerator;
@@ -97,6 +92,8 @@ Accelerator parseAccelerator(const std::string& accelerator) {
   if (key == 0) throw std::invalid_argument("Unknown key '" + std::string(name) + "' in accelerator '" + accelerator + "'.");
   return {modifiers, key};
 }
+
+namespace {
 
 struct Shortcut {
   std::string id;

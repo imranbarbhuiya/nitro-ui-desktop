@@ -13,6 +13,8 @@ struct NativeWindow {
   mux::Window window{nullptr};
   /** The window content: a Grid holding the root view, drawing the theme background behind it. */
   mux::Controls::Grid host{nullptr};
+  /** Created on first use, below any sheets and the dev tools. */
+  mux::Controls::ContentControl menuSlot{nullptr};
   HWND hwnd = nullptr;
   /** The window, cleared by its destructor (on any thread) so event handlers stop reaching it. */
   HandlerOwner<HybridWindow> owner;
@@ -21,7 +23,9 @@ struct NativeWindow {
   double testScale = 1.0;
   bool closed = false;
   mux::Window::Closed_revoker closedRevoker;
+  mux::SizeChangedEventHandler resizeContent{nullptr};
   mux::FrameworkElement::SizeChanged_revoker sizeChanged;
+  mux::FrameworkElement::SizeChanged_revoker menuSizeChanged;
   mux::FrameworkElement::Loaded_revoker loaded;
   mux::FrameworkElement::ActualThemeChanged_revoker actualThemeChanged;
   mux::UIElement::PreviewKeyDown_revoker previewKeyDown;
@@ -32,6 +36,15 @@ struct NativeWindow {
 
 /** The open window containing this XAML tree, or nullptr for a detached view. UI thread only. */
 HWND windowForRoot(const mux::XamlRoot& root);
+
+/** The window's full content grid, or nullptr if the window is gone. UI thread only. */
+mux::Controls::Grid windowHost(HWND hwnd);
+/** Mounts a menu above the root view, or removes it for nullptr. UI thread only. */
+void setWindowMenu(HWND hwnd, const mux::FrameworkElement& bar);
+/** Keeps menu items clear of the caption buttons after a title bar or display change. */
+void updateWindowMenuInsets(HWND hwnd);
+/** The menu slot, if the window has one. A modal sheet disables its controls as a group. */
+mux::Controls::ContentControl windowMenuSlot(const mux::Controls::Grid& host);
 
 /** The extra scale used for the window's content and its sheets by the renderer's scale tests. */
 double windowTestScale(const mux::Controls::Grid& host);
